@@ -1,4 +1,14 @@
-import { Color, DataTexture, FrontSide, RedFormat, type Texture } from 'three'
+import {
+  Color,
+  DataTexture,
+  FrontSide,
+  LinearFilter,
+  LinearMipmapLinearFilter,
+  Matrix3,
+  NoColorSpace,
+  RedFormat,
+  type Texture,
+} from 'three'
 import {
   Fn,
   materialAO,
@@ -12,6 +22,7 @@ import {
   texture,
   uniform,
   uv,
+  vec2,
   vec3,
   vec4,
 } from 'three/tsl'
@@ -47,22 +58,23 @@ const architecturalColor = vec4(
   albedo.a,
 )
 
-function finishRoughness(macroEnabled: boolean, packed?: DataTexture) {
+const IDENTITY_MATRIX = new Matrix3()
+const FALLBACK_PACKED_R8 = (() => {
+  const tex = new DataTexture(new Uint8Array([255]), 1, 1, RedFormat)
+  tex.colorSpace = NoColorSpace
+  tex.minFilter = LinearMipmapLinearFilter
+  tex.magFilter = LinearFilter
+  tex.generateMipmaps = true
+  tex.needsUpdate = true
+  return tex
+})()
+
+const packedRoughnessCache = new Map<string, Node<'float'>>()
+
+function finishRoughness(macroEnabled: boolean) {
   return Fn((builder) => {
     const material = (builder.context as { material: MeshStandardNodeMaterial }).material
     let base: Node<'float'> = materialRoughness
-    const map = material.roughnessMap
-    if (packed && map) {
-      // The material owns the UV transform, including subsequent repeat/offset edits.
-      const matrix = uniform(map.matrix).onObjectUpdate(({ material }) => {
-        const current = (material as MeshStandardNodeMaterial).roughnessMap ?? map
-        if (current.matrixAutoUpdate) current.updateMatrix()
-        return current.matrix
-      })
-      const placedUV = matrix.mul(vec3(uv(map.channel), 1)).xy
-      const scalar = materialReference('roughness', 'float') as unknown as Node<'float'>
-      base = scalar.mul(texture(packed, placedUV).r)
-    }
     if (macroEnabled) base = base.add(macro.mul(0.035)).add(patina).clamp(0, 1)
     if (!material.normalMap) return base
     // Isotropic GGX: alpha = perceptual roughness squared. Broaden alpha² by the
@@ -72,6 +84,83 @@ function finishRoughness(macroEnabled: boolean, packed?: DataTexture) {
     const variance = dx.dot(dx).add(dy.dot(dy)).mul(0.25).min(0.18)
     return base.pow(4).add(variance).min(1).sqrt().sqrt()
   })()
+}
+
+const packedRoughnessByMaterial = new WeakMap<object, DataTexture>()
+const packedRoughnessById = new Map<number, WeakRef<DataTexture>>()
+const trackedPackedDisposes = new WeakSet<DataTexture>()
+
+function registerPackedRoughness(material: MeshStandardNodeMaterial, packed: DataTexture): void {
+  packedRoughnessByMaterial.set(material, packed)
+  packedRoughnessById.set(packed.id, new WeakRef(packed))
+  if (!trackedPackedDisposes.has(packed)) {
+    trackedPackedDisposes.add(packed)
+    packed.addEventListener('dispose', () => {
+      const current = packedRoughnessById.get(packed.id)?.deref()
+      if (!current || current === packed) {
+        packedRoughnessById.delete(packed.id)
+      }
+    })
+  }
+}
+
+function resolvePackedRoughness(material: unknown): DataTexture | undefined {
+  if (!material || typeof material !== 'object') return undefined
+  const direct = packedRoughnessByMaterial.get(material)
+  if (direct?.isTexture === true) return direct
+  const id = (material as Partial<MeshStandardNodeMaterial> | undefined)?.userData
+    ?.__packedRoughnessId
+  if (typeof id === 'number') {
+    const live = packedRoughnessById.get(id)?.deref()
+    if (live?.isTexture === true) return live
+  }
+  return undefined
+}
+
+function getSharedPackedRoughness(
+  macroEnabled: boolean,
+  hasNormalMap: boolean,
+  channel: number,
+): Node<'float'> {
+  const key = `${macroEnabled ? 1 : 0}:${hasNormalMap ? 1 : 0}:${channel}`
+  const existing = packedRoughnessCache.get(key)
+  if (existing) return existing
+
+  const matrix = uniform(IDENTITY_MATRIX.clone()).onObjectUpdate(({ material }) => {
+    const raw = (material as Partial<MeshStandardNodeMaterial> | undefined)?.roughnessMap
+    const current = raw?.isTexture === true ? raw : undefined
+    if (current) {
+      if (current.matrixAutoUpdate) current.updateMatrix()
+      return current.matrix
+    }
+    return IDENTITY_MATRIX
+  })
+  const placedUV = (matrix.mul(vec3(uv(channel), 1)) as unknown as Node<'vec3'>).xy
+  const packedBase = texture(FALLBACK_PACKED_R8, vec2())
+  packedBase.updateMatrix = false
+  ;(packedBase as unknown as { mergeable: boolean }).mergeable = false
+  const packedSample = packedBase.sample(placedUV)
+  packedSample.updateMatrix = false
+  packedSample.onObjectUpdate(
+    ({ material }: { material?: unknown }) =>
+      resolvePackedRoughness(material) ?? FALLBACK_PACKED_R8,
+  )
+
+  const scalar = materialReference('roughness', 'float') as unknown as Node<'float'>
+  let base: Node<'float'> = scalar.mul((packedSample as unknown as { r: Node<'float'> }).r)
+  if (macroEnabled) base = base.add(macro.mul(0.035)).add(patina).clamp(0, 1)
+  if (hasNormalMap) {
+    // Isotropic GGX: alpha = perceptual roughness squared. Broaden alpha² by the
+    // pixel footprint of the shading normal and cap the kernel near discontinuities.
+    const dx = normalView.dFdx()
+    const dy = normalView.dFdy()
+    const variance = dx.dot(dx).add(dy.dot(dy)).mul(0.25).min(0.18)
+    base = base.pow(4).add(variance).min(1).sqrt().sqrt()
+  }
+
+  packedRoughnessCache.set(key, base)
+  finishGraphs.add(base)
+  return base
 }
 
 const architecturalRoughness = finishRoughness(true)
@@ -153,11 +242,20 @@ export function applyFinishDetail(
     material.colorNode = architectural ? architecturalColor : null
   }
   if (!material.roughnessNode || finishGraphs.has(material.roughnessNode)) {
-    if (packed) {
-      material.roughnessNode = finishRoughness(architectural, packed)
-      finishGraphs.add(material.roughnessNode)
+    if (packed && material.roughnessMap) {
+      registerPackedRoughness(material, packed)
+      // Store only a JSON-safe texture id so Material.clone() never serializes a DataTexture into userData.
+      material.userData ??= {}
+      material.userData.__packedRoughnessId = packed.id
+      material.roughnessNode = getSharedPackedRoughness(
+        architectural,
+        hasNormalMap,
+        material.roughnessMap.channel ?? 0,
+      )
       return
     }
+    packedRoughnessByMaterial.delete(material)
+    if (material.userData) delete material.userData.__packedRoughnessId
     material.roughnessNode = architectural
       ? architecturalRoughness
       : hasNormalMap

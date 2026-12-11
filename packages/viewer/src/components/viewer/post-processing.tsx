@@ -497,6 +497,8 @@ const PostProcessingPasses = ({
   // compensation of unlit overlays (zones, editor overlays), which keep their designed brightness.
   const exposureInverse = useMemo(() => uniform(1), [])
   const lastProjectIdRef = useRef(projectId)
+  const prevCameraWorldRef = useRef(new Matrix4())
+  const hasPrevCameraRef = useRef(false)
 
   // Bump this to force a pipeline rebuild (used by retry logic)
   const [pipelineVersion, setPipelineVersion] = useState(0)
@@ -520,6 +522,7 @@ const PostProcessingPasses = ({
   useEffect(() => {
     if (lastProjectIdRef.current === projectId) return
     lastProjectIdRef.current = projectId
+    hasPrevCameraRef.current = false
     retryCountRef.current = 0
     if (rebuildTimeoutRef.current !== null) {
       clearTimeout(rebuildTimeoutRef.current)
@@ -529,6 +532,7 @@ const PostProcessingPasses = ({
 
   useEffect(() => {
     return () => {
+      hasPrevCameraRef.current = false
       setShadowMotionFactor(0)
       if (rebuildTimeoutRef.current !== null) {
         clearTimeout(rebuildTimeoutRef.current)
@@ -1107,12 +1111,28 @@ const PostProcessingPasses = ({
 
     // A capture is working on the shared scene: keep settled shadow quality and hold last frame.
     if (isLiveFrameHeld()) {
+      hasPrevCameraRef.current = false
       setShadowMotionFactor(0)
       return
     }
 
+    camera.updateMatrixWorld()
+    const ae = camera.matrixWorld.elements
+    const be = prevCameraWorldRef.current.elements
+    let cameraMoved = false
+    if (hasPrevCameraRef.current) {
+      for (let i = 0; i < 16; i++) {
+        if (Math.abs(ae[i]! - be[i]!) > 1e-5) {
+          cameraMoved = true
+          break
+        }
+      }
+    }
+    prevCameraWorldRef.current.copy(camera.matrixWorld)
+    hasPrevCameraRef.current = true
+
     const viewerState = useViewer.getState()
-    setShadowMotionFactor(viewerState.cameraDragging ? 1 : 0)
+    setShadowMotionFactor(viewerState.cameraDragging || cameraMoved ? 1 : 0)
 
     // `?disable=draw`: nothing downstream wants pixels, and the engine draws nothing. Clear an
     // EMPTY scene instead, as the viewer always has: per-frame vertex/draw cost drops to a

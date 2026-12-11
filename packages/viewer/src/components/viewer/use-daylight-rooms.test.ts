@@ -2572,3 +2572,63 @@ test.each([
     await scene.close()
   }
 })
+
+test('daytime enclosed dark rooms keep virtual lamps off and leave fixture switches untouched', async () => {
+  const blindRoomFixture = () => {
+    const fixture = roomFixture('live', 1)
+    const wall = fixture.objects.get('wall_rooms_0') as Group
+    // Close the window wall hole and remove the window so the room is completely enclosed and blind.
+    wall.clear()
+    wall.add(
+      new Mesh(new BoxGeometry(4.2, 2.7, 0.1), new MeshBasicMaterial()),
+      new Mesh(new BoxGeometry(4.2, 2.7, 0.1), new MeshBasicMaterial()),
+      new Mesh(new BoxGeometry(0.1, 2.7, 4.2), new MeshBasicMaterial()),
+      new Mesh(new BoxGeometry(0.1, 2.7, 4.2), new MeshBasicMaterial()),
+    )
+    wall.children[0]!.position.set(2, 1.35, -0.05)
+    wall.children[1]!.position.set(2, 1.35, 4.05)
+    wall.children[2]!.position.set(4.05, 1.35, 2)
+    wall.children[3]!.position.set(-0.05, 1.35, 2)
+    const window = fixture.objects.get('window_rooms_0')
+    window?.removeFromParent()
+    sceneRegistry.nodes.delete('window_rooms_0')
+    sceneRegistry.byType.window?.delete('window_rooms_0')
+    const nodes = { ...useScene.getState().nodes }
+    delete nodes['window_rooms_0' as never]
+    useScene.setState({ nodes } as never)
+    return fixture
+  }
+
+  const scene = await mountedRooms('live', 'stacked', blindRoomFixture)
+  const setControl = spyOn(useInteractive.getState(), 'setControlValue')
+  const setProcedural = spyOn(useInteractive.getState(), 'setProceduralLights')
+  try {
+    // Include an explicit fed fixture lamp (off at midday) and a virtual lamp group without itemId.
+    const origLights = scene.feed.lights
+    const lampObj = scene.lamps[0]!
+    scene.feed.lights = () =>
+      origLights().map((entry) => ({ ...entry, nodeId: 'item_rooms_0', key: 'lamp_0' }))
+    scene.feed.intensity = () => 0
+    void lampObj
+
+    useInteractive.setState({ lampDefault: false })
+    await scene.renderer.advanceFrames(15, 0.016)
+    expect(daylightRooms.rooms).toHaveLength(1)
+    expect(daylightRooms.rooms[0]!.enclosed).toBe(true)
+    expect(daylightRooms.rooms[0]!.skyVisibility).toBe(0)
+    expect(daylightRooms.rooms[0]!.lamps.every((lamp) => !lamp.on)).toBe(true)
+    expect(setControl).not.toHaveBeenCalled()
+    expect(setProcedural).not.toHaveBeenCalled()
+
+    // Simulate a room with no fixtures so RoomLighting creates a virtual lamp.
+    scene.feed.lights = () => []
+    patchNode('wall_rooms_0', { height: 3.1 })
+    await scene.renderer.advanceFrames(15, 0.016)
+    expect(daylightRooms.rooms[0]!.lamps.length).toBeGreaterThan(0)
+    expect(daylightRooms.rooms[0]!.lamps.every((lamp) => !lamp.on)).toBe(true)
+  } finally {
+    setControl.mockRestore()
+    setProcedural.mockRestore()
+    await scene.close()
+  }
+})

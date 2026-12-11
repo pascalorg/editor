@@ -353,10 +353,6 @@ export function useDaylightRooms(skyRevision?: RefObject<number>) {
   pendingRef.current ??= pendingPerfWork('daylight-rooms', { frames: false })
   const pending = pendingRef.current
   const state = useRef({
-    /** Last `lampDefault` applied to dark-room auto-lighting (resets overrides when time crosses day/night). */
-    lastLampDefault: null as boolean | null,
-    /** Node ids already auto-lit in dark/blind enclosed rooms during daytime (so user switches stay respected). */
-    darkAutoLit: new Set<string>(),
     /** Cached prioritized room order for progressive GI & PMREM bakes. */
     orderCacheKey: '',
     budget: new RoomBakeBudget(),
@@ -857,43 +853,12 @@ export function useDaylightRooms(skyRevision?: RefObject<number>) {
     )
     daylightRooms.cameraY.value = camera.position.y
     const lampDefault = useInteractive.getState().lampDefault
-    // Dark/blind enclosed rooms (low `dayE`, e.g. windowless basements or interior closets) turn
-    // their lamps on by default even at midday; manual user switches remain respected until the
-    // global day/night default flips.
-    if (lampDefault !== s.lastLampDefault) {
-      s.lastLampDefault = lampDefault
-      s.darkAutoLit.clear()
-    }
-    if (!lampDefault) {
-      const darkKeys = daylightRooms.darkRoomLampKeys()
-      if (darkKeys.size > 0) {
-        const interactive = useInteractive.getState()
-        for (const feed of lampFeeds) {
-          for (const light of feed.lights()) {
-            if (!darkKeys.has(light.key)) continue
-            const nodeId = light.nodeId
-            if (!nodeId || s.darkAutoLit.has(nodeId)) continue
-            s.darkAutoLit.add(nodeId)
-            const lampIndices = interactive.lampItems[nodeId as keyof typeof interactive.lampItems]
-            if (lampIndices?.length) {
-              for (const index of lampIndices)
-                interactive.setControlValue(nodeId as never, index, true)
-            } else {
-              interactive.setProceduralLights(nodeId as never, true)
-            }
-          }
-        }
-      }
-    }
-
-    // Lamp switches (fed lamps by key; virtual lamps follow the time-of-day default or stay on in
-    // dark enclosed rooms) and doors.
+    // Lamp switches (fed lamps by key; virtual lamps follow the time-of-day default) and doors.
     const lit = litFeedKeys()
     const affected = new Set<number>()
     if (
       daylightRooms.setLampStates(
-        (lamp) =>
-          lamp.itemId ? lit.has(lamp.itemId) : lampDefault || daylightRooms.isLampInDarkRoom(lamp),
+        (lamp) => (lamp.itemId ? lit.has(lamp.itemId) : lampDefault),
         affected,
       )
     ) {
@@ -937,6 +902,8 @@ export function useDaylightRooms(skyRevision?: RefObject<number>) {
       !offsets.some((y) => Math.abs(y) > 0.001) &&
       !shown.includes(false) &&
       !selected.includes(true)
+    const pointerOrWheelActive =
+      s.pointers.size > 0 || performance.now() < s.wheelUntil || s.navigating
     const busy =
       dirty ||
       s.levelsMoved ||
@@ -944,7 +911,8 @@ export function useDaylightRooms(skyRevision?: RefObject<number>) {
       !!s.job ||
       getSceneHistoryPauseDepth() > 0 ||
       viewer.inputDragging ||
-      cameraMoving
+      cameraMoving ||
+      pointerOrWheelActive
     const projectionChanged = !camera.projectionMatrix.equals(s.projection)
     s.projection.copy(camera.projectionMatrix)
     if (assembled && !busy && !projectionChanged) {

@@ -473,6 +473,7 @@ export class NodeBatchStore implements NodeBatchStoreApi {
           sameMatrix(s.matrix, entry.matrixInLevel) &&
           (s.stamp === geometryStamp(entry.geometry) ||
             (s.entry.geometry !== entry.geometry &&
+              s.stamp === geometryStamp(s.entry.geometry) &&
               geometryShapeHash(s.entry.geometry) === geometryShapeHash(entry.geometry))),
       )
       if (!slice) return 'changed'

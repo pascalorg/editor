@@ -11,7 +11,13 @@ import {
   type RenderTarget,
   type WebGPURenderer,
 } from 'three/webgpu'
-import { adaptDaylightValue, daylightAdaptationAlpha } from '../../lib/daylight/adaptation'
+import {
+  adaptDaylightValue,
+  DAYLIGHT_EV_SETTLE_EPS,
+  DAYLIGHT_LAMP_VIEW_SETTLE_EPS,
+  DAYLIGHT_WB_SETTLE_EPS_SQ,
+  daylightAdaptationAlpha,
+} from '../../lib/daylight/adaptation'
 import type { DaylightAtmosphereSource } from '../../lib/daylight/look'
 import { installDaylightMaterialHooks } from '../../lib/daylight/material-hooks'
 import { restoreLampEmitters, restoreOpeningGlassMaterials } from '../../lib/daylight/room-scene'
@@ -367,7 +373,7 @@ export function DaylightAtmosphere() {
     const indoorEV = (E: number) => meterEV(E, INTERIOR_EV, INTERIOR_BIAS_EV)
     const target = inside ? indoorEV(viewed.sceneE) : meterEV(viewed.sceneE, 2.2)
     const gain = daylightAdaptationAlpha(delta)
-    meter.current.ev = adaptDaylightValue(meter.current.ev, target, gain)
+    meter.current.ev = adaptDaylightValue(meter.current.ev, target, gain, DAYLIGHT_EV_SETTLE_EPS)
     source.exposure = 2 ** meter.current.ev
     // Glows (window panes, lamp shades) stay out of the night exposure lift.
     daylightUniforms.glowComp.value = 1 / 2 ** Math.max(0, meter.current.ev - 0.5)
@@ -379,7 +385,12 @@ export function DaylightAtmosphere() {
         ? 1
         : 2 ** (-LAMP_VIEW_COMP * Math.max(0, meter.current.ev - indoorEV(viewed.roomsE)))
     const shown = daylightRooms.lampView.value as number
-    daylightRooms.lampView.value = adaptDaylightValue(shown, lampView, gain)
+    daylightRooms.lampView.value = adaptDaylightValue(
+      shown,
+      lampView,
+      gain,
+      DAYLIGHT_LAMP_VIEW_SETTLE_EPS,
+    )
     // Eye-like chromatic adaptation (von Kries): divide out the illuminant where the camera is,
     // partially (golden hour and lamplight keep some warmth), luminance-preserving; a bit less
     // at night (moonlight stays blue-ish).
@@ -399,11 +410,18 @@ export function DaylightAtmosphere() {
       wbTarget.clampScalar(0.5, 2)
       wbTarget.divideScalar(0.2126 * wbTarget.x + 0.7152 * wbTarget.y + 0.0722 * wbTarget.z)
     }
-    source.whiteBalance.lerp(wbTarget, gain)
+    if (source.whiteBalance.distanceToSquared(wbTarget) <= DAYLIGHT_WB_SETTLE_EPS_SQ) {
+      source.whiteBalance.copy(wbTarget)
+    } else {
+      source.whiteBalance.lerp(wbTarget, gain)
+      if (source.whiteBalance.distanceToSquared(wbTarget) <= DAYLIGHT_WB_SETTLE_EPS_SQ) {
+        source.whiteBalance.copy(wbTarget)
+      }
+    }
     const adapting =
-      Math.abs(target - meter.current.ev) > 0.0001 ||
-      Math.abs(lampView - Number(daylightRooms.lampView.value)) > 0.0001 ||
-      source.whiteBalance.distanceToSquared(wbTarget) > 1e-8
+      Math.abs(target - meter.current.ev) > DAYLIGHT_EV_SETTLE_EPS ||
+      Math.abs(lampView - Number(daylightRooms.lampView.value)) > DAYLIGHT_LAMP_VIEW_SETTLE_EPS ||
+      source.whiteBalance.distanceToSquared(wbTarget) > DAYLIGHT_WB_SETTLE_EPS_SQ
     easing.set(adapting)
     if (adapting) invalidate()
   }, -2)

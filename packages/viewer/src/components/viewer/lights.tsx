@@ -417,10 +417,11 @@ export function Lights() {
         }
       }
       if (shadowCasters.current.length) signature += casterSignature(shadowCasters.current)
-      for (const [i, parent] of staticParents.current.entries()) {
-        let visible = true
-        for (let p: THREE.Object3D | null = parent; p && visible; p = p.parent) visible = p.visible
-        if (visible) signature += (i + 1) * (1 + transformSignature(parent))
+      _visCache.clear()
+      for (let i = 0; i < staticParents.current.length; i++) {
+        const parent = staticParents.current[i]!
+        if (isObjectVisible(parent, _visCache))
+          signature += (i + 1) * (1 + transformSignature(parent))
       }
       casterState.current = signature
       if (
@@ -886,12 +887,20 @@ function batchSignature(mesh: THREE.Mesh) {
 
 const _lampBox = new THREE.Box3()
 const _casterBox = new THREE.Box3()
+const _visCache = new Map<THREE.Object3D, boolean>()
 
-function isObjectVisible(object: THREE.Object3D): boolean {
-  for (let x: THREE.Object3D | null = object; x; x = x.parent) {
-    if (!x.visible) return false
+function isObjectVisible(object: THREE.Object3D, cache?: Map<THREE.Object3D, boolean>): boolean {
+  if (!cache) {
+    for (let x: THREE.Object3D | null = object; x; x = x.parent) {
+      if (!x.visible) return false
+    }
+    return true
   }
-  return true
+  const cached = cache.get(object)
+  if (cached !== undefined) return cached
+  const visible = object.visible && (!object.parent || isObjectVisible(object.parent, cache))
+  cache.set(object, visible)
+  return visible
 }
 
 function objectIntersectsLamp(object: THREE.Object3D, lampBox: THREE.Box3): boolean {
@@ -953,6 +962,7 @@ function roomLampCasterSignature(
 ): number {
   _lampBox.min.set(x - range, Math.min(floor - 0.5, y - 0.18 - range), z - range)
   _lampBox.max.set(x + range, y + 0.5, z + range)
+  _visCache.clear()
   let h = 0
   for (let i = 0; i < fixedCasters.length; i++) {
     const mesh = fixedCasters[i]!
@@ -965,13 +975,17 @@ function roomLampCasterSignature(
   }
   for (let i = 0; i < movingCasters.length; i++) {
     const mesh = movingCasters[i]!
-    if (!mesh.castShadow || !isObjectVisible(mesh) || !objectIntersectsLamp(mesh, _lampBox))
+    if (
+      !mesh.castShadow ||
+      !isObjectVisible(mesh, _visCache) ||
+      !objectIntersectsLamp(mesh, _lampBox)
+    )
       continue
     h += ((i % 89) + 1) * casterPoseSignature(mesh)
   }
   for (let i = 0; i < staticParents.length; i++) {
     const parent = staticParents[i]!
-    if (!isObjectVisible(parent)) continue
+    if (!isObjectVisible(parent, _visCache)) continue
     let intersects = false
     for (const child of parent.children) {
       const candidate = child as THREE.Mesh
@@ -987,10 +1001,11 @@ function roomLampCasterSignature(
 }
 
 function casterSignature(casters: readonly THREE.Mesh[]) {
+  _visCache.clear()
   let h = 0
   for (let i = 0; i < casters.length; i++) {
     const mesh = casters[i]!
-    if (!mesh.castShadow || !isObjectVisible(mesh)) continue
+    if (!mesh.castShadow || !isObjectVisible(mesh, _visCache)) continue
     h += ((i % 89) + 1) * casterPoseSignature(mesh)
   }
   return h

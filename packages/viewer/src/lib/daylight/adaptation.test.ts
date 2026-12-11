@@ -1,6 +1,6 @@
 // @ts-expect-error — Bun types are not part of the viewer's production declaration build.
 import { expect, test } from 'bun:test'
-import { adaptDaylightValue, daylightAdaptationAlpha } from './adaptation'
+import { adaptDaylightValue, DAYLIGHT_EV_SETTLE_EPS, daylightAdaptationAlpha } from './adaptation'
 
 test.each([2, 10, 30, 60, 144])(
   'daylight exposure and white balance settle within about 350 ms of rendered time at %i fps',
@@ -37,4 +37,17 @@ test('EV and lamp adaptation snap exactly from either side of the target', () =>
     expect(adaptDaylightValue(target - 0.000099, target, 0.2)).toBe(target)
     expect(adaptDaylightValue(target + 0.00011, target, 0.2)).toBeGreaterThan(target)
   }
+})
+
+test('0.1 EV step at 50 fps settles to exact target within 140 ms under DAYLIGHT_EV_SETTLE_EPS', () => {
+  let ev = 0
+  const target = 0.1
+  const alpha = daylightAdaptationAlpha(1 / 50)
+  let frames = 0
+  while (ev !== target && frames < 30) {
+    ev = adaptDaylightValue(ev, target, alpha, DAYLIGHT_EV_SETTLE_EPS)
+    frames++
+  }
+  expect(ev).toBe(target)
+  expect(frames * 20).toBeLessThanOrEqual(140)
 })

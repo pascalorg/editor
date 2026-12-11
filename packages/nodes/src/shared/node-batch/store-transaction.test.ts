@@ -371,3 +371,60 @@ test('shrinking a released slice leaves zero indices in the unused suffix across
   expect(geometry.getAttribute('pascalEntity').getX(6)).toBe(0)
   expect(geometry.getAttribute('pascalEntity').getX(7)).toBe(1)
 })
+
+test('remount detects replaced zero-version BufferAttribute after prior hash-cache warm-up', () => {
+  const { store, batch, candidate } = fixture()
+  const makeGeom = (x: number) => {
+    const g = new BufferGeometry()
+    return g.setAttribute(
+      'position',
+      new BufferAttribute(new Float32Array([x, 0, 0, x + 1, 0, 0, x, 1, 0]), 3),
+    )
+  }
+  const aInitial = candidate('a')
+  const bInitial = candidate('b')
+  const sharedMaterial = aInitial.entries[0]!.material
+  bInitial.entries[0]!.material = sharedMaterial
+  store.join([aInitial, bInitial], 2)
+
+  // Warm the shape hash cache on a freshly mounted geometry at x=0.
+  const geomA = makeGeom(0)
+  const mountedA: BatchCandidate = {
+    nodeId: 'a',
+    levelId: 'floor',
+    entries: [
+      {
+        ...aInitial.entries[0]!,
+        geometry: geomA,
+        mesh: new Mesh(geomA, sharedMaterial),
+      },
+    ],
+  }
+  expect(store.syncUnchangedNode('a', mountedA)).toBe('mesh-refs-changed')
+  expect(batch().geometry.getAttribute('position').getX(1)).toBe(0)
+
+  // Replace position with a brand-new version-0 BufferAttribute at x=7 and rebake.
+  geomA.setAttribute('position', makeGeom(7).getAttribute('position'))
+  expect(store.syncUnchangedNode('a', mountedA)).toBe('changed')
+  store.release('a')
+  store.join([mountedA], 2)
+  expect(batch().geometry.getAttribute('position').getX(1)).toBe(7)
+
+  // Remount back to a fresh x=0 geometry: must NOT hit stale cached x=0 hash on geomA.
+  const geomReturn = makeGeom(0)
+  const remountA: BatchCandidate = {
+    nodeId: 'a',
+    levelId: 'floor',
+    entries: [
+      {
+        ...aInitial.entries[0]!,
+        geometry: geomReturn,
+        mesh: new Mesh(geomReturn, sharedMaterial),
+      },
+    ],
+  }
+  expect(store.syncUnchangedNode('a', remountA)).toBe('changed')
+  store.release('a')
+  store.join([remountA], 2)
+  expect(batch().geometry.getAttribute('position').getX(1)).toBe(0)
+})

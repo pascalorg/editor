@@ -2160,7 +2160,7 @@ export class RoomLighting {
       const h3 = this.texel(room.mul(ROOM_HEADER_STRIDE).add(3))
       const level = this.map.levelTexel1(h2.z)
       If(h0.x.greaterThan(0.5).and(this.openToSky(h2, level).not()), () => {
-        enclosure.assign(this.indoorEnv.mul(h2.w))
+        enclosure.assign(this.indoorEnv)
       })
       // Shade in assembled space so exploded floors stay lit exactly as when stacked.
       const P = positionWorld.sub(vec3(0, level.z, 0))
@@ -2291,7 +2291,7 @@ export class RoomLighting {
           const theirs = nbLamps.mul(lamps).add(g1.yzw.mul(daylightBounceGain))
           fade.addAssign(theirs.sub(mine).mul(w))
           fadeEnc.addAssign(
-            select(g0.x.greaterThan(0.5), this.indoorEnv.mul(g2.w), float(1)).sub(enclosure).mul(w),
+            select(g0.x.greaterThan(0.5), this.indoorEnv, float(1)).sub(enclosure).mul(w),
           )
         })
         // Sky patch: the window shape projected onto the room from a virtual sky source up and
@@ -2378,15 +2378,18 @@ export class RoomLighting {
           const atten = win.div(max(d2, LAMP_MIN_D2))
           const downDist = mix(float(1.0), float(0.22), smoothstep(0.05, 0.55, Ldir.y.negate()))
           lampAmbient.addAssign(c.xyz.mul(atten).mul(downDist))
-          const NdotL = max(dot(N, Ldir), 0)
-          const Hvec = Ldir.add(V)
-          const Hlen = max(dot(Hvec, Hvec).sqrt(), 1e-4)
-          const H = Hvec.div(Hlen)
-          const NdotH = max(dot(N, H), 0)
-          const denom = NdotH.mul(NdotH).mul(a2.sub(1)).add(1)
-          const ndf = a2.div(max(denom.mul(denom).mul(Math.PI), 1e-4))
-          const lobe = ndf.mul(NdotL).div(aSpec.mul(2.0).add(1.0))
-          lampSpec.addAssign(c.xyz.mul(atten).mul(downDist).mul(lobe))
+          // `specRoughFade` zeroes `lampSpec` at roughness >= 0.68; skip GGX lobe math for matte surfaces.
+          If(r.lessThan(0.68), () => {
+            const NdotL = max(dot(N, Ldir), 0)
+            const Hvec = Ldir.add(V)
+            const Hlen = max(dot(Hvec, Hvec).sqrt(), 1e-4)
+            const H = Hvec.div(Hlen)
+            const NdotH = max(dot(N, H), 0)
+            const denom = NdotH.mul(NdotH).mul(a2.sub(1)).add(1)
+            const ndf = a2.div(max(denom.mul(denom).mul(Math.PI), 1e-4))
+            const lobe = ndf.mul(NdotL).div(aSpec.mul(2.0).add(1.0))
+            lampSpec.addAssign(c.xyz.mul(atten).mul(downDist).mul(lobe))
+          })
         })
 
         // Fade analytic GGX on satin/matte wood, plaster & ceilings so lamps only glint on glossy

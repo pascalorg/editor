@@ -1,7 +1,7 @@
 // @ts-expect-error — bun:test comes from the test runtime.
 import { expect, test } from 'bun:test'
 import { MaterialProperties } from '@pascal-app/core'
-import { FrontSide, Texture } from 'three'
+import { DataTexture, FrontSide, RedFormat, Texture } from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 import { createMaterial, materialCastsShadow } from './materials'
 import {
@@ -102,4 +102,46 @@ test('the R8 upload releases its staging plane and can replay the original green
     globalThis.HTMLImageElement = savedImage
     globalThis.OffscreenCanvas = savedCanvas
   }
+})
+
+test('packed R8 roughness graphs are shared across materials with identical structural flags', () => {
+  const packedA = new DataTexture(new Uint8Array([120]), 1, 1, RedFormat)
+  const packedB = new DataTexture(new Uint8Array([210]), 1, 1, RedFormat)
+  const matA = new MeshStandardNodeMaterial({
+    roughnessMap: new Texture(),
+    normalMap: new Texture(),
+  })
+  const matB = new MeshStandardNodeMaterial({
+    roughnessMap: new Texture(),
+    normalMap: new Texture(),
+  })
+
+  applyFinishDetail(matA, false, true, packedA)
+  applyFinishDetail(matB, false, true, packedB)
+
+  expect(matA.roughnessNode).toBe(matB.roughnessNode)
+  expect(matA.customProgramCacheKey()).toBe(matB.customProgramCacheKey())
+  expect(matA.userData.__packedRoughnessId).toBe(packedA.id)
+  expect(matB.userData.__packedRoughnessId).toBe(packedB.id)
+
+  const texNodes: Array<{ update?: (frame: unknown) => unknown; value: unknown }> = []
+  matA.roughnessNode!.traverse(
+    (n: { type?: string; update?: (frame: unknown) => unknown; value?: unknown }) => {
+      if (n.type === 'TextureNode' && typeof n.update === 'function') texNodes.push(n)
+    },
+  )
+  expect(texNodes.length).toBeGreaterThan(0)
+  for (const n of texNodes) n.update?.({ material: matA })
+  expect(texNodes[0]!.value).toBe(packedA)
+  for (const n of texNodes) n.update?.({ material: matB })
+  expect(texNodes[0]!.value).toBe(packedB)
+
+  const cloned = matA.clone()
+  expect(cloned.userData.__packedRoughnessId).toBe(packedA.id)
+  for (const n of texNodes) n.update?.({ material: cloned })
+  expect(texNodes[0]!.value).toBe(packedA)
+
+  applyFinishDetail(matA, false, false)
+  expect(matA.userData.__packedRoughnessId).toBeUndefined()
+  expect(matA.roughnessNode).toBeNull()
 })

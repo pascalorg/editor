@@ -509,7 +509,7 @@ export function roomFloorFlatMaterialIssue(
     type: 'room_floor_flat_material',
     severity: 'warning',
     nodeIds: flatRooms.map((r) => r.id),
-    message: `Flat mapless floor material on ${listed(flatRooms.map((r) => `${r.name} (${r.ref})`))} (${flatRooms.length} room${flatRooms.length === 1 ? '' : 's'}). Large floors carry dominant GI bounce and grazing specular cues; assign a textured library:* material or generate_material PBR maps instead of a solid-color material.`,
+    message: `Flat mapless floor material on ${listed(flatRooms.map((r) => `${r.name} (${r.ref})`))} (${flatRooms.length} room${flatRooms.length === 1 ? '' : 's'}). Large floors carry dominant GI bounce and grazing specular cues; assign a textured library:* material instead of a solid-color material.`,
     details: { rooms: flatRooms },
   }
 }
@@ -619,7 +619,7 @@ export function scriptAllFlatMaterialsIssue(
     type: 'script_all_flat_materials',
     severity: 'warning',
     nodeIds: offending.map((o) => o.id),
-    message: `Multi-slot authored items using only flat mapless materials (0 textured PBR slots): ${listed(offending.map((o) => `${o.name} (${o.slotCount} flat slots)`))} (${offending.length} item${offending.length === 1 ? '' : 's'}). Bind key surfaces (wood, leather, fabric, stone, brushed metal) to textured library:* or generate_material PBR maps.`,
+    message: `Multi-slot authored items using only flat mapless materials (0 textured PBR slots): ${listed(offending.map((o) => `${o.name} (${o.slotCount} flat slots)`))} (${offending.length} item${offending.length === 1 ? '' : 's'}). Bind key surfaces (wood, leather, fabric, stone, brushed metal) to textured library:* materials.`,
     details: { items: offending },
   }
 }
@@ -1089,7 +1089,7 @@ export function roofMaterialFlatOrUnsetIssue(
     type: 'roof_material_flat_or_unset',
     severity: 'warning',
     nodeIds: offending.map((o) => o.id),
-    message: `Roof coverings with flat mapless or unset finishes: ${listed(offending.map((o) => o.label))} (${offending.length} roof surface${offending.length === 1 ? '' : 's'}). Bind textured roof slate, clay tile or standing-seam metal library:* / generate_material PBR finishes via paint.`,
+    message: `Roof coverings with flat mapless or unset finishes: ${listed(offending.map((o) => o.label))} (${offending.length} roof surface${offending.length === 1 ? '' : 's'}). Bind textured roof slate, clay tile or standing-seam metal library:* finishes via paint.`,
     details: { roofs: offending },
   }
 }
@@ -1148,7 +1148,7 @@ export function proceduralItemAllFlatIssue(
     type: 'procedural_item_all_flat',
     severity: 'warning',
     nodeIds: offending.map((o) => o.id),
-    message: `Procedural recipe items with 0 textured PBR slots: ${listed(offending.map((o) => `${o.name} (${o.slotCount} ${o.reason} slots)`))} (${offending.length} item${offending.length === 1 ? '' : 's'}). Bind key surfaces via paint to textured library:* or generate_material PBR maps, or replace flat primitive props with catalog/scripted PBR assets.`,
+    message: `Procedural recipe items with 0 textured PBR slots: ${listed(offending.map((o) => `${o.name} (${o.slotCount} ${o.reason} slots)`))} (${offending.length} item${offending.length === 1 ? '' : 's'}). Bind key surfaces via paint to textured library:* materials, or replace flat primitive props with catalog/scripted PBR assets.`,
     details: { count: offending.length, items: offending.slice(0, 20) },
   }
 }
@@ -1251,7 +1251,7 @@ export function sceneEnvelopeAllFlatIssue(
     type: 'scene_envelope_all_flat',
     severity: 'warning',
     nodeIds: [...new Set(exteriorWallIds)].slice(0, 24),
-    message: `Entire architectural envelope has 0 textured PBR materials (${exteriorFaces} exterior wall faces, ${roofCount} roofs, ${indoor.length} indoor floors all flat/unset). Assign textured stone/brick/plaster/slate library:* or generate_material PBR finishes across exterior walls, roofs and primary floors.`,
+    message: `Entire architectural envelope has 0 textured PBR materials (${exteriorFaces} exterior wall faces, ${roofCount} roofs, ${indoor.length} indoor floors all flat/unset). Assign textured stone/brick/plaster/slate library:* finishes across exterior walls, roofs and primary floors.`,
     details: {
       exteriorFaces,
       texturedExteriorFaces,
