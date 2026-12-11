@@ -163,26 +163,34 @@ describe('walkthrough scripted doors', () => {
 })
 
 // A fence gate's swing is a live pose the collider does not follow; it ends by saving the gate's
-// angle. The world is rebuilt then, two frames on, once the gate's geometry follows the angle.
+// angle. The world is rebuilt then, once the gate's geometry has been rebuilt at that angle.
 describe('walkthrough fence gates', () => {
-  const frames: FrameRequestCallback[] = []
+  const frames = new Map<number, FrameRequestCallback>()
+  let nextHandle = 0
   const host = globalThis as { window?: unknown }
   const realWindow = host.window
-  const runFrames = () => {
-    while (frames.length > 0) frames.shift()!(0)
+  const runFrame = () => {
+    const due = [...frames.values()]
+    frames.clear()
+    for (const callback of due) callback(0)
+  }
+  const runFrames = (count = 200) => {
+    for (let i = 0; i < count && frames.size > 0; i++) runFrame()
   }
 
   beforeEach(() => {
     host.window = {
-      requestAnimationFrame: (callback: FrameRequestCallback) => frames.push(callback),
-      cancelAnimationFrame: (handle: number) => {
-        if (handle > 0) frames.splice(handle - 1, 1)
+      requestAnimationFrame: (callback: FrameRequestCallback) => {
+        frames.set(++nextHandle, callback)
+        return nextHandle
       },
+      cancelAnimationFrame: (handle: number) => frames.delete(handle),
     }
   })
   afterEach(() => {
-    frames.length = 0
+    frames.clear()
     host.window = realWindow
+    useScene.getState().dirtyNodes.clear()
   })
 
   test("a rebuild is asked for when a gate's saved angle changes, and for nothing else", () => {
@@ -203,5 +211,35 @@ describe('walkthrough fence gates', () => {
     useScene.getState().updateNode('gate_walk' as AnyNodeId, { openAngle: 0 } as never)
     runFrames()
     expect(rebuilds).toBe(1)
+  })
+
+  test('the rebuild waits until the gate and its fence are no longer dirty', () => {
+    mount('fence', 'fence_settle')
+    mount('fence-gate', 'gate_settle', { openAngle: 0, parentId: 'fence_settle' })
+    let rebuilds = 0
+    const stop = watchFenceGates(() => rebuilds++)
+    const { dirtyNodes } = useScene.getState()
+
+    useScene.getState().updateNode('gate_settle' as AnyNodeId, { openAngle: 90 } as never)
+    dirtyNodes.clear()
+    dirtyNodes.add('fence_settle' as AnyNodeId)
+    runFrames(10)
+    expect(rebuilds).toBe(0)
+
+    dirtyNodes.delete('fence_settle' as AnyNodeId)
+    runFrames()
+    expect(rebuilds).toBe(1)
+    stop()
+  })
+
+  test('a rebuild that never finishes does not hold the gateway shut', () => {
+    mount('fence-gate', 'gate_stuck', { openAngle: 0 })
+    let rebuilds = 0
+    const stop = watchFenceGates(() => rebuilds++)
+    useScene.getState().updateNode('gate_stuck' as AnyNodeId, { openAngle: 90 } as never)
+    useScene.getState().dirtyNodes.add('gate_stuck' as AnyNodeId)
+    runFrames(500)
+    expect(rebuilds).toBe(1)
+    stop()
   })
 })

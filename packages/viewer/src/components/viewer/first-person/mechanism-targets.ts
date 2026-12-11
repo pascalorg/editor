@@ -70,34 +70,59 @@ function openScriptedDoors(): string {
 }
 
 /** The mounted fence gates and their saved open angles. */
-function fenceGateAngles(): string {
+function fenceGateAngles(): Map<string, number> {
   const nodes = useScene.getState().nodes
-  const angles: string[] = []
+  const angles = new Map<string, number>()
   for (const id of sceneRegistry.byType['fence-gate'] ?? []) {
     const node = nodes[id as AnyNodeId]
-    if (node?.type === 'fence-gate') angles.push(`${id}:${node.openAngle ?? 0}`)
+    if (node?.type === 'fence-gate') angles.set(id, node.openAngle ?? 0)
   }
-  return angles.sort().join(',')
+  return angles
 }
+
+/** A rebuild that never reports done does not hold the gateway shut for longer than this. */
+const MAX_GATE_SETTLE_FRAMES = 120
 
 /**
  * Calls `onChange` when a mounted fence gate's saved angle changes: its swing (E, in the
  * walkthrough or the editor) ends by committing the angle. The swing itself is a live pose the
  * collider does not follow, so the gateway turns passable or solid when the leaves come to rest.
- * The call waits two frames, for the gate's geometry to be rebuilt from the new angle.
+ * The call waits until the gate and its fence (which draws the leaves) have left the dirty set,
+ * that is until their geometry has been rebuilt at the new angle.
  */
 export function watchFenceGates(onChange: () => void): () => void {
   let known = fenceGateAngles()
   let frame = 0
+  let waited = 0
+  const settling = new Set<AnyNodeId>()
+
+  const waitForRebuild = () => {
+    const { dirtyNodes } = useScene.getState()
+    const pending = [...settling].some((id) => dirtyNodes.has(id))
+    if (pending && ++waited < MAX_GATE_SETTLE_FRAMES) {
+      frame = window.requestAnimationFrame(waitForRebuild)
+      return
+    }
+    frame = 0
+    settling.clear()
+    onChange()
+  }
+
   const unsubscribe = useScene.subscribe((state, previous) => {
     if (state.nodes === previous.nodes) return
     const next = fenceGateAngles()
-    if (next === known) return
+    for (const [id, angle] of next) {
+      if (known.get(id) === angle) continue
+      settling.add(id as AnyNodeId)
+      const parentId = state.nodes[id as AnyNodeId]?.parentId
+      if (parentId) settling.add(parentId as AnyNodeId)
+    }
     known = next
+    if (settling.size === 0) return
     window.cancelAnimationFrame(frame)
-    frame = window.requestAnimationFrame(() => {
-      frame = window.requestAnimationFrame(onChange)
-    })
+    waited = 0
+    // One frame first: the angle's write marks the geometry dirty within the same commit.
+    frame = window.requestAnimationFrame(waitForRebuild)
   })
   return () => {
     window.cancelAnimationFrame(frame)
