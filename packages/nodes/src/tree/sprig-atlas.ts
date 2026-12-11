@@ -1,6 +1,7 @@
 import type { TreeBark } from '@pascal-app/core'
 import { DataTexture, LinearFilter, LinearMipmapLinearFilter, SRGBColorSpace } from 'three'
 import { TREE_BARK_TEXTURES } from './bark-textures'
+import { TREE_BARK_TONE } from './mesh-writer'
 
 const TILE = 128
 const SIZE = 4 * TILE
@@ -291,6 +292,31 @@ function paintAtlas() {
 }
 
 const atlases = new Map<TreeBark, DataTexture>()
+const painted = new Set<() => void>()
+
+/** Calls `listener` whenever a bark photo lands in its atlas; returns the unsubscribe. */
+export function onTreeAtlasPainted(listener: () => void): () => void {
+  painted.add(listener)
+  return () => {
+    painted.delete(listener)
+  }
+}
+
+const toLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+const toSrgb = (c: number) => (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055)
+
+/** Photo-bark wood has the bark tone divided out of its vertex colours, so until the
+ * photo decodes (or where it never does) the painted tile carries that tone instead. */
+function tintBarkTile(bytes: Uint8Array) {
+  for (let y = 0; y < TILE; y++)
+    for (let x = 0; x < TILE; x++) {
+      const i = ((3 * TILE + y) * SIZE + 2 * TILE + x) * 4
+      for (let c = 0; c < 3; c++) {
+        const linear = toLinear((bytes[i + c] as number) / 255) * (TREE_BARK_TONE[c] as number)
+        bytes[i + c] = Math.round(255 * toSrgb(linear))
+      }
+    }
+}
 
 /** The sprigs and bark trees sample. Pear keeps the painted bark; a bark photo replaces
  * only the bark tile, once it has decoded. */
@@ -298,6 +324,7 @@ export function treeAtlas(bark: TreeBark = 'pear') {
   const cached = atlases.get(bark)
   if (cached) return cached
   const bytes = bark === 'pear' ? paintAtlas() : (treeAtlas().image.data as Uint8Array).slice()
+  if (bark !== 'pear') tintBarkTile(bytes)
   const atlas = new DataTexture(bytes, SIZE, SIZE)
   atlas.name = bark === 'pear' ? 'Tree sprigs and bark' : `Tree sprigs and ${bark} bark`
   atlas.colorSpace = SRGBColorSpace
@@ -311,7 +338,7 @@ export function treeAtlas(bark: TreeBark = 'pear') {
 }
 
 async function paintBarkPhoto(atlas: DataTexture, bark: Exclude<TreeBark, 'pear'>) {
-  // Tests and servers have no image decoder; their trees keep the painted bark.
+  // Tests and servers have no image decoder; their trees keep the tinted painted bark.
   if (typeof createImageBitmap !== 'function' || typeof OffscreenCanvas !== 'function') return
   try {
     const blob = await (await fetch(TREE_BARK_TEXTURES[bark])).blob()
@@ -328,8 +355,9 @@ async function paintBarkPhoto(atlas: DataTexture, bark: Exclude<TreeBark, 'pear'
       bytes.set(pixels.subarray(from, from + TILE * 4), ((3 * TILE + y) * SIZE + 2 * TILE) * 4)
     }
     atlas.needsUpdate = true
+    for (const listener of painted) listener()
   } catch {
-    // A failed decode leaves the painted bark in place.
+    // A failed decode leaves the tinted painted bark in place.
   }
 }
 

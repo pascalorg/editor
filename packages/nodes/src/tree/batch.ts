@@ -94,9 +94,10 @@ export class TreeBatches {
 
   constructor(private readonly root: Object3D) {}
 
-  /** Join, release and pick detail for every tree; call once per frame before drawing. */
-  update(camera: Camera, now: number): void {
-    if (now < this.suspendedUntil) return
+  /** Join, release and pick detail for every tree; call once per frame before drawing.
+   * Returns true when a tile was rebuilt: its trees join it only on the next frame. */
+  update(camera: Camera, now: number): boolean {
+    if (now < this.suspendedUntil) return false
     this.suspendedUntil = 0
     this.now = now
     const ids = sceneRegistry.byType.tree ?? new Set<string>()
@@ -160,11 +161,14 @@ export class TreeBatches {
     }
 
     // Each tile waits for its own quiet window, so trees still loading elsewhere hold back none.
+    let rebuilt = false
     for (const [key, changed] of this.dirtyTiles)
       if (now - changed >= QUIET_MS) {
         this.dirtyTiles.delete(key)
         this.rebuild(key)
+        rebuilt = true
       }
+    return rebuilt
   }
 
   /** Every tree draws itself again, for a capture, until the batches are rebuilt after `pauseMs`. */

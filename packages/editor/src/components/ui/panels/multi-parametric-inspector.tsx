@@ -262,6 +262,7 @@ function MultiGroupFields({
             field={field}
             key={`field-${fi}-${String(field.key)}`}
             nodeIds={nodeIds}
+            nodeType={nodeType}
             parametrics={parametrics}
           />
         )
@@ -274,10 +275,12 @@ function MultiGroupFields({
 function MultiFieldRenderer({
   field,
   nodeIds: selectedIds,
+  nodeType,
   parametrics,
 }: {
   field: ParamField<AnyNode>
   nodeIds: AnyNodeId[]
+  nodeType: AnyNode['type']
   parametrics: ParametricDescriptor<AnyNode>
 }) {
   const key = String(field.key)
@@ -333,6 +336,7 @@ function MultiFieldRenderer({
     <ParametricFieldControl
       field={field}
       mixed={reduced.kind === 'mixed'}
+      nodeKind={nodeType}
       onChange={field.kind === 'number' ? preview : commit}
       onCommit={field.kind === 'number' ? commit : undefined}
       value={value}

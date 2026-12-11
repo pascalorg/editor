@@ -22,7 +22,8 @@ export function estimateTree(rawInput: TreeInput): TreeEstimate {
   const boughs = stems * shape.scaffolds
   const pine = input.form === 'conifer'
   const woodTriangles = treeWoodTriangles(input.form, stems, shape)
-  const farWood = stems * 36 + (pine ? boughs / 2 : boughs) * 6
+  // The far level writes every other conifer bough, starting with the first.
+  const farWood = stems * 36 + (pine ? Math.ceil(boughs / 2) : boughs) * 6
   const wanted = Math.round((2740 + input.heightM * 85) * input.density)
   const leaves = Math.max(0, Math.min(wanted, Math.floor((TREE_MAX_TRIANGLES - woodTriangles) / 2)))
   const farCards = Math.max(0, Math.round(input.density * (TREE_FAR_MAX_TRIANGLES - farWood)))
@@ -44,7 +45,8 @@ function crownScale(tree: TreeSkeleton, input: TreeParameters, requestedSpread: 
       reaches.push(Math.sqrt(point[0] * point[0] + point[2] * point[2]))
       top = Math.max(top, point[1])
     }
-  const length = 0.044 * input.heightM + 0.018 * input.spreadM
+  // Sprig cards are drawn this long times the leaf scale, so the margin follows it.
+  const length = (0.044 * input.heightM + 0.018 * input.spreadM) * input.leafScale
   // A single unusually long twig should not shrink the rest of the crown.
   reaches.sort((a, b) => a - b)
   const outer = reaches[Math.floor(0.92 * (reaches.length - 1))] as number
@@ -127,7 +129,8 @@ export function buildTree(rawInput: TreeInput) {
   const { horizontal, vertical } = crownScale(skeleton, input, input.spreadM)
   fitSkeleton(skeleton, horizontal, vertical)
   const pine = input.form === 'conifer'
-  const farWood = skeleton.trunks.length * 36 + skeleton.scaffolds.length * (pine ? 3 : 6)
+  const boughs = skeleton.scaffolds.length
+  const farWood = skeleton.trunks.length * 36 + (pine ? Math.ceil(boughs / 2) : boughs) * 6
   const farCards = estimate.farTriangles - farWood
   const near = treeWriter(estimate.triangles, estimate.leaves, 4)
   const far = treeWriter(estimate.farTriangles, farCards, 3)

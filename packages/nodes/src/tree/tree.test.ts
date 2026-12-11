@@ -251,7 +251,15 @@ describe('tree render and plan adapters', () => {
     const plain = buildTree(input).near
     const big = buildTree({ ...input, leafScale: 2 }).near
     const wood = plain.barkUV.length / 2
-    expect(big.position.subarray(0, wood * 3)).toEqual(plain.position.subarray(0, wood * 3))
+    expect(big.barkUV.length / 2).toBe(wood)
+    // Bigger cards need a wider margin, so the wood reaches less far to keep the spread.
+    const reach = (mesh: typeof plain) => {
+      let max = 0
+      for (let i = 0; i < wood * 3; i += 3)
+        max = Math.max(max, Math.hypot(mesh.position[i]!, mesh.position[i + 2]!))
+      return max
+    }
+    expect(reach(big)).toBeLessThan(reach(plain))
     // Average first edge of each card, measured before the crown trims far twigs.
     const edge = (mesh: typeof plain) => {
       let sum = 0

@@ -5,6 +5,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useRef } from 'react'
 import { registerSiteGroundInvalidation } from '../shared/site-ground-invalidation'
 import { TREE_BATCH_QUIET_MS, TreeBatches } from './batch'
+import { onTreeAtlasPainted } from './sprig-atlas'
 
 export default function TreeGroundSystem() {
   useEffect(() => registerSiteGroundInvalidation('tree', SITE_GROUND_DEPENDENCY_TYPES), [])
@@ -30,8 +31,12 @@ export default function TreeGroundSystem() {
     }
   }, [batches, invalidate])
 
+  // A bark photo decodes after its trees are drawn: show it without waiting for a camera move.
+  useEffect(() => onTreeAtlasPainted(invalidate), [invalidate])
+
   useFrame(({ camera }) => {
-    batches.update(camera, performance.now())
+    // A rebuilt tile hides its trees and picks their detail only on the next frame: draw it.
+    if (batches.update(camera, performance.now())) invalidate()
     // A scene at rest draws no frames: wake one after the quiet window so changed trees rejoin.
     if (batches.pending && !waking.current) {
       waking.current = true
