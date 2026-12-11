@@ -1,17 +1,19 @@
 'use client'
 
-import { emitter, type GridEvent, HedgeNode, resolveSiteGround } from '@pascal-app/core'
-import { useEditor, useRegistryToolContext, visibleScene } from '@pascal-app/editor'
+import { HedgeNode, resolveSiteGround } from '@pascal-app/core'
+import {
+  clearGroundGridCursor,
+  useEditor,
+  useRegistryToolContext,
+  visibleScene,
+} from '@pascal-app/editor'
 import { Html } from '@react-three/drei'
 import { createPortal, useThree } from '@react-three/fiber'
 import { useCallback, useEffect } from 'react'
-import {
-  stopPlacementCommitPropagation,
-  subscribeFloorPlacementClicks,
-} from '../shared/floor-placement'
 import { GardenDraftPreview } from '../shared/garden-draft-preview'
 import { siteFrame } from '../shared/site-frame'
-import { gridEventSiteGround } from '../shared/site-pointer-ground'
+import { useSiteGroundNavigationGuard } from '../shared/site-ground-navigation'
+import { installSiteGroundInput, publishSiteGroundGrid } from '../shared/site-pointer-ground'
 import { snapHedgeDraftPoint, useHedgeDraft, useHedgeDraftController } from './draft'
 
 /** What a click-drawn hedge is planted with: the schema's own width and height. */
@@ -23,6 +25,7 @@ const HEDGE_DRAFT_VOLUME = {
 /** Canvas input and the SVG tool share one Site-space draft, never the same pointer event. */
 export default function HedgeTool() {
   const context = useRegistryToolContext()
+  const navigationAllows = useSiteGroundNavigationGuard()
   const scene = useThree((state) => state.scene)
   const camera = useThree((state) => state.camera)
   const canvas = useThree((state) => state.gl.domElement)
@@ -35,38 +38,48 @@ export default function HedgeTool() {
     view: '3d',
   })
   useEffect(() => {
-    const owns = (native?: { target: EventTarget | null }) =>
-      visibleScene(useEditor.getState()) !== '2d' &&
-      typeof HTMLCanvasElement !== 'undefined' &&
-      native?.target instanceof HTMLCanvasElement &&
-      !context.isCameraDragging()
-    // Under the pointer's own ray, not on the active floor's plane (see `sitePointerGround`).
-    const groundUnder = (event: Parameters<typeof gridEventSiteGround>[0]) => {
+    const frame = () => {
       const site = siteFrame(context.sceneApi, context.activeLevelId)?.site ?? null
-      const ground = resolveSiteGround(site?.id, context.sceneApi.nodes())
-      return gridEventSiteGround(event, camera, canvas, site, ground)
+      return { site, ground: resolveSiteGround(site?.id, context.sceneApi.nodes()) }
     }
-    const move = (event: GridEvent) => {
-      if (!owns(event.nativeEvent)) return
-      useHedgeDraft.setState({
-        hover: snapHedgeDraftPoint(groundUnder(event), event.nativeEvent?.altKey),
-      })
-    }
-    emitter.on('grid:move', move)
-    const unsubscribe = subscribeFloorPlacementClicks((event) => {
-      if (!owns(event.nativeEvent)) return
-      stopPlacementCommitPropagation(event)
-      const point =
-        'node' in event
-          ? useHedgeDraft.getState().hover
-          : snapHedgeDraftPoint(groundUnder(event), event.nativeEvent?.altKey)
-      if (point) addPoint(point)
+    const uninstall = installSiteGroundInput({
+      canvas,
+      camera,
+      frame,
+      owns: (event) =>
+        visibleScene(useEditor.getState()) !== '2d' &&
+        typeof HTMLCanvasElement !== 'undefined' &&
+        event.target instanceof HTMLCanvasElement &&
+        !context.isCameraDragging() &&
+        navigationAllows(event),
+      onMove: (point, event) => {
+        const hover = snapHedgeDraftPoint(point, event.altKey)
+        publishSiteGroundGrid(hover, frame().ground)
+        useHedgeDraft.setState({ hover })
+      },
+      onLeave: () => useHedgeDraft.setState({ hover: null }),
+      onClick: (point, event) => addPoint(snapHedgeDraftPoint(point, event.altKey)),
+    })
+    // A view change (2D, split) leaves no ground point under the pointer, as Tree and Rock do.
+    const stopViewWatch = useEditor.subscribe((state, before) => {
+      if (visibleScene(state) === visibleScene(before)) return
+      clearGroundGridCursor()
+      useHedgeDraft.setState({ hover: null })
     })
     return () => {
-      emitter.off('grid:move', move)
-      unsubscribe()
+      uninstall()
+      clearGroundGridCursor()
+      stopViewWatch()
     }
-  }, [addPoint, context.isCameraDragging, context.sceneApi, context.activeLevelId, camera, canvas])
+  }, [
+    addPoint,
+    context.isCameraDragging,
+    navigationAllows,
+    context.sceneApi,
+    context.activeLevelId,
+    camera,
+    canvas,
+  ])
   const points = useHedgeDraft((draft) => draft.points)
   const hover = useHedgeDraft((draft) => draft.hover)
   const ground = resolveSiteGround(frame?.site.id, context.sceneApi.nodes())
