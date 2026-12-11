@@ -7,6 +7,7 @@ import {
   PipeFittingNode,
   PipeSegmentNode,
 } from '@pascal-app/core'
+import { linkedPortFixture } from '../__tests__/linked-ports'
 import { getDuctFittingPorts } from '../duct-fitting/ports'
 import { builtinPlugin } from '../index'
 import { getPipeFittingPorts } from '../pipe-fitting/ports'
@@ -227,7 +228,7 @@ describe('automatic run end caps', () => {
         [0, 1, 4],
       ],
     } as typeof run
-    const nodes = { [run.id]: run, [cap.id]: cap } as Record<string, AnyNode>
+    const nodes = linkedPortFixture({ [run.id]: run, [cap.id]: cap } as Record<string, AnyNode>)
 
     const [update] = planRunEndCapFollowUpdates(run, nextRun, 'end', nodes)
 
@@ -242,5 +243,8 @@ describe('automatic run end caps', () => {
     expect(inlet.position[2]).toBeCloseTo(4)
     expect(inlet.direction[0]).toBeCloseTo(0)
     expect(inlet.direction[2]).toBeCloseTo(-1)
+    for (const node of Object.values(nodes))
+      if ('links' in node) node.links = node.links.map((link) => ({ ...link, mode: 'free' }))
+    expect(planRunEndCapFollowUpdates(run, nextRun, 'end', nodes)).toEqual([])
   })
 })

@@ -15,17 +15,8 @@ import {
   framingPostTopAt,
   getFloorPlacedElevation,
   postStationsAlong,
-  type WallNode,
 } from '@pascal-app/core'
-import {
-  getMovingNode,
-  isGridSnapActive,
-  snapBuildingLocalToWorldGrid,
-  snapWallDraftPointDetailed,
-  useEditor,
-  type WallDraftSnapKind,
-  type WallPlanPoint,
-} from '@pascal-app/editor'
+import { getMovingNode, useEditor, type WallPlanPoint } from '@pascal-app/editor'
 
 type Nodes = Readonly<Record<AnyNodeId, AnyNode>>
 
@@ -89,69 +80,6 @@ export function armFramingPostTool(size?: FramingPostSize, base?: ColumnPostBase
   editor.setToolDefaults('column', framingPostToolDefaults(lastChoices.size, lastChoices.base))
   if (!(editor.mode === 'build' && editor.tool === 'column'))
     editor.armToolMode({ mode: 'build', tool: 'column' })
-}
-
-/** A point the wall snap reads as a wall: a segment of no length catches at the point. */
-function pointReference(id: string, parentId: string | null, at: WallPlanPoint): WallNode {
-  return {
-    object: 'node',
-    id: id as WallNode['id'],
-    type: 'wall',
-    parentId,
-    visible: true,
-    metadata: {},
-    children: [],
-    start: at,
-    end: at,
-    frontSide: 'unknown',
-    backSide: 'unknown',
-  }
-}
-
-/**
- * What a post set on `levelId` snaps to: each beam's centreline (its ends, its middle and its run,
- * so a post lands under a beam end or anywhere along it) and the other posts' and columns'
- * centres.
- */
-export function postSnapTargets(
-  nodes: Nodes,
-  levelId: string,
-  ignoreIds: readonly string[] = [],
-): WallNode[] {
-  const targets: WallNode[] = []
-  for (const node of Object.values(nodes)) {
-    if (node.parentId !== levelId || node.visible === false || ignoreIds.includes(node.id)) continue
-    if (node.type === 'beam') {
-      targets.push({ ...pointReference(node.id, node.parentId, node.start), end: node.end })
-    } else if (node.type === 'column') {
-      targets.push(pointReference(node.id, node.parentId, [node.position[0], node.position[2]]))
-    }
-  }
-  return targets
-}
-
-/**
- * A post's plan point, snapped: a beam end, a point along a beam or another post catch it within
- * the snap's reach, otherwise the grid while it snaps. `free` (Alt) places it as it is.
- */
-export function snapPostPoint(args: {
-  point: WallPlanPoint
-  nodes: Nodes
-  levelId: string
-  ignoreIds?: readonly string[]
-  free?: boolean
-}): { point: WallPlanPoint; snap: WallDraftSnapKind | null } {
-  if (args.free) return { point: args.point, snap: null }
-  const step = useEditor.getState().gridSnapStep
-  const grid = isGridSnapActive()
-  const result = snapWallDraftPointDetailed({
-    point: args.point,
-    walls: postSnapTargets(args.nodes, args.levelId, args.ignoreIds),
-    // Beams and posts always catch a post; the grid is the snapping mode's to give.
-    magnetic: true,
-    gridSnap: (point) => (grid ? snapBuildingLocalToWorldGrid(point, step) : point),
-  })
-  return { point: result.point, snap: result.snap }
 }
 
 /** What a framing post stands on at a point: the support the floor stacking elects under it. */

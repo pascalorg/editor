@@ -1,0 +1,949 @@
+import { expect, jest, test } from 'bun:test'
+import {
+  type AnyNode,
+  CabinetModuleNode,
+  CabinetNode,
+  ElementNode,
+  emitter,
+  FenceNode,
+  nodeRegistry,
+  RoofNode,
+  RoofSegmentNode,
+  SlabNode,
+  sceneRegistry,
+  useScene,
+  WallNode,
+} from '@pascal-app/core'
+import {
+  FloorplanRegistryLayer,
+  getMovingNode,
+  SelectionManager,
+  sfxEmitter,
+  useEditor,
+  useFloorplanMode,
+  usePlacementPreview,
+} from '@pascal-app/editor'
+import { useViewer } from '@pascal-app/viewer'
+import { act } from '@react-three/test-renderer'
+import { Window } from 'happy-dom'
+import type { ReactNode } from 'react'
+import { createRoot } from 'react-dom/client'
+import { type Mesh, Raycaster, Vector3 } from 'three'
+import {
+  building,
+  FloorplanRegisteredToolLayer,
+  installEditorScene,
+  level,
+  menuAction,
+  planPointer,
+  RegistryActionContributions,
+  Scene,
+  seed,
+  select,
+  selectedActionMenu,
+  site,
+  snapshot,
+} from './editor-scene'
+import { advance, mount, placementObject, settle } from './harness'
+
+installEditorScene()
+
+function fixture(kind: string) {
+  const wall = WallNode.parse({ parentId: level.id, start: [0, 0], end: [8, 0], height: 3 })
+  const fence = FenceNode.parse({ parentId: level.id, start: [0, 0], end: [8, 0] })
+  const roof = RoofNode.parse({ parentId: level.id })
+  const segment = RoofSegmentNode.parse({ parentId: roof.id, width: 8, depth: 8 })
+  const host = kind === 'skylight' ? segment : kind.startsWith('fence-') ? fence : wall
+  const def = nodeRegistry.get(kind)!
+  const node = def.schema.parse({
+    ...def.defaults(),
+    parentId: host.id,
+    wallId: host.id,
+    ...(host === segment ? { roofSegmentId: segment.id } : {}),
+    position: [1, 1.05, 0],
+    center: 1,
+  }) as AnyNode
+  seed([...(host === segment ? [roof] : []), host, node])
+  Object.assign(window, { location: { search: '' } })
+  useEditor.setState({ phase: 'building' })
+  return { node, host }
+}
+
+for (const kind of ['door', 'window', 'fence-gate', 'fence-opening', 'skylight']) {
+  for (const view of ['2d', '3d'])
+    test(`${kind} ${view}: the selected opening's action bar can pick it up`, async () => {
+      const { node } = fixture(kind)
+      select(node, view)
+      const renderer = await mount(<Scene menu />)
+      await settle(renderer)
+      const move = menuAction('onMove')
+      expect(move).toBeDefined()
+      expect(menuAction('onDuplicate')).toBeDefined()
+      jest.useRealTimers()
+      const dom = new Window()
+      jest.useFakeTimers()
+      const previous = { window, document }
+      Object.assign(globalThis, { window: dom, document: dom.document })
+      const container = document.createElement('div')
+      document.body.appendChild(container)
+      const root = createRoot(container)
+      try {
+        await act(async () => root.render(selectedActionMenu()!))
+        for (const action of ['Move', 'Duplicate', 'Delete', 'Select parent'])
+          expect(container.querySelector(`[aria-label^="${action}"]`)).not.toBeNull()
+        await act(async () =>
+          (container.querySelector('[aria-label="Select parent"]') as HTMLButtonElement).click(),
+        )
+        expect(useViewer.getState().selection.selectedIds).toEqual([node.parentId!])
+        await act(async () => select(node, view))
+      } finally {
+        await act(async () => root.unmount())
+        Object.assign(globalThis, previous)
+        jest.useRealTimers()
+        await dom.happyDOM.close()
+        jest.useFakeTimers()
+      }
+      await act(async () => move!({ stopPropagation() {} }))
+      expect(getMovingNode()?.id).toBe(node.id)
+      await renderer.unmount()
+    })
+
+  test(`${kind} 2d: a first click selects and a second click picks up`, async () => {
+    const { node } = fixture(kind)
+    select(node, '2d')
+    useViewer.getState().setSelection({ selectedIds: [] })
+    const renderer = await mount(<Scene />)
+    try {
+      await withPlan(async ({ click }) => {
+        await click(node.id)
+        expect(useViewer.getState().selection.selectedIds).toEqual([node.id])
+        expect(getMovingNode()).toBeNull()
+        const before = snapshot()
+        await click(node.id)
+        expect(getMovingNode()?.id).toBe(node.id)
+        expect(useEditor.getState().movingNodeOrigin).toBe('2d')
+        expect(useViewer.getState().selection.selectedIds).toEqual([])
+        expect(snapshot()).toBe(before)
+        await click(null, { clientX: 2.26, clientY: 0 })
+        expect(getMovingNode()).toBeNull()
+        expect(snapshot()).not.toBe(before)
+      })
+    } finally {
+      await renderer.unmount()
+    }
+  })
+
+  test(`${kind} 3d: a first click selects and a second click picks up`, async () => {
+    const { node } = fixture(kind)
+    select(node)
+    useViewer.getState().setSelection({ selectedIds: [] })
+    const renderer = await mount(
+      <>
+        <Scene />
+        <SelectionManager />
+      </>,
+    )
+    await settle(renderer)
+    const click = () =>
+      act(async () =>
+        emitter.emit(
+          `${kind}:click` as never,
+          {
+            node,
+            position: [1, 1, 0],
+            localPosition: [1, 1, 0],
+            nativeEvent: { button: 0 },
+            stopPropagation() {},
+          } as never,
+        ),
+      )
+    await click()
+    expect(useViewer.getState().selection.selectedIds).toEqual([node.id])
+    expect(getMovingNode()).toBeNull()
+    await advance(100)
+    await click()
+    expect(getMovingNode()?.id).toBe(node.id)
+    expect(useViewer.getState().selection.selectedIds).toEqual([])
+    await renderer.unmount()
+  })
+}
+
+for (const view of ['2d', '3d'])
+  test(`door ${view}: Move snaps on its host, refuses overlap, commits once and undoes`, async () => {
+    const { node, host } = fixture('door')
+    const blocker = nodeRegistry
+      .get('door')!
+      .schema.parse({ ...node, id: 'door_blocker', position: [6, 1.05, 0] }) as AnyNode
+    useScene.getState().createNode(blocker, host.id)
+    select(node, view)
+    useEditor.setState({ gridSnapStep: 0.5 })
+    useEditor.getState().setSnappingMode('item', 'grid')
+    useScene.temporal.getState().clear()
+    const before = snapshot()
+    const renderer = await mount(<Scene menu />)
+    await settle(renderer)
+    const move = menuAction('onMove')
+    expect(move).toBeDefined()
+    await act(async () => move!({ stopPropagation() {} }))
+    const send = async (x: number, click = false) => {
+      if (view === '2d') return planPointer(x, 0, click)
+      await act(async () =>
+        emitter.emit(click ? 'node:click' : 'node:move', {
+          node: host,
+          position: [x, 1.05, 0.05],
+          normal: [0, 0, 1],
+          nativeEvent: { altKey: false },
+          stopPropagation() {},
+        } as never),
+      )
+    }
+    const wallHit = (x: number) => {
+      const object = sceneRegistry.nodes.get(host.id)!
+      object.updateWorldMatrix(true, false)
+      return (
+        new Raycaster(new Vector3(x, 1, 2), new Vector3(0, 0, -1)).intersectObject(object, false)
+          .length > 0
+      )
+    }
+    expect(wallHit(3.5)).toBe(true)
+    let writes = 0
+    const stopWrites = useScene.subscribe(() => writes++)
+    await send(6)
+    await settle(renderer)
+    const colors: number[] = []
+    placementObject(renderer).traverse((object) => {
+      const mesh = object as Mesh
+      if (!mesh.isMesh || mesh.name === 'cutout') return
+      for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material])
+        if (material.visible && 'color' in material)
+          colors.push((material.color as { getHex(): number }).getHex())
+    })
+    expect(colors.length).toBeGreaterThan(0)
+    expect(colors.every((color) => color === 0xef4444)).toBe(true)
+    expect(usePlacementPreview.getState().valid).toBe(false)
+    await send(6, true)
+    expect(getMovingNode()?.id).toBe(node.id)
+    expect(snapshot()).toBe(before)
+    await send(3.26)
+    await settle(renderer)
+    expect(wallHit(3.5)).toBe(false)
+    expect(wallHit(1)).toBe(true)
+    expect(usePlacementPreview.getState().valid).toBe(true)
+    expect(usePlacementPreview.getState().node).toMatchObject({
+      parentId: host.id,
+      position: [3.5, 1.05, 0],
+    })
+    expect(snapshot()).toBe(before)
+    stopWrites()
+    expect(writes).toBe(0)
+    await send(3.26, true)
+    await settle(renderer)
+    expect(getMovingNode()).toBeNull()
+    expect(useScene.getState().nodes[node.id]).toMatchObject({ position: [3.5, 1.05, 0] })
+    expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+    await act(async () => useScene.temporal.getState().undo())
+    expect(snapshot()).toBe(before)
+    await renderer.unmount()
+  })
+
+async function withPlan(
+  run: (driver: {
+    container: HTMLDivElement
+    pointer: (
+      type: string,
+      target: string | Element | null,
+      options?: PointerEventInit,
+    ) => Promise<void>
+    mouseClick: (id: string) => Promise<void>
+    key: (key: string) => Promise<void>
+    move: (x: number, y: number) => Promise<void>
+    click: (id: string | null, options?: PointerEventInit, subId?: string) => Promise<void>
+  }) => Promise<void>,
+  content: ReactNode = (
+    <>
+      <FloorplanRegistryLayer />
+      <FloorplanRegisteredToolLayer />
+    </>
+  ),
+) {
+  useEditor.setState({ phase: 'building' })
+  jest.useRealTimers()
+  const dom = new Window()
+  jest.useFakeTimers()
+  const previous = { window, document }
+  Object.assign(globalThis, { window: dom, document: dom.document })
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const root = createRoot(container)
+  try {
+    await act(async () =>
+      root.render(
+        <svg>
+          <g data-floorplan-scene="">{content}</g>
+        </svg>,
+      ),
+    )
+    const svg = container.querySelector('svg')!
+    const scene = container.querySelector('[data-floorplan-scene]')!
+    Object.assign(svg, {
+      getBoundingClientRect: () => ({ left: -100, top: -100, right: 100, bottom: 100 }),
+      createSVGPoint: () => ({
+        x: 0,
+        y: 0,
+        matrixTransform() {
+          return { x: this.x, y: this.y }
+        },
+      }),
+    })
+    Object.assign(scene, { getScreenCTM: () => ({ inverse: () => ({}) }) })
+    await run({
+      container,
+      pointer: async (type, target, options = {}) => {
+        const element =
+          typeof target === 'string'
+            ? container.querySelector(`[data-node-id="${target}"]`)
+            : (target ?? svg)
+        expect(element).not.toBeNull()
+        await act(async () =>
+          element!.dispatchEvent(
+            new dom.PointerEvent(type, {
+              bubbles: true,
+              button: 0,
+              pointerId: 1,
+              clientX: 1,
+              clientY: 0,
+              detail: 1,
+              ...options,
+            }) as unknown as Event,
+          ),
+        )
+      },
+      mouseClick: async (id) => {
+        const target = container.querySelector(`[data-node-id="${id}"]`)!
+        expect(target).not.toBeNull()
+        await act(async () =>
+          target.dispatchEvent(
+            new dom.MouseEvent('click', {
+              bubbles: true,
+              button: 0,
+              clientX: 1,
+              clientY: 0,
+              detail: 1,
+            }) as unknown as Event,
+          ),
+        )
+      },
+      key: async (key) => {
+        await act(async () =>
+          (document.activeElement ?? document.body).dispatchEvent(
+            new dom.KeyboardEvent('keydown', { key, code: key, bubbles: true }) as unknown as Event,
+          ),
+        )
+      },
+      move: async (clientX, clientY) => {
+        await act(async () =>
+          svg.dispatchEvent(
+            new dom.PointerEvent('pointermove', {
+              bubbles: true,
+              pointerId: 1,
+              clientX,
+              clientY,
+            }) as unknown as Event,
+          ),
+        )
+      },
+      click: async (id, options = {}, subId) => {
+        const target = id
+          ? container.querySelector(subId ? `[data-sub-id="${subId}"]` : `[data-node-id="${id}"]`)
+          : svg
+        expect(target).not.toBeNull()
+        const init = {
+          bubbles: true,
+          button: 0,
+          pointerId: 1,
+          clientX: 1,
+          clientY: 0,
+          detail: 1,
+          ...options,
+        }
+        for (const type of ['pointerdown', 'pointermove', 'pointerup', 'click']) {
+          await act(async () =>
+            (type === 'pointermove' || type === 'pointerup' ? svg : target!).dispatchEvent(
+              new dom.PointerEvent(type, {
+                ...init,
+                clientX: init.clientX + (type === 'pointerdown' ? 0 : 1),
+              }) as unknown as Event,
+            ),
+          )
+        }
+      },
+    })
+  } finally {
+    await act(async () => root.unmount())
+    await advance(350)
+    Object.assign(globalThis, previous)
+    jest.useRealTimers()
+    await dom.happyDOM.close()
+    jest.useFakeTimers()
+  }
+}
+
+for (const kind of ['wall', 'elevator', 'tree']) {
+  test(`${kind}: Select parent excludes hierarchy containers`, async () => {
+    const def = nodeRegistry.get(kind)!
+    const parent = kind === 'wall' ? level : kind === 'elevator' ? building : site
+    const node = def.schema.parse({ ...def.defaults(), parentId: parent.id }) as AnyNode
+    seed([node])
+    select(node, '2d')
+    await withPlan(
+      async ({ container }) => {
+        expect(container.querySelector('[aria-label="Select parent"]')).toBeNull()
+        expect(useViewer.getState().selection.selectedIds).toEqual([node.id])
+      },
+      <foreignObject>
+        <RegistryActionContributions />
+      </foreignObject>,
+    )
+  })
+}
+
+function elementFixture() {
+  const node = ElementNode.parse({
+    bimClass: 'building-element-proxy',
+    parentId: level.id,
+    containedIn: level.id,
+    shapeSource: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
+    placements: {
+      generator: { kind: 'explicit' },
+      rows: ['one', 'two'].map((placementId, i) => ({ placementId, pose: [i * 3, 0, 0, 0, 0, 0] })),
+    },
+  })
+  seed([node])
+  select(node, '2d')
+  return node
+}
+
+test('Select parent steps from a sub-target to its owner before its selectable parent', async () => {
+  const node = elementFixture()
+  useViewer.getState().setSelection({ selectedIds: [node.id], selectedSubId: `${node.id}#one` })
+  await withPlan(
+    async ({ container }) => {
+      const button = container.querySelector('[aria-label="Select parent"]') as HTMLButtonElement
+      expect(button).not.toBeNull()
+      await act(async () => button.click())
+      expect(useViewer.getState().selection.selectedIds).toEqual([node.id])
+      expect(useViewer.getState().selectedSubId).toBeNull()
+      expect(container.querySelector('[aria-label="Select parent"]')).toBeNull()
+    },
+    <foreignObject>
+      <RegistryActionContributions />
+    </foreignObject>,
+  )
+})
+
+for (const initial of [null, 'one'])
+  test(`2d sub-selection switches from ${initial ?? 'owner'} without pickup`, async () => {
+    const node = elementFixture()
+    useViewer.getState().setSelection({
+      selectedIds: [node.id],
+      selectedSubId: initial ? `${node.id}#${initial}` : null,
+    })
+    await withPlan(async ({ click }) => {
+      await click(node.id, {}, `${node.id}#two`)
+      expect(getMovingNode()).toBeNull()
+      expect(useViewer.getState().selection.selectedIds).toEqual([node.id])
+      expect(useViewer.getState().selectedSubId).toBe(`${node.id}#two`)
+    })
+  })
+
+for (const guard of ['read-only', 'edit', 'delete', 'alt', 'shift', 'ctrl', 'meta', 'multi'])
+  test(`2d body pickup respects ${guard}`, async () => {
+    const { node, host } = fixture('door')
+    select(node, '2d')
+    if (guard === 'read-only') useScene.setState({ readOnly: true })
+    if (guard === 'edit' || guard === 'delete') useEditor.setState({ mode: guard })
+    if (guard === 'multi') useViewer.getState().setSelection({ selectedIds: [node.id, host.id] })
+    const before = snapshot()
+    await withPlan(async ({ click }) => {
+      await click(node.id, { [`${guard}Key`]: true })
+      expect(getMovingNode()).toBeNull()
+      if (guard === 'delete') expect(useScene.getState().nodes[node.id]).toBeUndefined()
+      else expect(snapshot()).toBe(before)
+    })
+  })
+
+for (const kind of ['dormer', 'pipe-segment', 'duct-segment', 'pipe-fitting', 'duct-fitting'])
+  test(`${kind}: 2d body clicks do not enter an unsupported generic move`, async () => {
+    const def = nodeRegistry.get(kind)!
+    const roof = RoofNode.parse({ parentId: level.id })
+    const segment = RoofSegmentNode.parse({ parentId: roof.id })
+    const node = def.schema.parse({
+      ...def.defaults(),
+      parentId: kind === 'dormer' ? segment.id : level.id,
+    }) as AnyNode
+    seed([roof, segment, node])
+    select(node, '2d')
+    await withPlan(async ({ click }) => {
+      await click(node.id)
+      expect(getMovingNode()).toBeNull()
+      expect(useViewer.getState().selection.selectedIds).toEqual([node.id])
+    })
+  })
+
+test('2d pickup checks the resolved parent lock before sound, origin or selection changes', async () => {
+  const parent = CabinetNode.parse({
+    parentId: level.id,
+    metadata: { nodeSelectionProxyId: 'cabinet-module_locked' },
+  })
+  const node = CabinetModuleNode.parse({ parentId: parent.id })
+  seed([parent, node])
+  select(node, '2d')
+  let sounds = 0
+  const onSound = () => {
+    sounds++
+  }
+  sfxEmitter.on('sfx:item-pick', onSound)
+  try {
+    await withPlan(async ({ click }) => {
+      await click(node.id)
+      expect(getMovingNode()).toBeNull()
+      expect(sounds).toBe(0)
+      expect(useEditor.getState().movingNodeOrigin).toBe('3d')
+      expect(useViewer.getState().selection.selectedIds).toEqual([node.id])
+    })
+  } finally {
+    sfxEmitter.off('sfx:item-pick', onSound)
+  }
+})
+
+for (const kind of ['wall', 'beam'])
+  test(`${kind} 2d: the real mover survives pickup jitter and commits a later click`, async () => {
+    const def = nodeRegistry.get(kind)!
+    const node = def.schema.parse({
+      ...def.defaults(),
+      parentId: level.id,
+      start: [0, 0],
+      end: [8, 0],
+    }) as AnyNode
+    seed([node])
+    select(node, '2d')
+    useEditor.setState({ phase: 'building' })
+    const renderer = await mount(<Scene />)
+    try {
+      await withPlan(async ({ click, move }) => {
+        const before = snapshot()
+        await click(node.id)
+        expect(getMovingNode()?.id).toBe(node.id)
+        expect(snapshot()).toBe(before)
+        await move(1, 0)
+        await click(null, { clientX: 3, clientY: 1 })
+        expect(getMovingNode()).toBeNull()
+        expect(snapshot()).not.toBe(before)
+        expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+        await act(async () => useScene.temporal.getState().undo())
+        expect(snapshot()).toBe(before)
+      })
+    } finally {
+      await renderer.unmount()
+    }
+  })
+
+for (const interruption of ['pointerup', 'pointercancel', 'Escape', 'selection', 'mode', 'tool'])
+  test(`2d pickup gesture dies on ${interruption} before a later label click`, async () => {
+    const { node, host } = fixture('door')
+    select(node, '2d')
+    const renderer = await mount(<></>)
+    await withPlan(async ({ container, pointer, key }) => {
+      await renderer.update(<Scene />)
+      const previousMode = useFloorplanMode.getState().mode
+      await act(async () => useFloorplanMode.setState({ mode: 'expert' }))
+      try {
+        const before = snapshot()
+        await pointer('pointerdown', node.id)
+        if (interruption === 'pointerup' || interruption === 'pointercancel') {
+          await pointer(interruption, null)
+          if (interruption === 'pointerup') await advance(501)
+        } else if (interruption === 'Escape') await key('Escape')
+        else if (interruption === 'selection') {
+          await act(async () => useViewer.getState().setSelection({ selectedIds: [host.id] }))
+        } else {
+          await act(async () =>
+            useEditor.setState(interruption === 'mode' ? { mode: 'edit' } : { tool: 'wall' }),
+          )
+          await act(async () => useEditor.setState({ mode: 'select', tool: null }))
+        }
+        // Returning to the original selection must not revive an old press.
+        if (interruption === 'Escape' || interruption === 'selection') {
+          await act(async () => useViewer.getState().setSelection({ selectedIds: [node.id] }))
+        }
+        const label = container.querySelector(
+          `[data-node-id="${node.id}"] [data-floorplan-annotation-screen-upright]`,
+        )!
+        expect(label).not.toBeNull()
+        await pointer('click', label)
+        expect(getMovingNode()).toBeNull()
+        expect(useViewer.getState().selection.selectedIds).toEqual([node.id])
+        expect(snapshot()).toBe(before)
+      } finally {
+        await renderer.unmount()
+        await act(async () => useFloorplanMode.setState({ mode: previousMode }))
+      }
+    })
+  })
+
+for (const modifier of ['shiftKey', 'ctrlKey', 'metaKey', 'altKey'])
+  test(`2d pickup ignores ${modifier} added before release without changing selection or eating the next click`, async () => {
+    const { node } = fixture('door')
+    select(node, '2d')
+    const renderer = await mount(<></>)
+    await withPlan(async ({ container, pointer }) => {
+      await renderer.update(<Scene />)
+      try {
+        await pointer('pointerdown', node.id)
+        await pointer('pointerup', null, { [modifier]: true })
+        await pointer('click', node.id, { [modifier]: true })
+        expect(getMovingNode()).toBeNull()
+        expect(useViewer.getState().selection.selectedIds).toEqual([node.id])
+        const button = document.createElement('button')
+        container.appendChild(button)
+        let clicks = 0
+        button.addEventListener('click', () => clicks++)
+        await act(async () => button.click())
+        expect(clicks).toBe(1)
+      } finally {
+        await renderer.unmount()
+      }
+    })
+  })
+
+for (const interruption of ['Escape', 'selection', 'mode', 'tool'])
+  test(`2d pickup ignores a click after ${interruption} during the press`, async () => {
+    const { node, host } = fixture('door')
+    select(node, '2d')
+    const renderer = await mount(<></>)
+    await withPlan(async ({ pointer, key }) => {
+      await renderer.update(<Scene />)
+      try {
+        await pointer('pointerdown', node.id)
+        if (interruption === 'Escape') await key('Escape')
+        else if (interruption === 'selection') {
+          await act(async () => useViewer.getState().setSelection({ selectedIds: [host.id] }))
+        } else {
+          await act(async () =>
+            useEditor.setState(interruption === 'mode' ? { mode: 'edit' } : { tool: 'wall' }),
+          )
+          await act(async () => useEditor.setState({ mode: 'select', tool: null }))
+        }
+        const selected = useViewer.getState().selection.selectedIds
+        await pointer('pointerup', null)
+        await pointer('click', node.id)
+        expect(getMovingNode()).toBeNull()
+        expect(useViewer.getState().selection.selectedIds).toEqual(selected)
+      } finally {
+        await renderer.unmount()
+      }
+    })
+  })
+
+test('2d double-click on an unselected node selects without pickup', async () => {
+  const { node } = fixture('door')
+  select(node, '2d')
+  useViewer.getState().setSelection({ selectedIds: [] })
+  const renderer = await mount(<></>)
+  await withPlan(async ({ click }) => {
+    await renderer.update(<Scene />)
+    try {
+      await click(node.id, { detail: 1 })
+      await advance(150)
+      await click(node.id, { detail: 2 })
+      expect(getMovingNode()).toBeNull()
+      expect(useViewer.getState().selection.selectedIds).toEqual([node.id])
+    } finally {
+      await renderer.unmount()
+    }
+  })
+})
+
+for (const travel of [4, 5, 300])
+  test(`2d selected slab pickup respects ${travel} px travel`, async () => {
+    const node = SlabNode.parse({
+      parentId: level.id,
+      polygon: [
+        [0, 0],
+        [400, 0],
+        [400, 400],
+        [0, 400],
+      ],
+    })
+    seed([node])
+    select(node, '2d')
+    const renderer = await mount(<></>)
+    await withPlan(async ({ pointer }) => {
+      await renderer.update(<Scene />)
+      try {
+        const before = snapshot()
+        await pointer('pointerdown', node.id, { clientX: 0 })
+        await pointer('pointermove', null, { clientX: travel })
+        await pointer('pointerup', null, { clientX: travel })
+        await pointer('click', node.id, { clientX: travel })
+        expect(getMovingNode()?.id ?? null).toBe(travel <= 4 ? node.id : null)
+        expect(snapshot()).toBe(before)
+      } finally {
+        await renderer.unmount()
+      }
+    })
+  })
+
+for (const field of ['input', 'textarea', 'contenteditable', 'select', 'combobox', 'textbox'])
+  test(`2d directDrag pickup releases ${field} focus so R rotates and Escape cancels`, async () => {
+    const def = nodeRegistry.get('procedural-item')!
+    const node = def.schema.parse({ ...def.defaults(), parentId: level.id }) as AnyNode
+    seed([node])
+    select(node, '2d')
+    const renderer = await mount(<></>)
+    await withPlan(async ({ container, click, move, key }) => {
+      await renderer.update(<Scene />)
+      try {
+        const customField = ['contenteditable', 'combobox', 'textbox'].includes(field)
+        const input = document.createElement(customField ? 'div' : field)
+        if (customField) input.tabIndex = 0
+        if (field === 'combobox' || field === 'textbox') input.setAttribute('role', field)
+        if (field === 'contenteditable') {
+          input.contentEditable = 'true'
+          input.tabIndex = 0
+        }
+        container.appendChild(input)
+        input.focus()
+        expect(document.activeElement === input).toBe(true)
+        const before = snapshot()
+        await click(node.id)
+        expect(getMovingNode()?.id).toBe(node.id)
+        expect(document.activeElement === input).toBe(false)
+        await move(2, 1)
+        const rotation = (usePlacementPreview.getState().node as any)?.rotation?.[1] ?? 0
+        await key('r')
+        expect((usePlacementPreview.getState().node as any)?.rotation?.[1]).toBeCloseTo(
+          rotation + Math.PI / 4,
+        )
+        expect(snapshot()).toBe(before)
+        await key('Escape')
+        expect(getMovingNode()).toBeNull()
+        expect(snapshot()).toBe(before)
+      } finally {
+        await renderer.unmount()
+      }
+    })
+  })
+
+for (const boundary of ['pointer', 'entry', 'new press'])
+  test(`2d pickup requires the same gesture ${boundary}`, async () => {
+    const { node, host } = fixture('door')
+    select(node, '2d')
+    const renderer = await mount(<></>)
+    await withPlan(async ({ pointer }) => {
+      await renderer.update(<Scene />)
+      try {
+        await pointer('pointerdown', node.id)
+        if (boundary === 'new press') await pointer('pointerdown', null)
+        await pointer('pointerup', null)
+        await pointer('click', boundary === 'entry' ? host.id : node.id, {
+          pointerId: boundary === 'pointer' ? 2 : 1,
+        })
+        expect(getMovingNode()).toBeNull()
+        expect(useViewer.getState().selection.selectedIds).toEqual([node.id])
+      } finally {
+        await renderer.unmount()
+      }
+    })
+  })
+
+test('2d pickup requires the same sub-target on press and click', async () => {
+  const node = elementFixture()
+  useViewer.getState().setSelection({ selectedIds: [node.id], selectedSubId: `${node.id}#one` })
+  const renderer = await mount(<></>)
+  await withPlan(async ({ container, pointer }) => {
+    await renderer.update(<Scene />)
+    try {
+      await pointer('pointerdown', container.querySelector(`[data-sub-id="${node.id}#one"]`)!)
+      await pointer('pointerup', null)
+      await pointer('click', container.querySelector(`[data-sub-id="${node.id}#two"]`)!)
+      expect(getMovingNode()).toBeNull()
+      expect(useViewer.getState().selectedSubId).toBe(`${node.id}#one`)
+    } finally {
+      await renderer.unmount()
+    }
+  })
+})
+
+for (const kind of ['door', 'procedural-item'])
+  test(`${kind} 2d: cancelled release cannot arm a later click`, async () => {
+    const node =
+      kind === 'door'
+        ? fixture(kind).node
+        : (nodeRegistry
+            .get(kind)!
+            .schema.parse({ ...nodeRegistry.get(kind)!.defaults(), parentId: level.id }) as AnyNode)
+    if (kind !== 'door') seed([node])
+    select(node, '2d')
+    const renderer = await mount(<></>)
+    await withPlan(async ({ pointer }) => {
+      await renderer.update(<Scene />)
+      try {
+        await pointer('pointerdown', node.id)
+        await pointer('pointercancel', null)
+        await pointer('click', node.id)
+        expect(getMovingNode()).toBeNull()
+        expect(useViewer.getState().selection.selectedIds).toEqual([node.id])
+      } finally {
+        await renderer.unmount()
+      }
+    })
+  })
+
+test('2d pickup release timer preserves a newer press', async () => {
+  const { node } = fixture('door')
+  select(node, '2d')
+  const renderer = await mount(<></>)
+  await withPlan(async ({ pointer }) => {
+    await renderer.update(<Scene />)
+    try {
+      await pointer('pointerdown', node.id)
+      await pointer('pointerup', null)
+      await pointer('pointerdown', node.id, { pointerId: 2 })
+      await advance(501)
+      await pointer('pointerup', null, { pointerId: 2 })
+      await pointer('click', node.id, { pointerId: 2 })
+      expect(getMovingNode()?.id).toBe(node.id)
+    } finally {
+      await renderer.unmount()
+    }
+  })
+})
+
+test('2d Escape clears the pickup gesture even when a text field owns selection shortcuts', async () => {
+  const { node } = fixture('door')
+  select(node, '2d')
+  const renderer = await mount(<></>)
+  await withPlan(async ({ container, pointer, key }) => {
+    await renderer.update(<Scene />)
+    try {
+      const input = document.createElement('input')
+      container.appendChild(input)
+      input.focus()
+      await pointer('pointerdown', node.id)
+      await key('Escape')
+      expect(useViewer.getState().selection.selectedIds).toEqual([node.id])
+      await pointer('pointerup', null)
+      await pointer('click', node.id)
+      expect(getMovingNode()).toBeNull()
+    } finally {
+      await renderer.unmount()
+    }
+  })
+})
+
+test('2d pickup accepts a MouseEvent click without pointer identity', async () => {
+  const { node } = fixture('door')
+  select(node, '2d')
+  const renderer = await mount(<></>)
+  await withPlan(async ({ pointer, mouseClick }) => {
+    await renderer.update(<Scene />)
+    try {
+      await pointer('pointerdown', node.id)
+      await pointer('pointerup', null)
+      await mouseClick(node.id)
+      expect(getMovingNode()?.id).toBe(node.id)
+    } finally {
+      await renderer.unmount()
+    }
+  })
+})
+
+for (const delay of [1, 499, 501])
+  test(`2d pickup click ${delay} ms after release respects the release window`, async () => {
+    const { node } = fixture('door')
+    select(node, '2d')
+    const renderer = await mount(<></>)
+    await withPlan(async ({ pointer, mouseClick }) => {
+      await renderer.update(<Scene />)
+      try {
+        const before = snapshot()
+        await pointer('pointerdown', node.id, { pointerType: 'touch' })
+        await advance(600)
+        await pointer('pointerup', null, { pointerType: 'touch' })
+        let timerRan = false
+        setTimeout(() => {
+          timerRan = true
+        }, 0)
+        await advance(delay)
+        expect(timerRan).toBe(true)
+        await mouseClick(node.id)
+        expect(getMovingNode()?.id ?? null).toBe(delay < 500 ? node.id : null)
+        expect(snapshot()).toBe(before)
+      } finally {
+        await renderer.unmount()
+      }
+    })
+  })
+
+for (const modifier of ['metaKey', 'ctrlKey', 'shiftKey'])
+  for (const outcome of ['click', 'drag', 'Escape before drag', 'pointercancel'])
+    test(`2d directDrag ${modifier} preserves selection on press until ${outcome}`, async () => {
+      const def = nodeRegistry.get('procedural-item')!
+      const node = def.schema.parse({ ...def.defaults(), parentId: level.id }) as AnyNode
+      seed([node])
+      select(node, '2d')
+      const renderer = await mount(<></>)
+      await withPlan(async ({ pointer, key }) => {
+        await renderer.update(<Scene />)
+        try {
+          const before = snapshot()
+          await pointer('pointerdown', node.id, { [modifier]: true })
+          expect(useViewer.getState().selection.selectedIds).toEqual([node.id])
+          expect(getMovingNode()).toBeNull()
+          await pointer('pointermove', null, { clientX: 3, [modifier]: true })
+          expect(useViewer.getState().selection.selectedIds).toEqual([node.id])
+          if (outcome === 'drag') {
+            await pointer('pointermove', null, { clientX: 6, [modifier]: true })
+            expect(getMovingNode()?.id).toBe(node.id)
+            await key('Escape')
+          } else if (outcome === 'Escape before drag') {
+            await key('Escape')
+            await pointer('pointermove', null, { clientX: 6, [modifier]: true })
+          } else if (outcome === 'pointercancel') {
+            await pointer('pointercancel', null)
+          }
+          await pointer('pointerup', null, { [modifier]: true })
+          await pointer('click', node.id, { [modifier]: true })
+          expect(getMovingNode()).toBeNull()
+          expect(useViewer.getState().selection.selectedIds).toEqual(
+            outcome === 'click' ? [] : [node.id],
+          )
+          expect(snapshot()).toBe(before)
+        } finally {
+          await renderer.unmount()
+        }
+      })
+    })
+
+test('2d Shift directDrag defers adding an unselected item until release', async () => {
+  const def = nodeRegistry.get('procedural-item')!
+  const node = def.schema.parse({ ...def.defaults(), parentId: level.id }) as AnyNode
+  const other = def.schema.parse({ ...def.defaults(), parentId: level.id }) as AnyNode
+  seed([node, other])
+  select(other, '2d')
+  const renderer = await mount(<></>)
+  await withPlan(async ({ pointer }) => {
+    await renderer.update(<Scene />)
+    try {
+      await pointer('pointerdown', node.id, { shiftKey: true })
+      expect(useViewer.getState().selection.selectedIds).toEqual([other.id])
+      await pointer('pointerup', null, { shiftKey: true })
+      await pointer('click', node.id, { shiftKey: true })
+      expect(useViewer.getState().selection.selectedIds).toEqual([other.id, node.id])
+      expect(getMovingNode()).toBeNull()
+    } finally {
+      await renderer.unmount()
+    }
+  })
+})

@@ -32,6 +32,7 @@ import { ErrorBoundary } from '../primitives/error-boundary'
 import { useInRightStack } from '../right-stack'
 import { CollectionsPopover } from './collections/collections-popover'
 import { renderExtensionIcon, useInspectorExtensions } from './inspector-extensions'
+import { PortLinkRows } from './port-link-controls'
 import { IntentActiveBindingsSection, IntentSectionTopRow } from './intent-binding-controls'
 
 const DRAG_MARGIN = 8
@@ -453,6 +454,7 @@ export function PanelWrapper({
               <IntentPanelContext.Provider value={intentPanelContextValue}>
                 {children}
               </IntentPanelContext.Provider>
+              <PortLinkRows nodeId={intentNodeId} />
               <IntentActiveBindingsSection
                 nodeIds={inspectedIds}
                 topHandledByParametrics={intentTopHandled}

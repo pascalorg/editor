@@ -18,6 +18,7 @@ export const pipeFittingRenderDefinition: NodeRenderDefinition<typeof PipeFittin
   category: 'utility',
   distributionRole: 'fitting',
   defaults: () => ({
+    links: [],
     object: 'node',
     parentId: null,
     visible: true,

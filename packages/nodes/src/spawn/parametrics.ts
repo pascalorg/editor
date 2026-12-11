@@ -1,26 +1,76 @@
-import type { ParametricDescriptor } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type ParametricDescriptor,
+  relativeSurfaceFrame,
+  surfaceCoordinates,
+  worldPoses,
+} from '@pascal-app/core'
 import type { SpawnNode } from './schema'
 
-/**
- * Inspector descriptor for spawn. Tiny — spawn has only position + rotation,
- * and Phase 4 will auto-render a 3-component vec3 + a yaw scalar from this.
- */
 export const spawnParametrics: ParametricDescriptor<SpawnNode> = {
+  derive: (next, patch, previous, nodes = {}) => {
+    const binding = previous?.surfaceBinding ?? next.surfaceBinding
+    if (!('position' in patch) || !binding) return {}
+    const host = nodes[binding.target]
+    if (!host) return {}
+    const get = (id: string) => nodes[id] as AnyNode | undefined
+    try {
+      let local: [number, number, number] = [...next.position]
+      if (binding.target !== next.parentId) {
+        const poses = worldPoses(nodes as Record<string, AnyNode>, {
+          explicitParents: true,
+          builtinOnly: true,
+        })
+        const parentPose = next.parentId ? poses.pose(next.parentId) : undefined
+        const worldPos: [number, number, number] = parentPose
+          ? [
+              parentPose.position[0] +
+                parentPose.axes[0][0] * local[0] +
+                parentPose.axes[1][0] * local[1] +
+                parentPose.axes[2][0] * local[2],
+              parentPose.position[1] +
+                parentPose.axes[0][1] * local[0] +
+                parentPose.axes[1][1] * local[1] +
+                parentPose.axes[2][1] * local[2],
+              parentPose.position[2] +
+                parentPose.axes[0][2] * local[0] +
+                parentPose.axes[1][2] * local[1] +
+                parentPose.axes[2][2] * local[2],
+            ]
+          : local
+        const hostPose = poses.pose(host.id)
+        if (hostPose) {
+          local = relativeSurfaceFrame(
+            {
+              position: worldPos,
+              axes: [
+                [1, 0, 0],
+                [0, 1, 0],
+                [0, 0, 1],
+              ],
+            },
+            hostPose,
+          ).position
+        }
+      }
+      const coords = surfaceCoordinates(host, binding.feature, local, get)
+      return {
+        surfaceBinding: {
+          ...binding,
+          ...coords,
+        },
+      }
+    } catch {
+      return { surfaceBinding: undefined }
+    }
+  },
   groups: [
     {
       label: 'Transform',
       fields: [
         { key: 'position', kind: 'vec3' },
-        // rotation on spawn is a scalar yaw (not vec3). Phase 4 will support a
-        // 'scalar-angle' kind; for now we expose it as a number with unit.
-        { key: 'rotation', kind: 'number', unit: 'rad', step: Math.PI / 12 },
+        { key: 'rotation', kind: 'number', unit: 'rad', step: Math.PI / 180, default: 0 },
       ],
     },
   ],
-  // Stage E — kind-owned panel. Spawn has a derived position +
-  // rotation-degrees binding (legacy SpawnPanel converts radians to
-  // degrees in the slider and uses `useLiveTransforms` for smooth yaw
-  // dragging). Auto-inspector doesn't express the deg ↔ rad
-  // transform or the live-yaw preview yet — kept as a custom panel.
-  customPanel: () => import('./panel'),
 }

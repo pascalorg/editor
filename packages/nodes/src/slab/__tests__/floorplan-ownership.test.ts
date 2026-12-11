@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import { type FloorplanGeometry, type GeometryContext, SlabNode } from '@pascal-app/core'
+import { slabDefinition } from '../definition'
 import { buildSlabFloorplan, slabOutlineEditable } from '../floorplan'
 
 // UX round point 4: a floor plate's outline and room-cut holes follow the rooms,
@@ -44,7 +45,14 @@ test('a hand-drawn slab keeps its outline and hole handles; floor plates have no
   expect(slabOutlineEditable(manual)).toBe(true)
   expect(slabOutlineEditable(base)).toBe(false)
   expect(slabOutlineEditable(platform)).toBe(false)
-  expect(handles(buildSlabFloorplan(manual, context))).toBeGreaterThan(0)
+  const descriptors = (node: SlabNode) =>
+    typeof slabDefinition.handles === 'function' ? slabDefinition.handles(node) : []
+  expect(
+    descriptors(manual).filter((handle) => handle.kind === 'point' && handle.list),
+  ).toHaveLength(8)
+  expect(descriptors(base).filter((handle) => handle.kind === 'point')).toHaveLength(0)
+  expect(descriptors(platform).filter((handle) => handle.kind === 'point')).toHaveLength(0)
+  expect(handles(buildSlabFloorplan(manual, context))).toBe(0)
   expect(handles(buildSlabFloorplan(base, context))).toBe(0)
   expect(handles(buildSlabFloorplan(platform, context))).toBe(0)
 })

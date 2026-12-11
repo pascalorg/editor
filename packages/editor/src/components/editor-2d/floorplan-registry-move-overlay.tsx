@@ -29,6 +29,7 @@ import {
 import { nodeLevelFrame } from '@pascal-app/core/procedural-items'
 import { isTypingTarget, useViewer } from '@pascal-app/viewer'
 import { useEffect, useMemo } from 'react'
+import { startFloorplanGesture } from '../../lib/floorplan-gesture'
 import { commitFreshPlacementSubtree } from '../../lib/fresh-planar-placement'
 import { isHistoryShortcut } from '../../lib/history'
 import {
@@ -98,7 +99,7 @@ export function FloorplanRegistryMoveOverlay() {
   const setMovingNodeOrigin = useEditor((s) => s.setMovingNodeOrigin)
 
   const def = movingNode ? nodeRegistry.get(movingNode.type) : null
-  const isActive = !!movingNode && !!def?.floorplan
+  const isActive = !!movingNode && !!def?.floorplan && !def.placement
   const hasMoveTarget = !!def?.floorplanMoveTarget
 
   useEffect(() => {
@@ -147,14 +148,17 @@ export function FloorplanRegistryMoveOverlay() {
     // ── Path 1 — kind-owned `floorplanMoveTarget` ───────────────────
     if (hasMoveTarget && def?.floorplanMoveTarget) {
       const sceneNodes = useScene.getState().nodes
-      const sceneApi = createSceneApi(useScene)
-      const session: FloorplanMoveTargetSession = (
-        def.floorplanMoveTarget as (a: {
-          node: AnyNode
-          nodes: Record<AnyNodeId, AnyNode>
-          sceneApi: ReturnType<typeof createSceneApi>
-        }) => FloorplanMoveTargetSession
-      )({ node: movingNode, nodes: sceneNodes, sceneApi })
+      const session = startFloorplanGesture(
+        (sceneApi) =>
+          (
+            def.floorplanMoveTarget as (a: {
+              node: AnyNode
+              nodes: Record<AnyNodeId, AnyNode>
+              sceneApi: ReturnType<typeof createSceneApi>
+            }) => FloorplanMoveTargetSession
+          )({ node: movingNode, nodes: sceneNodes, sceneApi }),
+        movingNode.id,
+      )
 
       const initialAffectedIds = session.affectedIds.filter((id) => sceneNodes[id])
 
@@ -370,6 +374,8 @@ export function FloorplanRegistryMoveOverlay() {
               )
             : null
           if (!committedId) return false
+          // The placement is committed: close the gesture so teardown's cancel is a no-op.
+          session.end()
           setMovingNodeOrigin('2d')
           if (atomicPreview) {
             for (const id of session.affectedIds) {
@@ -450,6 +456,8 @@ export function FloorplanRegistryMoveOverlay() {
             useScene.getState().updateNodes(finalUpdates)
             endTransientMarkers()
           })
+          // Committed outside the runner: close it so teardown's cancel is a no-op.
+          session.end()
           sfxEmitter.emit('sfx:item-place')
           // Re-select the moved node(s) — mirrors the legacy 3D move
           // tool. The action menu cleared selection on Move click so
@@ -627,6 +635,7 @@ export function FloorplanRegistryMoveOverlay() {
         // The wall session's `commit()` already clears them on the
         // happy path; this just covers the rest.
         useWallMoveGhosts.getState().clear()
+        session.cancel?.()
       }
     }
 

@@ -56,7 +56,14 @@ export function floorItemFit(
     const fits = (a: number, b: number) => a <= room.width && b <= room.depth
     if (!fits(width, depth) && !fits(depth, width)) return { code: 'too_large_for_room', room }
   }
-  const doors = item.doors ?? collectDoorKeepouts(Object.values(nodes), { levelId: item.levelId })
+  const walls = queryNodes(nodes, { type: 'wall', parentId: item.levelId })
+  const level = nodes[item.levelId]
+  const doors =
+    item.doors ??
+    collectDoorKeepouts(
+      [...(level ? [level] : []), ...walls, ...queryNodes(nodes, { type: 'door' })],
+      { levelId: item.levelId },
+    )
   const footprint = itemPlanAabb(
     [item.x, 0, item.z],
     item.dimensions as number[] | undefined,

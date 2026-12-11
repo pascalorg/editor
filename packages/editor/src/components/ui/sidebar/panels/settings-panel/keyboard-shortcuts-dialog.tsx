@@ -30,7 +30,7 @@ const SHORTCUT_CATEGORIES: ShortcutCategory[] = [
   {
     title: /* i18n */ {
       id: 'editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.editorNavigation',
-      message: 'Editor Navigation',
+      message: 'Editor navigation',
     },
     shortcuts: [
       { keys: ['1'], action: 'Switch to Site' },
@@ -52,7 +52,7 @@ const SHORTCUT_CATEGORIES: ShortcutCategory[] = [
   {
     title: /* i18n */ {
       id: 'editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.modesHistory',
-      message: 'Modes & History',
+      message: 'Modes and history',
     },
     shortcuts: [
       { keys: TOOL_SHORTCUT_KEYS.select, action: 'Switch to Select mode' },
@@ -79,7 +79,7 @@ const SHORTCUT_CATEGORIES: ShortcutCategory[] = [
   {
     title: /* i18n */ {
       id: 'editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.buildTools',
-      message: 'Build Tools',
+      message: 'Build tools',
     },
     shortcuts: [
       {
@@ -168,30 +168,40 @@ const SHORTCUT_CATEGORIES: ShortcutCategory[] = [
   {
     title: /* i18n */ {
       id: 'editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.directManipulation',
-      message: 'Direct Manipulation',
+      message: 'Direct manipulation',
     },
     shortcuts: [
       {
-        keys: ['Cmd/Ctrl', 'Left click'],
-        action: 'Move the selected movable object under the cursor',
-        note: 'Drag in Select mode with a single object selected. Guided snapping and guides are enabled by default.',
+        keys: ['Drag'],
+        action: 'Move the selected movable object',
+        note: 'In Select mode, with a single object selected. Snapping and guides follow the current snapping mode.',
+      },
+      {
+        keys: ['Left click'],
+        action: 'Click a selected object again to pick it up',
+        note: 'With only that object selected, a plain click picks it up; it follows the cursor and the next click drops it. Esc puts it back.',
       },
       {
         keys: ['Cmd/Ctrl', 'Right click'],
         action: 'Rotate the selected object under the cursor',
-        note: 'Drag left or right in Select mode with a single object selected. Rotation snaps to 15° increments by default.',
+        note: 'Drag left or right in Select mode with a single object selected. Snaps to 15° steps while angle snapping is on.',
       },
       {
         keys: ['Cmd/Ctrl', 'Shift', 'Right click'],
         action: 'Rotate freely',
-        note: 'Hold Shift during the drag to bypass the 15° rotation increment.',
+        note: 'In the 3D view, hold Shift during the drag to bypass the 15° step. In the floor plan, tap Shift to set snapping to Off instead.',
+      },
+      {
+        keys: ['Alt'],
+        action: 'Rotate freely with the rotate handle',
+        note: 'Hold while dragging the rotate handle; it otherwise turns in 15° steps. Setting snapping to Off does the same.',
       },
     ],
   },
   {
     title: /* i18n */ {
       id: 'editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.drawingTools',
-      message: 'Drawing Tools',
+      message: 'Drawing and placement',
     },
     shortcuts: [
       // Shift and Ctrl each mean one thing held and another tapped, and only
@@ -209,35 +219,50 @@ const SHORTCUT_CATEGORIES: ShortcutCategory[] = [
       },
       {
         keys: ['Alt'],
-        action: 'Bypass snapping, angle constraints and collisions',
-        note: 'Hold during the active gesture; release to snap again. Passive guide or measurement feedback may stay visible.',
+        action: 'Place freely: no snapping, and past overlap and fit checks',
+        note: 'Hold during the active gesture; release to snap again. Wall and ceiling items still need a wall or ceiling.',
       },
       {
-        keys: ['Shift'],
-        action: 'Rotate freely, bypassing the default 15° rotation snap',
-        note: 'Hold while dragging a rotate handle or direct-rotation gesture.',
+        keys: ['R', 'T'],
+        action: 'While placing: rotate the object in 45° steps',
+        note: 'A door, window, gate or wall-mounted item flips to the other side of the wall with R instead, and a skylight does not turn.',
+      },
+      {
+        keys: ['O', 'L'],
+        action: 'While placing a door or window: cycle its type (O) and style (L)',
+        note: 'For a window, L works only while the type is Fixed.',
+      },
+      {
+        keys: ['V'],
+        action: 'While drawing a lineset or liquid line: switch to a vertical run',
+      },
+      {
+        keys: ['Enter'],
+        action: 'Finish the line or outline you are drawing',
+        note: 'With a length typed, Enter adds that point instead. Double-clicking also finishes, without adding a point at the second click.',
       },
     ],
   },
   {
     title: /* i18n */ {
       id: 'editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.itemPlacement',
-      message: 'Item Placement',
+      message: 'Placed objects',
     },
     shortcuts: [
       {
-        keys: ['R', 'T'],
-        action: 'Rotate item; with a door selected, R toggles open/closed and T closes',
+        keys: ['R'],
+        action: 'Rotate the selected object clockwise in 45° steps',
+        note: 'A door, window, gate or wall-mounted item flips to the other side of its wall instead; a placed skylight that opens opens or closes.',
+      },
+      {
+        keys: ['T'],
+        action: 'Rotate the selected object counter-clockwise in 45° steps',
+        note: 'Closes a placed skylight that opens. Does nothing on doors, windows, gates, wall-mounted items and fixed skylights.',
       },
       {
         keys: ['E'],
-        action:
-          'Operate the selected node — doors, windows, and cabinet doors/drawers animate open/closed',
-      },
-      {
-        keys: ['Shift'],
-        action: 'Temporarily bypass placement validation constraints',
-        note: 'Hold while placing.',
+        action: 'Operate the selected object',
+        note: 'Doors, operable windows and cabinet doors and drawers open or close.',
       },
     ],
   },

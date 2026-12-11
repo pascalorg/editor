@@ -42,16 +42,27 @@ const endpoint = (node: PipeTrapNode, portId = 'outlet', length = 2) => {
   const port = pipeTrapDefinition.ports!(node).find((p) => p.id === portId)!
   return port.position.map((v, i) => v + length * port.direction[i]!) as [number, number, number]
 }
-test('connects a rotated trap outlet using its profile and leaves the trap unchanged', () => {
+test('connects a rotated trap outlet using its profile and preserves the trap geometry and authors both link halves', () => {
   const node = trap(),
     nodes = scene(node),
     before = JSON.stringify(nodes)
   const result = edit(nodes, { nodeId: node.id, portId: 'outlet', end: endpoint(node) }, context)
   expect(JSON.stringify(nodes)).toBe(before)
-  expect(result.changes!.update).toBeUndefined()
   const pipe = result
     .changes!.create!.map((entry) => entry.node)
     .find((n): n is PipeSegmentNode => n.type === 'pipe-segment')!
+  expect(result.changes!.update).toEqual([
+    {
+      id: node.id,
+      data: { links: [{ port: 'outlet', target: pipe.id, targetPort: 'start', mode: 'linked' }] },
+    },
+  ])
+  expect(pipe.links).toContainEqual({
+    port: 'start',
+    target: node.id,
+    targetPort: 'outlet',
+    mode: 'linked',
+  })
   expect(pipe.path[0]).toEqual([...pipeTrapDefinition.ports!(node)[1]!.position])
   expect(pipe.diameter).toBe(1.5)
   expect(pipe.pipeMaterial).toBe('abs')
@@ -145,7 +156,9 @@ test('collar connection works through MCP and undoes as one edit', async () => {
       arguments: { nodeId: run.id, portId: 'outlet', end: endpoint(run), diameter: 3 },
     })
     expect(result.isError).not.toBe(true)
-    expect(bridge.getNodes()[run.id]).toEqual(run)
+    const connected = bridge.getNodes()[run.id] as PipeTrapNode
+    expect({ ...connected, links: [] }).toEqual(run)
+    expect(connected.links).toHaveLength(1)
     expect(
       Object.values(bridge.getNodes()).filter((node) => node.type === 'pipe-fitting'),
     ).toHaveLength(2)

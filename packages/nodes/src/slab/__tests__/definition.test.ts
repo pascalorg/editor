@@ -8,10 +8,9 @@ function getThicknessHandle(slab: SlabNode) {
       ? slabDefinition.handles(slab)
       : (slabDefinition.handles ?? [])
   const thicknessHandle = handles.find(
-    (handle) =>
-      handle.kind === 'linear-resize' && handle.axis === 'y' && handle.shape !== 'tracker',
+    (handle) => handle.kind === 'extent' && handle.axis === 'y' && handle.shape !== 'tracker',
   )
-  if (!(thicknessHandle && thicknessHandle.kind === 'linear-resize')) {
+  if (!(thicknessHandle && thicknessHandle.kind === 'extent')) {
     throw new Error('Missing slab thickness handle')
   }
   return thicknessHandle
@@ -27,10 +26,9 @@ function getBaseElevationHandle(slab: SlabNode) {
       ? slabDefinition.handles(slab)
       : (slabDefinition.handles ?? [])
   const baseHandle = handles.find(
-    (handle) =>
-      handle.kind === 'linear-resize' && handle.axis === 'y' && handle.shape === 'tracker',
+    (handle) => handle.kind === 'extent' && handle.axis === 'y' && handle.shape === 'tracker',
   )
-  if (!(baseHandle && baseHandle.kind === 'linear-resize')) {
+  if (!(baseHandle && baseHandle.kind === 'extent')) {
     throw new Error('Missing slab base elevation handle')
   }
   return baseHandle
@@ -162,7 +160,7 @@ describe('slabDefinition handles', () => {
     expect(preview.get(segment.id as AnyNodeId)?.height).toBeCloseTo(0.9)
   })
 
-  test('keeps recessed slabs on their depth control only', () => {
+  test('keeps recessed slabs on their depth control alongside shared outline points', () => {
     const slab = SlabNode.parse({
       elevation: -0.2,
       recessed: true,
@@ -177,12 +175,14 @@ describe('slabDefinition handles', () => {
       typeof slabDefinition.handles === 'function'
         ? slabDefinition.handles(slab)
         : (slabDefinition.handles ?? [])
-    const depthHandle = handles[0]
+    const extents = handles.filter((handle) => handle.kind === 'extent')
+    const depthHandle = extents[0]
 
-    expect(handles).toHaveLength(1)
+    expect(extents).toHaveLength(1)
+    expect(handles.some((handle) => handle.kind === 'point')).toBe(true)
     expect(handles.some((handle) => 'shape' in handle && handle.shape === 'tracker')).toBe(false)
-    expect(depthHandle?.kind).toBe('linear-resize')
-    if (depthHandle?.kind !== 'linear-resize') throw new Error('Missing slab depth handle')
+    expect(depthHandle?.kind).toBe('extent')
+    if (depthHandle?.kind !== 'extent') throw new Error('Missing slab depth handle')
     expect(depthHandle.currentValue(slab)).toBe(-0.2)
     expect(depthHandle.apply(slab, -0.35, {} as never)).toEqual({
       elevation: -0.35,

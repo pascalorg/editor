@@ -120,19 +120,6 @@ describe('a rock’s mesh', () => {
 
     expect(plan).toMatchObject({ kind: 'polygon', points: outline })
   })
-
-  test('offers a handle at every corner, midpoint and edge while selected, and none otherwise', () => {
-    const selected = { ...context, viewState: { selected: true } } as unknown as GeometryContext
-
-    const plan = buildRockFloorplan(rock(), selected)
-
-    const handles = plan?.kind === 'group' ? plan.children : []
-    const count = (kind: string) => handles.filter((child) => child.kind === kind).length
-    expect(count('endpoint-handle')).toBe(outline.length)
-    expect(count('midpoint-handle')).toBe(outline.length)
-    expect(count('edge-handle')).toBe(outline.length)
-    expect(buildRockFloorplan(rock(), context)?.kind).toBe('polygon')
-  })
 })
 
 /** Where a horizontal plane cuts the mesh: the end points of each triangle's slice, as plan points. */
@@ -231,19 +218,10 @@ describe('the rock material', () => {
 })
 
 describe('the rock definition', () => {
-  test('mounts the shared polygon editor for its footprint in 3D', async () => {
-    // Main dispatches selection affordances, not the lab's boundary-edit extension.
-    const tool = rockDefinition.affordanceTools?.selection
-
-    const module = await tool?.()
-
-    expect(typeof module?.default).toBe('function')
-  })
-
   test('is a Site element with a tool, a panel and a system', () => {
     expect(rockDefinition.kind).toBe('rock')
     expect(rockDefinition.capabilities.hostable?.parents).toEqual(['site'])
-    expect(rockDefinition.tool).toBeDefined()
+    expect(rockDefinition.placement?.family).toBe('place-on-surface')
     expect(rockDefinition.system).toBeDefined()
     expect(rockDefinition.parametrics?.groups.flatMap((g) => g.fields.map((f) => f.key))).toEqual(
       expect.arrayContaining([

@@ -1,33 +1,33 @@
-import type { AnyNode, LinearResizeHandle, RadialResizeHandle, SceneApi } from '@pascal-app/core'
+import type { AnyNode, ExtentHandle, SceneApi } from '@pascal-app/core'
 
 export function resolveLinearHandlePosition<N>(
-  descriptor: LinearResizeHandle<N> | RadialResizeHandle<N>,
+  descriptor: ExtentHandle<N>,
   node: N,
   scene: SceneApi,
   baseScale: number,
 ): readonly [number, number, number] {
   const position = descriptor.placement.position(node, scene)
-  const clearance = descriptor.kind === 'linear-resize' ? descriptor.placement.clearance : undefined
+  const clearance = descriptor.kind === 'extent' ? descriptor.placement.clearance : undefined
   if (!clearance) return position
   const index = descriptor.axis === 'x' ? 0 : descriptor.axis === 'y' ? 1 : 2
   const result: [number, number, number] = [...position]
-  const direction = descriptor.kind === 'linear-resize' ? (descriptor.direction ?? 1) : 1
+  const direction = descriptor.kind === 'extent' ? (descriptor.direction ?? 1) : 1
   const edge = clearance.edge(node, scene) + direction * clearance.distance * baseScale
   result[index] = direction === -1 ? Math.min(result[index], edge) : Math.max(result[index], edge)
   return result
 }
 
 export function resolveLinearHandleRotation<N>(
-  descriptor: LinearResizeHandle<N> | RadialResizeHandle<N>,
+  descriptor: ExtentHandle<N>,
   position: readonly [number, number, number],
 ): [number, number, number] {
-  const direction = descriptor.kind === 'linear-resize' ? descriptor.direction : undefined
+  const direction = descriptor.kind === 'extent' ? descriptor.direction : undefined
   if (descriptor.axis === 'y') {
     const sign = direction ?? (position[1] < 0 ? -1 : 1)
     return [0, Math.PI / 2, (sign * Math.PI) / 2]
   }
   const faceNormal =
-    descriptor.kind === 'linear-resize' && descriptor.axis === 'x' && descriptor.faceNormal
+    descriptor.kind === 'extent' && descriptor.axis === 'x' && descriptor.faceNormal
   return [faceNormal ? Math.PI / 2 : 0, 0, direction === -1 ? Math.PI : 0]
 }
 

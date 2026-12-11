@@ -2,9 +2,9 @@
 
 import { useViewer } from '@pascal-app/viewer'
 import { LocalizedHtml as Html } from '@pascal-app/viewer/ui'
-import { memo, useEffect, useLayoutEffect, useMemo } from 'react'
-import { BufferGeometry, Float32BufferAttribute, Line as ThreeLine } from 'three'
-import { LineBasicNodeMaterial } from 'three/webgpu'
+import { memo, useLayoutEffect, useMemo } from 'react'
+import { BoxGeometry, Mesh, Vector3 } from 'three'
+import { MeshBasicNodeMaterial } from 'three/webgpu'
 import { EDITOR_LAYER } from '../../lib/constants'
 import useOpeningGuides, {
   type OpeningGuide3D,
@@ -12,27 +12,31 @@ import useOpeningGuides, {
 } from '../../store/use-opening-guides'
 import { formatMeasurement } from './measurement-pill'
 
-const DIMENSION_COLOR = 0x81_8c_f8 // indigo — a neutral measurement
+const DIMENSION_COLOR = 0x4f_46_e5 // indigo-600 — a neutral measurement, dark enough for pale walls
 const ALIGN_COLOR = 0xef_44_44 // red — a snapped alignment (matches the 2D guide accent)
-const DIMENSION_PILL = '#6366f1'
+const DIMENSION_PILL = '#4f46e5'
 const BADGE_PILL = '#ec4899' // pink — matches the 2D equal-spacing badge
 
 // Shared depth-test-off materials so the guides read on top of the wall and
 // don't rebuild GPU buffers as guides churn during a drag.
-const dimensionMaterial = new LineBasicNodeMaterial({
+const dimensionMaterial = new MeshBasicNodeMaterial({
   color: DIMENSION_COLOR,
   depthTest: false,
   depthWrite: false,
   toneMapped: false,
   transparent: true,
 })
-const alignMaterial = new LineBasicNodeMaterial({
+const alignMaterial = new MeshBasicNodeMaterial({
   color: ALIGN_COLOR,
   depthTest: false,
   depthWrite: false,
   toneMapped: false,
   transparent: true,
 })
+
+const ROD_GEOMETRY = new BoxGeometry(1, 1, 1)
+const ROD_WIDTH = 0.018 // metres
+const X_AXIS = new Vector3(1, 0, 0)
 
 const mid = (a: OpeningGuideVec3, b: OpeningGuideVec3): OpeningGuideVec3 => [
   (a[0] + b[0]) / 2,
@@ -121,33 +125,30 @@ function GuideSegment({
 }: {
   from: OpeningGuideVec3
   to: OpeningGuideVec3
-  material: LineBasicNodeMaterial
+  material: MeshBasicNodeMaterial
 }) {
-  // Build the THREE.Line once with a preallocated 2-point position buffer and
-  // mount it via <primitive> (the intrinsic <line> JSX element collides with
-  // React's SVG <line>). `material` is a module-level constant, so this memo
-  // runs exactly once per mounted slot; subsequent drag ticks mutate the
-  // existing buffer in place via the layout effect below rather than rebuilding
-  // the geometry, line, and GPU buffer every frame.
-  const { line, position } = useMemo(() => {
-    const position = new Float32BufferAttribute(new Float32Array(6), 3)
-    const geometry = new BufferGeometry()
-    geometry.setAttribute('position', position)
-    const line = new ThreeLine(geometry, material)
-    line.frustumCulled = false
-    line.layers.set(EDITOR_LAYER)
-    line.renderOrder = 1000
-    return { line, position }
+  // A thin rod rather than a 1 px line (WebGPU ignores line widths), so the guide reads
+  // against textured walls at any zoom. One mesh per slot; drag ticks only move it.
+  const mesh = useMemo(() => {
+    const rod = new Mesh(ROD_GEOMETRY, material)
+    rod.frustumCulled = false
+    rod.layers.set(EDITOR_LAYER)
+    rod.renderOrder = 1000
+    return rod
   }, [material])
 
   const [fx, fy, fz] = from
   const [tx, ty, tz] = to
   useLayoutEffect(() => {
-    position.setXYZ(0, fx, fy, fz)
-    position.setXYZ(1, tx, ty, tz)
-    position.needsUpdate = true
-  }, [position, fx, fy, fz, tx, ty, tz])
+    const direction = new Vector3(tx - fx, ty - fy, tz - fz)
+    const length = direction.length()
+    mesh.position.set((fx + tx) / 2, (fy + ty) / 2, (fz + tz) / 2)
+    mesh.quaternion.setFromUnitVectors(
+      X_AXIS,
+      length > 1e-9 ? direction.divideScalar(length) : X_AXIS,
+    )
+    mesh.scale.set(Math.max(length, 1e-6), ROD_WIDTH, ROD_WIDTH)
+  }, [mesh, fx, fy, fz, tx, ty, tz])
 
-  useEffect(() => () => line.geometry.dispose(), [line])
-  return <primitive object={line} />
+  return <primitive object={mesh} />
 }

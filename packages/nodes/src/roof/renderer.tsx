@@ -6,7 +6,7 @@ import {
   isIndependentRoofSegment,
   type RoofNode,
   roofFaceOf,
-  useLiveNodeOverrides,
+  useLiveNode,
   useRegistry,
   useRegistryVersion,
   useScene,
@@ -29,11 +29,7 @@ import { getRoofDebugMaterials, getRoofMaterials } from './roof-materials'
 
 export const RoofRenderer = ({ node: rawNode }: { node: RoofNode }) => {
   const ref = useRef<THREE.Group>(null!)
-  const liveOverride = useLiveNodeOverrides((s) => s.overrides.get(rawNode.id))
-  const node = useMemo<RoofNode>(
-    () => (liveOverride ? ({ ...rawNode, ...liveOverride } as RoofNode) : rawNode),
-    [rawNode, liveOverride],
-  )
+  const node = useLiveNode(rawNode)
 
   useRegistry(node.id, 'roof', ref)
   useLayoutEffect(() => {

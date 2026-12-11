@@ -67,6 +67,8 @@ test('cross-floor joints use world elevation', () => {
       [0, 2, 0],
     ],
   })
+  a.links = [{ port: 'end', target: b.id, targetPort: 'start', mode: 'linked' }]
+  b.links = [{ port: 'start', target: a.id, targetPort: 'end', mode: 'linked' }]
   const findings = checkDistributionSystems(scene(lower, upper, a, b))
   expect(findings.filter((finding) => finding.code === 'open-end')).toHaveLength(2)
   expect(findings.some((finding) => finding.code === 'disconnected-branch')).toBe(false)

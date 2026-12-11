@@ -1,5 +1,9 @@
-import type { CupolaNode as CupolaNodeType, HandleDescriptor } from '@pascal-app/core'
+import type {
+  CupolaNode as CupolaNodeType,
+  CanonicalHandleDescriptor as HandleDescriptor,
+} from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
+import { roofBindingFields } from '../shared/roof-binding-fields'
 import { cupolaPaint } from './paint'
 import { cupolaParametrics } from './parametrics'
 import type { CupolaNode } from './schema'
@@ -9,7 +13,6 @@ const SIDE_HANDLE_OFFSET = 0.3
 const HEIGHT_HANDLE_OFFSET = 0.25
 
 // Snug to the cupola corner so the rotate icon stays close to the item.
-const ROTATE_CORNER_OFFSET = 0.12
 
 const MIN_DIM = 0.3
 
@@ -23,7 +26,7 @@ function getBodyMidY(n: CupolaNodeType): number {
 // their centre on the ridge), so a single centred chevron per axis.
 function cupolaWidthHandle(): HandleDescriptor<CupolaNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'x',
     anchor: 'center',
     min: MIN_DIM,
@@ -37,7 +40,7 @@ function cupolaWidthHandle(): HandleDescriptor<CupolaNodeType> {
 
 function cupolaDepthHandle(): HandleDescriptor<CupolaNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'z',
     anchor: 'center',
     min: MIN_DIM,
@@ -51,7 +54,7 @@ function cupolaDepthHandle(): HandleDescriptor<CupolaNodeType> {
 
 function cupolaHeightHandle(): HandleDescriptor<CupolaNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     min: MIN_HEIGHT,
@@ -63,31 +66,6 @@ function cupolaHeightHandle(): HandleDescriptor<CupolaNodeType> {
   }
 }
 
-function cupolaRotateHandle(): HandleDescriptor<CupolaNodeType> {
-  return {
-    kind: 'arc-resize',
-    axis: 'angular',
-    shape: 'rotate',
-    apply: (initial, delta) => ({ rotation: (initial.rotation ?? 0) - delta }),
-    placement: {
-      position: (n) => [
-        n.width / 2 + ROTATE_CORNER_OFFSET,
-        getBodyMidY(n),
-        n.depth / 2 + ROTATE_CORNER_OFFSET,
-      ],
-      rotationY: () => -Math.PI / 4,
-    },
-    // Guide ring centred on the cupola, sized to pass through the corner
-    // icon so the icon rides the ring — matches solar-panel / skylight.
-    decoration: {
-      kind: 'ring',
-      radius: (n) =>
-        Math.hypot(n.width / 2 + ROTATE_CORNER_OFFSET, n.depth / 2 + ROTATE_CORNER_OFFSET),
-      y: (n) => getBodyMidY(n),
-    },
-  }
-}
-
 // `portal: 'grandparent'` on every handle — see box-vent's note. The cupola
 // rides the roof→segment→node frame chain, so the handle rig must too, or
 // the handles (and rotate arc) render offset from the cupola.
@@ -95,23 +73,20 @@ const cupolaHandles: HandleDescriptor<CupolaNodeType>[] = [
   cupolaWidthHandle(),
   cupolaDepthHandle(),
   cupolaHeightHandle(),
-  cupolaRotateHandle(),
 ].map((h): HandleDescriptor<CupolaNodeType> => ({ ...h, portal: 'grandparent' }))
 
 export const cupolaEditContribution: NodeEditContribution<typeof CupolaNode> = {
   snapProfile: 'item',
+  placement: {
+    placedFields: roofBindingFields,
+    family: 'place-on-surface',
+    options: { surfaces: ['roof'], pose: 'normal', parent: 'host' },
+  },
+
   capabilities: {
     paint: cupolaPaint,
   },
   parametrics: cupolaParametrics,
   handles: cupolaHandles,
   preview: () => import('./preview'),
-  tool: () => import('./tool'),
-  affordanceTools: {
-    move: () => import('./move-tool'),
-  },
-  toolHints: [
-    { key: 'Left click', label: 'Place cupola on roof' },
-    { key: 'Esc', label: 'Cancel' },
-  ],
 }

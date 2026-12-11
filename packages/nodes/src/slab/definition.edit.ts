@@ -1,10 +1,11 @@
 import {
   type AnyNode,
   type AnyNodeId,
-  type HandleDescriptor,
+  type CanonicalHandleDescriptor as HandleDescriptor,
   MIN_SLAB_THICKNESS,
   markSlabChangeDependents,
   pointInPolygon2D,
+  resolveSlabPlacementElevation,
   type SceneApi,
   type SlabNode as SlabNodeType,
   syncStairRises,
@@ -15,6 +16,7 @@ import {
   DRAFTING_SURFACE_EXTENSION_KEY,
   type DraftingSurfaceExtension,
   type FloorplanNodeExtension,
+  polygonPointHandles,
   publishStructuralElevationGuide,
   resolveStructuralElevationSnap,
 } from '@pascal-app/editor'
@@ -27,13 +29,6 @@ import {
   getSlabBaseElevation,
   slabElevationUpperBound,
 } from './elevation-limit'
-import {
-  slabAddVertexAffordance,
-  slabDeleteVertexAffordance,
-  slabMoveEdgeAffordance,
-  slabMoveVertexAffordance,
-} from './floorplan-affordances'
-import { slabFloorplanMoveTarget } from './floorplan-move'
 import { slabPaint } from './paint'
 import { slabParametrics } from './parametrics'
 import type { SlabNode } from './schema'
@@ -145,7 +140,7 @@ function slabChangePreviewOverrides(
 
 function slabRecessedDepthHandle(): HandleDescriptor<SlabNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     min: MIN_SLAB_ELEVATION,
@@ -175,7 +170,7 @@ function slabRecessedDepthHandle(): HandleDescriptor<SlabNodeType> {
 
 function slabThicknessHandle(): HandleDescriptor<SlabNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     min: MIN_SLAB_THICKNESS,
@@ -215,7 +210,7 @@ function slabThicknessHandle(): HandleDescriptor<SlabNodeType> {
 
 function slabBaseElevationHandle(): HandleDescriptor<SlabNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     shape: 'tracker',
@@ -249,9 +244,17 @@ function slabHandles(node: SlabNodeType): HandleDescriptor<SlabNodeType>[] {
   // ground, drawn by the editor's footprint height handle; room plates are
   // reached through their room. Only user-drawn slabs keep these handles.
   if (node.plateRole) return []
-  return node.recessed
-    ? [slabRecessedDepthHandle()]
-    : [slabThicknessHandle(), slabBaseElevationHandle()]
+  return [
+    ...polygonPointHandles(node, 'polygon', node.polygon, node.elevation),
+    ...node.holes.flatMap((hole, index) =>
+      (node.holeMetadata?.[index]?.source ?? 'manual') === 'manual'
+        ? polygonPointHandles(node, `holes.${index}`, hole, node.elevation)
+        : [],
+    ),
+    ...(node.recessed
+      ? [slabRecessedDepthHandle()]
+      : [slabThicknessHandle(), slabBaseElevationHandle()]),
+  ]
 }
 
 export const slabEditContribution: NodeEditContribution<typeof SlabNode> = {
@@ -269,38 +272,15 @@ export const slabEditContribution: NodeEditContribution<typeof SlabNode> = {
   },
   parametrics: slabParametrics,
   handles: slabHandles,
-  // Stage D: kind-owned placement tool. Multi-click polygon drawing
-  // with 15° angle snap (Shift to defeat).
-  tool: () => import('./tool'),
-  // Stage D — all four slab drag-affordances live in this folder.
-  // boundary-edit / hole-edit are thin <PolygonEditor> wrappers; move
-  // is a 1:1 port of the legacy MoveSlabTool (scene.update per tick
-  // with the same history dance, no live-drag exception).
-  affordanceTools: {
-    'boundary-edit': () => import('./boundary-editor'),
-    'hole-edit': () => import('./hole-editor'),
-    move: () => import('./move-tool'),
+  placement: {
+    family: 'draw-area',
+    options: { holes: true, elevation: 'ground' },
+    placedFields: (node, context) => ({
+      elevation: resolveSlabPlacementElevation(
+        node,
+        node.recessed ? null : (context?.supportElevation ?? null),
+      ),
+    }),
   },
-  // The fill reads walls + sibling slabs via ctx (per-edge render offsets),
-  // so committed sibling edits must invalidate the cached floor-plan entry.
   floorplanDependsOnSiblings: true,
-  // 2D move handler — translates polygon by cursor delta from first
-  // pointer position. The 3D `MoveSlabTool` in `affordanceTools.move`
-  // skips events sourced from the 2D scene so the two paths don't
-  // double-write on commit.
-  floorplanMoveTarget: slabFloorplanMoveTarget,
-  // Sister to `affordanceTools['boundary-edit']` (the 3D `PolygonEditor`
-  // wrapper). The 2D version edits the same `polygon` field via SVG
-  // pointer events on the vertex handles emitted by `def.floorplan`.
-  floorplanAffordances: {
-    'move-vertex': slabMoveVertexAffordance,
-    'add-vertex': slabAddVertexAffordance,
-    'move-edge': slabMoveEdgeAffordance,
-    'delete-vertex': slabDeleteVertexAffordance,
-  },
-  toolHints: [
-    { key: 'Left click', label: 'Trace slab outline' },
-    { key: 'Enter', label: 'Finish slab', minDraftVertices: 3 },
-    { key: 'Esc', label: 'Cancel' },
-  ],
 }

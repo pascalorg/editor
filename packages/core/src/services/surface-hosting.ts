@@ -296,7 +296,7 @@ export function resolveSurfacePlacement(args: {
   hit: SurfaceHit
   /** Child origin after grab-offset correction; the hit still elects the actual support. */
   origin?: readonly [number, number, number]
-  scene: SceneApi
+  scene: Pick<SceneApi, 'get' | 'nodes'>
   /** Pure child-centered grid function; omitted means snapping is off. */
   snapScalar?: (position: number, dimension: number) => number
   /** Defaults to true; drag previews may skip fit while still enforcing host and child eligibility. */

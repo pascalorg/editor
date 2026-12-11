@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test'
-import { type AnyNode, type AnyNodeId, DuctFittingNode, DuctSegmentNode } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  DuctFittingNode,
+  DuctSegmentNode,
+  derivePortLinks,
+} from '@pascal-app/core'
 import { readAutoOffsetTag, withAutoOffsetTag } from '../shared/auto-offset-tag'
 import { ductFittingParametrics } from './parametrics'
 import { getDuctFittingPorts } from './ports'
@@ -63,6 +69,8 @@ describe('ductFittingParametrics', () => {
       [fitting.id]: fitting as AnyNode,
       [duct.id]: duct as AnyNode,
     }
+    for (const [id, links] of derivePortLinks(Object.values(nodes)))
+      Object.assign(nodes[id]!, { links })
 
     const patch = { width: 20 }
     const derived =
@@ -94,6 +102,8 @@ describe('ductFittingParametrics', () => {
       [fitting.id]: fitting as AnyNode,
       [taggedDuct.id]: taggedDuct as AnyNode,
     }
+    for (const [id, links] of derivePortLinks(Object.values(nodes)))
+      Object.assign(nodes[id]!, { links })
 
     const patch = { width: 20 }
     const derived =
@@ -131,6 +141,8 @@ describe('ductFittingParametrics', () => {
       [outletRun.id]: outletRun as AnyNode,
       [inletRun.id]: inletRun as AnyNode,
     }
+    for (const [id, links] of derivePortLinks(Object.values(nodes)))
+      Object.assign(nodes[id]!, { links })
 
     const updates = ductFittingParametrics.onDelete?.(fitting, nodes) ?? []
     const outletUpdate = updates.find((u) => u.id === outletRun.id)
@@ -155,6 +167,8 @@ describe('ductFittingParametrics', () => {
       [fitting.id]: fitting as AnyNode,
       [outletRun.id]: outletRun as AnyNode,
     }
+    for (const [id, links] of derivePortLinks(Object.values(nodes)))
+      Object.assign(nodes[id]!, { links })
 
     const updates = ductFittingParametrics.onDelete?.(fitting, nodes) ?? []
     const outletUpdate = updates.find((u) => u.id === outletRun.id)
@@ -181,6 +195,8 @@ describe('ductFittingParametrics', () => {
       [fitting.id]: fitting as AnyNode,
       [taggedDuct.id]: taggedDuct as AnyNode,
     }
+    for (const [id, links] of derivePortLinks(Object.values(nodes)))
+      Object.assign(nodes[id]!, { links })
 
     const updates = ductFittingParametrics.onDelete?.(fitting, nodes) ?? []
     const finalDuctUpdate = updates.filter((u) => u.id === taggedDuct.id).at(-1)
@@ -196,6 +212,8 @@ describe('ductFittingParametrics', () => {
       [tee.id]: tee as AnyNode,
       [duct.id]: duct as AnyNode,
     }
+    for (const [id, links] of derivePortLinks(Object.values(nodes)))
+      Object.assign(nodes[id]!, { links })
 
     expect(ductFittingParametrics.onDelete?.(tee, nodes) ?? []).toEqual([])
   })
@@ -224,8 +242,12 @@ describe('ductFittingParametrics', () => {
       [fitting.id]: fitting as AnyNode,
       [duct.id]: duct as AnyNode,
     }
+    for (const [id, links] of derivePortLinks(Object.values(nodes)))
+      Object.assign(nodes[id]!, { links })
 
-    expect(ductFittingParametrics.derive?.(next, patch, fitting, nodes)).toMatchObject({
+    expect(
+      ductFittingParametrics.derive?.({ ...next, links: fitting.links }, patch, fitting, nodes),
+    ).toMatchObject({
       width: 18,
       height: 10,
     })
@@ -257,6 +279,8 @@ describe('ductFittingParametrics', () => {
       [fitting.id]: fitting as AnyNode,
       [taggedDuct.id]: taggedDuct as AnyNode,
     }
+    for (const [id, links] of derivePortLinks(Object.values(nodes)))
+      Object.assign(nodes[id]!, { links })
 
     const patch = { width: 20 }
     const derived =

@@ -3,10 +3,8 @@ import { type AnyNode, LevelNode, StructuralGridNode } from '@pascal-app/core'
 import {
   alphabeticGridLabel,
   nextStructuralGridLabel,
-  shouldConsumeStructuralGridPointerEvent,
-  snapStructuralGridAngle,
   structuralGridLabelFamily,
-} from './floorplan-tool'
+} from './placement'
 
 describe('structural-grid drafting helpers', () => {
   test('assigns numbers to vertical axes and letters to horizontal axes', () => {
@@ -36,26 +34,13 @@ describe('structural-grid drafting helpers', () => {
       [horizontal.id]: horizontal,
     } as Record<string, AnyNode>
 
-    expect(nextStructuralGridLabel(nodes, 'level_main', [2, 0], [2, 6])).toBe('2')
-    expect(nextStructuralGridLabel(nodes, 'level_main', [0, 2], [6, 2])).toBe('B')
-    expect(nextStructuralGridLabel(nodes, 'level_other', [2, 0], [2, 6])).toBe('1')
+    expect(nextStructuralGridLabel(nodes, 'building_main', [2, 0], [2, 6])).toBe('2')
+    expect(nextStructuralGridLabel(nodes, 'building_main', [0, 2], [6, 2])).toBe('B')
+    expect(nextStructuralGridLabel(nodes, 'building_other', [2, 0], [2, 6])).toBe('1')
   })
 
-  test('supports labels beyond Z and snaps angles to 45-degree increments', () => {
+  test('supports labels beyond Z', () => {
     expect(alphabeticGridLabel(25)).toBe('Z')
     expect(alphabeticGridLabel(26)).toBe('AA')
-    const snapped = snapStructuralGridAngle([0, 0], [4, 0.4])
-    expect(snapped[1]).toBeCloseTo(0)
-    expect(Math.hypot(snapped[0], snapped[1])).toBeCloseTo(Math.hypot(4, 0.4))
-  })
-
-  test('leaves right-button drag moves available for floor-plan rotation', () => {
-    expect(
-      shouldConsumeStructuralGridPointerEvent({
-        type: 'pointermove',
-        button: -1,
-        buttons: 2,
-      }),
-    ).toBe(false)
   })
 })

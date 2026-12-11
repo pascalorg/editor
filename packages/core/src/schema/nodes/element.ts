@@ -4,7 +4,7 @@ import { BaseNode, nodeType, objectId } from '../base'
 import { CutShape } from '../cut'
 import { BimClass, FREE_ELEMENT_CLASSES, HeldOrProxyClass } from '../element-classes'
 import { GeometryScriptSource } from '../geometry-source'
-import { Binding, PlanBinding, ShowOnLevels } from '../intent'
+import { Binding, PlanBinding, ShowOnLevels, SurfaceBinding } from '../intent'
 import { MaterialSchema } from '../material'
 
 export const Vec3 = z.tuple([z.number(), z.number(), z.number()])
@@ -265,6 +265,9 @@ export const ElementTypeNode = BaseNode.extend({
 export type ElementTypeNode = z.infer<typeof ElementTypeNode>
 export type ElementTypeId = ElementTypeNode['id']
 export const ElementBaseShape = {
+  surfaceBinding: SurfaceBinding.optional(),
+  /** Authored turn about the normal; the binding derives the remaining pose. */
+  surfaceRotation: z.number().finite().optional(),
   base: Binding.optional(),
   top: Binding.optional(),
   showOnLevels: ShowOnLevels.optional(),
