@@ -10,3 +10,11 @@ test('flushes the registered project only, and a stale unregister keeps the newe
   await flushEditorSave('b')
   expect(flushed).toEqual(['new'])
 })
+
+test('a flush that could not save reaches the caller, so the assistant does not start', async () => {
+  const stop = registerEditorSaveFlush('c', async () => {
+    throw new Error('The editor could not save its latest edits')
+  })
+  await expect(flushEditorSave('c')).rejects.toThrow('could not save')
+  stop()
+})

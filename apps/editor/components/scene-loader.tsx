@@ -218,7 +218,9 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
   // The editor's autosave state, and whoever waits for its pending save to finish.
   const saveStatusRef = useRef<SaveStatus>('idle')
   const saveSettledWaitersRef = useRef<(() => void)[]>([])
-  const skippedRemoteSaveRef = useRef(false)
+  // The server lacks the editor's latest graph: a save was skipped (just after a live update),
+  // blocked or refused, or failed. Cleared only once a save lands.
+  const unsavedRef = useRef(false)
   // Node count of the graph the server is known to hold. Guards against the
   // autosave wipe class: a save fired from a not-yet-hydrated (empty) editor
   // store must never overwrite a populated server copy.
@@ -278,7 +280,7 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
       if (isRecentRemoteApply) {
         // Edits made just after a live update are not written now; the assistant's flush
         // writes them once the window has passed, before it snapshots the server.
-        skippedRemoteSaveRef.current = true
+        unsavedRef.current = true
         return
       }
 
@@ -292,6 +294,7 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
             `(${serverNodeCountRef.current} nodes on the server) with an empty graph.`,
         )
         setSaveError('Autosave blocked: the editor tried to save an empty scene')
+        unsavedRef.current = true
         return
       }
 
@@ -322,14 +325,17 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
               `[scene-loader] Server rejected an empty-graph save for scene ${meta.id}.`,
             )
             setSaveError('Autosave blocked: the editor tried to save an empty scene')
+            unsavedRef.current = true
             return
           }
           setConflict(true)
+          unsavedRef.current = true
           return
         }
 
         if (!response.ok) {
           setSaveError(`Save failed (${response.status})`)
+          unsavedRef.current = true
           return
         }
 
@@ -339,10 +345,11 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
           serverNodeCountRef.current = next.nodeCount
         }
         setSaveError(null)
-        // The whole graph was written, including anything skipped after a live update.
-        skippedRemoteSaveRef.current = false
+        // The whole graph was written, including anything skipped or refused before.
+        unsavedRef.current = false
       } catch (error) {
         setSaveError(error instanceof Error ? error.message : 'Save failed')
+        unsavedRef.current = true
       } finally {
         pendingGraphSignaturesRef.current.delete(graphJson)
       }
@@ -358,29 +365,34 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
     for (const resolve of waiters) resolve()
   }, [])
 
-  // The assistant works on the server copy: it waits for autosave to write the edits still
-  // pending here, and writes itself only once autosave is idle, so the two never race. A save
-  // that does not settle in time lets the request go on rather than hang it.
+  // The assistant works on the server copy, so it starts only once the server has the editor's
+  // latest graph. The flush waits for autosave to write the edits still pending here, and writes
+  // itself only once autosave is idle, so the two never race. It throws when the edits could not
+  // be written, and the assistant does not start.
   useEffect(() => {
     const settled = () =>
-      new Promise<void>((resolve) => {
+      new Promise<boolean>((resolve) => {
         const status = saveStatusRef.current
-        if (status !== 'pending' && status !== 'saving') return resolve()
-        saveSettledWaitersRef.current.push(resolve)
-        setTimeout(resolve, SAVE_FLUSH_TIMEOUT_MS)
+        if (status !== 'pending' && status !== 'saving') return resolve(true)
+        saveSettledWaitersRef.current.push(() => resolve(true))
+        setTimeout(() => resolve(false), SAVE_FLUSH_TIMEOUT_MS)
       })
     return registerEditorSaveFlush(meta.id, async () => {
-      await settled()
-      if (!skippedRemoteSaveRef.current) return
-      // Autosave skipped edits made just after a live update: once that window has passed, and
-      // autosave is idle again, write the editor's current graph so the snapshot includes them.
+      if (!(await settled())) throw new Error('The editor is still saving')
+      if (!unsavedRef.current) return
+      // A save was skipped just after a live update, or refused or failed. Once that window has
+      // passed and autosave is idle again, write the editor's current graph.
       const wait = suppressRemoteSaveUntilRef.current - Date.now()
       if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait))
-      await settled()
-      if (!skippedRemoteSaveRef.current) return
-      skippedRemoteSaveRef.current = false
-      const graph = getSavedSceneDocument()
-      await handleSave({ json: JSON.stringify(graph), nodeCount: Object.keys(graph.nodes).length })
+      if (!(await settled())) throw new Error('The editor is still saving')
+      if (unsavedRef.current) {
+        const graph = getSavedSceneDocument()
+        await handleSave({
+          json: JSON.stringify(graph),
+          nodeCount: Object.keys(graph.nodes).length,
+        })
+      }
+      if (unsavedRef.current) throw new Error('The editor could not save its latest edits')
     })
   }, [meta.id, handleSave])
 

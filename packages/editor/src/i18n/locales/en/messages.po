@@ -48,6 +48,10 @@ msgid "app.assistant.removeImage"
 msgstr "Remove image"
 
 #: apps/editor/components/assistant-panel.tsx
+msgid "app.assistant.saveFailed"
+msgstr "Couldn’t save your latest edits, so the request wasn’t sent. Try again."
+
+#: apps/editor/components/assistant-panel.tsx
 msgid "app.assistant.send"
 msgstr "Send"
 

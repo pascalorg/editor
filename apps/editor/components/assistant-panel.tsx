@@ -442,8 +442,23 @@ export function AssistantPanel() {
     setUndoNote(null)
     if (error) clearError()
     try {
-      // Edits not yet autosaved go first: the request and its undo work on the saved scene.
-      await flushEditorSave(sceneId).catch(() => {})
+      // Edits not yet autosaved go first: the request and its undo work on the saved scene, so
+      // it does not start on a copy without them. The request is handed back to try again.
+      const saved = await flushEditorSave(sceneId).then(
+        () => true,
+        () => false,
+      )
+      if (!saved) {
+        setInput(text)
+        setImage(attached ?? null)
+        setUndoNote(
+          i18n._({
+            id: 'app.assistant.saveFailed',
+            message: 'Couldn’t save your latest edits, so the request wasn’t sent. Try again.',
+          }),
+        )
+        return
+      }
       const snapshot = await fetchScene(sceneId).catch(() => null)
       if (snapshot) snapshots.set(sceneId, snapshot)
       else snapshots.delete(sceneId)
