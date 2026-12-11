@@ -99,6 +99,9 @@ export function getFenceGateLeaves(fence: FenceNode, feature: ResolvedFenceFeatu
   // fence line over the first part of its travel, so closed it sits in the opening.
   const open = sliding ? Math.min(Math.max((feature.openAngle ?? 0) / 90, 0), 1) : 0
   const offset = (fence.postSize / 2 + 0.06) * Math.min(open / 0.15, 1) * outward
+  // The slide runs along the fence's own centerline, which bends away from the opening's chord on
+  // an arc or spline. Its parameter is proportional to length along the fence.
+  const fenceLength = sliding && open > 0 ? Math.max(getFenceCenterlineLength(fence), 1e-6) : 1
   return (double ? (['left', 'right'] as const) : [feature.hinge ?? 'left']).map((side) => {
     const sign = side === 'left' ? 1 : -1
     const width = double
@@ -107,12 +110,28 @@ export function getFenceGateLeaves(fence: FenceNode, feature: ResolvedFenceFeatu
     const travel = -sign * (width + gap) * open
     const hinge =
       side === 'left'
-        ? { x: a.x + ux * (gap + travel), y: a.y + uz * (gap + travel) }
-        : { x: b.x - ux * (gap - travel), y: b.y - uz * (gap - travel) }
-    hinge.x -= uz * offset
-    hinge.y += ux * offset
+        ? { x: a.x + ux * gap, y: a.y + uz * gap }
+        : { x: b.x - ux * gap, y: b.y - uz * gap }
     const closedAngle = Math.atan2(uz * sign, ux * sign)
-    const rotation = closedAngle + angle * sign
+    let rotation = closedAngle + angle * sign
+    if (sliding && open > 0) {
+      // Moved by the centerline's own displacement and turn between the closed hinge and the
+      // travelled one, so the leaf follows the rails and does not jump as it starts to move.
+      const restT = side === 'left' ? feature.startT + gap / fenceLength : feature.endT - gap / fenceLength
+      const rest = getFenceCenterlineFrameAt(fence, restT)
+      const moved = getFenceCenterlineFrameAt(
+        fence,
+        Math.min(Math.max(restT + travel / fenceLength, 0), 1),
+      )
+      hinge.x += moved.point.x - rest.point.x
+      hinge.y += moved.point.y - rest.point.y
+      rotation +=
+        Math.atan2(moved.tangent.y, moved.tangent.x) - Math.atan2(rest.tangent.y, rest.tangent.x)
+      const tx = Math.cos(rotation - closedAngle) * ux - Math.sin(rotation - closedAngle) * uz
+      const tz = Math.sin(rotation - closedAngle) * ux + Math.cos(rotation - closedAngle) * uz
+      hinge.x -= tz * offset
+      hinge.y += tx * offset
+    }
     return {
       hinge,
       width,

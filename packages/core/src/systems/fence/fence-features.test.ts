@@ -89,4 +89,21 @@ describe('fence features', () => {
     const outward = getFenceGateLeaves(fence(), { ...feature, openAngle: 90, swing: 'outward' })
     expect(outward[0]!.hinge.y).toBeCloseTo(-open[0]!.hinge.y)
   })
+  test('on an arc, an open sliding leaf runs beside the curve, not across its chord', () => {
+    const arc = FenceNode.parse({ start: [0, 0], end: [10, 0], curveOffset: 3 })
+    const opening = { ...gate(), operation: 'slide' as const, startT: 0.45, endT: 0.6, centerT: 0.525 }
+    const [leaf] = getFenceGateLeaves(arc, { ...opening, openAngle: 90 })
+    const beside = arc.postSize / 2 + 0.06
+    // Both ends of the parked leaf sit about one step off the curve, on its inward side.
+    for (const point of [leaf!.hinge, leaf!.end]) {
+      const { distance } = projectPointToFence(arc, [point.x, point.y])
+      expect(distance).toBeGreaterThan(beside * 0.5)
+      expect(distance).toBeLessThan(beside + 0.08)
+    }
+    // Closed, it is exactly where a straight-fence leaf would be: the slide starts from there.
+    const [closed] = getFenceGateLeaves(arc, { ...opening, openAngle: 0 })
+    const [swinging] = getFenceGateLeaves(arc, { ...opening, operation: 'swing', openAngle: 0 })
+    expect(closed!.hinge.x).toBeCloseTo(swinging!.hinge.x)
+    expect(closed!.hinge.y).toBeCloseTo(swinging!.hinge.y)
+  })
 })

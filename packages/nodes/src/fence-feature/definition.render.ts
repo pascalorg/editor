@@ -17,17 +17,24 @@ function bakeFenceGateClip(id: string, object: Object3D): AnimationClip | null {
   const tracks: KeyframeTrack[] = []
   object.traverse((part) => {
     const marker = part.userData.pascalFenceGateLeaf as
-      | {
-          openRotationY?: number
-          closedPosition?: [number, number, number]
-          openPosition?: [number, number, number]
-        }
+      | { openRotationY?: number; slide?: [number, number, number, number][] }
       | undefined
-    // A sliding leaf runs along the fence: its clip moves it instead of turning it.
-    const { closedPosition: shut, openPosition: slid } = marker ?? {}
-    if (shut && slid && Math.hypot(slid[0] - shut[0], slid[2] - shut[2]) > 1e-5) {
-      part.position.set(...shut)
-      tracks.push(new VectorKeyframeTrack(`${part.uuid}.position`, [0, 1], [...shut, ...slid]))
+    // A sliding leaf steps off the fence, then runs along it (turning with a curved fence): its
+    // clip follows the recorded path, so it never cuts across the jamb in a straight line.
+    if (marker?.slide && marker.slide.length > 1) {
+      const times = marker.slide.map(([time]) => time)
+      const positions = marker.slide.flatMap(([, x, z]) => [x, 0, z])
+      const rotations = marker.slide.flatMap(([, , , rotationY]) => {
+        part.rotation.y = rotationY
+        return part.quaternion.toArray()
+      })
+      part.position.set(positions[0]!, 0, positions[2]!)
+      part.rotation.y = marker.slide[0]![3]
+      tracks.push(
+        new VectorKeyframeTrack(`${part.uuid}.position`, times, positions),
+        new QuaternionKeyframeTrack(`${part.uuid}.quaternion`, times, rotations),
+      )
+      return
     }
     if (typeof marker?.openRotationY !== 'number' || Math.abs(marker.openRotationY) < 1e-5) return
     part.rotation.y = 0

@@ -1367,8 +1367,7 @@ export const METADATA_NON_REFERENCES: readonly { path: string; reason: string }[
       'pascalExport',
       'pascalFenceGateLeaf',
       'pascalFenceGateLeaf.openRotationY',
-      'pascalFenceGateLeaf.closedPosition',
-      'pascalFenceGateLeaf.openPosition',
+      'pascalFenceGateLeaf.slide',
     ],
   ),
   ...described(

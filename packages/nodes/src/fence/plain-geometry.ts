@@ -605,8 +605,9 @@ function appendFencePass(args: {
         metadata: {
           pascalFenceGateLeaf: {
             openRotationY: leaf.openRotationY,
-            closedPosition: [leaf.hinge.x, 0, leaf.hinge.z],
-            openPosition: [leaf.hinge.x + leaf.openOffset.x, 0, leaf.hinge.z + leaf.openOffset.z],
+            ...(leaf.slide && {
+              slide: leaf.slide.map(({ time, x, z, rotationY }) => [time, x, z, rotationY]),
+            }),
           },
         },
         visible: true,
