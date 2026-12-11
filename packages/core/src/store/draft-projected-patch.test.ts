@@ -75,3 +75,28 @@ test.each([false, true])(
     }
   },
 )
+
+test('a fresh draft removed outside a store write stops projecting later document commits', () => {
+  const saved = useScene.getState()
+  const state = () => useScene.getState()
+  const level = LevelNode.parse({ id: 'level_stale_fresh' })
+  state().setScene({ [level.id]: level }, [level.id])
+  try {
+    const meta = { origin: 'local', history: 'record' } as const
+    const fresh = ColumnNode.parse({
+      id: 'column_stale_fresh',
+      parentId: level.id,
+      metadata: { isNew: true },
+    })
+    state().createNode(fresh, level.id)
+    useScene.document.transact(meta, (tx) => tx.deleteNode(fresh.id))
+    const column = ColumnNode.parse({ id: 'column_stale_kept', parentId: level.id })
+    state().createNode(column, level.id)
+    useScene.document.transact(meta, (tx) => tx.updateNode(column.id, { height: 3 }))
+    // Undo reverts the height only; a stale draft would replay the column's creation too.
+    useScene.document.history.undo()
+    expect(state().nodes[column.id]).toMatchObject({ id: column.id, height: column.height })
+  } finally {
+    useScene.setState(saved, true)
+  }
+})
