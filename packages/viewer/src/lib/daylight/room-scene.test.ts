@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import { sceneRegistry, useScene } from '@pascal-app/core'
 import { Group, Mesh, MeshStandardMaterial } from 'three'
+import { cloneWithProceduralEmission, setProceduralEmission } from '../procedural-emission'
 import { hideFromScene } from '../scene-visibility'
 import {
   lampFeeds,
@@ -155,5 +156,58 @@ test('syncLampEmitters binds and updates an item-merged emitter independently pe
     useScene.setState(prevScene, true)
     matA.dispose()
     matB.dispose()
+  }
+})
+
+test('syncLampEmitters preserves the installed material across ON -> OFF -> ON -> OFF on procedural emissive slots', () => {
+  const source = new MeshStandardMaterial({ emissive: 0x000000 })
+  const glow = cloneWithProceduralEmission(source, '#ffd9a0', true)
+  const unlitNonProcedural = new MeshStandardMaterial({ emissive: 0xffffff, emissiveIntensity: 0 })
+  const root = new Group()
+  const glowMesh = new Mesh(undefined, glow)
+  const idleMesh = new Mesh(undefined, unlitNonProcedural)
+  root.add(glowMesh, idleMesh)
+
+  let intensity = 1
+  const feed = {
+    lights: () => [
+      {
+        object: root,
+        key: 'proc_lamp:0',
+        color: '#ffd9a0',
+        distance: 5,
+        getWorldPosition: () => true,
+      },
+    ],
+    intensity: () => intensity,
+  }
+  lampFeeds.add(feed)
+  try {
+    syncLampEmitters()
+    const installed = glowMesh.material
+    expect(installed).not.toBe(glow)
+    expect(idleMesh.material).toBe(unlitNonProcedural)
+
+    // Turn procedural slot emission off before re-syncing (intensity 0): same material ID must stay.
+    intensity = 0
+    setProceduralEmission(installed, false)
+    syncLampEmitters()
+    expect(glowMesh.material).toBe(installed)
+
+    intensity = 1
+    setProceduralEmission(installed, true)
+    syncLampEmitters()
+    expect(glowMesh.material).toBe(installed)
+
+    intensity = 0
+    setProceduralEmission(installed, false)
+    syncLampEmitters()
+    expect(glowMesh.material).toBe(installed)
+  } finally {
+    lampFeeds.delete(feed)
+    restoreLampEmitters()
+    source.dispose()
+    glow.dispose()
+    unlitNonProcedural.dispose()
   }
 })

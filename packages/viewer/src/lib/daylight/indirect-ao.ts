@@ -5,6 +5,8 @@ import {
   type Material,
   NormalBlending,
   RGBAFormat,
+  type Scene,
+  type ToneMapping,
 } from 'three'
 import { ao as gtao } from 'three/addons/tsl/display/GTAONode.js'
 import {
@@ -30,6 +32,7 @@ import {
   vec4,
 } from 'three/tsl'
 import {
+  type ContextNode,
   Lighting,
   LightsNode,
   type Node,
@@ -43,6 +46,7 @@ import {
   RenderTarget,
   UnsignedByteType,
   Vector2,
+  type WebGPURenderer,
 } from 'three/webgpu'
 import { importedUnlitMaterial } from '../gltf-unlit'
 import { createEdgeDepthSampler } from '../ink-edges'
@@ -54,6 +58,12 @@ import {
   safeNormalizeVec3,
 } from './bent-ao'
 import { readExpAbFlags } from './exp-ab-flags'
+import {
+  type BeautyLightingProfile,
+  type BeautyLiveRenderState,
+  type BeautyScenePass,
+  hasVisibleRoomShadowSpots,
+} from './room-shadow-lighting'
 
 function transmitsLight(material: NodeBuilder['material']) {
   const glass = material as typeof material & { transmission?: number; transmissionNode?: Node }
@@ -100,9 +110,61 @@ export function indirectDiffuseAttachment(pass: PassNode) {
 
 /** Beauty owns the producer sequence so sampling AO never starts a nested scene render
  * inside a material (including reflection and shadow renders). */
-export class IndirectAOScenePass extends PassNode {
+export class IndirectAOScenePass extends PassNode implements BeautyScenePass {
   private producers: ReturnType<typeof createAoProducers> | null = null
+  private exteriorLighting: Lighting | null = null
+  private indoorLighting: Lighting | null = null
+  private dualLightingEnabled = false
+  private liveFrameRendered = false
+  private liveCallDepth = 1
+  private liveToneMapping: ToneMapping | null = null
+  private liveOutputColorSpace: string | null = null
+  private onFirstLiveFrame: (() => void) | null = null
   renderAO = true
+
+  /** Retain exterior (0-spot) and indoor (3-spot) Lighting instances on the pass's concrete class. */
+  enableRetainedRoomLighting(): void {
+    if (this.dualLightingEnabled) return
+    const current = this.lighting ?? new Lighting()
+    const Ctor = current.constructor as new () => Lighting
+    this.exteriorLighting = current
+    this.indoorLighting = new Ctor()
+    this.lighting = current
+    this.dualLightingEnabled = true
+  }
+
+  hasDualRoomLighting(): boolean {
+    return this.dualLightingEnabled
+  }
+
+  getLightingProfile(profile: BeautyLightingProfile): Lighting | null {
+    return profile === 'indoor' ? this.indoorLighting : (this.exteriorLighting ?? this.lighting)
+  }
+
+  getLiveRenderState(): BeautyLiveRenderState {
+    return {
+      rendered: this.liveFrameRendered,
+      callDepth: this.liveCallDepth,
+      toneMapping: this.liveToneMapping,
+      outputColorSpace: this.liveOutputColorSpace,
+    }
+  }
+
+  getPassContextNode(renderer: WebGPURenderer): ContextNode<unknown> | null {
+    if (!this.contextNode) return renderer.contextNode ?? null
+    const internal = this as unknown as {
+      _getContextNode?: (r: WebGPURenderer) => ContextNode<unknown>
+    }
+    return internal._getContextNode?.(renderer) ?? this.contextNode
+  }
+
+  setOnFirstLiveFrame(callback: (() => void) | null): void {
+    this.onFirstLiveFrame = callback
+    if (this.liveFrameRendered && callback) {
+      this.onFirstLiveFrame = null
+      callback()
+    }
+  }
 
   enableIndirectAO(strength: Node<'float'> = float(1)) {
     const flags = readExpAbFlags()
@@ -142,17 +204,44 @@ export class IndirectAOScenePass extends PassNode {
   }
 
   override updateBefore(frame: NodeFrame) {
+    const renderer = frame.renderer as WebGPURenderer & { _callDepth?: number }
+    if (typeof renderer._callDepth === 'number') {
+      this.liveCallDepth = renderer._callDepth + 1
+    }
+    this.liveToneMapping = renderer.toneMapping
+    this.liveOutputColorSpace = renderer.outputColorSpace
+    if (this.dualLightingEnabled) {
+      this.lighting = hasVisibleRoomShadowSpots(this.scene as Scene | null)
+        ? this.indoorLighting
+        : this.exteriorLighting
+    }
     if (this.producers && this.renderAO) {
       for (const stage of this.producers.stages) stage.updateBefore(frame)
     }
-    return super.updateBefore(frame)
+    const result = super.updateBefore(frame)
+    if (!this.liveFrameRendered) {
+      this.liveFrameRendered = true
+      const callback = this.onFirstLiveFrame
+      this.onFirstLiveFrame = null
+      callback?.()
+    }
+    return result
   }
 
   override dispose() {
     if (this.producers) {
       for (const stage of this.producers.stages) stage.dispose()
     }
-    this.lighting?.dispose()
+    const lightings = new Set<Lighting>()
+    if (this.lighting) lightings.add(this.lighting)
+    if (this.exteriorLighting) lightings.add(this.exteriorLighting)
+    if (this.indoorLighting) lightings.add(this.indoorLighting)
+    for (const lighting of lightings) lighting.dispose()
+    this.lighting = null
+    this.exteriorLighting = null
+    this.indoorLighting = null
+    this.dualLightingEnabled = false
+    this.onFirstLiveFrame = null
     super.dispose()
   }
 }

@@ -59,7 +59,12 @@ import {
   daylightGradeRgb,
   isDaylightAtmosphere as isDaylight,
 } from '../../lib/daylight/look'
+import { subscribeRoomMaterials } from '../../lib/daylight/material-events'
 import { daylightRoomContext, supportsRoomProbes } from '../../lib/daylight/room-context'
+import {
+  createBeautyLightingPrewarmer,
+  subscribeRoomShadowSpots,
+} from '../../lib/daylight/room-shadow-lighting'
 import { setShadowMotionFactor } from '../../lib/daylight/shadow-pcss'
 import { buildDebugAovDisplayRgb } from '../../lib/debug-aov'
 import { edgeColorFor, edgeOpacityScaleFor } from '../../lib/edge-style'
@@ -781,6 +786,45 @@ const PostProcessingPasses = ({
         scenePass.contextNode = daylightRoomContext(
           renderQuality === 'high' && supportsRoomProbes(renderer),
         )
+      if (daylight && renderQuality === 'high') {
+        scenePass.enableRetainedRoomLighting()
+      }
+      if (
+        !PERF_DRAW_DISABLED &&
+        typeof (renderer as unknown as { compileAsync?: unknown }).compileAsync === 'function'
+      ) {
+        const prewarmer = createBeautyLightingPrewarmer({
+          renderer: renderer as unknown as WebGPURenderer,
+          scene,
+          camera,
+          scenePass,
+          layers: sceneOnlyLayers,
+          invalidate,
+        })
+        const stopRoomMaterials = subscribeRoomMaterials(() => prewarmer.schedule(350))
+        const stopSpotSubscription = subscribeRoomShadowSpots(scene, () => prewarmer.schedule(250))
+        const stopViewerSubscription = useViewer.subscribe((next, previous) => {
+          if (
+            next.geometryRevision !== previous.geometryRevision ||
+            next.selection.levelId !== previous.selection.levelId ||
+            next.levelMode !== previous.levelMode ||
+            next.hideLevelsAboveSelection !== previous.hideLevelsAboveSelection ||
+            next.wallMode !== previous.wallMode ||
+            next.shadows !== previous.shadows
+          ) {
+            prewarmer.schedule(350)
+          }
+        })
+        resources.prewarmer = {
+          dispose() {
+            stopRoomMaterials()
+            stopSpotSubscription()
+            stopViewerSubscription()
+            prewarmer.dispose()
+          },
+        }
+        scenePass.setOnFirstLiveFrame(() => prewarmer.schedule(250))
+      }
       let temporalDepth: any = null
       let temporalVelocity: any = null
       let aoSample: any = null
@@ -1099,6 +1143,7 @@ const PostProcessingPasses = ({
     zoneLayers,
     sceneOnlyLayers,
     overlayLayers,
+    invalidate,
   ])
 
   // One frame in three steps around the engine's single draw: the render phase eases the

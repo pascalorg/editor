@@ -10,8 +10,11 @@ export class PostProcessingResources {
   readonly effects: Array<{ dispose(): void }> = []
   outline: { dispose(): void } | null = null
   pipeline: RenderPipeline | null = null
+  prewarmer: { dispose(): void } | null = null
 
   dispose() {
+    this.prewarmer?.dispose()
+    this.prewarmer = null
     this.layerIndex?.dispose()
     this.layerIndex = null
     for (const pass of this.passes) pass.dispose()

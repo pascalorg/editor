@@ -6,8 +6,8 @@ import {
   useLiveTransforms,
   useScene,
 } from '@pascal-app/core'
-import { useFrame } from '@react-three/fiber'
-import { type RefObject, useEffect, useMemo, useRef } from 'react'
+import { useFrame, useThree } from '@react-three/fiber'
+import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import type {
   AmbientLight,
   DirectionalLight,
@@ -19,6 +19,7 @@ import type { RenderCompiler } from '../../engine/compiler/render-compiler'
 import { traverseCompiled } from '../../engine/compiler/stand-in'
 import { advanceGeometryWait, GEOMETRY_WAIT_TIMEOUT } from '../../lib/daylight/geometry-wait'
 import { isDaylightAtmosphere } from '../../lib/daylight/look'
+import { registerRoomShadowSpots } from '../../lib/daylight/room-shadow-lighting'
 import { daylightRooms, type RoomLamp } from '../../lib/daylight/rooms'
 import { contactShadowFilter, shadowNormalBias } from '../../lib/daylight/shadow-pcss'
 import { PERF_OVERLAY_ENABLED } from '../../lib/gpu-perf'
@@ -133,6 +134,11 @@ function ActiveRoomShadowLamps({
   const casterInputs = useRef<string[]>([])
   const spotsVisible = useRef(false)
   const outsideElapsed = useRef(0)
+  const scene = useThree((s) => s.scene)
+  useLayoutEffect(() => {
+    const mounted = spots.current.filter((spot): spot is THREE.SpotLight => Boolean(spot))
+    return registerRoomShadowSpots(scene, mounted)
+  }, [scene])
   const targets = useMemo(
     () =>
       ROOM_SHADOW_SLOTS.map(() => {
@@ -186,7 +192,12 @@ function ActiveRoomShadowLamps({
       if (!lamp || !selected.includes(lamp)) lamp = incoming.shift()
       assigned.current[slot] = lamp
       if (!lamp) {
+        if (spot.shadow.needsUpdate) {
+          signatures.current[slot] = ''
+          casterInputs.current[slot] = ''
+        }
         spot.shadow.intensity = 0
+        spot.shadow.needsUpdate = false
         spot.intensity = 0
         continue
       }
@@ -247,6 +258,7 @@ function ActiveRoomShadowLamps({
       shadow-filterNode={contactShadowFilter}
       shadow-intensity={0}
       shadow-mapSize={[1024, 1024]}
+      shadow-needsUpdate={false}
       shadow-radius={2}
       target={targets[slot]}
       visible={false}

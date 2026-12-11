@@ -22,6 +22,7 @@ import { bakedLevelBaseY } from '../../systems/level/level-utils'
 import { poseWindowMovingParts } from '../../systems/window/window-pose'
 import { isHighlight } from '../editor-highlight'
 import { setSurfaceRaycastLayers } from '../layers'
+import { PROCEDURAL_EMISSIVE_FLAG } from '../procedural-emission'
 import { heldReasons } from '../scene-visibility'
 import { documentRoomOpening } from './document-openings'
 import { DocumentWallCache } from './document-wall-cache'
@@ -638,7 +639,8 @@ function isEmitter(material: EmitterMaterial): boolean {
     !isHighlight(material) &&
     !!material.emissive &&
     material.emissive.getHex() !== 0 &&
-    (material.emissiveIntensity ?? 1) > 0
+    (Boolean(material.userData?.[PROCEDURAL_EMISSIVE_FLAG]) ||
+      (material.emissiveIntensity ?? 1) > 0)
   )
 }
 

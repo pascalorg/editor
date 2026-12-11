@@ -412,6 +412,7 @@ test('daylight room shadow pool keeps castShadow constant across room transition
     expect(spot.castShadow).toBe(true)
     expect(spot.intensity).toBe(0)
     expect(spot.shadow.intensity).toBe(0)
+    expect(spots.every((light) => !light.shadow.needsUpdate)).toBe(true)
     expect(lightsNode.setLights(spots.filter((light) => light.visible)).getCacheKey(true)).toBe(
       outdoorKey,
     )
@@ -446,12 +447,14 @@ test('daylight room shadow pool keeps castShadow constant across room transition
       indoorKey,
     )
 
-    // Turning ALL fixtures off inside room 1 -> visible stays true so toggling 0<->1 lamps never recompiles
+    // Turning ALL fixtures off inside room 1 -> visible stays true so toggling 0<->1 lamps never recompiles,
+    // and unlit slots suppress shadow.needsUpdate so entering dark rooms runs 0 empty shadow passes.
     for (const f of fixtures) f.on = false
     await renderer.advanceFrames(1, 0.016)
     expect(spots.every((light) => light.visible)).toBe(true)
     expect(spots.every((light) => light.intensity === 0)).toBe(true)
     expect(spots.every((light) => light.shadow.intensity === 0)).toBe(true)
+    expect(spots.every((light) => !light.shadow.needsUpdate)).toBe(true)
     expect(lightsNode.setLights(spots.filter((light) => light.visible)).getCacheKey(true)).toBe(
       indoorKey,
     )
@@ -497,9 +500,22 @@ test('daylight room shadow pool keeps castShadow constant across room transition
     await renderer.advanceFrames(3, 1.0)
     expect(spots.every((light) => !light.visible)).toBe(true)
     expect(spots.every((light) => light.intensity === 0)).toBe(true)
+    expect(spots.every((light) => !light.shadow.needsUpdate)).toBe(true)
     expect(lightsNode.setLights(spots.filter((light) => light.visible)).getCacheKey(true)).toBe(
       outdoorKey,
     )
+
+    // Enter a dark room where all fixtures start OFF -> zero empty shadow draws until a lamp is switched ON
+    for (const f of fixtures) f.on = false
+    simulatedRoom = 1
+    await renderer.advanceFrames(1, 0.016)
+    expect(spots.every((light) => light.visible)).toBe(true)
+    expect(spots.every((light) => light.intensity === 0)).toBe(true)
+    expect(spots.every((light) => !light.shadow.needsUpdate)).toBe(true)
+    fixtures[0]!.on = true
+    await renderer.advanceFrames(1, 0.016)
+    expect(spot.intensity).toBe(7)
+    expect(spot.shadow.needsUpdate).toBe(true)
   } finally {
     ;(daylightRooms as any).isEnclosedAt = origIsEnclosedAt
     daylightRooms.rooms = originalRooms
