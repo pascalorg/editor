@@ -470,6 +470,7 @@
     "editor/src/components/tools/zone/zone-boundary-editor.tsx": 1,
     "editor/src/components/tools/zone/zone-tool.tsx": 1,
     "editor/src/components/ui/action-menu/view-toggles.tsx": 12,
+    "editor/src/components/ui/build-panel/build-panel.tsx": 1,
     "editor/src/components/ui/command-palette/editor-commands.tsx": 8,
     "editor/src/components/ui/command-palette/index.tsx": 1,
     "editor/src/components/ui/floating-level-selector.tsx": 6,

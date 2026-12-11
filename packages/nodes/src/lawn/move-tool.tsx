@@ -12,6 +12,7 @@ import {
   consumePlacementDragRelease,
   isTypingTarget,
   markToolCancelConsumed,
+  terrainPointerPoint,
   useEditor,
   useRegistryToolContext,
   visibleScene,
@@ -22,7 +23,6 @@ import type { Camera } from 'three'
 import { createNodeRaycastGuard } from '../shared/site-move-tool'
 import { useLawnNavigationGuard } from './brush-controller'
 import { createLawnMoveSession } from './floorplan-move'
-import { lawnPointerPoint } from './tool-ground'
 
 type MoveContext = {
   node: LawnNode
@@ -90,7 +90,7 @@ function previewLawnMove(
   }
   const nodes: Readonly<Record<string, AnyNode | undefined>> = useScene.getState().nodes
   const parent = context.node.parentId ? nodes[context.node.parentId] : null
-  const point = lawnPointerPoint(
+  const point = terrainPointerPoint(
     event,
     context.camera,
     context.canvas,

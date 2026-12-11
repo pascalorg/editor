@@ -72,6 +72,8 @@ export type PlacementInput = {
   unsupported?: boolean
 }
 export type PlacementProposal = {
+  /** Snapped parent-local landing point before a kind encodes it in its geometry. */
+  placementPoint?: [number, number, number]
   node: AnyNode
   valid: boolean
   reason?: string
@@ -302,6 +304,7 @@ export function placeOnSurface(
   }
   for (let host = input.host; host; host = host.parentId ? nodes[host.parentId] : undefined)
     if (host.id === node.id) return refusedAtCursor(node, input, nodes, placementMessages.surface())
+  let encodedPoint: [number, number, number] | undefined
   const next = { ...node, parentId } as AnyNode & {
     position: [number, number, number]
     surfaceBinding?: SurfaceBinding
@@ -536,8 +539,9 @@ export function placeOnSurface(
         })
     }
     turnRotation(next, turn)
-    if (definition.options.parent === 'site' && definition.position) next.position[1] = 0
+    if (definition.options.parent === 'site') next.position[1] = 0
     if (definition.position) {
+      encodedPoint = [...next.position]
       Object.assign(next, definition.position(node, next.position))
       if (!('position' in node)) delete (next as Partial<typeof next>).position
     }
@@ -791,7 +795,14 @@ export function placeOnSurface(
     if (!('surfaceBinding' in mated) || !mated.surfaceBinding) delete next.surfaceBinding
     Object.assign(next, mated)
   }
-  return { node: next, valid: true, guides, bindingSnap, contactSurface }
+  return {
+    node: next,
+    valid: true,
+    guides,
+    bindingSnap,
+    contactSurface,
+    placementPoint: next.position ?? encodedPoint,
+  }
 }
 
 export function placeHostedOpening(

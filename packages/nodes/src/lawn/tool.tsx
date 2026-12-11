@@ -3,6 +3,8 @@
 import { type AnyNode, resolveSiteGround, type SceneApi } from '@pascal-app/core'
 import {
   clearGroundGridCursor,
+  publishSiteGroundGrid,
+  terrainPointerPoint,
   useEditor,
   useRegistryToolContext,
   visibleScene,
@@ -14,12 +16,10 @@ import type { Camera } from 'three'
 import { GardenDraftPreview, GardenToolTarget } from '../shared/garden-draft-preview'
 import { GardenPreviewLine } from '../shared/garden-preview-line'
 import { siteFrame } from '../shared/site-frame'
-import { publishSiteGroundGrid } from '../shared/site-pointer-ground'
 import { lawnBrushColor, useLawnAuthoring } from './brush'
 import { useLawnBrushController, useLawnNavigationGuard } from './brush-controller'
 import { useLawnDraft, useLawnDraftController } from './draft'
 import { snapLawnPoint } from './placement'
-import { lawnPointerPoint } from './tool-ground'
 
 type Point = [number, number]
 type LawnSettings = ReturnType<typeof useLawnAuthoring.getState>
@@ -57,7 +57,7 @@ function ownsLawnInput(event: { target: EventTarget | null }, context: LawnCanva
 function lawnGroundPoint(event: MouseEvent, context: LawnCanvasInput) {
   const nodes: Readonly<Record<string, AnyNode | undefined>> = context.sceneApi.nodes()
   const site = context.siteId ? nodes[context.siteId] : null
-  return lawnPointerPoint(
+  return terrainPointerPoint(
     event,
     context.camera,
     context.canvas,

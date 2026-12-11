@@ -300,6 +300,11 @@ export function createDrawingFamilyController(args: {
   }
   return {
     move,
+    leave() {
+      cursor = null
+      input = null
+      publish()
+    },
     click(next: DrawingInput, double = false) {
       move(next)
       const point = cursor!

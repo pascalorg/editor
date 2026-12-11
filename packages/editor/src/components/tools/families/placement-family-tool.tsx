@@ -23,6 +23,7 @@ import {
   placementSurface,
   placementSurfaceHosts,
   relativeSurfaceFrame,
+  resolveSiteGround,
   roofSurfaceFeatureAt,
   sceneRegistry,
   surfaceCoordinates,
@@ -34,10 +35,12 @@ import {
 } from '@pascal-app/core'
 import { transformPoint } from '@pascal-app/core/procedural-items'
 import { isTypingTarget, useViewer, useViewerEngine } from '@pascal-app/viewer'
+import { context as threeContext } from '@react-three/fiber'
 import {
   type ComponentType,
   lazy,
   Suspense,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -48,6 +51,10 @@ import { type Group, Matrix3, Matrix4, type Object3D, Quaternion, Ray, Vector3 }
 import { markToolCancelConsumed } from '../../../hooks/use-keyboard'
 import { clearPlacementSurface } from '../../../lib/active-placement-surface'
 import { cameraFacingYaw } from '../../../lib/camera-facing'
+import {
+  installFamilySiteGroundInput,
+  siteGroundParent,
+} from '../../../lib/family-site-ground-input'
 import { isFreeRotatable, playRotationKeySFX } from '../../../lib/node-rotation'
 import {
   createPlacementFamilyGesture,
@@ -60,6 +67,9 @@ import { syncPlacementGridSurface } from '../../../lib/placement-grid-surface'
 import type { RunningGesture } from '../../../lib/run-gesture'
 import { createMovementSfxTick } from '../../../lib/sfx/movement-tick'
 import { triggerSFX } from '../../../lib/sfx-bus'
+import { clearGroundGridCursor } from '../../../lib/site-ground-grid'
+import { placesOnSiteGround } from '../../../lib/site-ground-tools'
+import { publishSiteGroundGrid } from '../../../lib/site-pointer-ground'
 import { surfacePlacementGuides } from '../../../lib/surface-placement-guides'
 import useAlignmentGuides from '../../../store/use-alignment-guides'
 import useEditor, { isGridSnapActive, isMagneticSnapActive } from '../../../store/use-editor'
@@ -158,6 +168,7 @@ export default function PlacementFamilyTool() {
 
 export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}) {
   const engine = useViewerEngine()
+  const threeStore = useContext(threeContext)
   const tool = useEditor((s) => s.tool)
   const activeMoving = useMovingNode()
   const moving = source ?? activeMoving
@@ -197,6 +208,14 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       !['place-on-surface', 'hosted-opening'].includes(definition.placement.family)
     )
       return
+    const siteGround = !moving && placesOnSiteGround(kind)
+    const siteId = siteGround ? siteGroundParent(levelId) : null
+    const canvas = threeStore?.getState().gl.domElement
+    const fromGroundCanvas = (event: GridEvent | NodeEvent) =>
+      siteGround &&
+      !!canvas &&
+      (event.nativeEvent?.nativeEvent ?? event.nativeEvent)?.target === canvas
+    let stopGroundInput = () => {}
     const family = definition.placement
     if (family.family !== 'place-on-surface' && family.family !== 'hosted-opening') return
     const roofOpening =
@@ -327,7 +346,16 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
           rotationY: Math.atan2(-at.axes[0][2], at.axes[0][0]),
         }
         applyGhostPose(ghostPose.current, ghostGroup.current, ghostProjection.current)
-        syncPlacementGridSurface(next.node, nodes, poses, next.contactSurface)
+        if (siteGround && siteId && pose) {
+          clearPlacementSurface()
+          const parent = next.node.parentId ? poses.pose(next.node.parentId) : null
+          const landing = next.placementPoint
+            ? parent
+              ? transformPoint(parent, next.placementPoint)
+              : next.placementPoint
+            : pose.position
+          publishSiteGroundGrid([landing[0], landing[2]], resolveSiteGround(siteId, nodes))
+        } else syncPlacementGridSurface(next.node, nodes, poses, next.contactSurface)
         const rigid = !!moving && next.valid && placementUsesRigidPreview(next.node, moving, family)
         const shape = previewShape(next.node)
         if (shown?.shape !== shape || shown.valid !== next.valid || shown.rigid !== rigid) {
@@ -335,6 +363,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
           setGhost(shown)
         }
       } else {
+        if (siteGround) clearGroundGridCursor()
         ghostPose.current = null
         syncPlacementGridSurface(null, nodes)
         shown = null
@@ -454,6 +483,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     const hostEvents = new WeakSet<object>()
     const refusedHosts = new WeakMap<object, Set<string>>()
     const grid = (event: GridEvent, fromPlan = false) => {
+      if (!fromPlan && fromGroundCanvas(event)) return
       handledRelease = false
       const native = event.nativeEvent?.nativeEvent ?? event.nativeEvent
       if (fromPlan || !native) return applyGrid(event, fromPlan)
@@ -751,6 +781,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       update(input)
     }
     const hit = (event: NodeEvent, faceNormal?: number[]): boolean => {
+      if (fromGroundCanvas(event)) return false
       for (
         let target: AnyNode | undefined = event.node;
         target;
@@ -943,6 +974,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       return true
     }
     const gridClick = (e: GridEvent) => {
+      if (fromGroundCanvas(e)) return
       if (handledRelease) {
         handledRelease = false
         return
@@ -960,6 +992,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       else apply()
     }
     const hitClick = (e: NodeEvent) => {
+      if (fromGroundCanvas(e)) return
       if ((e.node.id === node.id && last) || hit(e)) {
         handledRelease = true
         commit()
@@ -1129,6 +1162,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       disposed = true
       pendingGrid = null
       while (restoreRaycasts.length) restoreRaycasts.pop()!()
+      stopGroundInput()
       stopSnapUpdates()
       stopSnapUpdates = () => {}
       releaseWallEvents()
@@ -1188,6 +1222,36 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
           update({ ...last, gridStep: isGridSnapActive() ? state.gridSnapStep : 0 })
       })
       preview(null)
+      if (siteGround && siteId && threeStore) {
+        const groundMove = (event: GridEvent) => {
+          const native = event.nativeEvent?.nativeEvent ?? event.nativeEvent
+          const poses = worldPoses(useScene.getState().nodes, { explicitParents: true })
+          update({
+            point: pointIn(event.position, poses.pose(siteId)),
+            parentId: siteId,
+            gridStep: isGridSnapActive() ? useEditor.getState().gridSnapStep : 0,
+            alt: native?.altKey,
+            view: '3d',
+          })
+        }
+        stopGroundInput = installFamilySiteGroundInput({
+          store: threeStore,
+          siteId,
+          onMove: groundMove,
+          onClick: (event) => {
+            groundMove(event)
+            commit()
+          },
+          onLeave: () => {
+            inputEpoch++
+            pending = null
+            pendingGrid = null
+            last = null
+            movement.cancel()
+            preview(null)
+          },
+        })
+      }
       if (moving) syncPlacementGridSurface(node, useScene.getState().nodes)
       window.addEventListener('keydown', key)
       window.addEventListener('keyup', keyUp)
@@ -1209,7 +1273,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       return
     }
     return cleanup
-  }, [definition, kind, levelId, moving, selectedItem, toolDefaults])
+  }, [definition, kind, levelId, moving, selectedItem, toolDefaults, threeStore])
   if (!ghost || !Preview) return null
   return (
     <>

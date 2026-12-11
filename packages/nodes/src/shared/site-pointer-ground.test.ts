@@ -6,14 +6,15 @@ import {
   SiteNode,
   useScene,
 } from '@pascal-app/core'
-import { clearGroundGridCursor, getGroundGridCursor } from '@pascal-app/editor'
-import { PerspectiveCamera } from 'three'
 import {
+  clearGroundGridCursor,
+  getGroundGridCursor,
   installSiteGroundInput,
   publishSiteGroundGrid,
   type SiteGroundCanvas,
   type SiteGroundPointerEvent,
-} from './site-pointer-ground'
+} from '@pascal-app/editor'
+import { PerspectiveCamera } from 'three'
 
 type Listener = (event: SiteGroundPointerEvent) => void
 type Point = [number, number]

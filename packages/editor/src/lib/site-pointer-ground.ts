@@ -1,7 +1,7 @@
 import type { SiteNode } from '@pascal-app/core'
-import { clearGroundGridCursor, publishGroundGridCursor } from '@pascal-app/editor'
 import { type Camera, Raycaster, Vector2 } from 'three'
-import { lawnPointerPoint } from '../lawn/tool-ground'
+import { clearGroundGridCursor, publishGroundGridCursor } from './site-ground-grid'
+import { terrainPointerPoint } from './site-ground-ray'
 
 type Point = [number, number]
 type PointerPosition = { clientX?: number; clientY?: number } | null | undefined
@@ -29,7 +29,7 @@ export function sitePointerGround(
   const clientX = pointer?.clientX
   const clientY = pointer?.clientY
   if (typeof clientX !== 'number' || typeof clientY !== 'number') return null
-  const onTerrain = lawnPointerPoint({ clientX, clientY }, camera, canvas, site)
+  const onTerrain = terrainPointerPoint({ clientX, clientY }, camera, canvas, site)
   if (!onTerrain) return null
   const rect = canvas.getBoundingClientRect()
   const raycaster = new Raycaster()
@@ -109,7 +109,7 @@ export function installSiteGroundInput({
   onLeave,
 }: {
   canvas: SiteGroundCanvas
-  camera: Camera
+  camera: Camera | (() => Camera)
   /** The Site and its ground, read at each event (the scene may have changed). */
   frame: () => { site: SiteNode | null; ground: Ground }
   owns: (event: SiteGroundPointerEvent) => boolean
@@ -126,7 +126,13 @@ export function installSiteGroundInput({
   let press: { x: number; y: number } | null = null
   const groundAt = (event: SiteGroundPointerEvent) => {
     const { site, ground } = frame()
-    return sitePointerGround(event, camera, canvas, site, ground)
+    return sitePointerGround(
+      event,
+      typeof camera === 'function' ? camera() : camera,
+      canvas,
+      site,
+      ground,
+    )
   }
   const consume = (event: SiteGroundPointerEvent) => {
     event.preventDefault?.()
