@@ -2294,9 +2294,14 @@ export class RoomLighting {
           const mine = lampIrr.mul(lamps).add(h1.yzw.mul(daylightBounceGain))
           const theirs = nbLamps.mul(lamps).add(g1.yzw.mul(daylightBounceGain))
           fade.addAssign(theirs.sub(mine).mul(w))
+          const nbLevel = this.map.levelTexel1(g2.z)
           const nbSkyScale = select(g1.x.greaterThan(0.5), mix(float(0.85), float(1.0), g2.w), g2.w)
           fadeEnc.addAssign(
-            select(g0.x.greaterThan(0.5), this.indoorEnv.mul(nbSkyScale), float(1))
+            select(
+              g0.x.greaterThan(0.5).and(this.openToSky(g2, nbLevel).not()),
+              this.indoorEnv.mul(nbSkyScale),
+              float(1),
+            )
               .sub(enclosure)
               .mul(w),
           )
