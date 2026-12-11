@@ -977,6 +977,7 @@ export {
   TREE_FAR_MAX_TRIANGLES,
   TREE_FORMS,
   TREE_HABITS,
+  TREE_LEAF_SCALE,
   TREE_MAX_TRIANGLES,
   type TreeBark,
   type TreeBranch,

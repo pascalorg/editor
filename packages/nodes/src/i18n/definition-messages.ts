@@ -129,6 +129,7 @@ export const definitionMessages = [
   /* i18n */ { id: "editor.inspector.field.lanternTopScale.hkmpp2", message: "Lantern top scale" },
   /* i18n */ { id: "editor.inspector.field.leafColor.103kjmm", message: "Leaf color" },
   /* i18n */ { id: "editor.inspector.field.leafDensity.1y0r4ht", message: "Leaf density" },
+  /* i18n */ { id: "editor.inspector.field.leafScale.1n5lc0f", message: "Leaf scale" },
   /* i18n */ { id: "editor.inspector.field.leafSize.nq3bxi", message: "Leaf size" },
   /* i18n */ { id: "editor.inspector.field.ledgerDepth.7av8k9", message: "Ledger depth" },
   /* i18n */ { id: "editor.inspector.field.ledgerHeight.zo2oif", message: "Ledger height" },

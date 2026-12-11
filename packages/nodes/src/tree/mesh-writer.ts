@@ -261,6 +261,7 @@ export function writeTreeSprigs(
     )
     const size =
       length *
+      input.leafScale *
       (0.68 + 0.58 * random()) *
       (far ? 2.28 : 1) *
       (pine ? Math.max(0.3, 1.24 - (0.9 * root[1]) / input.heightM) : 1)

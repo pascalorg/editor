@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { TREE_FORMS, TREE_LIMITS } from '../schema/nodes/tree-limits'
+import { TREE_FORMS, TREE_LEAF_SCALE, TREE_LIMITS } from '../schema/nodes/tree-limits'
 import { measurement } from './measurement'
 import { NodeId } from './node-id'
 
@@ -36,6 +36,13 @@ const fields = {
     .describe(
       'Branch density, default 0.5 for the natural habit; lower is sparser, higher grows more limbs and twigs.',
     ),
+  leafScale: z
+    .number()
+    .finite()
+    .min(TREE_LEAF_SCALE.min)
+    .max(TREE_LEAF_SCALE.max)
+    .optional()
+    .describe('Leaf size multiplier 0.25–3, default 1 for natural leaves.'),
   seed: z
     .number()
     .int()

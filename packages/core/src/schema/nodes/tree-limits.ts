@@ -21,3 +21,6 @@ export const TREE_LIMITS = {
 
 /** Branch density at which every habit grows its natural number of limbs. */
 export const TREE_DEFAULT_BRANCH_DENSITY = 0.5
+
+/** Multiplier on leaf sprig size; 1 is the natural size. */
+export const TREE_LEAF_SCALE = { min: 0.25, max: 3, default: 1 } as const

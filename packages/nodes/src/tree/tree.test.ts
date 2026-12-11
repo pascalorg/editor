@@ -25,6 +25,7 @@ import {
   siteFloorplanDependencies,
   siteKindsOnChangedGround,
 } from '../shared/site-ground-invalidation'
+import { buildTree } from './build'
 import { treeDefinition } from './definition'
 import { buildTreeFloorplan } from './floorplan'
 import {
@@ -236,6 +237,38 @@ describe('tree render and plan adapters', () => {
     disposeObject3DResources(oak.parent!)
   })
 
+  test('leaf scale resizes only the sprig cards', () => {
+    const input = {
+      form: 'round',
+      heightM: 8,
+      foliage: '#609343',
+      density: 0.85,
+      seed: 1,
+      gen: 1,
+    } as const
+    const plain = buildTree(input).near
+    const big = buildTree({ ...input, leafScale: 2 }).near
+    const wood = plain.barkUV.length / 2
+    expect(big.position.subarray(0, wood * 3)).toEqual(plain.position.subarray(0, wood * 3))
+    // Average first edge of each card, measured before the crown trims far twigs.
+    const edge = (mesh: typeof plain) => {
+      let sum = 0
+      const cards = (mesh.position.length / 3 - wood) / mesh.sprigCorners
+      for (let card = 0; card < cards; card++) {
+        const a = (wood + card * mesh.sprigCorners) * 3
+        const b = a + 3
+        sum += Math.hypot(
+          mesh.position[a]! - mesh.position[b]!,
+          mesh.position[a + 1]! - mesh.position[b + 1]!,
+          mesh.position[a + 2]! - mesh.position[b + 2]!,
+        )
+      }
+      return sum / cards
+    }
+    expect(edge(big) / edge(plain)).toBeGreaterThan(1.6)
+    expect(edge(big) / edge(plain)).toBeLessThan(2.05)
+  })
+
   test('the Site symbol is a spread-sized canopy circle and a smaller trunk dot', () => {
     const node = tree({ position: [11, 0, -7], spreadM: 6, foliage: '#c26832' })
     const symbol = buildTreeFloorplan(node, context(node))
@@ -326,7 +359,16 @@ describe('tree editing', () => {
     expect(typeof (await extension.tool?.())?.default).toBe('function')
     expect(
       treeParametrics.groups.flatMap((group) => group.fields.map((field) => field.key)),
-    ).toEqual(['form', 'heightM', 'spreadM', 'foliage', 'density', 'branchDensity', 'bark'])
+    ).toEqual([
+      'form',
+      'heightM',
+      'spreadM',
+      'foliage',
+      'density',
+      'branchDensity',
+      'leafScale',
+      'bark',
+    ])
     expect(treeParametrics.actions?.map((action) => action.label)).toEqual(['Randomise'])
   })
 
