@@ -1,4 +1,7 @@
-import type { DormerNode as DormerNodeType, HandleDescriptor } from '@pascal-app/core'
+import type {
+  DormerNode as DormerNodeType,
+  CanonicalHandleDescriptor as HandleDescriptor,
+} from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
 import { dormerPaint } from './paint'
 import { dormerParametrics } from './parametrics'
@@ -46,7 +49,7 @@ function getBodyMidY(n: DormerNodeType): number {
 function dormerWidthHandle(side: 'left' | 'right'): HandleDescriptor<DormerNodeType> {
   const sign = side === 'right' ? 1 : -1
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'x',
     // 'min' = -X edge anchored (right arrow grows the +X edge outward).
     // 'max' = +X edge anchored (left arrow grows the -X edge outward).
@@ -98,7 +101,7 @@ function dormerWidthHandle(side: 'left' | 'right'): HandleDescriptor<DormerNodeT
 function dormerDepthHandle(side: 'front' | 'back'): HandleDescriptor<DormerNodeType> {
   const sign = side === 'front' ? 1 : -1
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'z',
     // 'min' = -Z edge anchored (front arrow grows the +Z edge outward).
     // 'max' = +Z edge anchored (back arrow grows the -Z edge outward).
@@ -134,7 +137,7 @@ function dormerDepthHandle(side: 'front' | 'back'): HandleDescriptor<DormerNodeT
 // height handle; `shape: 'tracker'` only swaps the visual.
 function dormerWallHeightHandle(): HandleDescriptor<DormerNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     shape: 'tracker',
@@ -156,7 +159,7 @@ function dormerWallHeightHandle(): HandleDescriptor<DormerNodeType> {
 // `rotationCenter` override needed.
 function dormerRotateHandle(): HandleDescriptor<DormerNodeType> {
   return {
-    kind: 'arc-resize',
+    kind: 'angle',
     axis: 'angular',
     shape: 'rotate',
     // Negate the cursor delta to match three.js Y-rotation handedness

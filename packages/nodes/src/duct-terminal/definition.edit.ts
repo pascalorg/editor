@@ -5,11 +5,23 @@ import type { DuctTerminalNode } from './schema'
 export const ductTerminalEditContribution: NodeEditContribution<typeof DuctTerminalNode> = {
   snapProfile: 'item',
   parametrics: ductTerminalParametrics,
-  tool: () => import('./tool'),
-  toolHints: [
-    { key: 'Click', label: 'Place register' },
-    { key: 'M', label: 'Mount: floor / ceiling / wall' },
-    { key: 'R / T', label: 'Rotate ±45° (floor / ceiling)' },
-    { key: 'Esc', label: 'Exit' },
-  ],
+  placement: {
+    family: 'place-on-surface',
+    placedFields: (node) => ({
+      mount:
+        node.surfaceBinding?.feature === 'underside'
+          ? 'ceiling'
+          : node.surfaceBinding?.feature === 'a' || node.surfaceBinding?.feature === 'b'
+            ? 'wall'
+            : node.surfaceBinding
+              ? 'floor'
+              : node.mount,
+    }),
+    options: {
+      surfaces: ['floor', 'wall', 'ceiling'],
+      pose: 'normal',
+      parent: 'level',
+      snapTo: ['axis', 'port'],
+    },
+  },
 }

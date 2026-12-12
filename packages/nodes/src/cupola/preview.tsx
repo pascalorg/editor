@@ -47,7 +47,7 @@ const CupolaPreview = ({ node, invalid }: { node: CupolaNode; invalid?: boolean 
   )
 
   return (
-    <group rotation-y={node.rotation ?? 0}>
+    <group>
       <mesh
         geometry={geometry}
         material={material}

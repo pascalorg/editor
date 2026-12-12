@@ -16,12 +16,16 @@ export const pipeSegmentParametrics: ParametricDescriptor<PipeSegmentNode> = {
     fittingDeletionPlansForRun(pipe, nodes, requestedDeleteIds, true).flatMap(
       (plan) => plan.updates,
     ),
-  onDeleteCascade: (pipe, nodes, _pendingDeleteIds, requestedDeleteIds) => [
-    ...findAutomaticRunEndCapIds(pipe.id, nodes, 'pipe-fitting'),
-    ...fittingDeletionPlansForRun(pipe, nodes, requestedDeleteIds, false).flatMap((plan) =>
-      plan.deleteFitting ? [plan.fittingId, ...plan.cascadeDeleteIds] : [],
-    ),
-  ],
+  onDeleteCascade: (pipe, nodes, _pendingDeleteIds, requestedDeleteIds) => {
+    const plans = fittingDeletionPlansForRun(pipe, nodes, requestedDeleteIds, false)
+    const absorbed = plans.some((plan) => plan.cascadeDeleteIds.includes(pipe.id))
+    return [
+      ...(absorbed ? [] : findAutomaticRunEndCapIds(pipe.id, nodes, 'pipe-fitting')),
+      ...plans.flatMap((plan) =>
+        plan.deleteFitting ? [plan.fittingId, ...plan.cascadeDeleteIds] : [],
+      ),
+    ]
+  },
   trailingSection: () => import('./grade-inspector'),
   groups: [
     {

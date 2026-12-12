@@ -9,6 +9,7 @@ import {
   emitter,
   type GridEvent,
   useScene,
+  withPortTopologyLinks,
 } from '@pascal-app/core'
 import {
   consumePlacementDragRelease,
@@ -294,22 +295,26 @@ export const MoveDuctSegmentTool: React.FC<{ node: AnyNode }> = ({ node }) => {
         selectId = created.id as AnyNodeId
       } else {
         if (translationPlan) {
-          useScene.getState().applyNodeChanges({
-            create: [...translationPlan.fittings, ...translationPlan.connectors].map((created) => ({
-              node: created as AnyNode,
-              parentId: node.parentId as AnyNodeId,
-            })),
-            update: [
-              {
-                id: nodeId,
-                data: {
-                  path: translationPlan.ductPath,
-                  wallAttachment: previewAttachmentRef.current,
-                } as Partial<AnyNode>,
-              },
-              ...translationPlan.updates,
-            ],
-          })
+          useScene.getState().applyNodeChanges(
+            withPortTopologyLinks(useScene.getState().nodes, {
+              create: [...translationPlan.fittings, ...translationPlan.connectors].map(
+                (created) => ({
+                  node: created as AnyNode,
+                  parentId: node.parentId as AnyNodeId,
+                }),
+              ),
+              update: [
+                {
+                  id: nodeId,
+                  data: {
+                    path: translationPlan.ductPath,
+                    wallAttachment: previewAttachmentRef.current,
+                  } as Partial<AnyNode>,
+                },
+                ...translationPlan.updates,
+              ],
+            }),
+          )
         } else {
           useScene.getState().updateNodes([
             {

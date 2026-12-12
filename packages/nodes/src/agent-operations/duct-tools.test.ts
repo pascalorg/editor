@@ -17,6 +17,8 @@ import { ductFittingDefinition, ductSegmentDefinition } from '@pascal-app/nodes'
 import { builtinAgentOperations } from '@pascal-app/nodes/agent-operations'
 import { builtinAgentTools } from '@pascal-app/nodes/agent-tools'
 
+import { linkedPortFixture } from '../__tests__/linked-ports'
+
 let restore: ReturnType<typeof nodeRegistry._snapshot>
 beforeEach(() => {
   restore = nodeRegistry._snapshot()
@@ -37,7 +39,7 @@ const run = (extra = {}) =>
     ...extra,
   })
 const scene = (...nodes: AnyNode[]) =>
-  Object.fromEntries([level, ...nodes].map((node) => [node.id, node]))
+  linkedPortFixture(Object.fromEntries([level, ...nodes].map((node) => [node.id, node])))
 const edit = builtinAgentOperations.duct_edit
 const context = { activeLevelId: level.id }
 
@@ -112,7 +114,9 @@ test('segment resize inserts a transition while leaving its neighbour fixed', ()
     ],
   })
   const result = edit(scene(a, b), { nodeId: b.id, action: 'resize', diameter: 10 }, context)
-  expect(result.changes!.update!.map((entry) => entry.id)).toEqual([b.id])
+  expect(
+    result.changes!.update!.filter((entry) => 'path' in entry.data).map((entry) => entry.id),
+  ).toEqual([b.id])
   const adapter = result.changes!.create![0]!.node as typeof DuctFittingNode._output
   expect(adapter.fittingType).toBe('reducer')
   const ports = ductFittingDefinition.ports!(adapter)
@@ -139,7 +143,9 @@ test('branch resize stops at a tee without resizing its other branches', () => {
     { nodeId: duct.id, action: 'resize', scope: 'branch', diameter: 10 },
     context,
   )
-  expect(result.changes!.update!.map((entry) => entry.id)).toEqual([duct.id])
+  expect(
+    result.changes!.update!.filter((entry) => 'path' in entry.data).map((entry) => entry.id),
+  ).toEqual([duct.id])
   expect(result.changes!.create).toHaveLength(1)
 })
 
@@ -220,19 +226,22 @@ test('offset refuses insufficient space without mutating the scene', () => {
 
 test('nearby ducts on a different level are not resized', () => {
   const duct = run()
+  const otherLevel = LevelNode.parse({ level: 1, height: 3 })
   const other = run({
-    parentId: LevelNode.parse({}).id,
+    parentId: otherLevel.id,
     path: [
       [6, 0, 0],
       [9, 0, 0],
     ],
   })
   const result = edit(
-    scene(duct, other),
+    Object.fromEntries([level, otherLevel, duct, other].map((node) => [node.id, node])),
     { nodeId: duct.id, action: 'resize', scope: 'branch', diameter: 10 },
     context,
   )
-  expect(result.changes!.update!.map((entry) => entry.id)).toEqual([duct.id])
+  expect(
+    result.changes!.update!.filter((entry) => 'path' in entry.data).map((entry) => entry.id),
+  ).toEqual([duct.id])
 })
 
 test('duct offset works through MCP and undoes in one step', async () => {

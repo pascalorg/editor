@@ -11,6 +11,7 @@ import {
   sceneRegistry,
   spatialGridManager,
   useScene,
+  WallNode,
 } from '@pascal-app/core'
 import { hideFromScene, showInScene, useViewer } from '@pascal-app/viewer'
 import {
@@ -69,7 +70,7 @@ describe('resolvePointerSupportSurface node tops', () => {
           children: [WALL_ID],
           level: 0,
         } as AnyNode,
-        [WALL_ID]: {
+        [WALL_ID]: WallNode.parse({
           id: WALL_ID,
           type: 'wall',
           object: 'node',
@@ -82,7 +83,7 @@ describe('resolvePointerSupportSurface node tops', () => {
           end: [1, 0],
           frontSide: 'unknown',
           backSide: 'unknown',
-        } as AnyNode,
+        }),
       },
     })
   })

@@ -140,25 +140,26 @@ test('changing a built host frame invalidates its children once without a rebuil
     [wall.id]: wall,
     [door.id]: { ...door, parentId: wall.id },
   }
-  function rebuildHost() {
-    runWallBuildFrame()
-    // A spent frame can defer this single wall once. Verify the rebuild actually ran.
-    if (useScene.getState().dirtyNodes.has(wall.id)) runWallBuildFrame()
+  useScene.setState({ nodes, dirtyNodes: new Set([wall.id]) })
+  const buildWall = () => {
+    // The shared frame budget can defer even a single wall under load.
+    for (let frame = 0; frame < 10 && useScene.getState().dirtyNodes.has(wall.id); frame++) {
+      runWallBuildFrame()
+    }
     expect(useScene.getState().dirtyNodes.has(wall.id)).toBe(false)
   }
-  useScene.setState({ nodes, dirtyNodes: new Set([wall.id]) })
   try {
-    rebuildHost()
+    buildWall()
     expect(mesh.userData.wallFrameKey).toBe('0.2:-0.2')
     useScene.setState({
       nodes: { ...nodes, [wall.id]: { ...wall, justification: 'a' } },
       dirtyNodes: new Set([wall.id]),
     })
-    rebuildHost()
+    buildWall()
     expect(mesh.userData.wallFrameKey).toBe('0.4:0')
     expect(useScene.getState().dirtyNodes.has(door.id)).toBe(true)
     useScene.setState({ dirtyNodes: new Set([wall.id]) })
-    rebuildHost()
+    buildWall()
     expect(useScene.getState().dirtyNodes.has(door.id)).toBe(false)
   } finally {
     mesh.geometry.dispose()

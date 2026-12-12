@@ -19,6 +19,7 @@ import {
   meshEditScope,
   NodeActionMenu,
   type SelectionAffordanceProps,
+  SliderControl,
   swallowNextClick,
   triggerSFX,
   useEditor,
@@ -202,8 +203,6 @@ const FLOATING_PANEL_CLASS =
   'pointer-events-auto flex items-center gap-1 rounded-lg border border-border bg-background/95 p-1 shadow-xl backdrop-blur-md'
 const TOOLBAR_POPOVER_CLASS =
   'absolute top-[calc(100%+10px)] left-1/2 z-50 w-72 -translate-x-1/2 rounded-xl border border-border/50 bg-background/98 p-2 shadow-elevation-4 backdrop-blur-xl'
-const OPERATION_INPUT_CLASS =
-  'h-6 w-12 rounded-md border border-border/50 bg-accent/25 px-1 text-right font-mono text-[10px] text-foreground tabular-nums outline-none hover:border-border/80 focus:border-ring disabled:opacity-35'
 
 const playBlockSfx = (action: BlockSfxAction) => triggerSFX(blockSfx(action))
 
@@ -1352,24 +1351,25 @@ function LastOperationControls({
     value: number,
     update: (value: number) => BlockCommand,
     options: { min?: number; max?: number; step?: number } = {},
-  ) => (
-    <label
-      className="flex items-center justify-between gap-3 text-[11px] text-muted-foreground"
-      key={label}
-    >
-      <span>{label}</span>
-      <input
-        aria-label={label}
-        className={cn(OPERATION_INPUT_CLASS, 'w-20')}
+  ) => {
+    const step = options.step ?? 0.01
+    const precision = step >= 1 ? 0 : Math.min(3, Math.ceil(-Math.log10(step)))
+    return (
+      <SliderControl
+        ariaLabel={label}
+        className="h-6 text-[11px]"
+        key={label}
+        label={label}
         max={options.max}
         min={options.min}
-        onChange={(event) => onChange(update(Number(event.target.value)))}
-        step={options.step ?? 0.01}
-        type="number"
+        onChange={(next) => onChange(update(next))}
+        precision={precision}
+        restoreOnCommit={false}
+        step={step}
         value={Math.round(value * 1000) / 1000}
       />
-    </label>
-  )
+    )
+  }
 
   switch (command.type) {
     case 'translate-components':
@@ -3826,18 +3826,18 @@ function BlockEditor({
                       <ToolbarOperationItem
                         active={loopCutActive}
                         controls={
-                          <input
-                            aria-label="Loop cut count"
-                            className={OPERATION_INPUT_CLASS}
-                            max="32"
-                            min="1"
-                            onChange={(event) =>
-                              setLoopCutCount(
-                                Math.min(32, Math.max(1, Number(event.target.value) || 1)),
-                              )
+                          <SliderControl
+                            ariaLabel="Loop cut count"
+                            className="h-6 w-16 px-1 text-[10px]"
+                            label=""
+                            max={32}
+                            min={1}
+                            onChange={(next) =>
+                              setLoopCutCount(Math.min(32, Math.max(1, Math.round(next) || 1)))
                             }
-                            step="1"
-                            type="number"
+                            precision={0}
+                            restoreOnCommit={false}
+                            step={1}
                             value={loopCutCount}
                           />
                         }

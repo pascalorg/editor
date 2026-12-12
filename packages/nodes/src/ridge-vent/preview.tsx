@@ -41,7 +41,7 @@ const RidgeVentPreview = ({ node, invalid }: { node: RidgeVentNode; invalid?: bo
   )
 
   return (
-    <group rotation-y={node.rotation ?? 0}>
+    <group>
       <mesh
         geometry={geometry}
         material={material}

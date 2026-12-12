@@ -4,6 +4,7 @@ import {
   type ChimneyNode,
   type RoofSegmentNode,
   RoofSegmentNode as RoofSegmentSchema,
+  useScene,
 } from '@pascal-app/core'
 import { useEffect, useMemo } from 'react'
 import * as THREE from 'three'
@@ -46,7 +47,11 @@ const ChimneyPreview = ({
   invalid?: boolean
 }) => {
   const material = invalid ? invalidGhostMaterial : ghostMaterial
-  const effectiveSegment = segment ?? RoofSegmentSchema.parse({})
+  const host = useScene((state) =>
+    node.roofSegmentId ? state.nodes[node.roofSegmentId] : undefined,
+  )
+  const effectiveSegment =
+    segment ?? (host?.type === 'roof-segment' ? host : RoofSegmentSchema.parse({}))
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: deps deliberately list the build inputs; depending on the whole object would rebuild on unrelated field changes.
   const geo = useMemo(

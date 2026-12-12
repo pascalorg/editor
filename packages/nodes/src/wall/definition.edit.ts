@@ -60,6 +60,7 @@ const whenWallVariant = (variant: WallDrawVariant) => ({
 })
 
 export const wallEditContribution: NodeEditContribution<typeof WallNode> = {
+  drawingSnap: 'segment',
   snapProfile: 'structural',
   extensions: {
     [PANEL_MODEL_EXTENSION]: {

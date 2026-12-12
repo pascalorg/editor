@@ -10,6 +10,7 @@ import { remapSurfaceSupportReferences } from '../lib/surface-support-references
 import { generateId } from '../schema/base'
 import { isElementNode } from '../schema/element-classes'
 import type { AnyNode, AnyNodeId } from '../schema/types'
+import { remapPortLinks } from '../services/port-links'
 import { remapElementReferences } from '../utils/clone-scene-graph'
 
 // Generic, opinion-free primitives the host app composes to implement
@@ -51,13 +52,25 @@ function extractIdPrefix(id: string): string {
 function copiedPosition(
   node: AnyNode,
   displacement: number[] | undefined,
+  copiedIds: ReadonlySet<string>,
 ): [number, number, number] | undefined {
   if (!displacement || !supportsIntent(node) || !('position' in node)) return undefined
+  if ('surfaceBinding' in node && node.surfaceBinding)
+    return copiedIds.has(node.surfaceBinding.target)
+      ? undefined
+      : (node.position.map(
+          (value, axis) =>
+            value + (node.parentId && copiedIds.has(node.parentId) ? 0 : displacement[axis]!),
+        ) as [number, number, number])
   const local = !isElementNode(node) || Boolean(node.hostedBy || node.partOf)
-  if (local && !node.planBinding && !(isElementNode(node) && node.base)) return undefined
+  if (local && !('planBinding' in node && node.planBinding) && !(isElementNode(node) && node.base))
+    return undefined
   return node.position.map((value, axis) => {
     const pinned =
-      !local || (axis === 1 ? Boolean(isElementNode(node) && node.base) : Boolean(node.planBinding))
+      !local ||
+      (axis === 1
+        ? Boolean(isElementNode(node) && node.base)
+        : Boolean('planBinding' in node && node.planBinding))
     return pinned ? value + displacement[axis]! : value
   }) as [number, number, number]
 }
@@ -200,6 +213,7 @@ export function cloneNodesInto(
         .filter((cid): cid is AnyNodeId => cid !== undefined)
     }
 
+    cloned = remapPortLinks(cloned, idMap)
     remapElementReferences(cloned, idMap)
     // A type remains a root definition, even when a caller supplies a destination parent.
     if (cloned.type === 'element-type') cloned.parentId = null
@@ -286,9 +300,10 @@ export function cloneNodesInto(
     opts.position && 'position' in root
       ? opts.position.map((value, axis) => value - root.position[axis]!)
       : undefined
+  const copiedIds = new Set(idMap.values())
   for (const node of copies) {
     // Classify before remapping can freeze bindings and erase their coordinate intent.
-    const position = node === root ? opts.position : copiedPosition(node, displacement)
+    const position = node === root ? opts.position : copiedPosition(node, displacement, copiedIds)
     remapCopiedBindings(node, idMap, destinationBuilding, get)
     if (position) positionCopiedNode(node, position, get)
   }

@@ -3,7 +3,7 @@ import {
   type FenceNode as FenceNodeType,
   getFenceControlHandle,
   getFenceSpanMode,
-  type HandleDescriptor,
+  type CanonicalHandleDescriptor as HandleDescriptor,
   isSplineFence,
   type SceneApi,
 } from '@pascal-app/core'
@@ -75,7 +75,7 @@ function fenceElevationGuideSource(n: FenceNodeType) {
 function fenceSideMoveHandle(side: 'front' | 'back'): HandleDescriptor<FenceNodeType> {
   const sign = side === 'front' ? 1 : -1
   return {
-    kind: 'tap-action',
+    kind: 'action',
     onActivate: (node, _scene, editor) => editor.engageMove(node),
     placement: {
       position: (n, sceneApi) => {
@@ -109,7 +109,7 @@ function fenceSideMoveHandle(side: 'front' | 'back'): HandleDescriptor<FenceNode
 // the fence from either side rather than going edge-on.
 function fenceHeightHandle(): HandleDescriptor<FenceNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     min: MIN_FENCE_HEIGHT,
@@ -137,7 +137,7 @@ function fenceHeightHandle(): HandleDescriptor<FenceNodeType> {
 
 function fenceElevationHandle(currentBase: number): HandleDescriptor<FenceNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     shape: 'tracker',
@@ -182,7 +182,7 @@ function fenceElevationHandle(currentBase: number): HandleDescriptor<FenceNodeTy
 // dashes span the full fence height.
 function fenceCornerPicker(endpoint: 'start' | 'end'): HandleDescriptor<FenceNodeType> {
   return {
-    kind: 'tap-action',
+    kind: 'action',
     shape: 'corner-picker',
     cursor: 'move',
     nodeHeight: (n) => n.height ?? 1.8,
@@ -200,7 +200,7 @@ const TANGENT_HANDLE_ARM_SCALE = 3
 
 function fenceControlPointPicker(index: number): HandleDescriptor<FenceNodeType> {
   return {
-    kind: 'tap-action',
+    kind: 'action',
     shape: 'corner-picker',
     cursor: 'move',
     nodeHeight: (n) => n.height ?? 1.8,
@@ -217,7 +217,7 @@ function fenceControlPointPicker(index: number): HandleDescriptor<FenceNodeType>
 function fenceTangentPicker(index: number, side: 'in' | 'out'): HandleDescriptor<FenceNodeType> {
   const sign = side === 'out' ? 1 : -1
   return {
-    kind: 'tap-action',
+    kind: 'action',
     shape: 'corner-picker',
     round: true,
     cursor: 'move',

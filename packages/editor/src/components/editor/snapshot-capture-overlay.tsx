@@ -31,7 +31,7 @@ import useEditor, {
   type SnapshotCropMode,
   type SnapshotStandardAspect,
 } from '../../store/use-editor'
-import { Slider } from '../ui/slider'
+import { SliderControl } from '../ui/controls/slider-control'
 import { CaptureLevelPicker } from './capture-level-picker'
 import { isOverlaySnapshotSave } from './snapshot-capture'
 
@@ -133,10 +133,6 @@ const CROP_LABELS: Record<CropMode, string> = {
   viewport: 'Viewport',
   area: 'Area',
 }
-
-// Dark-HUD skin for the shared slider, which is themed for the light editor chrome.
-const FOV_SLIDER_CLASS =
-  'w-24 [&_[data-slot=slider-track]]:h-1 [&_[data-slot=slider-track]]:bg-white/20 [&_[data-slot=slider-range]]:bg-white [&_[data-slot=slider-thumb]]:size-3 [&_[data-slot=slider-thumb]]:border-white/50 [&_[data-slot=slider-thumb]]:bg-white [&_[data-slot=slider-thumb]]:ring-white/30'
 
 type CameraNavHint = {
   action: string
@@ -783,24 +779,20 @@ export function SnapshotCaptureOverlay({ projectId }: { projectId: string }) {
               </div>
             )}
             {fovValue !== null && (
-              <div className="flex items-center gap-2.5 rounded-full border border-white/10 bg-neutral-950/85 py-1.5 pr-1.5 pl-3 shadow-xl">
-                <span className="font-mono text-[8.5px] text-white/50 uppercase tracking-[0.14em]">
-                  Lens
-                </span>
-                <Slider
-                  aria-label="Field of view"
-                  className={FOV_SLIDER_CLASS}
+              <div className="flex items-center gap-1.5 rounded-full border border-white/10 bg-neutral-950/85 py-1 pr-1.5 pl-2 shadow-xl">
+                <SliderControl
+                  ariaLabel="Field of view"
+                  className="h-6 w-28 text-white hover:bg-white/10"
+                  label="Lens"
                   max={CAPTURE_FOV_MAX}
                   min={CAPTURE_FOV_MIN}
-                  onValueChange={([next]) => {
-                    if (next !== undefined) setCaptureFov(next)
-                  }}
+                  onChange={setCaptureFov}
+                  precision={0}
+                  restoreOnCommit={false}
                   step={1}
-                  value={[fovValue]}
+                  unit="°"
+                  value={fovValue}
                 />
-                <span className="w-8 text-right font-semibold text-white text-xs tabular-nums">
-                  {fovValue}°
-                </span>
                 <button
                   aria-label="Reset field of view"
                   className="grid h-6 w-6 place-items-center rounded-full text-white/50 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-white/50"

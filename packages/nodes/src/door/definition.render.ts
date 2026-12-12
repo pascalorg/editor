@@ -50,6 +50,7 @@ export const doorRenderDefinition: NodeRenderDefinition<typeof DoorNode> & { kin
     ],
     batchable: doorBatchable,
     selectable: { hitVolume: 'bbox' },
+    movable: { axes: ['x'], gridSnap: true },
     duplicable: true,
     deletable: true,
     wallOpeningPlacement: true,

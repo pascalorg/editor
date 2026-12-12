@@ -15,6 +15,13 @@ export type LiveTransform = {
    * for 2D floorplan drags (no camera ray) — election stays uncapped.
    */
   supportElevationCap?: number
+  /**
+   * `position` is in the node's own parent frame, exactly like its `position`
+   * field (the gesture runner's rigid previews). Renderers apply it in place
+   * and the plan keeps the node's host. Unset: a mover publishing in the level
+   * frame.
+   */
+  hostLocal?: true
 }
 
 type LiveTransformState = {

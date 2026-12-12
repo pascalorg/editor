@@ -51,7 +51,7 @@ const BoxVentPreview = ({ node, invalid }: { node: BoxVentNode; invalid?: boolea
   )
 
   return (
-    <group rotation-y={node.rotation ?? 0}>
+    <group>
       <mesh
         geometry={geometry}
         material={material}

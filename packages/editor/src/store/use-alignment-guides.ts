@@ -56,7 +56,7 @@ const useAlignmentGuides = create<AlignmentGuidesState>((set) => ({
   guides: [],
   draft: null,
   bindingSnap: null,
-  set: (guides) => set({ guides }),
+  set: (guides) => set((s) => (guides.length === 0 && s.guides.length === 0 ? s : { guides })),
   setDraft: (draft) => set({ guides: [], draft, bindingSnap: null }),
   setBindingSnap: (bindingSnap) => set({ bindingSnap }),
   clear: () => set({ guides: [], draft: null, bindingSnap: null }),

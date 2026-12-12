@@ -3,7 +3,6 @@
 import {
   type AnyNode,
   type AnyNodeId,
-  type CeilingNode,
   collectionIdsOf,
   createSceneApi,
   getWallMidpointHandlePoint,
@@ -11,7 +10,6 @@ import {
   type NodeQuickAction,
   nodeRegistry,
   runAsSingleSceneHistoryStep,
-  type SlabNode,
   useLiveNodeOverrides,
   usePascalI18n,
   useScene,
@@ -29,7 +27,7 @@ import {
   duplicatesAsFreshSubtree,
   prepareFreshPlacementRootDuplicate,
 } from '../../lib/fresh-planar-placement'
-import { curveReshapeScope } from '../../lib/interaction/scope'
+import { curveReshapeScope, holeEditScope } from '../../lib/interaction/scope'
 import { duplicateWithoutMove, registryMoveDisabled } from '../../lib/node-action-movement'
 import { subjectInSentence, useNodeSubject } from '../../lib/node-subject'
 import { playBlockedQuickActionFeedback } from '../../lib/quick-action-feedback'
@@ -120,9 +118,7 @@ function collectQuickActionNodes(
  *    handles emitted from `def.floorplan`, not via a menu button.
  *  - Curve (wall only): enters curve reshape mode. The selected wall's
  *    midpoint curve handle remains visible so it can be dragged in plan.
- *  - Add hole (slab + ceiling only): inserts a small default-square
- *    hole at the polygon centroid via `updateNode`. Mirrors the legacy
- *    `handleAddHole` in `floating-action-menu.tsx`.
+ *  - Add hole (slab + ceiling only): starts the shared hole drawing interaction.
  *  - Duplicate: creates a fresh subtree when the kind opts in, otherwise a
  *    root-only copy, then hands that real draft to the placement cursor.
  *  - Delete: calls `deleteNode(id)`. Cascade is handled by the registry's
@@ -287,38 +283,7 @@ export function FloorplanRegistryActionMenu() {
 
   const handleAddHole = () => {
     if (!canAddHole) return
-    const surfaceNode = node as SlabNode | CeilingNode
-    const polygon = surfaceNode.polygon
-    if (!polygon || polygon.length < 3) return
-
-    let cx = 0
-    let cz = 0
-    for (const [x, z] of polygon) {
-      cx += x
-      cz += z
-    }
-    cx /= polygon.length
-    cz /= polygon.length
-
-    const holeSize = 0.5
-    const newHole: Array<[number, number]> = [
-      [cx - holeSize, cz - holeSize],
-      [cx + holeSize, cz - holeSize],
-      [cx + holeSize, cz + holeSize],
-      [cx - holeSize, cz + holeSize],
-    ]
-    const currentHoles = surfaceNode.holes ?? []
-    const currentMetadata = currentHoles.map(
-      (_, index) => surfaceNode.holeMetadata?.[index] ?? { source: 'manual' as const },
-    )
-    sfxEmitter.emit('sfx:structure-build')
-    useScene.getState().updateNode(
-      selectedId as AnyNodeId,
-      {
-        holes: [...currentHoles, newHole],
-        holeMetadata: [...currentMetadata, { source: 'manual' as const }],
-      } as Partial<AnyNode>,
-    )
+    useInteractionScope.getState().begin(holeEditScope({ nodeId: selectedId, holeIndex: -1 }))
   }
 
   const handleCurve = () => {

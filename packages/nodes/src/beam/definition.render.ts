@@ -17,6 +17,7 @@ export const beamRenderDefinition: NodeRenderDefinition<typeof BeamNode> & { kin
     return rest
   },
   capabilities: {
+    movable: { axes: ['x', 'z'], gridSnap: true },
     selectable: { hitVolume: 'bbox' },
     surfaces: { hosting: false },
     duplicable: true,
