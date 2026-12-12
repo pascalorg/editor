@@ -37,6 +37,7 @@ import {
   temporarilyWithoutAmbiance,
   useSceneAtmosphere,
   useViewer,
+  warmRenderPipelines,
 } from '@pascal-app/viewer'
 import type { CameraControls } from '@react-three/drei'
 import { useThree } from '@react-three/fiber'
@@ -431,6 +432,11 @@ function within<T>(promise: Promise<T>, ms: number, message: string): Promise<T>
 
 /** A readback or a host callback that takes longer than this is abandoned so the next capture runs. */
 const CAPTURE_SETTLE_MS = 120_000
+
+/** How many times a frame is drawn with its new render pipelines built in the background. */
+const BACKGROUND_BUILD_TRIES = 2
+/** How long one of those tries waits for the pipelines before the frame is drawn again. */
+const BACKGROUND_BUILD_WAIT_MS = 30_000
 
 /** After a capture session puts the user's view back, the viewport resumes once the restored materials are in. */
 const SESSION_RESUME_MS = 250
@@ -1046,6 +1052,44 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
               (
                 gl as unknown as { _nodes?: { nodeFrame?: { update?: () => void } } }
               )._nodes?.nodeFrame?.update?.()
+            // A frame of a kind not drawn before wants render pipelines of its own. Built as
+            // it draws, they compile one after another on the browser's GPU thread, and every
+            // tab of the browser stalls with it. So the frame is first drawn with them built in
+            // the background (warmRenderPipelines): one that lacked none is the picture, else
+            // it is drawn again once they are built. The last try builds whatever is still
+            // missing as it draws, as every frame did before, so a picture always comes.
+            const captureFrame = async <T,>(
+              stage: (restore: (callback: () => void) => void) => void,
+              draw: () => Promise<T>,
+              afterDraw?: () => void,
+            ): Promise<T> => {
+              for (let attempt = 0; ; attempt++) {
+                const { frame, building } = await captureSnapshotScene((restore) => {
+                  stage(restore)
+                  advanceNodeFrame()
+                  let frame: Promise<T> | undefined
+                  const render = () => {
+                    frame = draw()
+                  }
+                  let building: Promise<void> | null = null
+                  if (attempt < BACKGROUND_BUILD_TRIES)
+                    building = warmRenderPipelines(gl, scene, render)
+                  else render()
+                  if (!building) afterDraw?.()
+                  return { frame: frame as Promise<T>, building }
+                })
+                if (!building) return frame
+                // Objects were left out of this frame: its readback is not the picture. The
+                // next frame goes to the same target, once that readback has left it.
+                let timer: ReturnType<typeof setTimeout> | undefined
+                await Promise.race([
+                  Promise.all([building, frame.catch(() => {})]),
+                  new Promise<void>((resolve) => {
+                    timer = setTimeout(resolve, BACKGROUND_BUILD_WAIT_MS)
+                  }),
+                ]).finally(() => clearTimeout(timer))
+              }
+            }
             // a sheet's picture goes to the sheets lossless: they pick its print encoding
             const mime = pose ? 'image/png' : undefined
             const tiles = pose && pipeline ? tileGrid(width, height, limits.passEdge) : []
@@ -1065,27 +1109,29 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
               const context = picture.getContext('2d')
               if (!context) throw new Error('The picture canvas could not be created')
               for (const tile of tiles) {
-                const shot = captureSnapshotScene((restore) => {
-                  setUp(restore)
-                  thumbnailCamera.setViewOffset(width, height, tile.x, tile.y, tile.w, tile.h)
-                  restore(() => thumbnailCamera.clearViewOffset())
-                  thumbnailCamera.updateMatrixWorld()
-                  pipeline.applyEnvironment({
-                    theme: useViewer.getState().sceneAppearance,
-                    transparent,
-                    grade: useViewer.getState().shading === 'rendered',
-                    edges,
-                    camera: thumbnailCamera,
-                  })
-                  advanceNodeFrame()
-                  return atCaptureSize(gl as unknown as WebGPURenderer, tile.w, tile.h, () =>
-                    pipeline.capture({
-                      captureMode: 'standard',
-                      standardSize: { w: tile.w, h: tile.h },
-                      mime,
-                    }),
-                  )
-                })
+                const shot = captureFrame(
+                  (restore) => {
+                    setUp(restore)
+                    thumbnailCamera.setViewOffset(width, height, tile.x, tile.y, tile.w, tile.h)
+                    restore(() => thumbnailCamera.clearViewOffset())
+                    thumbnailCamera.updateMatrixWorld()
+                    pipeline.applyEnvironment({
+                      theme: useViewer.getState().sceneAppearance,
+                      transparent,
+                      grade: useViewer.getState().shading === 'rendered',
+                      edges,
+                      camera: thumbnailCamera,
+                    })
+                  },
+                  () =>
+                    atCaptureSize(gl as unknown as WebGPURenderer, tile.w, tile.h, () =>
+                      pipeline.capture({
+                        captureMode: 'standard',
+                        standardSize: { w: tile.w, h: tile.h },
+                        mime,
+                      }),
+                    ),
+                )
                 const result = await within(
                   Promise.resolve(shot),
                   CAPTURE_SETTLE_MS,
@@ -1145,40 +1191,48 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
                 canvasRect: { left: rect.left, top: rect.top },
               })
             }
-            const capturePromise = captureSnapshotScene((restore) => {
-              setUp(restore)
-              if (pipeline) {
-                trace('capture:start', { ortho: wantOrtho, pipeline: true, width, height })
-                advanceNodeFrame()
-                const shot = atCaptureSize(gl as unknown as WebGPURenderer, width, height, () =>
-                  pipeline.capture({ captureMode, cropRegion, standardSize: encodeSize, mime }),
+            const snapshot = pipeline
+            const capturePromise = snapshot
+              ? captureFrame(
+                  setUp,
+                  () => {
+                    trace('capture:start', { ortho: wantOrtho, pipeline: true, width, height })
+                    return atCaptureSize(gl as unknown as WebGPURenderer, width, height, () =>
+                      snapshot.capture({
+                        captureMode,
+                        cropRegion,
+                        standardSize: encodeSize,
+                        mime,
+                      }),
+                    )
+                  },
+                  runIdPass,
                 )
-                runIdPass()
-                return shot
-              }
-              // a sheet's picture (or a supersampled one) is never drawn into
-              // the live canvas the viewport shows
-              if (pose || width !== canvasSize[0] || height !== canvasSize[1])
-                throw new Error('Snapshot renderer is not ready. Try again.')
-              // Fallback: plain render directly to the canvas
-              if (transparent) {
-                const clearColor = (
-                  gl as unknown as { getClearColor: (t: THREE.Color) => THREE.Color }
-                ).getClearColor(new THREE.Color())
-                const clearAlpha = gl.getClearAlpha()
-                const sceneBackground = scene.background
-                restore(() => {
-                  scene.background = sceneBackground
-                  gl.setClearColor(clearColor, clearAlpha)
+              : captureSnapshotScene((restore) => {
+                  setUp(restore)
+                  // a sheet's picture (or a supersampled one) is never drawn into
+                  // the live canvas the viewport shows
+                  if (pose || width !== canvasSize[0] || height !== canvasSize[1])
+                    throw new Error('Snapshot renderer is not ready. Try again.')
+                  // Fallback: plain render directly to the canvas
+                  if (transparent) {
+                    const clearColor = (
+                      gl as unknown as { getClearColor: (t: THREE.Color) => THREE.Color }
+                    ).getClearColor(new THREE.Color())
+                    const clearAlpha = gl.getClearAlpha()
+                    const sceneBackground = scene.background
+                    restore(() => {
+                      scene.background = sceneBackground
+                      gl.setClearColor(clearColor, clearAlpha)
+                    })
+                    scene.background = null
+                    gl.setClearColor(new THREE.Color('#ffffff'), 0)
+                  }
+                  trace('canvas:render', { ortho: wantOrtho })
+                  gl.render(scene, thumbnailCamera)
+                  runIdPass()
+                  return undefined
                 })
-                scene.background = null
-                gl.setClearColor(new THREE.Color('#ffffff'), 0)
-              }
-              trace('canvas:render', { ortho: wantOrtho })
-              gl.render(scene, thumbnailCamera)
-              runIdPass()
-              return undefined
-            })
 
             let blob: Blob
             if (pipeline) {
