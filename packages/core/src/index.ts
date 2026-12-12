@@ -336,6 +336,7 @@ export {
   slidingStyleLeafCounts,
   slidingTrackZ,
 } from './lib/door-sliding'
+export { doorWallOpening } from './lib/door-wall-opening'
 export { triangulatePlanPolygon } from './lib/earcut'
 export { createElementTransformResolver, resolveElementTransform } from './lib/element-transform'
 export {

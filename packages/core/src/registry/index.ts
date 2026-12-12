@@ -239,3 +239,4 @@ export type {
   Vec2,
 } from './types'
 export { validateNodeRelations } from './validate-relations'
+export * from './wall-opening'

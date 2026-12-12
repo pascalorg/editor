@@ -1,4 +1,5 @@
 import { refuse } from '../agent-tools/refusal'
+import { wallOpeningOf } from '../building/wall-opening-of'
 import {
   clampDoorToWall,
   clampWindowToWall,
@@ -7,7 +8,7 @@ import {
   refuseOpeningAboveSlope,
   wallOpeningCeilingOver,
 } from '../building/wall-openings'
-import { getDoorHeadroom, getDoorOpeningSize } from '../lib/door-opening'
+import { getDoorOpeningSize } from '../lib/door-opening'
 import { openingHostFacing } from '../lib/opening-casing'
 import { treeFacts } from '../lib/tree-facts'
 import {
@@ -231,7 +232,7 @@ function overlapRefusal(
   height: number,
   target: MoveTarget,
   checkOverlap: boolean,
-  door?: DoorNode,
+  placed?: AnyNode,
 ) {
   if (!checkOverlap || target.force) return
   const overlap = findWallChildCollision(
@@ -242,7 +243,7 @@ function overlapRefusal(
     width,
     height,
     node.id,
-    door,
+    placed,
   )
   if (overlap)
     refuse(
@@ -265,8 +266,8 @@ function planOpeningMove(
     node.type === 'door'
       ? getDoorOpeningSize(node)
       : { width: node.width, height: node.height, leafOffsetX: 0, headHeight: 0 }
-  // …and it reaches higher when a face-mounted operator box stands over it.
-  const headroom = node.type === 'door' ? getDoorHeadroom(node) : node.height
+  // …and it reaches higher when a part on the wall face (an operator box) stands over it.
+  const headroom = wallOpeningOf(node.type)?.headroom?.(node) ?? cutout.height
   const cutoutOffsetX = cutout.leafOffsetX * openingHostFacing(node)
   const length = wallLength(wall)
   if (length < cutout.width)
@@ -335,10 +336,8 @@ function planOpeningMove(
     cutout.height,
     target,
     checkOverlap,
-    // Where it lands, with its operator box if it stands on the wall face.
-    node.type === 'door'
-      ? { ...node, position: [clampedX, clampedY, node.position[2]] }
-      : undefined,
+    // Where it lands, with what it stands on the wall face (an operator box).
+    { ...node, position: [clampedX, clampedY, node.position[2]] },
   )
   const position: [number, number, number] = [clampedX, clampedY, node.position[2]]
   return {

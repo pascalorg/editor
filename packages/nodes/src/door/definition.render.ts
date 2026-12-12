@@ -1,5 +1,5 @@
 import type { DoorNode as DoorNodeType, RoofSegmentNode } from '@pascal-app/core'
-import { doorSlots } from '@pascal-app/core'
+import { doorSlots, doorWallOpening } from '@pascal-app/core'
 import { NEW_DOOR_FRAME_THICKNESS } from '@pascal-app/core/building'
 import { openingFrame } from '@pascal-app/core/procedural-items'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
@@ -18,6 +18,7 @@ export const doorRenderDefinition: NodeRenderDefinition<typeof DoorNode> & { kin
   schemaVersion: FAMILY_VERSIONS['door'],
   schema: DoorNode,
   frame: openingFrame,
+  wallOpening: doorWallOpening,
   category: 'structure',
   surfaceRole: 'joinery',
   // Leverage the schema's zod `.default()` annotations to compute the

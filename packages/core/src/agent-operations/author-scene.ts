@@ -9,6 +9,7 @@ import {
   WINDOW_STYLES,
   type WindowStyle,
 } from '../building/opening-style-presets'
+import { wallOpeningOf } from '../building/wall-opening-of'
 import { doorFacing, wallOpeningCeilingOver } from '../building/wall-openings'
 import {
   NEW_WINDOW_FRAME_THICKNESS,
@@ -16,8 +17,7 @@ import {
   windowTypeFields,
 } from '../building/window-types'
 import { cutFloorOpening } from '../commands/structure/floor-opening'
-import { doorPositionForFacing, getDoorHeadroom, getDoorOpeningSize } from '../lib/door-opening'
-import { slidingStyleLeafCounts } from '../lib/door-sliding'
+import { doorPositionForFacing, getDoorOpeningSize } from '../lib/door-opening'
 import { floorRoomFaces } from '../lib/floor-room-faces'
 import {
   matchScriptSlotsToLibrary,
@@ -67,7 +67,6 @@ import {
   WindowNode,
   ZoneNode,
 } from '../schema'
-import { isOutboardSlidingStyle } from '../schema/nodes/door'
 import { DoorType, WindowType } from '../schema/nodes/opening-types'
 import { MIN_SLAB_THICKNESS } from '../schema/nodes/slab'
 import { DEFAULT_LEVEL_HEIGHT, resolveCeilingHeight } from '../services/level-height'
@@ -1135,8 +1134,9 @@ export function authorScene(
           o.kind === 'door' && !compiled
             ? getDoorOpeningSize(door)
             : { width, height, leafOffsetX: 0 }
-        // A face-mounted operator box stands over the cutout: the door needs the wall up to its top.
-        const headroom = o.kind === 'door' && !compiled ? getDoorHeadroom(door) : size.height
+        // A part on the wall face over the cutout (an operator box) needs the wall up to its top.
+        const headroom =
+          (compiled ? undefined : wallOpeningOf(o.kind)?.headroom?.(door)) ?? size.height
         if (size.width > length + 0.01) {
           defect(
             id,
@@ -1224,19 +1224,19 @@ export function authorScene(
               'style_mismatch',
               `${style} is a window style; the door keeps its panel leaf.`,
             )
-          const slidingLeaves =
-            type === 'sliding' && isOutboardSlidingStyle(o.slidingStyle)
-              ? slidingStyleLeafCounts(o.slidingStyle!)
-              : undefined
-          if (slidingLeaves && o.leaves && !slidingLeaves.includes(o.leaves))
+          const allowed = wallOpeningOf(o.kind)?.leafCounts?.({
+            doorType: type,
+            slidingStyle: o.slidingStyle,
+          })
+          if (allowed && o.leaves && !allowed.counts.includes(o.leaves))
             defect(
               id,
               'leaf_count_mismatch',
-              `A ${o.slidingStyle} sliding door has ${[...slidingLeaves].sort((a, b) => a - b).join(' or ')} leaves; the door is written with ${slidingLeaves[0]}.`,
+              `A ${allowed.label} has ${[...allowed.counts].sort((a, b) => a - b).join(' or ')} leaves; the door is written with ${allowed.counts[0]}.`,
             )
           const leaves =
-            slidingLeaves && !(o.leaves && slidingLeaves.includes(o.leaves))
-              ? slidingLeaves[0]
+            allowed && !(o.leaves && allowed.counts.includes(o.leaves))
+              ? allowed.counts[0]
               : o.leaves
           const hingesSide = o.hinge === 'end' ? 'right' : 'left'
           const handleSide = hingesSide === 'right' ? 'left' : 'right'

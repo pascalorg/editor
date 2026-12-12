@@ -333,7 +333,7 @@ const openingOutput = {
   achieved: achievedOutput,
 }
 
-/** An automatic sliding door's passage fully open (`doorClearWidth`); absent for other doors. */
+/** An automatic sliding door's passage fully open (`openingClearWidth`); absent for other doors. */
 export const doorClearWidthOutput = {
   clearWidth: z
     .number()

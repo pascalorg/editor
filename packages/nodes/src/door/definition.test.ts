@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'bun:test'
-import { type AnyNode, type AnyNodeId, WallNode, WindowNode } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  doorWallOpening,
+  WallNode,
+  WindowNode,
+} from '@pascal-app/core'
 import { doorDefinition } from './definition'
 import { DoorNode } from './schema'
 
@@ -71,5 +77,11 @@ describe('door placement on a wall', () => {
   it("counts a face-mounted operator box's band against the wall's other openings", () => {
     expect(clampWith('face').valid).toBe(false)
     expect(clampWith('reveal').valid).toBe(true)
+  })
+})
+
+describe('door in its wall', () => {
+  it("carries core's wall-opening contribution, so the editor and headless agents agree", () => {
+    expect(doorDefinition.wallOpening).toBe(doorWallOpening)
   })
 })
