@@ -244,23 +244,39 @@ export function classifyMaterialRef(
   return { kind: 'unknown', ref }
 }
 
-function resolveNodeLevelId(nodes: Record<string, RawNode>, node: RawNode): string | null {
+function queryIdSet(nodes: Record<string, RawNode>, type: AnyNode['type']): Set<string> {
+  return new Set(queryNodes(nodes as SceneNodes, { type }).map((n) => n.id))
+}
+
+function queryNodeMap(nodes: Record<string, RawNode>, type: AnyNode['type']): Map<string, RawNode> {
+  return new Map((queryNodes(nodes as SceneNodes, { type }) as RawNode[]).map((n) => [n.id, n]))
+}
+
+function resolveNodeLevelId(
+  nodes: Record<string, RawNode>,
+  node: RawNode,
+  levelIds: ReadonlySet<string> = queryIdSet(nodes, 'level'),
+): string | null {
   let cur: RawNode | undefined = node
   for (let i = 0; i < 8 && cur; i++) {
-    if (cur.type === 'level') return cur.id
+    if (levelIds.has(cur.id)) return cur.id
     cur = cur.parentId ? nodes[cur.parentId] : undefined
   }
   return null
 }
 
-function resolveNodePositionXZ(nodes: Record<string, RawNode>, node: RawNode): Vec2 | null {
+function resolveNodePositionXZ(
+  nodes: Record<string, RawNode>,
+  node: RawNode,
+  wallsById: ReadonlyMap<string, RawNode> = queryNodeMap(nodes, 'wall'),
+): Vec2 | null {
   if (!Array.isArray(node.position) || node.position.length < 3) return null
   const x = Number(node.position[0])
   const z = Number(node.position[2])
   if (!Number.isFinite(x) || !Number.isFinite(z)) return null
 
-  const parent = node.parentId ? nodes[node.parentId] : undefined
-  if (parent?.type === 'wall' && Array.isArray(parent.start) && Array.isArray(parent.end)) {
+  const parent = node.parentId ? wallsById.get(node.parentId) : undefined
+  if (parent && Array.isArray(parent.start) && Array.isArray(parent.end)) {
     const dx = parent.end[0] - parent.start[0]
     const dz = parent.end[1] - parent.start[1]
     const len = Math.hypot(dx, dz) || 1
@@ -270,10 +286,14 @@ function resolveNodePositionXZ(nodes: Record<string, RawNode>, node: RawNode): V
   return [x, z]
 }
 
-function resolveNodeBuildingId(nodes: Record<string, RawNode>, node: RawNode): string | null {
+function resolveNodeBuildingId(
+  nodes: Record<string, RawNode>,
+  node: RawNode,
+  buildingIds: ReadonlySet<string> = queryIdSet(nodes, 'building'),
+): string | null {
   let cur: RawNode | undefined = node
   for (let i = 0; i < 8 && cur; i++) {
-    if (cur.type === 'building') return cur.id
+    if (buildingIds.has(cur.id)) return cur.id
     cur = cur.parentId ? nodes[cur.parentId] : undefined
   }
   return null
@@ -304,10 +324,13 @@ function findContainingIndoorRoom(
   rooms: readonly RoomReading[],
   node: RawNode,
   elevations: ReturnType<typeof getLevelElevations>,
+  levelIds: ReadonlySet<string>,
+  buildingIds: ReadonlySet<string>,
+  wallsById: ReadonlyMap<string, RawNode>,
 ): RoomReading | null {
-  const levelId = resolveNodeLevelId(nodes, node)
-  const buildingId = resolveNodeBuildingId(nodes, node)
-  const xz = resolveNodePositionXZ(nodes, node)
+  const levelId = resolveNodeLevelId(nodes, node, levelIds)
+  const buildingId = resolveNodeBuildingId(nodes, node, buildingIds)
+  const xz = resolveNodePositionXZ(nodes, node, wallsById)
 
   for (const room of rooms) {
     if (!room.indoor) continue
@@ -368,13 +391,14 @@ function findContainingIndoorRoom(
   return null
 }
 
-function isActiveLightNode(node: RawNode): boolean {
+function isActiveProceduralLightNode(node: RawNode): boolean {
   if (!node || node.visible === false) return false
-  if (node.type === 'procedural-item') {
-    const recipe = typeof node.recipe === 'string' ? node.recipe : node.recipe?.name
-    return /sconce|light|lamp|pendant|chandelier/i.test(`${recipe ?? ''} ${node.name ?? ''}`)
-  }
-  if (node.type !== 'item') return false
+  const recipe = typeof node.recipe === 'string' ? node.recipe : node.recipe?.name
+  return /sconce|light|lamp|pendant|chandelier/i.test(`${recipe ?? ''} ${node.name ?? ''}`)
+}
+
+function isActiveItemLightNode(node: RawNode): boolean {
+  if (!node || node.visible === false) return false
   const fx = node.asset?.interactive?.effects
   if (Array.isArray(fx) && fx.some((e: any) => e?.kind === 'light')) return true
   const mLights = node.source?.kind === 'script' ? node.source?.manifest?.lights : null
@@ -386,6 +410,8 @@ function roomHasExteriorOpening(
   nodes: Record<string, RawNode>,
   rooms: readonly RoomReading[],
   room: RoomReading,
+  levelIds: ReadonlySet<string>,
+  wallsById: ReadonlyMap<string, RawNode>,
 ): boolean {
   const zone = nodes[room.id]
   const poly: Vec2[] | null =
@@ -397,21 +423,22 @@ function roomHasExteriorOpening(
     .map((r) => ({ id: r.id, poly: nodes[r.id]?.polygon as Vec2[] | undefined }))
     .filter((z) => Array.isArray(z.poly) && z.poly.length >= 3)
 
+  for (const n of queryNodes(nodes as SceneNodes, { type: 'skylight' }) as RawNode[]) {
+    if (!n || n.visible === false) continue
+    const xz = resolveNodePositionXZ(nodes, n, wallsById)
+    if (xz && poly && pointInPolygon(xz, poly)) return true
+  }
+
   for (const n of queryNodes(nodes as SceneNodes, {
-    type: ['skylight', 'window', 'door'],
+    type: ['window', 'door'],
   }) as RawNode[]) {
     if (!n || n.visible === false) continue
-    if (n.type === 'skylight') {
-      const xz = resolveNodePositionXZ(nodes, n)
-      if (xz && poly && pointInPolygon(xz, poly)) return true
-      continue
-    }
-    if (resolveNodeLevelId(nodes, n) !== room.levelId) continue
+    if (resolveNodeLevelId(nodes, n, levelIds) !== room.levelId) continue
 
-    const wall = nodes[n.parentId]
-    if (wall?.type !== 'wall') continue
+    const wall = n.parentId ? wallsById.get(n.parentId) : undefined
+    if (!wall) continue
 
-    const openingXZ = resolveNodePositionXZ(nodes, n)
+    const openingXZ = resolveNodePositionXZ(nodes, n, wallsById)
     const wallReach = Math.max(Number(wall.thickness ?? 0.25) + 0.35, 0.55)
 
     const touchesRoom =
@@ -519,15 +546,14 @@ export function structureSlotsUnsetIssue(nodes: Record<string, RawNode>): PbrChe
   const unsetColumns: RawNode[] = []
   const unsetSlabs: RawNode[] = []
 
-  // biome-ignore lint/plugin: verify_scene reads every node's material references across all kinds
-  for (const node of Object.values(nodes)) {
+  for (const node of queryNodes(nodes as SceneNodes, { type: 'column' }) as RawNode[]) {
     if (!node || node.visible === false) continue
-    if (node.type === 'column') {
-      if (!nodeHasAnyFinish(node)) unsetColumns.push(node)
-    } else if (node.type === 'slab') {
-      if (node.plateRole === 'base' || node.autoFromWalls === true) continue
-      if (!nodeHasAnyFinish(node)) unsetSlabs.push(node)
-    }
+    if (!nodeHasAnyFinish(node)) unsetColumns.push(node)
+  }
+  for (const node of queryNodes(nodes as SceneNodes, { type: 'slab' }) as RawNode[]) {
+    if (!node || node.visible === false) continue
+    if (node.plateRole === 'base' || node.autoFromWalls === true) continue
+    if (!nodeHasAnyFinish(node)) unsetSlabs.push(node)
   }
 
   const all = [...unsetColumns, ...unsetSlabs]
@@ -638,9 +664,21 @@ export function scriptInteriorGlassHijackIssue(
     elevations = new Map()
   }
 
+  const levelIds = queryIdSet(nodes, 'level')
+  const buildingIds = queryIdSet(nodes, 'building')
+  const wallsById = queryNodeMap(nodes, 'wall')
+
   for (const node of queryNodes(nodes as SceneNodes, { type: 'item' }) as RawNode[]) {
     if (!node || node.visible === false) continue
-    const room = findContainingIndoorRoom(nodes, rooms, node, elevations)
+    const room = findContainingIndoorRoom(
+      nodes,
+      rooms,
+      node,
+      elevations,
+      levelIds,
+      buildingIds,
+      wallsById,
+    )
     if (!room) continue
 
     const bound = node.slots ?? {}
@@ -695,9 +733,16 @@ export function roomLightingIssues(
   nodes: Record<string, RawNode>,
   rooms: readonly RoomReading[],
 ): PbrCheckIssue[] {
-  const lightNodes = (
-    queryNodes(nodes as SceneNodes, { type: ['item', 'procedural-item'] }) as RawNode[]
-  ).filter(isActiveLightNode)
+  const levelIds = queryIdSet(nodes, 'level')
+  const wallsById = queryNodeMap(nodes, 'wall')
+  const lightNodes = [
+    ...(queryNodes(nodes as SceneNodes, { type: 'item' }) as RawNode[]).filter(
+      isActiveItemLightNode,
+    ),
+    ...(queryNodes(nodes as SceneNodes, { type: 'procedural-item' }) as RawNode[]).filter(
+      isActiveProceduralLightNode,
+    ),
+  ]
 
   const blindUnlit: { id: string; name: string; levelName: string }[] = []
   const daylitUnlit: { id: string; name: string; levelName: string }[] = []
@@ -710,12 +755,12 @@ export function roomLightingIssues(
     const zone = nodes[room.id]
     const poly = zone?.polygon
     const hasLight = lightNodes.some((ln) => {
-      if (resolveNodeLevelId(nodes, ln) !== room.levelId) return false
-      const wall = nodes[ln.parentId]
-      if (wall?.type !== 'wall' && room.pieces.some((p) => p.id === ln.id)) return true
-      const xz = resolveNodePositionXZ(nodes, ln)
+      if (resolveNodeLevelId(nodes, ln, levelIds) !== room.levelId) return false
+      const wall = ln.parentId ? wallsById.get(ln.parentId) : undefined
+      if (!wall && room.pieces.some((p) => p.id === ln.id)) return true
+      const xz = resolveNodePositionXZ(nodes, ln, wallsById)
       if (!xz || !Array.isArray(poly) || poly.length < 3) return false
-      if (wall?.type !== 'wall') return pointInPolygon(xz, poly)
+      if (!wall) return pointInPolygon(xz, poly)
       const faces = getWallFaceOffsets({
         thickness: wall.thickness,
         justification: wall.justification,
@@ -735,7 +780,7 @@ export function roomLightingIssues(
     })
 
     if (!hasLight) {
-      const hasExt = roomHasExteriorOpening(nodes, rooms, room)
+      const hasExt = roomHasExteriorOpening(nodes, rooms, room, levelIds, wallsById)
       if (!hasExt) {
         blindUnlit.push({ id: room.id, name: room.name, levelName: room.levelName })
       } else {
@@ -1025,20 +1070,25 @@ function resolveRoofCoveringCandidate(node: RawNode): unknown {
 function collectRoofCoveringTargets(
   nodes: Record<string, RawNode>,
 ): Array<{ node: RawNode; parent: RawNode | null; containerOnly: boolean }> {
+  const roofsById = queryNodeMap(nodes, 'roof')
+  const segmentIds = queryIdSet(nodes, 'roof-segment')
   const out: Array<{ node: RawNode; parent: RawNode | null; containerOnly: boolean }> = []
   for (const node of queryNodes(nodes as SceneNodes, {
     type: ['roof-segment', 'roof'],
   }) as RawNode[]) {
     if (!node || node.visible === false) continue
-    if (node.type === 'roof-segment') {
+    if (segmentIds.has(node.id)) {
       const parent = node.parentId ? nodes[node.parentId] : null
       if (parent && parent.visible === false) continue
-      out.push({ node, parent: parent?.type === 'roof' ? parent : null, containerOnly: false })
+      out.push({
+        node,
+        parent: (node.parentId ? roofsById.get(node.parentId) : null) ?? null,
+        containerOnly: false,
+      })
       continue
     }
     const hasSegmentChild =
-      Array.isArray(node.children) &&
-      node.children.some((id: string) => nodes[id]?.type === 'roof-segment')
+      Array.isArray(node.children) && node.children.some((id: string) => segmentIds.has(id))
     if (!hasSegmentChild) out.push({ node, parent: null, containerOnly: true })
   }
   return out
@@ -1265,31 +1315,48 @@ export function sceneEnvelopeAllFlatIssue(
 
 const SITE_DRESSING_TYPES = new Set(['lawn', 'rock', 'tree', 'hedge', 'planting'])
 
-function isOutdoorLevelDressing(node: RawNode | undefined): boolean {
+function isOutdoorLevelDressing(
+  node: RawNode | undefined,
+  slabIds: ReadonlySet<string>,
+  stairIds: ReadonlySet<string>,
+): boolean {
   if (!node || node.visible === false) return false
-  if (node.type === 'slab') {
+  if (slabIds.has(node.id)) {
     const flatwork = node.metadata?.flatwork
     return typeof flatwork === 'string' && flatwork.trim().length > 0
   }
-  if (node.type === 'stair') {
+  if (stairIds.has(node.id)) {
     return node.toLevelId === null && node.supportSlabId === GROUND_SUPPORT_ID
   }
   return false
 }
 
-function siteHasDressing(site: RawNode, nodes: Record<string, RawNode>): boolean {
+function siteHasDressing(
+  site: RawNode,
+  nodes: Record<string, RawNode>,
+  ids: {
+    slabIds: ReadonlySet<string>
+    stairIds: ReadonlySet<string>
+    buildingIds: ReadonlySet<string>
+    levelIds: ReadonlySet<string>
+  },
+): boolean {
   const siteChildren = Array.isArray(site.children) ? site.children : []
   for (const id of siteChildren) {
     const child = nodes[id]
     if (!child || child.visible === false) continue
     if (SITE_DRESSING_TYPES.has(child.type)) return true
-    if (child.type !== 'building') continue
+    if (!ids.buildingIds.has(child.id)) continue
     const levelIds = Array.isArray(child.children) ? child.children : []
     for (const levelId of levelIds) {
       const level = nodes[levelId]
-      if (!level || level.visible === false || level.type !== 'level') continue
+      if (!level || level.visible === false || !ids.levelIds.has(level.id)) continue
       const levelChildren = Array.isArray(level.children) ? level.children : []
-      if (levelChildren.some((nodeId: string) => isOutdoorLevelDressing(nodes[nodeId]))) {
+      if (
+        levelChildren.some((nodeId: string) =>
+          isOutdoorLevelDressing(nodes[nodeId], ids.slabIds, ids.stairIds),
+        )
+      ) {
         return true
       }
     }
@@ -1306,11 +1373,17 @@ export function siteTerrainUnshapedIssue(
   const sites = queryNodes(nodes as SceneNodes, { type: 'site' }) as RawNode[]
   if (sites.length === 0) return null
 
+  const ids = {
+    slabIds: queryIdSet(nodes, 'slab'),
+    stairIds: queryIdSet(nodes, 'stair'),
+    buildingIds: queryIdSet(nodes, 'building'),
+    levelIds: queryIdSet(nodes, 'level'),
+  }
   const unshaped: RawNode[] = []
   for (const site of sites) {
     if (!site || site.visible === false) continue
     if (site.terrain) continue
-    if (!siteHasDressing(site, nodes)) unshaped.push(site)
+    if (!siteHasDressing(site, nodes, ids)) unshaped.push(site)
   }
 
   if (unshaped.length === 0) return null

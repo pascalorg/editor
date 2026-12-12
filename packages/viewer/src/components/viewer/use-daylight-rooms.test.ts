@@ -1387,6 +1387,74 @@ test('moving an opening on one storey retains both GI tiles and queues only that
   }
 })
 
+test('an unresolved scene edit runs a full GI reset, clears published probe flags, and invalidates all PMREM rooms', async () => {
+  const scene = await mountedRooms('live', 'stacked')
+  const gl = scene.three.gl as {
+    initialized?: boolean
+    hasInitialized?: () => boolean
+    backend?: unknown
+    contextNode?: { value?: object }
+  }
+  const prevInitialized = gl.initialized
+  const prevHasInitialized = gl.hasInitialized
+  const prevBackend = gl.backend
+  const prevContextNode = gl.contextNode
+  gl.initialized = true
+  gl.hasInitialized = () => true
+  gl.backend = {
+    device: {
+      limits: { maxTextureArrayLayers: 256, maxTextureDimension2D: 2048 },
+      queue: { onSubmittedWorkDone: () => Promise.resolve() },
+    },
+  }
+  gl.contextNode = gl.contextNode ?? { value: {} }
+  const tick = spyOn(daylightRooms.gi, 'tick').mockReturnValue(false)
+  const pmremInvalidate = spyOn(RoomProbeCapture.prototype, 'invalidateRooms')
+  try {
+    await act(async () => {
+      useViewer.setState({ renderQuality: 'low' })
+    })
+    await act(async () => {
+      useViewer.setState({ renderQuality: 'high' })
+    })
+    await scene.renderer.advanceFrames(16, 0.016)
+    expect(daylightRooms.rooms).toHaveLength(2)
+    daylightRooms.markRoomGIPublished(0)
+    daylightRooms.markRoomGIPublished(1)
+    expect([(daylightRooms as any).data[23], (daylightRooms as any).data[47]]).toEqual([1, 1])
+
+    const giReset = spyOn(daylightRooms.gi, 'reset')
+    const resetGI = spyOn(daylightRooms, 'resetGI')
+    pmremInvalidate.mockClear()
+    try {
+      const nodes = useScene.getState().nodes
+      useScene.setState({
+        nodes: {
+          ...nodes,
+          item_unregistered: { id: 'item_unregistered', type: 'item', parentId: 'level_rooms_0' },
+        },
+      } as never)
+
+      expect(resetGI).toHaveBeenCalledTimes(1)
+      expect(resetGI).toHaveBeenCalledWith()
+      expect(giReset).toHaveBeenCalledTimes(1)
+      expect([(daylightRooms as any).data[23], (daylightRooms as any).data[47]]).toEqual([0, 0])
+      expect(pmremInvalidate).toHaveBeenCalledWith([0, 1])
+    } finally {
+      resetGI.mockRestore()
+      giReset.mockRestore()
+    }
+  } finally {
+    pmremInvalidate.mockRestore()
+    tick.mockRestore()
+    gl.initialized = prevInitialized
+    gl.hasInitialized = prevHasInitialized
+    gl.backend = prevBackend
+    gl.contextNode = prevContextNode
+    await scene.close()
+  }
+})
+
 test('the frame hook defers expensive GI submissions and preserves demand while cooling down', async () => {
   const scene = await mountedRooms('live', 'stacked')
   const gl = scene.three.gl as { initialized?: boolean; backend?: unknown }

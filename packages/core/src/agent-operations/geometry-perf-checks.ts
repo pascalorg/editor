@@ -1,5 +1,5 @@
 import { isScriptedNode, type ScriptedNode } from '../lib/geometry-script-node'
-import type { AnyNode } from '../schema'
+import type { AnyNode, ItemNode } from '../schema'
 import { queryNodes } from './scene-queries'
 import type { SceneNodes } from './types'
 import { registerSceneCheck, registerSceneReport } from './verify-scene'
@@ -31,14 +31,14 @@ type AssetCost = {
   meshes: number
 }
 
-function visible(nodes: SceneNodes, node: AnyNode) {
+function visible(nodes: SceneNodes, node: AnyNode, siteIds: ReadonlySet<string>) {
   const seen = new Set<string>()
   for (
     let at: AnyNode | undefined = node;
     at && !seen.has(at.id);
     at = at.parentId ? nodes[at.parentId] : undefined
   ) {
-    if (at.visible === false && at.type !== 'site') return false
+    if (at.visible === false && !siteIds.has(at.id)) return false
     seen.add(at.id)
   }
   return true
@@ -47,6 +47,7 @@ function visible(nodes: SceneNodes, node: AnyNode) {
 const isWaterSlot = (slot: string) => slot === 'water' || slot === 'slot_water'
 
 function inventory(nodes: SceneNodes) {
+  const siteIds = new Set(queryNodes(nodes, { type: 'site' }).map((n) => n.id))
   const scripts = new Map<string, ScriptedNode[]>()
   const artifacts = new Map<string, AssetCost>()
   const animatedIds: string[] = []
@@ -63,53 +64,66 @@ function inventory(nodes: SceneNodes) {
   let proceduralItems = 0
   let proceduralShapes = 0
   const heavyProcedurals: { nodeId: string; name: string; shapes: number }[] = []
-  const candidates = queryNodes(nodes, {
-    type: ['item', 'procedural-item', 'window', 'door', 'column', 'stair-segment'],
-  })
-  for (const node of candidates.sort((a, b) => a.id.localeCompare(b.id))) {
-    if (!visible(nodes, node)) continue
+
+  for (const node of queryNodes(nodes, { type: 'stair-segment' })) {
+    if (visible(nodes, node, siteIds)) stairSegments++
+  }
+
+  for (const node of queryNodes(nodes, { type: 'procedural-item' }).sort((a, b) =>
+    a.id.localeCompare(b.id),
+  )) {
+    if (!visible(nodes, node, siteIds)) continue
+    proceduralItems++
+    const parts = Array.isArray((node as any).recipe?.parts) ? (node as any).recipe.parts : []
+    let shapes = 0
+    for (const part of parts) {
+      const count = typeof part?.count === 'number' && part.count > 0 ? part.count : 1
+      const partShapes = Array.isArray(part?.shapes) ? part.shapes.length : 0
+      shapes += partShapes * count
+    }
+    proceduralShapes += shapes
+    if (shapes >= 80) {
+      heavyProcedurals.push({ nodeId: node.id, name: node.name || node.id, shapes })
+    }
+  }
+
+  for (const node of queryNodes<ItemNode>(nodes, { type: 'item' }).sort((a, b) =>
+    a.id.localeCompare(b.id),
+  )) {
+    if (!visible(nodes, node, siteIds)) continue
     const id = node.id
-    if (node.type === 'stair-segment') stairSegments++
-    if (node.type === 'procedural-item') {
-      proceduralItems++
-      const parts = Array.isArray((node as any).recipe?.parts) ? (node as any).recipe.parts : []
-      let shapes = 0
-      for (const part of parts) {
-        const count = typeof part?.count === 'number' && part.count > 0 ? part.count : 1
-        const partShapes = Array.isArray(part?.shapes) ? part.shapes.length : 0
-        shapes += partShapes * count
-      }
-      proceduralShapes += shapes
-      if (shapes >= 80) {
-        heavyProcedurals.push({ nodeId: id, name: node.name || id, shapes })
-      }
-      continue
+    visibleItems++
+    const manifest = node.source?.manifest
+    if (
+      manifest?.slots?.some((slot) => isWaterSlot(slot.id)) ||
+      (node.slots && Object.keys(node.slots).some(isWaterSlot))
+    ) {
+      const bounds = manifest?.bounds
+      const width = bounds ? bounds.max[0] - bounds.min[0] : (node.asset?.dimensions?.[0] ?? 0)
+      const depth = bounds ? bounds.max[2] - bounds.min[2] : (node.asset?.dimensions?.[2] ?? 0)
+      if (Math.abs(width * (node.scale?.[0] ?? 1) * depth * (node.scale?.[2] ?? 1)) >= 1)
+        waterIds.push(id)
     }
-    if (node.type === 'item') {
-      visibleItems++
-      const manifest = node.source?.manifest
-      if (
-        manifest?.slots?.some((slot) => isWaterSlot(slot.id)) ||
-        (node.slots && Object.keys(node.slots).some(isWaterSlot))
-      ) {
-        const bounds = manifest?.bounds
-        const width = bounds ? bounds.max[0] - bounds.min[0] : (node.asset?.dimensions?.[0] ?? 0)
-        const depth = bounds ? bounds.max[2] - bounds.min[2] : (node.asset?.dimensions?.[2] ?? 0)
-        if (Math.abs(width * (node.scale?.[0] ?? 1) * depth * (node.scale?.[2] ?? 1)) >= 1)
-          waterIds.push(id)
-      }
-      if (node.asset?.interactive?.effects?.some((effect) => effect.kind === 'animation'))
-        animatedIds.push(id)
-    }
-    if (!isScriptedNode(node) || node.source.kind !== 'script' || !node.source.manifest) continue
-    const { script, artifact, manifest } = node.source
-    if (node.type === 'item') {
-      const count = manifest.lights?.filter((light) => light.shadows === true).length ?? 0
+    if (node.asset?.interactive?.effects?.some((effect) => effect.kind === 'animation'))
+      animatedIds.push(id)
+    if (isScriptedNode(node) && node.source.kind === 'script' && node.source.manifest) {
+      const count =
+        node.source.manifest.lights?.filter((light) => light.shadows === true).length ?? 0
       if (count > 0) {
         shadowLightCount += count
         shadowLightIds.push(id)
       }
     }
+  }
+
+  const scriptedCandidates = queryNodes(nodes, {
+    type: ['item', 'window', 'door', 'column', 'stair-segment'],
+  })
+  for (const node of scriptedCandidates.sort((a, b) => a.id.localeCompare(b.id))) {
+    if (!visible(nodes, node, siteIds)) continue
+    if (!isScriptedNode(node) || node.source.kind !== 'script' || !node.source.manifest) continue
+    const id = node.id
+    const { script, artifact, manifest } = node.source
     const triangles = manifest.triangles ?? 0
     const meshes = manifest.stats?.meshes ?? 0
     scriptedItems++

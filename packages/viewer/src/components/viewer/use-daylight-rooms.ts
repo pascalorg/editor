@@ -544,9 +544,14 @@ export function useDaylightRooms(skyRevision?: RefObject<number>) {
         next.nodes as Record<string, NodeWithPos | undefined>,
         previous.nodes as Record<string, NodeWithPos | undefined>,
       )
-      const indices = affected ?? daylightRooms.rooms.map((_, i) => i)
-      daylightRooms.resetGI(indices)
-      capture.current?.invalidateRooms(indices)
+      if (affected === null) {
+        daylightRooms.resetGI()
+        capture.current?.invalidateRooms(daylightRooms.rooms.map((_, i) => i))
+        return
+      }
+      if (affected.size === 0) return
+      daylightRooms.resetGI(affected)
+      capture.current?.invalidateRooms(affected)
     }
     const stops = [
       useScene.subscribe((next, previous) => {
