@@ -6,9 +6,16 @@ import {
   type PortConnection,
 } from '@pascal-app/core'
 import type { ScenePort } from '@pascal-app/editor/distribution'
+import { linkedPortFixture } from '../__tests__/linked-ports'
 import { getPipeFittingPorts } from '../pipe-fitting/ports'
 import { planPipeElbowAtPort } from './auto-fitting'
-import { planVerticalOffsets } from './pipe-vertical-offset'
+import { planVerticalOffsets as storedPlan } from './pipe-vertical-offset'
+
+// These pre-link geometry fixtures describe welded joints. Author them once before editing.
+function planVerticalOffsets(args: Parameters<typeof storedPlan>[0]) {
+  const nodesById = linkedPortFixture({ ...args.nodesById, [args.pipe.id]: args.pipe })
+  return storedPlan({ ...args, nodesById, pipe: nodesById[args.pipe.id] as typeof args.pipe })
+}
 
 type Point = [number, number, number]
 

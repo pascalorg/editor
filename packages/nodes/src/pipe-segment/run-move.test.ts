@@ -9,6 +9,7 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { collectScenePorts } from '@pascal-app/editor/distribution'
+import { linkedPortFixture } from '../__tests__/linked-ports'
 import { pipeFittingDefinition } from '../pipe-fitting/definition'
 import { DWV_PORT_SYSTEMS } from '../shared/port-systems'
 import { pipeSegmentDefinition } from './definition'
@@ -64,7 +65,7 @@ function ventLoop(): Record<string, AnyNode> {
     height: 3,
     children: nodes.map((node) => node.id),
   })
-  return Object.fromEntries([level, ...nodes].map((node) => [node.id, node]))
+  return linkedPortFixture(Object.fromEntries([level, ...nodes].map((node) => [node.id, node])))
 }
 
 function arrowMove(kind: PipeRunMoveKind) {

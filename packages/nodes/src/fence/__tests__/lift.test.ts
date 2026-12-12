@@ -246,9 +246,8 @@ test('curved hosted fence geometry and handles retain the lifted slab datum', ()
     typeof fenceDefinition.handles === 'function'
       ? fenceDefinition.handles(railing, sceneApi)
       : fenceDefinition.handles!
-  const position = handles.find(
-    (handle) => handle.kind === 'linear-resize' && handle.shape === 'tracker',
-  )!.placement!.position
+  const position = handles.find((handle) => handle.kind === 'extent' && handle.shape === 'tracker')!
+    .placement!.position
   expect(typeof position === 'function' ? position(railing, sceneApi)[1] : position[1]).toBeCloseTo(
     2.5,
   )

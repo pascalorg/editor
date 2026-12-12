@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../schema/base'
-import { validateProceduralRelations } from './query'
+import { SurfaceBinding } from '../schema/intent'
 import { evaluateRecipe, parseRecipe, type Recipe } from './recipe'
 
 const recipe = z.custom<Recipe>().transform((value, ctx) => {
@@ -16,6 +16,8 @@ const recipe = z.custom<Recipe>().transform((value, ctx) => {
 })
 export const ProceduralItemNode = BaseNode.extend({
   id: objectId('procedural-item'),
+  surfaceBinding: SurfaceBinding.optional(),
+  surfaceRotation: z.number().finite().optional(),
   type: nodeType('procedural-item'),
   recipe,
   parameters: z.record(z.string(), z.number().finite()).default({}),
@@ -50,7 +52,7 @@ export const ProceduralItemNode = BaseNode.extend({
       })
     }
   })
-  .meta({ strictMutations: true, validateRelations: validateProceduralRelations })
+  .meta({ strictMutations: true })
 export type ProceduralItemNode = z.infer<typeof ProceduralItemNode>
 export function parameterPatch(node: ProceduralItemNode, id: string, value: number) {
   const parameters = { ...node.parameters, [id]: value }

@@ -1,5 +1,31 @@
 import { getBarrelRoofProfile } from './barrel-roof'
-import { ROOF_SHAPE_DEFAULTS, type RoofType } from './roof-segment'
+import type { RoofType } from './roof-types'
+
+export const ROOF_SHAPE_DEFAULTS = {
+  /** Gambrel: lower (steep) face occupies this fraction of the horizontal half-depth. */
+  gambrelLowerWidthRatio: 0.5,
+  /** Gambrel: lower (steep) face rises this fraction of the way to the peak. */
+  gambrelLowerHeightRatio: 0.6,
+  /** Mansard: steep face occupies this fraction of `min(width, depth)`. */
+  mansardSteepWidthRatio: 0.15,
+  /** Mansard: steep face rises this fraction of the way to the peak. */
+  mansardSteepHeightRatio: 0.7,
+  /** Dutch: hip face occupies this fraction of `min(width, depth)`. */
+  dutchHipWidthRatio: 0.25,
+  /** Dutch: hip face rises this fraction of the way to the peak. */
+  dutchHipHeightRatio: 0.5,
+  /** Dutch: gable waist span along the ridge axis, as a fraction of the max span. */
+  dutchWaistLengthRatio: 0.98,
+  /**
+   * Dutch: how far the gablet's barge board extends outward past the gablet
+   * end-wall, along the ridge axis, in metres. 0 disables the rake. The board
+   * lies in the gablet's slope planes (coplanar with the main Dutch slopes)
+   * and overhangs the lower hip skirt; the gablet end-wall itself stays put.
+   */
+  dutchGabletRake: 0.48,
+  /** Dutch: thickness of the top gable rake slab. */
+  dutchTopRakeThickness: 0.21,
+} as const
 
 export type RoofShapeFaceVertex = {
   x: number

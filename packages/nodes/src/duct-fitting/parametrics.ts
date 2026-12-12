@@ -1,4 +1,5 @@
 import type { AnyNode, AnyNodeId, DuctSegmentNode, ParametricDescriptor } from '@pascal-app/core'
+import { linkedPortLinks } from '@pascal-app/core'
 import { Vector3 } from 'three'
 import {
   autoOffsetInvalidationUpdates,
@@ -33,7 +34,6 @@ const ductPortDiameterIn = (node: DuctSegmentNode): number => {
 }
 
 /** A duct endpoint sitting this close to a collar counts as mated. */
-const MATE_TOL_M = 0.05
 
 type Point = [number, number, number]
 
@@ -49,23 +49,11 @@ function matedDucts(
   nodes: Readonly<Record<string, AnyNode | undefined>>,
 ): Map<string, DuctMate> {
   const mates = new Map<string, DuctMate>()
-  const ports = getDuctFittingPorts(fitting)
-  for (const node of Object.values(nodes)) {
+  for (const link of linkedPortLinks(fitting, (id) => nodes[id as AnyNodeId])) {
+    const node = nodes[link.target as AnyNodeId]
     if (node?.type !== 'duct-segment') continue
-    const duct = node as DuctSegmentNode
-    for (const endIndex of [0, duct.path.length - 1]) {
-      const p = duct.path[endIndex]
-      if (!p) continue
-      for (const port of ports) {
-        if (mates.has(port.id)) continue
-        const dx = p[0] - port.position[0]
-        const dy = p[1] - port.position[1]
-        const dz = p[2] - port.position[2]
-        if (dx * dx + dy * dy + dz * dz <= MATE_TOL_M * MATE_TOL_M) {
-          mates.set(port.id, { duct, endIndex })
-        }
-      }
-    }
+    const endIndex = link.targetPort === 'start' ? 0 : node.path.length - 1
+    mates.set(link.port, { duct: node, endIndex })
   }
   return mates
 }

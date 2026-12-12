@@ -1,8 +1,8 @@
 import type {
   ColumnNode,
   DoorNode,
-  HandleDescriptor,
-  LinearResizeHandle,
+  ExtentHandle,
+  CanonicalHandleDescriptor as HandleDescriptor,
   WindowNode,
 } from '@pascal-app/core'
 import { rebuildAuthoredObject } from '@pascal-app/editor'
@@ -34,7 +34,7 @@ function byParam<N extends Opening>(
   handle: HandleDescriptor<N>,
   param: 'width' | 'height',
 ): HandleDescriptor<N> {
-  const linear = handle as LinearResizeHandle<N>
+  const linear = handle as ExtentHandle<N>
   return {
     ...linear,
     commit: (initial, patch) =>

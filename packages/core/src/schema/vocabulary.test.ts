@@ -5,7 +5,7 @@ import { renderVocabulary, VOCABULARY_PAGE } from '../../../../scripts/generate-
 import { discoverReferenceCandidates } from '../contracts/reference-discovery'
 import { EXISTING_REFERENCES, NON_REFERENCES } from '../contracts/reference-inventory'
 import { BaseNode } from './base'
-import { Binding, PlanBinding, Reference, ShowOnLevels } from './intent'
+import { Binding, PlanBinding, Reference, ShowOnLevels, SurfaceBinding } from './intent'
 import { BuildingNode } from './nodes/building'
 import { ElementBaseShape, ElementTypeNode, ParamSpec } from './nodes/element'
 import { LevelNode } from './nodes/level'
@@ -13,6 +13,7 @@ import { SiteNode } from './nodes/site'
 import { StructuralGridNode } from './nodes/structural-grid'
 import { UnitNode } from './nodes/unit'
 import { ZoneNode } from './nodes/zone'
+import { PortLink } from './port-link'
 import { AnyNode, type AnyNodeOption, nodeKindsOf } from './types'
 import { VOCABULARY } from './vocabulary'
 import ratchet from './vocabulary-ratchet.json'
@@ -34,6 +35,7 @@ const SCOPES: readonly Scope[] = [
   { prefix: 'zone', shape: ZoneNode.shape },
   { prefix: 'unit', shape: UnitNode.shape },
   { module: './intent.ts' },
+  { prefix: 'PortLink', shape: PortLink.shape },
   { module: './common.ts' },
   { module: './common-traits.ts' },
 ]
@@ -74,7 +76,13 @@ function referenceSpellings(schemas: readonly AnyNodeOption[] = AnyNode.options)
     const nonCanonical = new Set(
       discoverReferenceCandidates(
         schema,
-        (owner, field) => (owner === Reference || owner === Binding) && field === 'target',
+        (owner, field) =>
+          ((owner === Reference ||
+            owner === Binding ||
+            owner === SurfaceBinding ||
+            owner === PortLink) &&
+            field === 'target') ||
+          (owner === SurfaceBinding && field === 'feature'),
         (candidate, path) => candidate === ShowOnLevels && path === 'showOnLevels',
       ),
     )
@@ -190,6 +198,7 @@ describe('vocabulary', () => {
       { showOnLevels: z.union([ShowOnLevels, z.array(z.templateLiteral(['level_', z.string()]))]) },
       'showOnLevels[]',
     ],
+    ['copied PortLink shape', { extra: z.object(PortLink.shape) }, 'extra.target'],
     ['copied Binding shape', { extra: z.object(Binding.shape) }, 'extra.target'],
     [
       'target beside a canonical union branch',
@@ -210,8 +219,10 @@ describe('vocabulary', () => {
   })
 
   test.each([
+    ['PortLink', PortLink, ['extra.target']],
     ['Reference', Reference, ['extra.target']],
     ['Binding', Binding.optional(), ['extra.target']],
+    ['SurfaceBinding', SurfaceBinding, ['extra.feature', 'extra.target']],
     ['PlanBinding', PlanBinding, ['extra.primary.target', 'extra.secondary.target']],
     ['nested bindings', z.array(Binding), ['extra[].target']],
   ] as const)(

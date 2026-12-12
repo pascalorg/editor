@@ -1,11 +1,10 @@
-import type { FloorplanGeometry, FloorplanPoint, GeometryContext } from '@pascal-app/core'
+import type { FloorplanGeometry, GeometryContext } from '@pascal-app/core'
 import type { SpawnNode } from './schema'
 
 const SPAWN_COLOR = '#818cf8'
 const SPAWN_MARKER_HIT_RADIUS = 0.52
 const FOOTPRINT_ICON_SCALE = 0.045
 const FOOTPRINT_ICON_CENTER = 12
-const ROTATE_ARROW_CORNER_OFFSET = 0.22
 
 const iconPoint = (x: number, y: number) =>
   `${formatIconCoord(x - FOOTPRINT_ICON_CENTER)} ${formatIconCoord(y - FOOTPRINT_ICON_CENTER)}`
@@ -47,11 +46,10 @@ const FOOTPRINT_RIGHT_PATH = [
  *
  * Coordinates are level-local meters; rotation is radians.
  */
-export function buildSpawnFloorplan(node: SpawnNode, ctx: GeometryContext): FloorplanGeometry {
+export function buildSpawnFloorplan(node: SpawnNode, _ctx: GeometryContext): FloorplanGeometry {
   const [px, , pz] = node.position
   const ry = node.rotation
   const planRotation = -ry
-  const isSelected = ctx.viewState?.selected ?? false
 
   const children: FloorplanGeometry[] = [
     {
@@ -112,35 +110,10 @@ export function buildSpawnFloorplan(node: SpawnNode, ctx: GeometryContext): Floo
     },
   ]
 
-  if (isSelected) {
-    children.push({
-      kind: 'move-handle',
-      point: [px, pz],
-    })
-
-    const cornerLocalX = 0.34 + ROTATE_ARROW_CORNER_OFFSET
-    const cornerLocalZ = 0.34 + ROTATE_ARROW_CORNER_OFFSET
-    const [cornerX, cornerZ] = rotatePlanVector(cornerLocalX, cornerLocalZ, planRotation)
-    const [radialX, radialZ] = rotatePlanVector(1, 1, planRotation)
-    children.push({
-      kind: 'rotate-arrow',
-      point: [px + cornerX, pz + cornerZ],
-      angle: Math.atan2(radialZ, radialX),
-      affordance: 'spawn-rotate',
-      pivot: [px, pz],
-    })
-  }
-
   return {
     kind: 'group',
     children,
   }
-}
-
-function rotatePlanVector(x: number, y: number, rotation: number): FloorplanPoint {
-  const c = Math.cos(rotation)
-  const s = Math.sin(rotation)
-  return [x * c - y * s, x * s + y * c]
 }
 
 function formatIconCoord(value: number): number {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test'
+import { type AnyNode, type AnyNodeId, WallNode, WindowNode } from '@pascal-app/core'
 import { doorDefinition } from './definition'
 import { DoorNode } from './schema'
 
@@ -33,5 +34,42 @@ describe('door resize handles on non-wall hosts', () => {
         expect(() => handle.max(door, scene as any)).not.toThrow()
       }
     }
+  })
+})
+
+describe('door placement on a wall', () => {
+  // A 1 m sliding leaf at 2 m on a 4 m wall; a small window at 2.9 m sits where the face-mounted
+  // operator box runs along the rail, over the parked leaf, but clear of a box kept in the reveal.
+  const clampWith = (mounting: 'face' | 'reveal') => {
+    const wall = WallNode.parse({ id: 'wall_p', start: [0, 0], end: [4, 0], height: 3 })
+    const window = WindowNode.parse({
+      id: 'window_p',
+      parentId: wall.id,
+      wallId: wall.id,
+      position: [2.9, 2.23, 0],
+      width: 0.4,
+      height: 0.1,
+    })
+    wall.children = [window.id]
+    const door = DoorNode.parse({
+      id: 'door_p',
+      parentId: wall.id,
+      wallId: wall.id,
+      width: 1,
+      height: 2.1,
+      position: [2, 1.05, 0],
+      doorType: 'sliding',
+      slidingStyle: 'single',
+      slideDirection: 'right',
+      operator: 'exposed',
+      mounting,
+    })
+    const nodes = { [wall.id]: wall, [window.id]: window } as Record<AnyNodeId, AnyNode>
+    return doorDefinition.placement!.clamp!(door, wall, [2, 1.05, 0], nodes)
+  }
+
+  it("counts a face-mounted operator box's band against the wall's other openings", () => {
+    expect(clampWith('face').valid).toBe(false)
+    expect(clampWith('reveal').valid).toBe(true)
   })
 })

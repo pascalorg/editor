@@ -1,6 +1,6 @@
 // @ts-expect-error — bun:test is provided by the Bun runtime; viewer does not
 // depend on @types/bun so the import type is unresolved at compile time.
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeDefinition,
@@ -16,11 +16,13 @@ import {
   nodeRegistry,
   runAsSceneCommitAuthor,
   sceneRegistry,
+  useLiveNodeOverrides,
   useScene,
   WallNode,
   WindowNode,
   wallSupportForNodes,
 } from '@pascal-app/core'
+import { CompilerStandIn, RenderCompiler } from '@pascal-app/viewer/engine'
 import * as THREE from 'three'
 import structure from '../../../../core/src/utils/__fixtures__/project_hrY3qVVq16yo5Out.json'
 import { startConstructionReveal } from '../construction-reveal/construction-reveal'
@@ -28,6 +30,48 @@ import openings from './__fixtures__/wawa-house-openings.json'
 import { generateExtrudedWall, wallGeometryChildren } from './wall-system'
 
 describe('wall opening cutout', () => {
+  test('transient openings cut live geometry without a stored node or mesh', () => {
+    const wall = WallNode.parse({ start: [0, 0], end: [6, 0], height: 3 })
+    const nodes = { [wall.id]: wall }
+    const owner = 'opening-cutout-test'
+    const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })
+    const standIn = new CompilerStandIn(new RenderCompiler(new THREE.Group()), wall.id, wall.type)
+    sceneRegistry.nodes.set(wall.id, standIn)
+    const materialize = spyOn(standIn, 'materialize')
+    try {
+      for (const schema of [DoorNode, WindowNode]) {
+        const draft = schema.parse({
+          parentId: wall.id,
+          wallId: wall.id,
+          position: [2, 1.5, 0],
+          width: 1,
+          height: 1,
+        })
+        useScene.document.transient.publish(owner, {
+          draftNodes: [draft],
+          overrides: { [wall.id]: { children: [draft.id] }, [draft.id]: draft },
+        })
+        const effective = { ...wall, ...useLiveNodeOverrides.getState().get(wall.id) }
+        const children = wallGeometryChildren(effective, nodes)
+        const geometry = generateExtrudedWall(effective, children, calculateLevelMiters([wall]))
+        const mesh = new THREE.Mesh(geometry, material)
+        const ray = new THREE.Raycaster(new THREE.Vector3(2, 1.5, 1), new THREE.Vector3(0, 0, -1))
+        expect(ray.intersectObject(mesh)).toHaveLength(0)
+        ray.ray.origin.x = 4
+        expect(ray.intersectObject(mesh).length).toBeGreaterThan(0)
+        geometry.dispose()
+        useScene.document.transient.clear(owner)
+        expect(wallGeometryChildren(wall, nodes)).toHaveLength(0)
+        expect(useScene.document.get(draft.id)).toBeUndefined()
+        expect(materialize).not.toHaveBeenCalled()
+      }
+    } finally {
+      useScene.document.transient.clear(owner)
+      material.dispose()
+      materialize.mockRestore()
+      sceneRegistry.nodes.delete(wall.id)
+    }
+  })
   test('cuts a floor-level door directly from node geometry without a proxy mesh', () => {
     const wall = WallNode.parse({
       id: 'wall_floor-opening-cutout',

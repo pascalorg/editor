@@ -5,26 +5,17 @@ import type { AnyNode } from '../../schema/types'
 import { getWallArcData } from './wall-curve'
 import type { Point2D } from './wall-mitering'
 
-// Stored endpoints define the reference line: a is left, b is right.
-// Endpoint snapping and room topology use that line; faces, hosted objects
-// and body handles use its offsets. Justification moves the body, never the line.
-export type WallJustification = 'a' | 'b'
-export type WallFaceOffsets = { a: number; b: number }
+import { getWallBodyCenterOffset, getWallFaceOffsets, type WallJustification } from './wall-offsets'
+
+export {
+  getWallBodyCenterOffset,
+  getWallFaceOffsets,
+  type WallFaceOffsets,
+  type WallJustification,
+} from './wall-offsets'
 
 type WallFrame = Pick<WallNode, 'thickness' | 'justification'>
 type WallLine = WallFrame & Pick<WallNode, 'start' | 'end'>
-
-export function getWallFaceOffsets(wall: WallFrame): WallFaceOffsets {
-  const thickness = wall.thickness ?? 0.1
-  if (wall.justification === 'a') return { a: thickness, b: 0 }
-  if (wall.justification === 'b') return { a: 0, b: -thickness }
-  return { a: thickness / 2, b: -thickness / 2 }
-}
-
-export function getWallBodyCenterOffset(wall: WallFrame): number {
-  const { a, b } = getWallFaceOffsets(wall)
-  return (a + b) / 2
-}
 
 function offsetLine(wall: WallLine, offset: number): { start: Point2D; end: Point2D } {
   const start = { x: wall.start[0], y: wall.start[1] }

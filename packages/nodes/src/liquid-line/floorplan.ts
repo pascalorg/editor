@@ -59,19 +59,5 @@ export function buildLiquidLineFloorplan(
     },
   ]
 
-  // Selection chrome: one draggable handle per path vertex (2D twin of the
-  // 3D selection handles). Routes to the shared `move-path-point` affordance.
-  if (view?.selected) {
-    for (let k = 0; k < points.length; k++) {
-      children.push({
-        kind: 'endpoint-handle',
-        point: points[k]!,
-        state: 'idle',
-        affordance: 'move-path-point',
-        payload: { pointIndex: indexMap[k]! },
-      })
-    }
-  }
-
   return { kind: 'group', children }
 }

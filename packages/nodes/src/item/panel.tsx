@@ -315,10 +315,10 @@ export default function ItemPanel() {
       <PanelSection title={i18n._({ id: 'node.item.panel.scale', message: 'Scale' })}>
         <div className="flex items-center justify-between px-2 pb-2">
           <span className="font-medium text-[10px] text-muted-foreground/80 uppercase tracking-wider">
-            {i18n._({ id: 'node.item.panel.uniformScale', message: 'Uniform Scale' })}
+            {i18n._({ id: 'node.item.panel.uniformScale', message: 'Uniform scale' })}
           </span>
           <button
-            aria-label={i18n._({ id: 'node.item.panel.uniformScale', message: 'Uniform Scale' })}
+            aria-label={i18n._({ id: 'node.item.panel.uniformScale', message: 'Uniform scale' })}
             aria-pressed={uniformScale}
             className={
               uniformScale

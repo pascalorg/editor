@@ -344,7 +344,7 @@ export function buildLevelDuplicateCreateOps({
   // Everything hosted on a copied surface (ceiling lights, supports, decks,
   // lean-tos, hangers) follows it to its regenerated id.
   for (const node of Object.values(generated))
-    if (sourceByCopy.has(node.id)) generated[node.id] = remapNodeReferences(node, surfaceIds)
+    if (sourceByCopy.has(node.id)) generated[node.id] = remapNodeReferences(node, surfaceIds, false)
   for (const id of surfaceIds.values()) {
     const surface = generated[id]
     if (surface?.type === 'ceiling')

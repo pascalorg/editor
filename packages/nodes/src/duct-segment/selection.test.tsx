@@ -15,6 +15,7 @@ import { act } from '@react-three/test-renderer'
 import { useMemo } from 'react'
 import { type Camera, Vector3 } from 'three'
 import { installMountedScene, LevelScene, mount, settle } from '../__tests__/harness'
+import { linkedPortFixture } from '../__tests__/linked-ports'
 import { ductSegmentDefinition } from './definition'
 import DuctSegmentSelectionAffordance from './selection'
 
@@ -74,7 +75,7 @@ function seed({ joined = true } = {}) {
     ...runs,
   ]
   useScene.setState({
-    nodes: Object.fromEntries(entries.map((n) => [n.id, n])),
+    nodes: linkedPortFixture(Object.fromEntries(entries.map((n) => [n.id, n]))),
     rootNodeIds: [site.id],
     dirtyNodes: new Set(entries.map((n) => n.id)),
     readOnly: false,

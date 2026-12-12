@@ -43,7 +43,7 @@ export function restingNodePlanFrame(
     const effective = getEffectiveNode(parent)
     const live = useLiveTransforms.getState().get(parent.id)
     nodes[id] =
-      live && parent.type !== 'item' && parent.type !== 'level'
+      live && (live.hostLocal || (parent.type !== 'item' && parent.type !== 'level'))
         ? ({
             ...effective,
             position: live.position,

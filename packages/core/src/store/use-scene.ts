@@ -22,6 +22,7 @@ import { SiteNode } from '../schema/nodes/site'
 import { SceneMaterial, type SceneMaterialId } from '../schema/scene-material'
 import { type AnyNode, type AnyNodeId, AnyNode as AnyNodeSchema } from '../schema/types'
 import { DEFAULT_LEVEL_HEIGHT } from '../services/level-height'
+import { registerNodeUpdateReconciliation } from '../systems/node-update-reconciliation'
 import { ensureSceneOpenings } from '../utils/ensure-scene-openings'
 import * as nodeActions from './actions/node-actions'
 import type { DerivedWriteOptions } from './derived-node-guard'
@@ -443,6 +444,7 @@ export function createSceneStore(environment: SceneEnvironment): SceneStore {
       ),
   )
   bindSceneEnvironment(store, environment)
+  registerNodeUpdateReconciliation(store)
   return store
 }
 

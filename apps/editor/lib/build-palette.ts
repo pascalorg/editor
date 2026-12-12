@@ -258,8 +258,8 @@ export function collectBuildTypes(floorplanMode: FloorplanMode): BuildType[] {
     if (
       baseKinds.has(kind) ||
       presentation?.paletteGroup === 'roof-features' ||
-      !extension?.tool ||
-      !isFloorplanToolAvailableInMode(extension.availableModes, floorplanMode) ||
+      !(extension?.tool || definition.placement) ||
+      !isFloorplanToolAvailableInMode(extension?.availableModes, floorplanMode) ||
       !presentation ||
       presentation.hidden ||
       presentation.paletteSection !== 'structure'

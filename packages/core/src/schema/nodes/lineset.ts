@@ -1,6 +1,7 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import { PortLinks } from '../port-link'
 
 /**
  * Refrigerant lineset — the copper pipe pair that links the outdoor
@@ -18,6 +19,7 @@ import { BaseNode, nodeType, objectId } from '../base'
  * duct paths and grid events. Diameters are nominal copper OD in inches.
  */
 export const LinesetNode = BaseNode.extend({
+  links: PortLinks,
   id: objectId('lineset'),
   type: nodeType('lineset'),
   // Polyline path in level-local meters. Minimum two points (start, end).

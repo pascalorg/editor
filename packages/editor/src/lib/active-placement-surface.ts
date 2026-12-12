@@ -14,6 +14,9 @@ export type PlacementSurface = {
   /** Optional stable origin for the construction lattice. */
   anchor?: Vector3
   normal: Vector3
+  /** Optional world-space chart tangent axes so oriented grids align with the placement lattice. */
+  tangentU?: Vector3
+  tangentV?: Vector3
   projection: 'surface' | 'fixed-plane'
 }
 
@@ -30,6 +33,8 @@ export function publishPlacementSurface(
   normal: Vector3,
   projection: PlacementSurface['projection'] = 'surface',
   anchor?: Vector3,
+  tangentU?: Vector3,
+  tangentV?: Vector3,
 ): void {
   surface.point.copy(point)
   if (anchor) {
@@ -39,6 +44,18 @@ export function publishPlacementSurface(
     surface.anchor = undefined
   }
   surface.normal.copy(normal)
+  if (tangentU) {
+    surface.tangentU ??= new Vector3()
+    surface.tangentU.copy(tangentU)
+  } else {
+    surface.tangentU = undefined
+  }
+  if (tangentV) {
+    surface.tangentV ??= new Vector3()
+    surface.tangentV.copy(tangentV)
+  } else {
+    surface.tangentV = undefined
+  }
   surface.projection = projection
   active = true
 }
@@ -51,6 +68,10 @@ export function getPlacementSurface(): PlacementSurface | null {
   return active ? surface : null
 }
 
+const HORIZONTAL_NORMAL_TOLERANCE = 1e-5
+
 export function usesOrientedPlacementPlane(normal: Vector3): boolean {
-  return Math.abs(normal.y) < 0.95
+  const length = normal.length()
+  if (length < 1e-8) return false
+  return Math.abs(normal.y) / length < 1 - HORIZONTAL_NORMAL_TOLERANCE
 }

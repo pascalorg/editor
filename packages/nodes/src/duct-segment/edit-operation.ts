@@ -4,6 +4,7 @@ import {
   DuctFittingNode,
   DuctSegmentNode,
   nodeRegistry,
+  withPortTopologyLinks,
 } from '@pascal-app/core'
 import type { AgentOperation, SceneChanges, SceneNodes } from '@pascal-app/core/agent-operations'
 import { refuse } from '@pascal-app/core/agent-tools'
@@ -15,6 +16,7 @@ import { type DuctProfile, planElbowAtPort, profileDiameterIn } from '../shared/
 import { autoOffsetInvalidationUpdates } from '../shared/auto-offset-tag'
 import { transferRunEndCapOwnership } from '../shared/automatic-run-end-cap'
 import { ductProfilesMatch, planDuctAdapter } from '../shared/duct-adapter'
+import { linkedScenePorts } from '../shared/linked-port'
 import { rectSectionAxes, rollToContinueAcrossElbow } from './profile'
 
 type Point = [number, number, number]
@@ -39,15 +41,6 @@ function portsOf(node: AnyNode): ScenePort[] {
 }
 const distance = (a: readonly number[], b: readonly number[]) =>
   Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!)
-function mates(port: ScenePort, ports: ScenePort[]): ScenePort[] {
-  return ports.filter(
-    (other) =>
-      other.nodeId !== port.nodeId &&
-      other.system === port.system &&
-      distance(port.position, other.position) < 0.005 &&
-      new Vector3(...port.direction).dot(new Vector3(...other.direction)) < -0.99,
-  )
-}
 function profileOf(node: AnyNode, port: ScenePort): DuctProfile {
   if (node.type === 'duct-segment') return node
   return {
@@ -76,6 +69,8 @@ function validPaths(before: SceneNodes, changes: SceneChanges) {
 
 /** One plan is used by the inspector and agent hosts; neither writes a partial network. */
 export const editDuct: AgentOperation<DuctEditInput> = (before, input) => {
+  const mates = (port: ScenePort, _ports: ScenePort[]) =>
+    before[port.nodeId] ? linkedScenePorts(before[port.nodeId]!, port.id, before) : []
   const duct = before[input.nodeId]
   if (duct?.type !== 'duct-segment') return refuse('duct_not_found', 'Select a duct run.')
   if (!nodeRegistry.get('duct-segment')?.ports)
@@ -156,6 +151,7 @@ export const editDuct: AgentOperation<DuctEditInput> = (before, input) => {
       changes.create!.push({
         node: DuctSegmentNode.parse({
           ...defaults,
+          links: [],
           metadata: {},
           wallAttachment: undefined,
           hangerOverrides: undefined,
@@ -348,6 +344,6 @@ export const editDuct: AgentOperation<DuctEditInput> = (before, input) => {
       affected: changes.update!.map((entry) => entry.id),
       created: changes.create!.length,
     },
-    changes,
+    changes: withPortTopologyLinks(before, changes),
   }
 }

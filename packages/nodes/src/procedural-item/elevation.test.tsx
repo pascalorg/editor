@@ -190,8 +190,8 @@ test('ceiling parameter changes keep the top flush, yaw intact and floor lift di
     const api = createSceneApi(useScene)
     const definitions = proceduralItemDefinition.handles
     if (typeof definitions !== 'function') throw new Error('Missing handles')
-    const height = definitions(node, api).find((h) => h.kind === 'linear-resize' && h.axis === 'y')!
-    if (height.kind !== 'linear-resize') throw new Error('Missing height arrow')
+    const height = definitions(node, api).find((h) => h.kind === 'extent' && h.axis === 'y')!
+    if (height.kind !== 'extent') throw new Error('Missing height arrow')
     const before = new Box3().setFromObject(sceneRegistry.nodes.get(node.id)!)
     const next = height.currentValue(node) + -0.237 * linearResizeFactor(height)
     validateProceduralRelations({ ...node, parameters: { height: next } }, api.nodes())

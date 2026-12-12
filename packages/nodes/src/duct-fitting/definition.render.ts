@@ -18,6 +18,7 @@ export const ductFittingRenderDefinition: NodeRenderDefinition<typeof DuctFittin
   category: 'utility',
   distributionRole: 'fitting',
   defaults: () => ({
+    links: [],
     object: 'node',
     parentId: null,
     visible: true,

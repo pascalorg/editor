@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import {
   createSceneApi,
   DoorNode,
-  type HandleDescriptor,
+  type CanonicalHandleDescriptor as HandleDescriptor,
   useScene,
   WindowNode,
 } from '@pascal-app/core'
@@ -11,12 +11,10 @@ import { windowDefinition } from '../window/definition'
 
 const scene = createSceneApi(useScene)
 
-function radiusHandles<N>(
-  handles: unknown,
-): Extract<HandleDescriptor<N>, { kind: 'corner-radius' }>[] {
+function radiusHandles<N>(handles: unknown): Extract<HandleDescriptor<N>, { kind: 'extent' }>[] {
   return (handles as HandleDescriptor<N>[]).filter(
-    (handle): handle is Extract<HandleDescriptor<N>, { kind: 'corner-radius' }> =>
-      handle.kind === 'corner-radius',
+    (handle): handle is Extract<HandleDescriptor<N>, { kind: 'extent' }> =>
+      handle.kind === 'extent' && handle.shape === 'radius',
   )
 }
 

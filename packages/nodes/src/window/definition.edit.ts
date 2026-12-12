@@ -1,15 +1,26 @@
 import type {
   AnyNodeId,
   DormerNode,
-  HandleDescriptor,
+  CanonicalHandleDescriptor as HandleDescriptor,
   SceneApi,
   WallNode,
   WindowNode as WindowNodeType,
 } from '@pascal-app/core'
 import {
+  clampRectToRoofWallFace,
   getDormerWallHorizontalBoundsAtHeight,
   getDormerWallOpeningVerticalBounds,
+  getRoofSegmentWallFace,
 } from '@pascal-app/core'
+import {
+  clampWindowToWall,
+  findWallChildOverlap,
+  getWindowStyleOverrides,
+  SILLLESS_WINDOW_TYPES,
+  WINDOW_STYLE_CHOICES,
+  WINDOW_STYLE_LABELS,
+  windowTypeFields,
+} from '@pascal-app/core/building'
 import type { FloorplanNodeExtension } from '@pascal-app/editor'
 import type { NodeEditContribution } from '../definition-contributions'
 import { curtainOpeningResizeMax } from '../shared/curtain-opening-limits'
@@ -23,16 +34,11 @@ import { readHostWallCeiling, readHostWallCeilingMaxWidth } from '../shared/wall
 import { wallFloorplanSiblingOverrides } from '../wall/floorplan-overrides'
 import { buildWindowContextualDimensions } from './contextual-dimensions'
 import { resolveWindowHandlePortalTarget } from './definition.render'
-import { windowWidthAffordance } from './floorplan-affordances'
-import { windowFloorplanMoveTarget } from './floorplan-move'
+import { flipWindow } from './flip'
 import { windowPaint } from './paint'
 import { windowParametrics } from './parametrics'
-import {
-  WINDOW_CORNER_HINTS,
-  WINDOW_PLACEMENT_HINTS,
-  WINDOW_PLAIN_PLACE_VISIBLE,
-} from './placement'
 import type { WindowNode } from './schema'
+import { windowTypeOptions } from './type-options'
 
 const SIDE_HANDLE_OFFSET = 0.24
 
@@ -97,7 +103,7 @@ function readDormerFaceHeightMax(
 function windowWidthHandle(side: 'left' | 'right'): HandleDescriptor<WindowNodeType> {
   const sign = side === 'right' ? 1 : -1
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'x',
     // Stand the blade up into the wall face so it reads face-on from the
     // front instead of edge-on (the window sits on a vertical wall).
@@ -161,7 +167,7 @@ function windowWidthHandle(side: 'left' | 'right'): HandleDescriptor<WindowNodeT
 function windowHeightHandle(edge: 'top' | 'bottom'): HandleDescriptor<WindowNodeType> {
   const sign = edge === 'top' ? 1 : -1
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     // top arrow anchors at -Y (bottom stays fixed); bottom at +Y (top stays).
     anchor: edge === 'top' ? 'min' : 'max',
@@ -212,7 +218,11 @@ function windowRadiusHandle(index: 0 | 1 | 2 | 3): HandleDescriptor<WindowNodeTy
     [-1, -1],
   ] as const
   return {
-    kind: 'corner-radius',
+    kind: 'extent',
+    shape: 'radius',
+    axis: 'x',
+    planProjection: 'omit',
+    placement: { position: () => [0, 0, 0] },
     corner: corners[index],
     width: (node) => node.width,
     height: (node) => node.height,
@@ -222,7 +232,7 @@ function windowRadiusHandle(index: 0 | 1 | 2 | 3): HandleDescriptor<WindowNodeTy
         : node.cornerRadius,
     max: (node) => Math.min(node.width, node.height) / 2,
     apply: (node, radius, _scene, modifiers) => {
-      if (!modifiers.shiftKey) {
+      if (!modifiers?.shiftKey) {
         return { openingShape: 'rounded', openingRadiusMode: 'all', cornerRadius: radius }
       }
       const radii =
@@ -280,27 +290,89 @@ export const windowEditContribution: NodeEditContribution<typeof WindowNode> = {
   // walls' live drag overrides so the symbol tracks a wall / group drag in
   // realtime instead of jumping on commit.
   floorplanSiblingOverrides: wallFloorplanSiblingOverrides,
-  // Stage D — placement + move-on-wall. Same recipe as door. See
-  // `nodes/src/window/{tool,move-tool,window-math}.ts`.
-  tool: () => import('./tool'),
-  affordanceTools: {
-    move: () => import('./move-tool'),
+  placement: {
+    family: 'hosted-opening',
+    options: { hosts: ['wall'], vertical: 'free' },
+    choices: [
+      {
+        key: 'O',
+        field: 'windowType',
+        labels: windowTypeOptions.map((option) => option.label),
+        patches: windowTypeOptions.map(({ value }) => ({
+          ...(value === 'fixed'
+            ? getWindowStyleOverrides('single')
+            : { columnRatios: undefined, rowRatios: undefined }),
+          openingDirection: undefined,
+          ...windowTypeFields(value),
+          sill: !SILLLESS_WINDOW_TYPES.has(value),
+        })),
+      },
+      {
+        key: 'L',
+        labels: WINDOW_STYLE_CHOICES.map((style) => WINDOW_STYLE_LABELS[style]),
+        when: { windowType: 'fixed' },
+        patches: WINDOW_STYLE_CHOICES.map((style) => getWindowStyleOverrides(style)),
+      },
+    ],
+    placedFields: (node, context) =>
+      context?.host ? {} : { position: [0, 0.5 + node.height / 2, 0] },
+    clamp: (node, host, position, nodes, feature) => {
+      if (host.type === 'roof-segment' && feature) {
+        const result = clampRectToRoofWallFace(
+          getRoofSegmentWallFace(host, feature as NonNullable<WindowNodeType['roofFace']>),
+          position[0],
+          position[1],
+          node.width,
+          node.height,
+        )
+        return { position: result ? [result.u, result.v, 0] : position, valid: !!result }
+      }
+      if (host.type === 'dormer' && feature) {
+        const face = feature as NonNullable<WindowNodeType['dormerFace']>
+        const bounds = getDormerWallOpeningVerticalBounds(host, face, position[0], node.width)
+        const horizontal = getDormerWallHorizontalBoundsAtHeight(host, face, position[1])
+        return {
+          position,
+          valid:
+            !!bounds &&
+            position[0] - node.width / 2 >= horizontal.min &&
+            position[0] + node.width / 2 <= horizontal.max &&
+            position[1] - node.height / 2 >= bounds.min &&
+            position[1] + node.height / 2 <= bounds.max,
+        }
+      }
+      if (host.type !== 'wall' || host.wallType === 'railing') return { position, valid: false }
+      const result = clampWindowToWall(
+        host,
+        position[0],
+        position[1],
+        node.width,
+        node.height,
+        nodes,
+      )
+      return {
+        position: [result.clampedX, result.clampedY, 0],
+        valid:
+          result.fits &&
+          !findWallChildOverlap(
+            host.id,
+            nodes,
+            result.clampedX,
+            result.clampedY,
+            node.width,
+            node.height,
+            node.id,
+          ),
+      }
+    },
   },
-  // 2D move-on-floorplan handler — same shape as door.
-  floorplanMoveTarget: windowFloorplanMoveTarget,
-  // 2D drag affordances. `resize-width` drives the window's two side
-  // arrows — pointer-down on either arrow starts an anchored width drag
-  // (opposite edge stays fixed, clamped to wall bounds). Mirrors the
-  // door wiring.
-  floorplanAffordances: {
-    'resize-width': windowWidthAffordance,
+  drafting: { surfaceQuery: true },
+  // R flips the window to the wall's other face; it never turns freely.
+  keyboardActions: {
+    r: {
+      appliesTo: (node) => node.type === 'window',
+      run: (node) => flipWindow(node.id as AnyNodeId),
+      verb: 'flip',
+    },
   },
-  toolHints: [
-    { key: 'Left click', label: 'Place window on wall', visible: WINDOW_PLAIN_PLACE_VISIBLE },
-    ...WINDOW_CORNER_HINTS,
-    ...WINDOW_PLACEMENT_HINTS,
-    { key: 'R', label: 'Flip side' },
-    { key: 'Alt', label: 'Force place' },
-    { key: 'Esc', label: 'Cancel' },
-  ],
 }

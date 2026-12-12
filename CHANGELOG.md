@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- **Core downspout imports** — Import `planAutomaticDownspouts` and `resolveAutomaticDownspoutLength` from `@pascal-app/core`; they are no longer exported from `@pascal-app/core/schema`, keeping schema initialization independent of runtime systems. `AutoDownspoutPlacement` and `AutomaticDownspoutInput` remain available as type-only exports from both entry points.
+
 ### Removed
 
 - **Public agent skills** — Dropped the `furniture-fit` skill from the public plugin, marketplace listings, and validation surface (agent skills plugin 0.1.13).

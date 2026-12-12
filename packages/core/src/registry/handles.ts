@@ -1,27 +1,3 @@
-// In-world resize / move arrow descriptors. Each `NodeDefinition` may
-// declare a `handles` list (or a `(node) => list` function for shape-
-// dependent affordances). The editor mounts a single generic component
-// that reads these descriptors and renders the arrows / drag logic — no
-// per-kind handles file needed.
-//
-// Pure data + small per-descriptor callbacks: no Three.js, React, or
-// editor imports here so this stays in core. The descriptors are
-// evaluated by the editor at drag time (`apply` etc.) so the callbacks
-// run in the editor's context — they see the live node and the scene
-// API but otherwise do not import 3D libraries.
-//
-// Layered intentionally:
-//   - axis-resize    : symmetric scaling around center (column W/D, height)
-//   - edge-resize    : anchored on one edge, the other follows the pointer
-//                      (door width: drag right edge, left edge stays)
-//   - vertical-resize: linear-resize specialised for world-Y (height arrow
-//                      anchored at bottom; window top-edge anchored at
-//                      bottom; window bottom-edge anchored at top)
-//   - radial-resize  : 1:1 outward growth of a radial field (column radius)
-//   - arc-resize     : curved/spiral stair sweep / inner-radius / rise
-//   - endpoint-move  : wall / fence endpoint drag (snapping is bespoke,
-//                      so it delegates to a kind-supplied callback)
-
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import type { SceneApi } from './types'
 
@@ -121,30 +97,18 @@ export type HandleDecoration<N> = {
   center?: (node: N, sceneApi: SceneApi) => readonly [number, number, number]
 }
 
-/**
- * Linear resize along a single local axis. Covers width / depth / height
- * arrows whose visible behaviour is "drag the +axis edge, the dimension
- * grows."
- *
- * `anchor` controls which side stays fixed:
- *   - 'center' : symmetric — both edges move ±delta (column width/depth).
- *   - 'min'    : the -axis edge is fixed; drag the +axis edge by `delta`
- *                grows the value by `delta` (column height with origin at
- *                base; door height with bottom anchored).
- *   - 'max'    : the +axis edge is fixed; drag the -axis edge.
- *
- * `apply(node, newValue)` returns the partial patch. Use it to write
- * sibling fields too (e.g. door 'max' anchor re-centers `position[0]`).
- */
-export type LinearResizeHandle<N> = {
-  kind: 'linear-resize'
+export type ExtentHandle<N> = {
+  kind: 'extent'
+  planProjection?: 'auto' | 'omit'
+  field?: string
+  step?: number
   /** Local resize axis. */
   axis: HandleAxis
   /** Local drag direction when the edited dimension follows a rotated path. */
   dragAxis?: (node: N, sceneApi: SceneApi) => readonly [number, number, number]
   /** Arrow and clearance direction. Drag growth remains controlled by `anchor`. */
   direction?: 1 | -1
-  anchor: HandleAnchor
+  anchor?: HandleAnchor
   currentValue: (node: N) => number
   apply: (
     node: N,
@@ -199,7 +163,7 @@ export type LinearResizeHandle<N> = {
    * what `currentValue` / `apply` receive, so the descriptor can read
    * the downspout to find its gutter + outlet.
    */
-  overrideTarget?: (node: N, sceneApi: SceneApi) => AnyNodeId | undefined
+  target?: (node: N, sceneApi: SceneApi) => AnyNodeId | undefined
   min?: number | ((node: N, sceneApi: SceneApi) => number)
   max?: number | ((node: N, sceneApi: SceneApi) => number)
   /** Snap the resized scalar to the editor's active grid step before apply. */
@@ -258,7 +222,11 @@ export type LinearResizeHandle<N> = {
    * one-tap hex disc. Use with `axis: 'y'`; horizontal axes will render
    * the leader vertically and look wrong.
    */
-  shape?: 'arrow' | 'tracker'
+  shape?: 'arrow' | 'tracker' | 'radius'
+  corner?: readonly [x: -1 | 1, y: -1 | 1]
+  width?: (node: N) => number
+  height?: (node: N) => number
+  createPreview?: (node: N) => HandlePreviewSession<N>
   /**
    * Optional override for the bottom Y of the tracker leader. Defaults
    * to 0 (floor of the rideObject's local frame). Use when the value
@@ -280,7 +248,7 @@ export type LinearResizeHandle<N> = {
   faceNormal?: boolean
   /**
    * Gate this arrow behind a click-to-latch cube. When set, the arrow is
-   * hidden until the user clicks the {@link LatchHandle} cube declaring the
+   * hidden until the user clicks the {@link ActionHandle} cube declaring the
    * same `group` name; clicking the cube again hides it. Lets a node keep a
    * dense cluster (e.g. a dormer's window width/height arrows) collapsed
    * behind a single grip until the user opts in. The latch state is local to
@@ -289,65 +257,12 @@ export type LinearResizeHandle<N> = {
   latchGroup?: string
 }
 
-/**
- * 1:1 outward growth — dragging the arrow outward by `delta` grows the
- * value by `delta` (the visible edge follows the pointer). Use for radii
- * and other fields where the conceptual model is "the +axis edge IS the
- * thing being moved" rather than "the size IS being scaled."
- */
-export type RadialResizeHandle<N> = {
-  kind: 'radial-resize'
-  axis: HandleAxis
-  currentValue: (node: N) => number
-  apply: (node: N, newValue: number, sceneApi: SceneApi) => Partial<N>
-  min?: number | ((node: N, sceneApi: SceneApi) => number)
-  max?: number | ((node: N, sceneApi: SceneApi) => number)
-  placement: HandlePlacement<N>
-  portal?: HandlePortal
-  portalTarget?: HandlePortalTarget<N>
-  /** Optional visual guide shown while the arrow is hovered or dragging. */
-  decoration?: HandleDecoration<N>
-}
-
-/**
- * In-plane corner-radius knob. The editor places the knob diagonally inward
- * from `corner` and converts its pointer position back into a radius. Holding
- * Shift is exposed through `modifiers` so kinds can switch from a shared
- * radius to per-corner radii without teaching the editor their schema.
- */
-export type CornerRadiusHandle<N> = {
-  kind: 'corner-radius'
-  corner: readonly [x: -1 | 1, y: -1 | 1]
-  width: (node: N) => number
-  height: (node: N) => number
-  currentValue: (node: N) => number
-  max: number | ((node: N, sceneApi: SceneApi) => number)
-  apply: (
-    node: N,
-    newValue: number,
-    sceneApi: SceneApi,
-    modifiers: HandleDragModifiers,
-  ) => Partial<N>
-  createPreview?: (node: N) => HandlePreviewSession<N>
-  visible?: (node: N, sceneApi: SceneApi) => boolean
-  portal?: HandlePortal
-  portalTarget?: HandlePortalTarget<N>
-}
-
-/**
- * Curved / spiral stair sweep arrows. The renderer raycasts a horizontal
- * plane through the arrow's Y and emits the angular delta (radians,
- * signed, normalised to [-π, π]) around the node's local origin.
- *
- * Unlike the linear variants, `apply` receives the raw cursor delta
- * (not a `newValue`) because sweep handles typically write multiple
- * fields off the delta (`sweepAngle` AND `rotation` — re-orienting the
- * arc so the opposite edge stays world-fixed). Descriptor-internal
- * math handles the per-end sign and any clamping; the renderer stays
- * out of it.
- */
-export type ArcResizeHandle<N = any> = {
-  kind: 'arc-resize'
+export type AngleHandle<N = any> = {
+  kind: 'angle'
+  target?: (node: N, scene: SceneApi) => AnyNodeId | undefined
+  planProjection?: 'auto' | 'omit'
+  field?: string
+  step?: number
   /**
    * Marks the drag mode. Only 'angular' uses the polar plane renderer;
    * 'radial' and 'vertical' degenerate to `linear-resize` (axis 'x' /
@@ -395,44 +310,66 @@ export type ArcResizeHandle<N = any> = {
   rotationCenter?: (node: N, sceneApi: SceneApi) => readonly [number, number, number]
 }
 
-/**
- * Wall / fence endpoint drag. Snapping and adjacency belong to the kind,
- * so the descriptor declares the placement and hands the world-space
- * pointer position back to `apply`. The kind can splice walls, snap to
- * a grid, merge with a neighbour, etc., and returns the partial patch.
- */
-export type EndpointMoveHandle<N> = {
-  kind: 'endpoint-move'
-  endpoint: 'start' | 'end'
+export type PointHandle<N = any> = {
+  kind: 'point'
+  /** Double-click removes a list point while retaining its minimum cardinality. */
+  list?: { field: string; index: number; minLength: number }
+  target?: (node: N, scene: SceneApi) => AnyNodeId | undefined
+  planProjection?: 'auto' | 'omit'
+  field?: string
+  endpoint?: 'start' | 'end'
   placement: HandlePlacement<N>
-  /** Called with the world-space hit on the ground plane. */
-  apply: (node: N, worldPoint: readonly [number, number, number], sceneApi: SceneApi) => Partial<N>
+  /**
+   * Plane the drag is constrained to (through the node origin):
+   *   - 'horizontal' (default): the ground plane (world-up normal) — slide
+   *     across the floor. The free axes are parent-local X / Z.
+   *   - 'node-normal': the plane perpendicular to the node's local +Z axis
+   *     (its facing direction) — slide across a wall face. The free axes are
+   *     parent-local X / Y; depth (Z) stays pinned to the surface.
+   */
+  plane?: 'horizontal' | 'node-normal'
+  /**
+   * `localPos` is the dragged-to position in the node's PARENT-local frame,
+   * with the two in-plane axes already grid-snapped (if `snapExtents` is set)
+   * and the off-plane axis pinned to its drag-start value. Return the patch
+   * that writes it to the node's position field.
+   */
+  apply: (
+    initialNode: N,
+    localPos: readonly [number, number, number],
+    sceneApi: SceneApi,
+    modifiers?: HandleDragModifiers,
+  ) => Partial<N>
+  /**
+   * Optional grid-snap footprint for the two in-plane axes, in order
+   * `[alongX, alongOther]` — `alongOther` is Z for the 'horizontal' plane and
+   * Y for 'node-normal'. Used to align the node's edges to the grid (rotation-
+   * aware: swap the pair at 90°). Omit / return null for free movement.
+   * `sceneApi` is supplied for composite nodes whose footprint depends on
+   * children, such as straight stairs.
+   */
+  snapExtents?: (node: N, sceneApi: SceneApi) => readonly [number, number] | null
+  /**
+   * The move gizmo: a press hands the node to its registry mover (re-hosting,
+   * port and surface snaps, the kind's own plan move) instead of applying a
+   * planar position. The framework sets it on the point it draws for movable
+   * nodes; `apply` is then not called.
+   */
+  mover?: true
   portal?: HandlePortal
   portalTarget?: HandlePortalTarget<N>
 }
 
-// Default to `any` so type-erased renderers can hold `HandleDescriptor[]`
-// without each variant's contravariant `currentValue: (node: N) => ...`
-// callback fighting the union widening. Per-kind defs supply a real N.
-/**
- * Click-to-engage affordance. The descriptor doesn't drive a drag — its
- * single job is to mount a click target at `placement` and dispatch a
- * verb on the editor API when the user clicks. Used by wall side-move
- * (engage move tool) and wall corner pickers (engage endpoint move).
- *
- * The renderer picks the visual from `shape`. Default `'arrow'` reuses
- * the chevron shape every resize handle uses. `'corner-picker'` renders
- * a dashed vertical leader + billboarded hex disc + ring, anchored at
- * `placement.position` and extending up to `nodeHeight(node)`.
- */
-export type TapActionHandle<N = any> = {
-  kind: 'tap-action'
+export type ActionHandle<N = any> = {
+  kind: 'action'
+  planProjection?: 'auto' | 'omit'
+  group?: string
   placement: HandlePlacement<N>
   /**
    * Dispatched on pointer-down. Use scene/editor APIs to read state +
    * trigger the desired action.
    */
-  onActivate: (node: N, scene: SceneApi, editor: EditorApi) => void
+  onActivate?: (node: N, scene: SceneApi, editor: EditorApi) => void
   /**
    * Visual override; defaults to the standard chevron arrow. `'move-cross'`
    * reuses the 4-way move cross — a tap-to-engage grip that hands the node to
@@ -463,81 +400,11 @@ export type TapActionHandle<N = any> = {
   cursor?: Cursor
 }
 
-/**
- * Free ground-plane move. Drag the handle and the node slides across the
- * horizontal plane at its base — the renderer raycasts that plane, converts
- * the hit into the node's parent-local frame, and reports the new local XZ
- * (optionally grid-snapped via `snapExtents`) to `apply`. Press-drag-release
- * with the same live-override → commit-on-release flow as the resize / rotate
- * handles. Rendered as a 4-way cross of double-headed arrows. Pure translation
- * does not require geometry dirtying; renderers consume the live position
- * override directly.
- */
-export type TranslateHandle<N = any> = {
-  kind: 'translate'
-  placement: HandlePlacement<N>
-  /**
-   * Plane the drag is constrained to (through the node origin):
-   *   - 'horizontal' (default): the ground plane (world-up normal) — slide
-   *     across the floor. The free axes are parent-local X / Z.
-   *   - 'node-normal': the plane perpendicular to the node's local +Z axis
-   *     (its facing direction) — slide across a wall face. The free axes are
-   *     parent-local X / Y; depth (Z) stays pinned to the surface.
-   */
-  plane?: 'horizontal' | 'node-normal'
-  /**
-   * `localPos` is the dragged-to position in the node's PARENT-local frame,
-   * with the two in-plane axes already grid-snapped (if `snapExtents` is set)
-   * and the off-plane axis pinned to its drag-start value. Return the patch
-   * that writes it to the node's position field.
-   */
-  apply: (
-    initialNode: N,
-    localPos: readonly [number, number, number],
-    sceneApi: SceneApi,
-  ) => Partial<N>
-  /**
-   * Optional grid-snap footprint for the two in-plane axes, in order
-   * `[alongX, alongOther]` — `alongOther` is Z for the 'horizontal' plane and
-   * Y for 'node-normal'. Used to align the node's edges to the grid (rotation-
-   * aware: swap the pair at 90°). Omit / return null for free movement.
-   * `sceneApi` is supplied for composite nodes whose footprint depends on
-   * children, such as straight stairs.
-   */
-  snapExtents?: (node: N, sceneApi: SceneApi) => readonly [number, number] | null
-  portal?: HandlePortal
-  portalTarget?: HandlePortalTarget<N>
-}
-
-/**
- * Click-to-latch cube. Renders a small persistent cube at `placement` that
- * toggles the visibility of every handle tagged with the matching
- * {@link LinearResizeHandle.latchGroup} `group`. Clicking the cube once shows
- * the group's arrows; clicking again hides them. The latch state is local to
- * the current selection and resets on deselect.
- *
- * Mirrors the duct-fitting selection cube but driven by descriptor data so any
- * node can collapse a dense arrow cluster behind one grip — e.g. a dormer's
- * window width/height arrows latch behind a cube at the window center.
- */
-export type LatchHandle<N = any> = {
-  kind: 'latch'
-  /** The `latchGroup` name whose arrows this cube reveals / hides. */
-  group: string
-  placement: HandlePlacement<N>
-  portal?: HandlePortal
-  portalTarget?: HandlePortalTarget<N>
-}
-
 export type HandleDescriptor<N = any> =
-  | LinearResizeHandle<N>
-  | RadialResizeHandle<N>
-  | CornerRadiusHandle<N>
-  | ArcResizeHandle<N>
-  | EndpointMoveHandle<N>
-  | TapActionHandle<N>
-  | TranslateHandle<N>
-  | LatchHandle<N>
+  | PointHandle<N>
+  | ExtentHandle<N>
+  | AngleHandle<N>
+  | ActionHandle<N>
 
 /**
  * Static array, or a function for shape-dependent cases (column
