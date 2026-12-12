@@ -598,7 +598,8 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
           ) / 2
   // A parametric opening is checked with its own fields. A door is clamped by its leaf, as
   // move_node does: the clamp sees its side panels, transom and operator box, and stands the leaf
-  // on the floor. The rest of this function works with the cutout's centre.
+  // on the floor. The transom is kept whole, so a sloped top slides the full opening rather than
+  // shrinking it. The rest of this function works with the cutout's centre.
   const draft =
     !compiled && !railingGap
       ? {
@@ -628,6 +629,7 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
             height,
             draft,
             nodes as Record<AnyNodeId, AnyNode>,
+            true,
           )
           return {
             ...fit,

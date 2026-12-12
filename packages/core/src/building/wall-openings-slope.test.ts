@@ -157,6 +157,22 @@ describe('agents refuse an opening no stretch of a sloped wall can take', () => 
     expect(refusal(() => move(withOpening({ height: 2 }, low), 'door_slope'))).toBe('wall_too_low')
   })
 
+  test('a door with a transom slides with its transom to where the whole opening fits', () => {
+    // 1 m rising to 3 m: a 2.1 m door under a 0.4 m transom clears 2.5 m from 3 m on.
+    const rising = { height: 1, endHeightOffset: 2 }
+    const request = {
+      kind: 'door',
+      wallId: 'wall_slope',
+      t: 0.1,
+      width: 0.9,
+      height: 2.1,
+      transomHeight: 0.4,
+    } as const
+    const planned = planWallOpening(scene(rising).nodes as never, request)
+    expect(planned.clamped).toBe(true)
+    expect(planned.localX).toBeCloseTo(3.45, 4)
+  })
+
   test('moving a window or a door', () => {
     expect(refusal(() => move(withOpening(sloped, window(2.4)), 'window_slope'))).toBe(
       'wall_too_low',
