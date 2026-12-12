@@ -113,6 +113,46 @@ describe('opening construction documentation', () => {
     })
   })
 
+  test('names an automatic sliding door by how its leaves part', () => {
+    const { doorA, level, nodes } = fixture()
+    const operation = (fields: Partial<DoorNode>) =>
+      buildDoorFloorplanSchedule({
+        siblings: [DoorNode.parse({ ...doorA, doorType: 'sliding', ...fields })],
+        nodes,
+        levelId: level.id,
+        unit: 'metric',
+      })?.rows[0]?.cells.operation
+    expect(operation({ slidingStyle: 'bi-parting', leafCount: 2 })).toBe('Bi-parting')
+    expect(operation({ slidingStyle: 'single', leafCount: 1, slideDirection: 'right' })).toBe(
+      'Slide Right',
+    )
+    expect(operation({ slidingStyle: 'telescopic', leafCount: 3, slideDirection: 'right' })).toBe(
+      'Telescopic Right',
+    )
+    expect(operation({ slidingStyle: 'telescopic-bi-parting', leafCount: 6 })).toBe(
+      'Telescopic Bi-parting',
+    )
+    expect(operation({ slidingStyle: 'patio', leafCount: 2 })).toBe('Slide Left')
+  })
+
+  test('lists an automatic door operator, hidden or not, in its hardware', () => {
+    const { doorA, level, nodes } = fixture()
+    const hardware = (fields: Partial<DoorNode>) =>
+      buildDoorFloorplanSchedule({
+        siblings: [
+          DoorNode.parse({ ...doorA, doorType: 'sliding', handle: false, leafCount: 2, ...fields }),
+        ],
+        nodes,
+        levelId: level.id,
+        unit: 'metric',
+      })?.rows[0]?.cells.hardware
+    for (const operator of ['exposed', 'flush', 'hidden'] as const)
+      expect(hardware({ slidingStyle: 'bi-parting', operator })).toBe('Automatic operator')
+    expect(hardware({ slidingStyle: 'bi-parting' })).toBe('Standard')
+    // A patio door's operator is not read.
+    expect(hardware({ slidingStyle: 'patio', operator: 'exposed' })).toBe('Standard')
+  })
+
   test('includes verified window rough opening, sill, and head heights', () => {
     const { level, nodes, windowA } = fixture()
     const documented = WindowNode.parse({

@@ -553,6 +553,7 @@ export const definitionMessages = [
   /* i18n */ { id: "editor.inspector.option.wye.14vupc8", message: "Wye" },
   /* i18n */ { id: "editor.toolHint.addACornerClickTheFirst.o4r67t", message: "Add a corner · click the first to close" },
   /* i18n */ { id: "editor.toolHint.addAnOutlinePoint.18dq97f", message: "Add an outline point" },
+  /* i18n */ { id: "editor.toolHint.allGlass.91cbmo", message: "All glass" },
   /* i18n */ { id: "editor.toolHint.autoHangers.10554ka", message: "Auto hangers" },
   /* i18n */ { id: "editor.toolHint.autoHangersClickOrPressH.rwa3ka", message: "Auto hangers - click or press H to toggle" },
   /* i18n */ { id: "editor.toolHint.autoHangersOff.7yx01x", message: "Auto hangers: Off" },

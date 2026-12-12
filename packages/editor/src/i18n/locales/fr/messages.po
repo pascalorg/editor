@@ -17869,6 +17869,16 @@ msgstr "Ajouter un angle · cliquez sur le premier pour fermer"
 msgid "editor.toolHint.addAnOutlinePoint.18dq97f"
 msgstr "Ajouter un point du contour"
 
+# Source-Hash: 5cd02c53bd195cd0
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "All glass"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.allGlass.91cbmo"
+msgstr "Tout verre"
+
 # Source-Hash: 441124187e7da2fc
 # Review: required
 # AI-Provider: claude-code
@@ -24690,6 +24700,16 @@ msgstr "Auto suit le mur"
 msgid "node.door.panel.barHeight"
 msgstr "Hauteur de la barre"
 
+# Source-Hash: 19043b52dbe171a3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Clear width"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.clearWidth"
+msgstr "Passage libre"
+
 # Source-Hash: 30edd1c180aac9b4
 # Review: required
 # AI-Provider: claude-code
@@ -24869,6 +24889,46 @@ msgstr "Finition"
 #, fuzzy
 msgid "node.door.panel.flipSide"
 msgstr "Inverser le côté"
+
+# Source-Hash: d84418f2f6f50305
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Floor guide"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.floorGuide"
+msgstr "Guidage au sol"
+
+# Source-Hash: f2953d2931e36d0c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "None"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.floorGuideNone"
+msgstr "Aucun"
+
+# Source-Hash: 4ad44fd55fdd67c4
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Pins"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.floorGuidePins"
+msgstr "Plots"
+
+# Source-Hash: 43ca97343510d96e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Track"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.floorGuideTrack"
+msgstr "Rail"
 
 # Source-Hash: 7e8fdd28f9d54d1f
 # Review: required
@@ -25080,6 +25140,56 @@ msgstr "Gauche"
 msgid "node.door.panel.leftSidelight"
 msgstr "Imposte latérale gauche"
 
+# Source-Hash: 81d365ccef73068c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Mounting"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.mounting"
+msgstr "Pose"
+
+# Source-Hash: b699c75cbe102257
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "On the face"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.mountingFace"
+msgstr "En applique"
+
+# Source-Hash: f7a7d56a6ce05fd2
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Offset from wall"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.mountingOffset"
+msgstr "Écart au mur"
+
+# Source-Hash: e1d62060312170d4
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Overlap"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.mountingOverlap"
+msgstr "Recouvrement"
+
+# Source-Hash: 3bdf2d6c86d3c67a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "In the reveal"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.mountingReveal"
+msgstr "En tableau"
+
 # Source-Hash: bd02c614454fbd2b
 # Review: required
 # AI-Provider: claude-code
@@ -25119,6 +25229,66 @@ msgstr "Ouverture"
 #, fuzzy
 msgid "node.door.panel.openingShape"
 msgstr "Forme de l’ouverture"
+
+# Source-Hash: 28bffd10bd1cd083
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Operator"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.operator"
+msgstr "Motorisation"
+
+# Source-Hash: f40d470b49e54c06
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Exposed"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.operatorExposed"
+msgstr "Apparente"
+
+# Source-Hash: eaaa20f3b603140f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Flush"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.operatorFlush"
+msgstr "Intégrée"
+
+# Source-Hash: 2694d0ead2b89288
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Operator height"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.operatorHeight"
+msgstr "Hauteur du caisson"
+
+# Source-Hash: 229199467e9cf2db
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Hidden"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.operatorHidden"
+msgstr "Masquée"
+
+# Source-Hash: f2953d2931e36d0c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "None"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.operatorNone"
+msgstr "Aucune"
 
 # Source-Hash: ccd8f06b8f8d27c9
 # Review: required
@@ -25290,6 +25460,16 @@ msgstr "La taille est limitée au mur, dégagement du cadre d’ouverture compri
 msgid "node.door.panel.slide"
 msgstr "Coulisser"
 
+# Source-Hash: d0872b5d730a9cd3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Bi-parting"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.slidingBiParting"
+msgstr "Bi-parting"
+
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
 # Source-Hash: 5aebb26f969d5fa4
@@ -25319,6 +25499,16 @@ msgstr "Disposition"
 #, fuzzy
 msgid "node.door.panel.slidingPatio"
 msgstr "Baie coulissante"
+
+# Source-Hash: 62ab2eb3c775da95
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Single"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.slidingSingle"
+msgstr "Simple"
 
 # Source-Hash: 1a79a485d91f3f28
 # Review: required
@@ -25429,6 +25619,16 @@ msgstr "mur"
 #, fuzzy
 msgid "node.door.panel.width"
 msgstr "Largeur"
+
+# Source-Hash: 5cd02c53bd195cd0
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "All glass"
+#: packages/nodes/src/shared/opening-labels.ts
+#, fuzzy
+msgid "node.door.style.allGlass"
+msgstr "Tout verre"
 
 # Source-Hash: 8421deea35cb5afc
 # Review: required

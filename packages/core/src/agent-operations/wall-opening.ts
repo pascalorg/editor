@@ -1,4 +1,6 @@
+import { wallOpeningOf } from '../building/wall-opening-of'
 import { planWallOpening, type WallOpeningInput } from '../building/wall-openings'
+import type { AnyNode } from '../schema/types'
 import { type Achieved, achievedChanges } from './achieved'
 import type { SceneChanges, SceneNodes } from './types'
 
@@ -23,9 +25,29 @@ export function addWallOpening(nodes: SceneNodes, input: WallOpeningInput) {
       clamped: plan.clamped,
       coordinateSystem: 'wall-local-meters' as const,
       ...(plan.sillHeight === undefined ? {} : { sillHeight: plan.sillHeight }),
+      ...openingClearWidth(plan.node),
       message: `Added ${input.kind} "${plan.node.name}" on wall ${plan.wallId}${plan.clamped ? ', slid to fit' : ''}`,
       achieved: achievedChanges(nodes, changes),
     },
+  }
+}
+
+const mm = (value: number) => Math.round(value * 1000) / 1000
+
+/**
+ * The passage an opening leaves fully open, as its panel shows it: `clearWidth` and the
+ * door-local `clearSpan` it spans (off-centre for a single leaf or uneven side panels), from its
+ * kind's `wallOpening.clearPassage` (an automatic sliding door). Empty for any other opening,
+ * whose clear width is not reported yet.
+ */
+export function openingClearWidth(
+  node: AnyNode,
+): { clearWidth: number; clearSpan: { left: number; right: number } } | Record<string, never> {
+  const span = wallOpeningOf(node.type)?.clearPassage?.(node)
+  if (!span) return {}
+  return {
+    clearWidth: mm(span.right - span.left),
+    clearSpan: { left: mm(span.left), right: mm(span.right) },
   }
 }
 

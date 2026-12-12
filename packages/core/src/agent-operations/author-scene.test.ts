@@ -5,7 +5,7 @@ import { getDoorOpeningSize, openingHostFacing } from '../index'
 import { floorScriptInputs } from '../lib/floor-script'
 import { reconcileSceneStructure } from '../lib/structure-reconcile'
 import { cloneNodesInto } from '../registry/subtree'
-import type { AnyNode, CompiledGeometryScript, SceneMaterial } from '../schema'
+import type { AnyNode, CompiledGeometryScript, DoorNode, SceneMaterial } from '../schema'
 import { CEILING_DRAW_OFFSET, resolveCeilingHeight } from '../services'
 import { roofsOver, servesAsRoofLevel } from '../services/roof-level'
 import { assertDerivedNodeWrites, filterDerivedNodeWrites } from '../store/derived-node-guard'
@@ -3372,6 +3372,98 @@ test('author_scene writes native entry lights and the chosen folding panel count
   expect(doors[1]).toMatchObject({ doorType: 'folding', leafCount: 8, slideDirection: 'right' })
   const folded = doors[1]
   expect(folded?.type === 'door' && folded.segments.some((s) => s.type === 'glass')).toBe(false)
+})
+
+test("author_scene writes an automatic sliding door with its style's leaves", () => {
+  const payload = authorScenePayload.parse({
+    levels: [
+      {
+        name: 'Entry',
+        walls: [
+          {
+            id: 'front',
+            start: [0, 0],
+            end: [10, 0],
+            height: 3,
+            thickness: 0.2,
+            openings: [
+              {
+                kind: 'door',
+                along: 2.5,
+                width: 1.1,
+                height: 2.1,
+                type: 'sliding',
+                slidingStyle: 'bi-parting',
+                sidelightLeft: 0.6,
+                sidelightRight: 0.6,
+                style: 'all-glass',
+              },
+              {
+                kind: 'door',
+                along: 7,
+                width: 1,
+                height: 2.1,
+                type: 'sliding',
+                slidingStyle: 'single',
+                leaves: 3,
+                sidelightLeft: 1.1,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  })
+  const outcome = run(payload, {})
+  const doors =
+    outcome.changes?.create?.map(({ node }) => node).filter((node) => node.type === 'door') ?? []
+  expect(doors[0]).toMatchObject({ slidingStyle: 'bi-parting', leafCount: 2, sidelightLeft: 0.6 })
+  expect(doors[1]).toMatchObject({ slidingStyle: 'single', leafCount: 1 })
+  expect(outcome.result.defects).toContainEqual(
+    expect.objectContaining({ code: 'leaf_count_mismatch' }),
+  )
+})
+
+test('author_scene stands an automatic door with an operator box on the floor', () => {
+  const opening = (mounting: 'reveal' | 'face', transomHeight?: number) => ({
+    kind: 'door' as const,
+    along: 2.5,
+    width: 1.1,
+    height: 2.1,
+    type: 'sliding' as const,
+    slidingStyle: 'bi-parting' as const,
+    sidelightLeft: 0.6,
+    sidelightRight: 0.6,
+    operator: 'exposed' as const,
+    mounting,
+    ...(transomHeight === undefined ? {} : { transomHeight }),
+  })
+  const payload = authorScenePayload.parse({
+    levels: [
+      {
+        name: 'Entry',
+        walls: [
+          {
+            id: 'front',
+            start: [0, 0],
+            end: [20, 0],
+            height: 3,
+            thickness: 0.2,
+            openings: [
+              opening('face'),
+              { ...opening('face', 0.4), along: 7.5 },
+              { ...opening('reveal', 0.4), along: 12.5 },
+            ],
+          },
+        ],
+      },
+    ],
+  })
+  const outcome = run(payload, {})
+  const doors =
+    outcome.changes?.create?.map(({ node }) => node).filter((node) => node.type === 'door') ?? []
+  expect(doors).toHaveLength(3)
+  for (const door of doors) expect((door as DoorNode).position[1]).toBeCloseTo(2.1 / 2, 9)
 })
 
 for (const sill of [0, 0.2]) {

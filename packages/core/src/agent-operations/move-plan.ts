@@ -1,8 +1,10 @@
 import { refuse } from '../agent-tools/refusal'
+import { wallOpeningOf } from '../building/wall-opening-of'
 import {
   clampDoorToWall,
   clampWindowToWall,
-  findWallChildOverlap,
+  describeWallChildOverlap,
+  findWallChildCollision,
   refuseOpeningAboveSlope,
   wallOpeningCeilingOver,
 } from '../building/wall-openings'
@@ -230,14 +232,24 @@ function overlapRefusal(
   height: number,
   target: MoveTarget,
   checkOverlap: boolean,
+  placed?: AnyNode,
 ) {
   if (!checkOverlap || target.force) return
-  const blocking = findWallChildOverlap(wall.id, nodes, centreX, centreY, width, height, node.id)
-  if (blocking)
+  const overlap = findWallChildCollision(
+    wall.id,
+    nodes,
+    centreX,
+    centreY,
+    width,
+    height,
+    node.id,
+    placed,
+  )
+  if (overlap)
     refuse(
       'opening_overlap',
-      `Moving ${node.type} ${node.id} there on wall ${wall.id} would overlap ${blocking.type} ${blocking.id}. Move it along the wall, or, if the person asked for the overlap, pass force, like holding Alt in the editor.`,
-      { id: node.id, wallId: wall.id, blockingId: blocking.id },
+      `Moving ${node.type} ${node.id} there on wall ${wall.id} would overlap ${describeWallChildOverlap(overlap)}. Move it along the wall, or, if the person asked for the overlap, pass force, like holding Alt in the editor.`,
+      { id: node.id, wallId: wall.id, blockingId: overlap.node.id },
     )
 }
 
@@ -253,7 +265,9 @@ function planOpeningMove(
   const cutout =
     node.type === 'door'
       ? getDoorOpeningSize(node)
-      : { width: node.width, height: node.height, leafOffsetX: 0 }
+      : { width: node.width, height: node.height, leafOffsetX: 0, headHeight: 0 }
+  // …and it reaches higher when a part on the wall face (an operator box) stands over it.
+  const headroom = wallOpeningOf(node.type)?.headroom?.(node) ?? cutout.height
   const cutoutOffsetX = cutout.leafOffsetX * openingHostFacing(node)
   const length = wallLength(wall)
   if (length < cutout.width)
@@ -269,16 +283,17 @@ function planOpeningMove(
       : target.y === undefined
         ? node.position[1]
         : target.y + node.height / 2
-  // Fold transomHeight into cutout.height on purpose so clampDoorToWall slides the full opening instead of shrinking the transom.
+  // Keep the transom so clampDoorToWall slides the full opening instead of shrinking it.
   const doorClamp =
     node.type === 'door'
       ? clampDoorToWall(
           wall,
           rawX,
           node.width,
-          cutout.height,
-          { ...node, transomHeight: undefined },
+          node.height,
+          node,
           nodes as Record<AnyNodeId, AnyNode>,
+          true,
         )
       : null
   const { clampedX, clampedY, fits } = doorClamp
@@ -291,7 +306,9 @@ function planOpeningMove(
         node.height,
         nodes as Record<AnyNodeId, AnyNode>,
       )
-  if (!fits) refuseOpeningAboveSlope(wall, nodes, node.type, cutout.width, cutout.height)
+  // A door with an operator box the wall is too low for is told so, rather than about the slope.
+  const boxed = cutout.headHeight > 0 || headroom > cutout.height
+  if (!fits && !boxed) refuseOpeningAboveSlope(wall, nodes, node.type, cutout.width, cutout.height)
   // Checked where the clamp put the door: under a sloped top it may have slid to the high end.
   if (node.type === 'door') {
     const wallHeight =
@@ -301,13 +318,14 @@ function planOpeningMove(
         clampedX - cutoutOffsetX - cutout.width / 2,
         clampedX - cutoutOffsetX + cutout.width / 2,
       ) - (wall.wallType === 'curtain' ? getCurtainWallConfig(wall).perimeterWidth : 0)
-    if (cutout.height > wallHeight + 1e-6)
+    if (headroom > wallHeight + 1e-6)
       refuse(
         'wall_too_low',
-        `Wall ${wall.id} is ${wallHeight.toFixed(2)} m high, too low for this ${cutout.height.toFixed(2)} m door.`,
-        { id: node.id, wallId: wall.id, wallHeight, height: cutout.height },
+        `Wall ${wall.id} is ${wallHeight.toFixed(2)} m high, too low for this ${headroom.toFixed(2)} m door${headroom > cutout.height ? ' with its operator box on the wall face' : cutout.headHeight > 0 ? ' and its operator box' : ''}.`,
+        { id: node.id, wallId: wall.id, wallHeight, height: headroom },
       )
   }
+  if (!fits) refuseOpeningAboveSlope(wall, nodes, node.type, cutout.width, headroom)
   overlapRefusal(
     nodes,
     wall,
@@ -318,6 +336,8 @@ function planOpeningMove(
     cutout.height,
     target,
     checkOverlap,
+    // Where it lands, with what it stands on the wall face (an operator box).
+    { ...node, position: [clampedX, clampedY, node.position[2]] },
   )
   const position: [number, number, number] = [clampedX, clampedY, node.position[2]]
   return {

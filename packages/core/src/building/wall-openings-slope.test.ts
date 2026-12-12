@@ -157,6 +157,46 @@ describe('agents refuse an opening no stretch of a sloped wall can take', () => 
     expect(refusal(() => move(withOpening({ height: 2 }, low), 'door_slope'))).toBe('wall_too_low')
   })
 
+  test('a door with a transom slides with its transom to where the whole opening fits', () => {
+    // 1 m rising to 3 m: a 2.1 m door under a 0.4 m transom clears 2.5 m from 3 m on.
+    const rising = { height: 1, endHeightOffset: 2 }
+    const request = {
+      kind: 'door',
+      wallId: 'wall_slope',
+      t: 0.1,
+      width: 0.9,
+      height: 2.1,
+      transomHeight: 0.4,
+    } as const
+    const planned = planWallOpening(scene(rising).nodes as never, request)
+    expect(planned.clamped).toBe(true)
+    expect(planned.localX).toBeCloseTo(3.45, 4)
+  })
+
+  test('a flat wall too low for an operator box is not said to slope', () => {
+    // 2.1 m leaves under a 0.15 m box in the reveal need 2.25 m; the wall is 2.2 m, flat.
+    const request = {
+      kind: 'door',
+      wallId: 'wall_slope',
+      t: 0.5,
+      width: 1,
+      height: 2.1,
+      doorType: 'sliding',
+      slidingStyle: 'single',
+      operator: 'exposed',
+    } as const
+    let message = ''
+    try {
+      planWallOpening(scene({ height: 2.2 }).nodes as never, request)
+    } catch (error) {
+      if (!isAgentRefusal(error)) throw error
+      expect(error.code).toBe('wall_too_low')
+      message = error.message
+    }
+    expect(message).toContain('operator box')
+    expect(message).not.toContain('slopes')
+  })
+
   test('moving a window or a door', () => {
     expect(refusal(() => move(withOpening(sloped, window(2.4)), 'window_slope'))).toBe(
       'wall_too_low',
@@ -205,5 +245,27 @@ describe('agents refuse an opening no stretch of a sloped wall can take', () => 
     expect(refusal(() => move(withOpening(rising, tooTallTransom), 'door_slope'))).toBe(
       'wall_too_low',
     )
+  })
+
+  test('moving an automatic door slides until its leaves, transom and operator box fit, the box counted once', () => {
+    // 1 m at start rising to 3 m at x = 4 m: a 2.1 m leaf, a 0.2 m transom and a 0.15 m exposed
+    // operator box in the reveal (2.45 m cutout) need ceiling >= 2.45 m, from x = 2.9 m on.
+    const rising = { height: 1, endHeightOffset: 2 }
+    const automatic = DoorNode.parse({
+      ...door,
+      position: [2.6, 1.05, 0],
+      width: 0.9,
+      height: 2.1,
+      doorType: 'sliding',
+      slidingStyle: 'single',
+      leafCount: 1,
+      transomHeight: 0.2,
+      operator: 'exposed',
+      operatorHeight: 0.15,
+    })
+    const moved = move(withOpening(rising, automatic), 'door_slope')
+    expect(moved.result.clamped).toBe(true)
+    expect(moved.result.position[0]).toBeCloseTo(3.35, 4)
+    expect(moved.result.position[1]).toBeCloseTo(1.05, 6)
   })
 })

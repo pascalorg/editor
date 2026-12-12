@@ -17,6 +17,7 @@ import type { HandleList } from './handles'
 import type { HandleListInput } from './legacy-handles'
 import type { PlacementDefinition } from './placement'
 import type { CloneNodesIntoOptions, Subtree } from './subtree'
+import type { WallOpeningContribution } from './wall-opening'
 
 // ─── GeometryContext ─────────────────────────────────────────────────
 //
@@ -1187,6 +1188,8 @@ export type NodeDefinition<S extends ZodObject<any>> = {
    */
   intent?: IntentConfig<z.infer<S>>
   placement?: PlacementDefinition<z.infer<S>>
+  /** What the kind adds to the shared checks when it sits in a wall cutout. */
+  wallOpening?: WallOpeningContribution<z.infer<S>>
   category: NodeCategory
   /** Opaque host/plugin contributions. Core stores but never interprets them. */
   extensions?: Readonly<Record<string, unknown>>

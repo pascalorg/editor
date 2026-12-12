@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { type AnyNode, BuildingNode, DoorNode, LevelNode, WallNode, WindowNode } from '../../schema'
-import { openingBodies } from './openings'
+import { doorwayRing, openingBodies } from './openings'
 import type { Prism } from './types'
 import type { Nodes } from './walls'
 
@@ -76,6 +76,43 @@ describe('door frames', () => {
     )
     expect(prisms.some((p) => p.kind === 'door-head')).toBe(false)
     expect(prisms.filter((p) => p.kind === 'jamb').every((p) => p.shape === 'approx')).toBe(true)
+  })
+})
+
+describe('doorway', () => {
+  const along = (ring: [number, number][] | null) => {
+    const xs = ring!.map(([x]) => x)
+    return [Math.min(...xs), Math.max(...xs)]
+  }
+  const door = (over: Record<string, unknown> = {}) =>
+    DoorNode.parse({
+      id: 'door_1',
+      parentId: 'wall_1',
+      position: [3, 1.05, 0],
+      width: 0.9,
+      frameThickness: 0.05,
+      ...over,
+    })
+
+  test('a door is walked through between its frame members, whichever way it faces', () => {
+    for (const rotation of [0, Math.PI])
+      expect(along(doorwayRing(wall(['door_1']), door({ rotation: [0, rotation, 0] })))).toEqual([
+        expect.closeTo(2.6, 9),
+        expect.closeTo(3.4, 9),
+      ])
+  })
+
+  test('a single automatic leaf held back by a short side panel leaves an off-centre doorway', () => {
+    // leaf opening 0.9, parked stack 0.38 into it on the left
+    const single = { doorType: 'sliding', slidingStyle: 'single', width: 1, sidelightLeft: 0.6 }
+    expect(along(doorwayRing(wall(['door_1']), door(single)))).toEqual([
+      expect.closeTo(2.55 + 0.38, 9),
+      expect.closeTo(3.45, 9),
+    ])
+    // facing the other way, the door's left is the wall's far end
+    expect(
+      along(doorwayRing(wall(['door_1']), door({ ...single, rotation: [0, Math.PI, 0] }))),
+    ).toEqual([expect.closeTo(2.55, 9), expect.closeTo(3.45 - 0.38, 9)])
   })
 })
 

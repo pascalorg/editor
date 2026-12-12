@@ -1,4 +1,4 @@
-import type { DoorNode } from '@pascal-app/core'
+import { type DoorNode, isOutboardSlidingStyle } from '@pascal-app/core'
 
 type DoorStyle = Partial<DoorNode>
 
@@ -13,11 +13,71 @@ const glazedSegments: DoorNode['segments'] = [
   },
 ]
 
-/** Map standardized IfcDoor operation values to Pascal door families. */
-export function doorStyleFromIfcOperation(operationType: unknown): DoorStyle {
-  const operation = String(operationType ?? '').toUpperCase()
-  const leafCount = operation.startsWith('DOUBLE_DOOR') ? 2 : 1
+/** The user-defined operations the exporter writes for automatic sliding doors. */
+const AUTOMATIC_SLIDING: Record<string, DoorStyle> = {
+  AUTOMATIC_SLIDING_TO_LEFT: { slidingStyle: 'single', leafCount: 1, slideDirection: 'left' },
+  AUTOMATIC_SLIDING_TO_RIGHT: { slidingStyle: 'single', leafCount: 1, slideDirection: 'right' },
+  AUTOMATIC_BI_PARTING_SLIDING: {
+    slidingStyle: 'bi-parting',
+    leafCount: 2,
+    slideDirection: 'left',
+  },
+  // IFC has no leaf count: the exporter writes a telescopic door's in its operation.
+  AUTOMATIC_TELESCOPIC_2_LEAF_SLIDING_TO_LEFT: {
+    slidingStyle: 'telescopic',
+    leafCount: 2,
+    slideDirection: 'left',
+  },
+  AUTOMATIC_TELESCOPIC_2_LEAF_SLIDING_TO_RIGHT: {
+    slidingStyle: 'telescopic',
+    leafCount: 2,
+    slideDirection: 'right',
+  },
+  AUTOMATIC_TELESCOPIC_3_LEAF_SLIDING_TO_LEFT: {
+    slidingStyle: 'telescopic',
+    leafCount: 3,
+    slideDirection: 'left',
+  },
+  AUTOMATIC_TELESCOPIC_3_LEAF_SLIDING_TO_RIGHT: {
+    slidingStyle: 'telescopic',
+    leafCount: 3,
+    slideDirection: 'right',
+  },
+  AUTOMATIC_TELESCOPIC_4_LEAF_BI_PARTING_SLIDING: {
+    slidingStyle: 'telescopic-bi-parting',
+    leafCount: 4,
+    slideDirection: 'left',
+  },
+  AUTOMATIC_TELESCOPIC_6_LEAF_BI_PARTING_SLIDING: {
+    slidingStyle: 'telescopic-bi-parting',
+    leafCount: 6,
+    slideDirection: 'left',
+  },
+}
 
+/**
+ * Map standardized IfcDoor operation values to Pascal door families, and the user-defined
+ * operations Pascal writes for automatic sliding doors.
+ */
+export function doorStyleFromIfcOperation(
+  operationType: unknown,
+  userDefinedOperationType?: unknown,
+): DoorStyle {
+  const operation = String(operationType ?? '').toUpperCase()
+  const userDefined = String(userDefinedOperationType ?? '').toUpperCase()
+  const automatic = Object.hasOwn(AUTOMATIC_SLIDING, userDefined)
+    ? AUTOMATIC_SLIDING[userDefined]
+    : undefined
+  if (operation === 'USERDEFINED' && automatic) {
+    return {
+      doorType: 'sliding',
+      ...automatic,
+      trackStyle: 'visible',
+      threshold: false,
+    }
+  }
+
+  const leafCount = operation.startsWith('DOUBLE_DOOR') ? 2 : 1
   if (operation.includes('SLIDING')) {
     return {
       doorType: 'sliding',
@@ -62,4 +122,15 @@ export function doorGlazingStyle(door: DoorNode, glazingAreaFraction: unknown): 
     segments: glazedSegments,
     contentPadding: [0.04, 0.05],
   }
+}
+
+/**
+ * An automatic sliding door read back with Pset_DoorCommon.HasDrive gets the exposed operator the
+ * door panel gives it: IFC says the door is powered, not how its operator is housed.
+ */
+export function doorDriveStyle(door: DoorNode, hasDrive: unknown): DoorStyle {
+  const powered = hasDrive === true || String(hasDrive).toUpperCase() === 'T'
+  return powered && door.doorType === 'sliding' && isOutboardSlidingStyle(door.slidingStyle)
+    ? { operator: 'exposed' }
+    : {}
 }

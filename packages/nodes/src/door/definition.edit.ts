@@ -312,6 +312,7 @@ export const doorEditContribution: NodeEditContribution<typeof DoorNode> = {
             size.width,
             size.height,
             node.id,
+            { ...node, position: [result.clampedX, result.clampedY, 0] },
           ),
       }
     },

@@ -1,6 +1,6 @@
 import { refuseParamsWithoutScript } from '../agent-operations/add-object'
 import { refuse } from '../agent-tools/refusal'
-import { doorPositionForFacing, getDoorOpeningSize } from '../lib/door-opening'
+import { doorPositionForFacing, getDoorHeadroom, getDoorOpeningSize } from '../lib/door-opening'
 import {
   matchScriptSlotsToLibrary,
   requireMeasured,
@@ -9,6 +9,7 @@ import {
 } from '../lib/geometry-script-node'
 import { openingHostFacing } from '../lib/opening-casing'
 import { wallBottomUnderOpening, wallSupportForNodes } from '../lib/opening-floor-datum'
+import type { WallRect } from '../registry/wall-opening'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -37,6 +38,7 @@ import {
   getWindowStyleOverrides,
   type WindowStyle,
 } from './opening-style-presets'
+import { wallOpeningFaceBand, wallOpeningOf } from './wall-opening-of'
 import { NEW_WINDOW_FRAME_THICKNESS, windowTakesStyle, windowTypeFields } from './window-types'
 
 // The placement rules of wall openings, shared by the editor's door and window tools and by
@@ -118,7 +120,10 @@ const openingMargin = (wall: WallNode) =>
 
 /**
  * A door's centre: slid along the wall to stay on it, standing on the floor, and under a sloped
- * top. `fits` is false when no position along the wall clears the door.
+ * top. The transom shrinks to what the wall leaves above the door; an automatic door's operator
+ * box does not (in the cutout's head, or on the wall face over the leaves). `fits` is false when
+ * no position along the wall clears the door, or when the wall is too low for its leaves and box.
+ * With `keepTransom` the transom is part of what must clear, as a door moved whole needs.
  */
 export function clampDoorToWall(
   wall: WallNode,
@@ -127,32 +132,31 @@ export function clampDoorToWall(
   height: number,
   door?: Partial<DoorNode>,
   nodes: Readonly<Record<AnyNodeId, AnyNode>> = {},
+  keepTransom = false,
 ): { clampedX: number; clampedY: number; fits: boolean; transomHeight?: number } {
   const margin = openingMargin(wall)
   const length = getWallCurveLength(wall)
   const size = getDoorOpeningSize({ ...door, width, height })
+  // What the transom cannot give up: the leaves, and the operator box over them.
+  const leavesAndBox = getDoorHeadroom({ ...door, width, height, transomHeight: 0 })
+  const fixed = keepTransom ? getDoorHeadroom({ ...door, width, height }) : leavesAndBox
   const offset = size.leafOffsetX * openingHostFacing(door ?? {})
   const min = margin + size.width / 2
   const max = length - margin - size.width / 2
-  const fit = centresUnderCeiling(wall, nodes, size.width, height + margin, min, max)
+  const fit = centresUnderCeiling(wall, nodes, size.width, fixed + margin, min, max)
   const [lo, hi] = fit ?? [min, max]
   const centre = Math.max(lo, Math.min(hi, localX - offset))
+  const room =
+    wallOpeningCeilingOver(wall, nodes, centre - size.width / 2, centre + size.width / 2) - margin
   const transomHeight =
-    door?.transomHeight !== undefined && size.height > height
-      ? Math.min(
-          door.transomHeight,
-          Math.max(
-            0,
-            wallOpeningCeilingOver(wall, nodes, centre - size.width / 2, centre + size.width / 2) -
-              margin -
-              height,
-          ),
-        )
+    door?.transomHeight !== undefined && size.height > height + size.headHeight
+      ? Math.min(door.transomHeight, Math.max(0, room - height - size.headHeight))
       : undefined
   return {
     clampedX: centre + offset,
     clampedY: height / 2,
-    fits: fit !== null,
+    // A door with no operator box keeps today's rule: only a sloped top refuses it here.
+    fits: fit !== null && (leavesAndBox === height || fixed <= room + TOUCHING),
     ...(transomHeight === undefined ? {} : { transomHeight }),
   }
 }
@@ -191,10 +195,28 @@ export function clampWindowToWall(
   return { clampedX, clampedY, fits: fit !== null }
 }
 
+// Edges that meet are not an overlap, even when a decimal position lands them a hair apart.
+const rectsOverlap = (a: WallRect, b: WallRect) =>
+  a.left < b.right - TOUCHING &&
+  a.right > b.left + TOUCHING &&
+  a.bottom < b.top - TOUCHING &&
+  a.top > b.bottom + TOUCHING
+
+/**
+ * What a placement hits on its wall: the child, and, when a face-mounted operator box is what
+ * collides, whose box (the child's, or that of the door being placed) and its span along the wall.
+ * When a child's box and its cutout both collide, the box is the one quoted: it is the wider.
+ */
+export type WallChildOverlap = {
+  node: AnyNode
+  operatorBox?: { of: 'blocking' | 'placed'; left: number; right: number }
+}
+
 /**
  * The first child of the wall (door, window, or wall-mounted item) that a rectangle centred on
  * (`clampedX`, `clampedY`) would overlap. Items store their bottom Y; doors and windows their
- * centre Y.
+ * centre Y. The band a kind's `wallOpening.faceBand` gives (a face-mounted door's operator box)
+ * counts with its cutout: a child's, and that of `placed`, the node being placed, at its placement.
  */
 export function findWallChildOverlap(
   wallId: string,
@@ -204,13 +226,35 @@ export function findWallChildOverlap(
   width: number,
   height: number,
   ignoreId?: string | readonly string[],
+  placed?: AnyNode,
 ): AnyNode | null {
+  return (
+    findWallChildCollision(wallId, nodes, clampedX, clampedY, width, height, ignoreId, placed)
+      ?.node ?? null
+  )
+}
+
+/** `findWallChildOverlap`, saying whether an operator box is what collides, for a refusal. */
+export function findWallChildCollision(
+  wallId: string,
+  nodes: Nodes,
+  clampedX: number,
+  clampedY: number,
+  width: number,
+  height: number,
+  ignoreId?: string | readonly string[],
+  placed?: AnyNode,
+): WallChildOverlap | null {
   const wallNode = nodes[wallId] as WallNode | undefined
   if (!wallNode) return null
-  const newBottom = clampedY - height / 2
-  const newTop = clampedY + height / 2
-  const newLeft = clampedX - width / 2
-  const newRight = clampedX + width / 2
+  const cutout: WallRect = {
+    left: clampedX - width / 2,
+    right: clampedX + width / 2,
+    bottom: clampedY - height / 2,
+    top: clampedY + height / 2,
+  }
+  const band = placed ? wallOpeningFaceBand(placed) : null
+  const rects = band ? [cutout, band] : [cutout]
 
   for (const childId of Array.isArray(wallNode.children) ? wallNode.children : []) {
     if (typeof ignoreId === 'string' ? childId === ignoreId : ignoreId?.includes(childId)) continue
@@ -241,16 +285,38 @@ export function findWallChildOverlap(
       continue
     }
 
-    // Edges that meet are not an overlap, even when a decimal position lands them a hair apart.
-    if (
-      newLeft < childRight - TOUCHING &&
-      newRight > childLeft + TOUCHING &&
-      newBottom < childTop - TOUCHING &&
-      newTop > childBottom + TOUCHING
-    )
-      return child
+    const taken: WallRect = {
+      left: childLeft,
+      right: childRight,
+      bottom: childBottom,
+      top: childTop,
+    }
+    const childBand = wallOpeningFaceBand(child)
+    if (childBand && rects.some((rect) => rectsOverlap(rect, childBand)))
+      return { node: child, operatorBox: { of: 'blocking', ...alongWall(childBand) } }
+    if (rectsOverlap(cutout, taken)) return { node: child }
+    if (band && rectsOverlap(band, taken))
+      return { node: child, operatorBox: { of: 'placed', ...alongWall(band) } }
   }
   return null
+}
+
+const alongWall = (rect: WallRect) => ({ left: rect.left, right: rect.right })
+
+/**
+ * What an `opening_overlap` refusal says the placement hits: the child, with `childSpan` (its
+ * span along the wall) when given, or the operator box that collides with the span it runs.
+ */
+export function describeWallChildOverlap(
+  { node, operatorBox: box }: WallChildOverlap,
+  childSpan = '',
+) {
+  const child = `${node.type} ${node.id}${childSpan && ` ${childSpan}`}`
+  if (!box) return child
+  const boxSpan = `(${metres(box.left)}–${metres(box.right)}), on the wall face along the rail its leaves run`
+  return box.of === 'blocking'
+    ? `the operator box of ${node.type} ${node.id} ${boxSpan}`
+    : `${child} with its operator box ${boxSpan}`
 }
 
 /** Whether a placement collides; a missing wall counts as blocked, as in the editor's tools. */
@@ -262,9 +328,13 @@ export function hasWallChildOverlap(
   width: number,
   height: number,
   ignoreId?: string | readonly string[],
+  placed?: AnyNode,
 ): boolean {
   if (!nodes[wallId]) return true
-  return findWallChildOverlap(wallId, nodes, clampedX, clampedY, width, height, ignoreId) !== null
+  return (
+    findWallChildOverlap(wallId, nodes, clampedX, clampedY, width, height, ignoreId, placed) !==
+    null
+  )
 }
 
 export type WallOpeningInput = {
@@ -284,6 +354,12 @@ export type WallOpeningInput = {
   leafCount?: DoorNode['leafCount']
   slidingStyle?: DoorNode['slidingStyle']
   slideDirection?: DoorNode['slideDirection']
+  operator?: DoorNode['operator']
+  operatorHeight?: number
+  mounting?: DoorNode['mounting']
+  mountingOverlap?: number
+  mountingOffset?: number
+  floorGuide?: DoorNode['floorGuide']
   sillHeight?: number
   hingesSide?: 'left' | 'right'
   handleStyle?: DoorNode['handleStyle']
@@ -465,6 +541,17 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
       { windowType, style: input.style },
     )
 
+  // A configuration with its own leaves (an automatic sliding style): a count it cannot draw would
+  // be written unseen.
+  const contribution = wallOpeningOf(kind)
+  const leafCounts = contribution?.leafCounts?.(input)
+  if (leafCounts && input.leafCount !== undefined && !leafCounts.counts.includes(input.leafCount))
+    refuse(
+      'leaf_count_mismatch',
+      `A ${leafCounts.label} has ${[...leafCounts.counts].sort((a, b) => a - b).join(' or ')} leaves, not ${input.leafCount}. Drop leafCount or pass ${leafCounts.counts[0]}.`,
+      { slidingStyle: input.slidingStyle, leafCount: input.leafCount },
+    )
+
   const { compiled } = input
   if (compiled && compiled.mount !== 'wall')
     refuse('wrong_mount', `A ${kind}'s script uses mount 'wall'.`, { mount: compiled.mount })
@@ -481,7 +568,7 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
           height,
           ...(compiled ? { source: scriptSource(compiled, input) } : {}),
         })
-      : { width, height, leafOffsetX: 0 }
+      : { width, height, leafOffsetX: 0, headHeight: 0 }
   const wallLength = lengthOf(wall)
   if (wallLength < size.width)
     refuse(
@@ -509,15 +596,55 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
             rawX - size.width / 2,
             rawX + size.width / 2,
           ) / 2
+  // A parametric opening is checked with its own fields. A door is clamped by its leaf, as
+  // move_node does: the clamp sees its side panels, transom and operator box, and stands the leaf
+  // on the floor. The transom is kept whole, so a sloped top slides the full opening rather than
+  // shrinking it. The rest of this function works with the cutout's centre.
+  const draft =
+    !compiled && !railingGap
+      ? {
+          width,
+          height,
+          doorType: input.doorType,
+          openingKind: input.openingKind,
+          sidelightLeft: input.sidelightLeft,
+          sidelightRight: input.sidelightRight,
+          transomHeight: input.transomHeight,
+          slidingStyle: input.slidingStyle,
+          operator: input.operator,
+          operatorHeight: input.operatorHeight,
+          mounting: input.mounting,
+          mountingOverlap: input.mountingOverlap,
+        }
+      : undefined
+  // A part on the wall face over the cutout (an operator box) needs the wall up to its top.
+  const headroom = (draft && contribution?.headroom?.(draft)) ?? size.height
   const { clampedX, clampedY, fits } = onFloor
-    ? clampDoorToWall(
-        wall,
-        rawX,
-        size.width,
-        size.height,
-        undefined,
-        nodes as Record<AnyNodeId, AnyNode>,
-      )
+    ? draft
+      ? (() => {
+          const fit = clampDoorToWall(
+            wall,
+            rawX + size.leafOffsetX,
+            width,
+            height,
+            draft,
+            nodes as Record<AnyNodeId, AnyNode>,
+            true,
+          )
+          return {
+            ...fit,
+            clampedX: fit.clampedX - size.leafOffsetX,
+            clampedY: fit.clampedY + (size.height - height) / 2,
+          }
+        })()
+      : clampDoorToWall(
+          wall,
+          rawX,
+          size.width,
+          size.height,
+          undefined,
+          nodes as Record<AnyNodeId, AnyNode>,
+        )
     : clampWindowToWall(
         wall,
         rawX,
@@ -526,7 +653,9 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
         size.height,
         nodes as Record<AnyNodeId, AnyNode>,
       )
-  if (!fits) refuseOpeningAboveSlope(wall, nodes, kind, size.width, size.height)
+  // A door with an operator box the wall is too low for is told so, rather than about the slope.
+  const boxed = size.headHeight > 0 || headroom > size.height
+  if (!fits && !boxed) refuseOpeningAboveSlope(wall, nodes, kind, size.width, headroom)
   // Checked where the clamp put the door: under a sloped top it may have slid to the high end.
   if (kind === 'door') {
     const wallHeight =
@@ -536,36 +665,16 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
         clampedX - size.width / 2,
         clampedX + size.width / 2,
       ) - openingMargin(wall)
-    if (size.height > wallHeight + TOUCHING)
+    if (headroom > wallHeight + TOUCHING)
       refuse(
         'wall_too_low',
-        `Wall ${wallId} is ${metres(wallHeight)} high, too low for a ${metres(size.height)} door.`,
-        { wallId, wallHeight, height: size.height },
+        headroom > size.height
+          ? `Wall ${wallId} is ${metres(wallHeight)} high, too low for a ${metres(size.height)} door with its operator box over it on the wall face, ${metres(headroom)} in all.`
+          : `Wall ${wallId} is ${metres(wallHeight)} high, too low for a ${metres(size.height)} door${size.headHeight > 0 ? ' and its operator box' : ''}.`,
+        { wallId, wallHeight, height: headroom },
       )
   }
-
-  if (!input.force) {
-    const blocking = findWallChildOverlap(
-      wallId,
-      nodes,
-      clampedX,
-      clampedY,
-      size.width,
-      size.height,
-    )
-    if (blocking) {
-      const span =
-        blocking.type === 'item'
-          ? getScaledDimensions(blocking as ItemNode)[0]
-          : (blocking as { width: number }).width
-      const center = (blocking as { position: [number, number, number] }).position[0]
-      refuse(
-        'opening_overlap',
-        `A ${metres(width)} ${kind} at ${metres(clampedX)} on wall ${wallId} would overlap ${blocking.type} ${blocking.id} (${metres(center - span / 2)}–${metres(center + span / 2)}). Move it along the wall, or, if the person asked for the overlap, pass force, like holding Alt in the editor.`,
-        { wallId, blockingId: blocking.id },
-      )
-    }
-  }
+  if (!fits) refuseOpeningAboveSlope(wall, nodes, kind, size.width, headroom)
 
   const levelId = wall.parentId
   const siblings = Object.values(nodes).filter((node) => {
@@ -615,9 +724,19 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
           sidelightLeft: input.sidelightLeft,
           sidelightRight: input.sidelightRight,
           transomHeight: input.transomHeight,
-          ...(input.leafCount === undefined ? {} : { leafCount: input.leafCount }),
+          ...(input.leafCount === undefined
+            ? leafCounts
+              ? { leafCount: leafCounts.counts[0] as DoorNode['leafCount'] }
+              : {}
+            : { leafCount: input.leafCount }),
           slidingStyle: input.slidingStyle,
           ...(input.slideDirection ? { slideDirection: input.slideDirection } : {}),
+          operator: input.operator,
+          operatorHeight: input.operatorHeight,
+          mounting: input.mounting,
+          mountingOverlap: input.mountingOverlap,
+          mountingOffset: input.mountingOffset,
+          floorGuide: input.floorGuide,
           ...(input.style ? doorStyleLook(input.style as DoorStyle) : {}),
           ...(input.doorType ? { doorType: input.doorType } : {}),
           ...(input.openingKind ? { openingKind: input.openingKind } : {}),
@@ -666,6 +785,37 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
             ? {}
             : { rollerShutterOpen: input.rollerShutterOpen }),
         })
+
+  // Checked once the node is built: a face-mounted door's operator box counts too.
+  if (!input.force) {
+    const overlap = findWallChildCollision(
+      wallId,
+      nodes,
+      clampedX,
+      clampedY,
+      size.width,
+      size.height,
+      undefined,
+      node,
+    )
+    if (overlap) {
+      const blocking = overlap.node
+      const span =
+        blocking.type === 'item'
+          ? getScaledDimensions(blocking as ItemNode)[0]
+          : (blocking as { width: number }).width
+      const center = (blocking as { position: [number, number, number] }).position[0]
+      const target = describeWallChildOverlap(
+        overlap,
+        `(${metres(center - span / 2)}–${metres(center + span / 2)})`,
+      )
+      refuse(
+        'opening_overlap',
+        `A ${metres(width)} ${kind} at ${metres(clampedX)} on wall ${wallId} would overlap ${target}. Move it along the wall, or, if the person asked for the overlap, pass force, like holding Alt in the editor.`,
+        { wallId, blockingId: blocking.id },
+      )
+    }
+  }
 
   return {
     node,

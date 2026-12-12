@@ -57,26 +57,67 @@ const outline = (archDefault: string) => ({
 export const doorDetailFields = {
   sidelightLeft: measurement('length', 'm', {
     min: 0,
-    description: 'Fixed glazed light left of a swing leaf, metres; absent or 0 means none.',
+    description:
+      'Fixed glazed light left of a swing leaf, or the fixed side panel the leaves of an automatic sliding door park behind, metres; absent or 0 means none.',
   }).optional(),
   sidelightRight: measurement('length', 'm', {
     min: 0,
-    description: 'Fixed glazed light right of a swing leaf, metres; absent or 0 means none.',
+    description:
+      'Fixed glazed light right of a swing leaf, or the fixed side panel the leaves of an automatic sliding door park behind, metres; absent or 0 means none.',
   }).optional(),
   transomHeight: measurement('length', 'm', {
     min: 0,
     description:
-      'Fixed light above a swing door and its sidelights, metres; absent or 0 means none. The full cutout must fit under the wall top (wall_too_low).',
+      'Fixed light above a swing or automatic sliding door and its sidelights, metres; absent or 0 means none. The full cutout must fit under the wall top (wall_too_low).',
   }).optional(),
   leafCount: z
     .union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(6), z.literal(8)])
     .optional()
-    .describe('Panel count: sliding 2–4; folding 2, 4, 6 or 8.'),
+    .describe(
+      'Panel count: sliding 2–4 (single 1, bi-parting 2, telescopic 3 or 2, telescopic-bi-parting 6 or 4 counting both sides, the first being the default for that style; another count is refused, leaf_count_mismatch); folding 2, 4, 6 or 8.',
+    ),
   slidingStyle: z
-    .enum(['patio', 'bypass'])
+    .enum(['patio', 'bypass', 'single', 'bi-parting', 'telescopic', 'telescopic-bi-parting'])
     .optional()
-    .describe('Sliding family: patio (default) or two-track bypass closet.'),
+    .describe(
+      "Sliding family: patio (default), two-track bypass closet, or an automatic entrance whose leaves leave the opening: single (one leaf toward slideDirection), bi-parting (two leaves parting from the centre), telescopic (2 or 3 leaves on their own tracks, stacking toward slideDirection) or telescopic-bi-parting (2 + 2 or 3 + 3 from the centre). An automatic door's leaves park behind its fixed side panels, sidelightLeft / sidelightRight: as wide as a leaf for the door to clear its whole width (single 1 m with a 1.1 m panel on the slide side, bi-parting 1.1 m with 0.6 m panels, telescopic 1.5 m with a 0.6 m panel, telescopic-bi-parting 2.4 m with 0.5 m panels); style all-glass is their usual look.",
+    ),
   slideDirection: z.enum(['left', 'right']).optional(),
+  operator: z
+    .enum(['exposed', 'flush', 'hidden'])
+    .optional()
+    .describe(
+      "An automatic sliding door's operator (single, bi-parting, telescopic styles only): exposed, a header box over the leaves (in the reveal it takes operatorHeight at the top of the cutout); flush, built into the head with only a cover strip seen; hidden, nothing seen. Absent means a manual door with no operator.",
+    ),
+  operatorHeight: measurement('length', 'm', {
+    min: 0.05,
+    max: 0.5,
+    description:
+      'Height of an exposed operator box (default 0.15 m). The full cutout, transom included, and a face-mounted box must fit under the wall top, or the door is refused (wall_too_low).',
+  }).optional(),
+  mounting: z
+    .enum(['reveal', 'face'])
+    .optional()
+    .describe(
+      "Where an automatic sliding door's leaves and operator stand: reveal (default), in the opening, or face, on the wall face the door faces (flip the door for the other face). On the face the open leaves park on the wall beside the opening: nothing reserves that run of wall, so keep it clear of other openings and wall items.",
+    ),
+  mountingOverlap: measurement('length', 'm', {
+    min: 0,
+    max: 0.3,
+    description:
+      'How far a face-mounted closed leaf laps past each jamb and the head (default 0.05 m).',
+  }).optional(),
+  mountingOffset: measurement('length', 'm', {
+    min: 0,
+    max: 0.2,
+    description: 'Gap between the wall face and face-mounted leaves (default 0.02 m).',
+  }).optional(),
+  floorGuide: z
+    .enum(['track', 'pins', 'none'])
+    .optional()
+    .describe(
+      "How an automatic sliding door's leaves are guided at the floor: guide pins by the jambs (default), a floor track, or none.",
+    ),
 }
 
 export const addDoorTool = {
@@ -292,10 +333,25 @@ const openingOutput = {
   achieved: achievedOutput,
 }
 
+/** An automatic sliding door's passage fully open (`openingClearWidth`); absent for other doors. */
+export const doorClearWidthOutput = {
+  clearWidth: z
+    .number()
+    .optional()
+    .describe("An automatic sliding door's clear width fully open, in metres."),
+  clearSpan: z
+    .object({ left: z.number(), right: z.number() })
+    .optional()
+    .describe(
+      'Where that passage lies, metres along the door from its centre (off-centre for a single leaf or uneven side panels).',
+    ),
+}
+
 export const addDoorOutput = {
   doorId: z.string(),
   ...openingOutput,
   sillHeight: z.number().optional(),
+  ...doorClearWidthOutput,
 }
 
 export const addWindowOutput = {

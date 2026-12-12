@@ -44,6 +44,24 @@ describe('door floor alignment', () => {
     })
   }
 
+  for (const slidingStyle of ['single', 'bi-parting'] as const) {
+    test(`a ${slidingStyle} automatic sliding door stands on the opening floor`, () => {
+      const node = DoorNode.parse({
+        id: `door_floor-alignment-${slidingStyle}`,
+        doorType: 'sliding',
+        slidingStyle,
+        leafCount: slidingStyle === 'single' ? 1 : 2,
+        sidelightLeft: 0.6,
+        sidelightRight: 0.6,
+        transomHeight: 0.3,
+      })
+      for (const operationState of [0, 1]) {
+        const bounds = visibleBounds(buildDoorPreviewMesh({ ...node, operationState }))
+        expect(bounds.min.y).toBeCloseTo(-node.height / 2, 6)
+      }
+    })
+  }
+
   test('keeps the wall cutout bottom locked to the opening floor', () => {
     const node = DoorNode.parse({ id: 'door_floor-alignment-cutout' })
     const mesh = buildDoorPreviewMesh(node)
