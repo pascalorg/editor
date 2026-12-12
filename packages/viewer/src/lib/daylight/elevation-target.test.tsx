@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from 'bun:test'
 import { SiteNode, useInteractive, useScene } from '@pascal-app/core'
 import { act, create } from '@react-three/test-renderer'
-import { Color } from 'three'
+import { Box3, Color } from 'three'
 import { DaylightAtmosphere } from '../../components/viewer/daylight-atmosphere'
 import {
   type SceneAtmosphereSource,
@@ -219,6 +219,18 @@ test('elevations take the short route, cancel and restart from the displayed min
 })
 
 test('a resting -2.5 degree sun keeps lamps on and exposure settles with the live clock off', async () => {
+  // The graph is empty. Seed its actual outdoor meter before the first frame:
+  // the async room build can otherwise leave a previous scene's indoor meter active.
+  daylightRooms.build({
+    bounds: new Box3(),
+    levels: [],
+    zones: [],
+    covers: [],
+    walls: [],
+    openings: [],
+    lamps: [],
+    virtualLampsOn: true,
+  })
   transitionTimeOfDay(dusk, { durationMs: 0 })
   const minutes = useViewer.getState().timeOfDayMinutes
   let source: SceneAtmosphereSource | null = null

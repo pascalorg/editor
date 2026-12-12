@@ -10,17 +10,29 @@ export class PostProcessingResources {
   readonly effects: Array<{ dispose(): void }> = []
   outline: { dispose(): void } | null = null
   pipeline: RenderPipeline | null = null
+  prewarmer: { dispose(): unknown } | null = null
 
   dispose() {
+    const pending = this.prewarmer?.dispose() ?? null
+    this.prewarmer = null
     this.layerIndex?.dispose()
     this.layerIndex = null
-    for (const pass of this.passes) pass.dispose()
-    this.passes.length = 0
-    for (const effect of this.effects) effect.dispose()
-    this.effects.length = 0
-    this.outline?.dispose()
+    const passes = this.passes.splice(0, this.passes.length)
+    const effects = this.effects.splice(0, this.effects.length)
+    const outline = this.outline
     this.outline = null
-    this.pipeline?.dispose()
+    const pipeline = this.pipeline
     this.pipeline = null
+    const releaseGpuResources = () => {
+      for (const pass of passes) pass.dispose()
+      for (const effect of effects) effect.dispose()
+      outline?.dispose()
+      pipeline?.dispose()
+    }
+    if (pending && typeof (pending as Promise<unknown>).finally === 'function') {
+      void Promise.resolve(pending).finally(releaseGpuResources)
+    } else {
+      releaseGpuResources()
+    }
   }
 }

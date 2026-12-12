@@ -14,7 +14,7 @@ import {
 } from '@pascal-app/core'
 import { ConstructionReveal, useViewer } from '@pascal-app/viewer'
 import { act } from '@react-three/test-renderer'
-import { BatchedMesh, type Object3D } from 'three'
+import type { Mesh, Object3D } from 'three'
 import { NodeBatchSystem } from '../shared/node-batch/system'
 import {
   boxAsset as asset,
@@ -86,16 +86,21 @@ function agentFurnishes() {
 const ids = Array.from({ length: PIECES }, (_, i) => `item_piece_${i}`)
 const registered = () => ids.filter((id) => sceneRegistry.nodes.has(id as AnyNodeId))
 
-/** Instances a batch still draws, anywhere under the mounted scene. */
-function visibleBatchedInstances() {
+/** Count indexed, non-degenerate triangles in the visible merged furniture batches. */
+function visibleBatchedTriangles() {
   let count = 0
   const root = sceneRegistry.nodes.get(level.id) as Object3D
-  root.traverse((object) => {
-    if (!(object instanceof BatchedMesh) || !object.visible) return
-    for (let i = 0; i < object.instanceCount; i++) {
-      try {
-        if (object.getVisibleAt(i)) count++
-      } catch {}
+  root.traverseVisible((object) => {
+    if (!object.userData.nodeBatch) return
+    const geometry = (object as Mesh).geometry
+    const index = geometry?.index
+    if (!index) return
+    const { start, count: length } = geometry.drawRange
+    for (let i = start; i + 2 < Math.min(index.count, start + length); i += 3) {
+      const a = index.getX(i)
+      const b = index.getX(i + 1)
+      const c = index.getX(i + 2)
+      if (a !== b && b !== c && a !== c) count++
     }
   })
   return count
@@ -146,7 +151,7 @@ test('batched pieces leave the screen with the hold too', async () => {
   await preloadItemModels()
   // Past the quiet window the batch waits for, so the pieces are joined into it.
   await settle(renderer, 30)
-  const drawn = visibleBatchedInstances()
+  const drawn = visibleBatchedTriangles()
   expect(drawn).toBeGreaterThan(0)
 
   const before = useScene.temporal.getState().pastStates[0] as never
@@ -154,7 +159,7 @@ test('batched pieces leave the screen with the hold too', async () => {
   expect(preview).not.toBeNull()
   await settle(renderer, 30)
   expect(registered()).toHaveLength(0)
-  expect(visibleBatchedInstances()).toBe(0)
+  expect(visibleBatchedTriangles()).toBe(0)
 
   preview?.end()
   endScenePreview()
@@ -183,7 +188,7 @@ test('a build the construction reveal played is out of the before too', async ()
   expect(preview).not.toBeNull()
   await settle(renderer, 30)
   expect(registered()).toHaveLength(0)
-  expect(visibleBatchedInstances()).toBe(0)
+  expect(visibleBatchedTriangles()).toBe(0)
   preview?.end()
   endScenePreview()
 })

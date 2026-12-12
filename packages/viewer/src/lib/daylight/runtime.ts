@@ -80,3 +80,27 @@ export function setDaylightRenderer(renderer: object, active: boolean): void {
 export function isDaylightRenderer(renderer: unknown): boolean {
   return !!renderer && typeof renderer === 'object' && activeRenderers.has(renderer)
 }
+
+export type ActiveDaylightAtmosphere = {
+  skyRadiance: (dir: any) => any
+}
+
+let activeDaylightAtmosphere: ActiveDaylightAtmosphere | null = null
+const atmosphereListeners = new Set<() => void>()
+
+export function setActiveDaylightAtmosphere(atmosphere: ActiveDaylightAtmosphere | null): void {
+  if (activeDaylightAtmosphere === atmosphere) return
+  activeDaylightAtmosphere = atmosphere
+  for (const listener of atmosphereListeners) listener()
+}
+
+export function getActiveDaylightAtmosphere(): ActiveDaylightAtmosphere | null {
+  return activeDaylightAtmosphere
+}
+
+export function subscribeActiveDaylightAtmosphere(listener: () => void): () => void {
+  atmosphereListeners.add(listener)
+  return () => {
+    atmosphereListeners.delete(listener)
+  }
+}

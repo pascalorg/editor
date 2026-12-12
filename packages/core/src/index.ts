@@ -110,7 +110,16 @@ export {
   hiddenWallPointerEventsHeld,
   holdHiddenWallPointerEvents,
 } from './events/hidden-wall-pointer-hold'
-export { type ItemClipEntry, itemClipRegistry } from './hooks/scene-registry/item-clip-registry'
+export {
+  activeItemAnimationCount,
+  clearActiveItemAnimations,
+  type ItemClipEntry,
+  isItemAnimationActive,
+  itemAnimationRevision,
+  itemClipRegistry,
+  setItemAnimationActive,
+  subscribeItemPlayback,
+} from './hooks/scene-registry/item-clip-registry'
 export {
   sceneRegistry,
   useRegistry,

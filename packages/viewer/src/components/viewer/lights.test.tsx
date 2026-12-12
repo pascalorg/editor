@@ -7,18 +7,26 @@ import { useFrame } from '@react-three/fiber'
 import { act, create } from '@react-three/test-renderer'
 import type { ReactNode } from 'react'
 import {
+  BatchedMesh,
   BoxGeometry,
   Color,
   type DirectionalLight,
   Group,
+  InstancedMesh,
+  LOD,
   Matrix4,
   Mesh,
   MeshStandardMaterial,
+  SpotLight,
   Vector3,
 } from 'three'
 import { vec3 } from 'three/tsl'
+import { LightsNode } from 'three/webgpu'
 import { RenderCompiler } from '../../engine/compiler/render-compiler'
+import { daylightRooms } from '../../lib/daylight/rooms'
+import { contactShadowFilter } from '../../lib/daylight/shadow-pcss'
 import { setKeyLightDirectionOverride } from '../../lib/key-light-override'
+import { SHADOW_ONLY_LAYER } from '../../lib/layers'
 import { perfPendingWork } from '../../lib/perf-pending-work'
 import { advanceShadowFrame, markCachedShadows } from '../../lib/shadow-cache'
 import useViewer from '../../store/use-viewer'
@@ -104,9 +112,50 @@ test('authored shadow coverage survives distant ground, then returns to automati
     })
     await renderer.advanceFrames(1, 0.016)
     expect(light.shadow.camera.right).toBeGreaterThan(100)
-    expect(light.shadow.mapSize.toArray()).toEqual([1024, 1024])
+    expect(light.shadow.mapSize.toArray()).toEqual([2048, 2048])
+    expect(light.shadow).toMatchObject({ autoUpdate: false, filterNode: contactShadowFilter })
+    light.shadow.needsUpdate = false
+    await renderer.advanceFrames(2, 0.016)
+    expect(light.shadow.needsUpdate).toBe(false)
+    setKeyLightDirectionOverride([0, 1, 0])
+    await renderer.advanceFrames(1, 0.016)
+    expect(light.shadow.needsUpdate).toBe(true)
     expect(light.shadow.normalBias).not.toBe(0.015)
     expect(light.shadow.bias).not.toBe(-0.0002)
+  } finally {
+    await renderer.unmount()
+  }
+})
+
+test('a cached non-daylight map refreshes for instance edits and vertex-buffer revisions', async () => {
+  const mesh = new InstancedMesh(context.geometry, undefined, 1)
+  const renderer = await create(
+    <>
+      <Lights />
+      <primitive object={mesh} castShadow />
+    </>,
+  )
+  try {
+    await renderer.advanceFrames(2, 0.016)
+    const light = renderer.scene.findByType('DirectionalLight').instance as DirectionalLight
+    for (const edit of [
+      () => {
+        mesh.instanceMatrix.needsUpdate = true
+      },
+      () => {
+        mesh.geometry.attributes.position!.needsUpdate = true
+      },
+      () => {
+        mesh.visible = false
+      },
+    ]) {
+      light.shadow.needsUpdate = false
+      await renderer.advanceFrames(1, 0.016)
+      expect(light.shadow.needsUpdate).toBe(false)
+      edit()
+      await renderer.advanceFrames(1, 0.016)
+      expect(light.shadow.needsUpdate).toBe(true)
+    }
   } finally {
     await renderer.unmount()
   }
@@ -160,7 +209,7 @@ test('an atmosphere owns the light while mounted and releases back to the author
     await renderer.advanceFrames(1, 0.016)
     const light = renderer.scene.findAllByType('DirectionalLight')[0]!.instance as DirectionalLight
     expect(light.shadow.camera.right).toBeGreaterThan(100)
-    expect(light.shadow.mapSize.toArray()).toEqual([1024, 1024])
+    expect(light.shadow.mapSize.toArray()).toEqual([2048, 2048])
     await renderer.update(<Lights />)
     await renderer.advanceFrames(1, 0.016)
     const restored = renderer.scene.findByType('DirectionalLight').instance as DirectionalLight
@@ -236,6 +285,421 @@ test.each(['full', 'cut'] as const)(
     }
   },
 )
+
+test('daylight never mounts a shadowless underground fill headlamp when below grade', async () => {
+  useViewer.setState({
+    hasLevelBelowGrade: true,
+    belowGrade: true,
+    gradeStanding: 'below-grade',
+    ambianceActive: true,
+  })
+  const source = {
+    skyRadiance: () => vec3(1),
+    reflectionRadiance: () => vec3(1),
+    fogRadiance: () => vec3(1),
+    environmentNode: vec3(1),
+    sunDirection: new Vector3(0, 1, 0),
+    sunColor: new Color('#ffffff'),
+    sunIntensity: 2,
+    moonDirection: new Vector3(0, -1, 0),
+    moonColor: new Color('#ffffff'),
+    moonIntensity: 0,
+    skyColor: new Color('#ffffff'),
+    groundColor: new Color('#ffffff'),
+    hemisphereIntensity: 0,
+    ambientIntensity: 0,
+    exposure: 1,
+    fogStart: 50,
+    fogEnd: 100,
+    whiteBalance: new Vector3(1, 1, 1),
+    elevation: 60,
+    shadow: { mapSize: 1024, bias: -0.0005, normalBias: 0.08, radius: 2 },
+  }
+  const renderer = await create(
+    <>
+      <SceneAtmosphere source={source} />
+      <Lights />
+    </>,
+  )
+  try {
+    await renderer.advanceFrames(3, 0.05)
+    const dirLights = renderer.scene
+      .findAllByType('DirectionalLight')
+      .map((node) => node.instance as DirectionalLight)
+    expect(dirLights).toHaveLength(1)
+    expect(dirLights[0]!.castShadow).toBe(true)
+    const shadowless = dirLights.filter((l) => !l.castShadow)
+    expect(shadowless).toHaveLength(0)
+  } finally {
+    await renderer.unmount()
+  }
+})
+
+test('daylight room shadow pool keeps castShadow constant across room transitions (no LightsNode cache invalidation)', async () => {
+  const source = {
+    skyRadiance: () => vec3(1),
+    reflectionRadiance: () => vec3(1),
+    fogRadiance: () => vec3(1),
+    environmentNode: vec3(1),
+    sunDirection: new Vector3(0, 1, 0),
+    sunColor: new Color('#ffffff'),
+    sunIntensity: 2,
+    moonDirection: new Vector3(0, -1, 0),
+    moonColor: new Color('#ffffff'),
+    moonIntensity: 0,
+    skyColor: new Color('#ffffff'),
+    groundColor: new Color('#ffffff'),
+    hemisphereIntensity: 0,
+    ambientIntensity: 0,
+    exposure: 1,
+    fogStart: 50,
+    fogEnd: 100,
+    whiteBalance: new Vector3(1, 1, 1),
+    elevation: 60,
+    shadow: { mapSize: 1024, bias: -0.0005, normalBias: 0.08, radius: 2 },
+  }
+  const origIsEnclosedAt = daylightRooms.isEnclosedAt
+  const originalRooms = daylightRooms.rooms
+  let simulatedRoom = 0
+  ;(daylightRooms as any).isEnclosedAt = () => ({
+    room: simulatedRoom,
+    inside: simulatedRoom > 0,
+  })
+  const fixture = (x: number, strength: number) => ({
+    position: new Vector3(x, 3, 2),
+    color: new Color('#ffd9a0'),
+    range: 9,
+    intensity: strength,
+    on: true,
+  })
+  const fixtures = [
+    fixture(4, 30),
+    fixture(2, 6),
+    { ...fixture(1, 3), candela: 0.5, range: 3 },
+    fixture(5, 0.1),
+  ]
+  daylightRooms.rooms = [
+    undefined,
+    { levelIndex: 0, lamps: fixtures },
+    { levelIndex: 0, lamps: [fixture(-6, 8)] },
+  ] as typeof originalRooms
+
+  const renderer = await create(
+    <>
+      <SceneAtmosphere source={source} />
+      <Lights />
+    </>,
+  )
+  try {
+    await renderer.advanceFrames(2, 0.016)
+    const spots = renderer.scene
+      .findAllByType('SpotLight')
+      .map((light) => light.instance as SpotLight)
+    expect(spots).toHaveLength(3)
+    for (const light of spots)
+      expect(light.shadow).toMatchObject({ filterNode: contactShadowFilter })
+    const spot = spots[0]!
+
+    expect(spot).toBeInstanceOf(SpotLight)
+    const lightsNode = new LightsNode()
+    const outdoorKey = lightsNode
+      .setLights(spots.filter((light) => light.visible))
+      .getCacheKey(true)
+
+    // Outdoors initially: all 3 spots hidden (zero SpotLightNode shader cost), target initialized non-degenerate
+    expect(spots.every((light) => !light.visible)).toBe(true)
+    expect(spots.every((light) => light.target.position.y === -1)).toBe(true)
+    expect(spot.castShadow).toBe(true)
+    expect(spot.intensity).toBe(0)
+    expect(spot.shadow.intensity).toBe(0)
+    expect(spots.every((light) => !light.shadow.needsUpdate)).toBe(true)
+    expect(lightsNode.setLights(spots.filter((light) => light.visible)).getCacheKey(true)).toBe(
+      outdoorKey,
+    )
+
+    // Enter lit room 1 -> all 3 spots become visible and keep one constant indoor LightsNode cache key
+    simulatedRoom = 1
+    await renderer.advanceFrames(1, 0.016)
+    const indoorKey = lightsNode.setLights(spots.filter((light) => light.visible)).getCacheKey(true)
+    expect(spots.every((light) => light.visible)).toBe(true)
+    expect(spot.castShadow).toBe(true)
+    expect(spot.intensity).toBe(7)
+    expect(spot.shadow.intensity).toBe(1)
+    expect(spots.map((light) => light.position.x)).toEqual([4, 2, 1])
+    expect(spots.map((light) => light.intensity)).toEqual([7, 6, 0.5])
+    expect(spots.map((light) => light.distance)).toEqual([9, 9, 3])
+    expect(spots.every((light) => !light.shadow.autoUpdate)).toBe(true)
+    for (const light of spots) light.shadow.needsUpdate = false
+    fixtures[2]!.intensity = 0.25
+    await renderer.advanceFrames(1, 0.016)
+    expect(spots.every((light) => !light.shadow.needsUpdate)).toBe(true)
+    expect(spots[2]!.intensity).toBe(0.25)
+    fixtures[0]!.on = false
+    await renderer.advanceFrames(1, 0.016)
+    expect(spots.map((light) => light.position.x)).toEqual([5, 2, 1])
+    expect(spots.map((light) => light.shadow.needsUpdate)).toEqual([true, false, false])
+    for (const light of spots) light.shadow.needsUpdate = false
+    useViewer.getState().bumpGeometryRevision()
+    await renderer.advanceFrames(1, 0.016)
+    expect(spots.every((light) => light.shadow.needsUpdate)).toBe(true)
+    for (const light of spots) light.shadow.needsUpdate = false
+    expect(lightsNode.setLights(spots.filter((light) => light.visible)).getCacheKey(true)).toBe(
+      indoorKey,
+    )
+
+    // Turning ALL fixtures off inside room 1 -> visible stays true so toggling 0<->1 lamps never recompiles,
+    // and unlit slots suppress shadow.needsUpdate so entering dark rooms runs 0 empty shadow passes.
+    for (const f of fixtures) f.on = false
+    await renderer.advanceFrames(1, 0.016)
+    expect(spots.every((light) => light.visible)).toBe(true)
+    expect(spots.every((light) => light.intensity === 0)).toBe(true)
+    expect(spots.every((light) => light.shadow.intensity === 0)).toBe(true)
+    expect(spots.every((light) => !light.shadow.needsUpdate)).toBe(true)
+    expect(lightsNode.setLights(spots.filter((light) => light.visible)).getCacheKey(true)).toBe(
+      indoorKey,
+    )
+
+    // Turning a fixture back ON inside room 1 -> instant uniform flip, still 0 LightsNode invalidation
+    fixtures[0]!.on = true
+    await renderer.advanceFrames(1, 0.016)
+    expect(spots.every((light) => light.visible)).toBe(true)
+    expect(spot.intensity).toBe(7)
+    expect(spot.shadow.intensity).toBe(1)
+    expect(lightsNode.setLights(spots.filter((light) => light.visible)).getCacheKey(true)).toBe(
+      indoorKey,
+    )
+    for (const light of spots) light.shadow.needsUpdate = false
+
+    // Cross briefly outdoors (< 2 s hysteresis) -> spots stay visible (intensity 0), avoiding doorway thrash
+    simulatedRoom = 0
+    await renderer.advanceFrames(1, 0.016)
+    expect(spots.every((light) => light.visible)).toBe(true)
+    expect(spot.castShadow).toBe(true)
+    expect(spot.intensity).toBe(0)
+    expect(spot.shadow.intensity).toBe(0)
+    expect(spot.shadow.needsUpdate).toBe(false)
+    expect(lightsNode.setLights(spots.filter((light) => light.visible)).getCacheKey(true)).toBe(
+      indoorKey,
+    )
+
+    // Enter lit room 2 -> moves light cleanly, visible & cache key still identical
+    simulatedRoom = 2
+    await renderer.advanceFrames(1, 0.016)
+    expect(spots.every((light) => light.visible)).toBe(true)
+    expect(spot.castShadow).toBe(true)
+    expect(spot.intensity).toBe(7)
+    expect(spot.shadow.intensity).toBe(1)
+    expect(spot.position.x).toBe(-6)
+    expect(spot.shadow.needsUpdate).toBe(true)
+    expect(lightsNode.setLights(spots.filter((light) => light.visible)).getCacheKey(true)).toBe(
+      indoorKey,
+    )
+
+    // Leave outdoors for >= 2 s -> hysteresis expires and all 3 spots hide for zero exterior orbit overhead
+    simulatedRoom = 0
+    await renderer.advanceFrames(3, 1.0)
+    expect(spots.every((light) => !light.visible)).toBe(true)
+    expect(spots.every((light) => light.intensity === 0)).toBe(true)
+    expect(spots.every((light) => !light.shadow.needsUpdate)).toBe(true)
+    expect(lightsNode.setLights(spots.filter((light) => light.visible)).getCacheKey(true)).toBe(
+      outdoorKey,
+    )
+
+    // Enter a dark room where all fixtures start OFF -> zero empty shadow draws until a lamp is switched ON
+    for (const f of fixtures) f.on = false
+    simulatedRoom = 1
+    await renderer.advanceFrames(1, 0.016)
+    expect(spots.every((light) => light.visible)).toBe(true)
+    expect(spots.every((light) => light.intensity === 0)).toBe(true)
+    expect(spots.every((light) => !light.shadow.needsUpdate)).toBe(true)
+    fixtures[0]!.on = true
+    await renderer.advanceFrames(1, 0.016)
+    expect(spot.intensity).toBe(7)
+    expect(spot.shadow.needsUpdate).toBe(true)
+  } finally {
+    ;(daylightRooms as any).isEnclosedAt = origIsEnclosedAt
+    daylightRooms.rooms = originalRooms
+    await renderer.unmount()
+  }
+})
+
+test('fixed batches becoming visible and internal batch revisions invalidate the cached sun map', async () => {
+  const mesh = new BatchedMesh(1, 24, 36)
+  mesh.userData.nodeBatch = true
+  mesh.visible = false
+  const renderer = await create(
+    <>
+      <Lights />
+      <primitive object={mesh} castShadow />
+    </>,
+  )
+  try {
+    await renderer.advanceFrames(2, 0.016)
+    const light = renderer.scene.findByType('DirectionalLight').instance as DirectionalLight
+    for (const change of [
+      () => {
+        mesh.visible = true
+      },
+      () => {
+        mesh.userData.batchVersion = 2
+      },
+      () => {
+        mesh['_matricesTexture'].needsUpdate = true
+      },
+      () => {
+        mesh['_indirectTexture'].needsUpdate = true
+      },
+      () => {
+        mesh['_visibilityChanged'] = !mesh['_visibilityChanged']
+      },
+      () => {
+        mesh.visible = false
+      },
+    ]) {
+      light.shadow.needsUpdate = false
+      await renderer.advanceFrames(1, 0.016)
+      expect(light.shadow.needsUpdate).toBe(false)
+      change()
+      await renderer.advanceFrames(1, 0.016)
+      expect(light.shadow.needsUpdate).toBe(true)
+    }
+  } finally {
+    await renderer.unmount()
+    mesh.dispose()
+  }
+})
+
+test('LOD switching with SHADOW_ONLY_LAYER shadow siblings causes zero sun or room-spot invalidations, while room-scoped caster moves invalidate only overlapping spots', async () => {
+  const source = {
+    skyRadiance: () => vec3(1),
+    reflectionRadiance: () => vec3(1),
+    fogRadiance: () => vec3(1),
+    environmentNode: vec3(1),
+    sunDirection: new Vector3(0, 1, 0),
+    sunColor: new Color('#ffffff'),
+    sunIntensity: 2,
+    moonDirection: new Vector3(0, -1, 0),
+    moonColor: new Color('#ffffff'),
+    moonIntensity: 0,
+    skyColor: new Color('#ffffff'),
+    groundColor: new Color('#ffffff'),
+    hemisphereIntensity: 0,
+    ambientIntensity: 0,
+    exposure: 1,
+    fogStart: 50,
+    fogEnd: 100,
+    whiteBalance: new Vector3(1, 1, 1),
+    elevation: 60,
+    shadow: { mapSize: 1024, bias: -0.0005, normalBias: 0.08, radius: 2 },
+  }
+  const origIsEnclosedAt = daylightRooms.isEnclosedAt
+  const originalRooms = daylightRooms.rooms
+  ;(daylightRooms as any).isEnclosedAt = () => ({ room: 1, inside: true })
+  daylightRooms.rooms = [
+    undefined,
+    {
+      levelIndex: 0,
+      lamps: [
+        {
+          position: new Vector3(0, 3, 0),
+          color: new Color('#ffd9a0'),
+          range: 8,
+          intensity: 10,
+          on: true,
+        },
+      ],
+    },
+  ] as typeof originalRooms
+
+  const lodGroup = new Group()
+  const lod = new LOD()
+  const sharedGeo = new BoxGeometry(1, 2, 1)
+  const near = new Mesh(sharedGeo, new MeshStandardMaterial())
+  const far = new Mesh(sharedGeo, new MeshStandardMaterial())
+  near.castShadow = false
+  far.castShadow = false
+  lod.addLevel(near, 0)
+  lod.addLevel(far, 10)
+  const staticShadow = new Mesh(sharedGeo, far.material)
+  staticShadow.castShadow = true
+  staticShadow.layers.set(SHADOW_ONLY_LAYER)
+  staticShadow.static = true
+  lodGroup.position.set(100, 0, 100)
+  lodGroup.add(lod, staticShadow)
+
+  const nearCaster = new Mesh(sharedGeo, new MeshStandardMaterial())
+  nearCaster.castShadow = true
+  nearCaster.position.set(1, 1, 0)
+
+  const farCaster = new Mesh(sharedGeo, new MeshStandardMaterial())
+  farCaster.castShadow = true
+  farCaster.position.set(60, 1, 60)
+
+  lodGroup.updateMatrixWorld(true)
+  nearCaster.updateMatrixWorld()
+  farCaster.updateMatrixWorld()
+
+  const renderer = await create(
+    <>
+      <SceneAtmosphere source={source} />
+      <Lights />
+      <primitive object={lodGroup} />
+      <primitive object={nearCaster} />
+      <primitive object={farCaster} />
+    </>,
+  )
+  try {
+    await renderer.advanceFrames(2, 0.016)
+    const sun = renderer.scene.findAllByType('DirectionalLight')[0]!.instance as DirectionalLight
+    const spots = renderer.scene
+      .findAllByType('SpotLight')
+      .map((node) => node.instance as SpotLight)
+    const spot = spots[0]!
+    expect(spot.shadow.camera.layers.isEnabled(SHADOW_ONLY_LAYER)).toBe(true)
+
+    sun.shadow.needsUpdate = false
+    spot.shadow.needsUpdate = false
+
+    // Simulated LOD visibility flip across shadow/main cameras must not invalidate cached shadow maps.
+    near.visible = false
+    far.visible = true
+    await renderer.advanceFrames(1, 0.016)
+    near.visible = true
+    far.visible = false
+    await renderer.advanceFrames(1, 0.016)
+    expect(sun.shadow.needsUpdate).toBe(false)
+    expect(spot.shadow.needsUpdate).toBe(false)
+
+    // Moving a caster far outside the room spotlight's range updates the sun, NOT the room spot.
+    farCaster.position.x = 62
+    farCaster.updateMatrixWorld()
+    await renderer.advanceFrames(1, 0.016)
+    expect(sun.shadow.needsUpdate).toBe(true)
+    expect(spot.shadow.needsUpdate).toBe(false)
+
+    // Moving the static LOD parent or a caster inside the room spot invalidates immediately.
+    sun.shadow.needsUpdate = false
+    spot.shadow.needsUpdate = false
+    lodGroup.position.x = 104
+    lodGroup.updateMatrixWorld(true)
+    await renderer.advanceFrames(1, 0.016)
+    expect(sun.shadow.needsUpdate).toBe(true)
+    expect(spot.shadow.needsUpdate).toBe(false)
+
+    sun.shadow.needsUpdate = false
+    spot.shadow.needsUpdate = false
+    nearCaster.position.x = 1.5
+    nearCaster.updateMatrixWorld()
+    await renderer.advanceFrames(1, 0.016)
+    expect(sun.shadow.needsUpdate).toBe(true)
+    expect(spot.shadow.needsUpdate).toBe(true)
+  } finally {
+    ;(daylightRooms as any).isEnclosedAt = origIsEnclosedAt
+    daylightRooms.rooms = originalRooms
+    await renderer.unmount()
+    sharedGeo.dispose()
+  }
+})
 
 async function castingLights(...children: ReactNode[]) {
   useViewer.getState().setProjectPresentation({
@@ -416,6 +880,61 @@ test.each([
     expect(light.target.position.toArray()).toEqual(before.toArray())
     markCachedShadows([light], false)
     expect(light.shadow.needsUpdate).toBe(false)
+  } finally {
+    await renderer.unmount()
+  }
+})
+
+test('daylight atmosphere keeps shadow-fitted key light target around elevated geometry across priority 0 probe captures', async () => {
+  context.position.set(10, 36, 5)
+  context.updateWorldMatrix(true, true)
+  const source = {
+    skyRadiance: () => vec3(1),
+    reflectionRadiance: () => vec3(1),
+    fogRadiance: () => vec3(1),
+    environmentNode: vec3(1),
+    sunDirection: new Vector3(0.3, 0.9, 0.2).normalize(),
+    sunColor: new Color('#ffffff'),
+    sunIntensity: 2,
+    moonDirection: new Vector3(0, -1, 0),
+    moonColor: new Color('#ffffff'),
+    moonIntensity: 0,
+    skyColor: new Color('#ffffff'),
+    groundColor: new Color('#ffffff'),
+    hemisphereIntensity: 0,
+    ambientIntensity: 0,
+    exposure: 1,
+    fogStart: 50,
+    fogEnd: 100,
+    whiteBalance: new Vector3(1, 1, 1),
+    elevation: 65,
+    shadow: { mapSize: 1024, bias: -0.0005, normalBias: 0.08, radius: 2 },
+  }
+  const observedTargets: number[] = []
+  let lightRef: DirectionalLight | null = null
+  function Priority0Observer() {
+    useFrame(() => {
+      if (lightRef) observedTargets.push(lightRef.target.position.y)
+    }, 0)
+    return null
+  }
+  const renderer = await create(
+    <>
+      <SceneAtmosphere source={source} />
+      <Lights />
+      <Priority0Observer />
+    </>,
+  )
+  try {
+    lightRef = renderer.scene.findAllByType('DirectionalLight')[0]!.instance as DirectionalLight
+    // Frame 1 fits shadowFocus to the elevated context at y = 36 in priority 6.
+    await renderer.advanceFrames(1, 0.016)
+    expect(lightRef.target.position.y).toBeCloseTo(36, 0)
+    // Frame 2 must NOT reset target back to (0, 0, 0) in priority -1 before priority 0 runs.
+    observedTargets.length = 0
+    await renderer.advanceFrames(1, 0.016)
+    expect(observedTargets[0]).toBeCloseTo(36, 0)
+    expect(lightRef.target.position.y).toBeCloseTo(36, 0)
   } finally {
     await renderer.unmount()
   }

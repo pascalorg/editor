@@ -4,6 +4,7 @@ import {
   type AnimationEffect,
   type AnyNodeId,
   type Interactive,
+  setItemAnimationActive,
   useInteractive,
 } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
@@ -20,12 +21,19 @@ import {
 /** Actions keyed by the clip names the script wrote (`open`, `loop`, `Princess twirl`). */
 export type ScriptedClipActions = Record<string, AnimationAction | null | undefined>
 
+let nextClipMixerId = 0
+
 /** Own the action cache so replacing clips cannot retain bindings to an old artifact. */
-export function useClipActions(clips: AnimationClip[], root: RefObject<Object3D | null>) {
-  const { mixer, actions, cached, lifecycle } = useMemo(() => {
+export function useClipActions(
+  clips: AnimationClip[],
+  root: RefObject<Object3D | null>,
+  nodeId?: string,
+) {
+  const { mixer, actions, cached, lifecycle, animKey } = useMemo(() => {
     const mixer = new AnimationMixer(new Object3D())
     const cached = new Map<string, AnimationAction>()
     const lifecycle = { active: true }
+    const animKey = nodeId ?? `scripted-clip:${++nextClipMixerId}`
     const actions: Record<string, AnimationAction | null> = {}
     for (const clip of clips) {
       Object.defineProperty(actions, clip.name, {
@@ -42,29 +50,46 @@ export function useClipActions(clips: AnimationClip[], root: RefObject<Object3D 
         },
       })
     }
-    return { mixer, actions, cached, lifecycle }
-  }, [clips, root])
+    return { mixer, actions, cached, lifecycle, animKey }
+  }, [clips, root, nodeId])
   useFrame((state, delta) => {
-    mixer.update(delta)
-    // A one-shot clip (a door opening) plays to its end; a looping one is ambient motion.
+    let runningBefore = false
     for (const action of cached.values()) {
-      if (action.loop === LoopOnce && action.isRunning()) {
-        state.invalidate()
+      if (action.isRunning() && action.timeScale !== 0) {
+        runningBefore = true
         break
       }
     }
+    if (runningBefore) {
+      setItemAnimationActive(animKey, true)
+      mixer.update(delta)
+    }
+    let runningAfter = false
+    let invalidateOnce = false
+    if (runningBefore) {
+      for (const action of cached.values()) {
+        if (action.isRunning() && action.timeScale !== 0) {
+          runningAfter = true
+          if (action.loop === LoopOnce) invalidateOnce = true
+        }
+      }
+    }
+    setItemAnimationActive(animKey, runningAfter)
+    // A one-shot clip (a door opening) plays to its end; a looping one is ambient motion.
+    if (invalidateOnce) state.invalidate()
   })
   useLayoutEffect(() => {
     lifecycle.active = true
     return () => {
       // React's development prop diff can read old getters after cleanup.
       lifecycle.active = false
+      setItemAnimationActive(animKey, false)
       mixer.stopAllAction()
       const roots = new Set([...cached.values()].map((action) => action.getRoot()))
       cached.clear()
       for (const object of roots) mixer.uncacheRoot(object)
     }
-  }, [mixer, cached, lifecycle])
+  }, [mixer, cached, lifecycle, animKey])
   return actions
 }
 
@@ -84,10 +109,12 @@ export function ScriptedClips({
   nodeId,
   interactive,
   actions,
+  onPlay,
 }: {
   nodeId: AnyNodeId
   interactive: Interactive
   actions: ScriptedClipActions
+  onPlay?: () => void
 }) {
   const effects = interactive.effects.filter(
     (effect): effect is AnimationEffect => effect.kind === 'animation',
@@ -96,9 +123,16 @@ export function ScriptedClips({
     <>
       {effects.map((effect) =>
         effect.mode === 'open-close' ? (
-          <OpenCloseClip actions={actions} effect={effect} key={effect.clips.on} nodeId={nodeId} />
+          <OpenCloseClip
+            onPlay={onPlay}
+            actions={actions}
+            effect={effect}
+            key={effect.clips.on}
+            nodeId={nodeId}
+          />
         ) : (
           <PlayClip
+            onPlay={onPlay}
             actions={actions}
             effect={effect}
             key={effect.clips.on ?? effect.clips.loop}
@@ -114,10 +148,12 @@ const PlayClip = ({
   nodeId,
   effect,
   actions,
+  onPlay,
 }: {
   nodeId: AnyNodeId
   effect: AnimationEffect
   actions: ScriptedClipActions
+  onPlay?: () => void
 }) => {
   const on = useEffectControl(nodeId, effect.control)
   const name = effect.clips.on ?? effect.clips.loop
@@ -134,12 +170,13 @@ const PlayClip = ({
       action.setLoop(LoopRepeat, Number.POSITIVE_INFINITY)
       action.clampWhenFinished = false
       action.paused = false
+      onPlay?.()
       action.play()
     } else {
       // Hold the pose where it was, like pausing a music box.
       action.paused = true
     }
-  }, [actions, name, on])
+  }, [actions, name, on, onPlay])
   return null
 }
 
@@ -147,10 +184,12 @@ const OpenCloseClip = ({
   nodeId,
   effect,
   actions,
+  onPlay,
 }: {
   nodeId: AnyNodeId
   effect: AnimationEffect
   actions: ScriptedClipActions
+  onPlay?: () => void
 }) => {
   const isOpen = useEffectControl(nodeId, effect.control)
   const mounted = useRef(false)
@@ -175,6 +214,7 @@ const OpenCloseClip = ({
       action.clampWhenFinished = true
     }
     if (isOpen) {
+      onPlay?.()
       close?.stop()
       open.paused = false
       open.timeScale = 1
@@ -185,6 +225,7 @@ const OpenCloseClip = ({
       return
     }
     if (first) return
+    onPlay?.()
     if (close) {
       open.stop()
       close.reset().play()
@@ -193,6 +234,6 @@ const OpenCloseClip = ({
     open.paused = false
     open.timeScale = -1
     open.play()
-  }, [actions, effect.clips.on, effect.clips.off, isOpen])
+  }, [actions, effect.clips.on, effect.clips.off, isOpen, onPlay])
   return null
 }

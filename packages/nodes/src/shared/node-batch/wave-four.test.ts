@@ -34,7 +34,6 @@ import {
   plainPartToOwnedGeometry,
 } from '@pascal-app/viewer/geometry'
 import {
-  type BatchedMesh,
   BoxGeometry,
   Group,
   Mesh,
@@ -56,6 +55,7 @@ import { wallPaint } from '../../wall/paint'
 import { collectTintedWalls } from '../../wall/wall-batch-system'
 import { windowPaint } from '../../window/paint'
 import { isSlotPaintPreviewActive } from '../slot-paint'
+import { projectedBatchDraws } from './__tests__/projected-draws'
 import {
   collectBatchCandidate,
   collectTintedNodes,
@@ -64,23 +64,6 @@ import {
 } from './candidates'
 import { NodeBatchStore } from './store'
 import { resetNodeBatchState } from './system'
-
-function countBatchedDraws(level: Object3D, camera: PerspectiveCamera): number {
-  camera.updateMatrixWorld()
-  let draws = 0
-  for (const object of level.children) {
-    const batch = object as BatchedMesh & {
-      _updateDrawParameters: (...args: unknown[]) => void
-      _mergedDrawCount: number
-    }
-    if (!batch.isBatchedMesh) continue
-    batch.perObjectFrustumCulled = false
-    batch.updateMatrixWorld()
-    batch._updateDrawParameters(camera, batch.geometry, batch.material, 'merged')
-    draws += batch._mergedDrawCount
-  }
-  return draws
-}
 
 const cleanup: Array<() => void> = []
 let restoreRegistry: (() => void) | null = null
@@ -169,12 +152,24 @@ function batchAll(ids: string[], level: Object3D, store: NodeBatchStore) {
     })
     return candidate!
   })
-  const joined = store.join(candidates, 3).length
+  const joined = store.join(candidates, 3)
   for (const candidate of candidates) hideBatchedNode(candidate)
   const camera = new PerspectiveCamera(50, 1, 0.1, 100)
   camera.position.set(10, 5, 20)
   camera.lookAt(10, 1, 0)
-  return { sourceMeshes, joined, draws: countBatchedDraws(level, camera) }
+  const draws = projectedBatchDraws(level.children, camera)
+  const sourceIndices = joined.reduce(
+    (sum, { geometry }) => sum + (geometry.index?.count ?? geometry.getAttribute('position').count),
+    0,
+  )
+  const drawnIndices = draws.reduce((sum, mesh) => {
+    const instances = (mesh as { isInstancedMesh?: boolean; count?: number }).isInstancedMesh
+      ? (mesh as { count: number }).count
+      : 1
+    return sum + mesh.geometry.index!.count * instances
+  }, 0)
+  expect(drawnIndices).toBe(sourceIndices)
+  return { sourceMeshes, joined: joined.length, draws: draws.length }
 }
 
 test.each([

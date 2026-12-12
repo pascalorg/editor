@@ -2,6 +2,7 @@
 
 import {
   changedNodeKeys,
+  getSceneHistoryPauseDepth,
   ROOM_TYPES,
   sceneRegistry,
   subscribeLibraryMaterials,
@@ -11,9 +12,10 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { useFrame, useThree } from '@react-three/fiber'
-import { useCallback, useEffect, useRef } from 'react'
+import { type RefObject, useCallback, useEffect, useMemo, useRef } from 'react'
 import {
   Box3,
+  Matrix4,
   type Mesh,
   type MeshStandardMaterial,
   type Object3D,
@@ -29,6 +31,7 @@ import {
   observeRoomContainers,
   subscribeRoomMaterials,
 } from '../../lib/daylight/material-events'
+import { RoomBakeBudget } from '../../lib/daylight/room-bake-budget'
 import { DEFAULT_TEXTURE_LIMIT } from '../../lib/daylight/room-map'
 import {
   bakedLevelObjects,
@@ -43,6 +46,7 @@ import {
   restRoomOpening,
   subscribeLampFeeds,
   syncLampEmitters,
+  syncOpeningGlassMaterials,
 } from '../../lib/daylight/room-scene'
 import { daylightRooms } from '../../lib/daylight/rooms'
 import {
@@ -56,7 +60,7 @@ import { pendingPerfWork } from '../../lib/perf-pending-work'
 import { heldReasons } from '../../lib/scene-visibility'
 import { isTypingTarget } from '../../lib/typing-target'
 import { useItemLightPool } from '../../store/use-item-light-pool'
-import useViewer from '../../store/use-viewer'
+import useViewer, { lightingQuality } from '../../store/use-viewer'
 import {
   subscribeNodeGeometryRebuilds,
   subscribeRoomGeometryInvalidations,
@@ -64,6 +68,223 @@ import {
 import { subscribeWallRebuilds } from '../../systems/wall/wall-rebuild-notifications'
 
 export { roomInputsChanged } from '../../lib/daylight/scene-changes'
+
+import { context } from 'three/tsl'
+import type { WebGPURenderer } from 'three/webgpu'
+import { daylightRoomContext, supportsRoomProbes } from '../../lib/daylight/room-context'
+import { type RoomPmremStats, RoomProbeCapture } from '../../lib/daylight/room-pmrem'
+
+/**
+ * Furniture: what the rooms are built from (walls, slabs, ceilings, roofs, doors, windows,
+ * zones) never includes it, so moving or placing it doesn't rebuild them (a rebuild casts
+ * thousands of rays). A lamp among it is followed by its light's position instead.
+ */
+const FURNITURE_TYPES = new Set([
+  'item',
+  'procedural-item',
+  'imported-mesh',
+  'cabinet',
+  'cabinet-module',
+  'shelf',
+])
+/** Exterior / landscape / reference node kinds that never affect enclosed indoor room probes. */
+const EXTERIOR_NON_ROOM_TYPES = new Set([
+  'site',
+  'tree',
+  'hedge',
+  'lawn',
+  'rock',
+  'planting',
+  'guide',
+  'scan',
+  'camera',
+])
+const LAMP_POSITION_STEP = 0.05
+
+export type SceneNodeChangeKind = 'none' | 'furniture' | 'structural'
+
+/**
+ * Classifies a `useScene` node diff into:
+ * - `'none'`: no-op or exterior-only landscape/reference edit (never resets indoor room probes);
+ * - `'furniture'`: furniture-only edit (invalidates only the affected room(s), not all rooms);
+ * - `'structural'`: wall/slab/roof/opening/zone/level change (use the object footprint).
+ */
+export function classifySceneNodeChanges(
+  next: Readonly<Record<string, { type: string } | undefined>>,
+  previous: Readonly<Record<string, { type: string } | undefined>>,
+  deferred?: ReadonlySet<string>,
+): { kind: SceneNodeChangeKind; changedIds: string[] } {
+  const changedIds: string[] = []
+  let kind: SceneNodeChangeKind = 'none'
+  for (const id of changedNodeKeys(previous, next)) {
+    if (deferred?.has(id)) continue
+    const node = next[id]
+    const before = previous[id]
+    if (node === before || (node && before && onlyChildrenDiffer(node, before))) continue
+    const type = (node ?? before)?.type ?? ''
+    if (EXTERIOR_NON_ROOM_TYPES.has(type)) continue
+    changedIds.push(id)
+    if (!FURNITURE_TYPES.has(type) && !(deferred && (type === 'door' || type === 'window')))
+      kind = 'structural'
+    else if (kind === 'none') kind = 'furniture'
+  }
+  return { kind, changedIds }
+}
+
+/**
+ * Orders room indices for progressive GI and PMREM probe baking:
+ * 1. The camera's current room first;
+ * 2. Direct portal / opening neighbor rooms second;
+ * 3. Remaining rooms ordered nearest-first by squared distance to the camera.
+ */
+export function prioritizeRoomOrder(
+  rooms: readonly {
+    centroid: Vector3
+    portals?: readonly { kind: number; neighbor: number }[]
+  }[],
+  cameraPosition: Vector3,
+  cameraRoom: number,
+  openings: readonly { a: number; b: number }[] = [],
+): number[] {
+  const count = rooms.length
+  if (count === 0) return []
+  const order: number[] = []
+  const seen = new Set<number>()
+  const push = (index: number) => {
+    if (index >= 0 && index < count && !seen.has(index)) {
+      seen.add(index)
+      order.push(index)
+    }
+  }
+  if (cameraRoom >= 0 && cameraRoom < count) {
+    push(cameraRoom)
+    const neighbors: number[] = []
+    const current = rooms[cameraRoom]
+    for (const portal of current?.portals ?? []) {
+      if (portal.kind === 1 && portal.neighbor >= 0 && portal.neighbor < count) {
+        neighbors.push(portal.neighbor)
+      }
+    }
+    for (const opening of openings) {
+      if (opening.a === cameraRoom && opening.b >= 0 && opening.b < count) {
+        neighbors.push(opening.b)
+      } else if (opening.b === cameraRoom && opening.a >= 0 && opening.a < count) {
+        neighbors.push(opening.a)
+      }
+    }
+    neighbors.sort(
+      (a, b) =>
+        rooms[a]!.centroid.distanceToSquared(cameraPosition) -
+          rooms[b]!.centroid.distanceToSquared(cameraPosition) || a - b,
+    )
+    for (const nb of neighbors) push(nb)
+  }
+  const rest: number[] = []
+  for (let i = 0; i < count; i++) {
+    if (!seen.has(i)) rest.push(i)
+  }
+  rest.sort(
+    (a, b) =>
+      rooms[a]!.centroid.distanceToSquared(cameraPosition) -
+        rooms[b]!.centroid.distanceToSquared(cameraPosition) || a - b,
+  )
+  for (const i of rest) order.push(i)
+  return order
+}
+
+type NodeWithPos = {
+  type?: string
+  parentId?: string | null
+  position?: readonly [number, number, number]
+}
+
+function addRoomWithNeighbors(target: Set<number>, roomIndex: number) {
+  if (roomIndex < 0 || roomIndex >= daylightRooms.rooms.length) return
+  target.add(roomIndex)
+  const room = daylightRooms.rooms[roomIndex]
+  for (const portal of room?.portals ?? []) {
+    if (portal.kind === 1 && portal.neighbor >= 0 && portal.neighbor < daylightRooms.rooms.length) {
+      target.add(portal.neighbor)
+    }
+  }
+  for (const opening of daylightRooms.openings) {
+    if (opening.a === roomIndex && opening.b >= 0) target.add(opening.b)
+    else if (opening.b === roomIndex && opening.a >= 0) target.add(opening.a)
+  }
+}
+
+/**
+ * Finds rooms touched by an edited surface or by either endpoint of a moved item.
+ * Returns `null` if a node's world position cannot be determined (caller falls back to full reset).
+ */
+function affectedRoomsForNodes(
+  ids: Iterable<string>,
+  levelObjects: readonly (Object3D | undefined)[],
+  next: Readonly<Record<string, NodeWithPos | undefined>>,
+  previous: Readonly<Record<string, NodeWithPos | undefined>>,
+): Set<number> | null {
+  if (daylightRooms.rooms.length === 0) return new Set()
+  const rooms = new Set<number>()
+  const probe = new Vector3()
+  const levelPosition = new Vector3()
+  const offsetY = (object: Object3D) => {
+    for (let parent: Object3D | null = object; parent; parent = parent.parent) {
+      const index = levelObjects.indexOf(parent)
+      const level = daylightRooms.levels[index]
+      if (level) return parent.getWorldPosition(levelPosition).y - level.y
+    }
+    return 0
+  }
+  for (const id of ids) {
+    let resolved = false
+    const object = sceneRegistry.nodes.get(id)
+    if (object) {
+      const type = (next[id] ?? previous[id])?.type
+      if (!FURNITURE_TYPES.has(type ?? '')) {
+        const bounds = new Box3().setFromObject(object).expandByScalar(0.35)
+        if (!bounds.isEmpty()) {
+          const offset = offsetY(object)
+          bounds.min.y -= offset
+          bounds.max.y -= offset
+          daylightRooms.rooms.forEach((room, i) => {
+            if (room.bounds.intersectsBox(bounds)) addRoomWithNeighbors(rooms, i)
+          })
+          resolved = true
+        }
+      } else {
+        object.getWorldPosition(probe)
+        probe.y -= offsetY(object)
+        addRoomWithNeighbors(rooms, daylightRooms.roomAt(probe))
+        resolved = true
+      }
+    }
+    for (const record of [next[id], previous[id]]) {
+      if (!record?.position) continue
+      const parentObj = record.parentId ? sceneRegistry.nodes.get(record.parentId) : undefined
+      if (parentObj) {
+        probe.set(record.position[0], record.position[1], record.position[2])
+        parentObj.localToWorld(probe)
+        probe.y -= offsetY(parentObj)
+        addRoomWithNeighbors(rooms, daylightRooms.roomAt(probe))
+        resolved = true
+      }
+    }
+    if (!resolved) {
+      const zone = daylightRooms.rooms.findIndex((room) => room.zone.id === id)
+      if (zone < 0) return null
+      addRoomWithNeighbors(rooms, zone)
+    }
+  }
+  return rooms
+}
+
+function onlyChildrenDiffer(a: object, b: object): boolean {
+  const x = a as Record<string, unknown>
+  const y = b as Record<string, unknown>
+  for (const key in x) if (key !== 'children' && x[key] !== y[key]) return false
+  for (const key in y) if (key !== 'children' && !(key in x)) return false
+  return true
+}
 
 const navigationKeys = new Set([
   'KeyW',
@@ -76,6 +297,19 @@ const navigationKeys = new Set([
   'ArrowRight',
 ])
 
+let daylightProbesPending = false
+let activeProbeCapture: RoomProbeCapture | null = null
+
+/** Whether GI probe grid or room PMREM cubemap baking still has pending rooms (`?perf` gate helper). */
+export function areDaylightProbesPending(): boolean {
+  return daylightProbesPending
+}
+
+/** Exposes active PMREM atlas allocation/eviction counters for perf probes. */
+export function readRoomPmremStats(): RoomPmremStats | null {
+  return activeProbeCapture?.getStats() ?? null
+}
+
 /**
  * Every tick derives readiness from the affected rooms' current covers, mesh-path walls
  * and openings, and document walls sharing their miter junctions. Notifications only wake
@@ -83,16 +317,51 @@ const navigationKeys = new Set([
  * cap. A producer frame and stable previews precede snapshots, and any restart cancels
  * even a finished snapshot before it can publish. Appearance changes only refresh materials.
  */
-export function useDaylightRooms() {
+export function useDaylightRooms(skyRevision?: RefObject<number>) {
   const scene = useThree((s) => s.scene)
   const gl = useThree((s) => s.gl)
   const camera = useThree((s) => s.camera)
+  const probeQuality = useViewer((viewer) => lightingQuality(viewer.renderQuality) === 'high')
+  const captureContext = useMemo(() => daylightRoomContext(false), [])
+  const giContext = useMemo(
+    () =>
+      context({
+        ...((gl as unknown as WebGPURenderer).contextNode?.value as object),
+        ...captureContext.value,
+        getRoomSpecular: () => null,
+      }),
+    [gl, captureContext],
+  )
+  const probeVersion = useRef(0)
+  const capture = useRef<RoomProbeCapture | null>(null)
+  useEffect(() => {
+    const renderer = gl as unknown as WebGPURenderer
+    if (!probeQuality || !renderer.hasInitialized?.() || !supportsRoomProbes(renderer)) return
+    const probes = new RoomProbeCapture(renderer, captureContext)
+    capture.current = probes
+    activeProbeCapture = probes
+    return () => {
+      if (activeProbeCapture === probes) activeProbeCapture = null
+      capture.current = null
+      probes.dispose()
+      daylightRooms.resetGI()
+    }
+  }, [gl, captureContext, probeQuality])
   const wake = useRef<() => void>(() => {})
   const tick = useRef<(frame: boolean) => number | null>(() => null)
   const pendingRef = useRef<ReturnType<typeof pendingPerfWork> | null>(null)
   pendingRef.current ??= pendingPerfWork('daylight-rooms', { frames: false })
   const pending = pendingRef.current
   const state = useRef({
+    /** Cached prioritized room order for progressive GI & PMREM bakes. */
+    orderCacheKey: '',
+    budget: new RoomBakeBudget(),
+    preferPMREM: true,
+    skyRevision: skyRevision?.current ?? 0,
+    order: [] as number[],
+    cameraWorld: new Matrix4(),
+    projection: new Matrix4(),
+    levelsMoved: false,
     rebuild: null as { rooms: Box3[] | undefined; startedAt: number } | null,
     version: 0,
     frameVersion: -1,
@@ -262,6 +531,28 @@ export function useDaylightRooms() {
       if (s.rebuild) wake.current()
       materialsChanged()
     }
+    const invalidateProbes = (
+      next: ReturnType<typeof useScene.getState>,
+      previous: ReturnType<typeof useScene.getState>,
+      deferred: Set<string>,
+    ) => {
+      const change = classifySceneNodeChanges(next.nodes, previous.nodes, deferred)
+      if (change.kind === 'none') return
+      const affected = affectedRoomsForNodes(
+        change.changedIds,
+        state.current.committed?.levelObjects ?? [],
+        next.nodes as Record<string, NodeWithPos | undefined>,
+        previous.nodes as Record<string, NodeWithPos | undefined>,
+      )
+      if (affected === null) {
+        daylightRooms.resetGI()
+        capture.current?.invalidateRooms(daylightRooms.rooms.map((_, i) => i))
+        return
+      }
+      if (affected.size === 0) return
+      daylightRooms.resetGI(affected)
+      capture.current?.invalidateRooms(affected)
+    }
     const stops = [
       useScene.subscribe((next, previous) => {
         if (state.current.rebuild && !state.current.job) wake.current()
@@ -270,17 +561,22 @@ export function useDaylightRooms() {
         if (next.nodes !== previous.nodes) {
           const lamps = lampNodeIds()
           const changed = new Set<string>()
+          const deferred = new Set<string>()
           for (const id of changedNodeKeys(previous.nodes, next.nodes)) {
             const node = next.nodes[id as keyof typeof next.nodes]
             const before = previous.nodes[id as keyof typeof previous.nodes]
             if (!nodeRoomChanged(node, before, lamps.has(id))) continue
             changed.add(id)
+            // The sliced snapshot compares old/new lamp inputs and actual geometry
+            // footprints for these edits, including the opening's rebuilt host wall.
+            deferred.add(id)
             // Opening edits also rebuild their host aperture.
             if ((node?.type === 'window' || node?.type === 'door') && node.parentId)
               changed.add(node.parentId)
             if ((before?.type === 'window' || before?.type === 'door') && before.parentId)
               changed.add(before.parentId)
           }
+          invalidateProbes(next, previous, deferred)
           if (changed.size) invalidate(changed)
         }
       }),
@@ -372,24 +668,36 @@ export function useDaylightRooms() {
       globalThis.removeEventListener?.('keydown', keyDown, true)
       globalThis.removeEventListener?.('keyup', keyUp, true)
       globalThis.document?.removeEventListener?.('visibilitychange', clearInput)
+      daylightRooms.resetGI()
       stopContainers()
       for (const stop of stops) stop()
       state.current.job?.cancel()
       state.current.rebuild = null
       pending.set(false)
+      daylightProbesPending = false
     }
   }, [scene, gl, pending, invalidate])
 
   // Publish before atmosphere metering and every render consumer. Tasks only stage results.
-  useFrame(() => {
+  useFrame(({ camera: frameCamera }) => {
+    // Keep cameraY live before the room build commits so remounted views (e.g. orbit -> preview)
+    // sharing the singleton `daylightRooms` never evaluate `openToSky` from a stale orbit height.
+    daylightRooms.cameraY.value = frameCamera.position.y
     const s = state.current
+    s.budget.beginFrame(performance.now())
     s.frameVersion = s.version
     if (!s.job?.finished) return
     tick.current(true)
     if (!s.job?.finished) return
     try {
       daylightRooms.setDoorOpenness(s.building!.live ? liveDoorOpenness : null)
-      s.job.commit()
+      const previousRooms = daylightRooms.rooms
+      const affected = s.job.commit()
+      if (affected) {
+        capture.current?.adoptRooms(previousRooms, daylightRooms.rooms)
+        capture.current?.invalidateRooms(affected)
+      } else probeVersion.current++
+      s.orderCacheKey = ''
       s.committed = s.building!
       s.building = null
       s.job = null
@@ -457,6 +765,7 @@ export function useDaylightRooms() {
             levelsMoved = true
           s.heights.set(object, y)
         }
+        s.levelsMoved = levelsMoved
         if (levelsMoved && s.rebuild) restartSnapshot()
       }
       if (s.job && s.moving) restartSnapshot()
@@ -487,6 +796,7 @@ export function useDaylightRooms() {
               : s.bakedRoot
                 ? bakedRoomScene(s.bakedRoot, lampDefault)
                 : null
+            syncOpeningGlassMaterials(input?.openings ?? [])
             s.documentWallIds = new Set(input?.documentWalls?.map((wall) => wall.id))
             budget = input && !interacting ? firstRoomBuildBudget(input) : 8
             s.building = { live: s.live, levelObjects: [...s.levelObjects] }
@@ -547,18 +857,181 @@ export function useDaylightRooms() {
       presentedLevels.map((object) => !!object && object === focus),
     )
     daylightRooms.cameraY.value = camera.position.y
+    const lampDefault = useInteractive.getState().lampDefault
+    // Lamp switches (fed lamps by key; virtual lamps follow the time-of-day default) and doors.
     const lit = litFeedKeys()
+    const affected = new Set<number>()
     if (
-      daylightRooms.setLampStates((lamp) =>
-        lamp.itemId ? lit.has(lamp.itemId) : useInteractive.getState().lampDefault,
+      daylightRooms.setLampStates(
+        (lamp) => (lamp.itemId ? lit.has(lamp.itemId) : lampDefault),
+        affected,
       )
-    )
+    ) {
       syncLampEmitters()
-    daylightRooms.updateDoors(s.committed.live ? liveDoorOpenness : null)
+    }
+    daylightRooms.updateDoors(s.committed.live ? liveDoorOpenness : null, affected)
+    if (affected.size) capture.current?.invalidateRooms(affected)
   }
 
+  const scheduledProbe = useRef<(() => void) | null>(null)
+  useEffect(() => () => scheduledProbe.current?.(), [])
+  const advanceProbes = (delta: number, offscreen: boolean) => {
+    const s = state.current
+    if (!s.committed) {
+      daylightProbesPending = Boolean(s.rebuild) || !!s.job
+      return
+    }
+    const viewer = useViewer.getState()
+    const renderer = gl as unknown as WebGPURenderer
+    if (
+      !renderer.initialized ||
+      !supportsRoomProbes(renderer) ||
+      lightingQuality(viewer.renderQuality) !== 'high'
+    ) {
+      daylightProbesPending = Boolean(s.rebuild) || !!s.job
+      return
+    }
+    const dirty = useScene.getState().dirtyNodes.size > 0
+    const levels = s.committed.levelObjects
+    const offsets = levels.map((object, i) =>
+      object ? object.getWorldPosition(scratch).y - (daylightRooms.levels[i]?.y ?? 0) : 0,
+    )
+    const shown = levels.map((object) => !!object && presented(object))
+    const focus = selectedFocusLevel()
+    const selected = levels.map((object) => !!object && object === focus)
+    const rooms = daylightRooms.rooms
+    const cameraMoving = viewer.cameraDragging || !camera.matrixWorld.equals(s.cameraWorld)
+    s.cameraWorld.copy(camera.matrixWorld)
+    const geometryAssembled = viewer.wallMode === 'up' && !offsets.some((y) => Math.abs(y) > 0.001)
+    const assembled = geometryAssembled && !shown.includes(false) && !selected.includes(true)
+    const pointerOrWheelActive =
+      s.pointers.size > 0 || performance.now() < s.wheelUntil || s.navigating
+    const busy =
+      dirty ||
+      s.levelsMoved ||
+      Boolean(s.rebuild) ||
+      !!s.job ||
+      getSceneHistoryPauseDepth() > 0 ||
+      viewer.inputDragging ||
+      cameraMoving ||
+      pointerOrWheelActive
+    const projectionChanged = !camera.projectionMatrix.equals(s.projection)
+    s.projection.copy(camera.projectionMatrix)
+    const cameraRoom = rooms.length > 0 ? daylightRooms.roomAt(camera.position) : -1
+    if (geometryAssembled && !busy && !projectionChanged) {
+      const orderKey = `${rooms.length}:${cameraRoom}:${Math.round(camera.position.x * 2)},${Math.round(camera.position.y * 2)},${Math.round(camera.position.z * 2)}`
+      if (orderKey !== s.orderCacheKey) {
+        s.orderCacheKey = orderKey
+        s.order = prioritizeRoomOrder(rooms, camera.position, cameraRoom, daylightRooms.openings)
+      }
+    }
+    if (s.skyRevision !== (skyRevision?.current ?? 0)) {
+      s.skyRevision = skyRevision?.current ?? 0
+      capture.current?.invalidateRooms(daylightRooms.skyAffectedRooms())
+    }
+    const start = performance.now()
+    const canSubmit = s.budget.canSubmit(start)
+    let publishedCameraRoom = false
+    const pmremRevision = `${probeVersion.current}|${rooms.map((room) => (shown[room.levelIndex] ? '1' : '0')).join('')}`
+    daylightRooms.gi.presented.value = assembled ? 1 : 0
+    capture.current?.setPresented(geometryAssembled)
+    const updatePMREM = (allowed: boolean) =>
+      geometryAssembled &&
+      (capture.current?.update(
+        scene,
+        rooms,
+        offsets,
+        shown,
+        pmremRevision,
+        busy || projectionChanged,
+        delta,
+        s.order,
+        allowed,
+        daylightRooms,
+        (roomIndex) => {
+          if (roomIndex === cameraRoom) publishedCameraRoom = true
+        },
+      ) ??
+        false)
+    const pmremFirst = s.preferPMREM
+    let pmremSubmitted = pmremFirst && updatePMREM(canSubmit)
+    let giSubmitted = false
+    if (!assembled || busy || projectionChanged) {
+      daylightRooms.gi.pause()
+    } else {
+      giSubmitted = daylightRooms.gi.tick(
+        renderer,
+        scene,
+        rooms,
+        (p) => daylightRooms.roomAt(p),
+        delta,
+        giContext,
+        {
+          order: s.order,
+          topology: daylightRooms,
+          canSubmit: canSubmit && !pmremSubmitted,
+          onPublish: (roomIndex) => {
+            if (roomIndex === cameraRoom) publishedCameraRoom = true
+            daylightRooms.markRoomGIPublished(roomIndex)
+          },
+        },
+      )
+    }
+    if (!pmremFirst) pmremSubmitted = updatePMREM(canSubmit && !giSubmitted)
+    if (giSubmitted || pmremSubmitted) {
+      s.preferPMREM = giSubmitted
+      const device = (renderer.backend as { device?: GPUDevice }).device
+      const done = giSubmitted ? daylightRooms.gi.completion : device?.queue.onSubmittedWorkDone()
+      s.budget.charge(performance.now() - start, done ?? undefined)
+    }
+    const giPending = assembled && daylightRooms.gi.hasPendingWork(rooms.length)
+    const pmremPending =
+      geometryAssembled && (capture.current?.hasPendingWork(rooms, shown, s.order) ?? false)
+    const previouslyPending = daylightProbesPending
+    daylightProbesPending = Boolean(s.rebuild) || !!s.job || giPending || pmremPending
+    const probesBlocked =
+      dirty ||
+      s.levelsMoved ||
+      Boolean(s.rebuild) ||
+      !!s.job ||
+      getSceneHistoryPauseDepth() > 0 ||
+      viewer.cameraDragging ||
+      viewer.inputDragging
+    // A final camera movement can change residency even if the previous room was complete.
+    const recheckCamera = geometryAssembled && (cameraMoving || projectionChanged)
+    if (
+      (giPending || pmremPending || recheckCamera) &&
+      !probesBlocked &&
+      !globalThis.document?.hidden
+    ) {
+      if (offscreen && publishedCameraRoom) {
+        requestViewerFrame('daylight-probes')
+      }
+      // Offscreen bakes have their own budget. Showing the unchanged editor for every
+      // cubemap face or compute dispatch would keep the beauty pass running at idle.
+      scheduledProbe.current = scheduleDaylightTask(() => {
+        scheduledProbe.current = null
+        if (globalThis.document?.hidden) return
+        const now = performance.now()
+        s.budget.beginFrame(now)
+        advanceProbes((now - start) / 1000, true)
+      }, 34)
+    } else if (
+      offscreen &&
+      (publishedCameraRoom || (previouslyPending && !daylightProbesPending && geometryAssembled))
+    ) {
+      requestViewerFrame('daylight-probes')
+    }
+  }
+  useFrame((_, delta) => {
+    scheduledProbe.current?.()
+    scheduledProbe.current = null
+    advanceProbes(delta, false)
+  })
+
   // Producers finish at priorities 3–5. Keep presentation and registry checks on frames too.
-  useFrame(() => {
+  useFrame(({ camera: frameCamera }) => {
+    daylightRooms.cameraY.value = frameCamera.position.y
     tick.current(true)
     const s = state.current
     if (s.frameVersion === s.version) s.producerFrame = true

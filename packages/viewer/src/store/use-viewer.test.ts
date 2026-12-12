@@ -337,6 +337,19 @@ describe('render quality', () => {
     store.setRenderQuality('auto')
     expect(useViewer.getState().renderQuality).toBe('medium')
   })
+
+  test('Ultra survives preference reload and Auto returns to the detected tier', () => {
+    const store = useViewer.getState()
+    store.setDetectedRenderQuality('high')
+    store.setRenderQuality('ultra')
+    const { partialize, merge } = useViewer.persist.getOptions()
+    const saved = partialize!(useViewer.getState())
+    store.setRenderQuality('auto')
+    expect(useViewer.getState().renderQuality).toBe('high')
+    const restored = merge!(saved, useViewer.getState())
+    expect(restored.renderQualityChoice).toBe('ultra')
+    expect(restored.renderQuality).toBe('ultra')
+  })
 })
 
 test('denied preference storage does not block hydration or presentation changes', async () => {

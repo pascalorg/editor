@@ -14,6 +14,28 @@ type CachedShapeHash = {
 }
 
 const hashCache = new WeakMap<BufferGeometry, CachedShapeHash>()
+const bufferObjectIds = new WeakMap<object, number>()
+let nextBufferObjectId = 0
+
+function bufferObjectId(obj: object | null | undefined): number {
+  if (!obj) return 0
+  let id = bufferObjectIds.get(obj)
+  if (id === undefined) {
+    id = ++nextBufferObjectId
+    bufferObjectIds.set(obj, id)
+  }
+  return id
+}
+
+function attributeIdentity(attribute: BufferAttribute | InterleavedBufferAttribute): string {
+  const interleaved = attribute as InterleavedBufferAttribute & {
+    isInterleavedBufferAttribute?: boolean
+  }
+  const backing = interleaved.isInterleavedBufferAttribute
+    ? bufferObjectId(interleaved.data)
+    : bufferObjectId((attribute as BufferAttribute).array)
+  return `${bufferObjectId(attribute)}:${backing}`
+}
 
 function attributeVersion(attribute: BufferAttribute | InterleavedBufferAttribute): number {
   const interleaved = attribute as InterleavedBufferAttribute & {
@@ -30,10 +52,12 @@ function versionSignature(geometry: BufferGeometry): string {
   const attrs = names
     .map((name) => {
       const attr = geometry.attributes[name]!
-      return `${name}:${attributeVersion(attr)}:${attr.count}:${attr.itemSize}:${attr.normalized ? 1 : 0}`
+      return `${name}:${attributeIdentity(attr)}:${attributeVersion(attr)}:${attr.count}:${attr.itemSize}:${attr.normalized ? 1 : 0}`
     })
     .join(',')
-  const index = geometry.index ? `${attributeVersion(geometry.index)}:${geometry.index.count}` : ''
+  const index = geometry.index
+    ? `${attributeIdentity(geometry.index)}:${attributeVersion(geometry.index)}:${geometry.index.count}`
+    : ''
   const groups = geometry.groups.length
     ? geometry.groups
         .map((group) => `${group.start},${group.count},${group.materialIndex ?? 0}`)
@@ -136,7 +160,7 @@ function mixAttribute(
 /**
  * Content hash of a BufferGeometry's attributes, index, groups, draw range, and
  * placeholder flag. Cached per geometry and invalidated when any attribute or
- * index version changes.
+ * index identity, backing buffer, or version changes.
  */
 export function geometryShapeHash(geometry: BufferGeometry): string {
   if (geometry.userData?.placeholder === true) return 'placeholder'

@@ -12,11 +12,14 @@ import {
   wallHiddenFromFacing,
 } from './wall-cutout-cache'
 import { getWallFinishData, getWallFinishRefs } from './wall-finish-data'
+import { cutoutAssignedVariantOf } from './wall-material-variant'
 import {
   getMaterialsForWall,
-  getSelectionHighlightMaterials,
+  holdWallHighlightsForCapture,
+  isWallHighlightProvenance,
   normalizeWallMaterialsForUnderpinning,
   type WallMaterialsResolver,
+  wallHighlightBases,
 } from './wall-materials'
 import { subscribeWallRebuilds } from './wall-rebuild-notifications'
 
@@ -61,7 +64,7 @@ export function wallsForCapture(
   viewerStore: WallCutoutViewerStore,
   wholeWalls: boolean,
 ): () => void {
-  const snapshot = new Map<Mesh, Material | Material[]>()
+  const snapshot = new Map<Mesh, { material: Material | Material[]; release: () => void }>()
   const viewer = viewerStore.getState()
   sceneRegistry.byType.wall!.forEach((wallId) => {
     const wallMesh = sceneRegistry.nodes.get(wallId) as Mesh | undefined
@@ -85,26 +88,118 @@ export function wallsForCapture(
       finishData?.underpinning,
     )
     const current = wallMesh.material as Material | Material[]
-    let next: Material[] | null = null
-    if (wholeWalls || sameMaterialArray(current, mats.deleteVisible)) {
-      next = mats.visible
-    } else if (sameMaterialArray(current, mats.deleteInvisible)) {
-      next = mats.invisible
-    } else if (
-      sameMaterialArray(current, mats.deleteTranslucent) ||
-      sameMaterialArray(current, getSelectionHighlightMaterials(mats.translucent))
-    ) {
-      next = mats.translucent
+    const applyCapturePalette = (next: Material[]) => {
+      if (hasMaterialsForGroups(wallMesh, next) || !hasMaterialsForGroups(wallMesh)) {
+        snapshot.set(wallMesh, {
+          material: current,
+          release: holdWallHighlightsForCapture(current),
+        })
+        wallMesh.material = next
+      }
     }
-    if (next && (hasMaterialsForGroups(wallMesh, next) || !hasMaterialsForGroups(wallMesh))) {
-      snapshot.set(wallMesh, current)
-      wallMesh.material = next
+    if (wholeWalls) {
+      applyCapturePalette(mats.visible)
+      return
+    }
+    if (current === mats.visible || current === mats.invisible || current === mats.translucent) {
+      return
+    }
+    const stamped = cutoutAssignedVariantOf.get(wallMesh)
+    if (stamped && stamped.material === current) {
+      if (stamped.variant === 'delete-visible' || stamped.variant === 'selection-visible') {
+        applyCapturePalette(mats.visible)
+        return
+      }
+      if (
+        stamped.variant === 'delete-invisible' ||
+        stamped.variant === 'selection-invisible' ||
+        stamped.variant === 'hover-invisible'
+      ) {
+        applyCapturePalette(mats.invisible)
+        return
+      }
+      if (stamped.variant === 'delete-translucent' || stamped.variant === 'selection-translucent') {
+        applyCapturePalette(mats.translucent)
+        return
+      }
+      if (
+        stamped.variant === 'visible' ||
+        stamped.variant === 'invisible' ||
+        stamped.variant === 'translucent'
+      ) {
+        return
+      }
+    }
+    if (
+      isWallHighlightProvenance(current, mats.visible, 'delete') ||
+      isWallHighlightProvenance(current, mats.visible, 'selection')
+    ) {
+      applyCapturePalette(mats.visible)
+      return
+    }
+    if (
+      isWallHighlightProvenance(current, mats.invisible, 'delete') ||
+      isWallHighlightProvenance(current, mats.invisible, 'selection') ||
+      isWallHighlightProvenance(current, mats.invisible, 'hover')
+    ) {
+      applyCapturePalette(mats.invisible)
+      return
+    }
+    if (
+      isWallHighlightProvenance(current, mats.translucent, 'delete') ||
+      isWallHighlightProvenance(current, mats.translucent, 'selection')
+    ) {
+      applyCapturePalette(mats.translucent)
+      return
+    }
+    const originalBases = wallHighlightBases(current, mats)
+    if (originalBases) {
+      applyCapturePalette(originalBases)
+      return
+    }
+    // Check exact array identity across all custom-resolver delete palettes before
+    // element-level equality, ordered by current display state so shared red arrays
+    // or distinct arrays sharing material instances map back to visible vs invisible vs translucent.
+    const deleteVisible = mats.deleteVisible
+    const deleteInvisible = mats.deleteInvisible
+    const deleteTranslucent = mats.deleteTranslucent
+    const candidates: Array<[Material[], Material[]]> =
+      viewer.wallMode === 'translucent'
+        ? [
+            [mats.translucent, deleteTranslucent],
+            [mats.visible, deleteVisible],
+            [mats.invisible, deleteInvisible],
+          ]
+        : wallMesh.userData.wallHidden === true
+          ? [
+              [mats.invisible, deleteInvisible],
+              [mats.visible, deleteVisible],
+              [mats.translucent, deleteTranslucent],
+            ]
+          : [
+              [mats.visible, deleteVisible],
+              [mats.invisible, deleteInvisible],
+              [mats.translucent, deleteTranslucent],
+            ]
+    for (const [base, palette] of candidates) {
+      if (current === palette) {
+        applyCapturePalette(base)
+        return
+      }
+    }
+    for (const [base, palette] of candidates) {
+      if (sameMaterialArray(current, palette)) {
+        applyCapturePalette(base)
+        return
+      }
     }
   })
   return () => {
-    snapshot.forEach((material, mesh) => {
+    snapshot.forEach(({ material, release }, mesh) => {
       mesh.material = material
+      release()
     })
+    snapshot.clear()
   }
 }
 
@@ -131,6 +226,7 @@ export const WallCutout = ({
   useEffect(() => {
     let restore: (() => void) | null = null
     const restoreForCapture = (event?: { wholeWalls?: boolean }) => {
+      restore?.()
       restore = wallsForCapture(materialResolver, viewerStore, event?.wholeWalls === true)
     }
     const reapplyAfterCapture = () => {
@@ -141,6 +237,7 @@ export const WallCutout = ({
     emitter.on('thumbnail:before-capture', restoreForCapture)
     emitter.on('thumbnail:after-capture', reapplyAfterCapture)
     return () => {
+      reapplyAfterCapture()
       emitter.off('thumbnail:before-capture', restoreForCapture)
       emitter.off('thumbnail:after-capture', reapplyAfterCapture)
     }

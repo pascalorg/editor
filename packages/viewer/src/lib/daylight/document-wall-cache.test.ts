@@ -344,6 +344,7 @@ test('separator moves update face bases in both caches without rewriting room zo
     boundary: 'auto',
     zoneIds: zones.map((zone) => zone.id),
     elevation: 0.7,
+    floorHeight: 0.7,
     thickness: 0.1,
     polygon: [
       [-0.1, -0.1],

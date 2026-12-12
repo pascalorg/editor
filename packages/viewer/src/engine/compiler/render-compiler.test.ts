@@ -78,6 +78,27 @@ function compiler() {
   return compiler
 }
 
+test('compacting a page keeps picking and outline proxies for both fixed and shifted slots', () => {
+  const c = compiler()
+  try {
+    const first = entry(0),
+      middle = entry(1),
+      last = entry(2)
+    c.apply({ revision, upsert: [first, middle, last] })
+    const pageId = c.identity.slots.get(first.key)!.pageId
+    const firstProxy = c.outline(first.address)[0]!
+    const lastProxy = c.outline(last.address)[0]!
+    c.apply({ revision, remove: [middle.key], upsert: [] })
+    expect(c.identity.fromGpu(pageId, 0)?.proxy).toBe(firstProxy)
+    expect(c.identity.fromGpu(pageId, 1)?.proxy).toBe(lastProxy)
+    expect(c.identity.fromGpu(pageId, 2)).toBeUndefined()
+    expect(c.identity.addresses.has(middle.address)).toBe(false)
+    expect(c.outline(last.address)).toEqual([lastProxy])
+  } finally {
+    c.clear()
+  }
+})
+
 test('cell pages share geometry and preserve bidirectional semantic and GPU identity', () => {
   const c = compiler()
   c.apply({ revision, upsert: [entry(0), entry(1), entry(2, 40 * S)] })

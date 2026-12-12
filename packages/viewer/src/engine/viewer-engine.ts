@@ -23,6 +23,7 @@ import {
   GPU_PASS_TRACKS,
   GPU_PASSES,
   installGpuPassTiming,
+  readGpuFrameSpanMs,
   readGpuPassTimes,
   setGpuFrameFlush,
 } from '../lib/gpu-pass-timing'
@@ -921,12 +922,16 @@ export class ViewerEngine implements ViewerEngineContract {
           PERF_OVERLAY_ENABLED || valid
             ? readGpuPassTimes(renderer as unknown as Parameters<typeof readGpuPassTimes>[0])
             : null
+        const spanMs = readGpuFrameSpanMs(
+          renderer as unknown as Parameters<typeof readGpuFrameSpanMs>[0],
+        )
+        const frameMs = spanMs !== null && Number.isFinite(spanMs) && spanMs > 0 ? spanMs : ms
         if (PERF_OVERLAY_ENABLED)
           collectGpuFrameSamples(
             renderer as unknown as Parameters<typeof collectGpuFrameSamples>[0],
           )
-        if (valid) {
-          this.publishPerfSample('gpu-render', ms)
+        if (typeof frameMs === 'number' && Number.isFinite(frameMs) && frameMs > 0) {
+          this.publishPerfSample('gpu-render', frameMs)
           if (times) {
             for (const pass of GPU_PASSES) {
               this.publishPerfSample(GPU_PASS_TRACKS[pass], times[pass])

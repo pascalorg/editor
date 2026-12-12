@@ -53,8 +53,14 @@ test('the wall system builds a railing as its guard, open at its door, and follo
   // Rays across the railing from its face a side (+z, the wall's frame).
   const hit = (x: number, y: number) =>
     new Raycaster(new Vector3(x, y, 2), new Vector3(0, 0, -1)).intersectObject(mesh, false)
-  try {
+  const buildDirtyWall = () => {
     runWallBuildFrame(adapter)
+    // A spent frame budget leaves the wall queued for the next frame.
+    if (useScene.getState().dirtyNodes.has(wall.id)) runWallBuildFrame(adapter)
+    expect(useScene.getState().dirtyNodes.has(wall.id)).toBe(false)
+  }
+  try {
+    buildDirtyWall()
     // The bottom rail beside the gap, the gap itself, and the air over the guard.
     expect(hit(1, 0.13)[0]?.face?.materialIndex).toBe(RAILING_FRAME_MATERIAL_INDEX)
     expect(hit(3, 0.13)).toHaveLength(0)
@@ -63,7 +69,7 @@ test('the wall system builds a railing as its guard, open at its door, and follo
     // The door dragged along the railing takes its gap with it.
     useLiveNodeOverrides.getState().set(door.id, { position: [1, 0.457, 0] })
     useScene.getState().markDirty(wall.id)
-    runWallBuildFrame(adapter)
+    buildDirtyWall()
     expect(hit(1, 0.13)).toHaveLength(0)
     expect(hit(3, 0.13)[0]?.face?.materialIndex).toBe(RAILING_FRAME_MATERIAL_INDEX)
     expect(useScene.getState().nodes[door.id]).toEqual(door)

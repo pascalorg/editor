@@ -364,7 +364,19 @@ export function collectBatchCandidate(
     // selection-hitbox idiom — hitboxes must stay pickable sources, never
     // batch geometry.
     if (Array.isArray(material)) {
-      if (!mesh.geometry.userData.plainGroups) continue
+      if (
+        !mesh.geometry.userData.plainGroups ||
+        mesh.userData.slotId === 'water' ||
+        (mesh as SkinnedMesh).isSkinnedMesh ||
+        Object.keys(mesh.geometry.morphAttributes).length > 0
+      )
+        continue
+      if (
+        material.some(
+          (value) => !value || ('transmission' in value && Number(value.transmission) > 0),
+        )
+      )
+        continue
       if ((mesh as InstancedMesh).isInstancedMesh) continue
       // A source is hidden as a whole; translucent and invisible slots keep their own draw.
       if (material.some((value) => !value || value.transparent || !value.visible)) continue
@@ -374,6 +386,7 @@ export function collectBatchCandidate(
         if (!material[index]) continue
         entries.push({
           nodeId,
+          partIndex: index,
           subId: mesh.userData.subId,
           levelId,
           mesh,
@@ -387,9 +400,12 @@ export function collectBatchCandidate(
       continue
     }
     if (!material || material.transparent === true || material.visible === false) continue
-    if (!mesh.geometry?.getAttribute('position')) continue
-    // A rigid batch matrix cannot preserve skinning or morph targets.
     if (
+      mesh.userData.slotId === 'water' ||
+      ('transmission' in material &&
+        typeof material.transmission === 'number' &&
+        material.transmission > 0) ||
+      !mesh.geometry?.getAttribute('position') ||
       (mesh as SkinnedMesh).isSkinnedMesh ||
       Object.keys(mesh.geometry.morphAttributes).length > 0
     )
@@ -400,8 +416,10 @@ export function collectBatchCandidate(
     const entry = (
       matrixInLevel: Matrix4,
       subId = mesh.userData.subId as string | undefined,
+      partIndex?: number,
     ): BatchEntry => ({
       subId,
+      partIndex,
       nodeId,
       levelId,
       allocationKey: batchable.batchKey?.(node, meshIndex),
@@ -423,6 +441,7 @@ export function collectBatchCandidate(
           entry(
             new Matrix4().multiplyMatrices(inLevel, instanceMatrix),
             instanced.userData.instanceKeys?.[i],
+            i,
           ),
         )
       }

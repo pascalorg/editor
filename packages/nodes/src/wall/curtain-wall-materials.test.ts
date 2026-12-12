@@ -130,6 +130,29 @@ test('late library frame paint replaces the fallback without turning curtain gla
   }
 })
 
+test('exterior curtain glass is flagged as opening glazing while interior glass partitions stay interior', () => {
+  const exteriorWall = WallNode.parse({
+    start: [0, 0],
+    end: [4, 0],
+    wallType: 'curtain',
+    frontSide: 'interior',
+    backSide: 'exterior',
+  })
+  const interiorWall = WallNode.parse({
+    start: [0, 0],
+    end: [4, 0],
+    wallType: 'curtain',
+    frontSide: 'interior',
+    backSide: 'interior',
+  })
+  const extGlass = getCurtainAwareWallMaterials(exteriorWall).visible[1] as MeshStandardNodeMaterial
+  const intGlass = getCurtainAwareWallMaterials(interiorWall).visible[1] as MeshStandardNodeMaterial
+  expect(extGlass.userData.isGlass).toBe(true)
+  expect(extGlass.userData.isOpeningGlass).toBe(true)
+  expect(intGlass.userData.isGlass).toBe(true)
+  expect(intGlass.userData.isOpeningGlass).toBeUndefined()
+})
+
 test('getCurtainAwareWallMaterials forwards underpinning through WallCutoutCache so rim and stem stay opaque when hidden', () => {
   const previousNodes = useScene.getState().nodes
   sceneRegistry.clear()
@@ -253,4 +276,20 @@ test('7-argument getCurtainAwareWallMaterials host wrappers cover cold-mounted u
     sceneRegistry.clear()
     useScene.setState({ nodes: previousNodes })
   }
+})
+
+test('opaque paint on curtain glazing retains its depth-writing surface', () => {
+  const ref = 'library:preset-metal'
+  const opaque = resolveMaterialRef(ref, undefined, 'rendered')
+  const wall = WallNode.parse({
+    start: [0, 0],
+    end: [4, 0],
+    wallType: 'curtain',
+    slots: { 'curtain-glass': ref },
+  })
+  const painted = getCurtainAwareWallMaterials(wall).visible[1]!
+  expect(painted).toBe(opaque)
+  expect(painted.transparent).toBe(false)
+  expect(painted.depthWrite).toBe(true)
+  expect(painted.userData.isOpeningGlass).toBeUndefined()
 })

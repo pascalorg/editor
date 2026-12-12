@@ -63,8 +63,13 @@ const afterFrame = new Set<() => void>()
  * the moment resources the previous frame drew with can be released.
  */
 export function afterNextViewerFrame(callback: () => void, reason = 'after-frame'): void {
-  afterFrame.add(callback)
+  onNextViewerFrameEnd(callback)
   requestViewerFrame(reason)
+}
+
+/** Observe the next completed render without keeping an on-demand viewer awake. */
+export function onNextViewerFrameEnd(callback: () => void): void {
+  afterFrame.add(callback)
 }
 
 /** For the frame loop: called at the end of every frame. */

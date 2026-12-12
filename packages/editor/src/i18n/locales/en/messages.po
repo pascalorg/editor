@@ -16437,6 +16437,14 @@ msgstr "Half-resolution ambient occlusion"
 msgid "viewer.daylight.quality.title"
 msgstr "Quality"
 
+#: packages/viewer/src/ui/components/render-settings-menu.tsx
+msgid "viewer.daylight.quality.ultra"
+msgstr "Ultra"
+
+#: packages/viewer/src/ui/components/render-settings-menu.tsx
+msgid "viewer.daylight.quality.ultraDetail"
+msgstr "High lighting quality and sharper water reflections"
+
 #: packages/viewer/src/ui/components/sky-control.tsx
 msgid "viewer.daylight.sky.arc"
 msgstr "Drag the sun to set the time"

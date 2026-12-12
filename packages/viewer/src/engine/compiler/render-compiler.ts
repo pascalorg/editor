@@ -621,11 +621,19 @@ export class RenderCompiler {
     replacements: Map<number, Page>,
   ): boolean {
     const shadows = new Map<Material, string | null>()
-    for (const page of replacements.values())
+    const retained = new Set<string>()
+    for (const page of replacements.values()) {
+      let instanceId = 0
       for (const [key, entry] of page.entries) {
         const material = this.overrides.get(key) ?? entry.material
         if (!shadows.has(material)) shadows.set(material, opaqueShadowState(material))
+        // Replacing a page need not unregister siblings whose GPU and semantic addresses survived.
+        const slot = this.identity.slots.get(key)
+        if (slot?.primitive === entry && slot.pageId === page.id && slot.instanceId === instanceId)
+          retained.add(key)
+        instanceId++
       }
+    }
     if (!this.publicationShadowNeutral(changed, replacements, shadows)) this.shadowChange = true
     const affectedNodes = new Set<string>()
     const proxies = new Map<string, Mesh>()
@@ -644,6 +652,7 @@ export class RenderCompiler {
           proxy.removeFromParent()
           proxies.set(key, proxy)
         }
+        if (retained.has(key)) continue
         this.identity.delete(key)
         this.shadowMaterials.delete(key)
         if (--this.shapes.get(entry.geometryHash)!.users === 0)
@@ -667,14 +676,17 @@ export class RenderCompiler {
       let instanceId = 0
       for (const [key, primitive] of page.entries) {
         affectedNodes.add(primitive.nodeId)
-        this.shapes.get(primitive.geometryHash)!.users++
-        this.unusedShapes.delete(primitive.geometryHash)
-        const slot = { pageId: id, instanceId: instanceId++, primitive, proxy: proxies.get(key) }
-        this.identity.set(key, slot)
+        const proxy = proxies.get(key)
+        if (!retained.has(key)) {
+          this.shapes.get(primitive.geometryHash)!.users++
+          this.unusedShapes.delete(primitive.geometryHash)
+          this.identity.set(key, { pageId: id, instanceId, primitive, proxy })
+        }
+        instanceId++
         this.shadowMaterials.set(key, shadows.get(this.overrides.get(key) ?? primitive.material)!)
-        if (slot.proxy) {
-          slot.proxy.visible = true
-          this.proxy(slot)
+        if (proxy) {
+          proxy.visible = true
+          this.proxy(this.identity.slots.get(key)!)
         }
       }
     }

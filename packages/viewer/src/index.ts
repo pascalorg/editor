@@ -71,6 +71,7 @@ export {
   type SceneAtmosphereSource,
   useSceneAtmosphere,
 } from './components/viewer/scene-atmosphere'
+export { isAcceleratedRaycast } from './components/viewer/scene-bvh'
 export { SceneEnvironment } from './components/viewer/scene-environment'
 export {
   claimSceneGround,
@@ -139,6 +140,11 @@ export {
 } from './lib/daylight/location'
 export { type DaylightAtmosphereSource, isDaylightAtmosphere } from './lib/daylight/look'
 export { notifyRoomMaterialsChanged } from './lib/daylight/material-events'
+export {
+  type ActiveDaylightAtmosphere,
+  getActiveDaylightAtmosphere,
+  subscribeActiveDaylightAtmosphere,
+} from './lib/daylight/runtime'
 export { WEATHER_COVER, type Weather } from './lib/daylight/sky'
 export {
   presetInstant,
@@ -156,6 +162,15 @@ export {
   timeTargetMinutes,
   transitionTimeOfDay,
 } from './lib/daylight/time-transition'
+export {
+  type AttachedWaterReflector,
+  createWaterReflectorMaterial,
+} from './lib/daylight/water-reflector'
+export {
+  DEBUG_AOVS,
+  type DebugAov,
+  parseDebugAov,
+} from './lib/debug-aov'
 export type { DisplayState } from './lib/display-state'
 export { disposeObject3DResources } from './lib/dispose-object3d'
 export {
@@ -238,7 +253,12 @@ export {
   refreshIsolation,
 } from './lib/isolation'
 export { setKeyLightDirectionOverride } from './lib/key-light-override'
-export { configureKtx2Support, ensureKtx2Support, ktx2TextureLoadState } from './lib/ktx2-loader'
+export {
+  configureKtx2Support,
+  ensureKtx2Support,
+  ktx2TextureLoadState,
+  resetKtx2SupportForTests,
+} from './lib/ktx2-loader'
 export { LayerPassIndex } from './lib/layer-pass'
 export {
   BATCHED_LAYER,
@@ -300,6 +320,7 @@ export {
   setOverlaySceneDepth,
   subscribeOverlaySceneDepth,
 } from './lib/overlay-scene-depth'
+export { createRefractiveGlass } from './lib/pbr-micro-detail'
 export * from './lib/perf-actions'
 export { type PerfBatchStats, publishPerfBatchStats } from './lib/perf-panel-store'
 export { pendingPerfWork, pendingSceneWork } from './lib/perf-pending-work'

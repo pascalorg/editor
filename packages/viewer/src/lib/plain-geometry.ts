@@ -26,6 +26,7 @@ import {
   type Side,
   Vector3,
 } from 'three'
+import { materialCastsShadow } from './material-shadow'
 import {
   type ColorPreset,
   createMaterial,
@@ -307,7 +308,7 @@ export function plainGeometryToObject3D(
         occluder: part.occluder,
       }
       if (!('slotId' in mesh.userData)) mesh.userData.slotId = part.materialSlot
-      mesh.castShadow = part.castShadow ?? false
+      mesh.castShadow = (part.castShadow ?? false) && materialCastsShadow(material)
       mesh.receiveShadow = part.receiveShadow ?? false
       objects.set(part.partId, mesh)
       worldMatrices.set(

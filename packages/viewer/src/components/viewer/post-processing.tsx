@@ -3,10 +3,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import {
   ACESFilmicToneMapping,
   Color,
+  HalfFloatType,
   Layers,
   Matrix4,
   NeutralToneMapping,
   type Object3D,
+  RGFormat,
   Scene,
   UnsignedByteType,
   Vector3,
@@ -17,14 +19,16 @@ import { ao as gtao } from 'three/addons/tsl/display/GTAONode.js'
 import { traa } from 'three/addons/tsl/display/TRAANode.js'
 import {
   add,
+  convertToTexture,
   diffuseColor,
+  Fn,
+  If,
   ivec2,
   mix,
   normalView,
   normalWorldGeometry,
   oscSine,
   output,
-  pass,
   premultiplyAlpha,
   renderOutput,
   sample,
@@ -43,13 +47,26 @@ import {
 import { RenderPipeline, type WebGPURenderer } from 'three/webgpu'
 import { backdropColors, backdropGradient, flatBackdropOutput } from '../../lib/backdrop'
 import {
+  blueHourGain,
+  IndirectAOScenePass,
+  indirectDiffuseAttachment,
+  warmDisplayShadows,
+} from '../../lib/daylight/indirect-ao'
+import {
   DAYLIGHT_BLOOM,
   DAYLIGHT_GRADE,
   DAYLIGHT_INK_BACKDROP,
   daylightGradeRgb,
   isDaylightAtmosphere as isDaylight,
 } from '../../lib/daylight/look'
-import { daylightRoomContext } from '../../lib/daylight/room-context'
+import { subscribeRoomMaterials } from '../../lib/daylight/material-events'
+import { daylightRoomContext, supportsRoomProbes } from '../../lib/daylight/room-context'
+import {
+  createBeautyLightingPrewarmer,
+  subscribeRoomShadowSpots,
+} from '../../lib/daylight/room-shadow-lighting'
+import { setShadowMotionFactor } from '../../lib/daylight/shadow-pcss'
+import { buildDebugAovDisplayRgb } from '../../lib/debug-aov'
 import { edgeColorFor, edgeOpacityScaleFor } from '../../lib/edge-style'
 import { createEdgeDepthSampler, inkedEdges } from '../../lib/ink-edges'
 import { refreshIsolation } from '../../lib/isolation'
@@ -59,7 +76,6 @@ import { isLiveFrameHeld } from '../../lib/live-frame-hold'
 import { mergedOutline } from '../../lib/merged-outline-node'
 import { setOverlaySceneDepth } from '../../lib/overlay-scene-depth'
 import { advanceTemporalTail } from '../../lib/perf-temporal-tail'
-import { GRADE_PARAMS } from '../../lib/post-fx-params'
 import { PostProcessingResources } from '../../lib/post-processing-resources'
 import { renderDirect } from '../../lib/render-direct'
 import { sceneLightingMask, scenePassMrt } from '../../lib/scene-pass-mrt'
@@ -76,12 +92,12 @@ import {
   undergroundVignette,
   worldPositionFromDepth,
 } from '../../lib/underground-ambiance'
-import useViewer from '../../store/use-viewer'
+import useViewer, { lightingQuality } from '../../store/use-viewer'
 import { useSceneAtmosphere } from './scene-atmosphere'
 import { useViewerEngine } from './viewer-island'
 
-/** GTAO over the whole image (enhanced viewer's `gtao-whole`: strength 0.6 × 0.8). */
-const AO_BLEND = 0.48
+/** Tighter contact GTAO over the scene pass (grounds legs, tires and wall plinths without smudging walls). */
+const AO_BLEND = 0.68
 const NEIGHBOURS_3X3 = [
   [-1, -1],
   [0, -1],
@@ -93,14 +109,36 @@ const NEIGHBOURS_3X3 = [
   [1, 1],
 ] as const
 
+// A mild mid-gray contrast and saturation lift separates surfaces before the
+// output transform. Saved project looks can turn it off.
+export const GRADE_PARAMS = {
+  contrast: 1.05,
+  saturation: 1.1,
+}
+
+// Settings exported for callers that build the original SSGI look.
+export const SSGI_PARAMS = {
+  enabled: true,
+  sliceCount: 1,
+  stepCount: 4,
+  radius: 1,
+  expFactor: 1.5,
+  thickness: 0.5,
+  backfaceLighting: 0.5,
+  aoIntensity: 1.5,
+  giIntensity: 0,
+  useLinearThickness: false,
+  useScreenSpaceSampling: true,
+  useTemporalFiltering: false,
+}
+
 // Diagnostic toggles for thermal A/B testing. Add
-// `?disable=ao,denoise,outline,postFx`
+// `?disable=ao,outline,postFx`
 // to the URL (any subset) and reload to skip those passes. Each flag prevents
 // allocation + per-frame work for that stage, so device temperature deltas
 // across combos isolate which pass is the actual culprit. Picked up once at
 // pipeline build; reload after changing the URL.
 //   - ao:      skip ambient occlusion entirely
-//   - denoise: (snapshots) keep SSGI but feed its raw noisy AO straight to the composite
 //   - outline: skip the merged-outline node and its 14 internal RTs
 //   - postFx:  bypass the whole RenderPipeline and use renderer.render(scene, camera)
 //              directly — isolates raw scene-render cost from any post-FX overhead
@@ -113,7 +151,6 @@ function readPerfDisableFlags() {
   if (typeof window === 'undefined') {
     return {
       ao: false,
-      denoise: false,
       outline: false,
       postFx: false,
     }
@@ -127,7 +164,6 @@ function readPerfDisableFlags() {
   )
   return {
     ao: set.has('ao'),
-    denoise: set.has('denoise'),
     outline: set.has('outline'),
     postFx: set.has('postFx'),
   }
@@ -194,6 +230,152 @@ function sanitizeOutlineObjects(objects: Object3D[]) {
   objects.length = nextIndex
 }
 
+export function hasRenderableViewportSize(size: { width: number; height: number }): boolean {
+  return Math.floor(size.width) >= 1 && Math.floor(size.height) >= 1
+}
+
+export function resolveScenePassMrtPlan({
+  inkEnabled,
+  aoTier,
+  temporalAA,
+  bloomEnabled,
+  diagnosticAov,
+}: {
+  inkEnabled: boolean
+  aoTier: 'ultra' | 'high' | 'medium' | null
+  temporalAA: boolean
+  bloomEnabled: boolean
+  diagnosticAov: string | null
+}) {
+  // High and Medium both compute ½-res contact GTAO directly from main scene depth
+  // (reconstructing normals in-shader when ink/AOV don't need a normal MRT), avoiding
+  // HalfResolutionNormalPass's extra opaque scene redraw. Ultra retains dual-scale prepass AO.
+  const mediumBeauty = (aoTier === 'medium' || aoTier === 'high') && diagnosticAov === null
+  const needsNormalMRT = inkEnabled || diagnosticAov !== null
+  const needsAlbedoMRT = diagnosticAov === 'albedo'
+  const needsLightingMRT = mediumBeauty || bloomEnabled || diagnosticAov !== null
+  // When `mediumBeauty` uses `lighting` for HDR indirect diffuse, keep bloom's highlight mask
+  // in an RGBA8 `bloomMask` attachment (total <= 24 bytes/px, within WebGPU's 32-byte floor).
+  const needsBloomMaskMRT = mediumBeauty && bloomEnabled
+  const needsVelocityMRT = temporalAA
+  const needsMRT =
+    needsNormalMRT || needsAlbedoMRT || needsLightingMRT || needsBloomMaskMRT || needsVelocityMRT
+  return {
+    mediumBeauty,
+    needsNormalMRT,
+    needsAlbedoMRT,
+    needsLightingMRT,
+    needsBloomMaskMRT,
+    needsVelocityMRT,
+    needsMRT,
+  }
+}
+
+export function buildGuardedCompositedScene({
+  contentAlpha,
+  sceneRgb,
+  scenePassDepth,
+  camProjInv,
+  camWorld,
+  atmosphere,
+  backdropUniforms,
+  graded,
+  gradeRgb,
+  transparentBackground,
+}: {
+  contentAlpha: any
+  sceneRgb: any
+  scenePassDepth: any
+  camProjInv: any
+  camWorld: any
+  atmosphere: { skyRadiance: (dir: any) => any } | null
+  backdropUniforms: {
+    background: any
+    haze: any
+    sky: any
+    skyDeep: any
+  }
+  graded: boolean
+  gradeRgb: (rgb: any) => any
+  transparentBackground: boolean
+}) {
+  const computeWorldDir = () => {
+    const ndc = vec4(
+      screenUV.x.mul(2).sub(1),
+      tslFloat(1).sub(screenUV.y).mul(2).sub(1),
+      1,
+      1,
+    ) as any
+    const viewRay = camProjInv.mul(ndc)
+    return camWorld.mul(vec4(viewRay.xyz, 0)).xyz.normalize()
+  }
+
+  // Backdrop: world-space view ray per pixel → background / horizon haze / sky gradient
+  // (shared formula in lib/backdrop.ts). Guarded behind contentAlpha < 0.999 so opaque
+  // geometry pixels skip skyRadiance()'s 10-octave cloud fbm and starfield.
+  const bgGradient = Fn(([alpha]: [any]) => {
+    const result = vec3(0).toVar()
+    If(alpha.lessThan(0.999), () => {
+      const worldDir = computeWorldDir()
+      let bg = atmosphere
+        ? atmosphere.skyRadiance(worldDir)
+        : backdropGradient({
+            dirY: worldDir.y,
+            background: backdropUniforms.background,
+            haze: backdropUniforms.haze,
+            sky: backdropUniforms.sky,
+            skyDeep: backdropUniforms.skyDeep,
+          })
+      if (graded) {
+        bg = gradeRgb(bg)
+      }
+      if (!transparentBackground) {
+        const bgVar = bg.toVar()
+        // Under the ground the backdrop follows the earth factor (guarded so above-ground
+        // frames skip both undergroundBackdrop and undergroundDissolveGrain).
+        If(undergroundEarthNode().greaterThan(0), () => {
+          const grain = undergroundDissolveGrain()
+          const earthDive = undergroundDissolve(screenUV, undergroundEarthNode(), grain)
+          const dark = undergroundBackdrop(worldDir.y)
+          const leaving = smoothstep(tslFloat(0), tslFloat(0.5), undergroundEarthNode())
+          const day = saturation(bgVar, tslFloat(1).sub(leaving)).mul(
+            tslFloat(1).sub(leaving.mul(0.35)),
+          )
+          bgVar.assign(mix(day, dark, earthDive))
+        })
+        bg = bgVar
+      }
+      result.assign(bg)
+    })
+    return result
+  })(contentAlpha)
+
+  let sceneComposite = sceneRgb
+  if (!transparentBackground) {
+    sceneComposite = Fn(([baseRgb]: [any]) => {
+      const out = baseRgb.toVar()
+      // Uniform-guarded: above ground (factor == 0) skips depth reconstruction, fog distance,
+      // and underground dissolve grain completely.
+      If(undergroundAmbianceNode().greaterThan(0), () => {
+        const worldDir = computeWorldDir()
+        const dark = undergroundBackdrop(worldDir.y)
+        const grain = undergroundDissolveGrain()
+        const dive = undergroundDissolve(screenUV, undergroundAmbianceNode(), grain)
+        const worldPosition = worldPositionFromDepth(
+          scenePassDepth.sample(screenUV).r,
+          camProjInv,
+          camWorld,
+        )
+        out.assign(mix(out, dark, undergroundFogAmount(worldPosition).mul(dive)))
+      })
+      return out
+    })(sceneRgb)
+  }
+
+  const composited = mix(bgGradient, sceneComposite, contentAlpha)
+  return { composited, sceneComposite }
+}
+
 const PostProcessingPasses = ({
   hoverStyles = DEFAULT_HOVER_STYLES,
   disablePostFx = false,
@@ -203,6 +385,9 @@ const PostProcessingPasses = ({
   disablePostFx?: boolean
 }) => {
   const { gl: renderer, invalidate, scene, camera, size } = useThree()
+  const sizeRef = useRef(size)
+  sizeRef.current = size
+  const hasViewportSize = hasRenderableViewportSize(size)
   const engine = useViewerEngine()
   const resourcesRef = useRef<PostProcessingResources | null>(null)
   const frameRef = useRef<{
@@ -307,13 +492,18 @@ const PostProcessingPasses = ({
   const edges = useViewer((s) => s.edges)
   const inkOpacityOverride = useViewer((s) => s.inkOpacity)
   const transparentBackground = useViewer((s) => s.transparentBackground)
-  const renderQuality = useViewer((s) => s.renderQuality)
+  const rawRenderQuality = useViewer((s) => s.renderQuality)
+  const renderQuality = lightingQuality(rawRenderQuality)
+  const debugAov = useViewer((s) => s.debugAov)
   // Daylight look uniforms, refreshed every frame from the atmosphere/exposure.
+  const shadowGain = useMemo(() => uniform(0), [])
   const whiteBalance = useMemo(() => uniform(new Vector3(1, 1, 1)), [])
   // 1 / exposure: the bloom threshold (only display-white blooms) and the daylight look's
   // compensation of unlit overlays (zones, editor overlays), which keep their designed brightness.
   const exposureInverse = useMemo(() => uniform(1), [])
   const lastProjectIdRef = useRef(projectId)
+  const prevCameraWorldRef = useRef(new Matrix4())
+  const hasPrevCameraRef = useRef(false)
 
   // Bump this to force a pipeline rebuild (used by retry logic)
   const [pipelineVersion, setPipelineVersion] = useState(0)
@@ -337,6 +527,7 @@ const PostProcessingPasses = ({
   useEffect(() => {
     if (lastProjectIdRef.current === projectId) return
     lastProjectIdRef.current = projectId
+    hasPrevCameraRef.current = false
     retryCountRef.current = 0
     if (rebuildTimeoutRef.current !== null) {
       clearTimeout(rebuildTimeoutRef.current)
@@ -346,6 +537,8 @@ const PostProcessingPasses = ({
 
   useEffect(() => {
     return () => {
+      hasPrevCameraRef.current = false
+      setShadowMotionFactor(0)
       if (rebuildTimeoutRef.current !== null) {
         clearTimeout(rebuildTimeoutRef.current)
         rebuildTimeoutRef.current = null
@@ -378,6 +571,9 @@ const PostProcessingPasses = ({
 
   // Build / rebuild the post-processing pipeline
   useEffect(() => {
+    const width = Math.floor(sizeRef.current.width)
+    const height = Math.floor(sizeRef.current.height)
+
     if (!(renderer && scene && camera)) {
       console.warn('[viewer/post-processing] Skipping pipeline build — missing dependency.', {
         hasRenderer: !!renderer,
@@ -387,7 +583,7 @@ const PostProcessingPasses = ({
       return
     }
 
-    if (!hasArea) {
+    if (!hasViewportSize) {
       skippedZeroSizeRef.current = true
       hasPipelineErrorRef.current = false
       disposePipeline()
@@ -410,31 +606,45 @@ const PostProcessingPasses = ({
       return
     }
     // Quality tiers (both appearances; the enhanced-viewer reference):
-    //  high   — full-res GTAO from the scene pass, soft whole-image blend, TRAA, bloom (daylight)
-    //  medium — ½-res GTAO from the scene pass, soft whole-image blend, TRAA
-    // (The reference's high tier fed GTAO from a depth/normal pre-pass, darkening indirect light
-    // only; a pre-pass draws the whole scene twice, which an editor scene of thousands of meshes
-    // can't afford.)
+    //  ultra  — half-resolution opaque prepass, dual-scale GTAO in forward lighting, TRAA, bloom
+    //  high   — single half-resolution contact GTAO from beauty depth, TRAA, bloom + planar reflections
+    //  medium — single half-resolution contact GTAO from beauty depth, TRAA
     //  low    — no AO, FXAA
     // The colored appearance adds the daylight look: Neutral tone mapping, white balance, grade
     // and a display-space vignette. Ink edges belong to the monochrome appearance only.
     const daylight = isDaylight(atmosphere)
     renderer.toneMapping = daylight ? NeutralToneMapping : ACESFilmicToneMapping
+    const diagnosticAov = debugAov !== 'beauty' ? debugAov : null
     const aoTier =
-      ambientOcclusion && !perfDisable.ao && renderQuality !== 'low' ? renderQuality : null
-    const temporalAA = !transparentBackground && renderQuality !== 'low'
+      ambientOcclusion && !perfDisable.ao && rawRenderQuality !== 'low' ? rawRenderQuality : null
+    const temporalAA = !transparentBackground && renderQuality !== 'low' && diagnosticAov === null
     const fxaaEnabled = !transparentBackground && renderQuality === 'low'
     const bloomEnabled = daylight && !transparentBackground && renderQuality === 'high'
     const outlineEnabled = !perfDisable.outline
     const inkEnabled = !daylight && edges !== 'off'
-    const needsNormalMRT = inkEnabled || aoTier !== null || temporalAA
+    const {
+      mediumBeauty,
+      needsNormalMRT,
+      needsAlbedoMRT,
+      needsLightingMRT,
+      needsBloomMaskMRT,
+      needsVelocityMRT,
+      needsMRT,
+    } = resolveScenePassMrtPlan({
+      inkEnabled,
+      aoTier,
+      temporalAA,
+      bloomEnabled,
+      diagnosticAov,
+    })
     // Ink: thin (1px sample radius) and faint (50% opacity).
     const inkRadius = 1
     const inkOpacity = inkOpacityOverride ?? 0.5
 
     console.log('[viewer/post-processing] Building pipeline', {
       version: pipelineVersion,
-      quality: renderQuality,
+      quality: rawRenderQuality,
+      aoTier,
       outline: outlineEnabled,
       perfDisable,
       projectId,
@@ -476,8 +686,13 @@ const PostProcessingPasses = ({
       resources.layerIndex = layerIndex
       // Temporal AA / FXAA replace MSAA, and the ½-res GTAO gathers from this depth (no multisampled
       // `textureGather`): both want a single-sampled scene pass.
-      const singleSampled = temporalAA || fxaaEnabled || aoTier !== null
-      const scenePass = pass(scene, camera, singleSampled ? { samples: 0 } : undefined)
+      const singleSampled = temporalAA || fxaaEnabled || aoTier !== null || diagnosticAov !== null
+      const scenePass = new IndirectAOScenePass(
+        'color',
+        scene,
+        camera,
+        singleSampled ? { samples: 0 } : undefined,
+      )
       resources.passes.push(scenePass)
       scenePass.setLayers(sceneOnlyLayers)
       const zonePass = new LayerPassNode(layerIndex, camera, ZONE_LAYER, scenePass)
@@ -500,9 +715,7 @@ const PostProcessingPasses = ({
       const hasGeometry = scenePassColor.a
       const contentAlpha = hasGeometry.max(zonePass.a)
 
-      // Composite the zone-pass tint into the base scene so rooms show whether or
-      // not AO is enabled. The AO branch below rebuilds this
-      // composite with the zone tint kept out of the AO (no double-add).
+      // Zone tint bypasses scene lighting and contact shadows.
       const zoneRgb = daylight ? zonePass.rgb.mul(exposureInverse) : zonePass.rgb
       let sceneColor = vec4(
         add(scenePassColor.rgb, zoneRgb),
@@ -521,22 +734,47 @@ const PostProcessingPasses = ({
       setOverlaySceneDepth(overlayDepth)
       const sampleEdgeDepth = createEdgeDepthSampler(scenePassDepth, camera)
       let scenePassNormal: any = null
-      if (needsNormalMRT) {
+      let scenePassLighting: any = null
+      let scenePassBloomMask: any = null
+      if (needsMRT) {
         scenePass.setMRT(
           scenePassMrt({
             output,
-            diffuseColor,
-            normal: packNormalToRGB(normalView),
-            lighting: sceneLightingMask(),
-            ...(temporalAA ? { velocity } : {}),
+            ...(needsAlbedoMRT ? { diffuseColor } : {}),
+            ...(needsNormalMRT ? { normal: packNormalToRGB(normalView) } : {}),
+            ...(needsLightingMRT
+              ? {
+                  lighting: mediumBeauty
+                    ? indirectDiffuseAttachment(scenePass)
+                    : sceneLightingMask(),
+                }
+              : {}),
+            ...(needsBloomMaskMRT ? { bloomMask: sceneLightingMask() } : {}),
+            ...(needsVelocityMRT ? { velocity } : {}),
           }),
         )
-        scenePassNormal = scenePass.getTextureNode('normal')
-      }
-      if (scenePassNormal) {
-        const normalTexture = scenePass.getTexture('normal')
-        normalTexture.type = UnsignedByteType
-        scenePass.getTexture('lighting').type = UnsignedByteType
+        if (needsAlbedoMRT) {
+          scenePass.getTexture('diffuseColor').type = UnsignedByteType
+        }
+        if (needsNormalMRT) {
+          scenePassNormal = scenePass.getTextureNode('normal')
+          scenePass.getTexture('normal').type = UnsignedByteType
+        }
+        if (needsLightingMRT) {
+          scenePassLighting = scenePass.getTextureNode('lighting')
+          // Single-pass contact AO uses this slot for HDR indirect diffuse; Ultra/AOV use the mask.
+          scenePass.getTexture('lighting').type = mediumBeauty ? HalfFloatType : UnsignedByteType
+        }
+        if (needsBloomMaskMRT) {
+          scenePassBloomMask = scenePass.getTextureNode('bloomMask')
+          scenePass.getTexture('bloomMask').type = UnsignedByteType
+        }
+        if (needsVelocityMRT) {
+          // Motion vectors only carry XY NDC deltas: RG16F halves velocity RT bandwidth vs RGBA16F.
+          const velocityTexture = scenePass.getTexture('velocity')
+          velocityTexture.format = RGFormat
+          velocityTexture.type = HalfFloatType
+        }
       }
       // Extract normal from color-encoded texture (GTAO consumes the node form).
       const normalNode = scenePassNormal
@@ -544,24 +782,82 @@ const PostProcessingPasses = ({
         ? sample((uv) => unpackRGBToNormal(normalNode.sample(uv)))
         : null
 
-      // AO: GTAO from the scene pass's depth and normals, blended softly over the whole image
-      // (full resolution on high, ½ on medium).
+      if (daylight)
+        scenePass.contextNode = daylightRoomContext(
+          renderQuality === 'high' && supportsRoomProbes(renderer),
+        )
+      if (daylight && renderQuality === 'high') {
+        scenePass.enableRetainedRoomLighting()
+      }
+      if (
+        !PERF_DRAW_DISABLED &&
+        typeof (renderer as unknown as { compileAsync?: unknown }).compileAsync === 'function'
+      ) {
+        const prewarmer = createBeautyLightingPrewarmer({
+          renderer: renderer as unknown as WebGPURenderer,
+          scene,
+          camera,
+          scenePass,
+          layers: sceneOnlyLayers,
+          invalidate,
+        })
+        const stopRoomMaterials = subscribeRoomMaterials(() => prewarmer.schedule(350))
+        const stopSpotSubscription = subscribeRoomShadowSpots(scene, () => prewarmer.schedule(250))
+        const stopViewerSubscription = useViewer.subscribe((next, previous) => {
+          if (
+            next.geometryRevision !== previous.geometryRevision ||
+            next.selection.levelId !== previous.selection.levelId ||
+            next.levelMode !== previous.levelMode ||
+            next.hideLevelsAboveSelection !== previous.hideLevelsAboveSelection ||
+            next.wallMode !== previous.wallMode ||
+            next.shadows !== previous.shadows
+          ) {
+            prewarmer.schedule(350)
+          }
+        })
+        resources.prewarmer = {
+          dispose() {
+            stopRoomMaterials()
+            stopSpotSubscription()
+            stopViewerSubscription()
+            return prewarmer.dispose()
+          },
+        }
+        scenePass.setOnFirstLiveFrame(() => prewarmer.schedule(250))
+      }
       let temporalDepth: any = null
       let temporalVelocity: any = null
-      if (aoTier && sceneNormal && scenePassDepth) {
-        const aoNode = gtao(scenePassDepth, sceneNormal, camera) as any
-        aoNode.radius.value = 0.6
-        aoNode.thickness.value = 1.2
-        aoNode.distanceExponent.value = 1.4
-        aoNode.samples.value = 16
-        aoNode.resolutionScale = aoTier === 'high' ? 1 : 0.5
-        resources.effects.push(aoNode)
-        const aoBlend = mix(tslFloat(1), aoNode.getTextureNode().sample(screenUV).r, AO_BLEND)
-        sceneColor = vec4(add(scenePassColor.rgb.mul(aoBlend), zoneRgb), contentAlpha)
+      let aoSample: any = null
+      if (aoTier === 'ultra') {
+        aoSample = scenePass.enableIndirectAO()
+      } else if (aoTier === 'high' || aoTier === 'medium') {
+        // When `sceneNormal` is null (daylight High/Medium), GTAONode reconstructs view-space
+        // normals directly from `scenePassDepth`, avoiding both a prepass and a normal MRT.
+        const contact = gtao(scenePassDepth, sceneNormal as never, camera)
+        contact.radius.value = 0.35
+        contact.thickness.value = 0.85
+        contact.samples.value = 16
+        contact.resolutionScale = 0.5
+        resources.effects.push(contact)
+        // Fade contact AO to 1 at far depth (matching Ultra's calibrated 0.9994–0.9998 domain)
+        // so quantized far depth never produces horizon-grazing barcode stripes.
+        const farFade = smoothstep(tslFloat(0.9994), tslFloat(0.9998), sampleEdgeDepth(screenUV))
+        aoSample = mix(contact.getTextureNode().sample(screenUV).r, tslFloat(1), farFade)
+        if (mediumBeauty && scenePassLighting) {
+          const occluded = scenePassLighting.rgb.mul(aoSample.oneMinus().mul(AO_BLEND))
+          sceneColor = vec4(scenePassColor.rgb.sub(occluded).max(0).add(zoneRgb), contentAlpha)
+        }
+      } else if (diagnosticAov === 'ao' && sceneNormal && scenePassDepth) {
+        const aoDiag = gtao(scenePassDepth, sceneNormal, camera) as any
+        aoDiag.radius.value = 0.35
+        aoDiag.thickness.value = 0.85
+        aoDiag.distanceExponent.value = 1.6
+        aoDiag.samples.value = 12
+        aoDiag.resolutionScale = 1
+        resources.effects.push(aoDiag)
+        aoSample = aoDiag.getTextureNode().sample(screenUV).r
       }
-      // The daylight look's room light (windows, lamps, bounce, night spill).
-      if (daylight) scenePass.contextNode = daylightRoomContext()
-      if (temporalAA && !temporalVelocity && scenePassNormal) {
+      if (needsVelocityMRT && !temporalVelocity) {
         temporalDepth = scenePassDepth
         temporalVelocity = scenePass.getTextureNode('velocity')
       }
@@ -586,7 +882,11 @@ const PostProcessingPasses = ({
       // Bloom on the HDR image; the threshold follows exposure so only display-white blooms.
       if (bloomEnabled) {
         // Editor highlights stay out of it (`markHighlight`): they must not haze over the object.
-        const bloomWeight = scenePassNormal ? scenePass.getTextureNode('lighting').g : tslFloat(1)
+        const bloomWeight = scenePassBloomMask
+          ? scenePassBloomMask.g
+          : scenePassLighting
+            ? scenePassLighting.g
+            : tslFloat(1)
         const glow = bloom(
           vec4(sceneColor.rgb.mul(bloomWeight), sceneColor.a),
           DAYLIGHT_BLOOM.strength,
@@ -666,79 +966,55 @@ const PostProcessingPasses = ({
         )
       }
 
-      // Backdrop: world-space view ray per pixel → background / horizon haze /
-      // sky gradient (shared formula in lib/backdrop.ts). The horizon disc
-      // dissolves into the same formula, so backdrop and ground meet
-      // seamlessly exactly where the disc vanishes.
-      const ndc = vec4(
-        screenUV.x.mul(2).sub(1),
-        tslFloat(1).sub(screenUV.y).mul(2).sub(1),
-        1,
-        1,
-      ) as any
-      const viewRay = (camProjInvUniform.current as any).mul(ndc)
-      const worldDir = (camWorldUniform.current as any).mul(vec4(viewRay.xyz, 0)).xyz.normalize()
-      let bgGradient = atmosphere
-        ? atmosphere.skyRadiance(worldDir)
-        : backdropGradient({
-            dirY: worldDir.y,
-            background: bgUniform.current,
-            haze: bgHazeUniform.current,
-            sky: bgSkyUniform.current,
-            skyDeep: bgSkyDeepUniform.current,
-          })
-      if (graded) {
-        bgGradient = gradeRgb(bgGradient)
-      }
-      let sceneComposite = compositeWithOutlines.rgb
-      // Under the ground (the eye below the ground surface) the scene goes to its dark mode: the
-      // sky is the dark theme's backdrop, and what stands far from the shown level dissolves into
-      // it (distance outside the level's box, from the scene pass's own depth; backdrop and fog
-      // meet in one colour per pixel). A noise mask closes over the screen as the eye crosses,
-      // 0 everywhere above the ground, 1 everywhere below.
-      let dive: ReturnType<typeof undergroundDissolve> | null = null
-      if (!transparentBackground) {
-        const grain = undergroundDissolveGrain()
-        dive = undergroundDissolve(screenUV, undergroundAmbianceNode(), grain)
-        // The backdrop follows the earth factor, which is the dark mode's own in the overview and
-        // alone in the walkthrough (looking out of a basement window shows earth, the rooms keep
-        // their light: no fog, no vignette).
-        const earthDive = undergroundDissolve(screenUV, undergroundEarthNode(), grain)
-        const dark = undergroundBackdrop(worldDir.y)
-        // The day's backdrop leaves ahead of the blobs: it greys and dims over the first half of
-        // the crossing, so the anthracite spreads over a neutral grey picture, not a blue sky.
-        const leaving = smoothstep(tslFloat(0), tslFloat(0.5), undergroundEarthNode())
-        const day = saturation(bgGradient, tslFloat(1).sub(leaving)).mul(
-          tslFloat(1).sub(leaving.mul(0.35)),
-        )
-        bgGradient = mix(day, dark, earthDive)
-        const worldPosition = worldPositionFromDepth(
-          scenePassDepth.sample(screenUV).r,
-          camProjInvUniform.current,
-          camWorldUniform.current,
-        )
-        sceneComposite = mix(sceneComposite, dark, undergroundFogAmount(worldPosition).mul(dive))
-      }
-      let composited = mix(bgGradient, sceneComposite, contentAlpha)
+      let { composited, sceneComposite } = buildGuardedCompositedScene({
+        contentAlpha,
+        sceneRgb: compositeWithOutlines.rgb,
+        scenePassDepth,
+        camProjInv: camProjInvUniform.current,
+        camWorld: camWorldUniform.current,
+        atmosphere,
+        backdropUniforms: {
+          background: bgUniform.current,
+          haze: bgHazeUniform.current,
+          sky: bgSkyUniform.current,
+          skyDeep: bgSkyDeepUniform.current,
+        },
+        graded,
+        gradeRgb,
+        transparentBackground,
+      })
       // Temporal AA resolves the whole picture, so silhouettes against the sky are smoothed too.
+      // Materialize `composited` into one RTT shared by TRAA and the sky-passthrough mix so
+      // skyRadiance, bloom, grade, and outlines never evaluate twice per frame.
       // Its history is only valid where the 3×3 neighbourhood holds geometry (open sky, at the far
       // plane, resolves to black), so the sky away from geometry keeps the direct backdrop.
       if (temporalAA && temporalVelocity && temporalDepth) {
-        const temporal = traa(vec4(composited, 1), temporalDepth, temporalVelocity, camera) as any
+        const preTraa = convertToTexture(vec4(composited, 1))
+        resources.effects.push(preTraa)
+        const temporal = traa(preTraa, temporalDepth, temporalVelocity, camera) as any
         resources.effects.push(temporal)
         let nearGeometry: any = contentAlpha
         for (const [x, y] of NEIGHBOURS_3X3) {
           nearGeometry = nearGeometry.max(scenePassColor.offset(ivec2(x, y)).a)
         }
-        composited = mix(composited, temporal.rgb, nearGeometry.greaterThan(0).select(1, 0))
+        composited = mix(preTraa.rgb, temporal.rgb, nearGeometry.greaterThan(0).select(1, 0))
       }
       // The screen's edges close in with it.
-      if (dive) {
-        composited = mix(
-          composited,
-          tslColor(UNDERGROUND_VIGNETTE),
-          undergroundVignette().mul(dive),
-        )
+      if (!transparentBackground) {
+        composited = Fn(([baseRgb]: [any]) => {
+          const out = baseRgb.toVar()
+          If(undergroundAmbianceNode().greaterThan(0), () => {
+            const vignetteDive = undergroundDissolve(
+              screenUV,
+              undergroundAmbianceNode(),
+              undergroundDissolveGrain(),
+            )
+            out.assign(
+              mix(out, tslColor(UNDERGROUND_VIGNETTE), undergroundVignette().mul(vignetteDive)),
+            )
+          })
+          return out
+        })(composited)
       }
       // Display-space picture: tone mapping + colour space, then the daylight vignette (after the
       // tone mapping, as in the reference). Editor overlays are painted on top by their own alpha —
@@ -751,7 +1027,10 @@ const PostProcessingPasses = ({
           .mul(1.35)
           .pow(2.5)
           .mul(DAYLIGHT_GRADE.vignette)
-        displayScene = vec4(displayScene.rgb.mul(tslFloat(1).sub(vignette)), 1)
+        displayScene = vec4(
+          warmDisplayShadows(displayScene.rgb, shadowGain).mul(tslFloat(1).sub(vignette)),
+          1,
+        )
       }
       let finalOutput: ReturnType<typeof premultiplyAlpha> | ReturnType<typeof vec4> = vec4(
         mix(
@@ -768,7 +1047,12 @@ const PostProcessingPasses = ({
           .mul(overlayAlpha)
           .add(sceneComposite.mul(visualAlpha).mul(overlayAlpha.oneMinus()))
           .div(alpha.max(tslFloat(0.00001)))
-        finalOutput = premultiplyAlpha(renderOutput(vec4(straightRgb, alpha)))
+        const display = renderOutput(vec4(straightRgb, alpha))
+        finalOutput = premultiplyAlpha(
+          daylight
+            ? vec4(warmDisplayShadows(display.rgb, shadowGain.mul(overlayAlpha.oneMinus())), alpha)
+            : display,
+        )
       } else if (flatBackground && !atmosphere) {
         const backdrop = flatBackdropOutput({
           background: bgUniform.current,
@@ -786,7 +1070,23 @@ const PostProcessingPasses = ({
       }
 
       // Low tier: FXAA on the display image (no temporal AA, no MSAA).
-      if (fxaaEnabled) finalOutput = fxaa(finalOutput) as any
+      if (fxaaEnabled && diagnosticAov === null) finalOutput = fxaa(finalOutput) as any
+
+      if (diagnosticAov !== null && scenePassNormal && scenePassLighting) {
+        finalOutput = vec4(
+          buildDebugAovDisplayRgb(diagnosticAov, {
+            albedoRgb: needsAlbedoMRT ? scenePass.getTextureNode('diffuseColor').rgb : vec3(0),
+            normalPackedRgb: scenePassNormal.rgb,
+            aoScalar: aoSample ?? tslFloat(1),
+            rawDepth: sampleEdgeDepth(screenUV),
+            hdrRgb: scenePassColor.rgb,
+            lightingMaskRgb: scenePassLighting.rgb,
+            hasGeometry,
+            outputColorSpace: renderer.outputColorSpace,
+          }),
+          tslFloat(1),
+        )
+      }
 
       const renderPipeline = new RenderPipeline(renderer as unknown as WebGPURenderer)
       resources.pipeline = renderPipeline
@@ -831,13 +1131,19 @@ const PostProcessingPasses = ({
     colorGrading,
     flatBackground,
     transparentBackground,
+    rawRenderQuality,
     renderQuality,
+    debugAov,
     whiteBalance,
+    shadowGain,
     exposureInverse,
-    hasArea,
+    // Rebuild only on zero↔non-zero viewport transitions; live resizes are handled in-place by
+    // PassNode, RTTNode, TRAANode, GTAONode, BloomNode, and MergedOutlineNode updateBefore().
+    hasViewportSize,
     zoneLayers,
     sceneOnlyLayers,
     overlayLayers,
+    invalidate,
   ])
 
   // One frame in three steps around the engine's single draw: the render phase eases the
@@ -848,8 +1154,30 @@ const PostProcessingPasses = ({
     if (frame.drawing) finishFrame()
     if (size.width < 1 || size.height < 1) return
 
-    // A capture is working on the shared scene: the canvas keeps its last frame.
-    if (isLiveFrameHeld()) return
+    // A capture is working on the shared scene: keep settled shadow quality and hold last frame.
+    if (isLiveFrameHeld()) {
+      hasPrevCameraRef.current = false
+      setShadowMotionFactor(0)
+      return
+    }
+
+    camera.updateMatrixWorld()
+    const ae = camera.matrixWorld.elements
+    const be = prevCameraWorldRef.current.elements
+    let cameraMoved = false
+    if (hasPrevCameraRef.current) {
+      for (let i = 0; i < 16; i++) {
+        if (Math.abs(ae[i]! - be[i]!) > 1e-5) {
+          cameraMoved = true
+          break
+        }
+      }
+    }
+    prevCameraWorldRef.current.copy(camera.matrixWorld)
+    hasPrevCameraRef.current = true
+
+    const viewerState = useViewer.getState()
+    setShadowMotionFactor(viewerState.cameraDragging || cameraMoved ? 1 : 0)
 
     // `?disable=draw`: nothing downstream wants pixels, and the engine draws nothing. Clear an
     // EMPTY scene instead, as the viewer always has: per-frame vertex/draw cost drops to a
@@ -878,6 +1206,10 @@ const PostProcessingPasses = ({
     bgSkyDeepTarget.current.set(backdrop.skyDeep)
     bgSkyDeepCurrent.current.lerp(bgSkyDeepTarget.current, Math.min(delta, 0.1) * 4)
     bgSkyDeepUniform.current.value.copy(bgSkyDeepCurrent.current)
+    if (isDaylight(atmosphere)) {
+      whiteBalance.value.copy(atmosphere.whiteBalance)
+      shadowGain.value = blueHourGain(atmosphere.elevation)
+    }
     if (
       colorsApart(bgCurrent.current, bgTarget.current) ||
       colorsApart(bgSkyCurrent.current, bgSkyTarget.current) ||
@@ -886,7 +1218,6 @@ const PostProcessingPasses = ({
     ) {
       invalidate()
     }
-    if (isDaylight(atmosphere)) whiteBalance.value.copy(atmosphere.whiteBalance)
     exposureInverse.value = 1 / Math.max(renderer.toneMappingExposure, 1e-3)
     camProjInvUniform.current.value.copy(camera.projectionMatrixInverse)
     camWorldUniform.current.value.copy(camera.matrixWorld)
@@ -1001,6 +1332,7 @@ const PostProcessingPasses = ({
   return null
 }
 
+export { renderDirect }
 export default PostProcessingPasses
 
 /** Whether an easing background colour is still visibly short of its target. */
