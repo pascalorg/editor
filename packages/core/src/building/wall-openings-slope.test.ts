@@ -173,6 +173,30 @@ describe('agents refuse an opening no stretch of a sloped wall can take', () => 
     expect(planned.localX).toBeCloseTo(3.45, 4)
   })
 
+  test('a flat wall too low for an operator box is not said to slope', () => {
+    // 2.1 m leaves under a 0.15 m box in the reveal need 2.25 m; the wall is 2.2 m, flat.
+    const request = {
+      kind: 'door',
+      wallId: 'wall_slope',
+      t: 0.5,
+      width: 1,
+      height: 2.1,
+      doorType: 'sliding',
+      slidingStyle: 'single',
+      operator: 'exposed',
+    } as const
+    let message = ''
+    try {
+      planWallOpening(scene({ height: 2.2 }).nodes as never, request)
+    } catch (error) {
+      if (!isAgentRefusal(error)) throw error
+      expect(error.code).toBe('wall_too_low')
+      message = error.message
+    }
+    expect(message).toContain('operator box')
+    expect(message).not.toContain('slopes')
+  })
+
   test('moving a window or a door', () => {
     expect(refusal(() => move(withOpening(sloped, window(2.4)), 'window_slope'))).toBe(
       'wall_too_low',

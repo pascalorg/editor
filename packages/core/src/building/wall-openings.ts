@@ -568,7 +568,7 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
           height,
           ...(compiled ? { source: scriptSource(compiled, input) } : {}),
         })
-      : { width, height, leafOffsetX: 0 }
+      : { width, height, leafOffsetX: 0, headHeight: 0 }
   const wallLength = lengthOf(wall)
   if (wallLength < size.width)
     refuse(
@@ -653,7 +653,9 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
         size.height,
         nodes as Record<AnyNodeId, AnyNode>,
       )
-  if (!fits) refuseOpeningAboveSlope(wall, nodes, kind, size.width, headroom)
+  // A door with an operator box the wall is too low for is told so, rather than about the slope.
+  const boxed = size.headHeight > 0 || headroom > size.height
+  if (!fits && !boxed) refuseOpeningAboveSlope(wall, nodes, kind, size.width, headroom)
   // Checked where the clamp put the door: under a sloped top it may have slid to the high end.
   if (kind === 'door') {
     const wallHeight =
@@ -668,10 +670,11 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
         'wall_too_low',
         headroom > size.height
           ? `Wall ${wallId} is ${metres(wallHeight)} high, too low for a ${metres(size.height)} door with its operator box over it on the wall face, ${metres(headroom)} in all.`
-          : `Wall ${wallId} is ${metres(wallHeight)} high, too low for a ${metres(size.height)} door.`,
+          : `Wall ${wallId} is ${metres(wallHeight)} high, too low for a ${metres(size.height)} door${size.headHeight > 0 ? ' and its operator box' : ''}.`,
         { wallId, wallHeight, height: headroom },
       )
   }
+  if (!fits) refuseOpeningAboveSlope(wall, nodes, kind, size.width, headroom)
 
   const levelId = wall.parentId
   const siblings = Object.values(nodes).filter((node) => {
