@@ -14,11 +14,24 @@ const publicRequest = (cookie?: string) =>
     headers: { host: 'pascal.example', ...(cookie ? { cookie } : {}) },
   })
 
-test('a loopback host is open without any configuration', () => {
+test('a loopback host is open on a server declared loopback-only', () => {
   const request = new Request('http://pascal.localhost:3002/', {
     headers: { host: 'pascal.localhost:3002' },
   })
-  expect(resolveAuthMode(request, {})).toBe('open')
+  expect(resolveAuthMode(request, { PASCAL_AUTH: 'loopback' })).toBe('open')
+})
+
+test('a loopback Host header alone does not open the editor', () => {
+  for (const host of ['localhost', 'localhost:3002', '127.0.0.1', '[::1]', 'studio.localhost']) {
+    const request = new Request('http://0.0.0.0:3002/', {
+      headers: { host, 'x-forwarded-for': '127.0.0.1', 'x-real-ip': '127.0.0.1' },
+    })
+    expect([host, resolveAuthMode(request, {})]).toEqual([host, 'unconfigured'])
+  }
+})
+
+test('a loopback-only server still refuses a non-loopback Host', () => {
+  expect(resolveAuthMode(publicRequest(), { PASCAL_AUTH: 'loopback' })).toBe('unconfigured')
 })
 
 test('a network host with nothing configured is refused', () => {
