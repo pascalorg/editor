@@ -10,13 +10,13 @@ The root [`LICENSE`](LICENSE) (**MIT License**) covers the source code in this r
 |---|---|---|---|---|---|
 | Source code & procedural geometry | `packages/*`, `apps/*` source, `scripts/*` | [MIT](LICENSE) | Yes | Pascal Group Inc. and contributors | Retain copyright and MIT permission notice |
 | Environment HDRI | `apps/editor/public/hdri/venice_sunset_1k.hdr` | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | Yes | [Poly Haven (`venice_sunset`)](https://polyhaven.com/a/venice_sunset) by Greg Zaal, mirrored via `@react-three/drei` | None required |
-| Web, app & PDF fonts | `apps/editor/public/fonts/*.ttf`, `apps/editor/app/fonts/*.woff`, `packages/editor/src/lib/floorplan/pdf-fonts/*.ttf` | [SIL OFL 1.1](https://openfontlicense.org/) | Yes (bundling, web serving, and PDF embedding allowed; font files may not be sold standalone) | Tokotype (`Plus Jakarta Sans`), Vercel & basement.studio (`Geist`, `Geist Mono`), Google & Red Hat (`Liberation Sans`) | Retain copyright notices and OFL-1.1 text; respect Reserved Font Names on modified derivatives |
-| Synthesized UI, switch & turn sound cues (9 `.mp3` files) | `apps/editor/public/audios/sfx/{turn_done,turn_failed,turn_needs_input,viewer_hover,viewer_select,viewer_deselect,switch_on,switch_off,door_swing}.mp3` | [MIT](LICENSE) | Yes | Generated deterministically by [`scripts/synth-turn-cues.ts`](scripts/synth-turn-cues.ts) and [`scripts/synth-viewer-cues.ts`](scripts/synth-viewer-cues.ts) (using Raphael Salaja's MIT "Minimal" UI sound kit recipes for the five viewer/switch cues) | Retain MIT copyright and permission notices |
+| Web, app & PDF fonts | `apps/editor/public/fonts/*.ttf` (with [`LICENSE-Geist.txt`](apps/editor/public/fonts/LICENSE-Geist.txt), [`LICENSE-PlusJakartaSans.txt`](apps/editor/public/fonts/LICENSE-PlusJakartaSans.txt)), `apps/editor/app/fonts/*.woff` (with [`LICENSE.txt`](apps/editor/app/fonts/LICENSE.txt)), `packages/editor/src/lib/floorplan/pdf-fonts/*.ttf` | [SIL OFL 1.1](https://openfontlicense.org/) | Yes (bundling, web serving, and PDF embedding allowed; font files may not be sold standalone) | Tokotype (`Plus Jakarta Sans`), Vercel & basement.studio (`Geist`, `Geist Mono`), Google & Red Hat (`Liberation Sans`) | Retain exact copyright notices and OFL-1.1 text per font version (see Section 2); respect Reserved Font Names on modified derivatives |
+| Synthesized UI, switch & turn sound cues (9 `.mp3` files) | `apps/editor/public/audios/sfx/{turn_done,turn_failed,turn_needs_input,viewer_hover,viewer_select,viewer_deselect,switch_on,switch_off,door_swing}.mp3` | [MIT](LICENSE) (repo + upstream notice in Section 3) | Yes | Generated deterministically by [`scripts/synth-turn-cues.ts`](scripts/synth-turn-cues.ts) and [`scripts/synth-viewer-cues.ts`](scripts/synth-viewer-cues.ts); five viewer/switch cues derive from Raphael Salaja's MIT [`@web-kits/audio`](https://github.com/raphaelsalaja/audio) "Minimal" kit | Retain both Pascal Group Inc.'s [`LICENSE`](LICENSE) and Raphael Salaja's MIT copyright & permission notice (recorded in [`scripts/synth-viewer-cues.ts`](scripts/synth-viewer-cues.ts) and Section 3) |
 | Recorded / authored sound effects & audio | All other files in `apps/editor/public/audios/**` and `editor.pascal.app/audios/**` | **No licence recorded yet** (owner notice pending) | Not granted yet | Pascal-authored Logic Pro exports and recordings from the Pascal `/next` house | Do not redistribute without Pascal permission; override via `configureViewer({ sfxBaseUrl })` |
 | Procedural urinal item | `apps/editor/public/items/urinal/{model.glb,thumbnail.png,floor-plan.png}` | [MIT](apps/editor/public/items/urinal/README.md) | Yes | Generated procedurally by [`scripts/generate-urinal.py`](scripts/generate-urinal.py) | Retain MIT copyright and permission notice |
-| Bundled & hosted 3D item catalog | All other `apps/editor/public/items/<slug>/` directories and Pascal storage `items/system/<slug>/*` | **No licence recorded yet** (owner notice and per-model provenance pending) | Not granted yet | Synced from Pascal system catalog storage and Blender / glTF authoring pipelines | Do not redistribute without Pascal permission; supply custom catalog items and `configureViewer({ assetsBaseUrl, storageUrl })` |
+| Bundled & hosted 3D item catalog | All other `apps/editor/public/items/<slug>/` directories and Pascal storage `items/system/<slug>/*` | **No licence recorded yet** (owner notice and per-model provenance pending) | Not granted yet | Synced from Pascal system catalog storage and Blender / glTF authoring pipelines | Do not redistribute without Pascal permission; supply custom catalog items, configure `assetsBaseUrl`, and audit/replace any existing absolute URLs in saved scenes |
 | Material & PBR texture library | `apps/editor/public/material/{concrete,fabric,flooring,leather,metal,roofing,siding,wood}/` and `editor.pascal.app/material/*` | **No licence recorded yet** (owner notice and per-material source attribution pending) | Not granted yet | KTX2, WebP, JPG, and PNG PBR maps and swatches built from raw texture sources kept outside git | Do not redistribute without Pascal permission; untextured `colorPreset` / `sceneTheme` and map-less `MATERIAL_CATALOG` finishes are MIT code |
-| Editor & viewer UI icons | `apps/editor/public/icons/**` (`.webp`, `.svg`), `apps/editor/public/cursor.svg`, `public/icons/spawn-point.svg`, and `editor.pascal.app/icons/*` | **No licence recorded yet** (owner notice pending) | Not granted yet | Pascal-authored and AI-generated isometric WebP and SVG UI icons | Do not redistribute without Pascal permission; override viewer UI icons via `configureViewer({ iconsBaseUrl })` |
+| Editor & viewer UI icons | `apps/editor/public/icons/**` (`.webp`, `.svg`), `apps/editor/public/cursor.svg`, `public/icons/spawn-point.svg`, and `editor.pascal.app/icons/*` | **No licence recorded yet** (owner notice pending) | Not granted yet | Pascal-authored and AI-generated isometric WebP and SVG UI icons | Do not redistribute without Pascal permission; `configureViewer({ iconsBaseUrl })` redirects `@pascal-app/viewer/ui` control icons only, while `@pascal-app/editor` panels load root-relative `/icons/*` and `/cursor.svg` from the host |
 | Bundled demo scene | `apps/editor/public/demos/demo_1.json` | **No licence recorded yet** (owner notice pending) | Not granted yet | Pascal sample scene graph referencing `/items/<slug>/model.glb` | Referenced models remain subject to the `items/` status above |
 | Brand logos & scaffold SVGs | `apps/editor/public/pascal*.svg`, `assets/pascal-mark*.{svg,png}`, `skills/.claude-plugin/icon.png`, `skills/.cursor-plugin/pascal-mark-plate.svg`, `apps/editor/public/{next,vercel,turborepo-dark,turborepo-light,file-text,globe,window}.svg` | Trademarks reserved / `create-turbo` starter assets | Trademark use restricted | Pascal Group Inc. (`pascal*` and plugin listing icons), Vercel Inc. (`next`, `vercel`, `turborepo-*`, starter icons) | The MIT code licence does not grant trademark rights in Pascal or Vercel marks |
 | Pascal Next demo recordings & GIFs | `docs/media/next-demo/*.gif` and release MP4s | [CC BY 4.0](docs/media/next-demo/LICENSE.md) | Yes | Pascal Group Inc. | Credit Pascal Group Inc., link CC BY 4.0, and indicate changes; no trademark grant |
@@ -35,22 +35,49 @@ The root [`LICENSE`](LICENSE) (**MIT License**) covers the source code in this r
 
 ### 2. Fonts (`apps/editor/public/fonts/`, `apps/editor/app/fonts/`, `packages/editor/src/lib/floorplan/pdf-fonts/`)
 
-All bundled font files carry embedded OpenType `name` table notices or adjacent licence text placing them under the [**SIL Open Font License, Version 1.1 (OFL-1.1)**](https://openfontlicense.org/):
+Bundled font files are licensed under the [**SIL Open Font License, Version 1.1 (OFL-1.1)**](https://openfontlicense.org/). Because some binaries embed OpenType `name` table notices (`nameID 0`/`13`/`14`) while others omit them, each bundled set is listed separately with its exact copyright notice and licence file:
 
-- `apps/editor/public/fonts/PlusJakartaSans-SemiBold.ttf`: Copyright 2020 The Plus Jakarta Sans Project Authors ([`tokotype/PlusJakartaSans`](https://github.com/tokotype/PlusJakartaSans)), designed by Gumpita Rahayu / Tokotype.
-- `apps/editor/public/fonts/geist-regular.ttf` and `apps/editor/app/fonts/{GeistVF.woff,GeistMonoVF.woff}`: Copyright 2024 The Geist Project Authors ([`vercel/geist-font`](https://github.com/vercel/geist-font)), by Vercel and basement.studio.
-- `packages/editor/src/lib/floorplan/pdf-fonts/{GeistMono-Regular.ttf,GeistMono-Bold.ttf}`: Licensed under OFL-1.1; full text in [`LICENSE-GeistMono.txt`](packages/editor/src/lib/floorplan/pdf-fonts/LICENSE-GeistMono.txt).
-- `packages/editor/src/lib/floorplan/pdf-fonts/{LiberationSans-Regular.ttf,LiberationSans-Bold.ttf}`: Digitized data Copyright 2010 Google Corporation and Copyright 2012 Red Hat, Inc. ([`liberationfonts/liberation-fonts`](https://github.com/liberationfonts/liberation-fonts)), with Reserved Font Names `Arimo`, `Tinos`, `Cousine`, and `Liberation`; full text in [`LICENSE-LiberationSans.txt`](packages/editor/src/lib/floorplan/pdf-fonts/LICENSE-LiberationSans.txt).
+- **`apps/editor/app/fonts/{GeistVF.woff,GeistMonoVF.woff}`** (Geist & Geist Mono variable fonts, Version `1.200`, loaded in [`apps/editor/app/layout.tsx`](apps/editor/app/layout.tsx)): These WOFF binaries do **not** embed OpenType copyright or licence records (`nameID 0`, `13`, or `14`). Their exact upstream OFL-1.1 notice from [`vercel/geist-font@1.2.0`](https://github.com/vercel/geist-font/blob/1.2.0/LICENSE.txt) (`Copyright (c) 2023 Vercel, in collaboration with basement.studio`) is bundled adjacent in [`apps/editor/app/fonts/LICENSE.txt`](apps/editor/app/fonts/LICENSE.txt).
+- **`apps/editor/public/fonts/geist-regular.ttf`** (Geist Regular, Version `1.401`): Embeds OpenType `nameID 0` (`Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font.git)`) and the short `nameID 13` OFL-1.1 summary. The full upstream OFL-1.1 text from [`vercel/geist-font`](https://github.com/vercel/geist-font/blob/main/LICENSE.txt) (`Copyright (c) 2023 Vercel, in collaboration with basement.studio`) is bundled adjacent in [`apps/editor/public/fonts/LICENSE-Geist.txt`](apps/editor/public/fonts/LICENSE-Geist.txt).
+- **`apps/editor/public/fonts/PlusJakartaSans-SemiBold.ttf`** (Version `2.071`): Embeds OpenType `nameID 0` (`Copyright 2020 The Plus Jakarta Sans Project Authors (https://github.com/tokotype/PlusJakartaSans)`) and the short `nameID 13` OFL-1.1 summary, designed by Gumpita Rahayu / Tokotype. The full upstream OFL-1.1 text is bundled adjacent in [`apps/editor/public/fonts/LICENSE-PlusJakartaSans.txt`](apps/editor/public/fonts/LICENSE-PlusJakartaSans.txt).
+- **`packages/editor/src/lib/floorplan/pdf-fonts/{GeistMono-Regular.ttf,GeistMono-Bold.ttf}`** (Version `1.700`): Embed OpenType `nameID 0` (`Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font.git)`) and `nameID 13` (SIL OFL 1.1), with the full upstream OFL-1.1 notice (`Copyright (c) 2023 Vercel, in collaboration with basement.studio`) in [`LICENSE-GeistMono.txt`](packages/editor/src/lib/floorplan/pdf-fonts/LICENSE-GeistMono.txt).
+- **`packages/editor/src/lib/floorplan/pdf-fonts/{LiberationSans-Regular.ttf,LiberationSans-Bold.ttf}`** (Version `1.07.4`): Full OFL-1.1 text in [`LICENSE-LiberationSans.txt`](packages/editor/src/lib/floorplan/pdf-fonts/LICENSE-LiberationSans.txt) (`Digitized data copyright (c) 2010 Google Corporation` with Reserved Font Names `Arimo`, `Tinos`, and `Cousine`; `Copyright (c) 2012 Red Hat, Inc.` with Reserved Font Name `Liberation`; [`liberationfonts/liberation-fonts`](https://github.com/liberationfonts/liberation-fonts)).
 
 **Commercial / SaaS & attribution**: OFL-1.1 permits bundling, web font serving, and PDF embedding in commercial and SaaS software, provided the font files are not sold by themselves, copyright and OFL-1.1 notices are preserved when redistributing font files, and modified font derivatives do not use Reserved Font Names without permission.
 
 ### 3. Sound effects & audio (`apps/editor/public/audios/`)
 
 - **MIT-licensed procedurally synthesized cues (9 `.mp3` files)**:
-  - `turn_done.mp3`, `turn_failed.mp3`, `turn_needs_input.mp3`: Rendered deterministically from sine partials with `ffmpeg` by [`scripts/synth-turn-cues.ts`](scripts/synth-turn-cues.ts) (`#1056`).
-  - `viewer_hover.mp3`, `viewer_select.mp3`, `viewer_deselect.mp3`, `switch_on.mp3`, `switch_off.mp3`: Rendered deterministically with `ffmpeg` by [`scripts/synth-viewer-cues.ts`](scripts/synth-viewer-cues.ts) (`#1227`) from the MIT-licensed "Minimal" UI sound kit recipes by Raphael Salaja.
-  - `door_swing.mp3`: Rendered deterministically from band-passed noise with `ffmpeg` by [`scripts/synth-viewer-cues.ts`](scripts/synth-viewer-cues.ts) (`#1227`).
-  - These nine files are covered by the repository's [MIT licence](LICENSE) (together with Raphael Salaja's MIT notice for the Minimal UI recipes) and may be used in commercial and SaaS applications.
+  - **Pascal-authored cues (4 files, covered by root [`LICENSE`](LICENSE))**:
+    - `turn_done.mp3`, `turn_failed.mp3`, `turn_needs_input.mp3`: Rendered deterministically from sine partials with `ffmpeg` by [`scripts/synth-turn-cues.ts`](scripts/synth-turn-cues.ts) (`#1056`).
+    - `door_swing.mp3`: Rendered deterministically from band-passed noise with `ffmpeg` by [`scripts/synth-viewer-cues.ts`](scripts/synth-viewer-cues.ts) (`#1227`).
+  - **Derived from Raphael Salaja's "Minimal" UI sound kit (5 files, MIT)**:
+    - `viewer_hover.mp3`, `viewer_select.mp3`, `viewer_deselect.mp3`, `switch_on.mp3`, `switch_off.mp3`: Rendered deterministically with `ffmpeg` by [`scripts/synth-viewer-cues.ts`](scripts/synth-viewer-cues.ts) (`#1227`) from the "Minimal" sound patch in Raphael Salaja's [`@web-kits/audio`](https://github.com/raphaelsalaja/audio/blob/main/LICENSE) repository.
+    - Upstream MIT copyright and permission notice (also recorded in [`scripts/synth-viewer-cues.ts`](scripts/synth-viewer-cues.ts)):
+      ```text
+      MIT License
+
+      Copyright (c) 2026 Raphael Salaja
+
+      Permission is hereby granted, free of charge, to any person obtaining a copy
+      of this software and associated documentation files (the "Software"), to deal
+      in the Software without restriction, including without limitation the rights
+      to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+      copies of the Software, and to permit persons to whom the Software is
+      furnished to do so, subject to the following conditions:
+
+      The above copyright notice and this permission notice shall be included in all
+      copies or substantial portions of the Software.
+
+      THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+      IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+      FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+      AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+      LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+      OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+      SOFTWARE.
+      ```
+  - Commercial and SaaS redistribution of these nine files is permitted under MIT provided both Pascal Group Inc.'s [`LICENSE`](LICENSE) and (for the five viewer/switch cues) Raphael Salaja's MIT copyright and permission notice above are retained.
 - **Recorded and DAW-authored audio (all other files in `apps/editor/public/audios/**`, licence notice pending)**:
   - Every other audio or project file under `apps/editor/public/audios/` (and hosted `editor.pascal.app/audios/`), including the `/next` house door, garage, and shutter recordings (`door_close.mp3`, `door_open.mp3`, `garage_door.mp3`, `shutters_close.mp3`, `shutters_open.mp3`), the editor UI/tool/terrain cues and Logic Pro sidecar (`grid_snap*.mp3`, `grid_snap.mamd`, `item_*.mp3`, `menu_*.mp3`, `paint_apply.mp3`, `resize_*.mp3`, `snapshot_capture.mp3`, `structure_*.mp3`, `success.mp3`, `terrain_*.mp3`), and any hosted community radio streams.
   - No standalone redistribution licence has been recorded yet for these files. Do not treat them as covered by the code's MIT licence.
@@ -83,15 +110,20 @@ Published npm packages (`@pascal-app/core`, `@pascal-app/nodes`, `@pascal-app/vi
 
 However, when unconfigured, `@pascal-app/viewer` resolves relative asset, icon, and sound URLs against `https://editor.pascal.app` ([`packages/viewer/src/lib/viewer-config.ts`](packages/viewer/src/lib/viewer-config.ts)), and `@pascal-app/editor`'s default item picker ([`packages/editor/src/components/ui/item-catalog/catalog-items.tsx`](packages/editor/src/components/ui/item-catalog/catalog-items.tsx)) references Pascal's public Supabase storage bucket.
 
-If you embed `@pascal-app/viewer` or `@pascal-app/editor` in a commercial or SaaS product, configure all four asset origins at bootstrap (and supply your own item catalog when mounting `@pascal-app/editor`) so your host serves only assets you have licensed or authored:
+### 1. Viewer runtime configuration (`configureViewer`)
+
+Configure `@pascal-app/viewer` at bootstrap to redirect relative asset, sound, viewer-control icon, and decoder URLs to your own origins:
 
 ```ts
 import { configureViewer } from '@pascal-app/viewer'
 
 configureViewer({
   assetsBaseUrl: 'https://assets.example.com',
+  // Used only by texture-reference.ts to recognise your storage origin when
+  // stamping/validating PascalTextureRef metadata; does not rewrite or block URLs.
   storageUrl: 'https://storage.example.com',
   sfxBaseUrl: 'https://assets.example.com/audios/sfx',
+  // Redirects @pascal-app/viewer/ui control icons only (viewer-controls-bar.tsx).
   iconsBaseUrl: 'https://assets.example.com/icons',
   // Optional self-hosted Draco (Apache-2.0) and Basis Universal (Apache-2.0) decoders:
   decoders: {
@@ -101,5 +133,16 @@ configureViewer({
 })
 ```
 
+- **`NEXT_PUBLIC_*` fallback limit**: Setting `NEXT_PUBLIC_ASSETS_CDN_URL` and `NEXT_PUBLIC_SUPABASE_URL` in a Next.js host only configures the fallback `assetsBaseUrl` and `storageUrl` in [`getViewerConfig()`](packages/viewer/src/lib/viewer-config.ts). It does **not** redirect `sfxBaseUrl` (`https://editor.pascal.app/audios/sfx`), `iconsBaseUrl` (`https://editor.pascal.app/icons`), or the hardcoded storage URLs in `@pascal-app/editor`'s built-in `CATALOG_ITEMS`. Always pass explicit `sfxBaseUrl` and `iconsBaseUrl` values to `configureViewer(...)` (as [`apps/editor/lib/bootstrap.ts`](apps/editor/lib/bootstrap.ts) does) or avoid initializing `@pascal-app/viewer/sfx` and `@pascal-app/viewer/ui` against Pascal's default CDN.
+- **What `storageUrl` does (and does not do)**: In [`packages/viewer/src/lib/texture-reference.ts`](packages/viewer/src/lib/texture-reference.ts), `storageUrl` is only used to recognise storage origins when stamping and validating `PascalTextureRef` texture metadata (`library-material`, `item-glb`, `project-asset`). It does **not** rewrite or block remote asset URLs.
+
+### 2. Existing absolute URLs in saved or imported scenes
+
 > [!IMPORTANT]
-> Setting `NEXT_PUBLIC_ASSETS_CDN_URL` and `NEXT_PUBLIC_SUPABASE_URL` in a Next.js host only configures the fallback `assetsBaseUrl` and `storageUrl` in [`getViewerConfig()`](packages/viewer/src/lib/viewer-config.ts). It does **not** redirect `sfxBaseUrl` (`https://editor.pascal.app/audios/sfx`), `iconsBaseUrl` (`https://editor.pascal.app/icons`), or the hardcoded storage URLs in `@pascal-app/editor`'s built-in `CATALOG_ITEMS`. Always pass explicit `sfxBaseUrl` and `iconsBaseUrl` values to `configureViewer(...)` (as [`apps/editor/lib/bootstrap.ts`](apps/editor/lib/bootstrap.ts) does) or avoid initializing `@pascal-app/viewer/sfx` and `@pascal-app/viewer/ui` against Pascal's default CDN.
+> Setting the four origins in `configureViewer(...)` and replacing the default item catalog does **not** guarantee that only host-licensed assets will load.
+
+[`resolveAssetUrl`](packages/viewer/src/lib/asset-url.ts) and [`resolveCdnUrl`](packages/viewer/src/lib/asset-url.ts) pass any absolute `http://` or `https://` URL through unchanged, and [`packages/nodes/src/item/renderer.tsx`](packages/nodes/src/item/renderer.tsx) loads each saved `node.asset.src` through `resolveCdnUrl`. As a result, any saved or imported scene originally authored with the default catalog (or containing third-party URLs) will still fetch those absolute model or texture URLs directly. Before loading or rendering untrusted or migrated scenes in a commercial product, **audit, rewrite/replace, or reject** any existing absolute `http(s)` references that point outside your approved origins.
+
+### 3. Editor host-served assets (`@pascal-app/editor`)
+
+`configureViewer({ iconsBaseUrl })` only redirects `@pascal-app/viewer/ui`'s control bar ([`packages/viewer/src/ui/components/viewer-controls-bar.tsx`](packages/viewer/src/ui/components/viewer-controls-bar.tsx)). By contrast, `@pascal-app/editor` panels and toolbars (for example [`structure-tools.tsx`](packages/editor/src/components/ui/action-menu/structure-tools.tsx), [`furnish-tools.tsx`](packages/editor/src/components/ui/action-menu/furnish-tools.tsx), [`camera-actions.tsx`](packages/editor/src/components/ui/action-menu/camera-actions.tsx), and [`floorplan-panel.tsx`](packages/editor/src/components/editor/floorplan-panel.tsx)) load root-relative assets such as `/icons/floor.webp`, `/icons/wall.webp`, and `/cursor.svg` directly from the host application's public root. When self-hosting `@pascal-app/editor`, keep viewer runtime configuration separate from these host-served editor assets: supply your own licensed replacements at `/icons/*` and `/cursor.svg` (and replace the default `CATALOG_ITEMS` item picker), or replace those editor UI surfaces.

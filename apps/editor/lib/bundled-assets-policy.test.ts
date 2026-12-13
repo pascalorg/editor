@@ -72,6 +72,19 @@ export function headingSlugs(markdown: string): Set<string> {
   return slugs
 }
 
+function listFilesRecursive(dir: string, prefix = ''): string[] {
+  const results: string[] = []
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name
+    if (entry.isDirectory()) {
+      results.push(...listFilesRecursive(join(dir, entry.name), rel))
+    } else if (entry.isFile()) {
+      results.push(rel)
+    }
+  }
+  return results.sort()
+}
+
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
 }
@@ -174,7 +187,7 @@ describe('bundled assets licence notice (ASSETS.md)', () => {
     for (const entry of entries) {
       if (entry.isDirectory()) {
         const boundary = new RegExp(
-          `apps/editor/public/${escapeRegExp(entry.name)}(?=[/\`\\s*)]|$)`,
+          `apps/editor/public/${escapeRegExp(entry.name)}(?=[/\`\\s)]|$)`,
           'u',
         )
         expect([entry.name, boundary.test(assetsDoc)]).toEqual([entry.name, true])
@@ -192,7 +205,7 @@ describe('bundled assets licence notice (ASSETS.md)', () => {
     for (const audioEntry of readdirSync(join(publicRoot, 'audios'), { withFileTypes: true })) {
       if (!audioEntry.isDirectory()) continue
       const audioBoundary = new RegExp(
-        `apps/editor/public/audios/${escapeRegExp(audioEntry.name)}(?=[/\`\\s*)]|$)`,
+        `apps/editor/public/audios/${escapeRegExp(audioEntry.name)}(?=[/\`\\s)]|$)`,
         'u',
       )
       const covered =
@@ -201,7 +214,80 @@ describe('bundled assets licence notice (ASSETS.md)', () => {
     }
   })
 
-  it('keeps the MIT synthesized SFX list in sync with scripts/synth-*.ts and public/audios/sfx', () => {
+  it('locks exact file lists for every verified open-licensed asset group so new files require review', () => {
+    const verifiedGroups: Record<string, string[]> = {
+      'apps/editor/public/hdri': ['venice_sunset_1k.hdr'],
+      'apps/editor/public/fonts': [
+        'LICENSE-Geist.txt',
+        'LICENSE-PlusJakartaSans.txt',
+        'PlusJakartaSans-SemiBold.ttf',
+        'geist-regular.ttf',
+      ],
+      'apps/editor/app/fonts': ['GeistMonoVF.woff', 'GeistVF.woff', 'LICENSE.txt'],
+      'packages/editor/src/lib/floorplan/pdf-fonts': [
+        'GeistMono-Bold.ttf',
+        'GeistMono-Regular.ttf',
+        'LICENSE-GeistMono.txt',
+        'LICENSE-LiberationSans.txt',
+        'LiberationSans-Bold.ttf',
+        'LiberationSans-Regular.ttf',
+      ],
+      'apps/editor/public/items/urinal': [
+        'README.md',
+        'floor-plan.png',
+        'model.glb',
+        'thumbnail.png',
+      ],
+      'docs/media/next-demo': [
+        'LICENSE.md',
+        'README.md',
+        'cutview.gif',
+        'environment.gif',
+        'exploded.gif',
+        'interactions.gif',
+        'walkthrough.gif',
+        'xray.gif',
+      ],
+    }
+
+    for (const [relDir, expectedFiles] of Object.entries(verifiedGroups)) {
+      const actualFiles = listFilesRecursive(join(repoRoot, relDir))
+      expect([relDir, actualFiles]).toEqual([relDir, expectedFiles])
+    }
+
+    // Verify adjacent OFL-1.1 notice for bundled Geist WOFF files (which omit embedded nameID 0/13/14).
+    const appFontsLicense = readFileSync(
+      join(repoRoot, 'apps/editor/app/fonts/LICENSE.txt'),
+      'utf8',
+    )
+    const pdfGeistLicense = readFileSync(
+      join(repoRoot, 'packages/editor/src/lib/floorplan/pdf-fonts/LICENSE-GeistMono.txt'),
+      'utf8',
+    )
+    expect(appFontsLicense).toBe(pdfGeistLicense)
+    expect(appFontsLicense).toContain(
+      'Copyright (c) 2023 Vercel, in collaboration with basement.studio',
+    )
+    expect(appFontsLicense).toContain('SIL OPEN FONT LICENSE Version 1.1')
+
+    // Verify full OFL-1.1 license files bundled adjacent to apps/editor/public/fonts/*.ttf.
+    const publicGeistLicense = readFileSync(
+      join(repoRoot, 'apps/editor/public/fonts/LICENSE-Geist.txt'),
+      'utf8',
+    )
+    expect(publicGeistLicense).toBe(pdfGeistLicense)
+
+    const publicJakartaLicense = readFileSync(
+      join(repoRoot, 'apps/editor/public/fonts/LICENSE-PlusJakartaSans.txt'),
+      'utf8',
+    )
+    expect(publicJakartaLicense).toContain(
+      'Copyright 2020 The Plus Jakarta Sans Project Authors (https://github.com/tokotype/PlusJakartaSans)',
+    )
+    expect(publicJakartaLicense).toContain('SIL OPEN FONT LICENSE Version 1.1')
+  })
+
+  it('keeps the MIT synthesized SFX list and upstream Raphael Salaja MIT notice in sync', () => {
     const turnScript = readFileSync(join(repoRoot, 'scripts/synth-turn-cues.ts'), 'utf8')
     const viewerScript = readFileSync(join(repoRoot, 'scripts/synth-viewer-cues.ts'), 'utf8')
     const scriptedFiles = [
@@ -224,9 +310,26 @@ describe('bundled assets licence notice (ASSETS.md)', () => {
       'viewer_select.mp3',
     ])
 
+    // Two-way equality: ASSETS.md summary row must neither miss a scripted cue nor over-claim an
+    // unlicensed cue from apps/editor/public/audios/sfx as MIT.
+    const sfxBraceMatch = assetsDoc.match(/apps\/editor\/public\/audios\/sfx\/\{([^}]+)\}\.mp3/u)
+    expect(sfxBraceMatch).not.toBeNull()
+    const documentedMitSfx = sfxBraceMatch![1]!
+      .split(',')
+      .map((stem) => `${stem.trim()}.mp3`)
+      .sort()
+    expect(documentedMitSfx).toEqual(scriptedFiles)
+
     for (const cue of scriptedFiles) {
       expect(existsSync(join(repoRoot, 'apps/editor/public/audios/sfx', cue))).toBe(true)
       expect(assetsDoc).toContain(`\`${cue}\``)
+    }
+
+    // Filenames alone do not establish a licence: verify the upstream MIT notice is recorded in
+    // both scripts/synth-viewer-cues.ts and ASSETS.md.
+    for (const text of [viewerScript, assetsDoc]) {
+      expect(text).toContain('Copyright (c) 2026 Raphael Salaja')
+      expect(text).toContain('Permission is hereby granted, free of charge')
     }
   })
 
