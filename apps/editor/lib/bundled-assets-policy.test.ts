@@ -377,6 +377,8 @@ describe('bundled assets licence notice (ASSETS.md)', () => {
         'walkthrough.gif',
         'xray.gif',
       ],
+      // ASSETS.md documents these synthetic fixtures as MIT; real-world sample models live elsewhere.
+      'packages/ifc-converter/tests/fixtures': ['beams.ifc', 'handedness.ifc', 'wall-extents.ifc'],
     }
 
     for (const [relDir, expectedFiles] of Object.entries(verifiedGroups)) {
@@ -425,6 +427,23 @@ describe('bundled assets licence notice (ASSETS.md)', () => {
     expect(pdfLiberationLicense).toContain('Copyright (c) 2012 Red Hat, Inc.')
     expect(pdfLiberationLicense).toContain('with Reserved Font Name Liberation.')
     expect(pdfLiberationLicense).toContain('SIL OPEN FONT LICENSE Version 1.1')
+
+    // Pin each notice's full text so a truncated or edited licence fails; CRLF checkouts hash the same.
+    const geistOflSha256 = '930853ee1daa68554d9e35c8a9175affb74f699fad9a5da6ee5ebe76379d9137'
+    const expectedLicenseTexts: Record<string, string> = {
+      'apps/editor/app/fonts/LICENSE.txt': geistOflSha256,
+      'apps/editor/public/fonts/LICENSE-Geist.txt': geistOflSha256,
+      'apps/editor/public/fonts/LICENSE-PlusJakartaSans.txt':
+        '995c7199cab65954f545996326755daee7b63cc6b42b06c13da1f9502ab08a99',
+      'packages/editor/src/lib/floorplan/pdf-fonts/LICENSE-GeistMono.txt': geistOflSha256,
+      'packages/editor/src/lib/floorplan/pdf-fonts/LICENSE-LiberationSans.txt':
+        '93fed46019c38bbe566b479d22148e2e8a1e85ada614accb0211c37b2c61c19b',
+    }
+    for (const [relPath, sha256] of Object.entries(expectedLicenseTexts)) {
+      const text = readFileSync(join(repoRoot, relPath), 'utf8').replaceAll('\r\n', '\n')
+      const actual = createHash('sha256').update(text).digest('hex')
+      expect([relPath, actual]).toEqual([relPath, sha256])
+    }
 
     // Pin SHA-256 digests and embedded OpenType name table records (nameID 0/5/13) across every
     // bundled font binary so swapping in a differently licensed version (such as GPLv2 Liberation 1.x) fails.
