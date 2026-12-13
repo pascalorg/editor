@@ -1,4 +1,9 @@
-import { FenceGateNode, FenceOpeningNode, storedPlacementFrame } from '@pascal-app/core'
+import {
+  type BatchableConfig,
+  FenceGateNode,
+  FenceOpeningNode,
+  storedPlacementFrame,
+} from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 
 import { AnimationClip, type Object3D, QuaternionKeyframeTrack } from 'three'
@@ -7,6 +12,13 @@ import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildFenceFeatureFloorplan } from './floorplan'
 import { buildFenceFeatureGeometry } from './geometry'
 import { fenceGateMechanism } from './mechanism'
+import { isFenceGateSwinging } from './walk-pose'
+
+// A swinging gate rebuilds every frame; the rebuild that lands it joins the batch again.
+const fenceGateBatchable: BatchableConfig = {
+  ...staticBatchable,
+  excluded: (node) => isFenceGateSwinging(node.id),
+}
 
 function bakeFenceGateClip(id: string, object: Object3D): AnimationClip | null {
   const tracks: QuaternionKeyframeTrack[] = []
@@ -41,10 +53,14 @@ export const fenceGateRenderDefinition: NodeRenderDefinition<
     exterior: true,
     selectable: { hitVolume: 'bbox' as const },
     deletable: true,
-    batchable: staticBatchable,
+    batchable: fenceGateBatchable,
     mechanism: fenceGateMechanism,
   },
   geometry: buildFenceFeatureGeometry,
+  system: {
+    module: () => import('./system'),
+    priority: 2,
+  },
   kind: 'fence-gate',
   extensions: { 'pascal:viewer': { family: 'site' } },
   schema: FenceGateNode,

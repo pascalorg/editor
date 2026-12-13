@@ -2260,6 +2260,12 @@ export type MechanismCapability = {
   verb?: 'open' | 'run'
   /** Action-menu glyph: openable kinds show their own instead of Play/Stop. */
   icon?: 'door' | 'window'
+  /**
+   * `false`: the editor's action menu leaves out the generic Open/Close (or Play/Stop) button,
+   * because the kind's own action-menu contribution operates the node there (a gate's button
+   * saves its open angle). The walkthrough and the viewer's callout still run the mechanism.
+   */
+  actionMenu?: false
 }
 
 export type NodeQuickActionIcon = 'add-left' | 'add-right' | 'add' | 'convert'
