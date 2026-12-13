@@ -20,6 +20,7 @@ export {
   ALLOWED_SCHEMES,
   type AllowedOriginIssue,
   AssetUrl,
+  allowedAssetUrl,
   allowedOriginsFrom,
   parseAllowedOrigins,
 } from './asset-url'

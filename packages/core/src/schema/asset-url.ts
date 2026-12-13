@@ -178,5 +178,10 @@ export const AssetUrl = z.string().refine(isAllowedAssetUrl, {
 
 export type AssetUrl = z.infer<typeof AssetUrl>
 
+/** `url` when {@link AssetUrl} accepts it, otherwise `undefined`. */
+export function allowedAssetUrl(url: unknown): string | undefined {
+  return typeof url === 'string' && isAllowedAssetUrl(url) ? url : undefined
+}
+
 // re-export the scheme allowlist for documentation / downstream validators
 export { ALLOWED_SCHEMES }
