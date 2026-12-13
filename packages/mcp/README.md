@@ -308,12 +308,14 @@ one too large for a single call, by reference with `payloadFile` — the
 `fileId` of a JSON project file holding it (a string, 1–128 characters).
 `payload` and `payloadFile` are mutually exclusive (`payload_twice`).
 
-Both forms need a `GeometryScriptHost` passed as `geometryScripts` and an
-active scene: without a host, `author_scene` refuses with
-`scripts_unavailable` before looking at either payload form; without an open
-scene, with `no_active_scene`. Reading a `payloadFile` additionally requires
-the host to supply a `readFile` callback (`ProjectFileReader` from
-`@pascal-app/core/agent-operations`) to `createPascalMcpServer`/`registerTools`:
+Arguments that fail `author_scene`'s input schema are refused with
+`invalid_input` before any of this runs. Past that, both forms need a
+`GeometryScriptHost` passed as `geometryScripts` and an active scene: without
+a host, `author_scene` refuses with `scripts_unavailable` before looking at
+either payload form; without an open scene, with `no_active_scene`. Reading a
+`payloadFile` additionally requires the host to supply a `readFile` callback
+(`ProjectFileReader` from `@pascal-app/core/agent-operations`) to
+`createPascalMcpServer`/`registerTools`:
 
 ```ts
 import { createPascalMcpServer } from '@pascal-app/mcp'
@@ -333,12 +335,13 @@ const server = createPascalMcpServer({
 
 Without a `readFile` host, `author_scene` refuses `payloadFile` with
 `files_unavailable`; a plain `payload` still works. `author_scene` calls
-`readFile` with the file's `projectId` and `fileId`, a 32 MiB `maxBytes`
-(`PAYLOAD_FILE_MAX_BYTES`) and its `signal`; the host owns enforcing that cap
+`readFile` with the active scene's `projectId` (or `undefined`), the supplied
+`fileId`, a 32 MiB `maxBytes` (`PAYLOAD_FILE_MAX_BYTES`) and the
+`GeometryScriptHost`'s own optional `signal`; the host owns enforcing that cap
 and must resolve with the file's bytes as a `Uint8Array` (or throw/refuse if
-it's missing or too large). The bytes are then parsed as JSON: invalid JSON,
-or a payload that doesn't match `author_scene`'s schema, is refused with
-`payload_invalid`; any other error reading the file is refused with
+it's missing or too large). The bytes are then parsed as JSON: a `SyntaxError`
+while reading or parsing, or a payload that fails `author_scene`'s schema, is
+refused with `payload_invalid`; any other read error is refused with
 `conversion_failed` (a structured refusal the host throws, such as
 `files_unavailable`, keeps its own code instead). Passing nonempty `edits`
 alongside a `payload` or `payloadFile` is refused with `edits_with_payload` —

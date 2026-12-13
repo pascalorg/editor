@@ -44,10 +44,11 @@ const wall = WallNode.parse({
 // single-pitch roof): `endHeightOffset` is an optional signed offset in
 // metres (default 0) from the wall's resolved top, applied only at its
 // `end` point — positive raises `end`, negative lowers it — and interpolated
-// linearly along the start-to-end chord. The clamp that keeps the wall's
-// lower end at or above 1 cm is applied during height resolution
-// (`resolveWallTop`/`clampWallEndHeightOffset`), not at parse time:
-// `WallNode.parse` keeps the authored offset as given, unclamped.
+// linearly along the start-to-end chord. A negative offset is clamped so it
+// can't lower the end below 1 cm (or lower a body that's already under 1 cm
+// any further) — it never raises one. The clamp is applied during height
+// resolution (`resolveWallTop`/`clampWallEndHeightOffset`), not at parse
+// time: `WallNode.parse` keeps the authored offset as given, unclamped.
 const kneeWall = WallNode.parse({
   start: [0, 0],
   end: [5, 0],
