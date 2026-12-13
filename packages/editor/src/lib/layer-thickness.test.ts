@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { ROOF_BUILD_UP_PRESETS, roofBuildUpDepths } from '@pascal-app/core'
-import { formatLayerDepth, formatLayerThickness } from './layer-thickness'
+import { formatLayerDepth, formatLayerThickness, parseLayerThickness } from './layer-thickness'
 
 const IN = 0.0254
 
@@ -19,4 +19,13 @@ test('summed depths read as fractions to the 1/16", like the deck beside them', 
 test('a typed thickness still reads back as typed', () => {
   expect(formatLayerThickness((7 / 16) * IN, 'imperial')).toBe('7/16"')
   expect(formatLayerThickness(0.0111, 'imperial')).toBe('0.437"')
+})
+
+// Clearing the number out of `12 mm` or `5/8"` leaves only the unit, which is no thickness.
+test('a unit with no number is refused, not read as zero', () => {
+  for (const raw of ['mm', ' mm', '"', 'in', "'", 'm']) {
+    expect(parseLayerThickness(raw, 'metric')).toBeNull()
+    expect(parseLayerThickness(raw, 'imperial')).toBeNull()
+  }
+  expect(parseLayerThickness('12mm', 'metric')).toBe(0.012)
 })
