@@ -1,3 +1,5 @@
+import { isIPv4, isIPv6 } from 'node:net'
+
 /**
  * Request throttling helpers shared by the login route and the scene API.
  *
@@ -33,8 +35,41 @@ export function trustedClientAddress(
     .split(',')
     .map((entry) => entry.trim())
   if (chain.length < hops) return null
-  const address = chain[chain.length - hops]
-  return address && address.length <= 64 ? address : null
+  return clientKey(chain[chain.length - hops] ?? '')
+}
+
+/**
+ * IPv4 addresses as is; IPv6 addresses by their /64 prefix, since one host
+ * usually holds a whole /64 and could otherwise rotate into a fresh budget per
+ * request. Anything that is not an IP address is not trusted.
+ */
+function clientKey(address: string): string | null {
+  if (isIPv4(address)) return address
+  if (!isIPv6(address)) return null
+  const hextets = expandIPv6(address)
+  const mapped = hextets.slice(0, 5).every((part) => part === 0) && hextets[5] === 0xffff
+  if (mapped) {
+    const [high = 0, low = 0] = hextets.slice(6)
+    return [high >> 8, high & 0xff, low >> 8, low & 0xff].join('.')
+  }
+  return `${hextets
+    .slice(0, 4)
+    .map((part) => part.toString(16))
+    .join(':')}::/64`
+}
+
+function expandIPv6(address: string): number[] {
+  let text = address.toLowerCase()
+  const dotted = /(\d+\.\d+\.\d+\.\d+)$/.exec(text)?.[1]
+  if (dotted) {
+    const [a = 0, b = 0, c = 0, d = 0] = dotted.split('.').map(Number)
+    text = `${text.slice(0, -dotted.length)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`
+  }
+  const [head = '', tail] = text.split('::')
+  const parse = (part: string) => (part ? part.split(':').map((h) => Number.parseInt(h, 16)) : [])
+  const left = parse(head)
+  const right = tail === undefined ? [] : parse(tail)
+  return [...left, ...Array(8 - left.length - right.length).fill(0), ...right]
 }
 
 type Window = { resetAt: number; count: number }

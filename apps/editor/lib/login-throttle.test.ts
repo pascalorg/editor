@@ -334,6 +334,17 @@ test('PASCAL_TRUSTED_PROXY_HOPS picks the client address counted from the right'
   )
   expect(trustedClientAddress(request('10.0.0.2'), { PASCAL_TRUSTED_PROXY_HOPS: '2' })).toBeNull()
   expect(trustedClientAddress(request(), { PASCAL_TRUSTED_PROXY_HOPS: '1' })).toBeNull()
+  expect(trustedClientAddress(request('not-an-ip'), { PASCAL_TRUSTED_PROXY_HOPS: '1' })).toBeNull()
+
+  // One host's IPv6 /64 is one client; IPv4-mapped addresses are their IPv4 address.
+  const one = { PASCAL_TRUSTED_PROXY_HOPS: '1' }
+  expect(trustedClientAddress(request('2001:db8:1:2::1'), one)).toBe('2001:db8:1:2::/64')
+  expect(trustedClientAddress(request('2001:DB8:1:2:aaaa:bbbb:cccc:dddd'), one)).toBe(
+    '2001:db8:1:2::/64',
+  )
+  expect(trustedClientAddress(request('2001:db8:1:3::1'), one)).toBe('2001:db8:1:3::/64')
+  expect(trustedClientAddress(request('::ffff:203.0.113.9'), one)).toBe('203.0.113.9')
+  expect(trustedClientAddress(request('::1'), one)).toBe('0:0:0:0::/64')
 
   for (const invalid of ['abc', '-1', '1.5', '1e2', '99']) {
     expect(trustedProxyHops({ PASCAL_TRUSTED_PROXY_HOPS: invalid })).toBe(0)
