@@ -1,4 +1,5 @@
 import {
+  AssetUrl,
   type FloorplanGeometry,
   type FloorplanPoint,
   formatLinearMeasurement,
@@ -171,7 +172,9 @@ export function buildItemFloorplan(node: ItemNode, ctx: GeometryContext): Floorp
   const isHighlighted = ctx.viewState?.highlighted ?? false
   const showSelection = isSelected || isHighlighted
   const selectedStroke = ctx.viewState?.palette?.selectedStroke ?? '#3b82f6'
-  const floorPlanUrl = scriptImages(node)?.floorPlan ?? node.asset.floorPlanUrl
+  const candidateUrl = scriptImages(node)?.floorPlan ?? node.asset.floorPlanUrl
+  const floorPlanUrl =
+    candidateUrl && AssetUrl.safeParse(candidateUrl).success ? candidateUrl : undefined
   const children: FloorplanGeometry[] = [
     {
       kind: 'polygon',
