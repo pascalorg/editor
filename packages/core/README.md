@@ -41,9 +41,13 @@ const wall = WallNode.parse({
 })
 
 // A sloped top, tilted from `start` toward `end` (e.g. a knee wall under a
-// single-pitch roof): `endHeightOffset` is added to the wall's top only at
-// its `end` point, interpolated linearly along the wall's length. It's
-// clamped so the wall's lower end never collapses below 1 cm.
+// single-pitch roof): `endHeightOffset` is an optional signed offset in
+// metres (default 0) from the wall's resolved top, applied only at its
+// `end` point — positive raises `end`, negative lowers it — and interpolated
+// linearly along the start-to-end chord. The clamp that keeps the wall's
+// lower end at or above 1 cm is applied during height resolution
+// (`resolveWallTop`/`clampWallEndHeightOffset`), not at parse time:
+// `WallNode.parse` keeps the authored offset as given, unclamped.
 const kneeWall = WallNode.parse({
   start: [0, 0],
   end: [5, 0],

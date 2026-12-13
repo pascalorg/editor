@@ -36,10 +36,27 @@ cp .env.example .env
 | `PASCAL_AUTH` | No | `proxy` lets a reverse proxy that already authenticates every request replace the password. Ignored when `PASCAL_ADMIN_PASSWORD` is set. |
 | `PASCAL_SCENE_API_TOKEN` | No | Bearer token for agents, scripts, or reverse-proxy deployments calling `/api/scenes`. |
 | `PASCAL_SCENE_API_ORIGINS` | No | Comma-separated allowed origins for cross-origin scene API requests. |
-| `PASCAL_ALLOWED_ASSET_ORIGINS` | No | Comma-separated `https:` origins allowed for scene asset URLs (`scan.url`, `guide.url`, `item.asset.src`, material textures/maps) and for the MCP server's `safeFetch`. Unset or empty allows any `https:` origin; once set, only listed origins are allowed, and a value with no valid entry allows none. Wildcards aren't supported and credentials in an entry are dropped. See `packages/mcp/README.md`, "Security notes". |
+| `PASCAL_ALLOWED_ASSET_ORIGINS` | No | Comma-separated `http:` or `https:` origins allowed for scene asset URLs (`scan.url`, `guide.url`, `item.asset.src`, material textures/maps) and for the MCP server's `safeFetch`. Unset or empty allows any `https:` origin; once set, only listed origins are allowed, matched exactly (scheme, hostname and port, no subdomains or paths), and a value with no valid entry allows none. Wildcards aren't supported and credentials in an entry are dropped. See `packages/mcp/README.md`, "Security notes". |
 | `PASCAL_DATA_DIR` | No | Directory holding `pascal.db` and artifacts (default: `~/.pascal/data`). |
 
 Local development and the official hosted editor work without any environment variables.
+
+Each variable only takes effect in the process that validates it — setting it
+somewhere else does nothing. In particular:
+
+- **Docker Compose:** a variable must be listed in the service's own
+  `environment:` block to reach the container; putting it in `.env` alone
+  does not forward it, since Compose only passes along the variables named
+  there. The shipped `docker-compose.yml` forwards `PASCAL_ADMIN_PASSWORD`,
+  `PASCAL_PUBLIC_URL` and `PASCAL_SCENE_API_TOKEN` this way — add any other
+  variable from the table above to that same block if you need it inside the
+  container.
+- **Browser-side validation:** scene asset URLs (`PASCAL_ALLOWED_ASSET_ORIGINS`)
+  are validated in the browser as well as on the server (the same `AssetUrl`
+  schema runs wherever a scene is parsed), and the browser never inherits the
+  server process's environment variables. Setting the variable for the
+  server process alone narrows server-side checks only — browser-side
+  validation sees it unset and falls back to allowing any `https:` origin.
 
 ## Self-hosting
 
