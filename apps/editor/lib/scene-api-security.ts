@@ -92,7 +92,7 @@ export function validateRateLimit(request: Request): NextResponse | null {
   if (limit <= 0) return null
 
   const now = Date.now()
-  const key = clientIp(request)
+  const key = rateLimitKey(request)
   const bucket = rateBuckets.get(key)
   if (!bucket || bucket.resetAt <= now) {
     rateBuckets.set(key, { count: 1, resetAt: now + WINDOW_MS })
@@ -129,10 +129,17 @@ function rateLimitPerMinute(): number {
   return Number.isFinite(n) ? n : DEFAULT_RATE_LIMIT_PER_MINUTE
 }
 
-function clientIp(request: Request): string {
-  const forwarded = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-  if (forwarded) return forwarded
-  return request.headers.get('x-real-ip') ?? 'unknown'
+/**
+ * Buckets by credential, never by a client-supplied address header: Next.js
+ * keeps a client-sent `X-Forwarded-For`, so keying on it hands every request a
+ * fresh budget. Anonymous callers (public links, open mode) share one bucket.
+ */
+function rateLimitKey(request: Request): string {
+  if (sessionPrincipal(request)) return 'session'
+  const token = process.env.PASCAL_SCENE_API_TOKEN
+  const supplied = bearerToken(request) ?? request.headers.get('x-pascal-scene-token')
+  if (token && supplied && safeEqual(supplied, token)) return 'token'
+  return 'anonymous'
 }
 
 function isOriginAllowed(request: Request, origin: string): boolean {
