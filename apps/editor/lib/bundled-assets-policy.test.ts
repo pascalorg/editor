@@ -1,7 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import {
+  type Dirent,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { inflateSync } from 'node:zlib'
 import { MATERIAL_CATALOG } from '../../../packages/core/src/material-library'
 import {
   ASSETS_CDN_URL,
@@ -72,17 +84,116 @@ export function headingSlugs(markdown: string): Set<string> {
   return slugs
 }
 
-function listFilesRecursive(dir: string, prefix = ''): string[] {
+function assertRegularFileOrDirectory(entry: Dirent, fullPath: string): void {
+  if (!entry.isFile() && !entry.isDirectory()) {
+    throw new Error(
+      `Unexpected non-regular filesystem entry (symlink or special file) at ${fullPath}`,
+    )
+  }
+}
+
+export function listFilesRecursive(dir: string, prefix = ''): string[] {
   const results: string[] = []
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const entryPath = join(dir, entry.name)
+    assertRegularFileOrDirectory(entry, entryPath)
     const rel = prefix ? `${prefix}/${entry.name}` : entry.name
     if (entry.isDirectory()) {
-      results.push(...listFilesRecursive(join(dir, entry.name), rel))
-    } else if (entry.isFile()) {
+      results.push(...listFilesRecursive(entryPath, rel))
+    } else {
       results.push(rel)
     }
   }
   return results.sort()
+}
+
+type FontBinaryMetadata = {
+  sha256: string
+  copyright?: string
+  version?: string
+  license?: string
+}
+
+function readOpenTypeNameTable(fontBytes: Buffer): Buffer {
+  if (fontBytes.length < 12) {
+    throw new Error('Font binary too short to contain an SFNT or WOFF header')
+  }
+  const signature = fontBytes.subarray(0, 4).toString('ascii')
+  if (signature === 'wOFF') {
+    if (fontBytes.length < 44) throw new Error('Truncated WOFF header')
+    const numTables = fontBytes.readUInt16BE(12)
+    for (let i = 0; i < numTables; i++) {
+      const entryOffset = 44 + i * 20
+      if (entryOffset + 20 > fontBytes.length) throw new Error('Truncated WOFF table directory')
+      const tag = fontBytes.subarray(entryOffset, entryOffset + 4).toString('ascii')
+      if (tag !== 'name') continue
+      const offset = fontBytes.readUInt32BE(entryOffset + 4)
+      const compLength = fontBytes.readUInt32BE(entryOffset + 8)
+      const origLength = fontBytes.readUInt32BE(entryOffset + 12)
+      if (offset + compLength > fontBytes.length) throw new Error('Truncated WOFF name table')
+      const rawTable = fontBytes.subarray(offset, offset + compLength)
+      return compLength < origLength ? inflateSync(rawTable) : rawTable
+    }
+    throw new Error('WOFF binary is missing an OpenType name table')
+  }
+
+  const numTables = fontBytes.readUInt16BE(4)
+  for (let i = 0; i < numTables; i++) {
+    const entryOffset = 12 + i * 16
+    if (entryOffset + 16 > fontBytes.length) throw new Error('Truncated SFNT table directory')
+    const tag = fontBytes.subarray(entryOffset, entryOffset + 4).toString('ascii')
+    if (tag !== 'name') continue
+    const offset = fontBytes.readUInt32BE(entryOffset + 8)
+    const length = fontBytes.readUInt32BE(entryOffset + 12)
+    if (offset + length > fontBytes.length) throw new Error('Truncated SFNT name table')
+    return fontBytes.subarray(offset, offset + length)
+  }
+  throw new Error('SFNT binary is missing an OpenType name table')
+}
+
+function decodeUtf16Be(bytes: Buffer): string {
+  const codeUnits: number[] = []
+  for (let i = 0; i + 1 < bytes.length; i += 2) {
+    codeUnits.push(bytes.readUInt16BE(i))
+  }
+  return String.fromCharCode(...codeUnits)
+}
+
+function inspectBundledFontBinary(relPath: string): FontBinaryMetadata {
+  const fontBytes = readFileSync(join(repoRoot, relPath))
+  const sha256 = createHash('sha256').update(fontBytes).digest('hex')
+  const nameTable = readOpenTypeNameTable(fontBytes)
+  if (nameTable.length < 6) throw new Error(`Truncated OpenType name table in ${relPath}`)
+
+  const count = nameTable.readUInt16BE(2)
+  const stringStorageOffset = nameTable.readUInt16BE(4)
+  const records = new Map<number, string>()
+
+  for (let i = 0; i < count; i++) {
+    const recOffset = 6 + i * 12
+    if (recOffset + 12 > nameTable.length) break
+    const platformId = nameTable.readUInt16BE(recOffset)
+    const encodingId = nameTable.readUInt16BE(recOffset + 2)
+    const nameId = nameTable.readUInt16BE(recOffset + 6)
+    const length = nameTable.readUInt16BE(recOffset + 8)
+    const strOffset = stringStorageOffset + nameTable.readUInt16BE(recOffset + 10)
+    if (![0, 5, 13].includes(nameId) || records.has(nameId)) continue
+    if (strOffset + length > nameTable.length) continue
+
+    const raw = nameTable.subarray(strOffset, strOffset + length)
+    if (platformId === 0 || platformId === 3) {
+      records.set(nameId, decodeUtf16Be(raw))
+    } else if (platformId === 1 && encodingId === 0) {
+      records.set(nameId, raw.toString('latin1'))
+    }
+  }
+
+  return {
+    sha256,
+    copyright: records.get(0),
+    version: records.get(5),
+    license: records.get(13),
+  }
 }
 
 function escapeRegExp(value: string): string {
@@ -185,13 +296,14 @@ describe('bundled assets licence notice (ASSETS.md)', () => {
     }
 
     for (const entry of entries) {
+      assertRegularFileOrDirectory(entry, join(publicRoot, entry.name))
       if (entry.isDirectory()) {
         const boundary = new RegExp(
           `apps/editor/public/${escapeRegExp(entry.name)}(?=[/\`\\s)]|$)`,
           'u',
         )
         expect([entry.name, boundary.test(assetsDoc)]).toEqual([entry.name, true])
-      } else if (entry.isFile()) {
+      } else {
         const coveredByPascalWildcard =
           /^pascal[A-Za-z0-9._-]*\.svg$/u.test(entry.name) &&
           assetsDoc.includes('apps/editor/public/pascal*.svg')
@@ -203,6 +315,7 @@ describe('bundled assets licence notice (ASSETS.md)', () => {
     }
 
     for (const audioEntry of readdirSync(join(publicRoot, 'audios'), { withFileTypes: true })) {
+      assertRegularFileOrDirectory(audioEntry, join(publicRoot, 'audios', audioEntry.name))
       if (!audioEntry.isDirectory()) continue
       const audioBoundary = new RegExp(
         `apps/editor/public/audios/${escapeRegExp(audioEntry.name)}(?=[/\`\\s)]|$)`,
@@ -211,6 +324,18 @@ describe('bundled assets licence notice (ASSETS.md)', () => {
       const covered =
         audioBoundary.test(assetsDoc) || assetsDoc.includes('apps/editor/public/audios/**')
       expect([`audios/${audioEntry.name}`, covered]).toEqual([`audios/${audioEntry.name}`, true])
+    }
+  })
+
+  it('rejects symlinks instead of skipping them during verified asset directory scans', () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'pascal-assets-policy-'))
+    try {
+      const realFile = join(tempDir, 'real.txt')
+      writeFileSync(realFile, 'ok', 'utf8')
+      symlinkSync(realFile, join(tempDir, 'sneaky-link.txt'))
+      expect(() => listFilesRecursive(tempDir)).toThrow(/Unexpected non-regular filesystem entry/u)
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true })
     }
   })
 
@@ -289,6 +414,106 @@ describe('bundled assets licence notice (ASSETS.md)', () => {
       'Copyright 2020 The Plus Jakarta Sans Project Authors (https://github.com/tokotype/PlusJakartaSans)',
     )
     expect(publicJakartaLicense).toContain('SIL OPEN FONT LICENSE Version 1.1')
+
+    // Verify adjacent OFL-1.1 notice for bundled Liberation Sans 2.1.5 PDF fonts.
+    const pdfLiberationLicense = readFileSync(
+      join(repoRoot, 'packages/editor/src/lib/floorplan/pdf-fonts/LICENSE-LiberationSans.txt'),
+      'utf8',
+    )
+    expect(pdfLiberationLicense).toContain('Digitized data copyright (c) 2010 Google Corporation')
+    expect(pdfLiberationLicense).toContain('with Reserved Font Arimo, Tinos and Cousine.')
+    expect(pdfLiberationLicense).toContain('Copyright (c) 2012 Red Hat, Inc.')
+    expect(pdfLiberationLicense).toContain('with Reserved Font Name Liberation.')
+    expect(pdfLiberationLicense).toContain('SIL OPEN FONT LICENSE Version 1.1')
+
+    // Pin SHA-256 digests and embedded OpenType name table records (nameID 0/5/13) across every
+    // bundled font binary so swapping in a differently licensed version (such as GPLv2 Liberation 1.x) fails.
+    const expectedFonts: Array<{
+      path: string
+      sha256: string
+      versionPrefix: string
+      copyrightContains?: string[]
+      licenseContains?: string
+    }> = [
+      {
+        path: 'apps/editor/app/fonts/GeistVF.woff',
+        sha256: '296fafafd41304f7c992079054b8af914dbbd865f32de97c66d0f613b55755d6',
+        versionPrefix: 'Version 1.200',
+      },
+      {
+        path: 'apps/editor/app/fonts/GeistMonoVF.woff',
+        sha256: 'e8b65928f551b17e3d67c3f709721b952c39842d14b00701f9232057fde73608',
+        versionPrefix: 'Version 1.200',
+      },
+      {
+        path: 'apps/editor/public/fonts/geist-regular.ttf',
+        sha256: '1462ccd6f9b8ddf05af952cd66789ac74f29727f0177584163fcd8b177462e5c',
+        versionPrefix: 'Version 1.401',
+        copyrightContains: ['Copyright 2024 The Geist Project Authors'],
+        licenseContains: 'SIL Open Font License, Version 1.1',
+      },
+      {
+        path: 'apps/editor/public/fonts/PlusJakartaSans-SemiBold.ttf',
+        sha256: '91c00252f0212b7020748efee749303f21b4c5db40a1d63df9484f6f0d8db539',
+        versionPrefix: 'Version 2.071',
+        copyrightContains: ['Copyright 2020 The Plus Jakarta Sans Project Authors'],
+        licenseContains: 'SIL Open Font License, Version 1.1',
+      },
+      {
+        path: 'packages/editor/src/lib/floorplan/pdf-fonts/GeistMono-Regular.ttf',
+        sha256: '42d8ad2e610238e64e8abfcde3037c63f7850a73928742b7ab7229d897bcb155',
+        versionPrefix: 'Version 1.700',
+        copyrightContains: ['Copyright 2024 The Geist Project Authors'],
+        licenseContains: 'SIL Open Font License, Version 1.1',
+      },
+      {
+        path: 'packages/editor/src/lib/floorplan/pdf-fonts/GeistMono-Bold.ttf',
+        sha256: 'ea1cabb4d152088721b5e0b1865bb43c75c1b2d468384a551e0958e53d4fa370',
+        versionPrefix: 'Version 1.700',
+        copyrightContains: ['Copyright 2024 The Geist Project Authors'],
+        licenseContains: 'SIL Open Font License, Version 1.1',
+      },
+      {
+        path: 'packages/editor/src/lib/floorplan/pdf-fonts/LiberationSans-Regular.ttf',
+        sha256: '76d04c18ea243f426b7de1f3ad208e927008f961dc5945e5aad352d0dfde8ee8',
+        versionPrefix: 'Version 2.1.5',
+        copyrightContains: [
+          'Digitized data copyright (c) 2010 Google Corporation.',
+          'Copyright (c) 2012 Red Hat, Inc.',
+        ],
+        licenseContains: 'SIL Open Font License, Version 1.1',
+      },
+      {
+        path: 'packages/editor/src/lib/floorplan/pdf-fonts/LiberationSans-Bold.ttf',
+        sha256: '788abee4c806d660e8aee46689dd8540cd4bb98da03dcc9d171ce3efd99a9173',
+        versionPrefix: 'Version 2.1.5',
+        copyrightContains: [
+          'Digitized data copyright (c) 2010 Google Corporation.',
+          'Copyright (c) 2012 Red Hat, Inc.',
+        ],
+        licenseContains: 'SIL Open Font License, Version 1.1',
+      },
+    ]
+
+    for (const expected of expectedFonts) {
+      const meta = inspectBundledFontBinary(expected.path)
+      expect([expected.path, meta.sha256]).toEqual([expected.path, expected.sha256])
+      expect(meta.version?.startsWith(expected.versionPrefix)).toBe(true)
+
+      if (expected.copyrightContains) {
+        for (const snippet of expected.copyrightContains) {
+          expect(meta.copyright).toContain(snippet)
+        }
+      } else {
+        expect(meta.copyright).toBeUndefined()
+      }
+
+      if (expected.licenseContains) {
+        expect(meta.license).toContain(expected.licenseContains)
+      } else {
+        expect(meta.license).toBeUndefined()
+      }
+    }
   })
 
   it('keeps the MIT synthesized SFX list and upstream Raphael Salaja MIT notice in sync', () => {
@@ -343,8 +568,17 @@ describe('bundled assets licence notice (ASSETS.md)', () => {
     ])
     expect(assetsDoc).toContain('`apps/editor/public/material-preview/cloth-drape.glb`')
 
-    const actualTapFiles = readdirSync(join(repoRoot, 'apps/editor/public/audios/sfx'))
-      .filter((name) => name.startsWith('material_tap_') && name.endsWith('.mp3'))
+    const sfxDir = join(repoRoot, 'apps/editor/public/audios/sfx')
+    const actualTapFiles = readdirSync(sfxDir, { withFileTypes: true })
+      .map((entry) => {
+        assertRegularFileOrDirectory(entry, join(sfxDir, entry.name))
+        return entry
+      })
+      .filter(
+        (entry) =>
+          entry.isFile() && entry.name.startsWith('material_tap_') && entry.name.endsWith('.mp3'),
+      )
+      .map((entry) => entry.name)
       .sort()
     const tapBraceMatch = assetsDoc.match(/material_tap_\{([^}]+)\}\.mp3/u)
     expect(tapBraceMatch).not.toBeNull()
