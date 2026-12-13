@@ -358,6 +358,28 @@ test('PASCAL_TRUSTED_PROXY_HOPS picks the client address counted from the right'
     expect(trustedClientAddress(request(garbage), one)).toBeNull()
   }
 
+  // A zone identifier names an interface, not a client: same key as the bare address.
+  const bare = (address: string) => trustedClientAddress(request(address), one)
+  expect(bare('fe80::1%eth0')).toBe(bare('fe80::1'))
+  expect(bare('fe80::1%eth0')).toBe('fe80:0:0:0::/64')
+  expect(bare('[fe80::1%25eth0]:443')).toBe(bare('fe80::1'))
+  expect(bare('1:2:3:4:5:6:7:8%1.2.3.4')).toBe(bare('1:2:3:4:5:6:7:8'))
+  expect(bare('1:2:3:4:5:6:7:8%1.2.3.4')).toBe('1:2:3:4::/64')
+  expect(bare('::ffff:203.0.113.9%eth0')).toBe('203.0.113.9')
+
+  // Malformed entries never throw; they fall back to the instance-wide budget.
+  for (const malformed of [
+    '%eth0',
+    '[%25eth0]:80',
+    '1:2:3:4:5:6:7:8:1.2.3.4',
+    '1:2:3:4:5:6:7:8:9%eth0',
+    ':::1%eth0',
+    'fe80::1::2%eth0',
+  ]) {
+    expect(() => bare(malformed)).not.toThrow()
+    expect(bare(malformed)).toBeNull()
+  }
+
   for (const invalid of ['abc', '-1', '1.5', '1e2', '99']) {
     expect(trustedProxyHops({ PASCAL_TRUSTED_PROXY_HOPS: invalid })).toBe(0)
   }

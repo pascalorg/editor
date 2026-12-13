@@ -51,10 +51,13 @@ function stripPort(entry: string): string {
  * usually holds a whole /64 and could otherwise rotate into a fresh budget per
  * request. Anything that is not an IP address is not trusted.
  */
-function clientKey(address: string): string | null {
+function clientKey(entry: string): string | null {
+  // A zone (`fe80::1%eth0`) names the receiving interface, not a different client.
+  const address = entry.split('%')[0] ?? ''
   if (isIPv4(address)) return address
   if (!isIPv6(address)) return null
   const hextets = expandIPv6(address)
+  if (!hextets) return null
   const mapped = hextets.slice(0, 5).every((part) => part === 0) && hextets[5] === 0xffff
   if (mapped) {
     const [high = 0, low = 0] = hextets.slice(6)
@@ -66,7 +69,7 @@ function clientKey(address: string): string | null {
     .join(':')}::/64`
 }
 
-function expandIPv6(address: string): number[] {
+function expandIPv6(address: string): number[] | null {
   let text = address.toLowerCase()
   const dotted = /(\d+\.\d+\.\d+\.\d+)$/.exec(text)?.[1]
   if (dotted) {
@@ -77,7 +80,12 @@ function expandIPv6(address: string): number[] {
   const parse = (part: string) => (part ? part.split(':').map((h) => Number.parseInt(h, 16)) : [])
   const left = parse(head)
   const right = tail === undefined ? [] : parse(tail)
-  return [...left, ...Array(8 - left.length - right.length).fill(0), ...right]
+  const missing = 8 - left.length - right.length
+  if (missing < 0 || (tail === undefined && missing !== 0)) return null
+  const hextets = [...left, ...Array(missing).fill(0), ...right]
+  return hextets.every((part) => Number.isInteger(part) && part >= 0 && part <= 0xffff)
+    ? hextets
+    : null
 }
 
 type Window = { resetAt: number; count: number }
