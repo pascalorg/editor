@@ -1,4 +1,4 @@
-import { type AnyNode, type MessageDescriptor, type PascalI18n, scriptImages } from '@pascal-app/core'
+import { type AnyNode, AssetUrl, type MessageDescriptor, type PascalI18n, scriptImages } from '@pascal-app/core'
 import { displayRoomName } from '@pascal-app/viewer/ui'
 
 export type NodeDisplay = {
@@ -41,7 +41,11 @@ export function getNodeDisplay(node: AnyNode | null | undefined, i18n: PascalI18
   // Item nodes carry an asset with its own thumbnail/name
   if (node.type === 'item') {
     return {
-      icon: scripted ?? (node.asset?.thumbnail || fallback.icon),
+      icon:
+        scripted ??
+        (node.asset?.thumbnail && AssetUrl.safeParse(node.asset.thumbnail).success
+          ? node.asset.thumbnail
+          : fallback.icon),
       label: node.name || node.asset?.name || fallback.label,
     }
   }
