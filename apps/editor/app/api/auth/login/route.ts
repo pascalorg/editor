@@ -14,7 +14,7 @@ export async function POST(request: Request) {
   if (resolveAuthMode(request) !== 'password') {
     return NextResponse.json({ error: 'password_not_configured' }, { status: 404 })
   }
-  if (!allowLoginAttempt(request)) {
+  if (!allowLoginAttempt()) {
     return NextResponse.json({ error: 'rate_limited' }, { status: 429 })
   }
   let password: unknown

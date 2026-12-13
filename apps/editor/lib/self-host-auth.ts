@@ -82,21 +82,21 @@ export function sessionCookie(request: Request, value: string, maxAge: number): 
   return parts.join('; ')
 }
 
-const loginBuckets = new Map<string, { resetAt: number; count: number }>()
+let loginWindow = { resetAt: 0, count: 0 }
 
-/** True when this client may attempt a login now; attempts are counted per IP. */
-export function allowLoginAttempt(request: Request, now = Date.now()): boolean {
-  const key =
-    request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ??
-    request.headers.get('x-real-ip') ??
-    'unknown'
-  const bucket = loginBuckets.get(key)
-  if (!bucket || bucket.resetAt <= now) {
-    loginBuckets.set(key, { count: 1, resetAt: now + LOGIN_WINDOW_MS })
+/**
+ * True when a login may be attempted now. Attempts are counted for the whole
+ * instance: route handlers never see the socket address, and Next.js passes a
+ * client-sent `X-Forwarded-For` through untouched, so any per-client key read
+ * from headers would let a guesser start a fresh budget on every request.
+ */
+export function allowLoginAttempt(now = Date.now()): boolean {
+  if (loginWindow.resetAt <= now) {
+    loginWindow = { count: 1, resetAt: now + LOGIN_WINDOW_MS }
     return true
   }
-  bucket.count++
-  return bucket.count <= LOGIN_ATTEMPTS_PER_MINUTE
+  loginWindow.count++
+  return loginWindow.count <= LOGIN_ATTEMPTS_PER_MINUTE
 }
 
 function isLoopbackRequest(request: Request): boolean {
