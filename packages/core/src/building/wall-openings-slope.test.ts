@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { moveNode } from '../agent-operations/move-node'
+import { addWallOpening } from '../agent-operations/wall-opening'
 import { isAgentRefusal } from '../agent-tools/refusal'
 import { type AnyNode, DoorNode, LevelNode, WallNode, WindowNode } from '../schema'
 import { getWallTopOver } from '../services/storey'
@@ -197,6 +198,33 @@ describe('agents refuse an opening no stretch of a sloped wall can take', () => 
     expect(message).not.toContain('slopes')
   })
 
+  test('a flat wall too low for a face-mounted door with a transom over its box is not said to slope', () => {
+    // 2.1 m leaves, a 0.2 m box on the face over them and a 0.3 m transom: 2.4 m on a 2.2 m flat wall.
+    const request = {
+      kind: 'door',
+      wallId: 'wall_slope',
+      t: 0.5,
+      width: 1,
+      height: 2.1,
+      doorType: 'sliding',
+      slidingStyle: 'single',
+      operator: 'exposed',
+      operatorHeight: 0.15,
+      mounting: 'face',
+      transomHeight: 0.3,
+    } as const
+    let message = ''
+    try {
+      planWallOpening(scene({ height: 2.2 }).nodes as never, request)
+    } catch (error) {
+      if (!isAgentRefusal(error)) throw error
+      expect(error.code).toBe('wall_too_low')
+      message = error.message
+    }
+    expect(message).toContain('too low')
+    expect(message).not.toContain('slopes')
+  })
+
   test('moving a window or a door', () => {
     expect(refusal(() => move(withOpening(sloped, window(2.4)), 'window_slope'))).toBe(
       'wall_too_low',
@@ -268,4 +296,103 @@ describe('agents refuse an opening no stretch of a sloped wall can take', () => 
     expect(moved.result.position[0]).toBeCloseTo(3.35, 4)
     expect(moved.result.position[1]).toBeCloseTo(1.05, 6)
   })
+})
+
+describe('add_door, move_node and planWallOpening agree on a door against the wall top', () => {
+  // 6 m long. Tall and low flat tops; a top rising 1 m to 3 m that some stretch clears, and one
+  // rising 1 m to 2 m that none does. The tallest door below needs 2.6 m, the shortest 2.1 m.
+  const walls = {
+    'flat, tall enough': { top: { height: 3 }, expect: 'placed' },
+    'flat, too low': { top: { height: 2 }, expect: 'too low' },
+    'sloped, clear at its high end': { top: { height: 1, endHeightOffset: 2 }, expect: 'slid' },
+    'sloped, too low everywhere': { top: { height: 1, endHeightOffset: 1 }, expect: 'slopes' },
+  } as const
+  // The box stands 0.2 m over the 2.1 m leaves either way: in the reveal (its head in the
+  // cutout, under the transom) or on the face (beside the transom, lapping no head).
+  const box = { operator: 'exposed', operatorHeight: 0.2, mountingOverlap: 0 } as const
+  const boxes = {
+    'a plain door': {},
+    'an automatic door without a box': {
+      doorType: 'sliding',
+      slidingStyle: 'single',
+      operator: 'hidden',
+    },
+    'an automatic door with a box': { doorType: 'sliding', slidingStyle: 'single', ...box },
+  } as const
+  const transoms = {
+    'no transom': undefined,
+    'a transom lower than the box': 0.1,
+    'a transom as tall as the box': 0.2,
+    'a transom taller than the box': 0.3,
+  } as const
+  const mountings = ['reveal', 'face'] as const
+
+  type Outcome = { code: 'ok'; x: number; clamped: boolean } | { code: string; slopes: boolean }
+  const outcome = (run: () => { x: number; clamped: boolean }): Outcome => {
+    try {
+      return { code: 'ok', ...run() }
+    } catch (error) {
+      if (!isAgentRefusal(error)) throw error
+      return { code: error.code, slopes: error.message.includes('slopes') }
+    }
+  }
+  const wallOf = (top: Partial<WallNode>, children: string[] = []) =>
+    scene({ end: [6, 0], ...top, children }).nodes
+
+  for (const [wallName, wall] of Object.entries(walls))
+    for (const [boxName, kind] of Object.entries(boxes))
+      for (const [transomName, transomHeight] of Object.entries(transoms))
+        for (const mounting of mountings)
+          test(`${boxName}, ${transomName}, ${mounting}, on a wall ${wallName}`, () => {
+            const fields = {
+              width: 0.9,
+              height: 2.1,
+              ...kind,
+              mounting,
+              ...(transomHeight === undefined ? {} : { transomHeight }),
+            }
+            const request = { kind: 'door', wallId: 'wall_slope', t: 1.1 / 6, ...fields } as const
+            const planned = outcome(() => {
+              const plan = planWallOpening(wallOf(wall.top) as never, request)
+              return { x: plan.localX, clamped: plan.clamped }
+            })
+            const added = outcome(() => {
+              const { result } = addWallOpening(wallOf(wall.top) as never, request)
+              return { x: result.localX, clamped: result.clamped }
+            })
+            const placed = DoorNode.parse({
+              id: 'door_slope',
+              parentId: 'wall_slope',
+              wallId: 'wall_slope',
+              position: [1, 1.05, 0],
+              ...fields,
+            })
+            const moved = outcome(() => {
+              const nodes = { ...wallOf(wall.top, [placed.id]), [placed.id]: placed }
+              const { result } = moveNode(
+                nodes as never,
+                { id: placed.id, by: [0.1, 0] } as never,
+                {
+                  activeLevelId: null,
+                },
+              )
+              return { x: result.position[0], clamped: result.clamped }
+            })
+
+            for (const result of [planned, added, moved]) {
+              if (wall.expect === 'placed')
+                expect(result).toEqual({ code: 'ok', x: expect.closeTo(1.1, 6), clamped: false })
+              if (wall.expect === 'slid')
+                expect(result).toMatchObject({ code: 'ok', clamped: true })
+              if (wall.expect === 'too low')
+                expect(result).toEqual({ code: 'wall_too_low', slopes: false })
+              if (wall.expect === 'slopes')
+                expect(result).toEqual({ code: 'wall_too_low', slopes: true })
+            }
+            // Slid along a rising top, the three land the door on the same spot.
+            if (planned.code === 'ok' && added.code === 'ok' && moved.code === 'ok') {
+              expect(added.x).toBeCloseTo(planned.x, 6)
+              expect(moved.x).toBeCloseTo(planned.x, 6)
+            }
+          })
 })

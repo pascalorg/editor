@@ -7,6 +7,7 @@ import {
   findWallChildCollision,
   refuseOpeningAboveSlope,
   wallOpeningCeilingOver,
+  wallTopSlopes,
 } from '../building/wall-openings'
 import { getDoorOpeningSize } from '../lib/door-opening'
 import { openingHostFacing } from '../lib/opening-casing'
@@ -306,9 +307,9 @@ function planOpeningMove(
         node.height,
         nodes as Record<AnyNodeId, AnyNode>,
       )
-  // A door with an operator box the wall is too low for is told so, rather than about the slope.
-  const boxed = cutout.headHeight > 0 || headroom > cutout.height
-  if (!fits && !boxed) refuseOpeningAboveSlope(wall, nodes, node.type, cutout.width, cutout.height)
+  // Only a sloped top is told it slopes; a flat one too low for the door is told so below.
+  if (!fits && wallTopSlopes(wall, nodes as Record<AnyNodeId, AnyNode>))
+    refuseOpeningAboveSlope(wall, nodes, node.type, cutout.width, headroom)
   // Checked where the clamp put the door: under a sloped top it may have slid to the high end.
   if (node.type === 'door') {
     const wallHeight =
@@ -325,7 +326,6 @@ function planOpeningMove(
         { id: node.id, wallId: wall.id, wallHeight, height: headroom },
       )
   }
-  if (!fits) refuseOpeningAboveSlope(wall, nodes, node.type, cutout.width, headroom)
   overlapRefusal(
     nodes,
     wall,
