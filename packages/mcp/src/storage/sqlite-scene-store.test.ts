@@ -195,6 +195,22 @@ describe('SqliteSceneStore', () => {
     expect(second.updatedAt >= first.updatedAt).toBe(true)
   })
 
+  test('getSceneVersion tracks saves, renames and deletes', async () => {
+    expect(await store.getSceneVersion('stamp')).toBeNull()
+    const saved = await store.save({ id: 'stamp', name: 'Stamp', graph: makeGraph() })
+    expect(await store.getSceneVersion('stamp')).toEqual({
+      version: saved.version,
+      updatedAt: saved.updatedAt,
+    })
+    const renamed = await store.rename('stamp', 'Stamp 2')
+    expect(await store.getSceneVersion('stamp')).toEqual({
+      version: renamed.version,
+      updatedAt: renamed.updatedAt,
+    })
+    await store.delete('stamp')
+    expect(await store.getSceneVersion('stamp')).toBeNull()
+  })
+
   test('enforces optimistic locking for save, rename, and delete', async () => {
     await store.save({ id: 'locked', name: 'Locked', graph: makeGraph() })
 
