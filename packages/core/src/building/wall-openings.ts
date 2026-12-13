@@ -90,6 +90,21 @@ export function wallOpeningCeilingOver(
   )
 }
 
+/** How much a wall's top rises from its start to its end: 0 on a flat top. */
+const wallTopRise = (wall: WallNode, nodes: Readonly<Record<AnyNodeId, AnyNode>>) =>
+  resolveWallOpeningCeiling(wall, nodes, 1) - resolveWallOpeningCeiling(wall, nodes, 0)
+
+/**
+ * Whether a wall's top slopes. Only then can an opening too tall for it be told so with the slope
+ * (`refuseOpeningAboveSlope`); on a flat top it is too tall for the wall's height.
+ */
+export function wallTopSlopes(
+  wall: WallNode,
+  nodes: Readonly<Record<AnyNodeId, AnyNode>>,
+): boolean {
+  return Math.abs(wallTopRise(wall, nodes)) >= 1e-6
+}
+
 /**
  * The centres in `[min, max]` where a span `width` wide stays under a sloped top at `need`, or
  * null when there are none. A flat top keeps the whole range: there the editor clamps and the
@@ -103,9 +118,9 @@ function centresUnderCeiling(
   min: number,
   max: number,
 ): [number, number] | null {
+  if (!wallTopSlopes(wall, nodes)) return [min, max]
   const start = resolveWallOpeningCeiling(wall, nodes, 0)
-  const rise = resolveWallOpeningCeiling(wall, nodes, 1) - start
-  if (Math.abs(rise) < 1e-6) return [min, max]
+  const rise = wallTopRise(wall, nodes)
   if (min > max) return null
   // The top is linear along the chord: past this station it is lower than `need`.
   const limit = getWallStationAtChordFraction(wall, (need - start) / rise)
@@ -653,9 +668,9 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
         size.height,
         nodes as Record<AnyNodeId, AnyNode>,
       )
-  // A door with an operator box the wall is too low for is told so, rather than about the slope.
-  const boxed = size.headHeight > 0 || headroom > size.height
-  if (!fits && !boxed) refuseOpeningAboveSlope(wall, nodes, kind, size.width, headroom)
+  // Only a sloped top is told it slopes; a flat one too low for the door is told so below.
+  if (!fits && wallTopSlopes(wall, nodes))
+    refuseOpeningAboveSlope(wall, nodes, kind, size.width, headroom)
   // Checked where the clamp put the door: under a sloped top it may have slid to the high end.
   if (kind === 'door') {
     const wallHeight =
@@ -674,7 +689,6 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
         { wallId, wallHeight, height: headroom },
       )
   }
-  if (!fits) refuseOpeningAboveSlope(wall, nodes, kind, size.width, headroom)
 
   const levelId = wall.parentId
   const siblings = Object.values(nodes).filter((node) => {
