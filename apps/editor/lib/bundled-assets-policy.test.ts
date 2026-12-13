@@ -337,6 +337,24 @@ describe('bundled assets licence notice (ASSETS.md)', () => {
     }
   })
 
+  it('keeps material-preview mesh and recorded material_tap_* cues aligned with ASSETS.md', () => {
+    expect(listFilesRecursive(join(repoRoot, 'apps/editor/public/material-preview'))).toEqual([
+      'cloth-drape.glb',
+    ])
+    expect(assetsDoc).toContain('`apps/editor/public/material-preview/cloth-drape.glb`')
+
+    const actualTapFiles = readdirSync(join(repoRoot, 'apps/editor/public/audios/sfx'))
+      .filter((name) => name.startsWith('material_tap_') && name.endsWith('.mp3'))
+      .sort()
+    const tapBraceMatch = assetsDoc.match(/material_tap_\{([^}]+)\}\.mp3/u)
+    expect(tapBraceMatch).not.toBeNull()
+    const documentedTapFiles = tapBraceMatch![1]!
+      .split(',')
+      .map((stem) => `material_tap_${stem.trim()}.mp3`)
+      .sort()
+    expect(documentedTapFiles).toEqual(actualTapFiles)
+  })
+
   it('lists only genuinely map-less MATERIAL_CATALOG presets as procedural MIT finishes', () => {
     const byId = new Map(MATERIAL_CATALOG.map((item) => [item.id, item]))
 
