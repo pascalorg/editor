@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, expect, test } from 'bun:test'
+import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -6,9 +6,11 @@ import { dirname, join } from 'node:path'
 import { createSceneOperations } from '@pascal-app/mcp/operations'
 import { DiskArtifactStore, SqliteSceneStore } from '@pascal-app/mcp/storage'
 import type { SceneMeta, SceneWithGraph } from '@pascal-app/mcp/storage/types'
+import { NextRequest } from 'next/server'
 import { gateRequest } from '../proxy'
 import {
   isArtifactShared,
+  isSceneShared,
   refreshSharedArtifactIndexes,
   setSceneShared,
   updateSharedSceneArtifacts,
@@ -45,8 +47,10 @@ class GatedSceneStore extends SqliteSceneStore {
   /** When set, `load` reads the scene and then waits for this before returning it. */
   loadGate: Promise<void> | null = null
   onLoadPaused: (() => void) | null = null
+  failLoads = new Set<string>()
 
   override async load(id: string): Promise<SceneWithGraph | null> {
+    if (this.failLoads.has(id)) throw new Error(`load failed for ${id}`)
     const scene = await super.load(id)
     this.graphLoads++
     if (this.loadGate) {
@@ -59,6 +63,7 @@ class GatedSceneStore extends SqliteSceneStore {
 
 let store: GatedSceneStore
 let GET: typeof import('../app/api/artifacts/[sha256]/route')['GET']
+let PUT: typeof import('../app/api/scenes/[id]/route')['PUT']
 let ipCounter = 0
 
 function graphReferencing(...hashes: string[]) {
@@ -79,6 +84,21 @@ async function saveScene(...hashes: string[]): Promise<SceneMeta> {
     graph: graphReferencing(...hashes),
     expectedVersion: existing?.version ?? 0,
   })
+}
+
+/** Pauses the next graph load after it has read the scene; resolves once it is paused. */
+function pauseNextLoad(): { paused: Promise<void>; release: () => void } {
+  let release!: () => void
+  store.loadGate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const paused = new Promise<void>((resolve) => {
+    store.onLoadPaused = () => {
+      store.loadGate = null
+      resolve()
+    }
+  })
+  return { paused, release }
 }
 
 async function anonymousArtifactGet(
@@ -114,11 +134,13 @@ beforeAll(async () => {
   await artifacts.put(REMOVED.hash, REMOVED.bytes)
 
   GET = (await import('../app/api/artifacts/[sha256]/route')).GET
+  PUT = (await import('../app/api/scenes/[id]/route')).PUT
 })
 
 beforeEach(async () => {
   store.loadGate = null
   store.onLoadPaused = null
+  store.failLoads.clear()
   await setSceneShared(SCENE_ID, false)
   if (await store.getSceneVersion(SCENE_ID)) await store.delete(SCENE_ID)
   await saveScene(KEPT.hash, REMOVED.hash)
@@ -167,18 +189,18 @@ test('artifacts of a scene deleted outside the editor routes stop being readable
   expect((await anonymousArtifactGet(REMOVED.hash)).status).toBe(401)
 })
 
-test('an index write for an older scene version is refused', async () => {
-  const stale = await store.getSceneVersion(SCENE_ID)
-  const current = await saveScene(KEPT.hash)
-  await updateSharedSceneArtifacts(SCENE_ID, current, graphReferencing(KEPT.hash))
+test('a save-path re-index holding an older graph cannot overwrite a newer index', async () => {
+  const { paused, release } = pauseNextLoad()
+  const older = updateSharedSceneArtifacts(SCENE_ID)
+  await paused
 
-  await updateSharedSceneArtifacts(
-    SCENE_ID,
-    stale as NonNullable<typeof stale>,
-    graphReferencing(KEPT.hash, REMOVED.hash),
-  )
+  await saveScene(KEPT.hash)
+  await updateSharedSceneArtifacts(SCENE_ID)
+  release()
+  await older
 
-  expect(storedIndex()).toMatchObject({ version: current.version, hashes: [KEPT.hash] })
+  const current = await store.getSceneVersion(SCENE_ID)
+  expect(storedIndex()).toMatchObject({ version: current?.version, hashes: [KEPT.hash] })
   expect(await isArtifactShared(REMOVED.hash)).toBe(false)
   expect(await isArtifactShared(KEPT.hash)).toBe(true)
 })
@@ -187,21 +209,14 @@ test('a slow rebuild cannot overwrite a newer index and re-grant a removed artif
   // A save outside the routes leaves the index stale; the scene still references both.
   await saveScene(KEPT.hash, REMOVED.hash)
 
-  let release!: () => void
-  store.loadGate = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  const paused = new Promise<void>((resolve) => {
-    store.onLoadPaused = resolve
-  })
+  const { paused, release } = pauseNextLoad()
   const refresh = refreshSharedArtifactIndexes()
   await Promise.race([paused, refresh])
-  store.loadGate = null
   expect(store.graphLoads, 'the stale index must be rebuilt from the scene graph').toBe(1)
 
   // While the rebuild holds the older graph, an editor save removes the artifact.
   const newer = await saveScene(KEPT.hash)
-  await updateSharedSceneArtifacts(SCENE_ID, newer, graphReferencing(KEPT.hash))
+  await updateSharedSceneArtifacts(SCENE_ID)
 
   release()
   await refresh
@@ -223,5 +238,85 @@ test('a burst of shared reads after an outside save joins one rebuild instead of
     expect(store.graphLoads).toBe(1)
   } finally {
     delete process.env.PASCAL_SCENE_API_RATE_LIMIT
+  }
+})
+
+test('an artifact referenced only by graph keys the store drops is never granted', async () => {
+  const current = await store.getSceneVersion(SCENE_ID)
+  const request = new NextRequest(`http://editor.example/api/scenes/${SCENE_ID}`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      host: 'editor.example',
+      authorization: 'Bearer placeholder-scene-token',
+      'If-Match': `"${current?.version}"`,
+    },
+    body: JSON.stringify({
+      graph: {
+        ...(graphReferencing(KEPT.hash) as object),
+        quarantine: { nodes: { q1: { artifact: REMOVED.hash } } },
+      },
+    }),
+  })
+  const response = await PUT(request, { params: Promise.resolve({ id: SCENE_ID }) })
+  expect(response.status).toBe(200)
+
+  expect(storedIndex().hashes).toEqual([KEPT.hash])
+  expect((await anonymousArtifactGet(REMOVED.hash)).status).toBe(401)
+  await refreshSharedArtifactIndexes()
+  expect((await anonymousArtifactGet(REMOVED.hash)).status).toBe(401)
+  expect((await anonymousArtifactGet(KEPT.hash)).status).toBe(200)
+})
+
+test('a failed re-index after a committed save is logged, not thrown, and reads stay closed', async () => {
+  await saveScene(KEPT.hash)
+  store.failLoads.add(SCENE_ID)
+  const logged = spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    await expect(updateSharedSceneArtifacts(SCENE_ID)).resolves.toBeUndefined()
+    expect(logged).toHaveBeenCalled()
+  } finally {
+    logged.mockRestore()
+  }
+  expect(await isArtifactShared(REMOVED.hash)).toBe(false)
+})
+
+test('sharing does not stay published when the first index build fails', async () => {
+  await setSceneShared(SCENE_ID, false)
+  store.failLoads.add(SCENE_ID)
+
+  await expect(setSceneShared(SCENE_ID, true)).rejects.toThrow()
+
+  expect(await isSceneShared(SCENE_ID)).toBe(false)
+})
+
+test('a rebuild keeps going past a scene whose index cannot be built', async () => {
+  const brokenIds = ['aa-broken', 'zz-broken']
+  for (const id of brokenIds) {
+    await store.save({ id, name: id, projectId: null, graph: graphReferencing(KEPT.hash) })
+    await setSceneShared(id, true)
+    await store.save({
+      id,
+      name: id,
+      projectId: null,
+      graph: graphReferencing(),
+      expectedVersion: 1,
+    })
+    store.failLoads.add(id)
+  }
+  const logged = spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    await saveScene(KEPT.hash)
+    await refreshSharedArtifactIndexes()
+    expect(logged).toHaveBeenCalledTimes(brokenIds.length)
+    expect(storedIndex().hashes).toEqual([KEPT.hash])
+    expect(await isArtifactShared(KEPT.hash)).toBe(true)
+  } finally {
+    logged.mockRestore()
+    for (const id of brokenIds) {
+      store.failLoads.delete(id)
+      await setSceneShared(id, false)
+      await store.delete(id)
+    }
   }
 })

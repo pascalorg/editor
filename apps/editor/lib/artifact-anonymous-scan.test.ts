@@ -115,9 +115,12 @@ async function anonymousArtifactGet(sha256: string, ip: string): Promise<Respons
   return gateRequest(request) ?? GET(request, { params: Promise.resolve({ sha256 }) })
 }
 
-async function expectRefusedWithoutSharedGraphReads(response: Response): Promise<void> {
+async function expectRefusedWithoutSharedGraphReads(
+  response: Response,
+  statuses: number[] = [401, 429],
+): Promise<void> {
   expect((await sharedSceneIds()).length).toBe(SHARED_SCENE_IDS.length)
-  expect(response.status).toBeGreaterThanOrEqual(400)
+  expect(statuses).toContain(response.status)
   const body = Buffer.from(await response.arrayBuffer())
   expect(Buffer.compare(body, Buffer.from(PRIVATE_ARTIFACT))).not.toBe(0)
   expect(
@@ -163,7 +166,8 @@ test('an anonymous artifact read on an unconfigured network host refuses before 
 
   const response = await anonymousArtifactGet(PRIVATE_HASH, '203.0.113.13')
 
-  await expectRefusedWithoutSharedGraphReads(response)
+  // An unconfigured network host refuses with setup-required, not an auth challenge.
+  await expectRefusedWithoutSharedGraphReads(response, [503])
 })
 
 test('a burst of anonymous artifact reads does not scan every shared graph outside the rate limit', async () => {
@@ -183,7 +187,7 @@ test('a burst of anonymous artifact reads does not scan every shared graph outsi
     `parallel anonymous GETs refused with HTTP ${responses.map((response) => response.status).join(',')} after materializing shared scene graphs`,
   ).toBe(0)
   for (const response of responses) {
-    expect(response.status).toBeGreaterThanOrEqual(400)
+    expect([401, 429]).toContain(response.status)
     const body = Buffer.from(await response.arrayBuffer())
     expect(Buffer.compare(body, Buffer.from(PRIVATE_ARTIFACT))).not.toBe(0)
   }
@@ -205,7 +209,7 @@ test('repeated anonymous artifact reads from one client do not keep scanning sha
     `repeated anonymous GETs from one client refused with HTTP ${responses.map((response) => response.status).join(',')} after materializing shared scene graphs`,
   ).toBe(0)
   for (const response of responses) {
-    expect(response.status).toBeGreaterThanOrEqual(400)
+    expect([401, 429]).toContain(response.status)
     const body = Buffer.from(await response.arrayBuffer())
     expect(Buffer.compare(body, Buffer.from(PRIVATE_ARTIFACT))).not.toBe(0)
   }

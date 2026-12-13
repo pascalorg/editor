@@ -47,7 +47,12 @@ export async function setSceneShared(id: string, shared: boolean): Promise<void>
   if (shared) {
     await mkdir(dirname(file), { recursive: true })
     await writeFile(file, '')
-    await indexSceneArtifacts(id)
+    try {
+      await indexSceneArtifacts(id)
+    } catch (error) {
+      await rm(file, { force: true })
+      throw error
+    }
   } else {
     await rm(file, { force: true })
     await rm(artifactIndexFile(id), { force: true })
@@ -71,14 +76,19 @@ export async function sharedSceneIds(): Promise<string[]> {
   }
 }
 
-/** Records which artifacts a shared scene references, from the graph and stamp of a save the caller just made. */
-export async function updateSharedSceneArtifacts(
-  id: string,
-  stamp: SceneVersionStamp,
-  graph: unknown,
-): Promise<void> {
-  if (!(await isSceneShared(id))) return
-  await writeArtifactIndex(id, stamp, graph)
+/**
+ * Re-indexes a shared scene after a save. It indexes the committed scene as `load` returns
+ * it, not the request graph: the store drops keys such as `quarantine` that the request may
+ * carry, and the index must not grant an artifact the public graph does not reference. The
+ * save has already committed, so a failure here is logged rather than failing the request;
+ * the stale stamp keeps reads closed and the next miss rebuilds the index.
+ */
+export async function updateSharedSceneArtifacts(id: string): Promise<void> {
+  try {
+    if (await isSceneShared(id)) await indexSceneArtifacts(id)
+  } catch (error) {
+    console.error(`[scene-sharing] failed to index shared artifacts for scene ${id}`, error)
+  }
 }
 
 /**
@@ -106,9 +116,13 @@ export function refreshSharedArtifactIndexes(): Promise<void> {
   artifactIndexRefresh ??= (async () => {
     try {
       for (const id of await sharedSceneIds()) {
-        const index = await readArtifactIndex(id)
-        if (index && sameStamp(index, await currentSceneStamp(id))) continue
-        await indexSceneArtifacts(id)
+        try {
+          const index = await readArtifactIndex(id)
+          if (index && sameStamp(index, await currentSceneStamp(id))) continue
+          await indexSceneArtifacts(id)
+        } catch (error) {
+          console.error(`[scene-sharing] failed to rebuild shared artifacts for scene ${id}`, error)
+        }
       }
     } finally {
       artifactIndexRefresh = null
@@ -144,6 +158,7 @@ async function indexSceneArtifacts(id: string): Promise<void> {
     )
   } else {
     await withArtifactIndexLock(id, async () => {
+      if (await currentSceneStamp(id)) return
       await rm(artifactIndexFile(id), { force: true })
       artifactIndexCache.delete(id)
     })
