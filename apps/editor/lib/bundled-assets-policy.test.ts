@@ -216,7 +216,11 @@ describe('bundled assets licence notice (ASSETS.md)', () => {
 
   it('locks exact file lists for every verified open-licensed asset group so new files require review', () => {
     const verifiedGroups: Record<string, string[]> = {
-      'apps/editor/public/hdri': ['venice_sunset_1k.hdr'],
+      'apps/editor/public/hdri': [
+        'meadow_2_1k.hdr',
+        'photo_studio_loft_hall_1k.hdr',
+        'venice_sunset_1k.hdr',
+      ],
       'apps/editor/public/fonts': [
         'LICENSE-Geist.txt',
         'LICENSE-PlusJakartaSans.txt',
