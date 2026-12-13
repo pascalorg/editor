@@ -4,6 +4,7 @@ import { builtinPlugin } from '../../index'
 import {
   columnBatchable,
   doorBatchable,
+  fenceGateBatchable,
   itemBatchable,
   robotBatchable,
   staticBatchable,
@@ -44,7 +45,8 @@ test('built-in kinds declare the batch behaviour that replaced BATCH_KINDS', () 
   expect(batchable.robot).toBe(robotBatchable)
   expect(batchable.cabinet).toBe(batchable['cabinet-module'])
   expect(batchable['turbine-vent']).toBe(turbineVentBatchable)
-  for (const kind of ['solar-panel', 'beam', 'fence', 'fence-gate', 'fence-opening'])
+  expect(batchable['fence-gate']).toBe(fenceGateBatchable)
+  for (const kind of ['solar-panel', 'beam', 'fence', 'fence-opening'])
     expect(batchable[kind]).toBe(staticBatchable)
 })
 

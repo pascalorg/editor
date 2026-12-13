@@ -7,8 +7,9 @@ import { toggleFenceGate } from './interaction'
 
 /**
  * Open/Close for a single selected gate, the door's button in the action menu.
- * Not a `mechanism`: a gate's open angle is saved on the node, and mechanisms
- * never write the node.
+ * It saves the gate's open angle on the node. The gate's `mechanism` (the
+ * walkthrough's E) never writes the node, so it leaves this button to the gate
+ * (`actionMenu: false`) rather than adding a second one.
  */
 export default function FenceGateActions() {
   const i18n = usePascalI18n()
