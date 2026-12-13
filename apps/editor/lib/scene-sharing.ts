@@ -117,6 +117,11 @@ export function refreshSharedArtifactIndexes(): Promise<void> {
   return artifactIndexRefresh
 }
 
+/** The rebuild already running, if any, so a miss can wait for it instead of starting another. */
+export function pendingSharedArtifactRefresh(): Promise<void> | null {
+  return artifactIndexRefresh
+}
+
 async function currentSceneStamp(id: string): Promise<SceneVersionStamp | null> {
   const store = await getSceneStore()
   if (store.getSceneVersion) return store.getSceneVersion(id)

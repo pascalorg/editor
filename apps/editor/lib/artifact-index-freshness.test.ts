@@ -81,9 +81,12 @@ async function saveScene(...hashes: string[]): Promise<SceneMeta> {
   })
 }
 
-async function anonymousArtifactGet(sha256: string): Promise<Response> {
+async function anonymousArtifactGet(
+  sha256: string,
+  ip = `198.51.100.${++ipCounter % 250}`,
+): Promise<Response> {
   const request = new Request(`https://editor.example/api/artifacts/${sha256}`, {
-    headers: { host: 'editor.example', 'x-forwarded-for': `198.51.100.${++ipCounter % 250}` },
+    headers: { host: 'editor.example', 'x-forwarded-for': ip },
   })
   return gateRequest(request) ?? GET(request, { params: Promise.resolve({ sha256 }) })
 }
@@ -207,4 +210,18 @@ test('a slow rebuild cannot overwrite a newer index and re-grant a removed artif
   expect(await isArtifactShared(REMOVED.hash)).toBe(false)
   expect((await anonymousArtifactGet(REMOVED.hash)).status).toBe(401)
   expect((await anonymousArtifactGet(KEPT.hash)).status).toBe(200)
+})
+
+test('a burst of shared reads after an outside save joins one rebuild instead of spending the budget', async () => {
+  await saveScene(KEPT.hash)
+  process.env.PASCAL_SCENE_API_RATE_LIMIT = '1'
+  try {
+    const responses = await Promise.all(
+      Array.from({ length: 4 }, () => anonymousArtifactGet(KEPT.hash, '192.0.2.40')),
+    )
+    expect(responses.map((response) => response.status)).toEqual([200, 200, 200, 200])
+    expect(store.graphLoads).toBe(1)
+  } finally {
+    delete process.env.PASCAL_SCENE_API_RATE_LIMIT
+  }
 })

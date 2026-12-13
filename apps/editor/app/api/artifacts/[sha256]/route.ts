@@ -6,7 +6,11 @@ import {
   validateRateLimit,
   withSceneApiHeaders,
 } from '@/lib/scene-api-security'
-import { isArtifactShared, refreshSharedArtifactIndexes } from '@/lib/scene-sharing'
+import {
+  isArtifactShared,
+  pendingSharedArtifactRefresh,
+  refreshSharedArtifactIndexes,
+} from '@/lib/scene-sharing'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,7 +24,14 @@ export async function GET(request: Request, { params }: { params: Promise<{ sha2
   const { sha256 } = await params
   if (guard) {
     if (!/^[0-9a-f]{64}$/.test(sha256)) return guard
-    if (!(await isArtifactShared(sha256))) {
+    let shared = await isArtifactShared(sha256)
+    const pendingRefresh = pendingSharedArtifactRefresh()
+    if (!shared && pendingRefresh) {
+      // Joining a rebuild someone already paid for costs no graph loads, so it costs no budget.
+      await pendingRefresh
+      shared = await isArtifactShared(sha256)
+    }
+    if (!shared) {
       // Only anonymous misses spend the budget: shared embeds hit the index and stay unlimited.
       const rateError = validateRateLimit(request)
       if (rateError) return rateError
