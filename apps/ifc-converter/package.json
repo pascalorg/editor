@@ -30,7 +30,7 @@
     "tailwind-merge": "^3.7.3",
     "tailwindcss": "^4.3.5",
     "three": "^0.187",
-    "web-ifc": "^0.0.80"
+    "web-ifc": "^0.0.81"
   },
   "devDependencies": {
     "@pascal/typescript-config": "*",

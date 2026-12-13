@@ -106,7 +106,7 @@
         "tailwind-merge": "^3.7.3",
         "tailwindcss": "^4.3.5",
         "three": "^0.187",
-        "web-ifc": "^0.0.80",
+        "web-ifc": "^0.0.81",
       },
       "devDependencies": {
         "@pascal/typescript-config": "*",
@@ -269,7 +269,7 @@
       "version": "1.1.6",
       "dependencies": {
         "@pascal-app/core": "^1.1.6",
-        "web-ifc": "^0.0.80",
+        "web-ifc": "^0.0.81",
       },
       "devDependencies": {
         "@pascal/typescript-config": "*",
@@ -2294,7 +2294,7 @@
 
     "utility-types": ["utility-types@3.11.0", "", {}, "sha512-6Z7Ma2aVEWisaL6TvBCy7P8rm2LQoPv6dJ7ecIaIixHcwfbJ0x7mWdbcwlIM5IGQxPZSFYeqRCqlOOeKoJYMkw=="],
 
-    "web-ifc": ["web-ifc@0.0.80", "", {}, "sha512-Tvj4nRgm3H3nQYa9mOv+7rQIPcmm+t00sGWsYoCOZ8rgR5MLJqbIFBDF7K+xuQyNQIKWzBjVRFQQDqiA5tpeRQ=="],
+    "web-ifc": ["web-ifc@0.0.81", "", {}, "sha512-1RV6EGpny6im7USgSXMn0HYavy4VCNZCp9UV+zfy1xffku3OBLL5DxQR475HMgs1CCfMvxG41dqGtQYAkGS5lw=="],
 
     "webgl-constants": ["webgl-constants@1.1.1", "", {}, "sha512-LkBXKjU5r9vAW7Gcu3T5u+5cvSvh5WwINdr0C+9jpzVB41cjQAP5ePArDtk/WHYdVj0GefCgM73BA7FlIiNtdg=="],
 
