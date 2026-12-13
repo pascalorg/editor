@@ -35,7 +35,15 @@ export function trustedClientAddress(
     .split(',')
     .map((entry) => entry.trim())
   if (chain.length < hops) return null
-  return clientKey(chain[chain.length - hops] ?? '')
+  return clientKey(stripPort(chain[chain.length - hops] ?? ''))
+}
+
+/** Some proxies append `a.b.c.d:port` or `[v6]:port`; the port changes per connection. */
+function stripPort(entry: string): string {
+  const bracketed = /^\[([^\]]+)\](?::\d{1,5})?$/.exec(entry)
+  if (bracketed?.[1]) return bracketed[1]
+  const ipv4WithPort = /^(\d{1,3}(?:\.\d{1,3}){3}):\d{1,5}$/.exec(entry)
+  return ipv4WithPort?.[1] ?? entry
 }
 
 /**

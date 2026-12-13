@@ -190,7 +190,9 @@ const keepAliveAgent = new http.Agent({ keepAlive: true, maxSockets: 1 })
 
 test('spoofed client addresses do not reset login throttling or issue a session', async () => {
   const previous = process.env.PASCAL_ADMIN_PASSWORD
+  const previousHops = process.env.PASCAL_TRUSTED_PROXY_HOPS
   process.env.PASCAL_ADMIN_PASSWORD = PLACEHOLDER_PASSWORD
+  delete process.env.PASCAL_TRUSTED_PROXY_HOPS
   const server = await startLoginServer()
   try {
     const first = await sendLogin(
@@ -240,6 +242,7 @@ test('spoofed client addresses do not reset login throttling or issue a session'
     await server.close()
     if (previous === undefined) delete process.env.PASCAL_ADMIN_PASSWORD
     else process.env.PASCAL_ADMIN_PASSWORD = previous
+    if (previousHops !== undefined) process.env.PASCAL_TRUSTED_PROXY_HOPS = previousHops
   }
 }, 20_000)
 
@@ -345,6 +348,15 @@ test('PASCAL_TRUSTED_PROXY_HOPS picks the client address counted from the right'
   expect(trustedClientAddress(request('2001:db8:1:3::1'), one)).toBe('2001:db8:1:3::/64')
   expect(trustedClientAddress(request('::ffff:203.0.113.9'), one)).toBe('203.0.113.9')
   expect(trustedClientAddress(request('::1'), one)).toBe('0:0:0:0::/64')
+
+  // Proxies that append the client port: every connection must map to the same key.
+  expect(trustedClientAddress(request('203.0.113.9:51234'), one)).toBe('203.0.113.9')
+  expect(trustedClientAddress(request('203.0.113.9:51235'), one)).toBe('203.0.113.9')
+  expect(trustedClientAddress(request('[2001:db8:1:2::1]:51234'), one)).toBe('2001:db8:1:2::/64')
+  expect(trustedClientAddress(request('[2001:db8:1:2::1]'), one)).toBe('2001:db8:1:2::/64')
+  for (const garbage of ['203.0.113.9:', '999.0.113.9', '[nope]:80', 'host:80', '1.2.3.4:5:6']) {
+    expect(trustedClientAddress(request(garbage), one)).toBeNull()
+  }
 
   for (const invalid of ['abc', '-1', '1.5', '1e2', '99']) {
     expect(trustedProxyHops({ PASCAL_TRUSTED_PROXY_HOPS: invalid })).toBe(0)
