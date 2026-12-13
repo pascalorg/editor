@@ -48,9 +48,15 @@ somewhere else does nothing. In particular:
   `environment:` block to reach the container; putting it in `.env` alone
   does not forward it, since Compose only passes along the variables named
   there. The shipped `docker-compose.yml` forwards `PASCAL_ADMIN_PASSWORD`,
-  `PASCAL_PUBLIC_URL` and `PASCAL_SCENE_API_TOKEN` this way — add any other
-  variable from the table above to that same block if you need it inside the
-  container.
+  `PASCAL_PUBLIC_URL` and `PASCAL_SCENE_API_TOKEN` this way. To configure
+  additional server-side allowlists, add `PASCAL_ALLOWED_ASSET_ORIGINS` or
+  `PASCAL_SCENE_API_ORIGINS` to that same block. Keep the container's internal
+  port at 3000 and its data directory at `/data` (don't forward `PORT` or
+  `PASCAL_DATA_DIR`) — the image fixes both, and the port mapping, the
+  healthcheck, and the `pascal-data` volume all assume them; change the host
+  side of the port mapping instead. Proxy authentication (`PASCAL_AUTH=proxy`)
+  also requires removing the mandatory `PASCAL_ADMIN_PASSWORD` line, since a
+  set password always wins over it.
 - **Browser-side validation:** scene asset URLs (`PASCAL_ALLOWED_ASSET_ORIGINS`)
   are validated in the browser as well as on the server (the same `AssetUrl`
   schema runs wherever a scene is parsed), and the browser never inherits the

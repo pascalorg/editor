@@ -345,8 +345,9 @@ refused with `payload_invalid`; any other read error is refused with
 `conversion_failed` (a structured refusal the host throws, such as
 `files_unavailable`, keeps its own code instead). Passing nonempty `edits`
 alongside a `payload` or `payloadFile` is refused with `edits_with_payload` —
-edits change the stored module or adapter that produces a payload, not one
-given directly. This package ships no project-file storage of its own — a
+edits change the supplied or stored module or adapter that produces a
+payload, not a payload given directly. This package ships no project-file
+storage of its own — a
 host wires `readFile` to wherever it keeps uploaded files (the hosted Pascal
 endpoint's `upload_project_file` tool is one such store; a local server
 without hosted files omits `readFile` and only takes `payload` inline).
@@ -620,8 +621,9 @@ while `safeFetch` applies it to both `http:` and `https:` URLs.
 - Unset or empty: no allowlist — any `https:` origin is allowed for scene
   assets, and `safeFetch`'s own checks (below, and the SSRF guards it always
   applies) are the only limits.
-- Set: only the listed origins are allowed. A value with no valid entry (every
-  entry malformed, or whitespace only) allows no origin at all.
+- Set: only listed origins are allowed where the allowlist applies. A value
+  with no valid entry (every entry malformed, or whitespace only) rejects
+  every `https:` scene asset origin and every origin passed to `safeFetch`.
 - Wildcards (`https://*.example.com`) aren't supported and are skipped with a
   warning.
 - Credentials in an entry (`https://user:pass@host`) are dropped; the origin
