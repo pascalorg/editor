@@ -248,3 +248,17 @@ describe('scene visibility', () => {
     expect(obj.layers.test(defaultLayers)).toBe(true)
   })
 })
+
+test('compiled storeys can ignore ancestor isolation while respecting temporary shadow-only capture masks', async () => {
+  const { sceneMaskIgnoring } = await import('./scene-visibility')
+  const level = sceneObject()
+  hideFromScene(level, 'shadow-only')
+  hideFromScene(level, 'isolated')
+  expect(sceneMaskIgnoring(level, ['isolated'])).toBe(1 << SHADOW_ONLY_LAYER)
+  const restore = temporarilyShowShadowOnly(level)
+  expect(sceneMaskIgnoring(level, ['isolated'])).toBe(1 << SCENE_LAYER)
+  restore()
+  expect(sceneMaskIgnoring(level, ['isolated'])).toBe(1 << SHADOW_ONLY_LAYER)
+  showInScene(level, 'shadow-only')
+  expect(sceneMaskIgnoring(level, ['isolated'])).toBe(1 << SCENE_LAYER)
+})

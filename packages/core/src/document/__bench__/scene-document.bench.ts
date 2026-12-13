@@ -127,3 +127,5 @@ for (const size of [1000, 10000]) {
     )
   }
 }
+
+if (process.argv.includes('--scale')) await import('./scale.bench')

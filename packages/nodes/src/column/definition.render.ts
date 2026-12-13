@@ -2,40 +2,24 @@ import {
   ColumnNode as ColumnNodeSchema,
   type ColumnNode as ColumnNodeType,
   columnSlots,
-  type GroupMoveSnapArgs,
-  type GroupMoveSnapResult,
   NEW_COLUMN_SLOTS,
   storedPlacementFrame,
 } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { columnBatchable } from '../shared/node-batch/batchable'
-import {
-  collectStructuralGridAxes,
-  resolveStructuralGridSnap,
-} from '../structural-grid/coordination'
 import { columnFootprintHalf } from './bounds'
 import { isManagedColumn } from './edit-policy'
 import { buildColumnFloorplan, computeColumnFloorplanLevelData } from './floorplan'
 import { ColumnNode } from './schema'
 import { columnSurfaceProvider } from './surface'
 
-function resolveColumnStructuralGridMoveSnap({
-  candidatePosition,
-  nodes,
-  levelId,
-}: GroupMoveSnapArgs): GroupMoveSnapResult | null {
-  const snap = resolveStructuralGridSnap(
-    [candidatePosition[0], candidatePosition[2]],
-    collectStructuralGridAxes(nodes, levelId),
-  )
-  return snap ? { position: [snap.point[0], candidatePosition[1], snap.point[1]] } : null
-}
-
 export const columnRenderDefinition: NodeRenderDefinition<typeof ColumnNode> & { kind: 'column' } =
   {
     kind: 'column',
+    intent: { plan: true },
     extensions: { 'pascal:viewer': { family: 'structure' } },
-    schemaVersion: 1,
+    schemaVersion: FAMILY_VERSIONS['column'],
     schema: ColumnNode,
     frame: storedPlacementFrame,
     category: 'structure',
@@ -68,7 +52,6 @@ export const columnRenderDefinition: NodeRenderDefinition<typeof ColumnNode> & {
           isManagedColumn(node as ColumnNodeType) ? { axes: [], gridSnap: false } : null,
         axes: ['x', 'z'],
         gridSnap: true,
-        groupMoveSnapPose: resolveColumnStructuralGridMoveSnap,
       },
       slots: (node) => columnSlots(node as ColumnNodeType),
       // Slab elevation lift via the generic `<FloorElevationSystem>` + the
@@ -94,6 +77,7 @@ export const columnRenderDefinition: NodeRenderDefinition<typeof ColumnNode> & {
       kind: 'parametric',
       module: () => import('./renderer'),
     },
+    floorplanLevelDataAnnotations: ['structural-grid'],
     computeFloorplanLevelData: computeColumnFloorplanLevelData,
     floorplan: buildColumnFloorplan,
     presentation: {

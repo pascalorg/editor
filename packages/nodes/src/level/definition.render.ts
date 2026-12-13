@@ -1,12 +1,13 @@
 import { DEFAULT_LEVEL_HEIGHT, LevelNode as LevelNodeSchema } from '@pascal-app/core'
 import { stackedLevelFrame } from '@pascal-app/core/procedural-items'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { LevelNode } from './schema'
 
 export const levelRenderDefinition: NodeRenderDefinition<typeof LevelNode> & { kind: 'level' } = {
   kind: 'level',
   extensions: { 'pascal:viewer': { family: null } },
-  schemaVersion: 2,
+  schemaVersion: FAMILY_VERSIONS['level'],
   schema: LevelNode,
   frame: stackedLevelFrame,
   category: 'site',

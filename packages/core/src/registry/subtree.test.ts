@@ -1,6 +1,15 @@
 import { describe, expect, test } from 'bun:test'
+import { BuildingNode } from '../schema/nodes/building'
+import { ElementNode } from '../schema/nodes/element'
+import { LevelNode } from '../schema/nodes/level'
+import { StructuralGridNode } from '../schema/nodes/structural-grid'
 import type { AnyNode, AnyNodeId } from '../schema/types'
-import { cloneNodesInto, collectSubtree, withoutSourceIdentity } from './subtree'
+import {
+  cloneNodesInto,
+  collectSubtree,
+  nodeReferencesTarget,
+  withoutSourceIdentity,
+} from './subtree'
 
 function makeNode(id: string, type: string, extra: Record<string, unknown> = {}): AnyNode {
   return {
@@ -113,7 +122,76 @@ describe('cloneNodesInto', () => {
       expect(desc.parentId).toBe(rootId)
       expect(Array.isArray(desc.position)).toBe(true)
     }
+    expect((out[1] as any).position).toEqual([0, 0, 0])
+    expect((out[2] as any).position).toEqual([0.3, 0, 0])
   })
+
+  for (const outside of [false, true])
+    test(`offset copies move level-space and bound descendants, including frozen bindings (outside=${outside})`, () => {
+      const building = BuildingNode.parse({})
+      const other = BuildingNode.parse({})
+      const level = LevelNode.parse({ parentId: building.id })
+      const destination = LevelNode.parse({ parentId: other.id })
+      const axis = StructuralGridNode.parse({ parentId: level.id, start: [0, 0], end: [10, 0] })
+      const root = ElementNode.parse({
+        bimClass: 'building-element-proxy',
+        parentId: level.id,
+        containedIn: level.id,
+        position: [2, 1, 3],
+        base: { target: level.id, offset: 1 },
+        planBinding: { primary: { target: axis.id, offset: 3 }, along: 2 },
+      })
+      const bound = ElementNode.parse({
+        bimClass: root.bimClass,
+        parentId: root.id,
+        containedIn: level.id,
+        partOf: { assemblyId: root.id, partId: 'bound' },
+        position: [4, 2, 5],
+        planBinding: { primary: { target: axis.id, offset: 5 }, along: 4 },
+      })
+      const levelSpace = ElementNode.parse({
+        bimClass: root.bimClass,
+        parentId: level.id,
+        containedIn: level.id,
+        position: [3, 0, 1],
+      })
+      const relative = ElementNode.parse({
+        bimClass: root.bimClass,
+        parentId: root.id,
+        containedIn: level.id,
+        partOf: { assemblyId: root.id, partId: 'relative' },
+        position: [0.5, 0.25, 1],
+      })
+      root.children = [bound.id, levelSpace.id, relative.id]
+      const sources = [root, bound, levelSpace, relative]
+      const before = structuredClone(sources)
+      const scene = new Map(
+        [building, other, level, destination, axis, ...sources].map((node) => [node.id, node]),
+      )
+      const result = cloneNodesInto(
+        sources,
+        { rootId: root.id, parentId: outside ? destination.id : level.id, position: [6, 2.5, 1] },
+        (id) => scene.get(id),
+      )
+      const copies = result.nodes as ElementNode[]
+      expect(copies.map((node) => node.position)).toEqual([
+        [6, 2.5, 1],
+        // A part bound only in plan keeps its parent-local height: it follows its parent.
+        [8, 2, 3],
+        [7, 1.5, -1],
+        relative.position,
+      ])
+      if (outside) {
+        expect(copies[0]!.planBinding).toBeUndefined()
+        expect(copies[1]!.planBinding).toBeUndefined()
+      } else {
+        expect(copies[1]!.planBinding).toMatchObject({
+          primary: { target: axis.id, offset: 3 },
+          along: 8,
+        })
+      }
+      expect(sources).toEqual(before)
+    })
 
   test('remaps associative measurement references inside the cloned subtree', () => {
     const wall = makeNode('wall_1', 'wall', { parentId: 'level_1' })
@@ -306,4 +384,124 @@ describe('withoutSourceIdentity (preset save, D5)', () => {
     // `metadata.sourceIds[]` is a `source` row the inventory strips on preset; `expressID` keeps.
     expect(withoutSourceIdentity(wall)).toEqual({ ...rest, metadata: { expressID: 42 } } as AnyNode)
   })
+})
+
+describe('nodeReferencesTarget', () => {
+  const slabId = 'slab_legacy'
+
+  test('detects every inventoried node reference targeting a slab, including lean-to hostSlabId', () => {
+    expect(
+      nodeReferencesTarget(makeNode('wall_1', 'wall', { parentId: slabId }), slabId, 'slab'),
+    ).toBe(true)
+    expect(
+      nodeReferencesTarget(
+        makeNode('wall_2', 'wall', { parentId: 'lvl0', supportSlabId: slabId }),
+        slabId,
+        'slab',
+      ),
+    ).toBe(true)
+    expect(
+      nodeReferencesTarget(
+        makeNode('stair_1', 'stair', { parentId: 'lvl0', deckSlabId: slabId }),
+        slabId,
+        'slab',
+      ),
+    ).toBe(true)
+    expect(
+      nodeReferencesTarget(
+        makeNode('stair_2', 'stair', { parentId: 'lvl0', destinationSurfaceId: slabId }),
+        slabId,
+        'slab',
+      ),
+    ).toBe(true)
+    expect(
+      nodeReferencesTarget(
+        makeNode('fence_1', 'fence', { parentId: 'lvl0', supportSurfaceNodeId: slabId }),
+        slabId,
+        'slab',
+      ),
+    ).toBe(true)
+    expect(
+      nodeReferencesTarget(
+        makeNode('leanto_1', 'lean-to-extension', { parentId: 'lvl0', hostSlabId: slabId }),
+        slabId,
+        'slab',
+      ),
+    ).toBe(true)
+    expect(
+      nodeReferencesTarget(
+        makeNode('zone_1', 'zone', { parentId: 'lvl0', floor: { sourceSlabId: slabId } }),
+        slabId,
+        'slab',
+      ),
+    ).toBe(true)
+    expect(
+      nodeReferencesTarget(
+        makeNode('opening_1', 'floor-opening', {
+          parentId: 'lvl0',
+          legacyPlateCuts: { [slabId]: [] },
+        }),
+        slabId,
+        'slab',
+      ),
+    ).toBe(true)
+    expect(
+      nodeReferencesTarget(
+        makeNode('item_1', 'item', { parentId: 'lvl0', metadata: { balcony: { id: slabId } } }),
+        slabId,
+        'slab',
+      ),
+    ).toBe(true)
+  })
+
+  test('ignores self, children[] arrays, authorScene bookkeeping, and non-slab targetKinds', () => {
+    expect(nodeReferencesTarget(makeNode(slabId, 'slab', {}), slabId, 'slab')).toBe(false)
+    expect(
+      nodeReferencesTarget(makeNode('lvl0', 'level', { children: [slabId] }), slabId, 'slab'),
+    ).toBe(false)
+    expect(
+      nodeReferencesTarget(
+        makeNode('lvl0', 'level', { metadata: { authorSceneWritten: { ids: [slabId] } } }),
+        slabId,
+        'slab',
+      ),
+    ).toBe(false)
+    expect(
+      nodeReferencesTarget(
+        makeNode('door_1', 'door', { parentId: 'lvl0', wallId: slabId }),
+        slabId,
+        'slab',
+      ),
+    ).toBe(false)
+  })
+})
+
+test('an offset copy keeps a height-bound part on its assembly in plan', () => {
+  const building = BuildingNode.parse({})
+  const level = LevelNode.parse({ parentId: building.id })
+  const root = ElementNode.parse({
+    bimClass: 'building-element-proxy',
+    parentId: level.id,
+    containedIn: level.id,
+    position: [2, 0, 3],
+  })
+  const part = ElementNode.parse({
+    bimClass: root.bimClass,
+    parentId: root.id,
+    containedIn: level.id,
+    partOf: { assemblyId: root.id, partId: 'leg' },
+    position: [0.5, 0.25, 1],
+    base: { target: level.id, offset: 0.25 },
+  })
+  root.children = [part.id]
+  const scene = new Map([building, level, root, part].map((node) => [node.id, node]))
+  const result = cloneNodesInto(
+    [root, part],
+    { rootId: root.id, parentId: level.id, position: [6, 1, 3] },
+    (id) => scene.get(id),
+  )
+  const copy = result.nodes[1] as ElementNode
+  expect(copy.position[0]).toBe(0.5)
+  expect(copy.position[2]).toBe(1)
+  expect(copy.base?.offset).toBe(1.25)
 })

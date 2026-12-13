@@ -1,7 +1,9 @@
-import type { ComponentType } from 'react'
+import type { ComponentType, ReactNode } from 'react'
 import type { AnimationClip, BufferGeometry, Object3D, Ray } from 'three'
 import type { ZodObject, z } from 'zod'
-import type { MessageDescriptor } from '../i18n'
+import type { JsonValue, PlainGeometryInput, PlainGeometryResult } from '../geometry/types'
+import type { MessageDescriptor, PascalI18n } from '../i18n'
+import type { SurfacePose, SurfacePoseContext } from '../intent/surface-pose-adapters'
 import type { Frame } from '../procedural-items/spatial'
 import type { CutIntent } from '../schema/cut'
 import type { MaterialSchema, MaterialTarget } from '../schema/material'
@@ -12,6 +14,8 @@ import type { AnyNode, AnyNodeId, Discipline, DisplayFamily, PartKey } from '../
 import type { SurfaceProvider } from '../services/surface-hosting'
 import type { InteractiveState } from '../store/use-interactive'
 import type { HandleList } from './handles'
+import type { HandleListInput } from './legacy-handles'
+import type { PlacementDefinition } from './placement'
 import type { CloneNodesIntoOptions, Subtree } from './subtree'
 
 // ─── GeometryContext ─────────────────────────────────────────────────
@@ -856,6 +860,7 @@ export type FloorplanAffordanceModifiers = {
 }
 
 export type FloorplanAffordanceSession = {
+  cancel?(): void
   /** Node IDs the drag may mutate. Used by the dispatcher for the snapshot. */
   affectedIds: AnyNodeId[]
   /**
@@ -935,6 +940,7 @@ export type FloorplanAffordance<N> = {
 // translate when `floorplanMoveTarget` is unset on the kind.
 
 export type FloorplanMoveTargetSession = {
+  cancel?(): void
   /** Node IDs the move may mutate. Used by the dispatcher for snapshot capture. */
   affectedIds: AnyNodeId[]
   /**
@@ -1045,6 +1051,8 @@ export type Plugin = {
  * given. See wiki/architecture/frames.md.
  */
 export type FrameContext = {
+  /** Resolve only built-in document semantics, without registered capability overrides. */
+  builtinOnly?: boolean
   /** The scene being read, as above. Never a store. */
   nodes: Readonly<Record<string, AnyNode>>
   /** The node's parent in `nodes` (`nodes[node.parentId]`), or null at the root. */
@@ -1052,6 +1060,10 @@ export type FrameContext = {
 }
 
 export type AnyNodeDefinition = NodeDefinition<ZodObject<any>>
+
+export type RegisteredNodeDefinition = Omit<AnyNodeDefinition, 'handles'> & {
+  handles?: HandleList<any>
+}
 
 export type SurfaceRole =
   | 'wall'
@@ -1092,10 +1104,89 @@ export type ExportAnimationContext<N = AnyNode> = {
   object: Object3D
 }
 
+export type IntentTopPlacement<N = AnyNode> = {
+  position: (node: N, sceneApi: SceneApi) => readonly [number, number, number]
+  rotationY?: (node: N, sceneApi: SceneApi) => number
+  rotation?: (node: N, sceneApi: SceneApi) => readonly [number, number, number]
+}
+
+export type IntentTopReset<N = AnyNode> = {
+  label: MessageDescriptor
+  patch: Partial<N>
+}
+
+export type IntentTopConfig<N = AnyNode> = {
+  /** Base elevation of the node in level-local metres (defaults to `node.position[1] ?? 0`). */
+  baseElevation?: (node: N, nodes: Readonly<Record<string, AnyNode | undefined>>) => number
+  /** Effective height of the node in metres (defaults to `axis: 'y'` param or `node.height`). */
+  currentHeight?: (node: N, nodes: Readonly<Record<string, AnyNode | undefined>>) => number
+  /** Physical min/max height for inspector edits (defaults to param/field bounds or 0.1..1000 m). */
+  heightRange?: (
+    node: N,
+    nodes: Readonly<Record<string, AnyNode | undefined>>,
+  ) => { min: number; max: number }
+  /** Optional min/max height for the 3D top-handle drag when narrower than inspector limits. */
+  handleHeightRange?: (
+    node: N,
+    nodes: Readonly<Record<string, AnyNode | undefined>>,
+  ) => { min: number; max: number }
+  /** Patch writing an authored height (defaults to `axis: 'y'` param or `{ height }`). */
+  patchHeight?: (
+    node: N,
+    height: number,
+    nodes: Readonly<Record<string, AnyNode | undefined>>,
+  ) => Partial<AnyNode>
+  /** Plan-space anchor and tangent for the 3D vertical datum guide (defaults to `position` XZ + `[1, 0]`). */
+  planAnchor?: (
+    node: N,
+    nodes: Readonly<Record<string, AnyNode | undefined>>,
+  ) => { center: readonly [number, number]; direction: readonly [number, number] }
+  /** Node-local placement for the synthesized 3D top handle (defaults to `[0, height + 0.15, 0]`). */
+  handlePlacement?: IntentTopPlacement<N>
+  /** Optional dimension-pill label for the synthesized top handle (e.g. `'height'`). */
+  measureLabel?: string
+  /** Whether the synthesized top handle snaps to grid when not snapped to a datum (defaults to false). */
+  gridSnap?: boolean
+  /**
+   * Optional inspector reset action for a value differing from the kind's default
+   * (e.g. wall's "Follows level"). Shown inline when unbound or in the bound datum menu.
+   */
+  resetToDefault?: (
+    node: N,
+    nodes: Readonly<Record<string, AnyNode | undefined>>,
+  ) => IntentTopReset<N> | null
+  /**
+   * Optional predicate controlling whether the generated inspector height row appears in the
+   * node's inspector panel (defaults to `true`).
+   */
+  showInspectorRow?: (node: N) => boolean
+  /**
+   * Optional section id (`PanelSection`'s `sectionId`) where a custom panel hosts the generated
+   * height row automatically without mounting it manually.
+   */
+  inspectorSection?: string
+  /** Key of the height field in `parametrics` (defaults to the `axis: 'y'` param or `'height'`). */
+  heightFieldKey?: string
+}
+
+export type IntentConfig<N = AnyNode> = {
+  top?: true | IntentTopConfig<N>
+  base?: true
+  plan?: true
+}
+
 export type NodeDefinition<S extends ZodObject<any>> = {
   kind: string
   schemaVersion: number
   schema: S
+  /** One shared schema for class-named views of this definition. */
+  classKinds?: { kinds: readonly string[]; schema: ZodObject<any> }
+  /**
+   * Intent bindings this kind participates in. Drives binding-aware snapping,
+   * top handle generation, and inspector binding chips/menus without per-kind UI.
+   */
+  intent?: IntentConfig<z.infer<S>>
+  placement?: PlacementDefinition<z.infer<S>>
   category: NodeCategory
   /** Opaque host/plugin contributions. Core stores but never interprets them. */
   extensions?: Readonly<Record<string, unknown>>
@@ -1143,6 +1234,20 @@ export type NodeDefinition<S extends ZodObject<any>> = {
   connectedMove?: (
     node: z.infer<S>,
     preview: z.infer<S>,
+    nodes: Readonly<Record<string, AnyNode>>,
+  ) => { id: AnyNodeId; data: Partial<AnyNode> }[]
+
+  /**
+   * Pure companion patches for a committed update. Runs after each store write that updates
+   * the node (inside a multi-call transaction that is after each call, so an intermediate
+   * state can trigger it: write related changes in one batch). Runs for local store and
+   * headless writes, never previews, history replay or remote (`host`) commits. Patches join
+   * the initiating write. Must be idempotent. Return data fields only (no identity, hierarchy
+   * or collection changes). Unlike `parametrics.reconcile`, which only runs for inspector
+   * edits, this covers every committed write.
+   */
+  reconcileUpdate?: (
+    node: z.infer<S>,
     nodes: Readonly<Record<string, AnyNode>>,
   ) => { id: AnyNodeId; data: Partial<AnyNode> }[]
 
@@ -1226,6 +1331,24 @@ export type NodeDefinition<S extends ZodObject<any>> = {
    * work (animations, named-mesh material poking).
    */
   geometry?: (node: z.infer<S>, ctx: GeometryContext) => Object3D
+  /** Optional plain-buffer worker implementing the document geometry request protocol. */
+  geometryWorker?: () => import('../document/worker').DocumentWorkerPort
+  /** Static asset adapter. Null leaves animated or unsupported assets on the renderer island. */
+  compiledAsset?: {
+    eligible: (node: z.infer<S>) => boolean
+    load: (
+      node: z.infer<S>,
+      ctx: GeometryContext,
+    ) => Promise<{ root: Object3D; release: () => void } | null>
+  }
+  /** Engine-owned rendering: pure buffer builder and a host-side dependency resolver. */
+  compiledGeometry?: {
+    /** Builds closed slices from PlainGeometryInput.band in result coordinates. */
+    supportsBand?: boolean
+    createWorker?: () => import('../document/worker').DocumentWorkerPort
+    build: (input: PlainGeometryInput<z.infer<S>>) => PlainGeometryResult
+    dependencies: (node: z.infer<S>, ctx: GeometryContext) => JsonValue
+  }
   /**
    * Optional GLB export animation hook for kind-owned moving parts. The
    * exporter calls this against the cloned export subtree after material/mesh
@@ -1280,7 +1403,10 @@ export type NodeDefinition<S extends ZodObject<any>> = {
    * is the live-merged scene snapshot; `siblings` is every node of this kind
    * in the level, also live-merged.
    */
+  /** Additional annotation roles whose level-wide inputs must invalidate plan entries. */
+  floorplanLevelDataAnnotations?: readonly import('../lib/floorplan/context').FloorplanAnnotationRole[]
   computeFloorplanLevelData?: (args: {
+    levelId?: string
     siblings: ReadonlyArray<z.infer<S>>
     nodes: Record<string, AnyNode>
   }) => unknown
@@ -1318,6 +1444,8 @@ export type NodeDefinition<S extends ZodObject<any>> = {
     node: z.infer<S>,
     ctx: { nodes: Readonly<Record<string, AnyNode>>; live?: LiveTransformLike },
   ) => PlacementNotice | null
+  /** Adapts the resolved surface pose to the kind's authored geometry conventions. Pure. */
+  surfacePose?: (node: z.infer<S>, context: SurfacePoseContext) => SurfacePose | undefined
   /**
    * The node's frame in its parent's frame, or null when the node has no pose of its own. Pure.
    * `worldPose` composes it on the parent's pose. A kind without one gets core's frame for it when
@@ -1543,6 +1671,9 @@ export type NodeDefinition<S extends ZodObject<any>> = {
    */
   snapProfile?: SnapProfile
 
+  /** Structural target offered to drawing and point-handle snaps in every snapping mode. */
+  drawingSnap?: 'point' | 'segment'
+
   /**
    * For `structural` kinds: does drafting this kind set a DIRECTION (so the
    * angle-lock snapping mode is meaningful)? Wall/fence/slab/ceiling drafting
@@ -1598,7 +1729,7 @@ export type NodeDefinition<S extends ZodObject<any>> = {
    * leader dashes, fence curving, items with `attachTo`) stays as a
    * custom React component mounted alongside.
    */
-  handles?: HandleList<z.infer<S>>
+  handles?: HandleListInput<z.infer<S>>
 }
 
 export type NodeCategory = 'site' | 'structure' | 'furnish' | 'analysis' | 'utility'
@@ -1636,6 +1767,14 @@ export type KeyboardAction = {
    * state.
    */
   run: (node: AnyNode) => void
+  /**
+   * Set when this key is not a turn: flipping an opening or a wall-mounted
+   * object to its host's other face, or opening a skylight. A node whose R
+   * applies with a verb never turns freely (no R/T steps, rotate handle or
+   * Cmd-drag rotate), and T without its own action does nothing on it.
+   * Unset (plugin API v1, fittings) means the action is the node's turn.
+   */
+  verb?: 'flip' | 'open'
 }
 
 // ─── Presentation (tool palette + UI surface) ────────────────────────
@@ -1651,6 +1790,16 @@ export type Presentation = {
   label: string
   /** Optional longer tooltip / help text. */
   description?: string
+  /**
+   * Per-node names for a kind that spans several building classes (the general element).
+   * `of` returns the class of a node, or of the part `subId` addresses; `labels` names every
+   * class in sentence-case English, so the editor extracts and translates them like `label`
+   * and titles, actions and hints say "Move column" rather than "Move element".
+   */
+  classes?: {
+    labels: Readonly<Record<string, string>>
+    of: (node: AnyNode, subId: string | null, get: (id: AnyNodeId) => AnyNode | undefined) => string
+  }
   /** Icon for palette buttons and tree views. */
   icon: IconRef
   /** Show this kind's registry icon in the canvas/plan placement cursor bubble. */
@@ -2199,6 +2348,8 @@ export type PaintResolveArgs = {
   hitObjectName?: string
   /** Optional: the three.js object that received the pointer hit. Items read userData.slotId off it. */
   hitObject?: Object3D
+  /** Instance hit within an uncompiled InstancedMesh. */
+  instanceId?: number
   /**
    * Optional: the pointer's world ray, so a kind can re-raycast its OWN subtree
    * to pick the precise sub-mesh under the cursor — independent of what the
@@ -2539,6 +2690,13 @@ export type PlacementNotice = { line: string; detail?: string }
 
 export type RotatableConfig = {
   axes: ReadonlyArray<'x' | 'y' | 'z'>
+  /**
+   * Where R/T and the rotate gizmo turn the node. Defaults to its origin, so
+   * plan bindings and port positions stay put; `bounds` turns it about the
+   * centre of its rendered bounds (a building, whose origin is far from its
+   * content).
+   */
+  pivot?: 'origin' | 'bounds'
   snapAngles?: readonly number[]
   override?: (ctx: CapabilityCtx) => RotatableConfig | null
 }
@@ -3002,6 +3160,8 @@ export type PascalBakeExtras =
 
 export type ParametricDescriptor<N> = {
   groups: ParamGroup<N>[]
+  /** Display copy for target-computed groups that cannot be evaluated without a scene. */
+  extractionGroups?: ParamGroup<ParamValues>[]
   invariants?: ReadonlyArray<(n: N) => Issue[]>
   /**
    * Co-update hook for fields that must stay consistent when edited
@@ -3027,6 +3187,8 @@ export type ParametricDescriptor<N> = {
    * (with `derive` already folded in). Applied in the same gesture via
    * `updateNodes`. The third argument contains all pending edits in
    * the gesture, so reconciliation can read updated siblings during a multi-edit.
+   * Inspector edits only; for repairs on every committed write use the definition's
+   * `reconcileUpdate`.
    */
   reconcile?: (
     prev: N,
@@ -3134,7 +3296,23 @@ export type ParamGroup<N> = {
   defaultExpanded?: boolean
 }
 
-export type ParamField<N> =
+export type ParamPresetOption<N> = {
+  /** Stable identifier for this preset (e.g. `'residential'`, `'brick'`, `'opening'`). */
+  id: string
+  /** Localized or plain English label shown in the preset gallery. */
+  label: string | MessageDescriptor
+  /** Optional secondary line (e.g. dimensions) shown under the label. */
+  detail?: string | MessageDescriptor | ((i18n: PascalI18n) => string)
+  /** Authored fields committed together; a preset cannot replace node identity. */
+  patch: Partial<Omit<N, 'id' | 'type' | 'object'>>
+  /** Optional thumbnail renderer owned by this preset. */
+  thumbnail?: (active: boolean) => ReactNode
+}
+
+export type ParamField<N> = {
+  overridden?: boolean
+  resetOverride?: () => void
+} & (
   | {
       key: keyof N
       label?: string
@@ -3142,6 +3320,8 @@ export type ParamField<N> =
       unit?: string
       min?: number
       max?: number
+      /** Optional node/host-dependent bounds overriding static `min`/`max` when present. */
+      bounds?: (node: N, host: AnyNode | null) => { min?: number; max?: number }
       step?: number
       /** Shown when the node omits the key (an optional field with a schema-level fallback). */
       default?: number
@@ -3185,6 +3365,17 @@ export type ParamField<N> =
   | { key: keyof N; label?: string; kind: 'color'; visibleIf?: (n: N) => boolean }
   | { key: keyof N; label?: string; kind: 'material'; visibleIf?: (n: N) => boolean }
   | { key: keyof N; label?: string; kind: 'ref'; refKind: string; visibleIf?: (n: N) => boolean }
+  /** Named preset gallery: each card applies its `patch` in one commit, and
+   *  the active card tracks whichever preset matches the node's current fields
+   *  (showing "Custom" when fields differ). */
+  | {
+      key: string
+      label?: string
+      kind: 'preset'
+      match?: 'key' | 'patch'
+      presets: readonly ParamPresetOption<N>[]
+      visibleIf?: (n: N) => boolean
+    }
   /** Escape hatch for fields that don't map to a single node key —
    *  derived values (`length` from `start`/`end`), sliders with
    *  dynamic min/max (curve sagitta bounded by chord length),
@@ -3197,6 +3388,7 @@ export type ParamField<N> =
       component: ComponentType<{ node: N; onUpdate: (patch: Partial<N>) => void }>
       visibleIf?: (n: N) => boolean
     }
+)
 
 export type Issue = { field?: string; msg: string; severity?: 'error' | 'warning' }
 
@@ -3289,8 +3481,9 @@ export type SceneApi = {
 
 export interface NodeRegistry {
   has: (kind: string) => boolean
-  get: (kind: string) => AnyNodeDefinition | undefined
-  entries: () => IterableIterator<[string, AnyNodeDefinition]>
+  get: (kind: string) => RegisteredNodeDefinition | undefined
+  entries: () => IterableIterator<[string, RegisteredNodeDefinition]>
+  kindEntries: () => IterableIterator<[string, RegisteredNodeDefinition]>
   schemas: () => ZodObject<any>[]
   readonly size: number
 }

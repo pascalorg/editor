@@ -2,6 +2,7 @@ import {
   type AnyNodeId,
   createElementTransformResolver,
   getEffectiveNode,
+  isElementNode,
   useLiveTransforms,
   useScene,
 } from '@pascal-app/core'
@@ -9,14 +10,14 @@ import { type Group, Matrix4 } from 'three'
 
 /** Shared by React commits and geometry rebuilds; never reads rendered ancestor matrices. */
 export function applyElementGroupTransform(group: Group, id: AnyNodeId) {
-  const nodes = useScene.document.view().nodes
+  const nodes = useScene.document.retainedView().nodes
   const reader = {
     get: (nodeId: AnyNodeId) => {
       const stored = nodes[nodeId]
       if (!stored) return undefined
       const node = getEffectiveNode(stored)
-      const live = node.type === 'element' ? useLiveTransforms.getState().get(nodeId) : undefined
-      return live && node.type === 'element'
+      const live = isElementNode(node) ? useLiveTransforms.getState().get(nodeId) : undefined
+      return live && isElementNode(node)
         ? {
             ...node,
             position: live.position,

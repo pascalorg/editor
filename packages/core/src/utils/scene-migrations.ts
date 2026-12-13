@@ -1,3 +1,4 @@
+export * from '../ingress/normalize-scene'
 // Server-safe scene migrations shared by the client loader and the hosted
 // scene authority. Everything exported here must stay pure data logic with no
 // store, React, or Three.js imports so it can run in Server Components and
@@ -28,6 +29,7 @@ export {
 export { migrateStructuralMaterialSlots } from './legacy-material-slots'
 export { materializeNodeDefaults, STRUCTURE_NODE_KINDS } from './node-defaults'
 export { normalizeLegacyStructure } from './normalize-legacy-structure'
+export { normalizeSceneRoots } from './normalize-scene-roots'
 export {
   materializeLegacyAutoOpenings,
   migrateOwnedFloorOpenings,
@@ -43,6 +45,7 @@ export {
   migrateRoomZones,
   type RoomZoneMigration,
 } from './room-zone-migration'
+export { SCENE_REFERENCE_FIELDS } from './scene-reference-fields'
 export { createStructureIdFactory, reconcileStructureWithStableIds } from './structure-id'
 export {
   migrateVerticalSceneNodes,

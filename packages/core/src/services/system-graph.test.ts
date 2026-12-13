@@ -2,7 +2,8 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import type { AnyNodeDefinition, DistributionRole, NodePort } from '../registry'
 import { nodeRegistry, registerNode } from '../registry'
 import type { AnyNode, AnyNodeId } from '../schema'
-import { buildPortComponents, summarizeSystemFor } from './system-graph'
+import type { PortLink } from '../schema/port-link'
+import { buildPortComponents, collectSystemPorts, summarizeSystemFor } from './system-graph'
 
 type Point = [number, number, number]
 
@@ -62,7 +63,22 @@ function makeNode(type: string, fields: Record<string, unknown>): AnyNode {
 }
 
 function sceneOf(...nodes: AnyNode[]): Record<AnyNodeId, AnyNode> {
-  return Object.fromEntries(nodes.map((n) => [n.id, n])) as Record<AnyNodeId, AnyNode>
+  const result = Object.fromEntries(
+    nodes.map((n) => [n.id, { ...n, links: [] as PortLink[] }]),
+  ) as Record<AnyNodeId, AnyNode>
+  const ports = collectSystemPorts(result)
+  for (const a of ports)
+    for (const b of ports) {
+      if (a.nodeId === b.nodeId || (a.system && b.system && a.system !== b.system)) continue
+      if (Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) <= 0.05)
+        (result[a.nodeId] as AnyNode & { links: PortLink[] }).links.push({
+          port: a.port.id,
+          target: b.nodeId,
+          targetPort: b.port.id,
+          mode: 'linked',
+        })
+    }
+  return result
 }
 
 function run(path: Point[], system = 'supply'): AnyNode {
@@ -243,4 +259,32 @@ describe('summarizeSystemFor', () => {
     const wall = makeNode('wall', {})
     expect(summarizeSystemFor(wall.id, sceneOf(wall))).toBeNull()
   })
+})
+
+test('stored components ignore coincidence and partial halves', () => {
+  const a = run([
+      [0, 0, 0],
+      [1, 0, 0],
+    ]),
+    b = run([
+      [1, 0, 0],
+      [2, 0, 0],
+    ])
+  const nodes = { [a.id]: a, [b.id]: b }
+  expect(buildPortComponents(nodes)).toHaveLength(2)
+  nodes[a.id] = {
+    ...a,
+    links: [{ port: 'end', target: b.id, targetPort: 'start', mode: 'linked' }],
+  } as AnyNode
+  expect(buildPortComponents(nodes)).toHaveLength(2)
+  nodes[b.id] = {
+    ...b,
+    links: [{ port: 'start', target: a.id, targetPort: 'end', mode: 'free' }],
+  } as AnyNode
+  expect(buildPortComponents(nodes)).toHaveLength(2)
+  nodes[b.id] = {
+    ...b,
+    links: [{ port: 'start', target: a.id, targetPort: 'end', mode: 'linked' }],
+  } as AnyNode
+  expect(buildPortComponents(nodes)).toHaveLength(1)
 })

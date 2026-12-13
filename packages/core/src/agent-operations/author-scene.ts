@@ -92,6 +92,7 @@ import { authoredSceneChanges } from './authored-scene-merge'
 import { createStair } from './create-stair'
 import { paint } from './paint'
 import { pointInPolygon, projectWorldPointToWallLocalX, type Vec2 } from './plan-geometry'
+import { slabFloorOverlaps } from './room-findings'
 import { type ColorSurface, exactColorMaterial, exactScriptSlots, MATTE } from './scene-materials'
 import { queryNodes } from './scene-queries'
 import type { AgentContext, AgentOperationOutcome, SceneChanges, SceneNodes } from './types'
@@ -2534,6 +2535,20 @@ export function authorScene(
     }
     // A roof level made for it is as tall as the roof rises over it.
     if (created) written[levelId] = { ...written[levelId], height: Math.max(rises, 0.2) } as AnyNode
+  }
+
+  if (report.slabs) {
+    const authoredSlabs = new Map(
+      Object.entries(report.ids)
+        .filter(([key]) => key.startsWith('slab/'))
+        .map(([key, id]) => [id, key]),
+    )
+    for (const levelId of levelIds) {
+      for (const issue of slabFloorOverlaps(written, levelId)) {
+        const key = issue.nodeIds.map((id) => authoredSlabs.get(id)).find(Boolean)
+        if (key) warn(key, issue.type, issue.message)
+      }
+    }
   }
 
   const nodes = plain(

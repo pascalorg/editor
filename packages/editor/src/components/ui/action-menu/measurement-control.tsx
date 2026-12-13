@@ -25,6 +25,7 @@ import { useState } from 'react'
 import type { CreatableMeasurementKind } from '../../../lib/measurement-kind'
 import { cn } from '../../../lib/utils'
 import useEditor from '../../../store/use-editor'
+import { usePointAsk } from '../../../store/use-point-ask'
 import { VIEW_2D } from '../../../store/view-layout'
 import useFloorplanMode from '../../../store/use-floorplan-mode'
 import { Popover, PopoverContent, PopoverTrigger } from '@pascal-app/viewer/ui'
@@ -72,6 +73,7 @@ export function MeasurementControl() {
   const [isOpen, setIsOpen] = useState(false)
   const mode = useEditor((state) => state.mode)
   const tool = useEditor((state) => state.tool)
+  const pointAskActive = usePointAsk((state) => state.active)
   const floorplanMode = useFloorplanMode((state) => state.mode)
   const selectedKind = useEditor((state) => state.lastMeasurementKind)
   const activeToolKind = useEditor((state) => state.toolDefaults.measurement?.kind)
@@ -96,7 +98,7 @@ export function MeasurementControl() {
       option.mode === (constructionDimensionMode ?? 'linear') &&
       option.chainMode === (constructionDimensionChainMode ?? 'point-to-point'),
   )
-  const isControlActive = isActive || isConstructionDimensionActive
+  const isControlActive = !pointAskActive && (isActive || isConstructionDimensionActive)
   const isSmartActive = isActive && activeToolKind === 'smart'
   const SelectedIcon = isConstructionDimensionActive
     ? (activeConstructionDimensionOption?.icon ?? Ruler)

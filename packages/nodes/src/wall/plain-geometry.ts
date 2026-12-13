@@ -6,11 +6,13 @@ import {
   containsPoint,
   DEFAULT_LEVEL_HEIGHT,
   getCurtainWallConfig,
+  getLevelElevations,
   getOpeningWallCut,
   getRailingWallConfig,
   getWallFaceDefault,
   getWallLevelZones,
   getWallPlaneTop,
+  isFloorAnchoredOpening,
   isRailingWall,
   type LevelNode,
   queryNodes,
@@ -37,10 +39,12 @@ import type {
 import {
   applyWorldPlanarWallUVs,
   generateExtrudedWall,
+  getWallFinishData,
   getWallFinishRefs,
   groupedGeometryToPlain,
   WALL_UV_UNIT_SCALE,
   WALL_UV_Y_AXIS,
+  type WallUnderpinningPalette,
 } from '@pascal-app/viewer/geometry'
 import { type BufferGeometry, Matrix4, Quaternion, Vector3 } from 'three'
 import { buildCurtainWallGeometry } from './curtain-wall-geometry'
@@ -55,6 +59,7 @@ export interface WallGeometryDeps {
   planeTop?: number
   slabs?: SlabNode[]
   terrainNodes?: Record<string, AnyNode>
+  openingContext?: AnyNode[]
 }
 
 export function resolveWallGeometryDependenciesForNodes(
@@ -86,6 +91,36 @@ export function resolveWallGeometryDependenciesForNodes(
     planeTop,
   }
 
+  if (
+    wall.top &&
+    children.some(
+      (child) =>
+        (child.type === 'door' || child.type === 'window') && isFloorAnchoredOpening(child),
+    )
+  ) {
+    const elevations = getLevelElevations(nodes)
+    const buildingId = elevations.get(levelId)?.buildingId
+    const stack = queryNodes<LevelNode>(nodes, { type: 'level' }).filter(
+      (level) => elevations.get(level.id)?.buildingId === buildingId,
+    )
+    deps.openingContext = [...stack]
+    if (buildingId && nodes[buildingId]) {
+      let ancestor: AnyNode | undefined = nodes[buildingId]
+      const seen = new Set<string>()
+      while (ancestor && !seen.has(ancestor.id)) {
+        seen.add(ancestor.id)
+        deps.openingContext.push(ancestor)
+        ancestor = nodes[ancestor.parentId ?? '']
+      }
+    }
+    for (const level of stack)
+      deps.openingContext.push(
+        ...queryNodes(nodes, {
+          parentId: level.id,
+          type: ['slab', 'wall', 'zone', 'ceiling', 'separator'],
+        }),
+      )
+  }
   if (wall.fillToTerrain) {
     deps.slabs = queryNodes(mutableNodes, { type: 'slab', parentId: levelId }) as SlabNode[]
     const terrainNodes: Record<string, AnyNode> = {}
@@ -138,6 +173,7 @@ function faceSlotDescriptor(wall: WallNode, face: WallFace): MaterialSlotDescrip
 export function wallMaterialSlots(
   wall: WallNode,
   finishRefs: readonly string[] = [],
+  underpinning?: WallUnderpinningPalette,
 ): MaterialSlotDescriptor[] {
   if (wall.wallType === 'curtain') {
     const config = getCurtainWallConfig(wall)
@@ -202,7 +238,7 @@ export function wallMaterialSlots(
     ]
   }
 
-  return [
+  const baseSlots: MaterialSlotDescriptor[] = [
     {
       slotId: 'edge',
       defaultRef: WALL_SLOT_DEFAULT.a,
@@ -221,6 +257,16 @@ export function wallMaterialSlots(
       }),
     ),
   ]
+  if (!underpinning?.sources.length) return baseSlots
+  return [
+    ...baseSlots,
+    ...underpinning.sources.map(
+      (src, index): MaterialSlotDescriptor => ({
+        ...(baseSlots[src] ?? baseSlots[0]!),
+        slotId: `underpinning:${index}`,
+      }),
+    ),
+  ]
 }
 
 function buildLocalSceneNodes(wall: WallNode, deps: WallGeometryDeps): Record<string, AnyNode> {
@@ -228,6 +274,7 @@ function buildLocalSceneNodes(wall: WallNode, deps: WallGeometryDeps): Record<st
   if (deps.terrainNodes) {
     Object.assign(localNodes, deps.terrainNodes)
   }
+  for (const node of deps.openingContext ?? []) localNodes[node.id] = node
   if (deps.level) localNodes[deps.level.id] = deps.level
   for (const slab of deps.slabs ?? []) localNodes[slab.id] = slab
   for (const zone of deps.zones ?? []) localNodes[zone.id] = zone
@@ -327,6 +374,8 @@ export function buildPlainWallGeometry(input: PlainGeometryInput<WallNode>): Pla
       support.faceDatum,
       finishLayout,
       localNodes,
+      'repaired',
+      deps.planeTop,
     )
 
     if (isCurtain) {
@@ -351,10 +400,11 @@ export function buildPlainWallGeometry(input: PlainGeometryInput<WallNode>): Pla
       )
     }
 
-    const finishRefs = getWallFinishRefs(envelope)
+    const finishData = getWallFinishData(envelope)
+    const finishRefs = finishData?.refs ?? getWallFinishRefs(envelope)
     geometry = applyWorldPlanarWallUVs(envelope, wallWorldMatrix)
     envelope = null
-    const slots = wallMaterialSlots(wall, finishRefs)
+    const slots = wallMaterialSlots(wall, finishRefs, finishData?.underpinning)
     return groupedGeometryToPlain(
       geometry,
       input,

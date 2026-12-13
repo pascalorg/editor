@@ -20,6 +20,10 @@ import { Html } from '@react-three/drei'
 import { createPortal } from 'react-dom'
 
 const COLORS = { match: '#16a34a', adapter: '#d97706', incompatible: '#dc2626', unknown: '#d97706' }
+const CURSOR_OFFSET_STYLE = {
+  transform: 'translate(18px, calc(-100% - 14px))',
+  pointerEvents: 'none',
+} as const
 
 export function ConnectionFeedback({
   point,
@@ -58,41 +62,54 @@ export function ConnectionFeedback({
         }),
       }
   const color = COLORS[error ? 'incompatible' : feedback.status]
+  const text = error
+    ? error
+    : port && detail
+      ? `${feedback.label} · ${detail}`
+      : port
+        ? feedback.label
+        : (detail ?? feedback.label)
   const label = (
     <div
       role="status"
-      className="whitespace-nowrap rounded-md border bg-background/95 px-2 py-1 text-xs shadow-sm"
+      data-connection-feedback
+      className="inline-flex items-center whitespace-nowrap rounded-full border bg-background/95 px-2.5 py-0.5 text-[11px] leading-tight shadow-sm backdrop-blur"
       style={{ borderColor: color }}
     >
-      {error || feedback.label}
-      {detail && <div className="mt-1 max-w-72 whitespace-normal">{detail}</div>}
+      {text}
     </div>
   )
   return (
     <group position={[...(port?.position ?? point)]}>
-      <Html center position={[0, 0.35, 0]} style={{ pointerEvents: 'none' }}>
-        {screen
-          ? createPortal(
-              <div
-                style={{
-                  position: 'fixed',
-                  left: screen.x,
-                  top: screen.y - 32,
-                  transform: 'translateX(-50%)',
-                  pointerEvents: 'none',
-                  zIndex: 110,
-                }}
-              >
-                {label}
-              </div>,
-              document.body,
-            )
-          : label}
+      <Html position={[0, 0, 0]} style={{ pointerEvents: 'none' }}>
+        {screen ? (
+          createPortal(
+            <div
+              data-connection-feedback-offset
+              style={{
+                position: 'fixed',
+                left: screen.x,
+                top: screen.y,
+                ...CURSOR_OFFSET_STYLE,
+                zIndex: 110,
+              }}
+            >
+              {label}
+            </div>,
+            document.body,
+          )
+        ) : (
+          <div data-connection-feedback-offset style={CURSOR_OFFSET_STYLE}>
+            {label}
+          </div>
+        )}
       </Html>
-      <mesh layers={EDITOR_LAYER} raycast={() => {}}>
-        <sphereGeometry args={[0.12, 16, 12]} />
-        <meshBasicMaterial color={color} depthTest={false} transparent opacity={0.55} />
-      </mesh>
+      {(port || error) && (
+        <mesh layers={EDITOR_LAYER} raycast={() => {}}>
+          <sphereGeometry args={[0.12, 16, 12]} />
+          <meshBasicMaterial color={color} depthTest={false} transparent opacity={0.55} />
+        </mesh>
+      )}
     </group>
   )
 }

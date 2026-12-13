@@ -15,6 +15,7 @@ import {
   subscribeLibraryMaterials,
   useInteractive,
   useLiveNodeOverrides,
+  useLiveTransforms,
   useScene,
   type WallNode,
 } from '@pascal-app/core'
@@ -22,6 +23,9 @@ import { useFrame } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { disposeObject3DResources } from '../../lib/dispose-object3d'
+import { frameWorkStartedAt } from '../../lib/frame-work'
+import { isWorkerGeometryPending, readWorkerGeometry } from '../../lib/geometry-workers'
+import { subscribeLiveOverrideChanges } from '../../lib/live-override-changes'
 import { registerMaterialCacheCleanup } from '../../lib/materials'
 import { timeSpan } from '../../lib/perf-tracks'
 import { type PlainGeometryAppearance, plainGeometryToObject3D } from '../../lib/plain-geometry'
@@ -49,7 +53,7 @@ hitboxMaterial.userData.__pascalCachedMaterial = true
 
 const MAX_DOOR_REBUILDS_PER_FRAME = 16
 const DOOR_PROGRESSIVE_DIRTY_THRESHOLD = MAX_DOOR_REBUILDS_PER_FRAME
-const DOOR_PROGRESSIVE_TIME_BUDGET_MS = 8
+const DOOR_PROGRESSIVE_TIME_BUDGET_MS = 6
 
 let materialCacheRevision = 0
 registerMaterialCacheCleanup(() => {
@@ -175,33 +179,23 @@ export const DoorSystem = () => {
   // Subscribe so an override-only update (no scene write) marks the affected door
   // — and any door hosted by an overridden wall / roof segment / dormer — dirty
   // on both set and clear.
-  const liveOverrides = useLiveNodeOverrides((s) => s.overrides)
-  const prevLiveOverridesRef = useRef(liveOverrides)
-  useEffect(() => {
-    const prev = prevLiveOverridesRef.current
-    prevLiveOverridesRef.current = liveOverrides
-    if (prev === liveOverrides) return
-    const changedIds = new Set<string>()
-    for (const [id, value] of liveOverrides) {
-      if (prev.get(id) !== value) changedIds.add(id)
-    }
-    for (const id of prev.keys()) {
-      if (!liveOverrides.has(id)) changedIds.add(id)
-    }
-    if (changedIds.size === 0) return
-    const nodes = useScene.document.view().nodes
-    const dirty = useScene.getState().dirtyNodes
-    for (const node of Object.values(nodes)) {
-      if (node?.type !== 'door') continue
-      if (
-        changedIds.has(node.id) ||
-        (node.parentId && changedIds.has(node.parentId)) ||
-        (node.roofSegmentId && changedIds.has(node.roofSegmentId))
-      ) {
-        dirty.add(node.id as AnyNodeId)
-      }
-    }
-  }, [liveOverrides])
+  useEffect(
+    () =>
+      subscribeLiveOverrideChanges((changedIds) => {
+        const dirty = useScene.getState().dirtyNodes
+        for (const node of useScene.document.byKind('door')) {
+          if (node.type !== 'door') continue
+          if (
+            changedIds.has(node.id) ||
+            (node.parentId && changedIds.has(node.parentId)) ||
+            (node.roofSegmentId && changedIds.has(node.roofSegmentId))
+          ) {
+            dirty.add(node.id as AnyNodeId)
+          }
+        }
+      }),
+    [],
+  )
 
   useEffect(() => {
     const materialRevision = `${shading}:${textures ? 'textures' : 'solid'}:${colorPreset}:${sceneTheme ?? ''}`
@@ -270,8 +264,9 @@ export const DoorSystem = () => {
     }
 
     const useProgressiveDoorRebuilds = dirtyDoorIds.length > DOOR_PROGRESSIVE_DIRTY_THRESHOLD
-    const frameStartedAt = performance.now()
+    const frameStartedAt = frameWorkStartedAt()
     let rebuiltDoorsThisFrame = 0
+    let attemptedDoorsThisFrame = 0
 
     for (const id of dirtyDoorIds) {
       if (useProgressiveDoorRebuilds) {
@@ -279,7 +274,7 @@ export const DoorSystem = () => {
           break
         }
         if (
-          rebuiltDoorsThisFrame > 0 &&
+          attemptedDoorsThisFrame > 0 &&
           performance.now() - frameStartedAt >= DOOR_PROGRESSIVE_TIME_BUDGET_MS
         ) {
           break
@@ -294,13 +289,22 @@ export const DoorSystem = () => {
       // Merge any live override (width / height / position) so the mesh
       // rebuild reflects the in-flight drag without zustand churn. When
       // no override is set this returns the scene node unchanged.
-      const geometryDirty = dirtyNodes.has(id)
       const effectiveNode = getEffectiveNode(node as DoorNode)
+      const previousKey = mesh.userData.__doorStaticKey
+      const previousPosition = mesh.position.clone()
+      const previousRotation = mesh.quaternion.clone()
+      attemptedDoorsThisFrame++
       const built = timeSpan('door', () => updateDoorMesh(effectiveNode, mesh, appearance), {
         properties: [['node', id]],
       })
       // A scripted opening stays dirty until its artifact has loaded.
       if (!built) continue
+      const roomShape =
+        nodeGeometryChanged(effectiveNode, roomNodes.get(mesh), 'structure') ||
+        previousKey !== mesh.userData.__doorStaticKey ||
+        !previousPosition.equals(mesh.position) ||
+        !previousRotation.equals(mesh.quaternion)
+      roomNodes.set(mesh, effectiveNode)
       clearDirty(id as AnyNodeId)
       rebuiltDoorsThisFrame += 1
 
@@ -310,9 +314,10 @@ export const DoorSystem = () => {
       const metadata = effectiveNode.metadata as Record<string, unknown> | null
       const deferParentRebuild = !!metadata?.isTransient || !!metadata?.deferParentRebuild
       // Animation-only poses do not change the wall cutout or its adjoining miters.
-      if (geometryDirty && !deferParentRebuild && effectiveNode.parentId) {
+      if (roomShape && !deferParentRebuild && effectiveNode.parentId) {
         useScene.getState().dirtyNodes.add(effectiveNode.parentId as AnyNodeId)
       }
+      notifyNodeGeometryRebuilt(id, roomShape)
     }
   }, 3)
 
@@ -326,10 +331,32 @@ export function updateDoorMesh(
   mesh: THREE.Mesh,
   appearance: PlainGeometryAppearance = currentDoorAppearance(),
 ): boolean {
+  if (rawNode === useScene.document.get(rawNode.id) && isWorkerGeometryPending(rawNode.id))
+    return false
   const normalized = normalizeDoorNodeForRender(rawNode)
   const nodes = useScene.document.view().nodes
   const parent = normalized.parentId ? nodes[normalized.parentId as AnyNodeId] : undefined
   const wall = parent?.type === 'wall' ? getEffectiveNode(parent as WallNode) : undefined
+  const runtimeDoorState = useInteractive.getState().doors[normalized.id]
+  const swingAngle = runtimeDoorState?.swingAngle ?? normalized.swingAngle ?? 0
+  const operationState = runtimeDoorState?.operationState ?? normalized.operationState ?? 0
+  const prepared =
+    !normalized.source &&
+    !mesh.userData.__doorStaticKey &&
+    rawNode === useScene.document.get(rawNode.id) &&
+    !useLiveNodeOverrides.getState().overrides.size &&
+    !useLiveTransforms.getState().transforms.size
+      ? readWorkerGeometry(rawNode.id, `prepare:${swingAngle}:${operationState}`, {
+          kind: 'prepare-opening',
+          nodeId: rawNode.id,
+          swingAngle,
+          operationState,
+          renderContent: parent
+            ? nodeRegistry.get(parent.type)?.capabilities.surfaces?.renderOpeningContent?.(parent)
+            : undefined,
+        })
+      : undefined
+  if (prepared === 'pending') return false
   const wallThickness = wall ? getWallThickness(wall) : DEFAULT_WALL_THICKNESS
   const frameDepth = resolveOpeningFrameDepth(normalized, wallThickness)
 
@@ -350,9 +377,10 @@ export function updateDoorMesh(
 
   // Sync transform from node (React may lag behind the system by a frame during drag)
   const placement =
-    wall && !normalized.roofSegmentId
+    prepared?.opening?.placement ??
+    (wall && !normalized.roofSegmentId
       ? getOpeningWallPlacement(wall, normalized, nodes)
-      : normalized
+      : normalized)
   mesh.position.set(...placement.position)
   mesh.rotation.set(...placement.rotation)
 
@@ -367,21 +395,18 @@ export function updateDoorMesh(
     return settleScriptedOpening(mesh)
   }
 
-  const runtimeDoorState = useInteractive.getState().doors[normalized.id]
-  const swingAngle = runtimeDoorState?.swingAngle ?? normalized.swingAngle ?? 0
-  const operationState = runtimeDoorState?.operationState ?? normalized.operationState ?? 0
   const clampedSwingAngle = Math.max(0, Math.min(Math.PI / 2, swingAngle))
 
-  const deps = resolveDoorGeometryDependencies(normalized, nodes, {
-    effectiveNode: getEffectiveNode,
-    renderOpeningContent: (p) =>
-      nodeRegistry.get(p.type)?.capabilities.surfaces?.renderOpeningContent?.(p),
-    swingAngle,
-    operationState,
-  })
+  const deps =
+    prepared?.opening?.deps ??
+    resolveDoorGeometryDependencies(normalized, nodes, {
+      effectiveNode: getEffectiveNode,
+      renderOpeningContent: (p) =>
+        nodeRegistry.get(p.type)?.capabilities.surfaces?.renderOpeningContent?.(p),
+      swingAngle,
+      operationState,
+    })
 
-  const roomShape = nodeGeometryChanged(normalized, roomNodes.get(mesh), 'structure')
-  roomNodes.set(mesh, normalized)
   const appKey = appearanceSignature(normalized, appearance)
   const staticKey = doorStaticSignature(
     normalized,
@@ -407,21 +432,29 @@ export function updateDoorMesh(
     }
     if (mesh.userData.__doorPoseKey !== poseKey) {
       mesh.userData.__doorPoseKey = poseKey
-      if (!(normalized.id in useInteractive.getState().doorAnimations)) {
-        notifyNodeGeometryRebuilt(normalized.id, false)
-      }
     }
     syncDoorCutout(normalized, mesh)
     return true
   }
 
-  const result = buildPlainDoorGeometry({
-    node: normalized,
-    deps: deps as never,
-    // i18n-ignore: geometry detail level, not display copy
-    detail: 'high',
-    depsVersion: 'live',
-  })
+  const workerResult =
+    prepared ??
+    readWorkerGeometry(normalized.id, `${staticKey}|${poseKey}`, {
+      kind: 'opening',
+      nodeId: normalized.id,
+      override: normalized,
+      deps,
+    })
+  if (workerResult === 'pending') return false
+  const result =
+    workerResult?.result ??
+    buildPlainDoorGeometry({
+      node: normalized,
+      deps: deps as never,
+      // i18n-ignore: geometry detail level, not display copy
+      detail: 'high',
+      depsVersion: 'live',
+    })
 
   if (
     mesh.userData.__doorGeometryHash !== result.geometryHash ||
@@ -445,7 +478,6 @@ export function updateDoorMesh(
     mesh.userData.__doorStaticKey = staticKey
     mesh.userData.__doorPoseKey = poseKey
     mesh.userData.__doorAppearanceKey = appKey
-    notifyNodeGeometryRebuilt(normalized.id, roomShape)
   }
 
   syncDoorCutout(normalized, mesh)

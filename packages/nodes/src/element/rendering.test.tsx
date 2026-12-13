@@ -3,6 +3,7 @@ import {
   type AnyNode,
   type AnyNodeId,
   BuildingNode,
+  ClassElementNode,
   defineElementType,
   ElementNode,
   ElementTypeNode,
@@ -188,9 +189,9 @@ test('hosted opening edits, type edits and live overrides rebuild the same cap a
     shapeSource: { kind: 'none' },
     params: { width: 1, height: 1 },
   })
-  const child = ElementNode.parse({
+  const child = ClassElementNode.parse({
     id: 'element_aperture',
-    bimClass: 'opening-element',
+    type: 'opening-element',
     typeId: type.id,
     parentId: host.id,
     containedIn: level.id,

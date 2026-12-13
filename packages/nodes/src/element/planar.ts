@@ -196,7 +196,8 @@ export function extrude(surface: PlanarSurface, inputs: Point2[][] = []): PlainM
   const point = (p: Point2, depth: number): Point3 =>
     [0, 1, 2].map((i) => Math.fround(o[i]! + u[i]! * p[0] + v[i]! * p[1] - n[i]! * depth)) as Point3
   const positions: number[] = [],
-    normals: number[] = []
+    normals: number[] = [],
+    uvs: number[] = []
   const triangle = (a: Point3, b: Point3, c: Point3, wanted: Point3) => {
     const ab = b.map((x, i) => x - a[i]!),
       ac = c.map((x, i) => x - a[i]!)
@@ -209,7 +210,28 @@ export function extrude(surface: PlanarSurface, inputs: Point2[][] = []): PlainM
     if (length === 0 || !Number.isFinite(length)) throw new Error('Degenerate extrusion triangle')
     const flip = normal.reduce((sum, x, i) => sum + x * wanted[i]!, 0) < 0
     positions.push(...a, ...(flip ? c : b), ...(flip ? b : c))
-    for (let i = 0; i < 3; i++) normals.push(...normal.map((x) => (x / length) * (flip ? -1 : 1)))
+    const unit = normal.map((x) => (x / length) * (flip ? -1 : 1)) as Point3
+    // Caps share the authored chart on both sides. Reveals keep world-up vertical,
+    // with extrusion depth horizontal on jambs instead of rotating the finish.
+    const cap = Math.abs(unit.reduce((sum, x, i) => sum + x * n[i]!, 0)) > 0.99
+    const up = [0, 1, 0].map((x, i) => x - unit[1] * unit[i]!)
+    const upLength = Math.hypot(...up)
+    const bAxis = cap ? v : upLength > EPS ? up.map((x) => x / upLength) : n
+    const t = cap
+      ? u
+      : [
+          bAxis[1]! * unit[2] - bAxis[2]! * unit[1],
+          bAxis[2]! * unit[0] - bAxis[0]! * unit[2],
+          bAxis[0]! * unit[1] - bAxis[1]! * unit[0],
+        ]
+    // An orthonormal chart preserves metre-scale finishes on tilted caps and cut reveals too.
+    for (const vertex of [a, flip ? c : b, flip ? b : c]) {
+      normals.push(...unit)
+      uvs.push(
+        vertex.reduce((sum, x, i) => sum + x * t[i]!, 0),
+        vertex.reduce((sum, x, i) => sum + x * bAxis[i]!, 0),
+      )
+    }
   }
   for (const [a, b, c] of triangulate(outer, holes)) {
     triangle(point(a, 0), point(b, 0), point(c, 0), n)
@@ -233,6 +255,7 @@ export function extrude(surface: PlanarSurface, inputs: Point2[][] = []): PlainM
     materialSlot: 'body',
     positions: new Float32Array(positions),
     normals: new Float32Array(normals),
+    uvs: new Float32Array(uvs),
     bounds: [0, 0, 0, 0, 0, 0],
   }
   part.bounds = geometryBounds([part])

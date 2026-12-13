@@ -23,6 +23,8 @@ import {
   CatalogMover,
   installMountedScene,
   LevelScene,
+  placementNode,
+  placementObject,
   preloadItemModels,
   SceneSystems,
 } from '../../__tests__/harness'
@@ -326,10 +328,10 @@ for (const kind of hosts) {
               const y = surface?.position[1] ?? 1
               const [x, z] = surface?.region?.center ?? [0.15, 0.1]
               let event = hit(currentHost as Cabinet, [x, y, z])
-              await act(async () => emitter.emit(`${host.type}:move` as never, event as never))
+              await act(async () => emitter.emit('node:move', event as never))
               if (checkpoint !== 'entry') {
                 event = hit(currentHost as Cabinet, [x + 0.17, y, z + 0.07])
-                await act(async () => emitter.emit(`${host.type}:move` as never, event as never))
+                await act(async () => emitter.emit('node:move', event as never))
               }
               if (checkpoint === 'rotate')
                 await act(async () =>
@@ -338,31 +340,24 @@ for (const kind of hosts) {
               await act(async () => {
                 await renderer.advanceFrames(2, 1 / 60)
               })
-              expect(useScene.getState().nodes[hostedChildId()]!.parentId).toBe(host.id)
-              const preview = worldMatrix(hostedChildId())
-              const moverRoot = renderer.scene.children.find(
-                (c) => c.instance.name === 'mover',
-              )!.instance
-              let boxMatrix: Matrix4 | undefined
-              moverRoot.traverse((object) => {
-                if (object.type === 'LineSegments' && object.renderOrder === 999) {
-                  object.parent!.updateWorldMatrix(true, false)
-                  boxMatrix = object.parent!.matrixWorld.clone()
-                }
-              })
-              expect(boxMatrix).toBeDefined()
+              expect(placementNode().parentId).toBe(host.id)
+              expect(useScene.getState().nodes[child.id]!.parentId).toBe(child.parentId)
+              const previewObject = placementObject(renderer)
+              previewObject.updateWorldMatrix(true, false)
+              const preview = previewObject.matrixWorld.clone()
+              expect(previewObject.visible).toBe(true)
               // Advance once more without input: frame systems must not move a settled preview.
               await act(async () => {
                 await renderer.advanceFrames(1, 1 / 60)
               })
-              expectPose(worldMatrix(hostedChildId()), preview)
-              await act(async () => emitter.emit(`${host.type}:click` as never, event as never))
+              placementObject(renderer).updateWorldMatrix(true, false)
+              expectPose(placementObject(renderer).matrixWorld, preview)
+              await act(async () => emitter.emit('node:click', event as never))
               await act(async () => {
                 await renderer.advanceFrames(2, 1 / 60)
               })
               expect(useInteractionScope.getState().scope.kind).toBe('idle')
               expectPose(preview, worldMatrix(hostedChildId()))
-              expectPose(preview, boxMatrix!)
               const committed = nodeLevelFrame(hostedChildId(), useScene.getState().nodes)
               expectPose(
                 worldMatrix(hostedChildId()),

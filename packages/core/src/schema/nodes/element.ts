@@ -2,8 +2,9 @@ import { z } from 'zod'
 import { type Recipe, RecipeSchema } from '../../procedural-items/recipe'
 import { BaseNode, nodeType, objectId } from '../base'
 import { CutShape } from '../cut'
-import { BimClass } from '../element-classes'
+import { BimClass, FREE_ELEMENT_CLASSES, HeldOrProxyClass } from '../element-classes'
 import { GeometryScriptSource } from '../geometry-source'
+import { Binding, PlanBinding, ShowOnLevels, SurfaceBinding } from '../intent'
 import { MaterialSchema } from '../material'
 
 export const Vec3 = z.tuple([z.number(), z.number(), z.number()])
@@ -22,7 +23,7 @@ export type ParamValue = z.infer<typeof ParamValue>
 const params = z.record(z.string(), ParamValue)
 const slots = z.record(z.string(), z.string())
 const key = z.string().min(1)
-const elementId = z.templateLiteral(['element_', z.string()])
+const elementId = key
 const typeId = z.templateLiteral(['element-type_', z.string()])
 const spatialId = z.union([
   z.templateLiteral(['level_', z.string()]),
@@ -32,6 +33,7 @@ const spatialId = z.union([
 
 export const ParamSpec = z.object({
   id: key,
+  scope: z.enum(['type', 'instance']).optional().default('instance'),
   label: z.string().optional(),
   kind: z.enum(['number', 'boolean', 'enum', 'string']),
   default: ParamValue,
@@ -43,7 +45,7 @@ export const ParamSpec = z.object({
   axis: z.enum(['x', 'y', 'z']).optional(),
   anchor: z.enum(['center', 'min', 'max']).optional(),
 })
-export type ParamSpec = z.infer<typeof ParamSpec>
+export type ParamSpec = Omit<z.infer<typeof ParamSpec>, 'scope'> & { scope?: 'type' | 'instance' }
 
 // Keep the recursive recipe parser behind a boundary so per-node AOT parsers can compile.
 const proceduralRecipe = z.custom<Recipe>().transform((value, ctx) => {
@@ -262,11 +264,15 @@ export const ElementTypeNode = BaseNode.extend({
   .meta({ dirtyTracking: false })
 export type ElementTypeNode = z.infer<typeof ElementTypeNode>
 export type ElementTypeId = ElementTypeNode['id']
-export const ElementNode = BaseNode.extend({
-  id: objectId('element'),
-  type: nodeType('element'),
+export const ElementBaseShape = {
+  surfaceBinding: SurfaceBinding.optional(),
+  /** Authored turn about the normal; the binding derives the remaining pose. */
+  surfaceRotation: z.number().finite().optional(),
+  base: Binding.optional(),
+  top: Binding.optional(),
+  showOnLevels: ShowOnLevels.optional(),
+  planBinding: PlanBinding.optional(),
   scale: z.never().optional(),
-  bimClass: BimClass,
   predefinedType: z.string().optional(),
   containedIn: spatialId.nullable(),
   partOf: z.object({ assemblyId: elementId, partId: key }).optional(),
@@ -284,13 +290,37 @@ export const ElementNode = BaseNode.extend({
   aperture: CutShape.optional(),
   placements: PlacementTable.optional(),
   children: z.array(z.string()).default([]),
-}).superRefine((node, ctx) => {
+}
+
+function checkElementInvariants(
+  node: {
+    parentId: string | null
+    containedIn: string | null
+    hostedBy?: HostedByRef
+    partOf?: { assemblyId: string }
+  },
+  ctx: z.RefinementCtx,
+) {
   if (node.parentId !== (node.hostedBy?.hostId ?? node.partOf?.assemblyId ?? node.containedIn))
     ctx.addIssue({
       code: 'custom',
       path: ['parentId'],
       message: 'Element parentId contradicts its relationships',
     })
-})
+}
+export const ElementNode = BaseNode.extend({
+  id: objectId('element'),
+  type: nodeType('element'),
+  bimClass: HeldOrProxyClass,
+  ...ElementBaseShape,
+}).superRefine(checkElementInvariants)
 export type ElementNode = z.infer<typeof ElementNode>
-export type ElementNodeId = ElementNode['id']
+export const ClassElementNode = BaseNode.extend({
+  id: z.string().min(1),
+  type: z.enum(FREE_ELEMENT_CLASSES),
+  bimClass: z.never().optional(),
+  ...ElementBaseShape,
+}).superRefine(checkElementInvariants)
+export type ClassElementNode = z.infer<typeof ClassElementNode>
+export type ElementLike = ElementNode | ClassElementNode
+export type ElementNodeId = ElementLike['id']

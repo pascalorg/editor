@@ -3,15 +3,6 @@ import type { DragAction, Modifiers, SceneApi } from '../registry/types'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import type { Vec2 } from './snap'
 
-/**
- * Pure orchestrator for a single `DragAction` lifecycle:
- *   begin → (preview → snap? → apply → cascade dirty)* → commit | cancel
- *
- * Bracketed by `pauseHistory()` / `resumeHistory()` so the entire drag is one
- * undo step. The React hook (`useDragAction` in `@pascal-app/editor`) wraps
- * this with event subscriptions; tests drive it directly.
- */
-
 export type DragSessionInput = {
   node?: AnyNode
   point: Vec2
@@ -29,9 +20,9 @@ export type DragSessionOptions = {
 }
 
 export type DragSession<Ctx, Draft> = {
-  /** Begin the drag — pause history, capture ctx via `action.begin`. */
+  /** Begin the drag and capture ctx via `action.begin`. */
   start: (input: DragSessionInput) => void
-  /** Per-pointer-move tick — run preview/snap/apply and cascade dirty marks. */
+  /** Per-pointer-move tick — stage preview/snap/apply in the transient channel. */
   move: (point: Vec2, modifiers: Modifiers) => void
   /** Pointer-up / discrete commit. Returns true if `action.commit` agreed. */
   commit: () => boolean
@@ -40,8 +31,7 @@ export type DragSession<Ctx, Draft> = {
   /** Returns the latest draft `apply` produced (or null before first move). */
   getDraft: () => Draft | null
   isActive: () => boolean
-  /** Idempotent cleanup. If active, restores scene state and resumes
-   * history, but does **not** fire `onCancel`. Use for React-effect
+  /** Idempotent cleanup. If active, discards transient state, but does **not** fire `onCancel`. Use for React-effect
    * teardown — onCancel would re-trigger the parent's state machine and
    * break StrictMode's double-mount cycle. Esc / external aborts must
    * still call `cancel()` directly. */
@@ -50,6 +40,11 @@ export type DragSession<Ctx, Draft> = {
 
 const EMPTY_MODIFIERS: Modifiers = { shift: false, alt: false, ctrl: false, meta: false }
 
+/**
+ * @deprecated Plugin API v1 only. Pauses history and marks nodes dirty around
+ * the action's own scene writes, as v1 plugins expect. Built-in tools use the
+ * editor's gesture runner, whose previews stay transient and commit once.
+ */
 export function createDragSession<Ctx, Draft>(
   action: DragAction<Ctx, Draft>,
   scene: SceneApi,

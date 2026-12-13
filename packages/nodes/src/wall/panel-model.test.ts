@@ -2,9 +2,11 @@ import { describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeId,
+  BuildingNode,
   DoorNode,
   getWallCurveLength,
   getWallEffectiveHeightForNodes,
+  LevelNode,
   WallNode,
 } from '@pascal-app/core'
 import { wallSettings } from './panel-model'
@@ -45,6 +47,47 @@ function fixture() {
 }
 
 describe('Wall shared inspector', () => {
+  test.each([0, 1, 2])(
+    'resetting a bound wall on storey %i follows its own level',
+    (levelIndex) => {
+      const building = BuildingNode.parse({
+        id: 'building_reset',
+        children: ['level_reset_0', 'level_reset_1', 'level_reset_2'],
+      })
+      const levels = [3, 3.4, 2.8].map((height, index) =>
+        LevelNode.parse({
+          id: `level_reset_${index}`,
+          parentId: building.id,
+          level: index,
+          height,
+          children: index === levelIndex ? ['wall_reset'] : [],
+        }),
+      )
+      const level = levels[levelIndex]!
+      const base = [0, 3, 6.4][levelIndex]!
+      let wall = WallNode.parse({
+        id: 'wall_reset',
+        parentId: level.id,
+        start: [0, 0],
+        end: [4, 0],
+        height: 9.7 - base,
+        top: { target: levels[2]!.id, feature: 'top', offset: 0.5, value: 9.7 - base },
+      })
+      const nodes = Object.fromEntries(
+        [building, ...levels, wall].map((node) => [node.id, node]),
+      ) as Record<AnyNodeId, AnyNode>
+      const top = wallSettings(wall, nodes, (patch) => {
+        wall = { ...wall, ...patch }
+        nodes[wall.id] = wall
+      }).find((row) => row.id === 'wall-top')!
+      if (top.kind !== 'choice') throw new Error('Expected wall top choice')
+      top.onSelect?.()
+      expect(getWallEffectiveHeightForNodes(wall, nodes, 0)).toBeCloseTo(level.height!, 6)
+      expect(wall.top).toBeUndefined()
+      expect(wall.height).toBeUndefined()
+    },
+  )
+
   test('the end height offset has no static max; only the lower end is floored', () => {
     const f = fixture()
     f.change('end-height-offset', 2500)

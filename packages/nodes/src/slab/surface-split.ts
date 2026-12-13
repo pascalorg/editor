@@ -173,16 +173,10 @@ function reverse(triangle: Triangle): Triangle {
   return [triangle[0], triangle[2], triangle[1]]
 }
 
-/**
- * Clip a triangle to `s >= limit` (or `s <= limit`), where `s` is the distance
- * along `(dirX, dirZ)` from `origin`. Vertical faces project onto a line, so
- * this is how one side quad is cut at an exposure boundary.
- */
-function clipTriangleBySlab(
+/** Clip to a span along a plate edge or a height range, interpolating the UVs at each cut. */
+function clipTriangleToRange(
   triangle: Triangle,
-  origin: readonly [number, number],
-  dirX: number,
-  dirZ: number,
+  station: (point: Vertex) => number,
   from: number,
   to: number,
 ): Triangle[] {
@@ -194,8 +188,8 @@ function clipTriangleBySlab(
     const next: Vertex[] = []
     for (const [index, current] of polygon.entries()) {
       const previous = polygon[(index + polygon.length - 1) % polygon.length]!
-      const sPrevious = (previous.x - origin[0]) * dirX + (previous.z - origin[1]) * dirZ - limit
-      const sCurrent = (current.x - origin[0]) * dirX + (current.z - origin[1]) * dirZ - limit
+      const sPrevious = station(previous) - limit
+      const sCurrent = station(current) - limit
       const insidePrevious = keepGreater ? sPrevious >= 0 : sPrevious <= 0
       const insideCurrent = keepGreater ? sCurrent >= 0 : sCurrent <= 0
       if (insidePrevious !== insideCurrent) {
@@ -338,19 +332,24 @@ export function splitPlateFaces(
   const rings = [slab.polygon, ...slab.holes]
   for (const side of partition.sides) {
     if (side.role === 'hidden') continue
-    const bottom = side.bottom ?? side.dropTo ?? slab.elevation - slab.thickness
-    const top = side.top ?? slab.elevation
+    const baseBottom = side.bottom ?? side.dropTo ?? slab.elevation - slab.thickness
+    const baseTop = side.top ?? slab.elevation
+    const bottom0 = side.bottomStart ?? baseBottom
+    const bottom1 = side.bottomEnd ?? baseBottom
+    const top0 = side.topStart ?? baseTop
+    const top1 = side.topEnd ?? baseTop
+    if (Math.max(top0 - bottom0, top1 - bottom1) <= 1e-6) continue
     const [ax, az] = side.start,
       [bx, bz] = side.end
     const [u0, u1] = sideEdgeUvs(rings, side.start, side.end)
-    const a = { x: ax, y: bottom, z: az, u: u0, v: bottom }
-    const b = { x: bx, y: bottom, z: bz, u: u1, v: bottom }
-    const c = { ...b, y: top, v: top },
-      d = { ...a, y: top, v: top }
-    push(buckets, sideRole(side), [
-      [a, c, b],
-      [a, d, c],
-    ])
+    const a = { x: ax, y: bottom0, z: az, u: u0, v: bottom0 }
+    const b = { x: bx, y: bottom1, z: bz, u: u1, v: bottom1 }
+    const c = { ...b, y: top1, v: top1 },
+      d = { ...a, y: top0, v: top0 }
+    const triangles: Triangle[] = []
+    if (top1 - bottom1 > 1e-6) triangles.push([a, c, b])
+    if (top0 - bottom0 > 1e-6) triangles.push([a, d, c])
+    push(buckets, sideRole(side), triangles)
   }
   const levels = [...new Set([...downturns.map((d) => d.bottom), soffit])].sort((a, b) => a - b)
   let previous: MultiPolygon = []
@@ -458,16 +457,36 @@ export function clipPlateTerrainFill(
     const runs = plateSideRuns(partition, span.start, span.end)
     for (const run of runs) {
       if (run.dropTo !== undefined) continue
-      triangles.push(
-        ...clipTriangleBySlab(
-          triangle,
-          span.start,
-          (span.end[0] - span.start[0]) / span.length,
-          (span.end[1] - span.start[1]) / span.length,
-          run.t0 * span.length,
-          run.t1 * span.length,
-        ),
-      )
+      const dx = (span.end[0] - span.start[0]) / span.length
+      const dz = (span.end[1] - span.start[1]) / span.length
+      const along = (p: Vertex) => (p.x - span.start[0]) * dx + (p.z - span.start[1]) * dz
+      const u0 = run.t0 * span.length
+      const u1 = run.t1 * span.length
+      const strip = clipTriangleToRange(triangle, along, u0, u1)
+      if (!run.underpinning) triangles.push(...strip)
+      else {
+        const { top, bottom, bottomStart, bottomEnd } = run.underpinning
+        const slopeSpan = Math.max(1e-9, u1 - u0)
+        for (const piece of strip) {
+          if (bottomStart !== undefined && bottomEnd !== undefined) {
+            triangles.push(
+              ...clipTriangleToRange(
+                piece,
+                (p) =>
+                  p.y - (bottomStart + ((bottomEnd - bottomStart) * (along(p) - u0)) / slopeSpan),
+                -Infinity,
+                0,
+              ),
+              ...clipTriangleToRange(piece, (p) => p.y, top, Infinity),
+            )
+          } else {
+            triangles.push(
+              ...clipTriangleToRange(piece, (p) => p.y, -Infinity, bottom),
+              ...clipTriangleToRange(piece, (p) => p.y, top, Infinity),
+            )
+          }
+        }
+      }
     }
   }
   return buildGeometry(triangles, geometry.getAttribute('uv') !== undefined)

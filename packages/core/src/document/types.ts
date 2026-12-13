@@ -2,7 +2,7 @@ import type { NodePredicate } from '../runtime/dependencies'
 import type { Collection, CollectionId } from '../schema/collections'
 import type { SceneMaterial, SceneMaterialId } from '../schema/scene-material'
 import type { AnyNode, AnyNodeId } from '../schema/types'
-import type { SceneCommitAuthor, SceneCommitOrigin, SceneSnapshot } from '../store/history-control'
+import type { SceneCommitAuthor, SceneCommitOrigin } from '../store/history-control'
 import type { LiveTerrainStroke, RemoteLiveTerrainStroke } from '../store/use-live-terrain'
 import type { LiveTransform } from '../store/use-live-transforms'
 import type { SceneOperationPatch } from '../store/use-scene'
@@ -88,8 +88,4 @@ export interface DocumentTx extends DocumentReader {
   updateSceneMaterial(id: SceneMaterialId, data: Partial<Omit<SceneMaterial, 'id'>>): void
   removeSceneMaterial(id: SceneMaterialId): void
   setInstalledPlugins(ids: string[], options?: { explicit?: boolean }): void
-}
-export type SceneDocumentOptions = {
-  /** Explicit load migrations, in order, each called once per load (never on patch replay). */
-  migrations?: readonly ((snapshot: SceneSnapshot) => SceneSnapshot)[]
 }

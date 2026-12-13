@@ -8,6 +8,8 @@ import {
   type FloorplanGeometry,
   type FloorplanPalette,
   floorplanLayerRank,
+  floorplanLevelContext,
+  floorplanLevelNodes,
   floorplanLocalToWorldPoint,
   type GeometryContext,
   isNodeKindEnabled,
@@ -147,23 +149,6 @@ function boundsToViewBox(bounds: FloorplanBounds): FloorplanViewBox {
   }
 }
 
-function collectLevelTree(root: AnyNode, nodes: Record<string, AnyNode>): AnyNode[] {
-  const result: AnyNode[] = [root]
-  const seen = new Set<string>()
-  const queue = [...((root as { children?: AnyNodeId[] }).children ?? [])]
-  let index = 0
-  while (index < queue.length) {
-    const id = queue[index++]
-    if (!id || seen.has(id)) continue
-    seen.add(id)
-    const node = nodes[id]
-    if (!node) continue
-    result.push(node)
-    queue.push(...((node as { children?: AnyNodeId[] }).children ?? []))
-  }
-  return result
-}
-
 export function normalizeFloorplanPreviewNodes(
   nodes: Record<string, unknown>,
 ): Record<string, AnyNode> {
@@ -198,7 +183,7 @@ function buildFloorplanGeometries(
   metricNotation: 'meters' | 'millimeters',
 ): FloorplanRenderEntry[] {
   const building = level.parentId ? nodes[level.parentId] : undefined
-  const levelTree = collectLevelTree(level, nodes)
+  const levelTree = floorplanLevelNodes(nodes, level.id)
   const entries: FloorplanSourceEntry[] = levelTree.map((node) => ({ node }))
   const entryIds = new Set(entries.map((entry) => entry.node.id))
   if (building) {
@@ -238,7 +223,7 @@ function buildFloorplanGeometries(
   }
 
   const renderable = entries
-    .filter((entry) => isVisibleInFloorplan(entry.node, nodes))
+    .filter((entry) => isVisibleInFloorplan(entry.node, nodes, level.id))
     .filter((entry) => isNodeKindEnabled(entry.node.type, installedPlugins))
     .filter((entry) => nodeRegistry.get(entry.node.type)?.floorplan)
     .sort((a, b) => floorplanLayerRank(a.node.type) - floorplanLayerRank(b.node.type))
@@ -254,7 +239,10 @@ function buildFloorplanGeometries(
   for (const [type, siblings] of byType) {
     const definition = nodeRegistry.get(type)
     if (definition?.computeFloorplanLevelData) {
-      levelData.set(type, definition.computeFloorplanLevelData({ siblings, nodes }))
+      levelData.set(
+        type,
+        definition.computeFloorplanLevelData({ siblings, nodes, levelId: level.id }),
+      )
     }
   }
 
@@ -280,7 +268,10 @@ function buildFloorplanGeometries(
     )
     const context = contextOverrides ? { ...baseContext, ...contextOverrides } : baseContext
     try {
-      const geometry = definition.floorplan(node as never, context)
+      const geometry = definition.floorplan(
+        node as never,
+        floorplanLevelContext(context, node, nodes, level.id),
+      )
       if (geometry) {
         geometries.push({
           id: node.id,

@@ -62,6 +62,13 @@ export const POINT_ASK_CSS = `
 .pa-pin::after{content:"";position:absolute;left:50%;top:35px;width:5px;height:5px;margin-left:-2.5px;border-radius:50%;background:var(--pa-accent);box-shadow:0 0 0 1.5px var(--pa-ink);opacity:.9;transition:background 180ms ease,transform 180ms var(--pa-ease)}
 .pa-pin[role="button"]:hover .pa-pdisc,.pa-pin[role="button"]:focus-visible .pa-pdisc{transform:scale(1.08);box-shadow:inset 0 0 0 2px var(--pa-accent),0 0 0 4px rgba(169,155,255,.16),0 8px 20px -6px rgba(0,0,0,.78)}
 .pa-pin[role="button"]:focus-visible{outline:2px solid var(--pa-accent);outline-offset:2px;border-radius:999px}
+.pa-pin-preview{display:none;pointer-events:none;position:absolute;left:36px;bottom:24px;width:max-content;max-width:min(var(--pa-preview-max-w,220px),70vw);padding:7px 10px;border:1px solid rgba(169,155,255,.25);border-radius:10px;background:var(--pa-ink);color:var(--pa-tx);box-shadow:0 6px 20px -8px #0009;font:500 12px/1.4 system-ui;overflow:hidden;overflow-wrap:anywhere;-webkit-line-clamp:3;-webkit-box-orient:vertical}
+.pa-pin:is(:hover,:focus-visible){z-index:1}
+.pa-pin:is(:hover,:focus-visible) .pa-pin-preview{display:-webkit-box}
+.pa-pin[data-preview-below] .pa-pin-preview{top:32px;bottom:auto}
+.pa-pin[data-preview-left] .pa-pin-preview{left:auto;right:36px}
+.pa-pin-summary:not(:empty){display:block;font-size:10px;font-weight:600;line-height:1.6;color:var(--pa-accent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pa-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .pa-pin-link{position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible;pointer-events:none}
 .pa-pin-link line{stroke:var(--pa-accent);stroke-width:1;opacity:.5}
 .pa-pin-link circle{fill:var(--pa-accent);stroke:var(--pa-ink);stroke-width:1}

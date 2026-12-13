@@ -7,7 +7,8 @@ import {
   UnsignedByteType,
   Vector2,
 } from 'three'
-import { Fn, floor, If, int, ivec2, Loop, round, texture, uniform, vec2 } from 'three/tsl'
+import { Fn, floor, If, int, ivec2, Loop, renderGroup, round, uniform, vec2 } from 'three/tsl'
+import { bumpDaylightTextureRevision, lookupTexture } from './runtime'
 
 /**
  * Which room a point is in, at any scale: a sparse, tiled room-id map.
@@ -107,6 +108,67 @@ type Cluster = {
 
 type LevelMap = { y: number; building: number; clusters: Cluster[] }
 
+const TILE_PATCH = TILE + 2 * MARGIN
+
+type CachedTile = {
+  key: string
+  cells: Uint16Array
+  uniform: boolean
+  first: number
+  detailBytes: Uint8Array | null
+  majorityRoom: number
+}
+
+type CachedWallBuckets = {
+  id: number
+  cos: number
+  sin: number
+  triangles: ArrayLike<number>
+  tiles: Map<number, number[]>
+}
+
+type WallTileSlice = {
+  id: number
+  triangles: ArrayLike<number>
+  offsets: number[]
+}
+
+const wallTriangleIds = new WeakMap<object, number>()
+let nextWallTriangleId = 1
+function wallTriangleId(triangles: ArrayLike<number>): number {
+  let id = wallTriangleIds.get(triangles as object)
+  if (id === undefined) {
+    id = nextWallTriangleId++
+    wallTriangleIds.set(triangles as object, id)
+  }
+  return id
+}
+
+function tileCoordKey(absTx: number, absTz: number): number {
+  return (absTx + 1_000_000) * 2_000_003 + (absTz + 1_000_000)
+}
+
+function roomSignature(ri: number, room: MapRoom): string {
+  let sig = `${ri}:`
+  const poly = room.polygon
+  for (let i = 0; i < poly.length; i++) {
+    const p = poly[i]!
+    sig += `${p[0]},${p[1]};`
+  }
+  const holes = room.holes
+  if (holes?.length) {
+    for (let h = 0; h < holes.length; h++) {
+      sig += '|'
+      const hole = holes[h]!
+      for (let i = 0; i < hole.length; i++) {
+        const p = hole[i]!
+        sig += `${p[0]},${p[1]};`
+      }
+    }
+  }
+  return sig
+}
+
 export class RoomMap {
   /** The device's largest 2D texture side; set before `build`. */
   textureLimit = DEFAULT_TEXTURE_LIMIT
@@ -135,29 +197,32 @@ export class RoomMap {
   warnedOverflow = false
 
   readonly u = {
-    origin: uniform(new Vector2()) as N,
-    dirOrigin: uniform(new Vector2()) as N,
+    origin: uniform(new Vector2()).setGroup(renderGroup) as N,
+    dirOrigin: uniform(new Vector2()).setGroup(renderGroup) as N,
     /** The only building's turn (with `single`). */
-    turn: uniform(new Vector2(1, 0)) as N,
-    dirTiles: uniform(8, 'int'),
-    dirW: uniform(0, 'int'),
-    dirH: uniform(0, 'int'),
+    turn: uniform(new Vector2(1, 0)).setGroup(renderGroup) as N,
+    dirTiles: uniform(8, 'int').setGroup(renderGroup),
+    dirW: uniform(0, 'int').setGroup(renderGroup),
+    dirH: uniform(0, 'int').setGroup(renderGroup),
     /** One building: its level range is the only candidate (no directory reads). */
-    single: uniform(1, 'int'),
-    singleCount: uniform(0, 'int'),
+    single: uniform(1, 'int').setGroup(renderGroup),
+    singleCount: uniform(0, 'int').setGroup(renderGroup),
     /** Binary-search steps for the tallest building. */
-    searchSteps: uniform(0, 'int'),
-    atlasTilesW: uniform(1, 'int'),
-    indexW: uniform(1, 'int'),
-    index: texture(floatTexture(new Float32Array(4), 1, 1)) as N,
-    levels: texture(floatTexture(new Float32Array(8), 2, 1)) as N,
-    atlas: texture(byteTexture(new Uint8Array(2), 1, 1)) as N,
+    searchSteps: uniform(0, 'int').setGroup(renderGroup),
+    atlasTilesW: uniform(1, 'int').setGroup(renderGroup),
+    indexW: uniform(1, 'int').setGroup(renderGroup),
+    index: lookupTexture(floatTexture(new Float32Array(4), 1, 1)) as N,
+    levels: lookupTexture(floatTexture(new Float32Array(8), 2, 1)) as N,
+    atlas: lookupTexture(byteTexture(new Uint8Array(2), 1, 1)) as N,
   }
   private levelData = new Float32Array(8)
 
-  private rows = new Map<string, { key: string; cells: Uint16Array }>()
+  private tiles = new Map<string, CachedTile>()
+  private wallBuckets = new Map<number, CachedWallBuckets>()
   reusedRows = 0
   builtRows = 0
+  reusedTiles = 0
+  builtTiles = 0
 
   /** Transfer CPU state and texture values without replacing shader node identities. */
   adopt(next: RoomMap) {
@@ -170,10 +235,12 @@ export class RoomMap {
       this.u[key].value = next.u[key].value
       if (old instanceof DataTexture) old.dispose()
     }
+    bumpDaylightTextureRevision()
   }
 
   dispose() {
-    this.rows.clear()
+    this.tiles.clear()
+    this.wallBuckets.clear()
     for (const node of Object.values(this.u))
       if (node.value instanceof DataTexture) node.value.dispose()
   }
@@ -202,8 +269,12 @@ export class RoomMap {
   ): Generator<void> {
     this.builtRows = 0
     this.reusedRows = 0
-    const previousRows = previous?.rows
-    this.rows = new Map()
+    this.builtTiles = 0
+    this.reusedTiles = 0
+    const previousTiles = previous?.tiles
+    const previousWallBuckets = previous?.wallBuckets
+    this.tiles = new Map()
+    this.wallBuckets = new Map()
     this.levels = levels.map((l) => ({ y: l.y, building: l.building, clusters: [] }))
     this.order = levels
       .map((_, i) => i)
@@ -259,24 +330,7 @@ export class RoomMap {
             holes: room.holes?.map((hole) => turned(hole, turn)),
           }
     })
-    const footprints: Array<ArrayLike<number>> = []
-    for (const wall of walls) {
-      yield
-      const turn = turnOf(wall.level)
-      const t = wall.triangles
-      if (turn === IDENTITY) {
-        footprints.push(t)
-        continue
-      }
-      const [cos, sin] = turn
-      const out = new Float64Array(t.length)
-      for (let k = 0; k + 1 < t.length; k += 2) {
-        out[k] = t[k]! * cos + t[k + 1]! * sin
-        out[k + 1] = t[k + 1]! * cos - t[k]! * sin
-        if (k % 384 === 0) yield
-      }
-      footprints.push(out)
-    }
+    const roomSigs = used.map((room, ri) => roomSignature(ri, room))
 
     // Site origin on the tile grid; every rect below is in whole tiles from it.
     let minX = Number.POSITIVE_INFINITY
@@ -314,30 +368,72 @@ export class RoomMap {
 
     const atlasTilesW = Math.max(1, Math.floor(Math.min(this.textureLimit, 4096) / TILE))
     const atlasCapacity = atlasTilesW * Math.max(1, Math.floor(this.textureLimit / TILE))
-    const detailTiles: Uint16Array[] = []
-    let buffer = new Uint16Array(0)
-    let scratch = new Uint16Array(0)
-    let wallBuffer = new Uint8Array(0)
-    // Wall triangles per level and tile row (a row's strip reaches a margin into the next rows).
-    const wallRows: Map<number, number[]>[] = levels.map(() => new Map())
+    const detailTiles: Uint8Array[] = []
+    const tileBuf = new Uint16Array(TILE_PATCH * TILE_PATCH)
+    const tileScratch = new Uint16Array(TILE_PATCH * TILE_PATCH)
+    const wallBuf = new Uint8Array(TILE_PATCH * TILE_PATCH)
+
+    // Wall triangles per level and absolute 2D tile; unchanged walls reuse their turned triangles
+    // and absolute tile buckets directly instead of rescanning every vertex.
+    const wallTilesByLevel: Map<number, WallTileSlice[]>[] = levels.map(() => new Map())
     const reach = MARGIN * CELL + WALL_REACH
-    for (const [wi, wall] of walls.entries()) {
-      yield
-      const rows = wallRows[wall.level]
-      if (!rows) continue
-      const t = footprints[wi]!
-      for (let k = 0; k + 5 < t.length; k += 6) {
-        if (k % 384 === 0) yield
-        const zMin = Math.min(t[k + 1]!, t[k + 3]!, t[k + 5]!)
-        const zMax = Math.max(t[k + 1]!, t[k + 3]!, t[k + 5]!)
-        const r0 = Math.floor((zMin - reach - this.originZ) / TILE_M)
-        const r1 = Math.floor((zMax + reach - this.originZ) / TILE_M)
-        for (let r = r0; r <= r1; r++) {
-          const list = rows.get(r)
-          if (list) list.push(wi, k)
-          else rows.set(r, [wi, k])
+    for (let wi = 0; wi < walls.length; wi++) {
+      const wall = walls[wi]!
+      const levelTiles = wallTilesByLevel[wall.level]
+      if (!levelTiles) continue
+      const t = wall.triangles
+      if (t.length < 6) continue
+      const turn = turnOf(wall.level)
+      const [cos, sin] = turn
+      const id = wallTriangleId(t)
+      let cachedWall = this.wallBuckets.get(id)
+      if (!cachedWall || cachedWall.cos !== cos || cachedWall.sin !== sin) {
+        const prevWall = previousWallBuckets?.get(id)
+        if (prevWall && prevWall.cos === cos && prevWall.sin === sin) {
+          cachedWall = prevWall
+        } else {
+          yield
+          let turnedTris: ArrayLike<number> = t
+          if (turn !== IDENTITY) {
+            const out = new Float64Array(t.length)
+            for (let k = 0; k + 1 < t.length; k += 2) {
+              out[k] = t[k]! * cos + t[k + 1]! * sin
+              out[k + 1] = t[k + 1]! * cos - t[k]! * sin
+              if (k % 384 === 0) yield
+            }
+            turnedTris = out
+          }
+          const tiles = new Map<number, number[]>()
+          for (let k = 0; k + 5 < turnedTris.length; k += 6) {
+            if (k % 384 === 0) yield
+            const xMin = Math.min(turnedTris[k]!, turnedTris[k + 2]!, turnedTris[k + 4]!)
+            const xMax = Math.max(turnedTris[k]!, turnedTris[k + 2]!, turnedTris[k + 4]!)
+            const zMin = Math.min(turnedTris[k + 1]!, turnedTris[k + 3]!, turnedTris[k + 5]!)
+            const zMax = Math.max(turnedTris[k + 1]!, turnedTris[k + 3]!, turnedTris[k + 5]!)
+            const txMin = Math.floor((xMin - reach) / TILE_M)
+            const txMax = Math.floor((xMax + reach) / TILE_M)
+            const tzMin = Math.floor((zMin - reach) / TILE_M)
+            const tzMax = Math.floor((zMax + reach) / TILE_M)
+            for (let tz = tzMin; tz <= tzMax; tz++) {
+              for (let tx = txMin; tx <= txMax; tx++) {
+                const tk = tileCoordKey(tx, tz)
+                const list = tiles.get(tk)
+                if (list) list.push(k)
+                else tiles.set(tk, [k])
+              }
+            }
+          }
+          cachedWall = { id, cos, sin, triangles: turnedTris, tiles }
         }
+        this.wallBuckets.set(id, cachedWall)
       }
+      for (const [tk, offsets] of cachedWall.tiles) {
+        const list = levelTiles.get(tk)
+        const slice: WallTileSlice = { id, triangles: cachedWall.triangles, offsets }
+        if (list) list.push(slice)
+        else levelTiles.set(tk, [slice])
+      }
+      if ((wi & 127) === 127) yield
     }
 
     // Where rooms overlap (an automatic room under drawn ones, a unit around its rooms), the
@@ -350,6 +446,9 @@ export class RoomMap {
     for (const list of byLevel) list.sort((a, b) => area[b]! - area[a]! || a - b)
     for (let li = 0; li < levels.length; li++) {
       const level = this.levels[li]!
+      const levelTurn = turnOf(li)
+      const turnTag = `${levelTurn[0]},${levelTurn[1]}`
+      const levelWallTiles = wallTilesByLevel[li]!
       for (const members of clusterRooms(byLevel[li]!, rects)) {
         let tx0 = Number.POSITIVE_INFINITY
         let tz0 = Number.POSITIVE_INFINITY
@@ -370,7 +469,7 @@ export class RoomMap {
           entries: new Float32Array((tx1 - tx0 + 1) * (tz1 - tz0 + 1)),
         }
         level.clusters.push(cluster)
-        // Rooms per tile, from each room's own rect.
+        // Rooms per tile, from each room's own rect (in largest-first order from `members`).
         const buckets: number[][] = Array.from({ length: cluster.entries.length }, () => [])
         for (const ri of members) {
           const r = rects[ri]!
@@ -378,97 +477,122 @@ export class RoomMap {
             for (let tx = r.tx0; tx <= r.tx1; tx++)
               buckets[(tz - tz0) * cluster.tw + (tx - tx0)]!.push(ri)
         }
-        // One row of tiles at a time (plus a margin all round): each room rasterizes once per row.
-        const stride = cluster.tw * TILE + 2 * MARGIN
-        const rowH = TILE + 2 * MARGIN
-        if (buffer.length < stride * rowH) {
-          buffer = new Uint16Array(stride * rowH)
-          scratch = new Uint16Array(stride * rowH)
-          wallBuffer = new Uint8Array(stride * rowH)
-        }
-        const strip = buffer.subarray(0, stride * rowH)
-        const wallStrip = wallBuffer.subarray(0, stride * rowH)
-        const inRow = new Set<number>()
         for (let tz = tz0; tz <= tz1; tz++) {
-          inRow.clear()
-          for (let tx = tx0; tx <= tx1; tx++)
-            for (const ri of buckets[(tz - tz0) * cluster.tw + (tx - tx0)]!) inRow.add(ri)
-          if (!inRow.size) continue
-          const ci0 = tx0 * TILE - MARGIN
+          const absTz = originTz + tz
           const cj0 = tz * TILE - MARGIN
-          const x0 = this.originX + ci0 * CELL
-          const z0 = this.originZ + cj0 * CELL
-          const rowWalls = wallRows[li]!.get(tz)
-          const orderedRooms = [...inRow].sort((a, b) => area[b]! - area[a]! || a - b)
-          // Include exact dependencies, not a lossy hash: overlapping rooms and moved walls
-          // must invalidate both sides of the boundary, including the dilation margin.
-          const wallValues: number[] = []
-          if (rowWalls)
-            for (let w = 0; w < rowWalls.length; w += 2) {
-              const values = footprints[rowWalls[w]!]!,
-                at = rowWalls[w + 1]!
-              for (let k = at; k < at + 6; k++) wallValues.push(values[k]!)
-            }
-          const key = JSON.stringify([orderedRooms.map((ri) => [ri, used[ri]]), wallValues])
-          const address = `${li}|${x0}|${z0}|${stride}`
-          const cached = previousRows?.get(address)
-          if (cached?.key === key) {
-            strip.set(cached.cells)
-            this.rows.set(address, cached)
-            this.reusedRows++
-          } else {
-            strip.fill(0)
-            for (const ri of orderedRooms) rasterize(used[ri]!, ri + 1, strip, stride, rowH, x0, z0)
-            // Growth only fills empty cells: inside a big room there are none.
-            if (strip.includes(0)) {
-              if (rowWalls) {
-                wallStrip.fill(0)
-                for (let w = 0; w < rowWalls.length; w += 2)
-                  markWall(
-                    footprints[rowWalls[w]!]!,
-                    rowWalls[w + 1]!,
-                    wallStrip,
-                    stride,
-                    rowH,
-                    x0,
-                    z0,
-                  )
-              }
-              dilate(strip, scratch, stride, rowH, rowWalls ? wallStrip : undefined)
-            }
-
-            this.rows.set(address, { key, cells: strip.slice() })
-            this.builtRows++
-          }
-          yield
+          const z0 = absTz * TILE_M - MARGIN * CELL
+          let rowHasTiles = false
+          let rowAllReused = true
           for (let tx = tx0; tx <= tx1; tx++) {
             const t = (tz - tz0) * cluster.tw + (tx - tx0)
-            if (!buckets[t]!.length) continue
-            const i0 = MARGIN + (tx - tx0) * TILE
-            const first = strip[MARGIN * stride + i0]!
-            let same = true
-            for (let j = MARGIN; j < MARGIN + TILE && same; j++)
-              for (let i = i0; i < i0 + TILE; i++)
-                if (strip[j * stride + i] !== first) {
-                  same = false
-                  break
+            const tileRooms = buckets[t]!
+            if (!tileRooms.length) continue
+            rowHasTiles = true
+            const absTx = originTx + tx
+            const ci0 = tx * TILE - MARGIN
+            const x0 = absTx * TILE_M - MARGIN * CELL
+            const tileWalls = levelWallTiles.get(tileCoordKey(absTx, absTz))
+            let tileKey = `${turnTag}|`
+            for (let r = 0; r < tileRooms.length; r++) {
+              if (r > 0) tileKey += '/'
+              tileKey += roomSigs[tileRooms[r]!]!
+            }
+            if (tileWalls?.length) {
+              tileKey += '|'
+              if (tileWalls.length > 1) tileWalls.sort((a, b) => a.id - b.id)
+              for (let w = 0; w < tileWalls.length; w++) {
+                const slice = tileWalls[w]!
+                if (w > 0) tileKey += ';'
+                tileKey += `${slice.id}:`
+                const offsets = slice.offsets
+                for (let o = 0; o < offsets.length; o++) {
+                  if (o > 0) tileKey += ','
+                  tileKey += offsets[o]!
                 }
-            if (same) cluster.entries[t] = first
+              }
+            }
+            const address = `${li}|${absTx}|${absTz}`
+            let entry = previousTiles?.get(address)
+            let reused = false
+            if (entry?.key === tileKey) {
+              this.tiles.set(address, entry)
+              this.reusedTiles++
+              reused = true
+            } else {
+              rowAllReused = false
+              tileBuf.fill(0)
+              for (let r = 0; r < tileRooms.length; r++) {
+                const ri = tileRooms[r]!
+                rasterize(used[ri]!, ri + 1, tileBuf, TILE_PATCH, TILE_PATCH, x0, z0)
+              }
+              // Growth only fills empty cells: inside a big room there are none.
+              if (tileBuf.includes(0)) {
+                if (tileWalls?.length) {
+                  wallBuf.fill(0)
+                  for (let w = 0; w < tileWalls.length; w++) {
+                    const slice = tileWalls[w]!
+                    const tris = slice.triangles
+                    const offsets = slice.offsets
+                    for (let o = 0; o < offsets.length; o++) {
+                      markWall(tris, offsets[o]!, wallBuf, TILE_PATCH, TILE_PATCH, x0, z0)
+                    }
+                  }
+                }
+                dilate(
+                  tileBuf,
+                  tileScratch,
+                  TILE_PATCH,
+                  TILE_PATCH,
+                  tileWalls?.length ? wallBuf : undefined,
+                )
+              }
+              const first = tileBuf[MARGIN * TILE_PATCH + MARGIN]!
+              let same = true
+              for (let j = MARGIN; j < MARGIN + TILE && same; j++) {
+                const rowOff = j * TILE_PATCH + MARGIN
+                for (let i = 0; i < TILE; i++) {
+                  if (tileBuf[rowOff + i] !== first) {
+                    same = false
+                    break
+                  }
+                }
+              }
+              let detailBytes: Uint8Array | null = null
+              if (!same) {
+                detailBytes = new Uint8Array(TILE * TILE * 2)
+                for (let j = 0; j < TILE; j++) {
+                  const srcOff = (MARGIN + j) * TILE_PATCH + MARGIN
+                  const dstOff = j * TILE * 2
+                  for (let i = 0; i < TILE; i++) {
+                    const v = tileBuf[srcOff + i]!
+                    detailBytes[dstOff + i * 2] = v & 255
+                    detailBytes[dstOff + i * 2 + 1] = v >> 8
+                  }
+                }
+              }
+              entry = {
+                key: tileKey,
+                cells: tileBuf.slice(),
+                uniform: same,
+                first,
+                detailBytes,
+                majorityRoom: -1,
+              }
+              this.tiles.set(address, entry)
+              this.builtTiles++
+            }
+            if (entry.uniform) cluster.entries[t] = entry.first
             else if (detailTiles.length >= atlasCapacity) {
               // Out of atlas: the tile's most common room stands for all of it.
               if (!this.warnedOverflow) {
                 console.warn('[daylight] room map atlas full: some room edges are coarse')
                 this.warnedOverflow = true
               }
-              cluster.entries[t] = majority(strip, stride, i0)
+              if (entry.majorityRoom < 0)
+                entry.majorityRoom = majority(entry.cells, TILE_PATCH, MARGIN)
+              cluster.entries[t] = entry.majorityRoom
             } else {
-              const tile = new Uint16Array(TILE * TILE)
-              for (let j = 0; j < TILE; j++)
-                tile.set(
-                  strip.subarray((MARGIN + j) * stride + i0, (MARGIN + j) * stride + i0 + TILE),
-                  j * TILE,
-                )
-              detailTiles.push(tile)
+              detailTiles.push(entry.detailBytes!)
               cluster.entries[t] = -detailTiles.length
             }
             const visits = onTile?.({
@@ -477,16 +601,20 @@ export class RoomMap {
               cj0,
               x0,
               z0,
-              turn: turnOf(li),
-              stride,
-              i0,
+              turn: levelTurn,
+              stride: TILE_PATCH,
+              i0: MARGIN,
               j0: MARGIN,
-              cells: strip,
-              uniform: same,
-              revision: this.rows.get(address),
+              cells: entry.cells,
+              uniform: entry.uniform,
+              revision: entry,
             })
             if (visits) yield* visits
-            yield
+            if (!reused || (this.reusedTiles & 31) === 0) yield
+          }
+          if (rowHasTiles) {
+            if (rowAllReused) this.reusedRows++
+            else this.builtRows++
           }
         }
       }
@@ -498,17 +626,17 @@ export class RoomMap {
     const atlasRows = Math.max(1, Math.ceil(detailTiles.length / atlasTilesW))
     const aw = atlasTilesW * TILE
     this.atlas = new Uint8Array(aw * atlasRows * TILE * 2)
-    for (const [a, tile] of detailTiles.entries()) {
+    const tileRowBytes = TILE * 2
+    for (let a = 0; a < detailTiles.length; a++) {
+      const tile = detailTiles[a]!
       const ox = (a % atlasTilesW) * TILE
       const oz = Math.floor(a / atlasTilesW) * TILE
-      for (let j = 0; j < TILE; j++)
-        for (let i = 0; i < TILE; i++) {
-          const v = tile[j * TILE + i]!
-          const k = ((oz + j) * aw + ox + i) * 2
-          this.atlas[k] = v & 255
-          this.atlas[k + 1] = v >> 8
-        }
-      yield
+      for (let j = 0; j < TILE; j++) {
+        const dst = ((oz + j) * aw + ox) * 2
+        const src = j * tileRowBytes
+        this.atlas.set(tile.subarray(src, src + tileRowBytes), dst)
+      }
+      if ((a & 31) === 31) yield
     }
 
     // Directory: per cell, the buildings whose clusters reach it (coarser cells on vast sites).
@@ -653,7 +781,10 @@ export class RoomMap {
         changed = true
       }
     })
-    if (changed) (this.u.levels.value as DataTexture).needsUpdate = true
+    if (changed) {
+      ;(this.u.levels.value as DataTexture).needsUpdate = true
+      bumpDaylightTextureRevision()
+    }
   }
 
   memoryBytes() {
@@ -1048,4 +1179,5 @@ function replace(node: N, tex: DataTexture) {
   const previous = node.value as DataTexture
   node.value = tex
   previous.dispose()
+  bumpDaylightTextureRevision()
 }

@@ -3,7 +3,7 @@ import {
   type AnyNode,
   type AnyNodeId,
   createSceneApi,
-  getEffectiveNode,
+  emitter,
   getSurfaceProvider,
   ItemNode,
   LevelNode,
@@ -13,7 +13,6 @@ import {
   SlabNode,
   sceneRegistry,
   spatialGridManager,
-  useLiveNodeOverrides,
   useRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -24,16 +23,31 @@ import {
   type Recipe,
   transformPoint,
 } from '@pascal-app/core/procedural-items'
-import { sceneLayout, useEditor, useInteractionScope } from '@pascal-app/editor'
+import {
+  PlacementFamilyTool,
+  sceneLayout,
+  useEditor,
+  useInteractionScope,
+  useKeyboard,
+  useMovingNode,
+  usePlacementPreview,
+} from '@pascal-app/editor'
 import { NodeRenderer, useViewer, WallSystem } from '@pascal-app/viewer'
 import { extend, useFrame } from '@react-three/fiber'
 import { act, create } from '@react-three/test-renderer'
 import { useRef } from 'react'
 import { Group, Line, type Matrix4, Path, Vector3 } from 'three'
-import { FloorplanRegistryMoveOverlay } from '../../../editor/src/components/editor-2d/floorplan-registry-move-overlay'
+import { FloorplanPlacementPreviewLayer } from '../../../editor/src/components/editor-2d/renderers/floorplan-placement-preview-layer'
 import { FloorplanRegistryLayer } from '../../../editor/src/components/editor-2d/renderers/floorplan-registry-layer'
 import { sfxEmitter } from '../../../editor/src/lib/sfx-bus'
-import { CatalogMover, installMountedScene, SceneSystems, settle } from '../__tests__/harness'
+import {
+  CatalogMover,
+  installMountedScene,
+  placementNode,
+  placementObject,
+  SceneSystems,
+  settle,
+} from '../__tests__/harness'
 import { cabinetDefinition, cabinetModuleDefinition } from '../cabinet/definition'
 import { CabinetModuleNode, CabinetNode } from '../cabinet/schema'
 import { proceduralItemDefinition } from '../procedural-item/definition'
@@ -44,6 +58,9 @@ import { buildItemFloorplan } from './floorplan'
 class SvgNode extends Group {
   // Keep R3F from interpreting this SVG attribute as a pierced Three.js property.
   'data-node-id': string | undefined = undefined
+  'data-invalid': boolean | undefined = undefined
+  'data-floorplan-placement-preview': boolean | undefined = undefined
+  'data-floorplan-placement-dimensions': boolean | undefined = undefined
   setAttribute(name: string, value: unknown) {
     ;(this as unknown as Record<string, unknown>)[name] = value
   }
@@ -331,6 +348,8 @@ function RenderedScene({
   levelId: AnyNodeId
   structural?: boolean
 }) {
+  const active = useMovingNode()
+  useKeyboard()
   const level = useScene((s) => s.nodes[levelId]) as LevelNode
   const ref = useRef<Group>(null!)
   useRegistry(levelId, 'level', ref)
@@ -342,11 +361,12 @@ function RenderedScene({
             <NodeRenderer key={id} nodeId={id} />
           ))}
         </group>
+        {active && <PlacementFamilyTool />}
       </group>
       <SceneSystems />
       {structural && <WallSystem />}
-      <FloorplanRegistryMoveOverlay />
       <FloorplanRegistryLayer />
+      <FloorplanPlacementPreviewLayer />
     </>
   )
 }
@@ -362,7 +382,11 @@ function expectMatrix(actual: Matrix4, expected: Matrix4) {
   })
 }
 function svgPose(renderer: Awaited<ReturnType<typeof create>>, id: AnyNodeId) {
-  const entries = renderer.scene.findAll((n) => n.props['data-node-id'] === id)
+  const entries = renderer.scene.findAll((n) =>
+    usePlacementPreview.getState().node?.id === id
+      ? n.props['data-floorplan-placement-preview'] !== undefined
+      : n.props['data-node-id'] === id,
+  )
   expect(entries.length).toBeGreaterThan(0)
   const shapes = entries.flatMap((entry) =>
     entry
@@ -382,6 +406,20 @@ function svgPose(renderer: Awaited<ReturnType<typeof create>>, id: AnyNodeId) {
   )
   expect(shapes.length).toBeGreaterThan(0)
   return shapes
+}
+async function spatial(type: 'grid:move' | 'grid:click', point: readonly number[]) {
+  await act(async () =>
+    emitter.emit(type, {
+      position: [point[0], 0, point[1]],
+      localPosition: [point[0], 0, point[1]],
+      nativeEvent: {},
+    } as never),
+  )
+}
+function previewMatrix(renderer: Awaited<ReturnType<typeof create>>) {
+  const object = placementObject(renderer)
+  object.updateWorldMatrix(true, false)
+  return object.matrixWorld.clone()
 }
 async function moving(child: AnyNode) {
   await act(async () => {
@@ -404,9 +442,12 @@ for (const kind of hostKinds)
           await pointer('pointermove', [initial.x, initial.z])
           await pointer('pointermove', [8, 8])
           await settle(renderer)
-          const preview = worldMatrix(child.id)
+          expect(usePlacementPreview.getState().valid).toBe(false)
+          await spatial('grid:move', [8, 8])
+          await settle(renderer)
+          const preview = previewMatrix(renderer)
           const plan = svgPose(renderer, child.id)
-          await pointer('pointerup', [8, 8])
+          await spatial('grid:click', [8, 8])
           await settle(renderer)
           expectMatrix(preview, worldMatrix(child.id))
           expect(svgPose(renderer, child.id)).toEqual(plan)
@@ -443,16 +484,17 @@ for (const childKind of ['item', 'procedural-item'] as const) {
       await pointer('pointermove', [initial.x, initial.z])
       await pointer('pointermove', [initial.x, initial.z + 0.1])
       await settle(renderer)
-      expect(getEffectiveNode(useScene.getState().nodes[child.id]!).parentId).toBe(host.id)
-      const preview = worldMatrix(child.id),
+      expect(placementNode().parentId).toBe(host.id)
+      const preview = previewMatrix(renderer),
         plan = svgPose(renderer, child.id)
       await pointer('pointerup', [initial.x, initial.z + 0.1])
       await settle(renderer)
       expectMatrix(preview, worldMatrix(child.id))
       expect(svgPose(renderer, child.id)).toEqual(plan)
-      expect((useScene.getState().nodes[host.id] as ProceduralItemNode).attachments).toEqual(
-        attachments,
-      )
+      expect(useScene.document.get(child.id)).toMatchObject({ surfaceBinding: { target: host.id } })
+      expect(
+        (useScene.document.get(host.id) as ProceduralItemNode).attachments[child.id],
+      ).toBeUndefined()
     } finally {
       await renderer.unmount()
     }
@@ -474,7 +516,9 @@ for (const yaw of [0.5, 1.77, 3, -2.2])
       await moving(child)
       await pointer('pointermove', [origin.x, origin.z])
       await pointer('pointermove', [8, 8])
-      await pointer('pointerup', [8, 8])
+      expect(usePlacementPreview.getState().valid).toBe(false)
+      await spatial('grid:move', [8, 8])
+      await spatial('grid:click', [8, 8])
       await settle(renderer)
       const committed = useScene.getState().nodes[child.id] as ItemNode
       const levelMatrix = sceneRegistry.nodes.get(level.id)!.matrixWorld
@@ -522,6 +566,10 @@ for (const kind of ['shelf', 'counter', 'bar', 'item', 'named'] as const)
       await pointer('pointermove', [origin[0] + 6, origin[2]])
       await pointer('pointermove', [25, 25])
       await pointer('pointerup', [25, 25])
+      expect(useScene.document.get(child.id)?.parentId).toBe(child.parentId)
+      expect(usePlacementPreview.getState().valid).toBe(false)
+      await spatial('grid:move', [25, 25])
+      await spatial('grid:click', [25, 25])
       await settle(renderer)
       expect(useScene.getState().nodes[child.id]?.parentId).toBe(level.id)
     } finally {
@@ -555,15 +603,17 @@ test('preview ticks and descendant invalidation survive dirty drains; Escape pre
       [10, 10],
     ]) {
       useScene.getState().dirtyNodes.clear()
-      await pointer('pointermove', p)
-      expect(useScene.getState().dirtyNodes.has(lamp.id)).toBe(true)
+      await spatial('grid:move', p)
+      expect(useScene.getState().nodes).toBe(baselineNodes)
+      expect((placementNode() as ItemNode).position[0]).toBe(p[0])
+      await settle(renderer)
     }
-    expect(sounds).toBe(3)
+    expect(sounds).toBe(2)
     useScene.getState().dirtyNodes.clear()
     await act(async () =>
       window.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape' })),
     )
-    expect(useScene.getState().dirtyNodes.has(lamp.id)).toBe(true)
+    expect(useScene.document.get(lamp.id)).toEqual(lamp)
     expect(JSON.stringify(useScene.getState().nodes)).toBe(baseline)
     expect(useScene.getState().nodes).toBe(baselineNodes)
   } finally {
@@ -612,9 +662,15 @@ test('movement sound follows preview steps rather than the unchanged committed n
     await moving(child)
     await pointer('pointermove', [0, 0])
     count = 0
-    await pointer('pointermove', [8, 8])
-    await pointer('pointermove', [8, 8])
-    await pointer('pointermove', [9, 9])
+    await spatial('grid:move', [8, 8])
+    await settle(renderer)
+    count = 0
+    await spatial('grid:move', [9, 9])
+    await settle(renderer)
+    await spatial('grid:move', [9, 9])
+    await settle(renderer)
+    await spatial('grid:move', [10, 10])
+    await settle(renderer)
     expect(count).toBe(2)
   } finally {
     sfxEmitter.off('sfx:grid-snap', tick)
@@ -623,7 +679,7 @@ test('movement sound follows preview steps rather than the unchanged committed n
 })
 
 test('fresh procedural preset subtree remains on floor and commits remapped attachment IDs', async () => {
-  const { host, child, level } = fixture('named', 'procedural-item', false)
+  const { host, child, level, slab } = fixture('named', 'procedural-item', false)
   const nodes = useScene.getState().nodes
   const fresh = { ...nodes[host.id]!, metadata: { isNew: true } }
   useScene.setState({ nodes: { ...nodes, [host.id]: fresh } })
@@ -634,7 +690,7 @@ test('fresh procedural preset subtree remains on floor and commits remapped atta
     await moving(fresh)
     await pointer('pointermove', [8, 8])
     await settle(renderer)
-    const preview = worldMatrix(host.id)
+    const preview = previewMatrix(renderer)
     await pointer('pointerup', [8, 8])
     await settle(renderer)
     expect(useScene.getState().nodes[host.id]).toBeUndefined()
@@ -643,7 +699,7 @@ test('fresh procedural preset subtree remains on floor and commits remapped atta
       (n) => n.type === 'procedural-item' && n.parentId === level.id,
     ) as ProceduralItemNode
     expect(committed).toBeDefined()
-    expect(committed.position).toEqual([8, 0, 8])
+    expect(committed.position).toEqual([8, slab.elevation, 8])
     expect(committed.children).toHaveLength(1)
     const nested = useScene.getState().nodes[committed.children[0]!]!
     expect(nested.parentId).toBe(committed.id)
@@ -747,18 +803,18 @@ for (const mounting of ['wall', 'roof', 'ceiling'] as const)
       await pointer('pointermove', center)
       await settle(renderer)
       if (mounting !== 'ceiling') expectMatrix(worldMatrix(child.id), beforeDrag)
-      const override = useLiveNodeOverrides.getState().get(child.id)
-      expect(override).toBeDefined()
+      expect(placementNode().parentId).toBe(host.id)
       await pointer('pointermove', [8, 8])
-      const exit = useLiveNodeOverrides.getState().get(child.id)!
+      expect(usePlacementPreview.getState().valid).toBe(false)
+      await spatial('grid:move', [8, 8])
+      const exit = placementNode() as ItemNode
       expect(exit.parentId).toBe(level.id)
-      const position = exit.position as number[]
-      expect(position[0]).toBeCloseTo(8)
-      expect(position[2]).toBeCloseTo(8)
+      expect(exit.position[0]).toBeCloseTo(8)
+      expect(exit.position[2]).toBeCloseTo(8)
       await settle(renderer)
-      const preview = worldMatrix(child.id),
+      const preview = previewMatrix(renderer),
         planPreview = svgPose(renderer, child.id)
-      await pointer('pointerup', [8, 8])
+      await spatial('grid:click', [8, 8])
       await settle(renderer)
       expectMatrix(worldMatrix(child.id), preview)
       expect(svgPose(renderer, child.id)).toEqual(planPreview)
@@ -769,7 +825,7 @@ for (const mounting of ['wall', 'roof', 'ceiling'] as const)
 
 for (const phase of ['retained', 'exited', 'floor'])
   for (const key of ['r', 't'])
-    test(`2D drag does not commit ${key} rotation ${phase}`, async () => {
+    test(`2D family ${key} rotation remains transient until a valid drop ${phase}`, async () => {
       const hosted = phase !== 'floor'
       const { child, host, level } = fixture('item', 'item', false)
       let source = child as ItemNode
@@ -784,12 +840,8 @@ for (const phase of ['retained', 'exited', 'floor'])
           },
         })
       }
-      const renderer = await create(
-        <>
-          <RenderedScene levelId={level.id} />
-          <CatalogMover source={source} />
-        </>,
-      )
+      useScene.temporal.getState().clear()
+      const renderer = await create(<RenderedScene levelId={level.id} />)
       try {
         await settle(renderer)
         await moving(source)
@@ -797,14 +849,22 @@ for (const phase of ['retained', 'exited', 'floor'])
         const point = phase === 'retained' ? [origin[0], origin[2]] : [8, 8]
         await pointer('pointermove', point)
         await pointer('pointermove', point)
-        const rotation = [
-          ...(getEffectiveNode(useScene.getState().nodes[source.id]!) as ItemNode).rotation,
-        ]
+        const stored = useScene.document.get(source.id)
+        const angle =
+          (placementNode() as ItemNode).surfaceRotation ?? (placementNode() as ItemNode).rotation[1]
         await act(async () => window.dispatchEvent(Object.assign(new Event('keydown'), { key })))
+        expect(useScene.document.get(source.id)).toBe(stored)
+        if (phase !== 'exited') {
+          const turned = placementNode() as ItemNode
+          expect(turned.surfaceRotation ?? turned.rotation[1]).toBeCloseTo(
+            ((Math.round(angle / (Math.PI / 4)) + (key === 'r' ? 1 : -1)) * Math.PI) / 4,
+          )
+        }
         await pointer('pointermove', [point[0]! + 0.01, point[1]!])
         await pointer('pointerup', [point[0]! + 0.01, point[1]!])
         await settle(renderer)
-        expect((useScene.getState().nodes[source.id] as ItemNode).rotation).toEqual(rotation)
+        if (phase === 'exited') expect(useScene.document.get(source.id)).toBe(stored)
+        else expect(useScene.temporal.getState().pastStates).toHaveLength(1)
       } finally {
         await renderer.unmount()
       }
@@ -823,9 +883,9 @@ for (const kind of hostKinds)
         await pointer('pointermove', [local.x, local.z])
         await pointer('pointermove', [local.x + 0.02, local.z])
         await settle(renderer)
-        const preview = worldMatrix(child.id),
+        const preview = previewMatrix(renderer),
           plan = svgPose(renderer, child.id)
-        expect(getEffectiveNode(useScene.getState().nodes[child.id]!).parentId).toBe(host.id)
+        expect(placementNode().parentId).toBe(host.id)
         await pointer('pointerup', [local.x + 0.02, local.z])
         await settle(renderer)
         expectMatrix(worldMatrix(child.id), preview)

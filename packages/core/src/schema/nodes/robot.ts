@@ -2,6 +2,7 @@ import dedent from 'dedent'
 import { z } from 'zod'
 import { AssetUrl } from '../asset-url'
 import { BaseNode, nodeType, objectId } from '../base'
+import { SurfaceBinding } from '../intent'
 
 /**
  * Where a robot's description (what draws and articulates it) comes from, referenced the way an
@@ -29,6 +30,8 @@ export type RobotDescriptionRef = z.infer<typeof RobotDescriptionRef>
 
 export const RobotNode = BaseNode.extend({
   id: objectId('robot'),
+  surfaceBinding: SurfaceBinding.optional(),
+  surfaceRotation: z.number().finite().optional(),
   type: nodeType('robot'),
   /** Level-local metres. Y is the height above the floor under it (0 = standing). */
   position: z.tuple([z.number(), z.number(), z.number()]).default([0, 0, 0]),

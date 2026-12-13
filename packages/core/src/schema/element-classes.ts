@@ -1,4 +1,20 @@
 import { z } from 'zod'
+import {
+  ELEMENT_CLASS_NAMES,
+  type ElementClassName,
+  FREE_ELEMENT_CLASS_SET,
+  FREE_ELEMENT_CLASSES,
+  type FreeElementClass,
+  HELD_OR_PROXY_CLASSES,
+} from './element-class-names'
+import type { ElementLike, ElementTypeNode } from './nodes/element'
+
+export {
+  FREE_ELEMENT_CLASSES,
+  type FreeElementClass,
+  HELD_ELEMENT_CLASSES,
+  isElementNode,
+} from './element-class-names'
 
 /** Closed IFC4 element vocabulary, including commonly used IFC4.3 additions. */
 export const ELEMENT_CLASSES = {
@@ -173,12 +189,25 @@ export const ELEMENT_CLASSES = {
     label: 'Mobile telecommunications appliance',
   },
   'liquid-terminal': { ifcClass: 'IfcLiquidTerminal', label: 'Liquid terminal' },
-} as const
+} as const satisfies Record<ElementClassName, { ifcClass: string; label: string }>
 
-export const BimClass = z.enum(
-  Object.keys(ELEMENT_CLASSES) as [
-    keyof typeof ELEMENT_CLASSES,
-    ...(keyof typeof ELEMENT_CLASSES)[],
-  ],
-)
+export const BimClass = z.enum(ELEMENT_CLASS_NAMES)
 export type BimClass = z.infer<typeof BimClass>
+
+export const HeldOrProxyClass = z.enum(HELD_OR_PROXY_CLASSES)
+export type HeldOrProxyClass = z.infer<typeof HeldOrProxyClass>
+
+export function elementTypeFor(bimClass: BimClass): FreeElementClass | 'element' {
+  return FREE_ELEMENT_CLASS_SET.has(bimClass) ? (bimClass as FreeElementClass) : 'element'
+}
+
+export function bimClassOf(node: ElementLike | ElementTypeNode): BimClass {
+  return FREE_ELEMENT_CLASS_SET.has(node.type) ? (node.type as FreeElementClass) : node.bimClass!
+}
+
+/** Element roots are independent of plugin registration. */
+export const ELEMENT_ROOT_KINDS: ReadonlySet<string> = new Set([
+  'element',
+  'element-type',
+  ...FREE_ELEMENT_CLASSES,
+])

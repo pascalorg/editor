@@ -81,6 +81,8 @@ function levelNumber(): number {
 
 function currentSnapshot(): SceneSnapshot {
   const {
+    familyVersions,
+    quarantine,
     nodes,
     rootNodeIds,
     collections,
@@ -89,6 +91,8 @@ function currentSnapshot(): SceneSnapshot {
     hasExplicitPluginInstallState,
   } = useScene.getState()
   return {
+    familyVersions,
+    quarantine,
     nodes,
     rootNodeIds,
     collections,

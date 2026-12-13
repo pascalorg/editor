@@ -25,6 +25,7 @@ import {
   useLiveTerrain,
   useScene,
 } from '@pascal-app/core'
+import { selectSceneRoot } from '@pascal-app/core/site-placement'
 
 /**
  * Field sizes we allow, all `2ⁿ+1` so a future LOD halving lands on existing
@@ -148,14 +149,10 @@ export function clipTerrainPatchToSite(
  * The site node the sculpt tool acts on, read straight from the scene.
  *
  * The tool and panel get this from a subscribed selector; the keyboard handler
- * cannot (it is one imperative listener, not a component), and open-coding
- * "root[0], is it a site?" a third time is how the three drift apart.
+ * cannot, because it is one imperative listener rather than a component.
  */
 export function activeSiteNode(): SiteNode | null {
-  const { nodes, rootNodeIds } = useScene.getState()
-  const root = rootNodeIds[0]
-  const node = root ? nodes[root] : undefined
-  return node?.type === 'site' ? (node as SiteNode) : null
+  return selectSceneRoot(useScene.document.byKind('site'), useScene.getState().rootNodeIds)
 }
 
 /**

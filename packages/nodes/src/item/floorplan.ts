@@ -170,7 +170,6 @@ export function buildItemFloorplan(node: ItemNode, ctx: GeometryContext): Floorp
   // Marquee preview — the about-to-be-selected tint every other kind shows.
   const isHighlighted = ctx.viewState?.highlighted ?? false
   const showSelection = isSelected || isHighlighted
-  const isMoving = ctx.viewState?.moving ?? false
   const selectedStroke = ctx.viewState?.palette?.selectedStroke ?? '#3b82f6'
   const floorPlanUrl = scriptImages(node)?.floorPlan ?? node.asset.floorPlanUrl
   const children: FloorplanGeometry[] = [
@@ -222,15 +221,6 @@ export function buildItemFloorplan(node: ItemNode, ctx: GeometryContext): Floorp
       stroke: selectedStroke,
       strokeWidth: 0.035,
       opacity: isSelected ? 0.95 : 0.7,
-    })
-  }
-  // Move handle — orange dot at the item center. Only when selected and not
-  // already moving: during a move the dot sits under the cursor, so a release
-  // over it would re-arm the move (and re-enter edit) instead of committing.
-  if (isSelected && !isMoving) {
-    children.push({
-      kind: 'move-handle',
-      point: [cx, cy],
     })
   }
   return { kind: 'group', children }

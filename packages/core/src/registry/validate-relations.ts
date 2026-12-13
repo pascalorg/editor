@@ -1,13 +1,26 @@
 import { elementContracts, validateElementSurfaceFrame } from '../lib/element-transform'
+import { validatePlacementTable } from '../lib/placement-table'
+import { validateProceduralRelations } from '../procedural-items/query'
 import { queryNodes } from '../runtime/node-queries'
-import { ElementNode, ElementTypeNode } from '../schema/nodes/element'
+import { parseNode } from '../schema/compiled-node-parsers'
+import { ELEMENT_ROOT_KINDS, isElementNode } from '../schema/element-classes'
 import type { AnyNode, AnyNodeId } from '../schema/types'
+import { validatePortLinkChanges } from '../services/port-links'
 import { nodeRegistry } from './registry'
+import { validateRoofRelations } from './roofs'
+
+const builtInRelationValidators = new Map<
+  string,
+  (node: AnyNode, next: Record<string, AnyNode>, before: Record<string, AnyNode>) => void
+>([
+  ['roof', validateRoofRelations],
+  ['procedural-item', validateProceduralRelations],
+])
 
 /**
  * Validate the proposed graph before a mutation publishes it, including affected hosts. A kind's
- * `validateRelations` (its schema's meta) receives the node, the graph after and the graph before,
- * so a host can refuse only what the mutation adds.
+ * validator (built in, or a plugin schema's `validateRelations` meta) receives the node and the
+ * graphs after and before, so a host can refuse only what the mutation adds.
  */
 export function validateNodeRelations(
   before: Record<AnyNodeId, AnyNode>,
@@ -15,6 +28,11 @@ export function validateNodeRelations(
   changedIds: Iterable<AnyNodeId>,
 ) {
   const affected = new Set(changedIds)
+  validatePortLinkChanges(
+    affected,
+    (id) => next[id as AnyNodeId],
+    (id) => before[id as AnyNodeId],
+  )
   validateElementGraphChanges(before, next, affected)
   for (const id of [...affected]) {
     for (const node of [before[id], next[id]]) {
@@ -26,7 +44,10 @@ export function validateNodeRelations(
   for (const id of affected) {
     const node = next[id]
     if (!node) continue
-    const validate = nodeRegistry.get(node.type)?.schema?.meta?.()?.validateRelations
+    const definition = nodeRegistry.get(node.type)
+    const validate =
+      definition &&
+      (definition.schema?.meta?.()?.validateRelations ?? builtInRelationValidators.get(node.type))
     if (typeof validate === 'function') validate(node, next, before)
   }
 }
@@ -36,9 +57,12 @@ export function validateElementRelations(
   node: AnyNode,
   get: (id: AnyNodeId) => AnyNode | undefined,
 ): void {
-  if (node.type !== 'element' && node.type !== 'element-type') return
+  if (!isElementNode(node) && node.type !== 'element-type') return
   assertElementWriteShape(node)
-  const parsed = (node.type === 'element' ? ElementNode : ElementTypeNode).safeParse(node)
+  if (isElementNode(node) && node.placements) validatePlacementTable(node.placements)
+  const parsed = parseNode(
+    isElementNode(node) && node.placements ? { ...node, placements: undefined } : node,
+  )
   if (!parsed.success) throw new Error(`Invalid ${node.type} ${node.id}: ${parsed.error.message}`)
   // Parsing checks the proposed record without normalizing the persisted write.
   const requireType = (id: AnyNodeId) => {
@@ -65,7 +89,7 @@ export function validateElementRelations(
   for (const id of [node.partOf?.assemblyId, node.hostedBy?.hostId]) {
     if (!id) continue
     const parent = get(id)
-    if (parent?.type !== 'element') throw new Error(`Missing element host or assembly: ${id}`)
+    if (!isElementNode(parent)) throw new Error(`Missing element host or assembly: ${id}`)
     if (parent.containedIn !== node.containedIn)
       throw new Error(`Element containedIn disagrees with parent: ${node.id}`)
   }
@@ -88,7 +112,7 @@ export function validateElementRelations(
   if (node.hostedBy) {
     const ref = node.hostedBy
     const host = get(ref.hostId)
-    if (host?.type !== 'element') throw new Error(`Missing element host: ${ref.hostId}`)
+    if (!isElementNode(host)) throw new Error(`Missing element host: ${ref.hostId}`)
     if (
       ref.hostPlacementId !== undefined &&
       !host.placements?.rows.some(
@@ -105,7 +129,7 @@ export function validateElementRelations(
 }
 
 export function assertElementWriteShape(node: AnyNode): void {
-  if (node.type !== 'element' && node.type !== 'element-type') return
+  if (!isElementNode(node) && node.type !== 'element-type') return
   if ('scale' in node) throw new Error('Element transforms do not support scale')
   if (node.type === 'element-type' && 'children' in node)
     throw new Error('Element types cannot contain spatial children')
@@ -121,8 +145,7 @@ export function validateAffectedElementRelations(
   for (const id of affected) for (const dependent of dependents(id)) affected.add(dependent)
   for (const id of affected) {
     const node = get(id)
-    if (node?.type === 'element' || node?.type === 'element-type')
-      validateElementRelations(node, get)
+    if (isElementNode(node) || node?.type === 'element-type') validateElementRelations(node, get)
   }
 }
 
@@ -131,7 +154,7 @@ export function validateElementGraphChanges(
   next: Record<AnyNodeId, AnyNode>,
   changed: Iterable<AnyNodeId>,
 ): void {
-  const elements = queryNodes(next, { type: ['element', 'element-type'] })
+  const elements = queryNodes(next, { type: [...ELEMENT_ROOT_KINDS] })
   if (!elements.length) return
   const affected = new Set(changed)
   const topology = new Set<AnyNodeId>()
@@ -147,7 +170,7 @@ export function validateElementGraphChanges(
     const refs =
       node.type === 'element-type'
         ? (node.parts?.map((part) => part.typeId) ?? [])
-        : node.type === 'element'
+        : isElementNode(node)
           ? [
               node.typeId,
               node.hostedBy?.hostId,
@@ -203,7 +226,7 @@ function rejectReferenceCycle(
     const node = get(id)
     if (node?.type === 'element-type' && relation === 'parts') {
       for (const part of node.parts ?? []) if (part.typeId) visit(part.typeId)
-    } else if (node?.type === 'element') {
+    } else if (isElementNode(node)) {
       const target =
         relation === 'partOf'
           ? node.partOf?.assemblyId

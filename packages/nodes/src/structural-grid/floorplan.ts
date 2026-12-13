@@ -4,7 +4,7 @@ import type {
   GeometryContext,
   StructuralGridNode,
 } from '@pascal-app/core'
-import { withFloorplanGeometryMetadata } from '@pascal-app/core'
+import { gridAxisShownOnLevel, withFloorplanGeometryMetadata } from '@pascal-app/core'
 
 const GRID_BUBBLE_RADIUS = 0.22
 const GRID_LABEL_SIZE = 0.18
@@ -43,6 +43,7 @@ export function buildStructuralGridFloorplan(
   node: StructuralGridNode,
   ctx: GeometryContext,
 ): FloorplanGeometry | null {
+  if (ctx.parent?.type === 'level' && !gridAxisShownOnLevel(node, ctx.parent.id)) return null
   const length = Math.hypot(node.end[0] - node.start[0], node.end[1] - node.start[1])
   if (length < 0.001) return null
 

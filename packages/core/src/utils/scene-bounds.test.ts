@@ -316,6 +316,37 @@ describe('computeSceneBoundsXZ', () => {
     expect(bounds!.center).toEqual([55, 50])
   })
 
+  test('a repeated element is bounded by its placement rows in its own frame', () => {
+    const set = {
+      object: 'node',
+      id: 'element_set',
+      type: 'element',
+      parentId: null,
+      visible: true,
+      metadata: {},
+      children: [],
+      bimClass: 'column',
+      containedIn: null,
+      position: [10, 0, 0],
+      rotation: [0, Math.PI / 2, 0],
+      params: {},
+      slots: {},
+      placements: {
+        generator: { kind: 'explicit' },
+        rows: [
+          { placementId: 'a', pose: [0, 0, 0, 0, 0, 0] },
+          { placementId: 'b', pose: [20, 0, 0, 0, 0, 0] },
+          { placementId: 'c', pose: [99, 0, 0, 0, 0, 0], suppressed: true },
+        ],
+      },
+    } as unknown as AnyNode
+    const bounds = computeSceneBoundsXZ([set])!
+    // Yaw +90° turns local (20, 0) to (0, −20) around the element at (10, 0).
+    expect(bounds.center[0]).toBeCloseTo(10, 9)
+    expect(bounds.min[1]).toBeCloseTo(-20, 9)
+    expect(bounds.max[1]).toBeCloseTo(0, 9)
+  })
+
   test('skips non-finite coordinates', () => {
     const nodes: AnyNode[] = [makeWall([Number.NaN, 0], [4, 2]), makeWall([0, 0], [1, 1])]
     const bounds = computeSceneBoundsXZ(nodes)

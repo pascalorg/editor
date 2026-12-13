@@ -5,6 +5,7 @@
 
 export type { SurfaceRole } from '@pascal-app/core'
 export { ErrorBoundary } from './components/error-boundary'
+export { NodeChildren } from './components/renderers/node-children'
 // Stage A wrap-exports for the rest of the kinds — `@pascal-app/nodes`
 // registers each via `def.renderer` (and `def.system` when present)
 // Generic dispatch component used by recursive renderers (e.g. level →
@@ -85,6 +86,7 @@ export {
 } from './components/viewer/selection-callout'
 export { SiteSurfaceScope } from './components/viewer/site-surface-scope'
 export { applyWalkthroughCameraClipping } from './components/viewer/viewer-camera'
+export { useViewerEngine } from './components/viewer/viewer-island'
 export {
   isViewerPresentationTextureBorrowed,
   markViewerPresentationTextureBorrowed,
@@ -96,6 +98,7 @@ export {
   ViewerPresentations,
   viewerPresentationRegistry,
 } from './components/viewer/viewer-presentations'
+export { worldBounds } from './engine/compiler/stand-in'
 export { useAssetUrl } from './hooks/use-asset-url'
 export { useGLTFKTX2 } from './hooks/use-gltf-ktx2'
 export { useLibraryMaterialsVersion } from './hooks/use-library-materials-version'
@@ -103,6 +106,8 @@ export { useNodeEvents } from './hooks/use-node-events'
 export { resolveAssetUrl, resolveCdnUrl } from './lib/asset-url'
 export { backdropColors, backdropGradient, deepSkyColor, horizonHazeColor } from './lib/backdrop'
 export { applyWorldScaleBoxUVs } from './lib/box-uv'
+export { createBatchSettleWindow, notifyUserEditCommitted } from './lib/committed-edit'
+export { pendingCompiledFrameCount, settleCompiledFrames } from './lib/compiled-frame-sync'
 // CSG primitives — used by chimney's roof-trim and other kinds whose
 // geometry subtracts pieces against their host. Lives in viewer
 // because three-bvh-csg / three-mesh-bvh are viewer-only deps.
@@ -163,7 +168,7 @@ export {
   turnFirstPersonLook,
 } from './lib/drone-flight'
 export type { EdgeMode } from './lib/edge-style'
-export { markHighlight, tintEmissive } from './lib/editor-highlight'
+export { getUnhighlightedMaterial, markHighlight, tintEmissive } from './lib/editor-highlight'
 export {
   BLOCK_MASONRY,
   concreteMaterial,
@@ -219,6 +224,13 @@ export {
   renderIdBuffer,
 } from './lib/id-pass'
 export {
+  attachLegacyIntentFollowerPreview,
+  getLegacyIntentFollowerPreviewIds,
+  hasActiveLegacyIntentFollowerPreview,
+  isLegacyIntentFollowerPreviewActive,
+  subscribeLegacyIntentFollowerPreview,
+} from './lib/intent-follower-preview'
+export {
   applyIsolation,
   clearIsolation,
   collectIsolationSubtree,
@@ -266,7 +278,9 @@ export {
   glassMaterial,
   MONO_PALETTE,
   materialCastsShadow,
+  materialMapsSettled,
   materialTextureLoadState,
+  maybeApplyGlassFresnel,
   PRESET_PALETTES,
   type RenderShading,
   registerMaterialCacheCleanup,
@@ -288,7 +302,7 @@ export {
 } from './lib/overlay-scene-depth'
 export * from './lib/perf-actions'
 export { type PerfBatchStats, publishPerfBatchStats } from './lib/perf-panel-store'
-export { pendingPerfWork } from './lib/perf-pending-work'
+export { pendingPerfWork, pendingSceneWork } from './lib/perf-pending-work'
 export * from './lib/perf-tracks'
 export {
   acquirePlainGeometryBuffers,
@@ -369,6 +383,7 @@ export {
 export { SCRIPTED_MODEL_FLAG } from './lib/scripted-opening'
 export { filterSectionHits, type SectionAxis, type SectionShadows } from './lib/section'
 export { sectionBounds } from './lib/section-bounds'
+export { sortBatchByGeometryThenDepth } from './lib/shared-batch-builds'
 export {
   SITE_GROUND,
   SITE_HORIZON,
@@ -560,6 +575,7 @@ export { LevelSystem } from './systems/level/level-system'
 export {
   EXPLODED_GAP,
   getLevelPresentationY,
+  levelVisibilityKey,
   presentLevelsForCapture,
   snapLevelsToTruePositions,
 } from './systems/level/level-utils'
@@ -624,8 +640,10 @@ export {
 export {
   getWallFaceBaseAt,
   getWallFinishData,
+  getWallFinishPaletteKey,
   getWallFinishRefs,
   type WallFinishGeometryData,
+  type WallUnderpinningPalette,
 } from './systems/wall/wall-finish-data'
 export {
   getMaterialsForWall,

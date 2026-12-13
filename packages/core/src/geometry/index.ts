@@ -5,6 +5,7 @@ export {
   geometryBufferHash,
   validateGeometryResult,
 } from './buffers'
+export { clipPlainGeometryToBand } from './clip-band'
 export { geometryHash } from './hash'
 export { createPlainGeometryRegistry, type PlainGeometryRegistry } from './registry'
 export type {

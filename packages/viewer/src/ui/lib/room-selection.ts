@@ -3,11 +3,14 @@ import {
   area,
   type BoundaryNode,
   type BoundarySpan,
+  changedNodeKeys,
   containsPoint,
   createRoomTopologyIndex,
   getWallArcData,
   getWallFaceOffsets,
+  levelBoundaries,
   type MultiPolygon,
+  queryNodes,
   roomClearPolygon,
   type TopologyRoom,
   type WallNode,
@@ -432,26 +435,29 @@ export class RoomSelectionIndex {
     if (!this.nodes) this.topology.rebuildLevel(this.levelId, nodes)
     else {
       const changed = new Set<string>()
-      for (const snapshot of [this.nodes, nodes]) {
-        for (const node of Object.values(snapshot)) {
-          if (
-            isBoundary(node) &&
-            node.parentId === this.levelId &&
-            !sameBoundary(node, snapshot === nodes ? this.nodes[node.id] : nodes[node.id])
-          )
-            changed.add(node.id)
-        }
+      for (const id of changedNodeKeys(this.nodes, nodes)) {
+        const prev = this.nodes[id]
+        const next = nodes[id]
+        const prevBound = !!prev && isBoundary(prev) && prev.parentId === this.levelId
+        const nextBound = !!next && isBoundary(next) && next.parentId === this.levelId
+        if (!prevBound && !nextBound) continue
+        if (prevBound && nextBound && sameBoundary(prev, next)) continue
+        changed.add(id)
       }
-      if (changed.size) this.topology.applyWallDelta(this.levelId, changed, this.nodes, nodes)
+      // Selection needs the current faces, not the before/after component scopes used by settlers.
+      if (changed.size)
+        this.topology.syncBoundaries(
+          this.levelId,
+          levelBoundaries(nodes, this.levelId).filter(isBoundary),
+        )
     }
     this.nodes = nodes
     const topology = this.topology.getLevelTopology(this.levelId)
     const geometryChanged = topology?.revision !== this.revision
-    const candidates = Object.values(nodes).filter(
-      (node) =>
-        node.parentId === this.levelId &&
-        (node.type === 'slab' || node.type === 'ceiling' || node.type === 'zone'),
-    )
+    const candidates = queryNodes(nodes, {
+      type: ['slab', 'ceiling', 'zone'],
+      parentId: this.levelId,
+    })
     // The slabs, ceilings and zones that are new, gone or changed since the last update.
     const changedCandidates: AnyNode[] = []
     const before = new Map(this.candidates.map((node) => [node.id, node]))

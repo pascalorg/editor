@@ -12,6 +12,7 @@ import {
   subscribeLibraryMaterials,
   useInteractive,
   useLiveNodeOverrides,
+  useLiveTransforms,
   useScene,
   type WallNode,
   type WindowNode,
@@ -20,6 +21,9 @@ import { useFrame } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { disposeObject3DResources } from '../../lib/dispose-object3d'
+import { frameWorkStartedAt } from '../../lib/frame-work'
+import { isWorkerGeometryPending, readWorkerGeometry } from '../../lib/geometry-workers'
+import { subscribeLiveOverrideChanges } from '../../lib/live-override-changes'
 import { registerMaterialCacheCleanup } from '../../lib/materials'
 import { timeSpan } from '../../lib/perf-tracks'
 import { type PlainGeometryAppearance, plainGeometryToObject3D } from '../../lib/plain-geometry'
@@ -57,7 +61,7 @@ hitboxMaterial.userData.__pascalCachedMaterial = true
 
 const MAX_WINDOW_REBUILDS_PER_FRAME = 16
 const WINDOW_PROGRESSIVE_DIRTY_THRESHOLD = MAX_WINDOW_REBUILDS_PER_FRAME
-const WINDOW_PROGRESSIVE_TIME_BUDGET_MS = 8
+const WINDOW_PROGRESSIVE_TIME_BUDGET_MS = 6
 
 // Transient rebuild requests from WindowAnimationSystem for windows whose type
 // has no direct pose path: drained every frame. Deliberately not dirtyNodes —
@@ -204,34 +208,24 @@ export const WindowSystem = () => {
   // Subscribe so override-only updates mark affected windows — and windows
   // hosted by an overridden wall / roof segment / dormer — dirty on both set
   // and clear.
-  const liveOverrides = useLiveNodeOverrides((s) => s.overrides)
-  const prevLiveOverridesRef = useRef(liveOverrides)
-  useEffect(() => {
-    const prev = prevLiveOverridesRef.current
-    prevLiveOverridesRef.current = liveOverrides
-    if (prev === liveOverrides) return
-    const changedIds = new Set<string>()
-    for (const [id, value] of liveOverrides) {
-      if (prev.get(id) !== value) changedIds.add(id)
-    }
-    for (const id of prev.keys()) {
-      if (!liveOverrides.has(id)) changedIds.add(id)
-    }
-    if (changedIds.size === 0) return
-    const nodes = useScene.document.view().nodes
-    const dirty = useScene.getState().dirtyNodes
-    for (const node of Object.values(nodes)) {
-      if (node?.type !== 'window') continue
-      if (
-        changedIds.has(node.id) ||
-        (node.parentId && changedIds.has(node.parentId)) ||
-        (node.roofSegmentId && changedIds.has(node.roofSegmentId)) ||
-        (node.dormerId && changedIds.has(node.dormerId))
-      ) {
-        dirty.add(node.id as AnyNodeId)
-      }
-    }
-  }, [liveOverrides])
+  useEffect(
+    () =>
+      subscribeLiveOverrideChanges((changedIds) => {
+        const dirty = useScene.getState().dirtyNodes
+        for (const node of useScene.document.byKind('window')) {
+          if (node.type !== 'window') continue
+          if (
+            changedIds.has(node.id) ||
+            (node.parentId && changedIds.has(node.parentId)) ||
+            (node.roofSegmentId && changedIds.has(node.roofSegmentId)) ||
+            (node.dormerId && changedIds.has(node.dormerId))
+          ) {
+            dirty.add(node.id as AnyNodeId)
+          }
+        }
+      }),
+    [],
+  )
 
   useEffect(() => {
     const materialRevision = `${shading}:${textures ? 'textures' : 'solid'}:${colorPreset}:${sceneTheme ?? ''}`
@@ -299,8 +293,9 @@ export const WindowSystem = () => {
     }
 
     const useProgressiveWindowRebuilds = dirtyWindowIds.length > WINDOW_PROGRESSIVE_DIRTY_THRESHOLD
-    const frameStartedAt = performance.now()
+    const frameStartedAt = frameWorkStartedAt()
     let rebuiltWindowsThisFrame = 0
+    let attemptedWindowsThisFrame = 0
 
     for (const id of dirtyWindowIds) {
       if (useProgressiveWindowRebuilds) {
@@ -308,7 +303,7 @@ export const WindowSystem = () => {
           break
         }
         if (
-          rebuiltWindowsThisFrame > 0 &&
+          attemptedWindowsThisFrame > 0 &&
           performance.now() - frameStartedAt >= WINDOW_PROGRESSIVE_TIME_BUDGET_MS
         ) {
           break
@@ -323,13 +318,22 @@ export const WindowSystem = () => {
 
       // Merge any live override (width / height / position) so the mesh
       // rebuild reflects the in-flight drag without zustand churn.
-      const geometryDirty = dirtyNodes.has(id)
       const effectiveNode = getEffectiveNode(node as WindowNode)
+      const previousKey = mesh.userData.__windowStaticKey
+      const previousPosition = mesh.position.clone()
+      const previousRotation = mesh.quaternion.clone()
+      attemptedWindowsThisFrame++
       const built = timeSpan('window', () => updateWindowMesh(effectiveNode, mesh, appearance), {
         properties: [['node', id]],
       })
       // A scripted opening stays dirty until its artifact has loaded.
       if (!built) continue
+      const roomShape =
+        nodeGeometryChanged(effectiveNode, roomNodes.get(mesh), 'structure') ||
+        previousKey !== mesh.userData.__windowStaticKey ||
+        !previousPosition.equals(mesh.position) ||
+        !previousRotation.equals(mesh.quaternion)
+      roomNodes.set(mesh, effectiveNode)
       clearDirty(id as AnyNodeId)
       rebuiltWindowsThisFrame += 1
       // This window's change can make or break its pair: the partner's frame follows.
@@ -343,9 +347,10 @@ export const WindowSystem = () => {
       const metadata = effectiveNode.metadata as Record<string, unknown> | null
       const deferParentRebuild = !!metadata?.isTransient || !!metadata?.deferParentRebuild
       // Animation-only poses do not change the wall cutout or its adjoining miters.
-      if (geometryDirty && !deferParentRebuild && effectiveNode.parentId) {
+      if (roomShape && !deferParentRebuild && effectiveNode.parentId) {
         useScene.getState().dirtyNodes.add(effectiveNode.parentId as AnyNodeId)
       }
+      notifyNodeGeometryRebuilt(id, roomShape)
     }
   }, 3)
 
@@ -359,11 +364,33 @@ export function updateWindowMesh(
   mesh: THREE.Mesh,
   appearance: PlainGeometryAppearance = currentWindowAppearance(),
 ): boolean {
-  const roomShape = nodeGeometryChanged(rawNode, roomNodes.get(mesh), 'structure')
-  roomNodes.set(mesh, rawNode)
+  if (rawNode === useScene.document.get(rawNode.id) && isWorkerGeometryPending(rawNode.id))
+    return false
   const nodes = useScene.document.view().nodes
   const parent = rawNode.parentId ? nodes[rawNode.parentId as AnyNodeId] : undefined
   const wall = parent?.type === 'wall' ? getEffectiveNode(parent as WallNode) : undefined
+  const operationState = getWindowRenderOpenAmount(rawNode)
+  const shutterOpen = getWindowRenderShutterAmount(rawNode, 'shutterOpen')
+  const rollerShutterOpen = getWindowRenderShutterAmount(rawNode, 'rollerShutterOpen')
+  const prepared =
+    !rawNode.source &&
+    !mesh.userData.__windowStaticKey &&
+    rawNode === useScene.document.get(rawNode.id) &&
+    !useLiveNodeOverrides.getState().overrides.size &&
+    !useLiveTransforms.getState().transforms.size
+      ? readWorkerGeometry(
+          rawNode.id,
+          `prepare:${operationState}:${shutterOpen}:${rollerShutterOpen}`,
+          {
+            kind: 'prepare-opening',
+            nodeId: rawNode.id,
+            operationState,
+            shutterOpen,
+            rollerShutterOpen,
+          },
+        )
+      : undefined
+  if (prepared === 'pending') return false
   const wallThickness = wall ? getWallThickness(wall) : DEFAULT_WALL_THICKNESS
   const frameDepth = resolveOpeningFrameDepth(rawNode, wallThickness)
 
@@ -378,7 +405,8 @@ export function updateWindowMesh(
 
   // Sync transform from node (React may lag behind the system by a frame during drag)
   const placement =
-    wall && !rawNode.roofSegmentId ? getOpeningWallPlacement(wall, rawNode, nodes) : rawNode
+    prepared?.opening?.placement ??
+    (wall && !rawNode.roofSegmentId ? getOpeningWallPlacement(wall, rawNode, nodes) : rawNode)
   mesh.position.set(...placement.position)
   mesh.rotation.set(...placement.rotation)
 
@@ -395,16 +423,14 @@ export function updateWindowMesh(
     return settleScriptedOpening(mesh)
   }
 
-  const operationState = getWindowRenderOpenAmount(rawNode)
-  const shutterOpen = getWindowRenderShutterAmount(rawNode, 'shutterOpen')
-  const rollerShutterOpen = getWindowRenderShutterAmount(rawNode, 'rollerShutterOpen')
-
-  const deps = resolveWindowGeometryDependencies(rawNode, nodes, {
-    effectiveNode: getEffectiveNode,
-    operationState,
-    shutterOpen,
-    rollerShutterOpen,
-  })
+  const deps =
+    prepared?.opening?.deps ??
+    resolveWindowGeometryDependencies(rawNode, nodes, {
+      effectiveNode: getEffectiveNode,
+      operationState,
+      shutterOpen,
+      rollerShutterOpen,
+    })
   mesh.userData[FUSED_CORNER_SIDE] = deps.fusedCornerSide ?? 0
   mesh.userData.windowExteriorSign = deps.exteriorSign ?? 1
 
@@ -431,21 +457,29 @@ export function updateWindowMesh(
       if (rawNode.openingKind !== 'opening') syncSwungSashRaycast(mesh)
       mesh.userData.__windowPoseKey = poseKey
       mesh.userData.__windowOperationState = operationState
-      if (!(rawNode.id in useInteractive.getState().windowAnimations)) {
-        notifyNodeGeometryRebuilt(rawNode.id, false)
-      }
       syncWindowCutout(rawNode, mesh, wallThickness)
       return true
     }
   }
 
-  const result = buildPlainWindowGeometry({
-    node: rawNode,
-    deps: deps as never,
-    // i18n-ignore: geometry detail level, not display copy
-    detail: 'high',
-    depsVersion: 'live',
-  })
+  const workerResult =
+    prepared ??
+    readWorkerGeometry(rawNode.id, `${staticKey}|${poseKey}`, {
+      kind: 'opening',
+      nodeId: rawNode.id,
+      override: rawNode,
+      deps,
+    })
+  if (workerResult === 'pending') return false
+  const result =
+    workerResult?.result ??
+    buildPlainWindowGeometry({
+      node: rawNode,
+      deps: deps as never,
+      // i18n-ignore: geometry detail level, not display copy
+      detail: 'high',
+      depsVersion: 'live',
+    })
 
   if (
     mesh.userData.__windowGeometryHash !== result.geometryHash ||
@@ -468,7 +502,6 @@ export function updateWindowMesh(
     mesh.userData.__windowPoseKey = poseKey
     mesh.userData.__windowOperationState = operationState
     mesh.userData.__windowAppearanceKey = appKey
-    notifyNodeGeometryRebuilt(rawNode.id, roomShape)
   }
 
   syncWindowCutout(rawNode, mesh, wallThickness)

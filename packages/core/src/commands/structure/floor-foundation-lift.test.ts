@@ -550,3 +550,44 @@ test('a floor extended over an unraised shed raises its walls to meet it, not it
   // With nothing above it, the shed keeps its own storey height.
   expect(getWallPlaneTop(shedWall, shedWall.parentId!, raised)).toBe(3)
 })
+
+test('floorConstructionLift does not serve stale base-slab memo after in-place mutation of an unversioned record', () => {
+  const level = LevelNode.parse({ id: 'level_mut_lift', level: 0, height: 3 })
+  const wallA = WallNode.parse({
+    id: 'wall_mut_a',
+    parentId: level.id,
+    start: [1, 1],
+    end: [3, 1],
+  })
+  const wallB = WallNode.parse({
+    id: 'wall_mut_b',
+    parentId: level.id,
+    start: [1, 2],
+    end: [3, 2],
+  })
+  const nodes: Record<string, AnyNode> = {
+    [level.id]: level,
+    [wallA.id]: wallA,
+    [wallB.id]: wallB,
+  }
+  expect(floorConstructionLift(nodes, wallA)).toBe(0)
+
+  const baseSlab = SlabNode.parse({
+    id: 'slab_mut_base',
+    parentId: level.id,
+    plateRole: 'base',
+    floorHeight: 1.05,
+    referenceFloorElevation: 0.05,
+    polygon: [
+      [0, 0],
+      [5, 0],
+      [5, 5],
+      [0, 5],
+    ],
+  })
+  nodes[baseSlab.id] = baseSlab
+
+  expect(floorConstructionLift(nodes, wallB)).toBeCloseTo(1)
+  expect(floorConstructionLift(nodes, wallA)).toBeCloseTo(1)
+  expect(floorConstructionLift({ ...nodes }, wallB)).toBeCloseTo(1)
+})

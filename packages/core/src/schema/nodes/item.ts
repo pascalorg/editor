@@ -4,6 +4,7 @@ import { AssetUrl } from '../asset-url'
 import { BaseNode, nodeType, objectId } from '../base'
 import type { CollectionId } from '../collections'
 import { GeometryScriptSource, LightGlow, LightSpot } from '../geometry-source'
+import { SurfaceBinding } from '../intent'
 
 // --- Control descriptors ---
 
@@ -138,6 +139,8 @@ export type Asset = z.infer<typeof assetSchema>
 
 export const ItemNode = BaseNode.extend({
   id: objectId('item'),
+  surfaceBinding: SurfaceBinding.optional(),
+  surfaceRotation: z.number().finite().optional(),
   type: nodeType('item'),
   position: z.tuple([z.number(), z.number(), z.number()]).default([0, 0, 0]),
   rotation: z.tuple([z.number(), z.number(), z.number()]).default([0, 0, 0]),

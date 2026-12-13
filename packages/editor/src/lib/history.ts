@@ -11,6 +11,7 @@ import {
   commitViewportInput,
   discardViewportInput,
   markPerfAction,
+  notifyUserEditCommitted,
   timeSpan,
 } from '@pascal-app/viewer'
 import useInteractionScope from '../store/use-interaction-scope'
@@ -152,8 +153,10 @@ export function runUndo(eventTimeStamp?: number): HistoryCommandResult {
     // Mark only real jumps: a no-op undo must not open a receipt (or
     // interrupt one that is still settling).
     if (result.kind !== 'empty') markPerfAction('undo')
-    if (result.kind === 'applied') commitViewportInput(input)
-    else discardViewportInput(input)
+    if (result.kind === 'applied') {
+      notifyUserEditCommitted()
+      commitViewportInput(input)
+    } else discardViewportInput(input)
     return result
   }
   if (useScene.temporal.getState().pastStates.length === 0) {
@@ -164,6 +167,7 @@ export function runUndo(eventTimeStamp?: number): HistoryCommandResult {
   const previewLayout = capturePreviewLayout()
   timeSpan('store-commit', () => useScene.temporal.getState().undo())
   refreshSceneAfterHistoryJump(previewLayout)
+  notifyUserEditCommitted()
   commitViewportInput(input)
   return { kind: 'applied', persistence: 'local' }
 }
@@ -177,8 +181,10 @@ export function runRedo(eventTimeStamp?: number): HistoryCommandResult {
   if (historyCommandDelegate) {
     const result = historyCommandDelegate.redo()
     if (result.kind !== 'empty') markPerfAction('redo')
-    if (result.kind === 'applied') commitViewportInput(input)
-    else discardViewportInput(input)
+    if (result.kind === 'applied') {
+      notifyUserEditCommitted()
+      commitViewportInput(input)
+    } else discardViewportInput(input)
     return result
   }
   if (useScene.temporal.getState().futureStates.length === 0) {
@@ -189,6 +195,7 @@ export function runRedo(eventTimeStamp?: number): HistoryCommandResult {
   const previewLayout = capturePreviewLayout()
   timeSpan('store-commit', () => useScene.temporal.getState().redo())
   refreshSceneAfterHistoryJump(previewLayout)
+  notifyUserEditCommitted()
   commitViewportInput(input)
   return { kind: 'applied', persistence: 'local' }
 }

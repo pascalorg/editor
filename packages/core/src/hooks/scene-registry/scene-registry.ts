@@ -99,8 +99,10 @@ export function useRegistry(id: string, type: string, ref: React.RefObject<THREE
 
     // 3. Cleanup when component unmounts
     return () => {
-      sceneRegistry.nodes.delete(id)
-      sceneRegistry.byType[type]!.delete(id)
+      if (sceneRegistry.nodes.get(id) === obj) {
+        sceneRegistry.nodes.delete(id)
+        sceneRegistry.byType[type]!.delete(id)
+      }
     }
   }, [id, type, ref])
 }

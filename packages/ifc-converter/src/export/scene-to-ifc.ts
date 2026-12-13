@@ -1,7 +1,10 @@
+import type { BimClass, ElementLike } from '@pascal-app/core'
 import {
   type AnyNode,
   type AnyNodeId,
+  axisDatum,
   type BuildingNode,
+  bimClassOf,
   CEILING_DRAW_OFFSET,
   type CeilingNode,
   type Collection,
@@ -13,7 +16,6 @@ import {
   difference,
   ELEMENT_CLASSES,
   type ElementAddress,
-  type ElementNode,
   type ElementTypeNode,
   formatNamePattern,
   getBlockFaceFrame,
@@ -36,6 +38,7 @@ import {
   type ImportedMeshNode,
   intersection,
   isCurvedWall,
+  isElementNode,
   isScriptedNode,
   type LevelNode,
   liftedManualSlab,
@@ -50,14 +53,17 @@ import {
   type SlabNode,
   type StairNode,
   type StairSegmentNode,
+  type StructuralGridNode,
   sampleWallCenterline,
   scriptedSize,
   type UnitNode,
   union,
   varsFromSlotKey,
+  verticalLevelIndexes,
   type WallNode,
   type WindowNode,
   wallSupportForNodes,
+  wallThroughCuts,
   type ZoneNode,
 } from '@pascal-app/core'
 import {
@@ -150,7 +156,13 @@ export interface IfcExportInput {
 export interface IfcExportSkip {
   nodeId: string
   type: string
-  reason: 'no-geometry' | 'degenerate' | 'no-level' | 'non-cutting-opening'
+  reason:
+    | 'no-geometry'
+    | 'degenerate'
+    | 'no-level'
+    | 'non-cutting-opening'
+    | 'incomplete-grid'
+    | 'extra-direction'
 }
 
 export interface IfcExportSummary {
@@ -462,7 +474,7 @@ const positiveMeasure = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value > 0
 
 function generalElementClass(
-  bimClass: ElementNode['bimClass'],
+  bimClass: BimClass,
   predefinedType: string | undefined,
   params: Record<string, unknown>,
 ): ElementClass {
@@ -677,8 +689,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     const cached = exclusionCache.get(node.id)
     if (cached !== undefined) return cached
     exclusionCache.set(node.id, false)
-    const dependencies =
-      node.type === 'element' ? [node.partOf?.assemblyId, node.hostedBy?.hostId] : []
+    const dependencies = isElementNode(node) ? [node.partOf?.assemblyId, node.hostedBy?.hostId] : []
     const excluded =
       isTypeExcluded(node) ||
       (input.onlyVisible === true && isHidden(node)) ||
@@ -976,6 +987,72 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
   }
   for (const [site, refs] of buildingsBySite) {
     model.rel('IFCRELAGGREGATES', `aggregates:${site.seed}`, site.ref, refs)
+  }
+
+  // Grid axes share the building frame; showOnLevels restricts plans, never export.
+  for (const [buildingId, building] of buildingContexts) {
+    const axes = ofType<StructuralGridNode>('structural-grid').filter(
+      (axis) => axis.parentId === buildingId && !isExcluded(axis),
+    )
+    const valid = axes.filter((axis) => {
+      if (Math.hypot(axis.end[0] - axis.start[0], axis.end[1] - axis.start[1]) >= 1e-9) return true
+      skipped.push({ nodeId: axis.id, type: axis.type, reason: 'degenerate' })
+      return false
+    })
+    if (!valid.length) continue
+    // Group axes by direction: IFC rows U, V and W each hold parallel axes.
+    const rows: { direction: [number, number]; axes: StructuralGridNode[] }[] = []
+    for (const axis of valid) {
+      const d = axisDatum(axis).d
+      const row = rows.find(
+        ({ direction }) => Math.abs(direction[0] * d[1] - direction[1] * d[0]) < 1e-9,
+      )
+      if (row) row.axes.push(axis)
+      else rows.push({ direction: [d[0], d[1]], axes: [axis] })
+    }
+    const [u = [], v = [], w = []] = rows.map((row) => row.axes)
+    for (const row of rows.slice(3))
+      for (const axis of row.axes)
+        skipped.push({ nodeId: axis.id, type: axis.type, reason: 'extra-direction' })
+    // IFC requires two nonempty, nonparallel axis lists; never invent a missing datum.
+    if (!v.length) {
+      for (const axis of valid)
+        skipped.push({ nodeId: axis.id, type: axis.type, reason: 'incomplete-grid' })
+      continue
+    }
+    const curves: StepRef[] = []
+    const emitAxis = (axis: StructuralGridNode) => {
+      const curve = model.polyline2([planToIfc(...axis.start), planToIfc(...axis.end)], false)
+      curves.push(curve)
+      return step.add('IFCGRIDAXIS', axis.label, curve, bool(true))
+    }
+    const uAxes = u.map(emitAxis),
+      vAxes = v.map(emitAxis),
+      wAxes = w.length ? w.map(emitAxis) : null
+    const representation = step.add(
+      'IFCSHAPEREPRESENTATION',
+      model.axisContext,
+      'Axis',
+      'GeometricCurveSet',
+      [step.add('IFCGEOMETRICCURVESET', curves)],
+    )
+    const ref = step.add(
+      'IFCGRID',
+      model.guid(`grid:${buildingId}`),
+      ownerHistory,
+      'Structural grid',
+      null,
+      null,
+      model.localPlacement(building.placement, IDENTITY_FRAME),
+      model.shape([representation]),
+      uAxes,
+      vAxes,
+      wAxes,
+      null,
+    )
+    building.contained.push(ref)
+    countElement('IFCGRID')
+    for (const axis of [...u, ...v, ...w]) productsByNodeId.set(axis.id, [ref])
   }
 
   const storeyContexts = new Map<string, SpatialContext>()
@@ -1595,6 +1672,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
   for (const slab of ofType<SlabNode>('slab'))
     if (slab.parentId) pushTo(slabsByLevel, slab.parentId, slab)
 
+  const referencedWalls = new Map<string, StepRef[]>()
   for (const [levelId, storey] of storeyContexts) {
     const levelWalls = wallsByLevel.get(levelId) ?? []
     if (levelWalls.length === 0) continue
@@ -1614,11 +1692,11 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
         (nodes[levelId] as { height?: number } | undefined)?.height ?? null
       const storeyPlane = elevations.get(levelId)?.height ?? DEFAULT_LEVEL_HEIGHT
       const startTop =
-        wallTop === 'storey'
+        wallTop === 'storey' && !wall.top
           ? resolveWallTop(wall, storeyPlane, base, authoredStoreyHeight, 0)
           : getWallTop(wall, levelId, nodes as Record<AnyNodeId, AnyNode>, base, 0)
       const endTop =
-        wallTop === 'storey'
+        wallTop === 'storey' && !wall.top
           ? resolveWallTop(wall, storeyPlane, base, authoredStoreyHeight, 1)
           : getWallTop(wall, levelId, nodes as Record<AnyNodeId, AnyNode>, base, 1)
       const top = Math.max(startTop, endTop)
@@ -1801,6 +1879,9 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
         usage.walls.push(wallRef)
       }
 
+      for (const crossed of verticalLevelIndexes(nodes).members.get(wall.id)?.crossed ?? []) {
+        if (storeyContexts.has(crossed)) pushTo(referencedWalls, crossed, wallRef)
+      }
       const wallLength = getWallCurveLength(wall)
       const bodyOffset = getWallBodyCenterOffset(wall)
       for (const opening of openingsByWall.get(wall.id) ?? []) {
@@ -1922,6 +2003,14 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       }
     }
   }
+  for (const [id, walls] of referencedWalls)
+    model.rel(
+      'IFCRELREFERENCEDINSPATIALSTRUCTURE',
+      `walls:references:${id}`,
+      walls,
+      storeyContexts.get(id)!.ref,
+    )
+
   for (const [key, { usage, walls }] of layerUsages) {
     model.rel('IFCRELASSOCIATESMATERIAL', `material:${key}:${projectSeed}`, walls, usage)
   }
@@ -1948,7 +2037,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     // wall-face-adopted outline.
     const body = liftedManualSlab(nodes, slab)
     const polygon = getRenderableSlabPolygon(body, slabPolygonContext(slab.parentId))
-    const regions = areaRegions(polygon, slab.holes ?? [])
+    const regions = areaRegions(polygon, [...(slab.holes ?? []), ...wallThroughCuts(slab, nodes)])
     const thickness = body.thickness ?? 0.05
     const top = body.elevation ?? 0.05
     const rendered = partsFor(slab, context)
@@ -2412,12 +2501,12 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
   const aggregates = new Map<string, StepRef[]>()
   const elementShapes = new Map<string, StepRef>()
   const elementRecords: Array<{
-    node: ElementNode
+    node: ElementLike
     address: ElementAddress
     ref: StepRef
     opening?: StepRef
   }> = []
-  const typeFor = (id: ElementNode['typeId']) => {
+  const typeFor = (id: ElementLike['typeId']) => {
     const type = id ? nodes[id] : undefined
     if (id && type?.type !== 'element-type') throw new Error(`Missing element type: ${id}`)
     return type?.type === 'element-type' ? type : undefined
@@ -2426,7 +2515,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     ...Object.fromEntries(type?.paramSchema.map((p) => [p.id, p.default]) ?? []),
     ...type?.params,
   })
-  const elementContext = (node: ElementNode) =>
+  const elementContext = (node: ElementLike) =>
     (node.containedIn &&
       (storeyContexts.get(node.containedIn) ??
         buildingContexts.get(node.containedIn) ??
@@ -2450,18 +2539,18 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     )
   }
 
-  const elements = ofType<ElementNode>('element')
+  const elements = sortedNodes.filter(isElementNode)
   const containers = new Set(
     elements.flatMap((node) => (node.partOf ? [node.partOf.assemblyId] : [])),
   )
   // Host placements must exist before their opening placements.
-  const orderedElements: ElementNode[] = []
+  const orderedElements: ElementLike[] = []
   const ordered = new Set<string>()
-  const order = (node: ElementNode) => {
+  const order = (node: ElementLike) => {
     if (ordered.has(node.id)) return
     ordered.add(node.id)
     const host = node.hostedBy && nodes[node.hostedBy.hostId]
-    if (host?.type === 'element') order(host)
+    if (isElementNode(host)) order(host)
     orderedElements.push(node)
   }
   for (const node of elements) order(node)
@@ -2470,15 +2559,12 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     const host = node.hostedBy && nodes[node.hostedBy.hostId]
     // The supplied builder still cuts hidden cutters: retain their void, without the filling.
     const voidOnly =
-      excluded &&
-      node.hostedBy?.cutMode === 'through' &&
-      host?.type === 'element' &&
-      !isExcluded(host)
+      excluded && node.hostedBy?.cutMode === 'through' && isElementNode(host) && !isExcluded(host)
     if (excluded && !voidOnly) continue
     const type = typeFor(node.typeId)
     const context = elementContext(node)
-    const plain = voidOnly || node.bimClass === 'opening-element' ? undefined : plainFor(node)
-    const localNode: ElementNode = {
+    const plain = voidOnly || bimClassOf(node) === 'opening-element' ? undefined : plainFor(node)
+    const localNode: ElementLike = {
       ...node,
       parentId: null,
       hostedBy: undefined,
@@ -2520,7 +2606,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
         if (partSpec && row?.detachedParts?.includes(partSpec.partId)) continue
         const address = { ...rowAddress, partId: partSpec?.partId }
         const seed =
-          voidOnly && node.bimClass !== 'opening-element'
+          voidOnly && bimClassOf(node) !== 'opening-element'
             ? `${elementSeed(address)}:opening`
             : elementSeed(address)
         const partType = partSpec ? typeFor(partSpec.typeId) : type
@@ -2535,7 +2621,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
               ...row?.partOverrides?.[partSpec.partId]?.paramOverrides,
             }
           : baseParams
-        const bimClass = voidOnly ? 'opening-element' : (partSpec?.bimClass ?? node.bimClass)
+        const bimClass = voidOnly ? 'opening-element' : (partSpec?.bimClass ?? bimClassOf(node))
         if (
           bimClass === 'opening-element' &&
           (!node.hostedBy || node.hostedBy.cutMode === 'none')
@@ -2617,7 +2703,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
         const hostRef = !partSpec ? node.hostedBy : undefined
         if (hostRef && hostRef.cutMode !== 'none') {
           const host = nodes[hostRef.hostId]
-          if (host?.type !== 'element') throw new Error(`Missing element host: ${hostRef.hostId}`)
+          if (!isElementNode(host)) throw new Error(`Missing element host: ${hostRef.hostId}`)
           const surface = elementContracts(elementReader, host)?.hostsOpening?.find(
             (s) => s.surfaceId === hostRef.surfaceId,
           )
@@ -2793,7 +2879,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     )
 
   for (const node of sortedNodes) {
-    if (handled.has(node.id) || isExcluded(node) || node.type === 'element') continue
+    if (handled.has(node.id) || isExcluded(node) || isElementNode(node)) continue
     if (NON_PHYSICAL_TYPES.has(node.type)) continue
     if (NATIVE_TYPES.has(node.type) && node.type !== 'door' && node.type !== 'window') continue
     const context = contextFor(node)
@@ -2861,7 +2947,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       ],
       [group],
     )
-    const members = [...new Set(collection.nodeIds)].flatMap((id) => productsByNodeId.get(id) ?? [])
+    const members = [...new Set(collection.nodeIds.flatMap((id) => productsByNodeId.get(id) ?? []))]
     if (members.length > 0) {
       model.rel('IFCRELASSIGNSTOGROUP', `${collection.id}:members`, members, null, group)
     }

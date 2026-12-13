@@ -291,7 +291,7 @@ describe('apply_patch identity and validation guards', () => {
     // A legacy node that already fails its schema can still be edited elsewhere.
     const nodes = { ...bridge.getNodes() } as Record<string, unknown>
     nodes[wall.id] = { ...(nodes[wall.id] as object), height: 'legacy' }
-    bridge.loadJSON({ nodes, rootNodeIds: bridge.getRootNodeIds() } as never)
+    bridge.loadJSON({ ...bridge.exportJSON(), nodes } as never)
     const unrelated = await apply([{ op: 'update', id: wall.id, data: { thickness: 0.3 } }])
     expect(unrelated.isError).toBe(false)
   })
@@ -757,7 +757,7 @@ describe('apply_patch identity and validation guards', () => {
       position: [0, 0, 0],
     }
     const nodes = { ...bridge.getNodes(), [pluginNode.id]: pluginNode } as Record<string, unknown>
-    bridge.loadJSON({ nodes, rootNodeIds: bridge.getRootNodeIds() } as never)
+    bridge.loadJSON({ ...bridge.exportJSON(), nodes } as never)
 
     const result = await apply([{ op: 'update', id: pluginNode.id, data: { position: [1, 0, 0] } }])
     expect(result.isError).toBe(false)

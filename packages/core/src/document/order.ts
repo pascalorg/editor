@@ -87,7 +87,34 @@ export function orderArray(root: OrderRoot): readonly AnyNodeId[] {
 }
 export class NodeOrder {
   root: OrderRoot
-  private readonly keys = new Map<AnyNodeId, Key>()
+  private readonly keys = new Map<AnyNodeId, Key>();
+  /** Initial order construction is linear and can yield between every node. */
+  *hydrate(ids: readonly AnyNodeId[]): Generator<void> {
+    if (this.root || this.keys.size) throw new Error('Order is already initialized')
+    type MutableTree = { -readonly [K in keyof Tree]: Tree[K] }
+    const stack: MutableTree[] = []
+    let rank = 0
+    for (const id of ids) {
+      if (this.keys.has(id)) throw new Error('Duplicate node in order')
+      const key: Key = [rank++, '']
+      this.keys.set(id, key)
+      const node: MutableTree = { key, id, priority: Math.random(), size: 1 }
+      while (stack.length && stack.at(-1)!.priority > node.priority) node.left = stack.pop()
+      if (stack.length) stack.at(-1)!.right = node
+      stack.push(node)
+      yield
+    }
+    this.root = stack[0]
+    function* measure(tree?: Tree): Generator<void> {
+      if (!tree) return
+      yield* measure(tree.left)
+      yield* measure(tree.right)
+      ;(tree as MutableTree).size = 1 + size(tree.left) + size(tree.right)
+      yield
+    }
+    yield* measure(this.root)
+    if (this.root && Object.isFrozen(ids)) arrays.set(this.root, ids)
+  }
   get size() {
     return size(this.root)
   }

@@ -8,7 +8,7 @@ import { deletedSurfaceSupportPatch } from '../../lib/surface-support-references
 import { nodeRegistry } from '../../registry/registry'
 import { assertElementWriteShape, validateNodeRelations } from '../../registry/validate-relations'
 import { queryNodes } from '../../runtime/node-queries'
-import { editRecord } from '../../runtime/record-edits'
+import { changedNodeKeys, editRecord } from '../../runtime/record-edits'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -29,13 +29,16 @@ import {
   isDefaultGutterNode,
   isDefaultRidgeVentNode,
   parseNode,
-  planAutomaticDownspouts,
   type RoofSegmentNode,
-  resolveAutomaticDownspoutLength,
   type WallNode,
 } from '../../schema'
 import type { Collection, CollectionId } from '../../schema/collections'
 import { Provenance } from '../../schema/provenance'
+import { pruneChangedPortLinks, removeDeletedPortLinks } from '../../services/port-links'
+import {
+  planAutomaticDownspouts,
+  resolveAutomaticDownspoutLength,
+} from '../../systems/roof/automatic-downspout'
 import { constrainWallCurveOffsetToAvoidIntersections } from '../../systems/wall/wall-curve'
 import {
   areWallStylesCompatible,
@@ -1521,6 +1524,14 @@ const applyNodeChangesActionImpl = (
       nodesToClearDirty.add(id)
     }
 
+    for (const id of removeDeletedPortLinks(nextNodes, allIdsToDelete))
+      nodesToMarkDirty.add(id as AnyNodeId)
+    for (const id of pruneChangedPortLinks(
+      nextNodes,
+      state.nodes,
+      updateOps.map((u) => u.id),
+    ))
+      nodesToMarkDirty.add(id as AnyNodeId)
     refreshDefaultGuttersForRoofIds(nextNodes, roofsToRefresh, nodesToMarkDirty, nodesToClearDirty)
 
     addActiveSceneCommitNodeIds([
@@ -1584,10 +1595,10 @@ const updateNodesActionImpl = (
               curveOffset: constrainWallCurveOffsetToAvoidIntersections(
                 currentNode,
                 curveOffset,
-                Object.values(nextNodes).filter(
-                  (node): node is WallNode =>
-                    node.type === 'wall' && node.parentId === currentNode.parentId,
-                ),
+                queryNodes<WallNode>(nextNodes, {
+                  type: 'wall',
+                  parentId: currentNode.parentId,
+                }),
               ),
             }
           : data
@@ -1655,6 +1666,12 @@ const updateNodesActionImpl = (
       extraNodesToDelete,
     )
 
+    for (const id of pruneChangedPortLinks(
+      nextNodes,
+      state.nodes,
+      updates.map((u) => u.id),
+    ))
+      extraNodesToUpdate.add(id as AnyNodeId)
     addActiveSceneCommitNodeIds([
       ...updates.map(({ id }) => id),
       ...parentsToUpdate,
@@ -1901,16 +1918,17 @@ export function planNodeDeletion(
     if (nextNodes[id]?.type === 'slab') deletedSlabIds.add(id)
   }
   if (deletedSlabIds.size > 0) {
-    for (const [nodeId, node] of Object.entries(nextNodes)) {
-      if (allIds.has(nodeId as AnyNodeId)) continue
+    for (const node of queryNodes(nextNodes, {})) {
+      const nodeId = node.id
+      if (allIds.has(nodeId)) continue
       const patch: { supportSlabId?: undefined; deckSlabId?: undefined } = {}
       const hostId = (node as { supportSlabId?: string }).supportSlabId
       if (hostId && deletedSlabIds.has(hostId)) patch.supportSlabId = undefined
       const deckId = (node as { deckSlabId?: string }).deckSlabId
       if (deckId && deletedSlabIds.has(deckId)) patch.deckSlabId = undefined
       if (Object.keys(patch).length > 0) {
-        nextNodes[nodeId as AnyNodeId] = { ...node, ...patch } as AnyNode
-        nodesToMarkDirty.add(nodeId as AnyNodeId)
+        nextNodes[nodeId] = { ...node, ...patch } as AnyNode
+        nodesToMarkDirty.add(nodeId)
       }
     }
   }
@@ -1947,16 +1965,27 @@ export function planNodeDeletion(
     }
   }
 
+  let orphanParentById: Map<AnyNodeId, AnyNodeId> | undefined
   for (const id of allIds) {
     const node = nextNodes[id]
     if (!node) continue
 
     // Legacy graphs can link children without a reciprocal parentId.
-    const parentId = (node.parentId ??
-      Object.values(nextNodes).find(
-        (candidate) =>
-          'children' in candidate && candidate.children?.some((childId) => childId === id),
-      )?.id) as AnyNodeId | undefined
+    let parentId = node.parentId as AnyNodeId | undefined
+    if (!parentId) {
+      if (!orphanParentById) {
+        orphanParentById = new Map()
+        for (const candidate of queryNodes(nextNodes, {})) {
+          if (!('children' in candidate) || !Array.isArray(candidate.children)) continue
+          for (const childId of candidate.children) {
+            if (allIds.has(childId as AnyNodeId) && !orphanParentById.has(childId as AnyNodeId)) {
+              orphanParentById.set(childId as AnyNodeId, candidate.id)
+            }
+          }
+        }
+      }
+      parentId = orphanParentById.get(id)
+    }
     if (parentId && nextNodes[parentId] && !allIds.has(parentId)) {
       const parent = nextNodes[parentId] as AnyContainerNode
       if (parent.children) {
@@ -1993,6 +2022,7 @@ export function planNodeDeletion(
     collectRefreshedDefaults(nextNodes, affectedRoofIds, unsettledIds, regeneratedHostIds)
   }
 
+  for (const id of removeDeletedPortLinks(nextNodes, allIds)) nodesToMarkDirty.add(id as AnyNodeId)
   return {
     nodes: nextNodes,
     rootNodeIds: nextRootIds,
@@ -2122,6 +2152,7 @@ export function planSceneNodeChanges(
     collections:
       state.collections === snapshot.collections ? state.collections : { ...state.collections },
     dirtyIds: [...dirtyIds],
+    changedIds: [...changedNodeKeys(snapshot.nodes, state.nodes)],
   }
 }
 

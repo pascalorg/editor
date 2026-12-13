@@ -6,11 +6,13 @@ import {
   isFloorPlate,
   plateLevelContext,
   prepareSlabPolygonContext,
+  queryNodes,
   type SlabNode,
   type SlabPolygonContext,
   scopeSlabPolygonContext,
   slabPolygonContextChanges,
   slabPolygonContextForLevel,
+  wallThroughCuts,
   type ZoneNode,
 } from '@pascal-app/core'
 
@@ -26,6 +28,7 @@ type CachedLevel = {
     slabs: SlabNode[]
     zones: ZoneNode[]
     openings: AnyNode[]
+    throughCuts: string
     context: SlabPolygonContext
   }
 }
@@ -52,6 +55,11 @@ export function createSlabDependencyTracker(initialNodes: Record<string, AnyNode
             node.supportSlabId,
             node.supportOffset,
             node.height,
+            node.visible,
+            node.wallType,
+            node.underpinning?.rim,
+            node.underpinning?.stem,
+            node.fillToTerrain,
           ]
         : node.type === 'slab'
           ? [
@@ -95,8 +103,8 @@ export function createSlabDependencyTracker(initialNodes: Record<string, AnyNode
 
   const update = (nodes: Record<string, AnyNode>): AnyNodeId[] => {
     const levels = new Map<string, LevelContext>()
-    for (const node of Object.values(nodes)) {
-      if (!node.parentId || node.type !== 'slab') continue
+    for (const node of queryNodes<SlabNode>(nodes, { type: 'slab' })) {
+      if (!node.parentId) continue
       let context = levels.get(node.parentId)
       if (!context) {
         context = { slabs: [] }
@@ -120,7 +128,12 @@ export function createSlabDependencyTracker(initialNodes: Record<string, AnyNode
       // Plates carry room finishes, so a zone edit changes what they draw even
       // when nothing about their own polygon moved.
       const { zones, openings = [] } = plateLevelContext(level ?? null, (id) => nodes[id])
+      const cutsBySlab = new Map(
+        context.slabs.map((slab) => [slab.id, wallThroughCuts(slab, nodes)]),
+      )
+      const throughCuts = JSON.stringify([...cutsBySlab.values()])
       const references = {
+        throughCuts,
         level,
         building,
         slabs: context.slabs,
@@ -130,6 +143,7 @@ export function createSlabDependencyTracker(initialNodes: Record<string, AnyNode
       }
       if (
         cached &&
+        cached.references.throughCuts === throughCuts &&
         cached.references.level === level &&
         cached.references.building === building &&
         sameReferences(cached.references.slabs, context.slabs) &&
@@ -149,6 +163,7 @@ export function createSlabDependencyTracker(initialNodes: Record<string, AnyNode
         left.every((node, index) => node === right[index] || sign(node) === sign(right[index]!))
       if (
         cached &&
+        cached.references.throughCuts === throughCuts &&
         cached.transform === transformSignature &&
         sameValues(cached.references.context.walls, polygonContext.walls) &&
         sameValues(cached.references.slabs, context.slabs) &&
@@ -171,6 +186,7 @@ export function createSlabDependencyTracker(initialNodes: Record<string, AnyNode
         const lift = isFloorPlate(slab) ? 0 : floorConstructionLift(nodes, slab)
         if (
           previousSlab &&
+          cached?.references.throughCuts === throughCuts &&
           previousSlab.lift === lift &&
           !isFloorPlate(slab) &&
           (previousSlab.node === slab || sign(previousSlab.node) === sign(slab)) &&
@@ -186,6 +202,7 @@ export function createSlabDependencyTracker(initialNodes: Record<string, AnyNode
         // level context without changing this slab's geometry.
         const signature = JSON.stringify([
           polygon,
+          cutsBySlab.get(slab.id),
           slab.elevation + lift,
           slab.thickness,
           slab.recessed,

@@ -1,4 +1,5 @@
 import { FenceGateNode, FenceOpeningNode, storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 
 import { AnimationClip, type Object3D, QuaternionKeyframeTrack } from 'three'
 import type { NodeRenderDefinition } from '../definition-contributions'
@@ -33,9 +34,10 @@ function bakeFenceGateClip(id: string, object: Object3D): AnimationClip | null {
 export const fenceGateRenderDefinition: NodeRenderDefinition<
   typeof FenceGateNode | typeof FenceOpeningNode
 > & { kind: 'fence-gate' } = {
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['fence-gate'],
   category: 'structure' as const,
   capabilities: {
+    movable: { axes: ['x', 'z'], gridSnap: true },
     exterior: true,
     selectable: { hitVolume: 'bbox' as const },
     deletable: true,
@@ -65,9 +67,10 @@ export const fenceGateRenderDefinition: NodeRenderDefinition<
 export const fenceOpeningRenderDefinition: NodeRenderDefinition<
   typeof FenceGateNode | typeof FenceOpeningNode
 > & { kind: 'fence-opening' } = {
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['fence-opening'],
   category: 'structure' as const,
   capabilities: {
+    movable: { axes: ['x', 'z'], gridSnap: true },
     exterior: true,
     selectable: { hitVolume: 'bbox' as const },
     deletable: true,

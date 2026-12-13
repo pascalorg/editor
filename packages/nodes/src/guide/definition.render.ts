@@ -1,4 +1,5 @@
 import { GuideNode as GuideNodeSchema, storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { GuideNode } from './schema'
 
@@ -8,7 +9,7 @@ export const guideRenderDefinition: NodeRenderDefinition<typeof GuideNode> & { k
   // Floorplan image reference: stripped from the bake, re-added live from
   // scene_graph in the viewer (see plans → Part D; glb-reference-nodes.tsx).
   bake: 'strip',
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['guide'],
   schema: GuideNode,
   frame: storedPlacementFrame,
   category: 'site',

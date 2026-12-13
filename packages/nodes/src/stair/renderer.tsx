@@ -8,6 +8,7 @@ import {
   resolveStairWalkingPaths,
   type StairNode,
   type StairSegmentNode,
+  useLiveNode,
   useLiveNodeOverrides,
   useRegistry,
   useScene,
@@ -41,11 +42,7 @@ export const StairRenderer = ({ node: rawNode }: { node: StairNode }) => {
   // resize arrows publish to `useLiveNodeOverrides` and only commit to
   // zustand on release — subscribing here turns those override writes
   // into the React re-renders that drive the visible mesh update.
-  const liveOverride = useLiveNodeOverrides((s) => s.overrides.get(rawNode.id))
-  const node = useMemo<StairNode>(
-    () => (liveOverride ? ({ ...rawNode, ...liveOverride } as StairNode) : rawNode),
-    [rawNode, liveOverride],
-  )
+  const node = useLiveNode(rawNode)
   const isSegmentBasedStair = node.stairType === 'straight'
 
   useRegistry(node.id, 'stair', ref)

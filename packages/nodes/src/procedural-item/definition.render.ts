@@ -3,8 +3,8 @@ import {
   type FloorplanGeometry,
   getEffectiveNode,
   proceduralItemSlots,
+  proceduralItemSurfacePose,
 } from '@pascal-app/core'
-
 import {
   evaluateRecipe,
   itemFrame,
@@ -16,6 +16,7 @@ import {
   shelfRecipe,
   transformPoint,
 } from '@pascal-app/core/procedural-items'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { proceduralMechanism } from '../shared/item-interactions'
 import { bakeProceduralAnimationClips, isProceduralMotionPlaying } from './animation'
@@ -25,9 +26,11 @@ export const proceduralItemRenderDefinition: NodeRenderDefinition<typeof Procedu
 } = {
   kind: 'procedural-item',
   extensions: { 'pascal:viewer': { family: 'items' } },
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['procedural-item'],
   schema: ProceduralItemNode,
   frame: itemFrame,
+
+  surfacePose: proceduralItemSurfacePose,
   category: 'furnish',
   surfaceRole: 'furnishing',
   defaults: () => ({

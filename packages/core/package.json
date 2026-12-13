@@ -56,6 +56,16 @@
       "import": "./dist/lib/polygon-boolean.js",
       "default": "./dist/lib/polygon-boolean.js"
     },
+    "./element-class-names": {
+      "types": "./dist/schema/element-class-names.d.ts",
+      "import": "./dist/schema/element-class-names.js",
+      "default": "./dist/schema/element-class-names.js"
+    },
+    "./element-classes": {
+      "types": "./dist/schema/element-classes.d.ts",
+      "import": "./dist/schema/element-classes.js",
+      "default": "./dist/schema/element-classes.js"
+    },
     "./schema": {
       "types": "./dist/schema/index.d.ts",
       "import": "./dist/schema/index.js",
@@ -146,6 +156,11 @@
       "import": "./dist/document/index.js",
       "default": "./dist/document/index.js"
     },
+    "./worker-scope": {
+      "types": "./dist/document/worker-scope.d.ts",
+      "import": "./dist/document/worker-scope.js",
+      "default": "./dist/document/worker-scope.js"
+    },
     "./runtime": {
       "types": "./dist/runtime/index.d.ts",
       "import": "./dist/runtime/index.js",
@@ -198,9 +213,9 @@
     "three": "^0.187"
   },
   "dependencies": {
-    "@lingui/core": "6.12.0",
-    "@lingui/message-utils": "6.12.0",
-    "@noble/hashes": "^2.4.0",
+    "@lingui/core": "6.13.0",
+    "@lingui/message-utils": "6.13.0",
+    "@noble/hashes": "^2.5.0",
     "@pascal-app/lingo": "^0.5.0",
     "dedent": "^1.7.2",
     "idb-keyval": "^6.3.0",
@@ -212,10 +227,10 @@
   "devDependencies": {
     "@pascal/typescript-config": "*",
     "@types/bun": "^1.4.5",
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.3",
     "@types/three": "^0.187",
     "@typescript/typescript6": "6.0.2",
-    "fake-indexeddb": "^6.2.8",
+    "fake-indexeddb": "^6.2.9",
     "typescript": "7.0.2"
   },
   "keywords": [

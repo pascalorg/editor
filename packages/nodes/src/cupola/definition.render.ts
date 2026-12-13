@@ -2,10 +2,11 @@ import {
   CUPOLA_LOUVERS_DEFAULT,
   CupolaNode as CupolaNodeSchema,
   cupolaSlots,
-  storedPlacementFrame,
 } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
+import { slopeSeatedFrame } from '../shared/roof-hosted-frames'
 import { buildCupolaFloorplan } from './floorplan'
 import { CupolaNode } from './schema'
 
@@ -13,9 +14,9 @@ export const cupolaRenderDefinition: NodeRenderDefinition<typeof CupolaNode> & {
   {
     kind: 'cupola',
     extensions: { 'pascal:viewer': { family: 'roofs' } },
-    schemaVersion: 4,
+    schemaVersion: FAMILY_VERSIONS['cupola'],
     schema: CupolaNode,
-    frame: storedPlacementFrame,
+    frame: slopeSeatedFrame,
     category: 'structure',
     surfaceRole: 'roof',
     defaults: () => {
@@ -27,6 +28,15 @@ export const cupolaRenderDefinition: NodeRenderDefinition<typeof CupolaNode> & {
       }
     },
     capabilities: {
+      movable: { axes: ['x', 'z'], gridSnap: true },
+      alignmentFootprint: (node) => {
+        const n = node as CupolaNode
+        return {
+          shape: 'box',
+          dimensions: [n.width, n.height, n.depth],
+          rotation: [0, n.rotation, 0],
+        }
+      },
       exterior: true,
       slots: cupolaSlots,
       selectable: { hitVolume: 'bbox' },

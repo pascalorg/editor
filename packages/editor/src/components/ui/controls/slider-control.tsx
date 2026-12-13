@@ -1,13 +1,21 @@
 'use client'
 
-import { formatNumber, parseLocalizedNumber, useLocale, useScene, usePascalI18n } from '@pascal-app/core'
+import {
+  formatNumber,
+  parseLocalizedNumber,
+  useLocale,
+  usePascalI18n,
+} from '@pascal-app/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { lingoUnitSpec, measurementHint, parseMeasurement } from '../../../lib/measurement-parser'
+import { type RunningGesture, runGesture } from '../../../lib/run-gesture'
 import { useLinearDisplay } from '../../../lib/use-linear-display'
 import { cn } from '../../../lib/utils'
 
-interface SliderControlProps {
+export interface SliderControlProps {
   label: React.ReactNode
+  /** Accessible name when `label` is not a plain string or needs extra context. */
+  ariaLabel?: string
   value: number
   onChange: (value: number) => void
   onDragStart?: () => void
@@ -27,6 +35,12 @@ interface SliderControlProps {
    * read within ±180° whose stored turn is kept): typing, dragging and stepping use the value.
    */
   readout?: (displayValue: number) => number
+  /** Optional inline/row chip (e.g. an intent datum chip with menu and Unbind). */
+  chip?: React.ReactNode
+  /** Inline accessible status shown when a typed or dragged value hits a physical limit. */
+  clampMessage?: string | null
+  /** Fired whenever an edited value is clamped to `min` or `max` (or `null` when unclamped). */
+  onClamp?: (info: { requested: number; clamped: number; limit: 'min' | 'max' } | null) => void
 }
 
 export function parseSliderBareValue(text: string, locale: string): number | null {
@@ -63,6 +77,7 @@ function getAdjustedStep(
 
 export function SliderControl({
   label,
+  ariaLabel,
   value,
   onChange,
   onDragStart,
@@ -78,9 +93,13 @@ export function SliderControl({
   restoreOnCommit = true,
   mixed = false,
   readout,
+  chip,
+  clampMessage,
+  onClamp,
 }: SliderControlProps) {
   const i18n = usePascalI18n()
   const locale = useLocale()
+  const accessibleName = ariaLabel ?? (typeof label === 'string' ? label : undefined)
   // Values and bounds stay in meters; gestures and input use the displayed unit.
   const { isImperial, displayUnit, parseUnit, precision, step, toDisplay, toStored } =
     useLinearDisplay(unit, storedPrecision, storedStep)
@@ -107,36 +126,85 @@ export function SliderControl({
     // Original value at drag start — preserved across modifier re-anchors so
     // undo/redo rolls back to the pre-drag state, not to a mid-drag anchor.
     originValue: number
+    latestValue: number
+    changed: boolean
     // Anchor pointer position and value — updated whenever modifier keys
     // change so the delta calculation continues smoothly from the current
     // position at the new step size.
     anchorX: number
     anchorValue: number
     stepMultiplier: number
+    gesture: RunningGesture<number>
   } | null>(null)
+  const onChangeRef = useRef(onChange)
+  onChangeRef.current = onChange
+  const onDragStartRef = useRef(onDragStart)
+  onDragStartRef.current = onDragStart
+  const onCommitRef = useRef(onCommit)
+  onCommitRef.current = onCommit
   const cancelRef = useRef(onCancel)
   cancelRef.current = onCancel
   const editingRef = useRef(false)
   const inputDirtyRef = useRef(false)
+  const typingPreviewedRef = useRef(false)
   const labelRef = useRef<HTMLDivElement>(null)
   const shown = dragDisplay ?? value
   const valueRef = useRef(shown)
   valueRef.current = shown
 
   const clamp = useCallback((val: number) => Math.min(Math.max(val, min), max), [min, max])
+  const clampWithReport = useCallback(
+    (val: number) => {
+      const clamped = clamp(val)
+      if (onClamp) {
+        if (val < min - 1e-9) onClamp({ requested: val, clamped, limit: 'min' })
+        else if (val > max + 1e-9) onClamp({ requested: val, clamped, limit: 'max' })
+        else onClamp(null)
+      }
+      return clamped
+    },
+    [clamp, min, max, onClamp],
+  )
   // Apply a signed display-unit delta to a stored value, rounding in the
   // display unit and clamping in the stored unit.
   const applyDisplayDelta = useCallback(
     (storedValue: number, displayDelta: number, displayStep: number) =>
-      clamp(
+      clampWithReport(
         toStored(
           Number.parseFloat(
             (toDisplay(storedValue) + displayDelta).toFixed(stepPrecision(displayStep)),
           ),
         ),
       ),
-    [clamp, toDisplay, toStored],
+    [clampWithReport, toDisplay, toStored],
   )
+
+  const commitSingleStep = useCallback((nextValue: number, options?: { previewed?: boolean }) => {
+    const gesture = runGesture<number>(
+      {
+        begin: () => {},
+        preview: (val) => {
+          if (!options?.previewed && onCommitRef.current) {
+            onChangeRef.current(val)
+          }
+          return {}
+        },
+        commit: () => {
+          if (onCommitRef.current) {
+            onCommitRef.current(nextValue)
+          } else {
+            onChangeRef.current(nextValue)
+          }
+        },
+        cancel: () => {
+          cancelRef.current?.()
+        },
+      },
+      { kind: 'slider', keepSelection: true },
+    )
+    gesture.preview(nextValue)
+    gesture.commit()
+  }, [])
 
   useEffect(() => {
     if (!isEditing) {
@@ -149,23 +217,24 @@ export function SliderControl({
     const el = labelRef.current
     if (!el) return
     const handleWheel = (e: WheelEvent) => {
-      if (isEditing || dragRef.current || !useScene.temporal.getState().isTracking) return
+      if (isEditing || dragRef.current) return
       e.preventDefault()
       const direction = e.deltaY < 0 ? 1 : -1
       const s = getAdjustedStep(step, e)
       const final = applyDisplayDelta(valueRef.current, direction * s, s)
-      if (final !== valueRef.current) onChange(final)
-      onCommit?.(final)
+      if (final !== valueRef.current) {
+        commitSingleStep(final)
+      }
     }
     el.addEventListener('wheel', handleWheel, { passive: false })
     return () => el.removeEventListener('wheel', handleWheel)
-  }, [isEditing, step, applyDisplayDelta, onChange, onCommit])
+  }, [isEditing, step, applyDisplayDelta, commitSingleStep])
 
   // Arrow key support while hovered
   useEffect(() => {
     if (!isHovered || isEditing || isDragging) return
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (dragRef.current || !useScene.temporal.getState().isTracking) return
+      if (dragRef.current) return
       let direction = 0
       if (e.key === 'ArrowUp' || e.key === 'ArrowRight') direction = 1
       else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') direction = -1
@@ -173,30 +242,73 @@ export function SliderControl({
         e.preventDefault()
         const s = getAdjustedStep(step, e)
         const final = applyDisplayDelta(valueRef.current, direction * s, s)
-        if (final !== valueRef.current) onChange(final)
-        onCommit?.(final)
+        if (final !== valueRef.current) {
+          commitSingleStep(final)
+        }
       }
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [isHovered, isEditing, isDragging, step, applyDisplayDelta, onChange, onCommit])
+  }, [isHovered, isEditing, isDragging, step, applyDisplayDelta, commitSingleStep])
 
   const handleLabelPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      if (isEditing || dragRef.current || !useScene.temporal.getState().isTracking) return
+      if (isEditing || dragRef.current) return
       e.preventDefault()
-      e.currentTarget.setPointerCapture(e.pointerId)
-      dragRef.current = {
-        originValue: valueRef.current,
+      const originValue = valueRef.current
+      const dragState = {
+        originValue,
+        latestValue: originValue,
+        changed: false,
         anchorX: e.clientX,
-        anchorValue: valueRef.current,
+        anchorValue: originValue,
         stepMultiplier: getStepMultiplier(e),
+        gesture: null as unknown as RunningGesture<number>,
       }
+      const gesture = runGesture<number>(
+        {
+          begin: () => {
+            onDragStartRef.current?.()
+          },
+          preview: (nextValue) => {
+            dragState.latestValue = nextValue
+            dragState.changed = true
+            valueRef.current = nextValue
+            setDragDisplay(nextValue)
+            // Only forward live moves when the caller separates preview from commit
+            // (or explicitly opts out of commit-only mode for local UI state). Legacy
+            // single-callback callers keep zero document writes until commit.
+            if (onCommitRef.current || !restoreOnCommit) {
+              onChangeRef.current(nextValue)
+            }
+            return {}
+          },
+          commit: () => {
+            if (onCommitRef.current) {
+              onCommitRef.current(dragState.latestValue)
+            } else if (
+              restoreOnCommit &&
+              dragState.changed &&
+              dragState.originValue !== dragState.latestValue
+            ) {
+              onChangeRef.current(dragState.latestValue)
+            }
+          },
+          cancel: () => {
+            dragRef.current = null
+            setIsDragging(false)
+            setDragDisplay(null)
+            cancelRef.current?.()
+          },
+        },
+        { kind: 'slider' },
+      )
+      dragState.gesture = gesture
+      gesture.capturePointer(e.currentTarget, e.pointerId)
+      dragRef.current = dragState
       setIsDragging(true)
-      useScene.temporal.getState().pause()
-      onDragStart?.()
     },
-    [isEditing, onDragStart],
+    [isEditing, restoreOnCommit],
   )
 
   const handleLabelPointerMove = useCallback(
@@ -219,62 +331,53 @@ export function SliderControl({
       // 4 px per step at default sensitivity
       const newValue = applyDisplayDelta(anchorValue, (dx / 4) * s, s)
       if (newValue !== valueRef.current) {
-        valueRef.current = newValue
-        setDragDisplay(newValue)
-        onChange(newValue)
+        dragRef.current.gesture.preview(newValue)
       }
     },
-    [step, applyDisplayDelta, onChange],
+    [step, applyDisplayDelta],
   )
 
-  const handleLabelPointerUp = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      if (!dragRef.current) return
-      const { originValue } = dragRef.current
-      const finalVal = valueRef.current
-      dragRef.current = null
-      setIsDragging(false)
-      e.currentTarget.releasePointerCapture(e.pointerId)
-
-      if (originValue !== finalVal && restoreOnCommit) {
-        onChange(originValue)
-        useScene.temporal.getState().resume()
-        onChange(finalVal)
-        onCommit?.(finalVal)
-      } else {
-        useScene.temporal.getState().resume()
-        onCommit?.(finalVal)
-      }
-      setDragDisplay(null)
-    },
-    [onChange, onCommit, restoreOnCommit],
-  )
+  const handleLabelPointerUp = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current
+    if (!drag) return
+    dragRef.current = null
+    setIsDragging(false)
+    drag.gesture.releasePointer(e.pointerId)
+    drag.gesture.commit()
+    setDragDisplay(null)
+  }, [])
 
   const cancelEdit = useCallback(() => {
     const drag = dragRef.current
     dragRef.current = null
     editingRef.current = false
     inputDirtyRef.current = false
+    typingPreviewedRef.current = false
     if (drag) {
-      if (!onCancel) onChange(drag.originValue)
-      useScene.temporal.getState().resume()
+      drag.gesture.cancel('cancel')
+    } else {
+      cancelRef.current?.()
     }
-    onCancel?.()
     setIsDragging(false)
     setIsEditing(false)
     setDragDisplay(null)
-  }, [onCancel, onChange])
+  }, [])
 
   useEffect(
     () => () => {
-      if (dragRef.current) useScene.temporal.getState().resume()
-      if (dragRef.current || editingRef.current) cancelRef.current?.()
+      if (dragRef.current) {
+        dragRef.current.gesture.cancel('unmount')
+      } else if (editingRef.current) {
+        cancelRef.current?.()
+      }
     },
     [],
   )
 
   useEffect(() => {
-    const cancelOnBlur = () => { if (dragRef.current || editingRef.current) cancelEdit() }
+    const cancelOnBlur = () => {
+      if (dragRef.current || editingRef.current) cancelEdit()
+    }
     window.addEventListener('blur', cancelOnBlur)
     return () => window.removeEventListener('blur', cancelOnBlur)
   }, [cancelEdit])
@@ -291,11 +394,12 @@ export function SliderControl({
   const handleValueClick = useCallback(() => {
     editingRef.current = true
     inputDirtyRef.current = false
+    typingPreviewedRef.current = false
     setIsEditing(true)
     setInputValue(formatDisplay(toDisplay(value)))
   }, [value, toDisplay, formatDisplay])
 
-  const parseInputValue = useCallback(
+  const parseRawInputValue = useCallback(
     (text: string) => {
       const spec = lingoUnitSpec(unit)
       const parsed = spec
@@ -309,10 +413,18 @@ export function SliderControl({
       // A bare number is in the display unit, so it rounds there. A measurement typed with its
       // own unit is kept exactly: rounding it in the display unit would move it (`1 m` read as
       // `3.28 ft` stores 0.999744 m).
-      if (bare !== null) return clamp(toStored(Number.parseFloat(bare.toFixed(precision))))
-      return parsed === null ? null : clamp(parsed)
+      if (bare !== null) return toStored(Number.parseFloat(bare.toFixed(precision)))
+      return parsed
     },
-    [unit, parseUnit, locale, isImperial, toStored, clamp, precision],
+    [unit, parseUnit, locale, isImperial, toStored, precision],
+  )
+
+  const parseInputValue = useCallback(
+    (text: string) => {
+      const raw = parseRawInputValue(text)
+      return raw === null ? null : clamp(raw)
+    },
+    [parseRawInputValue, clamp],
   )
 
   const submitValue = useCallback(() => {
@@ -320,20 +432,32 @@ export function SliderControl({
     editingRef.current = false
     const dirty = inputDirtyRef.current
     inputDirtyRef.current = false
+    const typingPreviewed = typingPreviewedRef.current
+    typingPreviewedRef.current = false
     if (!dirty) {
       setIsEditing(false)
       return
     }
-    const nextValue = parseInputValue(inputValue)
-    if (nextValue === null) {
-      onCancel?.()
+    const rawValue = parseRawInputValue(inputValue)
+    if (rawValue === null) {
+      cancelRef.current?.()
       setInputValue(formatDisplay(toDisplay(value)))
     } else {
-      onChange(nextValue)
-      onCommit?.(nextValue)
+      const nextValue = clampWithReport(rawValue)
+      commitSingleStep(nextValue, {
+        previewed: typingPreviewed,
+      })
     }
     setIsEditing(false)
-  }, [inputValue, parseInputValue, onCancel, onChange, onCommit, toDisplay, value, formatDisplay])
+  }, [
+    inputValue,
+    parseRawInputValue,
+    clampWithReport,
+    commitSingleStep,
+    toDisplay,
+    value,
+    formatDisplay,
+  ])
 
   const spec = lingoUnitSpec(unit)
   const hint =
@@ -347,6 +471,15 @@ export function SliderControl({
           clamp,
         })
       : null
+
+  const previewTypedDraft = useCallback(
+    (next: number) => {
+      if (!(onCommitRef.current || !restoreOnCommit)) return
+      typingPreviewedRef.current = true
+      onChangeRef.current(next)
+    },
+    [restoreOnCommit],
+  )
 
   const handleInputKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -362,7 +495,7 @@ export function SliderControl({
         const adjustedStep = getAdjustedStep(step, e)
         const draft = parseInputValue(inputValue) ?? value
         const newV = applyDisplayDelta(draft, direction * adjustedStep, adjustedStep)
-        if (previewWhileTyping) onChange(newV)
+        if (previewWhileTyping) previewTypedDraft(newV)
         setInputValue(formatDisplay(toDisplay(newV)))
       }
     },
@@ -375,7 +508,7 @@ export function SliderControl({
       step,
       applyDisplayDelta,
       previewWhileTyping,
-      onChange,
+      previewTypedDraft,
       toDisplay,
       formatDisplay,
     ],
@@ -383,7 +516,7 @@ export function SliderControl({
 
   const displayValue = toDisplay(shown)
 
-  return (
+  const row = (
     <div
       className={cn(
         'group flex h-7 w-full select-none items-center rounded-lg px-2 transition-colors',
@@ -434,7 +567,7 @@ export function SliderControl({
               </span>
             )}
             <input
-              aria-label={typeof label === 'string' ? label : undefined}
+              aria-label={accessibleName}
               autoFocus
               className="w-14 bg-transparent p-0 text-right font-mono text-foreground outline-none selection:bg-primary/30"
               onBlur={submitValue}
@@ -443,7 +576,7 @@ export function SliderControl({
                 setInputValue(e.target.value)
                 if (previewWhileTyping) {
                   const next = parseInputValue(e.target.value)
-                  if (next !== null) onChange(next)
+                  if (next !== null) previewTypedDraft(next)
                 }
               }}
               onKeyDown={handleInputKeyDown}
@@ -464,16 +597,34 @@ export function SliderControl({
         ) : mixed && !isDragging ? (
           <button
             type="button"
-            aria-label={typeof label === 'string' ? i18n._({ id: 'editor.controls.sliderControl.editLabel', message: 'Edit {label}', values: { label } }) : undefined}
+            aria-label={
+              accessibleName
+                ? i18n._({
+                    id: 'editor.controls.sliderControl.editLabel',
+                    message: 'Edit {label}',
+                    values: { label: accessibleName },
+                  })
+                : undefined
+            }
             className="flex cursor-text items-center text-muted-foreground transition-colors hover:text-foreground"
             onClick={handleValueClick}
           >
-            <span className="font-mono tracking-tight">{i18n._({ id: 'editor.controls.sliderControl.mixed', message: 'Mixed' })}</span>
+            <span className="font-mono tracking-tight">
+              {i18n._({ id: 'editor.controls.sliderControl.mixed', message: 'Mixed' })}
+            </span>
           </button>
         ) : (
           <button
             type="button"
-            aria-label={typeof label === 'string' ? i18n._({ id: 'editor.controls.sliderControl.editLabel', message: 'Edit {label}', values: { label } }) : undefined}
+            aria-label={
+              accessibleName
+                ? i18n._({
+                    id: 'editor.controls.sliderControl.editLabel',
+                    message: 'Edit {label}',
+                    values: { label: accessibleName },
+                  })
+                : undefined
+            }
             className="flex cursor-text items-center text-foreground/60 transition-colors hover:text-foreground"
             onClick={handleValueClick}
           >
@@ -484,6 +635,19 @@ export function SliderControl({
           </button>
         )}
       </div>
+    </div>
+  )
+
+  if (!(chip || clampMessage)) return row
+  return (
+    <div className="flex flex-col gap-1" data-slider-row>
+      {row}
+      {chip ? <div className="flex items-center px-2">{chip}</div> : null}
+      {clampMessage ? (
+        <p className="px-2 text-[11px] text-amber-600 dark:text-amber-400" role="status">
+          {clampMessage}
+        </p>
+      ) : null}
     </div>
   )
 }

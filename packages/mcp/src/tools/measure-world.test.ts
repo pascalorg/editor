@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server'
-import { nodeRegistry, registerNode } from '@pascal-app/core'
+import { isElementNode, nodeRegistry, registerNode } from '@pascal-app/core'
 import { shelfRecipe } from '@pascal-app/core/procedural-items'
 import * as schema from '@pascal-app/core/schema'
 import {
@@ -13,11 +13,13 @@ import {
   BuildingNode,
   CabinetModuleNode,
   CabinetNode,
+  ClassElementNode,
   FenceNode,
+  FREE_ELEMENT_CLASSES,
   ItemNode,
   LevelNode,
   MeasurementNode,
-  nodeKindOf,
+  nodeKindsOf,
   RoofNode,
   RoofSegmentNode,
   SlabNode,
@@ -166,7 +168,9 @@ const CORE_LIFTED = new Set(['item', 'procedural-item', 'shelf'])
 
 /** One minimal node per kind the per-kind schemas can build from defaults. */
 function minimalNodes(): AnyNode[] {
-  const out: AnyNode[] = []
+  const out: AnyNode[] = FREE_ELEMENT_CLASSES.map((type) =>
+    ClassElementNode.parse({ type, id: `${type}_fixture`, containedIn: null }),
+  )
   for (const exported of Object.values(schema)) {
     const shape = (exported as { shape?: Record<string, unknown> })?.shape
     const discriminator = shape?.type as { unwrap?: () => { value?: unknown } } | undefined
@@ -599,7 +603,7 @@ describe('measure in world space', () => {
         continue
       }
       const host = hosts[hostOf[node.type] ?? ''] ?? level
-      if (node.type === 'element' && level.type === 'level') node.containedIn = level.id
+      if (isElementNode(node) && level.type === 'level') node.containedIn = level.id
       const data = node as Record<string, unknown>
       if (host.type === 'wall') data.wallId = host.id
       if (host.type === 'roof-segment') data.roofSegmentId = host.id
@@ -608,7 +612,7 @@ describe('measure in world space', () => {
     for (const kind of Object.keys(hosts)) covered.add(kind)
     bridge.applyPatch(patches)
     // Every kind of the node union is in the scene, none skipped.
-    expect([...covered].sort()).toEqual(AnyNode.options.map(nodeKindOf).sort())
+    expect([...covered].sort()).toEqual(AnyNode.options.flatMap(nodeKindsOf).sort())
 
     const failures: string[] = []
     const approximate: string[] = []

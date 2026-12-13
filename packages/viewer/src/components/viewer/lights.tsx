@@ -15,16 +15,14 @@ import type {
   OrthographicCamera,
 } from 'three/webgpu'
 import * as THREE from 'three/webgpu'
+import type { RenderCompiler } from '../../engine/compiler/render-compiler'
+import { traverseCompiled } from '../../engine/compiler/stand-in'
 import { advanceGeometryWait, GEOMETRY_WAIT_TIMEOUT } from '../../lib/daylight/geometry-wait'
 import { isDaylightAtmosphere } from '../../lib/daylight/look'
 import { PERF_OVERLAY_ENABLED } from '../../lib/gpu-perf'
 import { getKeyLightDirectionOverride } from '../../lib/key-light-override'
 import { SHADOW_ONLY_LAYER } from '../../lib/layers'
-import {
-  pendingPerfWork,
-  perfPendingWork,
-  refreshPerfPendingWork,
-} from '../../lib/perf-pending-work'
+import { pendingPerfWork } from '../../lib/perf-pending-work'
 import { clearShadowPendingWork, requestShadowUpdate } from '../../lib/shadow-cache'
 import { registerSkyLights } from '../../lib/underground-ambiance'
 import { viewerShadowSignature } from '../../lib/xray'
@@ -224,14 +222,10 @@ export function Lights() {
   useFrame(
     () => {
       if (!PERF_OVERLAY_ENABLED) return
-      refreshPerfPendingWork()
       boundsReady.current =
         useScene.getState().dirtyNodes.size === 0 &&
         getPendingWallRebuildCount() === 0 &&
-        !hasPendingRoofMerges() &&
-        !perfPendingWork
-          .sources()
-          .some((source) => source === 'node-batches' || source === 'wall-batches')
+        !hasPendingRoofMerges()
     },
     PERF_OVERLAY_ENABLED ? 6 : -1,
   )
@@ -250,15 +244,10 @@ export function Lights() {
       (Boolean(atmosphere) || Boolean(theme.lights[0]?.castShadow))
     if (!canRefit) pendingRefit.set(false)
     if (shadows) {
-      if (PERF_OVERLAY_ENABLED) refreshPerfPendingWork()
       const dirty =
         useScene.getState().dirtyNodes.size > 0 ||
         getPendingWallRebuildCount() > 0 ||
-        hasPendingRoofMerges() ||
-        (PERF_OVERLAY_ENABLED &&
-          perfPendingWork
-            .sources()
-            .some((source) => source === 'node-batches' || source === 'wall-batches'))
+        hasPendingRoofMerges()
       if (canRefit && dirty && refitAfterEdit.current) pendingRefit.set(true)
       geometryWait.current = dirty ? advanceGeometryWait(geometryWait.current, dt) : 0
       const timeout = geometryWait.current >= GEOMETRY_WAIT_TIMEOUT
@@ -286,14 +275,19 @@ export function Lights() {
         }
         // A counted node's subtree already holds the nodes below it: walk each mesh once, not
         // once per counted ancestor (building, level, wall, item…).
+        const compilers = new Set<RenderCompiler>()
         for (const obj of counted) {
           let nested = false
           for (let p = obj.parent; p && !nested; p = p.parent) nested = counted.has(p)
           if (!nested) {
-            if (settledEdit) obj.updateWorldMatrix(true, true)
-            expandByWorldBounds(box, obj)
+            // A stand-in's bounds come from its compiled parts, not its world matrix.
+            if (settledEdit && !obj.userData.compilerStandIn) obj.updateWorldMatrix(true, true)
+            expandByWorldBounds(box, obj, compilers)
           }
         }
+        // Every compiled node has a registered stand-in, so the pages' world bounds are the
+        // union of their parts: one box per page instead of one per part.
+        for (const compiler of compilers) compiler.expandWorldBounds(box)
         // Baked artifacts stay out of the registry: frame their shadow casters instead.
         if (box.isEmpty() && daylightShadow) expandByShadowCasters(state.scene, box)
         box.getBoundingSphere(boundsSphere.current)
@@ -652,25 +646,36 @@ const _objectBox = new THREE.Box3()
  * ~10k matrices per refresh: the frame's render already brought world matrices up to date
  * (scene-matrices.ts), and bounds a frame old are fine for fitting the shadow frustum.
  */
-function expandByWorldBounds(box: THREE.Box3, root: THREE.Object3D) {
-  root.traverse((object) => {
-    const geometry = (object as THREE.Mesh).geometry as THREE.BufferGeometry | undefined
-    if (geometry === undefined) return
-    const owned = object as THREE.Object3D & {
-      boundingBox?: THREE.Box3 | null
-      computeBoundingBox?: () => void
-    }
-    if (owned.boundingBox !== undefined) {
-      if (owned.boundingBox === null) owned.computeBoundingBox?.()
-      if (!owned.boundingBox) return
-      _objectBox.copy(owned.boundingBox)
-    } else {
-      if (geometry.boundingBox === null) geometry.computeBoundingBox()
-      _objectBox.copy(geometry.boundingBox!)
-    }
-    _objectBox.applyMatrix4(object.matrixWorld)
-    box.union(_objectBox)
-  })
+function expandByWorldBounds(
+  box: THREE.Box3,
+  root: THREE.Object3D,
+  compilers: Set<RenderCompiler>,
+) {
+  traverseCompiled(
+    root,
+    (object) => {
+      // Batch buffers may retain released slots; the source meshes own the current bounds.
+      if (object.userData.shadowBoundsSource === false) return
+      const geometry = (object as THREE.Mesh).geometry as THREE.BufferGeometry | undefined
+      if (geometry === undefined) return
+      const owned = object as THREE.Object3D & {
+        boundingBox?: THREE.Box3 | null
+        computeBoundingBox?: () => void
+      }
+      if (owned.boundingBox !== undefined) {
+        if (owned.boundingBox === null) owned.computeBoundingBox?.()
+        if (!owned.boundingBox) return
+        _objectBox.copy(owned.boundingBox)
+      } else {
+        if (geometry.boundingBox === null) geometry.computeBoundingBox()
+        _objectBox.copy(geometry.boundingBox!)
+      }
+      _objectBox.applyMatrix4(object.matrixWorld)
+      box.union(_objectBox)
+    },
+    // Compiled parts are framed by their pages; materializing every stand-in costs a mesh each.
+    (standIn) => compilers.add(standIn.compiler),
+  )
 }
 
 /** Shadow-casting meshes of a scene (skipping the effectively infinite grounds). */

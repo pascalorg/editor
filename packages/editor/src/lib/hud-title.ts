@@ -1,4 +1,6 @@
 import {
+  type AnyNode,
+  type AnyNodeId,
   type IconRef,
   type MessageDescriptor,
   nodeRegistry,
@@ -6,14 +8,15 @@ import {
 } from '@pascal-app/core'
 import { nodeLabelDescriptor } from '../i18n/node-messages'
 import type { ContinuationMode } from './continuation'
+import { nodeSubjectDescriptor } from './node-subject'
 import { getWallDrawVariantInfo, wallDrawVariantOf } from './wall-draw-variant'
 
 /** The contextual helper panel's header: what is in hand, and its key. */
 export type HudTitle = {
-  /** May use `{kind}`, filled with the translated, lower-cased name of `kind`. */
+  /** May use `{kind}`, filled with the translated, lower-cased `subject`. */
   label: MessageDescriptor
-  /** The node kind whose display name the label refers to. */
-  kind?: { kind: string; english: string }
+  /** What the label refers to: a kind's name, or a node's class ("Move column"). */
+  subject?: MessageDescriptor
   icon?: IconRef
   shortcut?: string
 }
@@ -117,12 +120,25 @@ const KIND_VERBS = {
 export function nodeKindHudTitle(kind: string, verb?: keyof typeof KIND_VERBS): HudTitle | null {
   const presentation = nodeRegistry.get(kind)?.presentation
   if (!presentation) return null
+  const name = nodeLabelDescriptor(kind, presentation.label)
   return {
-    label: verb ? KIND_VERBS[verb] : nodeLabelDescriptor(kind, presentation.label),
-    kind: verb ? { kind, english: presentation.label } : undefined,
+    label: verb ? KIND_VERBS[verb] : name,
+    subject: verb ? name : undefined,
     icon: presentation.icon,
     shortcut: verb ? undefined : TOOL_SHORTCUTS[kind],
   }
+}
+
+/** One node behind a verb, named by its class when its kind names classes ("Move column"). */
+export function nodeHudTitle(
+  node: AnyNode,
+  nodes: Readonly<Partial<Record<AnyNodeId, AnyNode>>>,
+  verb?: keyof typeof KIND_VERBS,
+): HudTitle | null {
+  const title = nodeKindHudTitle(node.type, verb)
+  const subject = nodeSubjectDescriptor(node, nodes)
+  if (!(title && subject)) return title
+  return verb ? { ...title, subject } : { ...title, label: subject }
 }
 
 /**

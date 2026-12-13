@@ -1,8 +1,22 @@
-import type { AnyNodeId, ElementNode, ElementTypeNode } from '@pascal-app/core'
+import type { AnyNodeId, ClassElementNode, ElementNode, ElementTypeNode } from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
+import { elementPaint } from './paint'
 import { elementHandles, elementParametrics } from './target'
 
-export const elementEditContribution: NodeEditContribution<typeof ElementNode> = {
+export const elementEditContribution: NodeEditContribution<
+  typeof ElementNode | typeof ClassElementNode
+> = {
+  capabilities: { paint: elementPaint },
+  snapProfile: 'item',
+  placement: {
+    family: 'place-on-surface',
+    options: {
+      surfaces: ['floor', 'roof', 'wall', 'ceiling', 'item'],
+      pose: 'normal',
+      parent: 'level',
+    },
+  },
+  drafting: { surfaceQuery: true },
   parametrics: elementParametrics,
   handles: elementHandles,
   // The plan footprint reads the type (and part types) for dimensions and the host for its frame.

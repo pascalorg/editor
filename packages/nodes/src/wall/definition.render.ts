@@ -7,9 +7,11 @@ import {
   wallSlots,
 } from '@pascal-app/core'
 import { wallFrame } from '@pascal-app/core/procedural-items'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { wallSeenFromOutside } from './exterior'
 import { buildWallFloorplan, computeWallFloorplanLevelData } from './floorplan'
+import { wallTopIntent } from './intent'
 import {
   matchWallMeasurementFeature,
   resolveWallMeasurementFeature,
@@ -20,8 +22,9 @@ import { WallNode } from './schema'
 
 export const wallRenderDefinition: NodeRenderDefinition<typeof WallNode> & { kind: 'wall' } = {
   kind: 'wall',
+  intent: { top: wallTopIntent },
   extensions: { 'pascal:viewer': { family: 'walls' } },
-  schemaVersion: 10,
+  schemaVersion: FAMILY_VERSIONS['wall'],
   schema: WallNode,
   frame: wallFrame,
   category: 'structure',

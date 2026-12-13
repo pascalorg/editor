@@ -1,3 +1,7 @@
+import { GLASS_OPACITY_THRESHOLD } from './material-shadow'
+
+export { materialCastsShadow } from './material-shadow'
+
 import {
   type AnyNodeId,
   getMaterialPresetByRef,
@@ -18,11 +22,12 @@ import * as THREE from 'three'
 import { float, mix, normalView, positionViewDirection } from 'three/tsl'
 import { MeshLambertNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'
 import { resolveCdnUrl } from './asset-url'
-import { afterNextViewerFrame } from './frame-demand'
+import { afterNextViewerFrame, requestViewerFrame } from './frame-demand'
 import { SOLAR_PANEL_DEFAULT_REF } from './geometry-material-refs'
 import { isKtx2Url, ktx2Loader, whenKtx2Ready } from './ktx2-loader'
 import { pendingPerfWork } from './perf-pending-work'
 import { getSceneTheme } from './scene-themes'
+import { requestShadowUpdate } from './shadow-cache'
 import { stampPascalTextureRef } from './texture-reference'
 
 export type RenderShading = 'solid' | 'rendered'
@@ -136,18 +141,44 @@ export function getMaterialTextureVersion(): number {
   return materialTextureVersion
 }
 
+/** Cold map loads still in flight for each material, until each lands or fails. */
+const materialPendingMaps = new WeakMap<THREE.Material, number>()
+
+/**
+ * Whether every map queued for this material has settled: assigned, or failed
+ * (a failed map never arrives). Unlike `materialTextureLoadState`, other
+ * materials' loads do not count.
+ */
+export function materialMapsSettled(material: THREE.Material): boolean {
+  return (materialPendingMaps.get(material) ?? 0) === 0
+}
+
 /** Conservative capture readiness across the current material cache. */
 export function materialTextureLoadState(): { pending: number; failed: number } {
   return { pending: pendingTextures.size + textureLoadPromises.size, failed: failedTextures.size }
 }
 
-function loadTexture(url: string, key: string): THREE.Texture {
+function slotAffectsShadow(slot: TextureSlot, material?: CommonMaterial): boolean {
+  if (slot === 'alphaMap' || slot === 'displacementMap') return true
+  if (slot !== 'map') return false
+  if (!material) return true
+  return (
+    material.transparent ||
+    material.alphaTest > 0 ||
+    (material as { alphaHash?: boolean }).alphaHash === true
+  )
+}
+
+function loadTexture(url: string, key: string, affectsShadow: boolean): THREE.Texture {
   const finish = beginMaterialTextureLoad()
   pendingTextures.add(key)
   try {
-    return pickTextureLoader(url).load(
+    const texture = pickTextureLoader(url).load(
       url,
-      () => {
+      (loaded) => {
+        loaded.userData.pendingLoad = false
+        if (affectsShadow) requestShadowUpdate()
+        requestViewerFrame('material-texture')
         finish()
         pendingTextures.delete(key)
         failedTextures.delete(key)
@@ -159,6 +190,8 @@ function loadTexture(url: string, key: string): THREE.Texture {
         failedTextures.add(key)
       },
     )
+    texture.userData.pendingLoad = pendingTextures.has(key)
+    return texture
   } catch (error) {
     finish()
     pendingTextures.delete(key)
@@ -284,7 +317,7 @@ function getTexture(
   if (cached) return cached
 
   const resolvedUrl = /^(?:asset|blob|data):/.test(url) ? url : (resolveCdnUrl(url) ?? url)
-  const texture = loadTexture(resolvedUrl, cacheKey)
+  const texture = loadTexture(resolvedUrl, cacheKey, slotAffectsShadow(slot))
   texture.wrapS = THREE.RepeatWrapping
   texture.wrapT = THREE.RepeatWrapping
 
@@ -357,7 +390,7 @@ function getPresetTexture(
   const cached = textureCache.get(cacheKey)
   if (cached) return cached
 
-  const texture = loadTexture(resolvedPath, cacheKey)
+  const texture = loadTexture(resolvedPath, cacheKey, slotAffectsShadow(slot ?? 'map'))
   applyTextureProperties(texture, props, slot)
   stampPascalTextureRef(texture, {
     kind: 'material',
@@ -494,12 +527,29 @@ function queueTextureAssignment(
     materialTextureVersion++
   }
 
-  loadPresetTexture(path, props, slot).then((texture) => {
-    if (!texture) return
-    textureMaterial[slot] = createAssignedTexture(texture, props, slot)
-    material.needsUpdate = true
-    materialTextureVersion++
-  })
+  // A material disposed while its map was in flight (a preview swapped to
+  // another material) takes nothing: the late clone would never be freed.
+  let disposed = false
+  const onDispose = () => {
+    disposed = true
+  }
+  material.addEventListener('dispose', onDispose)
+  materialPendingMaps.set(material, (materialPendingMaps.get(material) ?? 0) + 1)
+  material.userData.pendingTextures = (material.userData.pendingTextures ?? 0) + 1
+  // Settles either way, so the material's pending counts always come down.
+  loadPresetTexture(path, props, slot)
+    .catch(() => null)
+    .then((texture) => {
+      material.removeEventListener('dispose', onDispose)
+      materialPendingMaps.set(material, (materialPendingMaps.get(material) ?? 1) - 1)
+      material.userData.pendingTextures--
+      if (!texture || disposed) return
+      textureMaterial[slot] = createAssignedTexture(texture, props, slot)
+      material.needsUpdate = true
+      materialTextureVersion++
+      if (slotAffectsShadow(slot, material)) requestShadowUpdate()
+      requestViewerFrame('material-texture')
+    })
 }
 
 function applyMaterialMapProperties(
@@ -535,20 +585,6 @@ function applyMaterialMapProperties(
   material.needsUpdate = true
 }
 
-// Glass-like transparency threshold: any standard material authored as
-// `transparent` with opacity below this gets the fresnel treatment.
-const GLASS_OPACITY_THRESHOLD = 0.6
-
-/** Glass lets light through; shadow maps would otherwise treat it as a solid panel. */
-export function materialCastsShadow(material: THREE.Material | THREE.Material[]): boolean {
-  const materials = Array.isArray(material) ? material : [material]
-  return !materials.some(
-    (entry) =>
-      (entry as THREE.MeshPhysicalMaterial).transmission > 0 ||
-      (entry.transparent && entry.opacity < GLASS_OPACITY_THRESHOLD),
-  )
-}
-
 /**
  * Fresnel-driven opacity for glass: nearly the authored opacity head-on,
  * increasingly opaque (showing the environment reflection) at grazing angles.
@@ -563,7 +599,12 @@ function applyGlassFresnel(material: MeshStandardNodeMaterial) {
   material.envMapIntensity = 1.4
 }
 
-function maybeApplyGlassFresnel(material: THREE.Material) {
+/**
+ * Glass (a transparent material below the glass opacity) gets its fresnel
+ * edges, as every scene material does once its preset is applied. Exported for
+ * a material built outside the shared cache (the material preview's own).
+ */
+export function maybeApplyGlassFresnel(material: THREE.Material) {
   if (
     material instanceof MeshStandardNodeMaterial &&
     material.transparent &&

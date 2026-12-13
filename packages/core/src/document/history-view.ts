@@ -10,7 +10,13 @@ import {
 } from '../systems/wall/wall-adjacency-index'
 
 const nodeRecords = new WeakMap<object, () => Record<string, AnyNode>>()
-const historyRoots = new WeakMap<object, RecordTree | undefined>()
+const historyRoots = new WeakMap<object, { root?: RecordTree; base?: HistoryBase }>()
+type HistoryBase = {
+  snapshot: SceneSnapshot
+  entries: Map<string, RecordTree[]>
+  nodeOrder?: Map<string, number>
+  indexed?: boolean
+}
 const NODES_PREFIX = 'nodes:'
 const NODES_LIMIT = 'nodes;'
 
@@ -71,7 +77,7 @@ function diffNodeTrees(
     return
   }
   const [bLeft, bMid, bRight] = splitAt(b, a.key)
-  if (bMid?.value !== a.value) out.add(a.key.slice(NODES_PREFIX.length))
+  if (!bMid || bMid.value !== a.value) out.add(a.key.slice(NODES_PREFIX.length))
   diffNodeTrees(a.left, bLeft, out)
   diffNodeTrees(a.right, bRight, out)
 }
@@ -117,12 +123,107 @@ function remove(tree: RecordTree | undefined, key: string): RecordTree | undefin
     ? { ...tree, left: remove(tree.left, key) }
     : { ...tree, right: remove(tree.right, key) }
 }
+
+function replaceValue(tree: RecordTree, key: string, value: unknown, order?: number): RecordTree {
+  if (tree.key === key)
+    return tree.value === value ? tree : { ...tree, value, order: order ?? tree.order }
+  return key < tree.key
+    ? { ...tree, left: replaceValue(tree.left!, key, value, order) }
+    : { ...tree, right: replaceValue(tree.right!, key, value, order) }
+}
 let nextRecordOrder = 0
 export class HistoryView {
   constructor(
     private readonly root?: RecordTree,
     private readonly onEnumerate?: () => void,
+    private readonly base?: HistoryBase,
   ) {}
+  static fromSnapshot(snapshot: SceneSnapshot, onEnumerate?: () => void): HistoryView {
+    return new HistoryView(undefined, onEnumerate, { snapshot, entries: new Map() })
+  }
+  private baselineOrder(id: string): number | undefined {
+    if (!this.base) return undefined
+    if (!this.base.nodeOrder) {
+      const ids = Object.keys(this.base.snapshot.nodes)
+      this.base.nodeOrder = new Map(ids.map((id, index) => [id, index - ids.length]))
+    }
+    return this.base.nodeOrder.get(id)
+  }
+  private nodeOrder(id: string): number | undefined {
+    const entry = this.entry(`nodes:${id}`)
+    if (entry?.value === undefined) return undefined
+    return entry && entry.order >= 0 ? entry.order : (this.baselineOrder(id) ?? entry?.order)
+  }
+  private baseEntry(key: string): RecordTree | undefined {
+    if (!this.base) return undefined
+    const colon = key.indexOf(':')
+    const section = key.slice(0, colon)
+    const id = key.slice(colon + 1)
+    const snapshot = this.base.snapshot
+    const record =
+      section === 'scene'
+        ? snapshot
+        : Object.hasOwn(snapshot, section)
+          ? (snapshot[section as keyof SceneSnapshot] as Record<string, unknown>)
+          : undefined
+    const value =
+      record && Object.hasOwn(record, id) ? (record as Record<string, unknown>)[id] : undefined
+    return value === undefined ? undefined : { key, value, priority: 0, order: -1 }
+  }
+  private baseEntries(prefix: string): RecordTree[] {
+    if (!this.base) return []
+    const cached = this.base.entries.get(prefix)
+    if (cached) return cached
+    const result: RecordTree[] = []
+    const { snapshot } = this.base
+    let order = Number.MIN_SAFE_INTEGER
+    const push = (key: string, value: unknown) => {
+      result.push({
+        key,
+        value,
+        priority: 0,
+        order: this.baselineOrder((value as AnyNode).id) ?? order++,
+      })
+    }
+    if (prefix === 'nodes:') {
+      for (const id of Object.keys(snapshot.nodes))
+        push(`nodes:${id}`, snapshot.nodes[id as keyof typeof snapshot.nodes])
+    } else if (prefix === 'collections:' || prefix === 'materials:') {
+      const section = prefix === 'collections:' ? snapshot.collections : snapshot.materials
+      for (const [id, value] of Object.entries(section)) push(`${prefix}${id}`, value)
+    } else {
+      if (!this.base.indexed) {
+        for (const [id, node] of Object.entries(snapshot.nodes)) {
+          const parent = JSON.stringify(node.parentId ?? null)
+          const buckets = [
+            `parent:${parent}:`,
+            `kind:${JSON.stringify(node.type)}:`,
+            `kind-parent:${JSON.stringify(node.type)}:${parent}:`,
+          ]
+          if (node.type === 'wall')
+            for (const cell of wallAdjacencyCells(node) ?? ['overflow'])
+              buckets.push(`wallcell:${JSON.stringify(node.parentId)}:${cell}:`)
+          for (const bucket of buckets) {
+            let entries = this.base.entries.get(bucket)
+            if (!entries) {
+              entries = []
+              this.base.entries.set(bucket, entries)
+            }
+            entries.push({
+              key: `${bucket}${id}`,
+              value: node,
+              priority: 0,
+              order: this.baselineOrder(id)!,
+            })
+          }
+        }
+        this.base.indexed = true
+      }
+      return this.base.entries.get(prefix) ?? []
+    }
+    this.base.entries.set(prefix, result)
+    return result
+  }
   private entries(prefix: string): RecordTree[] {
     const result: RecordTree[] = []
     const visit = (tree?: RecordTree) => {
@@ -132,10 +233,28 @@ export class HistoryView {
       if (tree.key < `${prefix}\uffff`) visit(tree.right)
     }
     visit(this.root)
-    return result.sort((a, b) => a.order - b.order)
+    if (this.base) {
+      const merged = new Map(this.baseEntries(prefix).map((entry) => [entry.key, entry]))
+      for (const entry of result) {
+        if (entry.value === undefined) merged.delete(entry.key)
+        else
+          merged.set(entry.key, {
+            ...entry,
+            order:
+              entry.order >= 0
+                ? entry.order
+                : (this.baselineOrder((entry.value as AnyNode).id) ??
+                  merged.get(entry.key)?.order ??
+                  entry.order),
+          })
+      }
+      return [...merged.values()].sort((a, b) => a.order - b.order)
+    }
+    return result.filter((entry) => entry.value !== undefined).sort((a, b) => a.order - b.order)
   }
   private query(where: NodePredicate): AnyNode[] {
     const { type, parentId } = where
+    const kinds = Array.isArray(type) ? new Set<string>(type) : undefined
     const prefixes = type
       ? [...new Set(typeof type === 'string' ? [type] : type)].map((kind) =>
           parentId !== undefined
@@ -150,22 +269,18 @@ export class HistoryView {
       .flatMap((prefix) => this.entries(prefix))
       .sort((a, b) => a.order - b.order)
       .map((entry) => entry.value as AnyNode)
-      .filter((node) => matchesNodePredicate(node, where))
+      .filter((node) => matchesNodePredicate(node, where, kinds))
   }
   set(key: string, value: unknown): HistoryView {
     let current = this.root
     while (current && current.key !== key)
       current = key < current.key ? current.left : current.right
-    const order = current?.order ?? nextRecordOrder++
+    current ??= this.baseEntry(key)
+    const order = current?.value === undefined ? nextRecordOrder++ : current.order
     let root = this.root
+    const writes = new Map<string, unknown>()
     const put = (entryKey: string, entryValue: unknown) => {
-      root = remove(root, entryKey)
-      if (entryValue === undefined) return
-      const [left, right] = partition(root, entryKey)
-      root = join(
-        join(left, { key: entryKey, value: entryValue, priority: Math.random(), order }),
-        right,
-      )
+      writes.set(entryKey, entryValue)
     }
     if (key.startsWith('nodes:')) {
       const old = current?.value as AnyNode | undefined
@@ -196,7 +311,30 @@ export class HistoryView {
       }
     }
     put(key, value)
-    return new HistoryView(root, this.onEnumerate)
+    // An index entry that stays in the same bucket is an update, not a remove/reinsert.
+    // Retaining its priority and untouched subtrees keeps the next history diff local.
+    for (const [entryKey, entryValue] of writes) {
+      let existing = root
+      while (existing && existing.key !== entryKey)
+        existing = entryKey < existing.key ? existing.left : existing.right
+      if (entryValue === undefined && !this.base) {
+        if (existing) root = remove(root, entryKey)
+      } else if (existing) {
+        root = replaceValue(
+          root!,
+          entryKey,
+          entryValue,
+          existing.value === undefined && entryValue !== undefined ? order : undefined,
+        )
+      } else {
+        const [left, right] = partition(root, entryKey)
+        root = join(
+          join(left, { key: entryKey, value: entryValue, priority: Math.random(), order }),
+          right,
+        )
+      }
+    }
+    return new HistoryView(root, this.onEnumerate, this.base)
   }
   private entry(key: string): RecordTree | undefined {
     let tree = this.root
@@ -204,7 +342,7 @@ export class HistoryView {
       if (tree.key === key) return tree
       tree = key < tree.key ? tree.left : tree.right
     }
-    return undefined
+    return this.baseEntry(key)
   }
   get(key: string): unknown {
     return this.entry(key)?.value
@@ -241,15 +379,24 @@ export class HistoryView {
     const diffAgainst = (other: object): Set<string> | undefined => {
       if (!historyRoots.has(other)) return undefined
       const changed = new Set<string>()
-      diffNodeTrees(this.root, historyRoots.get(other), changed)
+      const otherHistory = historyRoots.get(other)!
+      if (otherHistory.base !== this.base) return undefined
+      diffNodeTrees(this.root, otherHistory.root, changed)
+      for (const id of changed) {
+        const key = `nodes:${id}`
+        let entry = otherHistory.root
+        while (entry && entry.key !== key) entry = key < entry.key ? entry.left : entry.right
+        const otherValue = entry ? entry.value : this.baseEntry(key)?.value
+        if (this.get(key) === otherValue) changed.delete(id)
+      }
       return changed
     }
-    historyRoots.set(nodes, this.root)
+    historyRoots.set(nodes, { root: this.root, base: this.base })
     registerNodeDiff(nodes, diffAgainst)
     registerNodeQueries(
       nodes,
       (where) => this.query(where),
-      (id) => this.entry(`nodes:${id}`)?.order,
+      (id) => this.nodeOrder(id),
       { immutable: true },
     )
     registerWallAdjacencyQuery(nodes, (wall) => {
@@ -272,7 +419,7 @@ export class HistoryView {
             this.entries('nodes:').map((entry) => [entry.key.slice(6), entry.value as AnyNode]),
           ),
         )
-        historyRoots.set(plain, this.root)
+        historyRoots.set(plain, { root: this.root, base: this.base })
         registerNodeDiff(plain, diffAgainst)
         registerNodeQueries(
           plain,
@@ -280,7 +427,7 @@ export class HistoryView {
             where.type || where.parentId !== undefined
               ? this.query(where)
               : Object.values(plain!).filter((node) => matchesNodePredicate(node, where)),
-          (id) => this.entry(`nodes:${id}`)?.order,
+          (id) => this.nodeOrder(id),
           { immutable: true },
         )
         registerWallAdjacencyQuery(plain, (wall) => wallAdjacencyCandidates(nodes, wall))
@@ -294,6 +441,12 @@ export class HistoryView {
       get rootNodeIds() {
         return read('rootNodeIds', []) as SceneSnapshot['rootNodeIds']
       },
+      ...(read('familyVersions', undefined)
+        ? { familyVersions: read('familyVersions', undefined) as SceneSnapshot['familyVersions'] }
+        : {}),
+      ...(read('quarantine', undefined)
+        ? { quarantine: read('quarantine', undefined) as SceneSnapshot['quarantine'] }
+        : {}),
       installedPlugins: read('installedPlugins', []) as string[],
       hasExplicitPluginInstallState: read('hasExplicitPluginInstallState', false) as boolean,
     }

@@ -1,5 +1,6 @@
 import { sceneRegistry, useScene } from '@pascal-app/core'
 import { Box3, type Object3D, Vector3 } from 'three'
+import { worldBounds } from '../engine/compiler/stand-in'
 
 export const DEFAULT_FRAMING_EXCLUDED_TYPES = ['site', 'scan', 'guide', 'spawn'] as const
 
@@ -166,7 +167,7 @@ export function unionRegisteredNodeBounds({
     for (const id of ids) {
       const object = sceneRegistry.nodes.get(id)
       if (!object) continue
-      const bounds = new Box3().setFromObject(object)
+      const bounds = worldBounds(object)
       if (!bounds.isEmpty()) result.union(bounds)
     }
   }
@@ -182,7 +183,7 @@ function perNodeBoxes(excludeTypes: readonly string[]): Box3[] {
     for (const id of ids) {
       const object = sceneRegistry.nodes.get(id)
       if (!object) continue
-      const bounds = new Box3().setFromObject(object)
+      const bounds = worldBounds(object)
       if (!bounds.isEmpty()) boxes.push(bounds)
     }
   }
@@ -313,7 +314,7 @@ export function computeHeroFraming({
   for (const id of itemIds) {
     const object = sceneRegistry.nodes.get(id)
     if (!object) continue
-    const bounds = new Box3().setFromObject(object)
+    const bounds = worldBounds(object)
     if (bounds.isEmpty()) continue
     if (nearby.intersectsBox(bounds)) boxes.push(bounds)
     else detachedItemIds.push(id)

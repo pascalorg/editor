@@ -1,4 +1,5 @@
 import type { DocumentCommit } from '../document/types'
+import { levelBoundaries, verticalLevelIndexes } from '../intent/graph'
 import { queryNodes } from '../runtime/node-queries'
 import { changedNodeKeys } from '../runtime/record-edits'
 import {
@@ -29,6 +30,7 @@ import { getClampedWallCurveOffset } from '../systems/wall/wall-curve'
 import { changedLevelConstructionDisplacements } from './floor-foundation-stack'
 import { createFloorOpeningIndex, floorOpeningTargets } from './floor-opening-intent'
 import type { FloorPlatePreviewCache } from './floor-plates'
+import { seedFloorRoomFaces } from './floor-room-faces'
 import { geometrySignature, nodeGeometryChanged, sameGeometryValue } from './node-geometry-change'
 import { porchPartOf, porchPartSignature } from './porch-framing-sync'
 import { railingFencedRoomIds, railingWallIds } from './railing-rooms'
@@ -43,9 +45,9 @@ import {
 } from './room-graph'
 import { type BoundaryNode, distanceToSegment, RoomTopologyIndex } from './room-topology-index'
 import { applyStructureReconciliation } from './structure-commit'
-import { classifyWallSides } from './structure-kernel'
+import { classifyWallSides, type LevelStructureMetrics } from './structure-kernel'
 import type { StructureIdFactory } from './structure-reconcile'
-import { levelBaseElevationAt } from './terrain-support-query'
+import { isLevelAtSiteDatum, levelBaseElevationAt } from './terrain-support-query'
 
 export function wallClosesRoom(walls: WallNode[], wall: WallNode): boolean {
   return extractRooms(walls).some((room) => room.spans.some((span) => span.boundaryId === wall.id))
@@ -76,6 +78,7 @@ export type SpaceTopologyReconcileEvent = {
 export type SpaceDetectionSyncOptions = {
   mintId?: StructureIdFactory
   onTopologyReconcile?: (event: SpaceTopologyReconcileEvent) => void
+  onStructureReconcile?: (metrics: LevelStructureMetrics) => void
 }
 
 type WallSideUpdate = {
@@ -280,6 +283,11 @@ function levelStructureSnapshots(nodes: Record<string, any>) {
   }
 
   const levelElevations = getLevelElevations(nodes as Record<AnyNodeId, any>)
+  for (const [levelId, ids] of verticalLevelIndexes(nodes).boundingLevels) {
+    const walls = wallsByLevel.get(levelId) ?? []
+    for (const id of ids) if (nodes[id]?.type === 'wall') walls.push(nodes[id])
+    wallsByLevel.set(levelId, walls)
+  }
   const snapshots = new Map<string, string>()
   const levelIds = new Set([
     ...arrivalsByLevel.keys(),
@@ -330,6 +338,11 @@ function detectedRoomsByLevel(nodes: Record<string, any>) {
     walls.push(node)
     wallsByLevel.set(node.parentId, walls)
   }
+  for (const [levelId, ids] of verticalLevelIndexes(nodes).boundingLevels) {
+    const walls = wallsByLevel.get(levelId) ?? []
+    for (const id of ids) if (nodes[id]?.type === 'wall') walls.push(nodes[id])
+    wallsByLevel.set(levelId, walls)
+  }
   return new Map(
     [...wallsByLevel].map(([levelId, walls]) => [levelId, extractRooms(walls)] as const),
   )
@@ -338,12 +351,7 @@ function detectedRoomsByLevel(nodes: Record<string, any>) {
 type SceneNodes = Record<string, any>
 
 function levelChildren(nodes: SceneNodes, levelId: string) {
-  const level = nodes[levelId]
-  if (level?.type !== 'level') return []
-  return level.children.flatMap((id: string) => {
-    const node = nodes[id]
-    return node ? [node] : []
-  })
+  return levelBoundaries(nodes, levelId)
 }
 
 function changedWallIdsByLevel(
@@ -352,6 +360,8 @@ function changedWallIdsByLevel(
   candidateIds?: ReadonlySet<AnyNodeId>,
 ) {
   const changes = new Map<string, Set<string>>()
+  const beforeVertical = verticalLevelIndexes(before)
+  const afterVertical = verticalLevelIndexes(current)
   const wallIds = new Set<string>(candidateIds)
   if (!candidateIds) {
     for (const node of Object.values(before)) {
@@ -362,6 +372,16 @@ function changedWallIdsByLevel(
     }
   }
 
+  if (
+    [...(candidateIds ?? [])].some((id) =>
+      [before[id], current[id]].some(
+        (n) => n && ['level', 'building', 'slab', 'site'].includes(n.type),
+      ),
+    )
+  ) {
+    for (const id of beforeVertical.members.keys()) wallIds.add(id)
+    for (const id of afterVertical.members.keys()) wallIds.add(id)
+  }
   const markChanged = (levelId: string | null | undefined, wallId: string) => {
     if (!levelId) return
     const ids = changes.get(levelId) ?? new Set<string>()
@@ -372,9 +392,32 @@ function changedWallIdsByLevel(
   for (const wallId of wallIds) {
     const previous = before[wallId]?.type === 'wall' ? (before[wallId] as WallNode) : null
     const next = current[wallId]?.type === 'wall' ? (current[wallId] as WallNode) : null
-    if (!nodeGeometryChanged(next ?? undefined, previous ?? undefined)) continue
-    markChanged(previous?.parentId, wallId)
-    markChanged(next?.parentId, wallId)
+    const beforeLevels = new Set(
+      [previous?.parentId, ...(beforeVertical.members.get(wallId)?.bounding ?? [])].filter(
+        (id): id is string => !!id,
+      ),
+    )
+    const afterLevels = new Set(
+      [next?.parentId, ...(afterVertical.members.get(wallId)?.bounding ?? [])].filter(
+        (id): id is string => !!id,
+      ),
+    )
+    // Height/top changes affect room membership, not the wall's plan on levels it still bounds.
+    const bound = previous?.top || next?.top
+    const planChanged = nodeGeometryChanged(
+      next && bound ? { ...next, top: undefined, height: undefined } : (next ?? undefined),
+      previous && bound
+        ? { ...previous, top: undefined, height: undefined }
+        : (previous ?? undefined),
+    )
+    const ceilingReachChanged = !!bound && (previous?.height == null) !== (next?.height == null)
+    for (const id of new Set([...beforeLevels, ...afterLevels]))
+      if (
+        planChanged ||
+        beforeLevels.has(id) !== afterLevels.has(id) ||
+        (ceilingReachChanged && (id === previous?.parentId || id === next?.parentId))
+      )
+        markChanged(id, wallId)
   }
 
   return changes
@@ -431,6 +474,7 @@ function fallbackLevelIdsForCandidates(
             'height',
             'level',
             'parentId',
+            'baseElevation',
             'terrain',
             'elevation',
             'position',
@@ -439,6 +483,48 @@ function fallbackLevelIdsForCandidates(
           ].every((key) => old[key] === next[key])
         )
           continue
+        if (
+          node.type === 'level' &&
+          old?.type === 'level' &&
+          next?.type === 'level' &&
+          [
+            'level',
+            'parentId',
+            'baseElevation',
+            'elevation',
+            'position',
+            'rotation',
+            'scale',
+          ].every((key) => old[key] === next[key])
+        ) {
+          // Only `level.height` changed: the level below does not read this level's height.
+          // Only include sibling levels whose floor-to-floor height or site-datum contact shifted
+          // (multi-level wall bounding changes are handled via changedWallIdsByLevel).
+          levelIds.add(node.id)
+          const beforeElev = getLevelElevations(before)
+          const afterElev = getLevelElevations(current)
+          const floorToFloor = (targetId: string, elevs: ReturnType<typeof getLevelElevations>) => {
+            const cur = elevs.get(targetId)
+            if (!cur) return null
+            const aboveId = findLevelAboveId(targetId, elevs)
+            const above = aboveId ? elevs.get(aboveId) : undefined
+            return above ? above.baseY - cur.baseY : cur.height
+          }
+          const buildingId =
+            afterElev.get(node.id)?.buildingId ?? beforeElev.get(node.id)?.buildingId
+          for (const [otherId, info] of afterElev) {
+            if (otherId === node.id || info.buildingId !== buildingId) continue
+            const prevInfo = beforeElev.get(otherId)
+            if (
+              floorToFloor(otherId, beforeElev) !== floorToFloor(otherId, afterElev) ||
+              isLevelAtSiteDatum(before, otherId) !== isLevelAtSiteDatum(current, otherId) ||
+              (prevInfo?.baseY !== info.baseY && isLevelAtSiteDatum(current, otherId))
+            ) {
+              levelIds.add(otherId)
+            }
+          }
+          continue
+        }
         for (const levelId of descendantLevelIds(nodes, node.id)) levelIds.add(levelId)
         if (node.type === 'level') {
           const lower = getLevelBelow(node.id, nodes)
@@ -455,6 +541,11 @@ function fallbackLevelIdsForCandidates(
       } else if (node.type === 'door' || node.type === 'window') {
         const wall = nodes[node.parentId]
         if (wall?.parentId) levelIds.add(wall.parentId)
+        if (wall) {
+          for (const levelId of verticalLevelIndexes(nodes).members.get(wall.id)?.bounding ?? []) {
+            levelIds.add(levelId)
+          }
+        }
       } else if (porchPartOf(node)) {
         // A porch's own post or beam edited by hand: the kernel hands its framing over.
         if (porchPartSignature(before[id]) !== porchPartSignature(current[id]) && node.parentId)
@@ -598,8 +689,10 @@ function syncSceneStructure(
   mintId: StructureIdFactory,
   incremental?: {
     examinedWallIdsByLevel?: ReadonlyMap<string, ReadonlySet<string>>
+    miterChangedWallIdsByLevel?: ReadonlyMap<string, ReadonlySet<string>>
     extractedRoomsByLevel?: ReadonlyMap<string, ExtractedRoom[]>
     floorPreviewCacheByLevel?: Map<string, FloorPlatePreviewCache>
+    onLevelMetrics?: (metrics: LevelStructureMetrics) => void
   },
 ) {
   const { createNodes, updateNodes, deleteNodes } = sceneStore.getState()
@@ -708,12 +801,21 @@ export function initSpaceDetectionSync(
   let isProcessing = false
   const mintId = options.mintId ?? generateId
 
+  const seedRoomFacesForLevel = (levelId: string, nodes: SceneNodes, rooms: ExtractedRoom[]) => {
+    if (queryNodes(nodes, { type: 'separator', parentId: levelId }).length > 0) return
+    const walls = levelBoundaries(nodes, levelId).filter(
+      (node): node is WallNode => node.type === 'wall',
+    )
+    seedFloorRoomFaces(walls, rooms)
+  }
+
   const adoptSceneBaseline = (nodes: SceneNodes) => {
     floorPreviewCacheByLevel.clear()
     topologyIndex.rebuild(nodes)
-    const roomsByLevel = detectedRoomsByLevel(nodes)
+    const roomsByLevel = topologyIndex.getAllLevelRooms()
     const spaces: Record<string, Space> = {}
     for (const [levelId, rooms] of roomsByLevel) {
+      seedRoomFacesForLevel(levelId, nodes, rooms)
       for (const room of rooms) {
         const space = buildSpace(levelId, room)
         spaces[space.id] = space
@@ -727,7 +829,8 @@ export function initSpaceDetectionSync(
 
   const restoreTopology = (nodes: SceneNodes, candidateIds?: ReadonlySet<AnyNodeId>) => {
     if (candidateIds) {
-      const changedLevels = new Set<string>()
+      const changedWalls = changedWallIdsByLevel(previousNodes, nodes, candidateIds)
+      const changedLevels = new Set(changedWalls.keys())
       for (const id of candidateIds) {
         const before = previousNodes[id]
         const after = nodes[id]
@@ -751,7 +854,19 @@ export function initSpaceDetectionSync(
       }
       const rooms = new Map<string, ExtractedRoom[]>()
       for (const levelId of changedLevels) {
-        rooms.set(levelId, topologyIndex.rebuildLevel(levelId, nodes).rooms)
+        const wallIds = changedWalls.get(levelId)
+        if (wallIds?.size) {
+          const rebuilt = topologyIndex.rebuildLevel(levelId, nodes, {
+            beforeNodes: previousNodes,
+            changedWallIds: wallIds,
+          }).rooms
+          rooms.set(levelId, rebuilt)
+          seedRoomFacesForLevel(levelId, nodes, rebuilt)
+        } else {
+          const cached =
+            topologyIndex.getLevelRooms(levelId) ?? topologyIndex.rebuildLevel(levelId, nodes).rooms
+          rooms.set(levelId, cached)
+        }
       }
       if (changedLevels.size) publishSpaces([...changedLevels], nodes, editorStore, rooms)
       previousNodes = nodes
@@ -772,12 +887,27 @@ export function initSpaceDetectionSync(
       const nodes = readNodes()
       if (commit.origin === 'load' || !commit.changedNodeIds) adoptSceneBaseline(nodes)
       else {
+        const changedWalls = changedWallIdsByLevel(previousNodes, nodes, commit.changedNodeIds)
         const levels = new Set([
-          ...changedWallIdsByLevel(previousNodes, nodes, commit.changedNodeIds).keys(),
+          ...changedWalls.keys(),
           ...fallbackLevelIdsForCandidates(previousNodes, nodes, commit.changedNodeIds),
         ])
-        for (const id of levels) topologyIndex.rebuildLevel(id, nodes)
-        if (levels.size) publishSpaces([...levels], nodes, editorStore)
+        const rooms = new Map<string, ExtractedRoom[]>()
+        for (const id of levels) {
+          floorPreviewCacheByLevel.delete(id)
+          const wallIds = changedWalls.get(id)
+          if (wallIds?.size) {
+            const delta = topologyIndex.applyWallDelta(id, wallIds, previousNodes, nodes)
+            rooms.set(id, delta.allCurrentRooms)
+            seedRoomFacesForLevel(id, nodes, delta.allCurrentRooms)
+          } else {
+            rooms.set(
+              id,
+              topologyIndex.getLevelRooms(id) ?? topologyIndex.rebuildLevel(id, nodes).rooms,
+            )
+          }
+        }
+        if (levels.size) publishSpaces([...levels], nodes, editorStore, rooms)
         previousNodes = nodes
       }
       pendingIds.clear()
@@ -800,9 +930,16 @@ export function initSpaceDetectionSync(
       // writes are history-paused, so this runs before the pause check: the baseline must take them
       // in, or the next edit would derive the host's rooms again from before it.
       if (isSettlingDocument(sceneStore)) {
-        const levels = [...changedWallIdsByLevel(previousNodes, state.nodes, candidateIds).keys()]
-        for (const levelId of levels) topologyIndex.rebuildLevel(levelId, state.nodes)
-        if (levels.length) publishSpaces(levels, state.nodes, editorStore)
+        const changedWalls = changedWallIdsByLevel(previousNodes, state.nodes, candidateIds)
+        const levels = [...changedWalls.keys()]
+        const rooms = new Map<string, ExtractedRoom[]>()
+        for (const [levelId, wallIds] of changedWalls) {
+          floorPreviewCacheByLevel.delete(levelId)
+          const delta = topologyIndex.applyWallDelta(levelId, wallIds, previousNodes, state.nodes)
+          rooms.set(levelId, delta.allCurrentRooms)
+          seedRoomFacesForLevel(levelId, state.nodes, delta.allCurrentRooms)
+        }
+        if (levels.length) publishSpaces(levels, state.nodes, editorStore, rooms)
         previousNodes = state.nodes
         return
       }
@@ -832,6 +969,7 @@ export function initSpaceDetectionSync(
         try {
           const levels = [...new Set([...changedWalls.keys(), ...fallbackLevels])]
           const examinedWallIdsByLevel = new Map<string, ReadonlySet<string>>()
+          const miterChangedWallIdsByLevel = new Map<string, ReadonlySet<string>>()
           const detectedByLevel = new Map<string, ExtractedRoom[]>()
           const extractedRoomsByLevel = new Map<string, ExtractedRoom[]>()
           const topologyEvents: SpaceTopologyReconcileEvent[] = []
@@ -843,9 +981,13 @@ export function initSpaceDetectionSync(
               nodes,
             )
             examinedWallIdsByLevel.set(levelId, new Set(topologyDelta.examinedWallIds))
+            if (topologyDelta.directWallIds) {
+              miterChangedWallIdsByLevel.set(levelId, new Set(topologyDelta.directWallIds))
+            }
             detectedByLevel.set(levelId, topologyDelta.allCurrentRooms)
             if (queryNodes(nodes, { type: 'separator', parentId: levelId }).length === 0) {
               extractedRoomsByLevel.set(levelId, topologyDelta.allCurrentRooms)
+              seedRoomFacesForLevel(levelId, nodes, topologyDelta.allCurrentRooms)
             }
             topologyEvents.push({
               levelId,
@@ -866,8 +1008,10 @@ export function initSpaceDetectionSync(
           }
           syncSceneStructure(levels, sceneStore, previousNodes, mintId, {
             examinedWallIdsByLevel,
+            miterChangedWallIdsByLevel,
             extractedRoomsByLevel,
             floorPreviewCacheByLevel,
+            onLevelMetrics: options.onStructureReconcile,
           })
           publishSpaces(levels, readNodes(), editorStore, detectedByLevel)
           for (const event of topologyEvents) options.onTopologyReconcile?.(event)
@@ -908,13 +1052,38 @@ export function initSpaceDetectionSync(
       isProcessing = true
       pauseSceneHistory(sceneStore)
       try {
-        syncSceneStructure([...levelsToUpdate], sceneStore, previousNodes, mintId)
-        publishSpaces([...levelsToUpdate], readNodes(), editorStore)
+        const levels = [...levelsToUpdate]
+        const detectedByLevel = new Map<string, ExtractedRoom[]>()
+        const extractedRoomsByLevel = new Map<string, ExtractedRoom[]>()
+        if (candidateIds) {
+          for (const levelId of levels) {
+            const cachedRooms =
+              topologyIndex.getLevelRooms(levelId) ??
+              topologyIndex.rebuildLevel(levelId, nodes).rooms
+            detectedByLevel.set(levelId, cachedRooms)
+            if (queryNodes(nodes, { type: 'separator', parentId: levelId }).length === 0) {
+              extractedRoomsByLevel.set(levelId, cachedRooms)
+            }
+          }
+        }
+        syncSceneStructure(levels, sceneStore, previousNodes, mintId, {
+          extractedRoomsByLevel: candidateIds ? extractedRoomsByLevel : undefined,
+          floorPreviewCacheByLevel,
+          onLevelMetrics: options.onStructureReconcile,
+        })
+        const liveNodes = readNodes()
+        const wallChangesDuringSync = changedWallIdsByLevel(nodes, liveNodes)
+        for (const levelId of levels) {
+          if (!candidateIds || wallChangesDuringSync.has(levelId)) {
+            const rebuilt = topologyIndex.rebuildLevel(levelId, liveNodes).rooms
+            detectedByLevel.set(levelId, rebuilt)
+            seedRoomFacesForLevel(levelId, liveNodes, rebuilt)
+          }
+        }
+        publishSpaces(levels, liveNodes, editorStore, detectedByLevel)
       } finally {
         resumeSceneHistory(sceneStore)
-        const liveNodes = readNodes()
-        for (const levelId of levelsToUpdate) topologyIndex.rebuildLevel(levelId, liveNodes)
-        previousNodes = liveNodes
+        previousNodes = readNodes()
         isProcessing = false
       }
     },

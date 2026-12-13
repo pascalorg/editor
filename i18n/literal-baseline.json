@@ -221,7 +221,6 @@
       "Drag the area you want to capture",
       "Drone",
       "Esc to cancel",
-      "Field of view",
       "Format",
       "Lens",
       "Orbit",
@@ -360,21 +359,6 @@
       "close",
       "navigate",
       "select"
-    ],
-    "packages/editor/src/components/ui/controls/material-paint-panel.tsx": [
-      "Add material",
-      "Add material",
-      "Click a painted part of a wall, floor or ceiling to remove it, or a painted surface to reset it to its default.",
-      "Erase",
-      "Erase: click a painted part to remove it, or a painted surface to reset it",
-      "No custom materials yet — add one with +.",
-      "Paint",
-      "Pick material",
-      "Pick: click a surface to paint with its material (or hold Alt / Option)",
-      "Polygon: click the points of a shape on a floor or ceiling",
-      "Rectangle: press anywhere on a wall, floor or ceiling, drag to the opposite corner",
-      "Scene materials",
-      "Whole surface: a click paints the surface under it"
     ],
     "packages/editor/src/components/ui/controls/material-picker.tsx": [
       "New material"
@@ -599,10 +583,6 @@
       "Export 3D print 3MF",
       "Export 3D print STL"
     ],
-    "packages/editor/src/components/ui/slider-demo.tsx": [
-      "Temperature",
-      "Temperature"
-    ],
     "packages/editor/src/lib/floor-region-session.ts": [
       "Pick a material first",
       "Pick a material first",
@@ -643,7 +623,6 @@
       "Invert selection",
       "LOOP CUT",
       "Loop Cut and Slide",
-      "Loop cut count",
       "Loop cut requires a connected ring of quad faces",
       "Merge vertices",
       "Mesh operations",
@@ -717,15 +696,6 @@
       "Create",
       "Extrusion height",
       "Extrusion height"
-    ],
-    "packages/nodes/src/spawn/panel.tsx": [
-      "Actions",
-      "Delete",
-      "Facing",
-      "Move",
-      "Position",
-      "Spawn Point",
-      "Yaw"
     ],
     "packages/nodes/src/wall/move-endpoint-tool.tsx": [
       "Alt to detach",

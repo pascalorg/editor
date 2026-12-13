@@ -5,6 +5,8 @@ import type {
   ReferencePresetPolicy,
   ReferenceRole,
 } from '../registry/types'
+import { FREE_ELEMENT_CLASSES, isElementNode } from '../schema/element-classes'
+import { PORT_NODE_KINDS } from '../services/ports'
 
 /**
  * How today's code reads an inventoried reference: a plain `path`, a
@@ -163,7 +165,125 @@ const elementShapeReferences = ELEMENT_SHAPES.flatMap(({ kind, prefix }) => [
   }),
 ])
 
-export const EXISTING_REFERENCES: readonly ExistingReference[] = [
+const baseReferences: readonly ExistingReference[] = [
+  ...PORT_NODE_KINDS.map((kind) =>
+    row({
+      kind,
+      path: 'links[].target',
+      ...policy('node', 'connection', 'drop', 'strip'),
+      targetKinds: [...PORT_NODE_KINDS],
+      remaps: [...CLONES, 'clone-nodes-into', 'delete-nodes', 'scene-clipboard'],
+    }),
+  ),
+  ...[
+    'procedural-item',
+    'element',
+    'shelf',
+    'spawn',
+    'robot',
+    'item',
+    'block',
+    'column',
+    'elevator',
+    'hvac-equipment',
+    'duct-terminal',
+    'pipe-trap',
+    'box-vent',
+    'eyebrow-vent',
+    'turbine-vent',
+    'ridge-vent',
+    'cupola',
+    'solar-panel',
+    'chimney',
+    'gutter',
+    'skylight',
+  ].map((kind) =>
+    row({
+      kind,
+      path: 'surfaceBinding.feature',
+      extractor: 'prefixed',
+      prefix: 'countertop:',
+      ...policy('node', 'control', 'freeze', 'materialize'),
+      targetKinds: ['cabinet-module'],
+      remaps: ELEMENT_CLONES,
+    }),
+  ),
+  ...[
+    'procedural-item',
+    'element',
+    'shelf',
+    'spawn',
+    'robot',
+    'item',
+    'block',
+    'column',
+    'elevator',
+    'hvac-equipment',
+    'duct-terminal',
+    'pipe-trap',
+    'box-vent',
+    'eyebrow-vent',
+    'turbine-vent',
+    'ridge-vent',
+    'cupola',
+    'solar-panel',
+    'chimney',
+    'gutter',
+    'skylight',
+  ].map((kind) =>
+    row({
+      kind,
+      path: 'surfaceBinding.target',
+      ...policy('node', 'control', 'freeze', 'materialize'),
+      targetKinds: [
+        'wall',
+        'slab',
+        'ceiling',
+        'roof-segment',
+        'shelf',
+        'item',
+        'procedural-item',
+        'cabinet',
+        'block',
+        'column',
+      ],
+      remaps: ELEMENT_CLONES,
+    }),
+  ),
+  row({
+    kind: 'wall',
+    path: 'top.target',
+    ...policy('node', 'control', 'freeze', 'materialize'),
+    targetKinds: ['level'],
+    remaps: ELEMENT_CLONES,
+  }),
+  ...['base', 'top', 'planBinding.primary', 'planBinding.secondary'].map((prefix) =>
+    row({
+      kind: 'element',
+      path: `${prefix}.target`,
+      ...policy('node', 'control', 'freeze', 'materialize'),
+      targetKinds: prefix.startsWith('planBinding') ? ['structural-grid'] : ['level'],
+      remaps: ELEMENT_CLONES,
+    }),
+  ),
+  ...['planBinding.primary', 'planBinding.secondary'].map((prefix) =>
+    row({
+      kind: 'column',
+      path: `${prefix}.target`,
+      ...policy('node', 'control', 'freeze', 'materialize'),
+      targetKinds: ['structural-grid'],
+      remaps: ELEMENT_CLONES,
+    }),
+  ),
+  ...['structural-grid', 'wall', 'element'].map((kind) =>
+    row({
+      kind,
+      path: 'showOnLevels[]',
+      ...policy('node', 'membership', 'drop', 'strip'),
+      targetKinds: ['level'],
+      remaps: ELEMENT_CLONES,
+    }),
+  ),
   ...elementShapeReferences,
   ...['element', 'element-type'].map((kind) =>
     row({
@@ -199,7 +319,7 @@ export const EXISTING_REFERENCES: readonly ExistingReference[] = [
     kind: 'element',
     path: 'partOf.assemblyId',
     ...policy('node', 'hierarchy', 'cascade', 'strip'),
-    targetKinds: ['element'],
+    targetKinds: ['element', ...FREE_ELEMENT_CLASSES],
     remaps: ELEMENT_CLONES,
   }),
   row({
@@ -212,7 +332,7 @@ export const EXISTING_REFERENCES: readonly ExistingReference[] = [
     kind: 'element',
     path: 'hostedBy.hostId',
     ...policy('node', 'host', 'cascade', 'strip'),
-    targetKinds: ['element'],
+    targetKinds: ['element', ...FREE_ELEMENT_CLASSES],
     remaps: ELEMENT_CLONES,
   }),
   row({
@@ -370,14 +490,14 @@ export const EXISTING_REFERENCES: readonly ExistingReference[] = [
     kind: 'fence',
     path: 'supportSurfaceNodeId',
     ...policy('node', 'host', 'drop', 'strip'),
-    remaps: [...CLONES, 'clone-nodes-into', 'delete-nodes'],
+    remaps: [...CLONES, 'clone-nodes-into', 'delete-nodes', 'scene-clipboard'],
     note: 'A registered walking surface supporting a railing.',
   }),
   row({
     kind: 'stair',
     path: 'destinationSurfaceId',
     ...policy('node', 'host', 'drop', 'strip'),
-    remaps: [...CLONES, 'clone-nodes-into', 'delete-nodes'],
+    remaps: [...CLONES, 'clone-nodes-into', 'delete-nodes', 'scene-clipboard'],
     note: 'A registered top surface supporting a stair connection.',
   }),
   row({
@@ -854,7 +974,8 @@ export const EXISTING_REFERENCES: readonly ExistingReference[] = [
 ]
 
 /** Candidate paths that are not references, with the reason. `kind: '*'` matches every kind. */
-export const NON_REFERENCES: readonly { kind: string; path: string; reason: string }[] = [
+const baseNonReferences: readonly { kind: string; path: string; reason: string }[] = [
+  { kind: 'shelf', path: 'boardIds[]', reason: 'Host-local board identities, not graph links.' },
   ...['element', 'element-type'].flatMap((kind) =>
     ['params.@key', 'params.*'].map((path) => ({
       kind,
@@ -1392,3 +1513,13 @@ export function metadataKeyClassified(
     nonReferences.some((r) => bare(r.path) === key)
   )
 }
+
+function withClassViews<T extends { kind: string }>(entries: readonly T[]): T[] {
+  return entries.flatMap((entry) =>
+    isElementNode({ type: entry.kind })
+      ? [entry, ...FREE_ELEMENT_CLASSES.map((kind) => ({ ...entry, kind }))]
+      : [entry],
+  )
+}
+export const EXISTING_REFERENCES = withClassViews(baseReferences)
+export const NON_REFERENCES = withClassViews(baseNonReferences)

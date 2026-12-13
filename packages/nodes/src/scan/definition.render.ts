@@ -1,4 +1,5 @@
 import { ScanNode as ScanNodeSchema, storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { ScanNode } from './schema'
 
@@ -8,7 +9,7 @@ export const scanRenderDefinition: NodeRenderDefinition<typeof ScanNode> & { kin
   // Heavy LiDAR asset: stripped from the bake, re-added live from scene_graph
   // in the viewer (see plans → Part D; glb-reference-nodes.tsx).
   bake: 'strip',
-  schemaVersion: 4,
+  schemaVersion: FAMILY_VERSIONS['scan'],
   schema: ScanNode,
   frame: storedPlacementFrame,
   category: 'site',

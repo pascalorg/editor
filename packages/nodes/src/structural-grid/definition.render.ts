@@ -1,4 +1,5 @@
 import { storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildStructuralGridFloorplan } from './floorplan'
 import { StructuralGridNode } from './schema'
@@ -9,7 +10,7 @@ export const structuralGridRenderDefinition: NodeRenderDefinition<typeof Structu
   kind: 'structural-grid',
   extensions: { 'pascal:viewer': { family: null } },
   bake: 'strip',
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['structural-grid'],
   schema: StructuralGridNode,
   frame: storedPlacementFrame,
   category: 'structure',
@@ -27,9 +28,14 @@ export const structuralGridRenderDefinition: NodeRenderDefinition<typeof Structu
   capabilities: {
     selectable: { hitVolume: 'bbox' },
     deletable: true,
+    movable: {
+      axes: ['x', 'z'],
+      gridSnap: true,
+    },
     presettable: false,
   },
   dirtyTracking: false,
+  floorplanScope: 'building',
   floorplan: buildStructuralGridFloorplan,
   presentation: {
     label: 'Structural Grid',
@@ -40,6 +46,6 @@ export const structuralGridRenderDefinition: NodeRenderDefinition<typeof Structu
   },
   mcp: {
     description:
-      'A floor-plan structural datum axis defined by two level-local points and a grid identifier.',
+      'A floor-plan structural datum axis defined by two building-local points and a grid identifier.',
   },
 }

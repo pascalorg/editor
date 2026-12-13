@@ -17,20 +17,17 @@ import {
   heightAt,
   isSiteDatum,
   raycastTerrain,
-  type SiteNode,
   type TerrainField,
   type TerrainHit,
   terrainFieldOf,
   useScene,
 } from '@pascal-app/core'
+import { selectSceneRoot } from '@pascal-app/core/site-placement'
 
 /** The active site's terrain field, or null when the scene has no sculpted ground. */
 export function siteTerrainField(): TerrainField | null {
-  const { nodes, rootNodeIds } = useScene.getState()
-  const siteId = rootNodeIds[0]
-  const site = siteId ? nodes[siteId] : null
-  if (site?.type !== 'site') return null
-  return terrainFieldOf(site as SiteNode)
+  const site = selectSceneRoot(useScene.document.byKind('site'), useScene.getState().rootNodeIds)
+  return site ? terrainFieldOf(site) : null
 }
 
 /**

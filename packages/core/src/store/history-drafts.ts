@@ -1,4 +1,6 @@
+import { restoreAuthoredDraft } from '../intent/history'
 import { editRecord } from '../runtime/record-edits'
+import { isElementNode } from '../schema/element-classes'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import { currentSceneEnvironment } from './scene-environment'
 
@@ -59,11 +61,11 @@ const elementParentFields = ['hostedBy', 'partOf', 'containedIn']
 
 /** Parent, containment and bindings must be restored against the same surviving graph. */
 function restoreElementBindings(node: AnyNode, nodes: NodeMap, fallback?: AnyNode): AnyNode {
-  if (node.type !== 'element') return node
+  if (!isElementNode(node)) return node
   const restored = { ...node }
   const boundParent = node.hostedBy?.hostId ?? node.partOf?.assemblyId ?? node.containedIn
   if (
-    fallback?.type === 'element' &&
+    isElementNode(fallback) &&
     node.parentId === fallback.parentId &&
     boundParent !== node.parentId
   ) {
@@ -72,12 +74,12 @@ function restoreElementBindings(node: AnyNode, nodes: NodeMap, fallback?: AnyNod
     restored.containedIn = fallback.containedIn
   }
   const parent = restored.parentId ? nodes[restored.parentId as AnyNodeId] : undefined
-  if (parent?.type === 'element') {
+  if (isElementNode(parent)) {
     restored.containedIn = parent.containedIn
     if (restored.hostedBy?.hostId !== parent.id) delete restored.hostedBy
     const assembly = restored.partOf && nodes[restored.partOf.assemblyId]
     if (
-      assembly?.type !== 'element' ||
+      !isElementNode(assembly) ||
       assembly.containedIn !== parent.containedIn ||
       (!restored.hostedBy && assembly.id !== parent.id)
     )
@@ -432,7 +434,11 @@ export function withAdoptedDraftsAsOriginal(nodes: NodeMap, historyNodes: NodeMa
  * whole, and on an adopted draft only its held fields, as they were just before the jump.
  * Everything else keeps the jumped-to state. Returns null when nothing needs restoring.
  */
-export function withDraftsRestored(before: NodeMap, after: NodeMap): NodeMap | null {
+export function withDraftsRestored(
+  before: NodeMap,
+  after: NodeMap,
+  resolved = after,
+): NodeMap | null {
   let result: NodeMap | null = null
   for (const [id, draft] of sceneHistoryDrafts()) {
     if (draft.suspended) continue
@@ -464,7 +470,7 @@ export function withDraftsRestored(before: NodeMap, after: NodeMap): NodeMap | n
           lostParent &&
           (key === 'parentId' ||
             faceHostFields.includes(key) ||
-            (live.type === 'element' && elementParentFields.includes(key)))
+            (isElementNode(live) && elementParentFields.includes(key)))
         )
           continue
         const heldKeys = heldEntries.get(key)?.heldKeys
@@ -481,7 +487,11 @@ export function withDraftsRestored(before: NodeMap, after: NodeMap): NodeMap | n
         if (Object.hasOwn(values, key)) restored[key] = values[key]
         else delete restored[key]
       }
-      result[id] = restoreElementBindings(restored as AnyNode, result, jumped)
+      result[id] = restoreAuthoredDraft(
+        restoreElementBindings(restored as AnyNode, result, jumped),
+        resolved[id],
+        (id) => result![id as AnyNodeId],
+      )
       const parentId = live.parentId as AnyNodeId | undefined
       if (held.includes('parentId') && parentId && result[parentId]) {
         const beforeParent = before[parentId]
@@ -515,7 +525,12 @@ export function withDraftsRestored(before: NodeMap, after: NodeMap): NodeMap | n
       result[id] = restored as AnyNode
     }
     // Parents precede their descendants, so containment follows a carried subtree's new home.
-    for (const nodeId of subtree) result[nodeId] = restoreElementBindings(result[nodeId]!, result)
+    for (const nodeId of subtree)
+      result[nodeId] = restoreAuthoredDraft(
+        restoreElementBindings(result[nodeId]!, result),
+        resolved[nodeId],
+        (id) => result![id as AnyNodeId],
+      )
     parentId = result[id]!.parentId as AnyNodeId | undefined
     const previousParentId = after[id]?.parentId as AnyNodeId | undefined
     const beforeParent = parentId ? before[parentId] : undefined

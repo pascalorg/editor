@@ -1,11 +1,25 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { type SitePresentation, sceneRegistry, useScene } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
 import { act, create } from '@react-three/test-renderer'
 import type { ReactNode } from 'react'
-import { BoxGeometry, Color, type DirectionalLight, Mesh, Vector3 } from 'three'
+import {
+  BoxGeometry,
+  Color,
+  type DirectionalLight,
+  Group,
+  Matrix4,
+  Mesh,
+  MeshStandardMaterial,
+  Vector3,
+} from 'three'
 import { vec3 } from 'three/tsl'
+import { RenderCompiler } from '../../engine/compiler/render-compiler'
 import { setKeyLightDirectionOverride } from '../../lib/key-light-override'
+import { perfPendingWork } from '../../lib/perf-pending-work'
 import { advanceShadowFrame, markCachedShadows } from '../../lib/shadow-cache'
 import useViewer from '../../store/use-viewer'
 import * as roofSystem from '../../systems/roof/roof-system'
@@ -241,6 +255,66 @@ async function castingLights(...children: ReactNode[]) {
   return { renderer, light }
 }
 
+test('batch swaps do not delay shadow fitting or change source bounds', async () => {
+  const root = new Group()
+  root.add(context)
+  sceneRegistry.nodes.set('level_shadow-test', root)
+  const batch = new Mesh(new BoxGeometry(1000, 1, 1000))
+  batch.userData.shadowBoundsSource = false
+  root.add(batch)
+  const { renderer, light } = await castingLights()
+  const releaseWall = perfPendingWork.begin('wall-batches')
+  const releaseNode = perfPendingWork.begin('node-batches')
+  try {
+    const before = light.shadow.camera.right
+    batch.position.x = -1000
+    context.position.x = 40
+    useScene.setState({ nodes: { item_shadow: { type: 'item', position: [40, 0, 0] } } as never })
+    await renderer.advanceFrames(2, 0.016)
+    expect(light.target.position.x).toBeCloseTo(40)
+    expect(light.shadow.camera.right).toBe(before)
+    expect(perfPendingWork.sources()).toContain('wall-batches')
+    expect(perfPendingWork.sources()).toContain('node-batches')
+  } finally {
+    releaseWall()
+    releaseNode()
+    sceneRegistry.nodes.delete('level_shadow-test')
+    root.remove(context)
+    batch.geometry.dispose()
+    await renderer.unmount()
+  }
+})
+
+test('perf mode also fits while batch work is pending', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'shadow-settle-'))
+  try {
+    const preload = join(directory, 'preload.ts')
+    writeFileSync(
+      preload,
+      `import { mock } from 'bun:test';
+      mock.module(${JSON.stringify(resolve(import.meta.dir, '../../lib/gpu-perf.ts'))}, () => ({ PERF_OVERLAY_ENABLED: true }));`,
+    )
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        'test',
+        '--preload',
+        preload,
+        import.meta.path,
+        '--test-name-pattern',
+        '^batch swaps',
+      ],
+      { cwd: import.meta.dir, stdout: 'pipe', stderr: 'pipe' },
+    )
+    expect({
+      code: result.exitCode,
+      errors: result.exitCode ? result.stderr.toString() : '',
+    }).toEqual({ code: 0, errors: '' })
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
 test.each(['initial', 'edit'] as const)(
   'a permanently dirty item cannot freeze the %s shadow fit',
   async (phase) => {
@@ -344,5 +418,58 @@ test.each([
     expect(light.shadow.needsUpdate).toBe(false)
   } finally {
     await renderer.unmount()
+  }
+})
+
+test('automatic shadow fitting covers elevated compiled storeys without creating source meshes', async () => {
+  sceneRegistry.nodes.delete('item_shadow-test-context')
+  useViewer.getState().setProjectPresentation({
+    shadows: true,
+    lighting: {
+      lights: [{ position: [10, 20, 10], color: '#ffffff', intensity: 2, castShadow: true }],
+    },
+  })
+  const root = new Group(),
+    geometry = new BoxGeometry(),
+    material = new MeshStandardMaterial()
+  root.position.y = 100
+  const compiler = new RenderCompiler(root)
+  compiler.connectRegistry(sceneRegistry)
+  const revision = { epoch: 'shadow-fit', sequence: 0 }
+  compiler.expectRevision(revision)
+  compiler.apply({
+    revision,
+    upsert: [
+      {
+        key: 'element_shadow',
+        address: 'element_shadow',
+        nodeId: 'element_shadow',
+        storeyId: 'level_shadow',
+        geometryHash: 'box',
+        material,
+        matrix: new Matrix4(),
+        part: {
+          partId: 'body',
+          materialSlot: 'body',
+          positions: geometry.attributes.position!.array as Float32Array,
+          normals: geometry.attributes.normal!.array as Float32Array,
+          indices: geometry.index!.array as Uint16Array,
+          bounds: [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5],
+        },
+      },
+    ],
+  })
+  compiler.storeys.get('level_shadow')!.position.y = 20
+  const renderer = await create(<Lights />)
+  try {
+    await renderer.advanceFrames(1, 0.016)
+    const light = renderer.scene.findByType('DirectionalLight').instance as DirectionalLight
+    expect(light.target.position.y).toBeCloseTo(120)
+    expect(compiler.standIns.get('element_shadow')!.children).toHaveLength(0)
+  } finally {
+    await renderer.unmount()
+    compiler.clear()
+    geometry.dispose()
+    material.dispose()
   }
 })

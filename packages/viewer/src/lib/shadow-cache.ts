@@ -17,15 +17,15 @@ type ShadowLight = Light & {
   target?: Object3D
 }
 
-/** Frames a request keeps cached maps redrawing: rebuilds a commit triggers land a frame or two later. */
-export const SHADOW_SETTLE_FRAMES = 3
+/** A scene without receivers never consumes needsUpdate; don't report it as work forever. */
+const MAX_MISSED_SHADOW_PASSES = 3
 
-let pendingFrames = 0
+let updateRequested = false
 const pending = pendingPerfWork('shadow-cache')
 
-/** Redraw every cached shadow map for the next few frames drawn. Draws no frame by itself. */
+/** Redraw every cached shadow map once. Later caster changes request their own redraw. */
 export function requestShadowUpdate(): void {
-  pendingFrames = SHADOW_SETTLE_FRAMES
+  updateRequested = true
   if (PERF_OVERLAY_ENABLED) pending.set(shadowsAvailable)
 }
 
@@ -39,13 +39,12 @@ export function suspendShadowPendingWork(): void {
 export function clearShadowPendingWork(): void {
   shadowsAvailable = false
   framesWithoutPass = new WeakMap()
-  pendingFrames = 0
+  updateRequested = false
   pending.set(false)
 }
 
 /** No receiver means Three never runs a shadow pass, even with needsUpdate set. */
 export function advanceShadowFrame(lights: readonly ShadowLight[] = [], enabled = true): void {
-  if (pendingFrames > 0) pendingFrames--
   if (!PERF_OVERLAY_ENABLED) return
   shadowsAvailable = enabled && lights.some((light) => light.castShadow && light.intensity > 0)
   let waiting = false
@@ -53,7 +52,7 @@ export function advanceShadowFrame(lights: readonly ShadowLight[] = [], enabled 
     if (!enabled || !light.castShadow || light.intensity <= 0 || !light.shadow) continue
     const missed = light.shadow.needsUpdate ? (framesWithoutPass.get(light) ?? 0) + 1 : 0
     framesWithoutPass.set(light, missed)
-    waiting ||= missed < SHADOW_SETTLE_FRAMES && (pendingFrames > 0 || light.shadow.needsUpdate)
+    waiting ||= missed < MAX_MISSED_SHADOW_PASSES && (updateRequested || light.shadow.needsUpdate)
   }
   pending.set(waiting)
 }
@@ -113,7 +112,8 @@ function lightChanged(light: ShadowLight): boolean {
  * any map will draw this frame.
  */
 export function markCachedShadows(lights: readonly ShadowLight[], sceneChanged: boolean): boolean {
-  const all = sceneChanged || pendingFrames > 0
+  const all = sceneChanged || updateRequested
+  updateRequested = false
   let drawing = false
   let waiting = false
   for (const light of lights) {
@@ -130,7 +130,7 @@ export function markCachedShadows(lights: readonly ShadowLight[], sceneChanged: 
       light.castShadow &&
       light.intensity > 0 &&
       shadow.needsUpdate &&
-      (framesWithoutPass.get(light) ?? 0) < SHADOW_SETTLE_FRAMES
+      (framesWithoutPass.get(light) ?? 0) < MAX_MISSED_SHADOW_PASSES
     )
       waiting = true
   }

@@ -25,6 +25,7 @@ export {
   wallSegmentAnchors,
 } from './alignment-anchors'
 export {
+  /** @deprecated Plugin API v1 only. */
   createDragSession,
   type DragSession,
   type DragSessionInput,
@@ -170,6 +171,7 @@ export {
   isLevelBelowGrade,
   type LevelElevation,
   levelFloorWorldY,
+  levelPlaneWorldY,
 } from './storey'
 export {
   canHostSurfaceChild,

@@ -10,7 +10,12 @@ import {
 } from '@pascal-app/core'
 import type { Vec3 } from '@pascal-app/core/agent-operations'
 import { frame, transformPoint } from '@pascal-app/core/procedural-items'
-import { AnyNode, type AnyNodeId, nodeKindOf, type WallNode } from '@pascal-app/core/schema'
+import {
+  ANY_NODE_KINDS,
+  type AnyNode,
+  type AnyNodeId,
+  type WallNode,
+} from '@pascal-app/core/schema'
 
 type Nodes = Readonly<Record<string, AnyNode>>
 /**
@@ -228,7 +233,7 @@ export const HEADLESS_UNRESOLVED_FLOOR_LIFT_KINDS = [
 ] as const
 
 const UNRESOLVED_FLOOR_LIFT = new Set<string>(HEADLESS_UNRESOLVED_FLOOR_LIFT_KINDS)
-const CORE_KINDS = new Set<string>(AnyNode.options.map(nodeKindOf))
+const CORE_KINDS = ANY_NODE_KINDS
 
 const FLOOR_LIFT_UNRESOLVED =
   'floor-lift-unresolved-headless: the viewer lifts this onto the slab or ground under it through a node definition this runtime has not registered; the point is on the level plane'

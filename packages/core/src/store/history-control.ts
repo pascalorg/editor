@@ -1,4 +1,5 @@
 import type { DocumentPatch } from '../document/types'
+import type { SceneVersionFields } from '../ingress/normalize-scene'
 import type { Collection, CollectionId } from '../schema/collections'
 import type { SceneMaterial, SceneMaterialId } from '../schema/scene-material'
 import type { AnyNode, AnyNodeId } from '../schema/types'
@@ -85,7 +86,7 @@ export function runAsRemoteSceneChange<T>(run: () => T): T {
   }
 }
 
-export type SceneSnapshot = {
+export type SceneSnapshot = SceneVersionFields & {
   nodes: Record<AnyNodeId, AnyNode>
   rootNodeIds: AnyNodeId[]
   collections: Record<CollectionId, Collection>
@@ -209,6 +210,8 @@ function areSemanticValuesEqual(left: unknown, right: unknown): boolean {
 
 export function areSceneSnapshotsEqual(left: SceneSnapshot, right: SceneSnapshot): boolean {
   return (
+    areSemanticValuesEqual(left.familyVersions, right.familyVersions) &&
+    areSemanticValuesEqual(left.quarantine, right.quarantine) &&
     areSemanticValuesEqual(left.nodes, right.nodes) &&
     areSemanticValuesEqual(left.rootNodeIds, right.rootNodeIds) &&
     areSemanticValuesEqual(left.collections, right.collections) &&
@@ -318,6 +321,8 @@ export function sceneSnapshotBoundary(source: SceneSnapshot): SceneSnapshot {
     'materials',
     'installedPlugins',
     'hasExplicitPluginInstallState',
+    'familyVersions',
+    'quarantine',
   ] as const) {
     Object.defineProperty(snapshot, key, {
       enumerable: true,

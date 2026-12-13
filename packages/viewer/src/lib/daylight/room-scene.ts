@@ -4,6 +4,7 @@ import {
   getLevelElevations,
   isOpenAirRoom,
   openPlanRoomGroups,
+  queryNodes,
   sceneRegistry,
   useInteractive,
   useScene,
@@ -17,6 +18,9 @@ import { bakedLevelBaseY } from '../../systems/level/level-utils'
 import { poseWindowMovingParts } from '../../systems/window/window-pose'
 import { isHighlight } from '../editor-highlight'
 import { setSurfaceRaycastLayers } from '../layers'
+import { documentRoomOpening } from './document-openings'
+import { DocumentWallCache } from './document-wall-cache'
+import { usesDocumentRoomGeometry } from './document-walls'
 import type { MapLevel } from './room-map'
 import type { RoomLamp, RoomOpeningRoot, RoomSceneInput, RoomZone } from './rooms'
 import { daylightUniforms } from './runtime'
@@ -78,6 +82,7 @@ const COVER_TYPES = {
   'roof-segment': 'roof',
   slab: 'slab',
 } as const
+const documentWallCache = new DocumentWallCache()
 const OPENING_TYPES = ['window', 'door'] as const
 
 /** Lamps from every registered feed, in the room system's units. */
@@ -155,8 +160,7 @@ function liveLevels(): { ids: string[]; levels: MapLevel[] } {
   const buildings = new Map<string | null, number>()
   const ids: string[] = []
   const levels: MapLevel[] = []
-  for (const node of Object.values(nodes)) {
-    if (node?.type !== 'level') continue
+  for (const node of queryNodes(nodes, { type: 'level' })) {
     const elevation = elevations.get(node.id)
     const buildingId = elevation?.buildingId ?? null
     if (!buildings.has(buildingId)) buildings.set(buildingId, buildings.size)
@@ -176,7 +180,10 @@ export function liveRoomScene(virtualLampsOn: boolean): RoomSceneInput | null {
   const { ids, levels } = liveLevels()
   const levelIndex = new Map<string, number>(ids.map((id, index) => [id, index]))
 
-  const groups = openPlanRoomGroups(nodes)
+  const zoneNodes = Object.fromEntries(
+    queryNodes(nodes, { type: 'zone' }).map((node) => [node.id, node]),
+  )
+  const groups = openPlanRoomGroups(zoneNodes)
   const zones: RoomZone[] = []
   const point = new Vector3()
   for (const id of zoneIds) {
@@ -201,13 +208,12 @@ export function liveRoomScene(virtualLampsOn: boolean): RoomSceneInput | null {
       polygon: toWorld(node.polygon),
       holes: (node.holes ?? []).filter((hole) => hole.length >= 3).map(toWorld),
       levelIndex: levelIndex.get(node.parentId ?? '') ?? 0,
-      open: isOpenAirRoom(nodes, node as unknown as ZoneNode),
+      open: isOpenAirRoom(zoneNodes, node as unknown as ZoneNode),
       group: groups.get(id),
     })
   }
   if (!zones.length) return null
 
-  const registered = new Set(sceneRegistry.nodes.values())
   const covers: RoomSceneInput['covers'] = []
   for (const [type, kind] of Object.entries(COVER_TYPES)) {
     for (const id of sceneRegistry.byType[type] ?? []) {
@@ -215,20 +221,43 @@ export function liveRoomScene(virtualLampsOn: boolean): RoomSceneInput | null {
       if (object) covers.push({ object, kind })
     }
   }
+  const documentWalls = documentWallCache.read(nodes, ids)
+  const documentWallIds = new Set(documentWalls.map((wall) => wall.id))
   const walls: RoomSceneInput['walls'] = []
   for (const id of sceneRegistry.byType.wall ?? []) {
+    if (documentWallIds.has(id)) continue
     const object = sceneRegistry.nodes.get(id)
     if (!object) continue
     const wallLevel = levelIndex.get(nodes[id as AnyNodeId]?.parentId ?? '') ?? 0
+    const registered = new Set(
+      queryNodes(nodes, { parentId: id }).map((child) => sceneRegistry.nodes.get(child.id)),
+    )
     // Doors, windows and items hang under their wall: a closed leaf mustn't close its doorway.
     for (const mesh of meshesOf(object, (child) => registered.has(child)))
       walls.push({ object: mesh, levelIndex: wallLevel })
   }
   const openings: RoomOpeningRoot[] = []
-  for (const kind of OPENING_TYPES) {
-    for (const id of sceneRegistry.byType[kind] ?? []) {
-      const object = sceneRegistry.nodes.get(id)
-      if (object) openings.push({ object, kind, id })
+  for (const node of queryNodes(nodes, { type: ['door', 'window'] })) {
+    if (node.type !== 'door' && node.type !== 'window') continue
+    const parent = nodes[node.parentId as AnyNodeId]
+    if (
+      parent?.type === 'wall'
+        ? documentWallIds.has(parent.id)
+        : usesDocumentRoomGeometry(node, nodes)
+    ) {
+      let object: Object3D | undefined
+      // The sliced snapshot evaluates one builder per opening, never the whole scene in prepare.
+      openings.push({
+        id: node.id,
+        kind: node.type,
+        get object() {
+          object ??= documentRoomOpening(node, nodes)
+          return object
+        },
+      })
+    } else {
+      const object = sceneRegistry.nodes.get(node.id)
+      if (object) openings.push({ id: node.id, kind: node.type, object })
     }
   }
 
@@ -241,6 +270,7 @@ export function liveRoomScene(virtualLampsOn: boolean): RoomSceneInput | null {
     zones,
     covers,
     walls,
+    documentWalls,
     openings,
     lamps: feedLamps(),
     virtualLampsOn,
@@ -523,7 +553,12 @@ const lampEmitters = new Map<Mesh, LampEmitter>()
  * its nearest item ancestor. Re-installed if the item swaps its materials.
  */
 export function syncLampEmitters(): void {
-  const registered = new Set(sceneRegistry.nodes.values())
+  const registered = new Set<Object3D>()
+  for (const type of ['door', 'window', 'item'])
+    for (const id of sceneRegistry.byType[type] ?? []) {
+      const object = sceneRegistry.nodes.get(id)
+      if (object) registered.add(object)
+    }
   for (const feed of lampFeeds) {
     for (const light of feed.lights()) {
       const root =

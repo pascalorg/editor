@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test'
 import { AnyNode, type GeometryContext, type RobotNode } from '@pascal-app/core'
 import { robotFootprint, robotNodeExtent } from './extent'
 import { buildRobotFloorplan } from './floorplan'
-import { robotFloorplanMoveTarget } from './floorplan-move'
 import { configureRobotExtents } from './host'
 import { robotPlacement } from './stored-placement'
 
@@ -44,8 +43,6 @@ describe('a stored placement that is not numbers', () => {
         viewState: { selected: true },
       } as unknown as GeometryContext)
       expect(JSON.stringify(plan)).not.toContain('null')
-      const move = robotFloorplanMoveTarget({ node: robot } as never)
-      expect(move.canCommit()).toBe(false)
     }
   })
 })

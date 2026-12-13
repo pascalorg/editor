@@ -3,6 +3,7 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  isElementNode,
   useLiveNodeOverrides,
   useLiveTransforms,
   useRegistry,
@@ -75,7 +76,7 @@ export const ParametricNodeRenderer = ({ node }: { node: AnyNode }) => {
   }, [node.id])
 
   useLayoutEffect(() => {
-    if (node.type === 'element' && ref.current) applyElementGroupTransform(ref.current, node.id)
+    if (isElementNode(node) && ref.current) applyElementGroupTransform(ref.current, node.id)
   })
 
   const position = liveTransform?.position ?? overridePosition ?? n.position ?? [0, 0, 0]
@@ -93,9 +94,9 @@ export const ParametricNodeRenderer = ({ node }: { node: AnyNode }) => {
 
   return (
     <group
-      position={node.type === 'element' ? undefined : position}
+      position={isElementNode(node) ? undefined : position}
       ref={ref}
-      rotation={node.type === 'element' ? undefined : rotation}
+      rotation={isElementNode(node) ? undefined : rotation}
       visible={n.visible !== false}
       {...handlers}
     >

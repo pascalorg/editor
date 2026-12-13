@@ -1,3 +1,4 @@
+import { localTrapPortPositions } from '@pascal-app/core'
 import { Group, SphereGeometry, TorusGeometry, Vector3 } from 'three'
 import { INCHES_TO_METERS } from '../duct-segment/profile'
 import { buildSection } from '../duct-segment/recipe'
@@ -79,12 +80,6 @@ export function localTrapPorts(node: PipeTrapNode): {
   inlet: Vector3
   outlet: Vector3
 } {
-  const radius = (node.diameter * INCHES_TO_METERS) / 2
-  const bendR = radius * 1.6
-  const inletDrop = radius * INLET_DROP_RADII
-  const armReach = Math.max(radius * ARM_REACH_RADII, node.armLengthM)
-  return {
-    inlet: new Vector3(0, bendR + inletDrop, 0),
-    outlet: new Vector3(bendR * 2 + armReach, bendR, 0),
-  }
+  const ports = localTrapPortPositions(node)
+  return { inlet: new Vector3(...ports.inlet), outlet: new Vector3(...ports.outlet) }
 }

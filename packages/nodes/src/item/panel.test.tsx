@@ -423,7 +423,7 @@ describe('ItemPanel editable dimensions (#1307)', () => {
     }
     expect(markup).toContain('aria-label="Lock Aspect Ratio"')
     expect(markup).toContain('aria-pressed="true"')
-    expect(markup).toContain('aria-label="Uniform Scale"')
+    expect(markup).toContain('aria-label="Uniform scale"')
   })
 
   test('falls back to scale controls when asset.dimensions are zero', () => {

@@ -4,8 +4,9 @@ import type {
   CutIntent,
   CutShape,
   ElementContracts,
-  ElementNode,
+  ElementLike,
 } from '@pascal-app/core'
+import { isElementNode } from '@pascal-app/core'
 import { createElementTransformResolver } from '@pascal-app/core/element-transform'
 import { rowParams } from './params'
 import { type PlanarSurface, type Point2, surfaceAxes, validRing } from './planar'
@@ -28,7 +29,7 @@ export function apertureRing(shape: CutShape): Point2[] {
 
 /** Resolve hosted opening poses with exactly the transform resolver used by rendering/export. */
 export function resolveElementCuts(
-  host: ElementNode,
+  host: ElementLike,
   nodes: Record<AnyNodeId, AnyNode>,
   contracts?: ElementContracts,
 ): ElementCut[] {
@@ -36,7 +37,7 @@ export function resolveElementCuts(
   contracts ??=
     host.contracts ?? (hostType?.type === 'element-type' ? hostType.contracts : undefined)
   const cuts: ElementCut[] = []
-  const localHost: ElementNode = {
+  const localHost: ElementLike = {
     ...host,
     contracts,
     parentId: null,
@@ -59,7 +60,7 @@ export function resolveElementCuts(
   const resolver = createElementTransformResolver(reader)
   for (const child of Object.values(nodes)) {
     if (
-      child.type !== 'element' ||
+      !isElementNode(child) ||
       child.hostedBy?.hostId !== host.id ||
       child.hostedBy.cutMode === 'none'
     )

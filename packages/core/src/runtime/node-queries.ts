@@ -75,8 +75,9 @@ export function queryNodes(
   if (indexed) return indexed.query(where) as AnyNode[]
   const reader = readerOf(nodes)
   if (reader) return reader.query({ entity: 'node', where }) as AnyNode[]
+  const kinds = Array.isArray(where.type) ? new Set<string>(where.type) : undefined
   return Object.values(nodes).filter(
-    (node) => node !== undefined && matchesNodePredicate(node, where),
+    (node) => node !== undefined && matchesNodePredicate(node, where, kinds),
   ) as AnyNode[]
 }
 
@@ -100,4 +101,43 @@ export function queryCollections(
   return Object.values(collections).filter((collection) =>
     matchesCollectionPredicate(collection, where),
   )
+}
+
+/** Indexed read adapter for algorithms that accept a node record; never copies node payloads. */
+export function indexedNodeRecord(
+  get: (id: string) => AnyNode | undefined,
+  byKind: (kind: string) => readonly AnyNode[],
+  ids: () => Iterable<string>,
+  preferKinds = false,
+): Readonly<Record<string, AnyNode>> {
+  const nodes = new Proxy({} as Record<string, AnyNode>, {
+    get: (target, id, receiver) =>
+      (typeof id === 'string' ? get(id) : undefined) ?? Reflect.get(target, id, receiver),
+    ownKeys: () => [...ids()],
+    getOwnPropertyDescriptor: (_, id) => {
+      const node = typeof id === 'string' ? get(id) : undefined
+      return node
+        ? { value: node, enumerable: true, configurable: true, writable: true }
+        : undefined
+    },
+    has: (target, id) =>
+      (typeof id === 'string' && get(id) !== undefined) || Reflect.has(target, id),
+  })
+  registerNodeQueries(nodes, (where) => {
+    const kinds = typeof where.type === 'string' ? [where.type] : where.type
+    const parent = typeof where.parentId === 'string' ? get(where.parentId) : undefined
+    const candidates =
+      preferKinds && kinds
+        ? kinds.flatMap((kind) => byKind(kind).map((node) => get(node.id)!))
+        : parent && 'children' in parent && Array.isArray(parent.children)
+          ? parent.children.flatMap((id) => {
+              const node = get(id)
+              return node ? [node] : []
+            })
+          : kinds
+            ? kinds.flatMap((kind) => byKind(kind).map((node) => get(node.id)!))
+            : [...ids()].map((id) => get(id)!)
+    return candidates.filter((node) => matchesNodePredicate(node, where))
+  })
+  return nodes
 }

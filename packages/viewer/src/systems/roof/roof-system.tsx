@@ -4,6 +4,8 @@ import {
   getEffectiveNode,
   getRoofPlanBounds,
   isIndependentRoofSegment,
+  type LiveTransform,
+  nodeGeometryChanged,
   nodeRegistry,
   type RoofNode,
   type RoofPlanBounds,
@@ -11,10 +13,12 @@ import {
   roofPlanBoundsOverlap,
   sceneRegistry,
   useLiveNodeOverrides,
+  useLiveTransforms,
   useScene,
+  withHostLocalTransform,
 } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import type * as THREE from 'three'
 import { computeBoundsTree } from 'three-mesh-bvh'
 import { sameGeometryShape } from '../../lib/geometry-shape-hash'
@@ -80,9 +84,10 @@ function mergedFromStillHolds(roofId: AnyNodeId, nodes: Record<string, AnyNode>)
 }
 
 /** Whether a mounted shell is queued, without collecting queues or creating callbacks. */
-export function hasPendingRoofMerges(): boolean {
-  for (const id of pendingRoofUpdates) if (sceneRegistry.nodes.has(id)) return true
-  for (const id of pendingIndependentSegments) if (sceneRegistry.nodes.has(id)) return true
+export function hasPendingRoofMerges(relevant: (id: string) => boolean = () => true): boolean {
+  for (const id of pendingRoofUpdates) if (sceneRegistry.nodes.has(id) && relevant(id)) return true
+  for (const id of pendingIndependentSegments)
+    if (sceneRegistry.nodes.has(id) && relevant(id)) return true
   return false
 }
 
@@ -192,17 +197,20 @@ export type RoofGeometryAdapter = {
 }
 
 export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometryAdapter } = {}) => {
+  const roomNodes = useRef(new WeakMap<THREE.Object3D, AnyNode>())
   useEffect(
     () => registerPerfPendingReader('roof-merges', () => getPendingRoofMergeCount() > 0),
     [],
   )
   const clearDirty = useScene((state) => state.clearDirty)
   const rootNodeIds = useScene((state) => state.rootNodeIds)
-  // Subscribe so an override-only update (no scene write) still re-runs
-  // the component, letting the useFrame loop pick up the latest dirtyNodes
-  // set from the render pass that received the override-publishing
-  // `markDirty` call. Mirrors WallSystem / DoorSystem.
-  useLiveNodeOverrides((s) => s.overrides)
+  useEffect(
+    () =>
+      useLiveTransforms.subscribe((state, previous) =>
+        queueRoofLiveTransforms(state.transforms, previous.transforms),
+      ),
+    [],
+  )
 
   // "Framing" opens the decks' structure band (`roofFramingDepth`): every segment, and so every
   // roof shell, rebuilds when it flips.
@@ -271,6 +279,7 @@ export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometry
 
       if (node.type === 'roof-segment') {
         const mesh = sceneRegistry.nodes.get(id) as THREE.Mesh
+        const previousGeometry = mesh?.geometry
         // Merge any live override (width / depth / wallHeight / pitch /
         // rotation) so the mesh rebuild reflects the in-flight handle drag
         // without zustand churn. When no override is set this returns the
@@ -324,6 +333,12 @@ export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometry
         ) {
           queueSiblingRoofUpdates(parentId, nodes, id)
         }
+        const roomShape =
+          !mesh ||
+          nodeGeometryChanged(effectiveSegment, roomNodes.current.get(mesh)) ||
+          mesh.geometry !== previousGeometry
+        if (mesh) roomNodes.current.set(mesh, effectiveSegment)
+        notifyNodeGeometryRebuilt(id, roomShape)
       } else if (node.type === 'roof') {
         queueSiblingRoofUpdates(id as AnyNodeId, nodes)
         clearDirty(id as AnyNodeId)
@@ -350,6 +365,7 @@ export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometry
 
       // Built even while hidden: a roof assembling from its segments (construction
       // reveal) hides its shell, and must show it whole the moment it is captured.
+      const previousGeometry = mergedMesh.geometry
       rememberMergedInputs(node as RoofNode, nodes)
       try {
         updateMergedRoofGeometry(node as RoofNode, group, nodes, framing)
@@ -360,6 +376,11 @@ export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometry
       roofsProcessed++
 
       pendingRoofUpdates.delete(id)
+      const roomShape =
+        nodeGeometryChanged(node, roomNodes.current.get(group)) ||
+        mergedMesh.geometry !== previousGeometry
+      roomNodes.current.set(group, node)
+      notifyNodeGeometryRebuilt(id, roomShape)
     }
   }, 5) // Priority 5: run after all other systems have settled
 
@@ -402,7 +423,6 @@ function updateRoofSegmentGeometry(
     return
   }
 
-  notifyNodeGeometryRebuilt(node.id)
   if (geometryChanged) {
     mesh.geometry.dispose()
     mesh.geometry = newGeo
@@ -503,16 +523,47 @@ function updateMergedRoofGeometry(
     setGeometryFailure(node.id, null)
     return
   }
-  notifyNodeGeometryRebuilt(node.id)
   mesh.geometry.dispose()
   mesh.geometry = geometry
   setGeometryFailure(node.id, null)
 }
 
-function effectiveRoofNodes(nodes: Record<string, AnyNode>) {
+/**
+ * The roof nodes as a live gesture shows them: override fields, and host-local
+ * transforms (a segment's rotate or move handle), so the merged shell turns
+ * with the segment instead of staying frozen under its accessories.
+ */
+export function effectiveRoofNodes(nodes: Record<string, AnyNode>) {
   const overrides = useLiveNodeOverrides.getState().overrides
-  if (!overrides.size) return nodes
+  const transforms = useLiveTransforms.getState().transforms
+  if (!overrides.size && !transforms.size) return nodes
   const effective = { ...nodes }
   for (const id of overrides.keys()) if (nodes[id]) effective[id] = getEffectiveNode(nodes[id]!)
+  for (const [id, transform] of transforms)
+    if (effective[id] && transform.hostLocal)
+      effective[id] = withHostLocalTransform(effective[id]!, transform)
   return effective
+}
+
+/**
+ * Queue the shells whose segments a host-local transform moved, published or
+ * cleared (a cancel must restore the shell too). The transient channel writes
+ * no dirty marks, so the merge queue is fed here.
+ */
+export function queueRoofLiveTransforms(
+  next: ReadonlyMap<string, LiveTransform>,
+  previous: ReadonlyMap<string, LiveTransform>,
+) {
+  if (next === previous) return
+  const nodes = useScene.document.view().nodes
+  for (const id of new Set([...next.keys(), ...previous.keys()])) {
+    const now = next.get(id)
+    const before = previous.get(id)
+    if (now === before || !(now?.hostLocal || before?.hostLocal)) continue
+    const segment = nodes[id as AnyNodeId]
+    if (segment?.type !== 'roof-segment' || !segment.parentId) continue
+    queueSiblingRoofUpdates(segment.parentId as AnyNodeId, nodes, segment.id as AnyNodeId)
+    if (isIndependentRoofSegment(getEffectiveNode(segment)))
+      pendingIndependentSegments.add(segment.id)
+  }
 }

@@ -1,4 +1,11 @@
-import { getLevelElevations, type LevelNode, sceneRegistry, useScene } from '@pascal-app/core'
+import {
+  type AnyNode,
+  getLevelElevations,
+  type LevelNode,
+  sceneRegistry,
+  useLiveNodeOverrides,
+  useScene,
+} from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
 import type { Object3D } from 'three'
 import { lerp } from 'three/src/math/MathUtils.js'
@@ -22,12 +29,25 @@ function sceneRoot(object: Object3D): Object3D {
 export const LevelSystem = () => {
   useFrame((_, delta) => {
     const nodes = useScene.getState().nodes
+    const liveOverrides = useLiveNodeOverrides.getState().overrides
+    let effectiveNodes: Record<string, AnyNode> = nodes
+    if (liveOverrides.size > 0) {
+      let overlaid: Record<string, AnyNode> | null = null
+      for (const [id, patch] of liveOverrides) {
+        const node = nodes[id as keyof typeof nodes]
+        if (node && (node.type === 'level' || node.type === 'building')) {
+          overlaid ??= { ...nodes }
+          overlaid[id] = { ...node, ...patch } as AnyNode
+        }
+      }
+      if (overlaid) effectiveNodes = overlaid
+    }
     const levelMode = useViewer.getState().levelMode
     const hideAbove = useViewer.getState().hideLevelsAboveSelection
     const selectedLevel = useViewer.getState().selection.levelId
     const levelsRevealing = useViewer.getState().levelsRevealing
 
-    const levelElevations = getLevelElevations(nodes)
+    const levelElevations = getLevelElevations(effectiveNodes)
     type LevelEntry = {
       levelId: string
       index: number

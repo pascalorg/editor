@@ -29,6 +29,7 @@ import {
   type WallNode,
   type WallPullGripPayload,
   type WallPushArrowPayload,
+  wallBelowPlanCut,
   wallLayerBoundaryOffsets,
   wallPullSeed,
 } from '@pascal-app/core'
@@ -243,7 +244,9 @@ function buildWallAssemblyLayers(
 export function computeWallFloorplanLevelData({
   siblings,
   nodes,
+  levelId,
 }: {
+  levelId?: string
   siblings: ReadonlyArray<WallNode>
   nodes: Record<string, AnyNode>
 }): WallFloorplanLevelData {
@@ -262,6 +265,7 @@ export function computeWallFloorplanLevelData({
         siblings,
         nodes,
         constructionDimensionStandard(FINISHED_FACE_DIMENSIONS),
+        levelId,
       )
       return constructionDimensions
     },
@@ -560,7 +564,15 @@ export function buildWallFloorplan(node: WallNode, ctx: GeometryContext): Floorp
     }
   }
 
-  return { kind: 'group', children }
+  const dim = (geometry: FloorplanGeometry): FloorplanGeometry => {
+    if (geometry.kind === 'group') return { ...geometry, children: geometry.children.map(dim) }
+    const faded = {
+      ...geometry,
+      opacity: ('opacity' in geometry ? (geometry.opacity ?? 1) : 1) * 0.35,
+    }
+    return faded
+  }
+  return { kind: 'group', children: wallBelowPlanCut(node, ctx) ? children.map(dim) : children }
 }
 
 function buildSelectedWallHatchLines(wall: WallNode, stroke: string): FloorplanGeometry[] {

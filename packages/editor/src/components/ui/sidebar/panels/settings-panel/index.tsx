@@ -743,7 +743,10 @@ export function SettingsPanel({
     // finishes revert to defaults on the very Load Build path below.
     // The project rides along too: a scripted object's artifacts live there, and
     // loading the file into another project copies them over as a paste does.
+    const { familyVersions, quarantine } = useScene.getState()
     const sceneData = {
+      ...(familyVersions ? { familyVersions } : {}),
+      ...(quarantine ? { quarantine } : {}),
       nodes,
       rootNodeIds,
       installedPlugins,
@@ -837,6 +840,8 @@ export function SettingsPanel({
         // Without this, every `scene:<id>` slot ref in the imported file
         // pointed at a material that no longer existed — custom finishes
         // silently reverted to defaults on import.
+        familyVersions: parsed.familyVersions,
+        quarantine: parsed.quarantine,
         materials: parsed.materials,
         collections: parsed.collections,
         installedPlugins: parsed.installedPlugins ?? currentScene.installedPlugins,

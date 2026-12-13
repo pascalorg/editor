@@ -12,7 +12,6 @@ import {
   getWallLocalFaceZ,
   getWallThickness,
   isCurvedWall,
-  MIN_WALL_HEIGHT,
   sceneRegistry,
   useLiveNodeOverrides,
   useScene,
@@ -46,13 +45,9 @@ import {
   publishStructuralElevationGuide,
   resolveStructuralElevationSnap,
 } from '../../lib/elevation-guides'
-import { isHistoryShortcut } from '../../lib/history'
-import { markGestureCancelled } from '../../lib/input-marks'
 import { endpointReshapeScope } from '../../lib/interaction/scope'
 import { useRoomHandleDrag, wallPushHandles } from '../../lib/room-handle-drag'
 import { sfxEmitter } from '../../lib/sfx-bus'
-import { intersectSpatialDragPlane, spatialDragLocalY } from '../../lib/spatial-drag-plane'
-import { getSpatialPointerId, spatialPointerInput } from '../../lib/spatial-pointer-input'
 import useEditor, { isGridSnapActive, isMagneticSnapActive } from '../../store/use-editor'
 import useInteractionScope, {
   useEndpointReshape,
@@ -78,7 +73,6 @@ const HANDLE_OFFSET = 0.27
 const HANDLE_MIN_OFFSET = 0.33
 const HANDLE_MIN_HEIGHT = 0.4
 const HANDLE_TOP_INSET = 0.08
-const HEIGHT_HANDLE_OFFSET = 0.26
 const ARROW_COLOR = '#8381ed'
 const ARROW_HOVER_COLOR = '#a5b4fc'
 // Match the door arrows: scale the rendered chevron down to ~two-thirds
@@ -238,7 +232,6 @@ function WallMoveSideHandlesForWall({ wall }: { wall: WallNode }) {
         <WallPushArrow handle={handle} key={handle.key} levelId={levelId} />
       ))}
       <group position={[0, baseElevation, 0]}>
-        <WallHeightArrowHandle wall={effectiveWall} />
         <StructureThicknessHandle
           baseElevation={baseElevation}
           levelObject={levelObject}
@@ -869,259 +862,6 @@ function WallBaseElevationHandle({
         shape="tracker"
       />
     </>
-  )
-}
-
-function WallHeightArrowHandle({ wall }: { wall: WallNode }) {
-  const [isHovered, setIsHovered] = useState(false)
-  const arrowGeometry = useMemo(() => createArrowHandleGeometry(), [])
-  const hitGeometry = useMemo(() => createArrowHitAreaGeometry(), [])
-  const hitMaterial = useInvisibleHitAreaMaterial()
-  const arrowMaterial = useMemo(
-    () =>
-      new MeshBasicNodeMaterial({
-        color: new Color(ARROW_COLOR),
-        side: DoubleSide,
-        depthTest: false,
-        depthWrite: false,
-        transparent: true,
-        opacity: 1,
-      }),
-    [],
-  )
-  const { camera, raycaster, gl } = useThree()
-  const zoom = camera instanceof OrthographicCamera ? 1 / camera.zoom : 1
-  const baseScale = zoom * ARROW_SCALE
-  const scale = (isHovered ? 1.12 : 1) * baseScale
-  const dragCleanupRef = useRef<(() => void) | null>(null)
-
-  useEffect(() => {
-    arrowMaterial.color.set(isHovered ? ARROW_HOVER_COLOR : ARROW_COLOR)
-  }, [arrowMaterial, isHovered])
-
-  useEffect(
-    () => () => {
-      if (document.body.style.cursor === 'ns-resize') {
-        document.body.style.cursor = ''
-      }
-      dragCleanupRef.current?.()
-    },
-    [],
-  )
-
-  useEffect(() => () => arrowGeometry.dispose(), [arrowGeometry])
-  useEffect(() => () => hitGeometry.dispose(), [hitGeometry])
-  useEffect(() => () => arrowMaterial.dispose(), [arrowMaterial])
-
-  // Sit on the visual centre of the wall — for curved walls that's the
-  // arc apex at t=0.5, not the chord midpoint. Use the curve tangent for
-  // the yaw so the arrow's local frame matches the wall direction at the
-  // apex, consistent with `wallPushHandles`.
-  const curveFrame = isCurvedWall(wall) ? getWallCurveFrameAt(wall, 0.5) : null
-  const midX = curveFrame ? curveFrame.point.x : (wall.start[0] + wall.end[0]) / 2
-  const midZ = curveFrame ? curveFrame.point.y : (wall.start[1] + wall.end[1]) / 2
-  const dirX = curveFrame ? curveFrame.tangent.x : wall.end[0] - wall.start[0]
-  const dirZ = curveFrame ? curveFrame.tangent.y : wall.end[1] - wall.start[1]
-  const wallAngle = Math.atan2(-dirZ, dirX)
-  // `wall` is the override-merged effective wall (see
-  // WallMoveSideHandlesForWall), so this height is already live during a drag.
-  const wallHeight = getWallEffectiveHeightForNodes(wall, useScene.getState().nodes, 0.5)
-  const handleY = wallHeight + HEIGHT_HANDLE_OFFSET
-
-  const activateHeightResize = (event: ThreeEvent<PointerEvent>) => {
-    if (event.button !== 0) return
-    event.stopPropagation()
-    suppressBoxSelectForPointer(event)
-    const levelObject = wall.parentId ? sceneRegistry.nodes.get(wall.parentId) : null
-    if (!levelObject) return
-
-    levelObject.updateWorldMatrix(true, false)
-    const worldToLocal = levelObject.matrixWorld.clone().invert()
-    const midpointWorld = new Vector3(midX, 0, midZ).applyMatrix4(levelObject.matrixWorld)
-    const ndc = new Vector2()
-    const spatialPointerId = getSpatialPointerId(event.nativeEvent)
-    const spatialRay = spatialPointerId ? event.ray.clone() : null
-    const setNDC = (clientX: number, clientY: number) => {
-      const rect = gl.domElement.getBoundingClientRect()
-      ndc.set(
-        ((clientX - rect.left) / rect.width) * 2 - 1,
-        -((clientY - rect.top) / rect.height) * 2 + 1,
-      )
-    }
-
-    let plane: Plane | null = null
-    let initialY: number
-    if (spatialRay) {
-      const worldUp = new Vector3(0, 1, 0).transformDirection(levelObject.matrixWorld)
-      const axisPoint = new Vector3()
-      const spatialRayLocalY = (ray: Ray) => {
-        const axisParameter = closestAxisParameterToRay(midpointWorld, worldUp, ray)
-        axisPoint.copy(midpointWorld).addScaledVector(worldUp, axisParameter)
-        return spatialDragLocalY(axisPoint, worldToLocal)
-      }
-      initialY = spatialRayLocalY(spatialRay)
-    } else {
-      // A camera-facing vertical plane gives desktop pointer movement a stable
-      // world-space height. Spatial pointers use the closest point on the
-      // wall's vertical axis instead, which remains defined for vertical rays.
-      const planeNormal = new Vector3()
-        .subVectors(camera.getWorldPosition(new Vector3()), midpointWorld)
-        .setY(0)
-      if (planeNormal.lengthSq() === 0) return
-      plane = new Plane().setFromNormalAndCoplanarPoint(planeNormal.normalize(), midpointWorld)
-      setNDC(event.nativeEvent.clientX, event.nativeEvent.clientY)
-      raycaster.setFromCamera(ndc, camera)
-      const hit = new Vector3()
-      if (!intersectSpatialDragPlane(raycaster.ray, plane, hit)) return
-      initialY = spatialDragLocalY(hit, worldToLocal)
-    }
-
-    // Dragging the top makes the wall custom-height; seed from the resolved
-    // effective height so a plane-bound wall's drag starts at its real top.
-    const initialHeight = getWallEffectiveHeightForNodes(wall, useScene.getState().nodes, 0)
-    const wallId = wall.id as AnyNodeId
-    let pendingHeight = initialHeight
-    let releaseSpatialCapture: (() => void) | null = null
-
-    document.body.style.cursor = 'ns-resize'
-    sfxEmitter.emit('sfx:item-pick')
-    useInteractionScope.getState().begin({ kind: 'handle-drag', nodeId: wallId, handle: 'height' })
-    // Suppress R3F node pointer events until pointerup completes so the
-    // synthesized click doesn't reroute selection to whatever mesh sits
-    // under the cursor at release.
-    useViewer.getState().setInputDragging(true)
-    useScene.temporal.getState().pause()
-
-    // Drag publishes `{ height }` to `useLiveNodeOverrides` and marks
-    // the wall dirty so `WallSystem.updateWallGeometry` rebuilds against
-    // the override-merged value (via `getEffectiveWall`). Zustand stays
-    // at the pre-drag height until pointerup commits one tracked write.
-    const onMove = (e: PointerEvent) => {
-      setNDC(e.clientX, e.clientY)
-      raycaster.setFromCamera(ndc, camera)
-      applyRay(raycaster.ray)
-    }
-    const applyRay = (ray: Ray) => {
-      let currentY: number
-      if (spatialRay) {
-        const worldUp = new Vector3(0, 1, 0).transformDirection(levelObject.matrixWorld)
-        const axisParameter = closestAxisParameterToRay(midpointWorld, worldUp, ray)
-        const axisPoint = midpointWorld.clone().addScaledVector(worldUp, axisParameter)
-        currentY = spatialDragLocalY(axisPoint, worldToLocal)
-      } else {
-        if (!plane) return
-        const intersection = new Vector3()
-        if (!intersectSpatialDragPlane(ray, plane, intersection)) return
-        currentY = spatialDragLocalY(intersection, worldToLocal)
-      }
-      const newHeight = Math.max(MIN_WALL_HEIGHT, initialHeight + (currentY - initialY))
-      if (Math.abs(newHeight - pendingHeight) < 1e-6) return
-      pendingHeight = newHeight
-      useLiveNodeOverrides.getState().set(wallId, { height: newHeight })
-      useScene.getState().markDirty(wallId)
-    }
-
-    const cleanup = () => {
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      window.removeEventListener('pointercancel', onCancel)
-      window.removeEventListener('keydown', onKeyDown, true)
-      releaseSpatialCapture?.()
-      releaseSpatialCapture = null
-      if (document.body.style.cursor === 'ns-resize') {
-        document.body.style.cursor = ''
-      }
-      useScene.temporal.getState().resume()
-      useInteractionScope.getState().endIf((sc) => sc.kind === 'handle-drag')
-      useViewer.getState().setInputDragging(false)
-      dragCleanupRef.current = null
-    }
-    const onUp = () => {
-      swallowNextClick()
-      sfxEmitter.emit('sfx:item-place')
-      // Commit: write the final override-merged value to zustand once
-      // (tracked, undoable), then drop the override so the renderer
-      // falls back to the scene store.
-      useScene.temporal.getState().resume()
-      if (pendingHeight !== initialHeight) {
-        useScene.getState().updateNode(wallId, { height: pendingHeight })
-      }
-      useLiveNodeOverrides.getState().clear(wallId)
-      useScene.getState().markDirty(wallId)
-      cleanup()
-    }
-    const onCancel = () => {
-      markGestureCancelled()
-      // Revert: drop the override, mark dirty so the geometry rebuilds
-      // against the original scene height.
-      useLiveNodeOverrides.getState().clear(wallId)
-      useScene.getState().markDirty(wallId)
-      cleanup()
-    }
-
-    // Escape / ⌘Z abort the drag — capture phase so they win over the global
-    // use-keyboard arms (⌘Z must never history-jump under a live pointer).
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' && !isHistoryShortcut(e)) return
-      e.preventDefault()
-      e.stopPropagation()
-      swallowNextClick()
-      onCancel()
-    }
-
-    dragCleanupRef.current = onCancel
-    if (spatialPointerId && spatialRay) {
-      releaseSpatialCapture = spatialPointerInput.capture(spatialPointerId, {
-        onMove: (ray) => {
-          spatialRay.copy(ray)
-          applyRay(spatialRay)
-        },
-        onRelease: onUp,
-        onCancel,
-      })
-    } else {
-      window.addEventListener('pointermove', onMove)
-      window.addEventListener('pointerup', onUp)
-      window.addEventListener('pointercancel', onCancel)
-    }
-    window.addEventListener('keydown', onKeyDown, true)
-  }
-
-  return (
-    <group position={[midX, handleY, midZ]} rotation={[0, wallAngle, 0]}>
-      <group rotation={[0, Math.PI / 2, Math.PI / 2]}>
-        <InvisibleHandleHitArea
-          geometry={hitGeometry}
-          material={hitMaterial}
-          onPointerDown={activateHeightResize}
-          onPointerEnter={(event) => {
-            event.stopPropagation()
-            setIsHovered(true)
-            document.body.style.cursor = 'ns-resize'
-          }}
-          onPointerLeave={(event) => {
-            event.stopPropagation()
-            setIsHovered(false)
-            if (document.body.style.cursor === 'ns-resize') {
-              document.body.style.cursor = ''
-            }
-          }}
-          scale={baseScale}
-        />
-        <mesh
-          // Pass geometry as a prop (not `<primitive attach="geometry">`): with
-          // `frustumCulled={false}` the attach path draws R3F's empty default
-          // geometry on the first frame and WebGPU flags "Vertex buffer slot 0
-          // ... was not set".
-          frustumCulled={false}
-          geometry={arrowGeometry}
-          material={arrowMaterial}
-          raycast={NO_RAYCAST}
-          renderOrder={1002}
-          scale={scale}
-        />
-      </group>
-    </group>
   )
 }
 

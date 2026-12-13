@@ -14,6 +14,8 @@ export type GeometryBounds = readonly [number, number, number, number, number, n
 
 export interface PlainGeometryInput<N = AnyNode, D extends JsonValue = JsonValue> {
   node: N
+  /** Optional closed vertical slice, in result coordinates, for band-aware builders. */
+  band?: readonly [number, number]
   detail: GeometryDetail
   /** Already resolved data only: no scene store, resolver functions or rendering objects. */
   deps: D
@@ -61,7 +63,7 @@ export interface PlainMeshPart {
   uvs2?: Float32Array
   indices?: Uint16Array | Uint32Array
   /** One column-major local matrix per instance; shared vertex buffers stay unexpanded. */
-  instanceMatrices?: Float32Array
+  instanceMatrices?: Float32Array | Float64Array
   /** Full semantic address per instance, independent of its draw index. */
   instanceKeys?: readonly string[]
   subId?: string

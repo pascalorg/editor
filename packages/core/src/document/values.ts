@@ -1,5 +1,11 @@
+import { placementRowEdit } from '../lib/placement-table'
+import type { PlacementTable } from '../schema/nodes/element'
 import type { AnyNode, AnyNodeId } from '../schema/types'
-import { readSceneNodeField, writeSceneNodeField } from '../store/scene-annotations'
+import {
+  readSceneNodeField,
+  writeSceneNodeField,
+  writeSceneNodeFields,
+} from '../store/scene-annotations'
 import type { SceneNodePatch } from '../store/use-scene'
 import { areSemanticValuesEqual } from '../utils/semantic-equal'
 export const equal = areSemanticValuesEqual
@@ -7,6 +13,7 @@ export const equal = areSemanticValuesEqual
 /** Reuse equal serialized subtrees without changing either owned input. */
 export function shareEqual<T>(previous: T, next: T): T {
   if (Object.is(previous, next)) return previous
+  if (placementRowEdit(previous, next) !== undefined) return next
   if (!previous || !next || typeof previous !== 'object' || typeof next !== 'object') return next
   if (Array.isArray(previous) !== Array.isArray(next)) return next
   if (
@@ -15,19 +22,30 @@ export function shareEqual<T>(previous: T, next: T): T {
       Object.getPrototypeOf(next) !== Object.prototype)
   )
     return next
+  if (Array.isArray(previous) && Array.isArray(next)) {
+    let result: unknown[] = next
+    let same = previous.length === next.length
+    for (let i = 0; i < next.length; i++) {
+      const value = shareEqual(previous[i], next[i])
+      same &&= Object.is(value, previous[i])
+      if (!Object.is(value, next[i])) {
+        if (result === next) result = next.slice()
+        result[i] = value
+      }
+    }
+    return (same ? previous : result) as T
+  }
   const before = previous as Record<string, unknown>
   const after = next as Record<string, unknown>
   const keys = Object.keys(after)
   let same = Object.keys(before).length === keys.length
-  if (Array.isArray(previous) && Array.isArray(next)) same &&= previous.length === next.length
   let result = after
   for (const key of keys) {
     const present = Object.hasOwn(before, key)
     const value = present ? shareEqual(before[key], after[key]) : after[key]
     same &&= present && Object.is(value, before[key])
     if (!Object.is(value, after[key])) {
-      if (result === after)
-        result = (Array.isArray(next) ? next.slice() : { ...after }) as Record<string, unknown>
+      if (result === after) result = { ...after }
       Object.defineProperty(result, key, {
         value,
         enumerable: true,
@@ -77,7 +95,44 @@ export function nodeFields(before: AnyNode, after: AnyNode): SceneNodePatch {
   const a = before as Record<string, unknown>
   const b = after as Record<string, unknown>
   for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
-    if (!Object.hasOwn(b, key)) removeFields.push(key)
+    if (
+      key === 'placements' &&
+      Array.isArray((a[key] as PlacementTable | undefined)?.rows) &&
+      Array.isArray((b[key] as PlacementTable | undefined)?.rows)
+    ) {
+      const beforeTable = a[key] as PlacementTable
+      const afterTable = b[key] as PlacementTable
+      if (beforeTable === afterTable) continue
+      const unknown = new Set([...Object.keys(beforeTable), ...Object.keys(afterTable)])
+      for (const field of ['rows', 'generator', 'retainedOverrides']) unknown.delete(field)
+      if (
+        [...unknown].some(
+          (field) =>
+            !equal(
+              (beforeTable as Record<string, unknown>)[field],
+              (afterTable as Record<string, unknown>)[field],
+            ) || Object.hasOwn(beforeTable, field) !== Object.hasOwn(afterTable, field),
+        )
+      ) {
+        data[key] = afterTable
+        continue
+      }
+      for (const field of ['generator', 'retainedOverrides'] as const) {
+        if (equal(beforeTable[field], afterTable[field])) continue
+        if (!Object.hasOwn(afterTable, field)) removeFields.push(`placements.${field}`)
+        else data[`placements.${field}`] = afterTable[field]
+      }
+      const rowEdit =
+        placementRowEdit(beforeTable, afterTable) ?? placementRowEdit(afterTable, beforeTable)
+      const start = rowEdit ?? 0
+      const end = rowEdit === undefined ? afterTable.rows.length : rowEdit + 1
+      for (let i = start; i < end; i++) {
+        if (!equal(beforeTable.rows[i], afterTable.rows[i]))
+          data[`placements.rows.${i}`] = afterTable.rows[i]
+      }
+      if (beforeTable.rows.length !== afterTable.rows.length)
+        data['placements.rows.length'] = afterTable.rows.length
+    } else if (!Object.hasOwn(b, key)) removeFields.push(key)
     else if (
       !Object.hasOwn(a, key) ||
       !equal(readSceneNodeField(a, key), readSceneNodeField(b, key))
@@ -97,15 +152,17 @@ export function updateFields(
   data: Record<string, unknown>,
   remove: readonly string[],
 ): AnyNode {
-  let result = { ...node } as Record<string, unknown>
-  for (const [field, value] of Object.entries(data)) {
-    if (field === 'source.images') continue
-    result = writeSceneNodeField(result, field, value, true) ?? result
-  }
+  const { 'source.images': images, ...fields } = data
+  let result = writeSceneNodeFields(
+    node as Record<string, unknown>,
+    fields,
+    remove.filter((field) => field !== 'source.images'),
+  )
+  if (!result) throw new Error('Invalid scene node fields')
   if (Object.hasOwn(data, 'source.images'))
-    result.source = { ...(result.source as object), images: data['source.images'] }
-  for (const field of remove)
-    result = writeSceneNodeField(result, field, undefined, false) ?? result
+    result = { ...result, source: { ...(result.source as object), images } }
+  if (remove.includes('source.images'))
+    result = writeSceneNodeField(result, 'source.images', undefined, false) ?? result
 
   return result as AnyNode
 }
@@ -129,4 +186,33 @@ export function readonlySet<T>(values: Iterable<T>): ReadonlySet<T> {
     },
   })
   return result
+}
+
+/** A load owns plain data in small steps, including large placement tables and child arrays. */
+export function* copyLoadValue<T>(
+  value: T,
+  seen = new WeakMap<object, unknown>(),
+): Generator<void, T> {
+  if (!value || typeof value !== 'object') {
+    if (typeof value === 'function' || typeof value === 'symbol')
+      throw new DOMException('Snapshot contains an uncloneable value', 'DataCloneError')
+    return value
+  }
+  if (seen.has(value)) return seen.get(value) as T
+  const proto = Object.getPrototypeOf(value)
+  if (!Array.isArray(value) && proto !== Object.prototype && proto !== null)
+    return freeze(structuredClone(value))
+  const copy = (Array.isArray(value) ? new Array(value.length) : {}) as Record<string, unknown>
+  seen.set(value, copy)
+  for (const key of Object.keys(value)) {
+    const child = yield* copyLoadValue((value as Record<string, unknown>)[key], seen)
+    Object.defineProperty(copy, key, {
+      value: child,
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    })
+    yield
+  }
+  return Object.freeze(copy) as T
 }

@@ -1,4 +1,5 @@
 import { storedPlacementFrame, ZoneNode as ZoneNodeSchema } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { polygonMeasurementFeatures } from '../shared/polygon-measurement'
 import { buildZoneFloorplan } from './floorplan'
@@ -8,7 +9,7 @@ import { ZoneNode } from './schema'
 export const zoneRenderDefinition: NodeRenderDefinition<typeof ZoneNode> & { kind: 'zone' } = {
   kind: 'zone',
   extensions: { 'pascal:viewer': { family: null } },
-  schemaVersion: 2,
+  schemaVersion: FAMILY_VERSIONS['zone'],
   schema: ZoneNode,
   frame: storedPlacementFrame,
   category: 'site',

@@ -415,8 +415,8 @@ export function EditorCommands() {
         keywords: ['export', 'download', 'json', 'save', 'data'],
         execute: () =>
           run(() => {
-            const { nodes, rootNodeIds } = getSavedSceneDocument()
-            const blob = new Blob([JSON.stringify({ nodes, rootNodeIds }, null, 2)], {
+            const { nodes, rootNodeIds, familyVersions, quarantine } = getSavedSceneDocument()
+            const blob = new Blob([JSON.stringify({ nodes, rootNodeIds, ...(familyVersions ? { familyVersions } : {}), ...(quarantine ? { quarantine } : {}) }, null, 2)], {
               type: 'application/json',
             })
             const url = URL.createObjectURL(blob)

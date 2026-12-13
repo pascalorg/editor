@@ -1,4 +1,4 @@
-import type { AnyNode, StructuralGridNode } from '@pascal-app/core'
+import type { StructuralGridNode } from '@pascal-app/core'
 
 export type StructuralGridPoint = readonly [x: number, z: number]
 
@@ -14,17 +14,6 @@ export const STRUCTURAL_GRID_SNAP_DISTANCE_M = 0.25
 export const STRUCTURAL_GRID_REFERENCE_TOLERANCE_M = 0.02
 
 const EPSILON = 1e-9
-
-export function collectStructuralGridAxes(
-  nodes: Readonly<Record<string, AnyNode>>,
-  levelId: string | null | undefined,
-): StructuralGridNode[] {
-  if (!levelId) return []
-  return Object.values(nodes).filter(
-    (node): node is StructuralGridNode =>
-      node.type === 'structural-grid' && node.parentId === levelId && node.visible !== false,
-  )
-}
 
 export function formatStructuralGridReference(axes: readonly StructuralGridNode[]): string {
   const labels = [...new Set(axes.map((axis) => axis.label.trim()).filter(Boolean))]

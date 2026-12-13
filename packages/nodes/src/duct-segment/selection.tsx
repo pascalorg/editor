@@ -16,6 +16,7 @@ import {
   sceneRegistry,
   useLiveNodeOverrides,
   useScene,
+  withPortTopologyLinks,
 } from '@pascal-app/core'
 import {
   AXIS_MOVE_DRAG_LABEL,
@@ -60,6 +61,7 @@ import {
   planFittingEndpointReaim,
 } from '../shared/fitting-endpoint-reaim'
 import { useHandleDragScope } from '../shared/handle-drag-scope'
+import { endpointLinkUpdates } from '../shared/linked-port'
 import { DuctSegmentGhost, FittingGhost } from '../shared/mep-ghost'
 import { hideNodeForPreview } from '../shared/node-batch/release'
 import { DUCT_PORT_SYSTEMS } from '../shared/port-systems'
@@ -281,6 +283,7 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
     // final commit must omit elbow / connectivity updates. Tracked live so
     // `onUp` knows what the last frame did.
     detached: boolean
+    snapTarget?: { nodeId: AnyNodeId; id: string }
   } | null>(null)
 
   const makeRay = (clientX: number, clientY: number) => {
@@ -554,7 +557,13 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
     // branch collar (run legs fixed, branch lean adapts), the fitting swings
     // to follow the drag. Detected once against a drag-start snapshot.
     const fittingEndpoint: FittingEndpoint | null = isEndpoint
-      ? detectFittingEndpoint('duct-segment', initialPath, index, useScene.getState().nodes)
+      ? detectFittingEndpoint(
+          'duct-segment',
+          initialPath,
+          index,
+          useScene.getState().nodes,
+          duct.id,
+        )
       : null
     const partnerId = fittingEndpoint?.fitting.metadata?.altJoint
       ? ((fittingEndpoint.fitting.metadata.partnerIds as string[] | undefined)?.find(
@@ -562,6 +571,13 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
         ) as AnyNodeId | undefined)
       : undefined
     const partner = partnerId ? useScene.getState().nodes[partnerId] : undefined
+    const snapPorts = collectScenePorts({
+      excludeNodeId: duct.id,
+      levelId: (findLevelAncestorId(duct.id, useScene.getState().nodes) ?? undefined) as
+        | AnyNodeId
+        | undefined,
+      systems: DUCT_PORT_SYSTEMS,
+    })
     const onMove = (event: PointerEvent) => {
       const drag = dragRef.current
       if (!drag) return
@@ -612,24 +628,18 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
         }
       }
       if (!next) return
+      drag.snapTarget = undefined
       // Port re-mate for any endpoint arrow — the along-/across-run drags AND
       // the length-preserving swings all snap onto a nearby typed port so a
       // loose run can be mated onto a fitting after the fact (the swing's fixed
       // radius yields to the port). Stays available while detaching or
       // free-dragging; suppressed only while a fitting is actively re-aiming.
       if (isEndpoint && (detached || !drag.fittingEndpoint)) {
-        const port = findNearestPortXZ(
-          [next[0], next[1], next[2]],
-          collectScenePorts({
-            excludeNodeId: duct.id,
-            levelId: (findLevelAncestorId(duct.id, useScene.getState().nodes) ?? undefined) as
-              | AnyNodeId
-              | undefined,
-            systems: DUCT_PORT_SYSTEMS,
-          }),
-          PORT_SNAP_RADIUS_M,
-        )
-        if (port) next = [port.position[0], port.position[1], port.position[2]]
+        const port = findNearestPortXZ([next[0], next[1], next[2]], snapPorts, PORT_SNAP_RADIUS_M)
+        if (port) {
+          next = [port.position[0], port.position[1], port.position[2]]
+          drag.snapTarget = port
+        }
       }
       if (next[0] === drag.current[0] && next[1] === drag.current[1] && next[2] === drag.current[2])
         return
@@ -674,7 +684,18 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
               }
             : u,
         )
-        useScene.getState().updateNodes(finalWithTagStrip)
+        useScene
+          .getState()
+          .updateNodes(
+            endpointLinkUpdates(
+              useScene.getState().nodes,
+              finalWithTagStrip,
+              duct.id,
+              drag.index === 0 ? 'start' : 'end',
+              detached,
+              drag.snapTarget,
+            ),
+          )
       }
     }
 
@@ -1198,14 +1219,16 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
           ...plan.updates.filter((u) => scene.nodes[u.id]),
           ...followUpdates,
         ]
-        scene.applyNodeChanges({
-          create: minted.map((node) => ({ node, parentId })),
-          delete: [
-            ...mintedIds.filter((id) => scene.nodes[id]),
-            ...(plan.delete ?? []).filter((id) => scene.nodes[id]),
-          ],
-          update: updates,
-        })
+        scene.applyNodeChanges(
+          withPortTopologyLinks(useScene.getState().nodes, {
+            create: minted.map((node) => ({ node, parentId })),
+            delete: [
+              ...mintedIds.filter((id) => scene.nodes[id]),
+              ...(plan.delete ?? []).filter((id) => scene.nodes[id]),
+            ],
+            update: updates,
+          }),
+        )
         ensureSceneObjectsVisible([
           ...minted.map((node) => node.id as AnyNodeId),
           ...updates.map((update) => update.id),
@@ -1226,10 +1249,12 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
             .filter((b) => b.id !== (duct.id as AnyNodeId) && scene.nodes[b.id])
             .map((b) => ({ id: b.id, data: b.data as Partial<AnyNode> })),
         ]
-        scene.applyNodeChanges({
-          delete: mintedIds.filter((id) => scene.nodes[id]),
-          update: updates,
-        })
+        scene.applyNodeChanges(
+          withPortTopologyLinks(useScene.getState().nodes, {
+            delete: mintedIds.filter((id) => scene.nodes[id]),
+            update: updates,
+          }),
+        )
         ensureSceneObjectsVisible(updates.map((update) => update.id))
       } else {
         // Plain translate, or a horizontal connected slide that can be
@@ -1255,13 +1280,15 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
             },
             ...translationPlan.updates,
           ]
-          scene.applyNodeChanges({
-            create: created.map((node) => ({
-              node: node as AnyNode,
-              parentId,
-            })),
-            update: updates,
-          })
+          scene.applyNodeChanges(
+            withPortTopologyLinks(useScene.getState().nodes, {
+              create: created.map((node) => ({
+                node: node as AnyNode,
+                parentId,
+              })),
+              update: updates,
+            }),
+          )
           ensureSceneObjectsVisible([
             ...created.map((node) => node.id as AnyNodeId),
             ...updates.map((update) => update.id),

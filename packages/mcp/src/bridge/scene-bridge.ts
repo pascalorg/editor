@@ -140,6 +140,8 @@ export class SceneBridge {
     // Deep-clone so callers can't mutate store state directly.
     return JSON.parse(
       JSON.stringify({
+        familyVersions: state.familyVersions,
+        quarantine: state.quarantine,
         nodes: reader.nodes,
         rootNodeIds: this.getRootNodeIds(),
         collections: reader.collections ?? {},
@@ -206,6 +208,8 @@ export class SceneBridge {
     // whose plugin isn't installed — so plugin state has to be in place by
     // then or plugin-owned nodes never get validated.
     this.setScene(nodes as Record<AnyNodeId, AnyNode>, rootNodeIds as AnyNodeId[], {
+      familyVersions: obj.familyVersions as NonNullable<SetSceneExtra>['familyVersions'],
+      quarantine: obj.quarantine as NonNullable<SetSceneExtra>['quarantine'],
       ...(collections && { collections }),
       ...(materials && { materials }),
       ...(installedPlugins && { installedPlugins, hasExplicitPluginInstallState: true }),

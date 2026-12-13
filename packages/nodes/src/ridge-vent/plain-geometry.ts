@@ -32,14 +32,18 @@ export function ridgeVentSegmentLocalPose(node: RidgeVentNode, segment?: RoofSeg
   const nodePosition = node.position ?? [0, 0, 0]
   const rotationY = node.rotation ?? 0
   const snap =
-    segment && Math.abs(rotationY) < 1e-5
+    segment && !node.surfaceBinding && Math.abs(rotationY) < 1e-5
       ? resolveRidgeSnap(segment, nodePosition[0] ?? 0, nodePosition[2] ?? 0)
       : null
   const ridgeX = snap ? snap.localX : (nodePosition[0] ?? 0)
   const ridgeZ = snap ? snap.localZ : (nodePosition[2] ?? 0)
   const baseY = segment ? getRoofTopSurfaceY(ridgeX, ridgeZ, segment) : 0
   const yOffset = Math.max(-2, Math.min(2, nodePosition[1] ?? 0))
-  const ridgeY = segment ? baseY + RIDGE_LIFT + yOffset : yOffset
+  const ridgeY = node.surfaceBinding
+    ? nodePosition[1] + RIDGE_LIFT
+    : segment
+      ? baseY + RIDGE_LIFT + yOffset
+      : yOffset
   const position: [number, number, number] = [ridgeX, ridgeY, ridgeZ]
   const effectiveNode: RidgeVentNode = {
     ...node,

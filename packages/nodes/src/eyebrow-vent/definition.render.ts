@@ -1,10 +1,8 @@
-import {
-  EyebrowVentNode as EyebrowVentNodeSchema,
-  eyebrowVentSlots,
-  storedPlacementFrame,
-} from '@pascal-app/core'
+import { EyebrowVentNode as EyebrowVentNodeSchema, eyebrowVentSlots } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
+import { slopeSeatedFrame } from '../shared/roof-hosted-frames'
 import { buildEyebrowVentFloorplan } from './floorplan'
 import { EyebrowVentNode } from './schema'
 
@@ -13,9 +11,9 @@ export const eyebrowVentRenderDefinition: NodeRenderDefinition<typeof EyebrowVen
 } = {
   kind: 'eyebrow-vent',
   extensions: { 'pascal:viewer': { family: 'roof-services' } },
-  schemaVersion: 3,
+  schemaVersion: FAMILY_VERSIONS['eyebrow-vent'],
   schema: EyebrowVentNode,
-  frame: storedPlacementFrame,
+  frame: slopeSeatedFrame,
   category: 'structure',
   surfaceRole: 'roof',
   defaults: () => {
@@ -27,6 +25,15 @@ export const eyebrowVentRenderDefinition: NodeRenderDefinition<typeof EyebrowVen
     return rest
   },
   capabilities: {
+    movable: { axes: ['x', 'z'], gridSnap: true },
+    alignmentFootprint: (node) => {
+      const n = node as EyebrowVentNode
+      return {
+        shape: 'box',
+        dimensions: [n.width, n.height, n.depth],
+        rotation: [0, n.rotation, 0],
+      }
+    },
     exterior: true,
     slots: eyebrowVentSlots,
     selectable: { hitVolume: 'bbox' },

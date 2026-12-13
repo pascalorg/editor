@@ -1,11 +1,16 @@
 import { EXISTING_REFERENCES, METADATA_REFERENCES } from '../contracts/reference-inventory'
+import { supportsIntent } from '../intent/bindings'
+import { positionCopiedNode, remapCopiedBindings } from '../intent/copy'
+import { ancestorOfKind } from '../intent/resolver'
 import {
   remapConstructionDimensionReferences,
   remapMeasurementReferences,
 } from '../lib/measurement-geometry'
 import { remapSurfaceSupportReferences } from '../lib/surface-support-references'
 import { generateId } from '../schema/base'
+import { isElementNode } from '../schema/element-classes'
 import type { AnyNode, AnyNodeId } from '../schema/types'
+import { remapPortLinks } from '../services/port-links'
 import { remapElementReferences } from '../utils/clone-scene-graph'
 
 // Generic, opinion-free primitives the host app composes to implement
@@ -36,6 +41,38 @@ export type Subtree = {
 function extractIdPrefix(id: string): string {
   const i = id.indexOf('_')
   return i === -1 ? 'node' : id.slice(0, i)
+}
+
+/**
+ * Where a copied descendant goes when the copy is displaced. Level-space elements take the whole
+ * displacement. Parent-local parts (hosted or part of an assembly) move with their parent, so
+ * only a binding that pins them in level space needs the shift: a plan binding for X/Z, a base
+ * binding for height.
+ */
+function copiedPosition(
+  node: AnyNode,
+  displacement: number[] | undefined,
+  copiedIds: ReadonlySet<string>,
+): [number, number, number] | undefined {
+  if (!displacement || !supportsIntent(node) || !('position' in node)) return undefined
+  if ('surfaceBinding' in node && node.surfaceBinding)
+    return copiedIds.has(node.surfaceBinding.target)
+      ? undefined
+      : (node.position.map(
+          (value, axis) =>
+            value + (node.parentId && copiedIds.has(node.parentId) ? 0 : displacement[axis]!),
+        ) as [number, number, number])
+  const local = !isElementNode(node) || Boolean(node.hostedBy || node.partOf)
+  if (local && !('planBinding' in node && node.planBinding) && !(isElementNode(node) && node.base))
+    return undefined
+  return node.position.map((value, axis) => {
+    const pinned =
+      !local ||
+      (axis === 1
+        ? Boolean(isElementNode(node) && node.base)
+        : Boolean('planBinding' in node && node.planBinding))
+    return pinned ? value + displacement[axis]! : value
+  }) as [number, number, number]
 }
 
 function getChildIds(node: AnyNode): AnyNodeId[] {
@@ -79,6 +116,8 @@ export function collectSubtree(
 }
 
 export type CloneNodesIntoOptions = {
+  /** A batch may allocate identities once across several copied roots. */
+  idMap?: ReadonlyMap<AnyNodeId, AnyNodeId>
   /**
    * The id of the root node within `nodes` (i.e. the node whose
    * `parentId` becomes `parentId` in the destination instead of being
@@ -95,8 +134,8 @@ export type CloneNodesIntoOptions = {
   /**
    * Optional override for the cloned root's `position` (most placement
    * flows stamp the cursor / target point here). When omitted, the
-   * root's own `position` field is preserved verbatim. Descendants
-   * always keep their original positions — those are local to the root.
+   * root's own `position` field is preserved verbatim. Level-space and bound
+   * descendants receive the same displacement; parent-local positions stay unchanged.
    */
   position?: readonly [number, number, number]
 }
@@ -120,7 +159,7 @@ export type CloneNodesIntoResult = {
  *   2. Mint a fresh id for every node, preserving the prefix
  *      (`wall_…`, `door_…`, etc.) so logs and lookups stay readable.
  *   3. Rewrite `parentId`, `children[]` to use the fresh ids.
- *   4. Stamp `position` onto the root if provided.
+ *   4. Apply the requested root displacement to level-space and bound positions.
  *   5. Set the root's `parentId` to `opts.parentId` when supplied.
  *
  * Element relationships are remapped here; an element destination requires
@@ -134,10 +173,10 @@ export function cloneNodesInto(
   getDestination?: (id: AnyNodeId) => AnyNode | undefined,
 ): CloneNodesIntoResult {
   // Phase 1 — mint fresh ids for every node, preserving the prefix.
-  const idMap = new Map<AnyNodeId, AnyNodeId>()
+  const idMap = new Map<AnyNodeId, AnyNodeId>(opts.idMap)
   for (const node of nodes) {
     const prefix = extractIdPrefix(node.id)
-    idMap.set(node.id, generateId(prefix) as AnyNodeId)
+    if (!idMap.has(node.id)) idMap.set(node.id, generateId(prefix) as AnyNodeId)
   }
 
   const rootFreshId = idMap.get(opts.rootId)
@@ -174,16 +213,17 @@ export function cloneNodesInto(
         .filter((cid): cid is AnyNodeId => cid !== undefined)
     }
 
+    cloned = remapPortLinks(cloned, idMap)
     remapElementReferences(cloned, idMap)
     // A type remains a root definition, even when a caller supplies a destination parent.
     if (cloned.type === 'element-type') cloned.parentId = null
-    if (cloned.type === 'element' && original.id === opts.rootId && opts.parentId) {
+    if (isElementNode(cloned) && original.id === opts.rootId && opts.parentId) {
       const destination = getDestination?.(opts.parentId)
       if (/^(level|building|site)_/.test(opts.parentId)) {
         cloned.containedIn = opts.parentId as typeof cloned.containedIn
         delete cloned.partOf
         delete cloned.hostedBy
-      } else if (destination?.type === 'element') {
+      } else if (isElementNode(destination)) {
         cloned.containedIn = destination.containedIn
         if (cloned.hostedBy) {
           cloned.hostedBy.hostId = destination.id
@@ -224,33 +264,25 @@ export function cloneNodesInto(
       cloned = remapConstructionDimensionReferences(cloned, idMap)
     }
     if (original.id === opts.rootId) {
-      if (opts.position && cloned.type !== 'element-type') {
-        ;(cloned as { position: [number, number, number] }).position = [
-          opts.position[0],
-          opts.position[1],
-          opts.position[2],
-        ]
-      }
       root = cloned
     } else {
       out.push(cloned)
     }
   }
 
-  if (root?.type === 'element' && opts.parentId) {
+  if (isElementNode(root) && opts.parentId) {
     const internalIds = new Set(idMap.values())
     for (const node of out)
-      if (node.type === 'element') {
+      if (isElementNode(node)) {
         node.containedIn = root.containedIn
         if (node.partOf && !internalIds.has(node.partOf.assemblyId)) {
           const assembly = getDestination?.(node.partOf.assemblyId)
-          if (assembly?.type !== 'element' || assembly.containedIn !== node.containedIn)
+          if (!isElementNode(assembly) || assembly.containedIn !== node.containedIn)
             delete node.partOf
         }
         if (node.hostedBy && !internalIds.has(node.hostedBy.hostId)) {
           const host = getDestination?.(node.hostedBy.hostId)
-          if (host?.type !== 'element' || host.containedIn !== node.containedIn)
-            delete node.hostedBy
+          if (!isElementNode(host) || host.containedIn !== node.containedIn) delete node.hostedBy
         }
         node.parentId = node.hostedBy?.hostId ?? node.partOf?.assemblyId ?? node.containedIn
       }
@@ -259,7 +291,23 @@ export function cloneNodesInto(
     throw new Error('cloneNodesInto: root node missing after clone')
   }
 
-  return { rootId: rootFreshId, nodes: [root, ...out], idMap }
+  const copies = [root, ...out]
+  const copyMap = new Map(copies.map((node) => [node.id, node]))
+  const originals = new Map([...idMap].map(([source, copy]) => [copy, source]))
+  const get = (id: string) => copyMap.get(id) ?? getDestination?.(originals.get(id) ?? id)
+  const destinationBuilding = ancestorOfKind(get, root, 'building') ?? null
+  const displacement =
+    opts.position && 'position' in root
+      ? opts.position.map((value, axis) => value - root.position[axis]!)
+      : undefined
+  const copiedIds = new Set(idMap.values())
+  for (const node of copies) {
+    // Classify before remapping can freeze bindings and erase their coordinate intent.
+    const position = node === root ? opts.position : copiedPosition(node, displacement, copiedIds)
+    remapCopiedBindings(node, idMap, destinationBuilding, get)
+    if (position) positionCopiedNode(node, position, get)
+  }
+  return { rootId: rootFreshId, nodes: copies, idMap }
 }
 
 /**
@@ -312,4 +360,46 @@ function deleteReferenceField(target: unknown, path: string): void {
     if (container !== null && typeof container === 'object' && !Array.isArray(container))
       delete (container as Record<string, unknown>)[field]
   }
+}
+
+const NODE_REFERENCES = [...EXISTING_REFERENCES, ...METADATA_REFERENCES].filter(
+  (row) =>
+    row.namespace === 'node' &&
+    row.kind !== '#scene' &&
+    row.extractor === 'path' &&
+    row.path !== 'children[]' &&
+    !row.path.startsWith('metadata.authorScene'),
+)
+
+function readReferenceIds(source: unknown, path: string): string[] {
+  const segments = path.replace(/\[\]/g, '.[]').split('.')
+  let current: unknown[] = [source]
+  for (const segment of segments) {
+    current = current.flatMap((value) => {
+      if (value === null || typeof value !== 'object') return []
+      if (segment === '[]') return Array.isArray(value) ? value : []
+      if (segment === '@key') return Array.isArray(value) ? [] : Object.keys(value)
+      if (segment === '*') return Array.isArray(value) ? [] : Object.values(value)
+      return [(value as Record<string, unknown>)[segment]]
+    })
+  }
+  return current.filter((value): value is string => typeof value === 'string')
+}
+
+/**
+ * Whether `node` holds any inventoried node-namespace reference to `targetId`
+ * (excluding structural `children[]` lists and author-scene bookkeeping).
+ */
+export function nodeReferencesTarget(
+  node: AnyNode,
+  targetId: string,
+  targetKind?: string,
+): boolean {
+  if (node.id === targetId) return false
+  for (const row of NODE_REFERENCES) {
+    if (row.kind !== '*' && row.kind !== node.type) continue
+    if (targetKind && row.targetKinds && !row.targetKinds.includes(targetKind)) continue
+    if (readReferenceIds(node, row.path).includes(targetId)) return true
+  }
+  return false
 }

@@ -1,4 +1,5 @@
 import { BuildingNode as BuildingNodeSchema, storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { BuildingNode } from './schema'
 
@@ -7,7 +8,7 @@ export const buildingRenderDefinition: NodeRenderDefinition<typeof BuildingNode>
 } = {
   kind: 'building',
   extensions: { 'pascal:viewer': { family: null } },
-  schemaVersion: 3,
+  schemaVersion: FAMILY_VERSIONS['building'],
   schema: BuildingNode,
   frame: storedPlacementFrame,
   category: 'site',
@@ -17,6 +18,7 @@ export const buildingRenderDefinition: NodeRenderDefinition<typeof BuildingNode>
     return rest
   },
   capabilities: {
+    movable: { axes: ['x', 'z'], gridSnap: true },
     exterior: false,
     // Building is a container — sidebar / building switcher drive
     // selection, never 3D click. Same reasoning as `level` / `site`.
@@ -24,6 +26,9 @@ export const buildingRenderDefinition: NodeRenderDefinition<typeof BuildingNode>
     deletable: false,
     floorplanLevelContainer: true,
     presettable: false,
+    // Its origin is far from its content: R/T and the rotate gizmo turn it
+    // about the centre of its bounds.
+    rotatable: { axes: ['y'], pivot: 'bounds' },
   },
   // No dirty consumer rebuilds this kind — see NodeDefinition.dirtyTracking.
   dirtyTracking: false,

@@ -3,7 +3,7 @@ import { SiteNode, sceneRegistry, useScene } from '@pascal-app/core'
 import { create } from '@react-three/test-renderer'
 import { createElement } from 'react'
 import { Group } from 'three'
-import { SceneReadyTracker } from '../components/viewer'
+import { pendingFrameWork, pendingSceneBuildCount, SceneReadyTracker } from '../components/viewer'
 import * as roofBuilds from '../systems/roof/roof-system'
 import {
   isOverflowPercentile,
@@ -14,6 +14,8 @@ import {
   type ViewportTelemetryEvent,
   type ViewportWindowEvent,
 } from '../telemetry'
+import { PERF_OVERLAY_ENABLED } from './gpu-perf'
+import { pendingSceneWork, scenePendingWork } from './perf-pending-work'
 import { createViewportBuildProbe } from './viewport-build-probe'
 import {
   type ViewportInputOptions,
@@ -323,4 +325,43 @@ describe('scene load', () => {
       globals.IS_REACT_ACT_ENVIRONMENT = previousAct
     }
   })
+})
+
+test('production readiness and capture counts wait for pending scene work without telemetry', async () => {
+  expect(PERF_OVERLAY_ENABLED).toBe(false)
+  const previous = useScene.getState()
+  const site = SiteNode.parse({})
+  useScene.setState({ nodes: { [site.id]: site }, rootNodeIds: [site.id], dirtyNodes: new Set() })
+  sceneRegistry.nodes.set(site.id, new Group())
+  globalThis.cancelAnimationFrame ??= () => {}
+  const globals = globalThis as Record<string, unknown>
+  const previousAct = globals.IS_REACT_ACT_ENVIRONMENT
+  globals.IS_REACT_ACT_ENVIRONMENT = true
+  const pending = pendingSceneWork('treatment-test')
+  pending.set(true)
+  pending.set(true)
+  expect(scenePendingWork.size).toBe(1)
+  const ready: boolean[] = []
+  const renderer = await create(
+    createElement(SceneReadyTracker, {
+      sceneReadyKey: 'treatments',
+      onSceneReadyChange: (value: boolean) => ready.push(value),
+    }),
+  )
+  try {
+    expect(pendingSceneBuildCount()).toBeGreaterThan(0)
+    expect(pendingFrameWork()).toBeGreaterThan(0)
+    await renderer.advanceFrames(200, 0.02)
+    expect(ready).toEqual([false])
+    pending.set(false)
+    expect(pendingSceneBuildCount()).toBe(0)
+    await renderer.advanceFrames(2, 0.02)
+    expect(ready).toEqual([false, true])
+  } finally {
+    pending.set(false)
+    await renderer.unmount()
+    globals.IS_REACT_ACT_ENVIRONMENT = previousAct
+    sceneRegistry.nodes.delete(site.id)
+    useScene.setState(previous, true)
+  }
 })

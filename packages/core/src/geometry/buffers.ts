@@ -233,7 +233,9 @@ export function validateGeometryResult(result: PlainGeometryResult): void {
     }
     if (part.instanceMatrices) {
       check(
-        part.instanceMatrices instanceof Float32Array && part.instanceMatrices.length % 16 === 0,
+        (part.instanceMatrices instanceof Float32Array ||
+          part.instanceMatrices instanceof Float64Array) &&
+          part.instanceMatrices.length % 16 === 0,
         'invalid instance matrices',
       )
       for (let i = 0; i < part.instanceMatrices.length; i += 16)

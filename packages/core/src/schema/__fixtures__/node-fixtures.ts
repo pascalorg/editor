@@ -1,7 +1,8 @@
 import { z } from 'zod'
 import { shelfRecipe } from '../../procedural-items/fixtures'
+import { FREE_ELEMENT_CLASSES } from '../element-classes'
 import * as schema from '../index'
-import { AnyNode, type AnyNodeType, nodeKindOf } from '../types'
+import { AnyNode, type AnyNodeType, nodeKindsOf } from '../types'
 
 /**
  * Minimal valid instances of every node kind, built from the kinds' own
@@ -91,18 +92,24 @@ export const NODE_REQUIRED_FIELDS: Record<string, Record<string, unknown>> = {
   },
 }
 
+for (const kind of FREE_ELEMENT_CLASSES)
+  NODE_REQUIRED_FIELDS[kind] = { type: kind, id: `${kind}_fixture`, containedIn: null }
+
 /** Every kind `AnyNode` discriminates on. */
-export const NODE_KINDS: AnyNodeType[] = AnyNode.options.map(nodeKindOf)
+export const NODE_KINDS: AnyNodeType[] = AnyNode.options.flatMap(nodeKindsOf)
 
 /** A node schema as authored — discriminator still wrapped by `nodeType()`. */
 export type AuthoredNodeSchema = z.ZodObject<
-  { type: z.ZodDefault<z.ZodLiteral<string>> } & z.core.$ZodLooseShape
+  { type: z.ZodDefault<z.ZodLiteral<string>> | z.ZodEnum } & z.core.$ZodLooseShape
 >
 
 export function isAuthoredNodeSchema(value: unknown): value is AuthoredNodeSchema {
   if (!(value instanceof z.ZodObject)) return false
   const discriminator = (value.shape as Record<string, unknown>).type
-  return discriminator instanceof z.ZodDefault && discriminator.unwrap() instanceof z.ZodLiteral
+  return (
+    discriminator instanceof z.ZodEnum ||
+    (discriminator instanceof z.ZodDefault && discriminator.unwrap() instanceof z.ZodLiteral)
+  )
 }
 
 let authored: Map<string, AuthoredNodeSchema> | undefined
@@ -114,7 +121,10 @@ export function authoredNodeSchemas(): Map<string, AuthoredNodeSchema> {
   authored = new Map()
   for (const exported of Object.values(schema)) {
     if (!isAuthoredNodeSchema(exported)) continue
-    authored.set(exported.shape.type.unwrap().value, exported)
+    const discriminator = exported.shape.type
+    if (discriminator instanceof z.ZodEnum) {
+      for (const kind of discriminator.options) authored.set(kind, exported)
+    } else authored.set(discriminator.unwrap().value, exported)
   }
   return authored
 }

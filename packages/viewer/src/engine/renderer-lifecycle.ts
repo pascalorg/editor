@@ -9,6 +9,7 @@ import {
   type RendererCapabilityCanvas,
   type RendererPowerPreference,
 } from '../lib/renderer-capability'
+import { shareBatchBuilds } from '../lib/shared-batch-builds'
 import { installTextureNodeNullGuard } from '../lib/texture-node-guard'
 import type {
   EngineBackend,
@@ -274,6 +275,7 @@ export async function acquireEngineRenderer(
   }
 
   installEngineEmptyDrawGuard(renderer)
+  shareBatchBuilds(renderer)
   if (supportsKtx2Detection(renderer)) ensureKtx2Support(renderer)
   if (
     options.trackTimestamp !== false &&

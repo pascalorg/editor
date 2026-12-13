@@ -8,7 +8,6 @@ import {
   FIBER_CEMENT,
   faceOnLine,
   formatLinearMeasurement,
-  GROUND_SUPPORT_ID,
   getClampedWallCurveOffset,
   getMaxWallCurveOffset,
   getWallCurveLength,
@@ -21,7 +20,6 @@ import {
   SIDING_LAP,
   STONE_VENEER_UNVERIFIED,
   STUCCO_3_COAT,
-  terrainSupportLift,
   useScene,
   WALL_ASSEMBLY_PRESETS,
   WALL_CHAIR_RAIL_DEFAULT,
@@ -45,6 +43,7 @@ import {
 import { useViewer } from '@pascal-app/viewer'
 import { resolveWallOpeningCeiling } from '../shared/wall-opening-ceiling'
 import { hasWallCurveBlockingChildren } from './curve-eligibility'
+import { wallBaseRepairPatch, wallFollowsLevelPatch } from './intent'
 import { buildWallLengthPatch } from './length-patch'
 import { railingWallRows } from './railing-wall-panel-model'
 
@@ -137,13 +136,7 @@ export function wallSettings(
 ): PanelRow[] {
   const rows: PanelRow[] = []
   const height = resolveWallOpeningCeiling(node, nodes, 0)
-  const repairBase = () => ({
-    supportOffset: undefined,
-    ...(node.supportSlabId === GROUND_SUPPORT_ID &&
-    !(node.parentId && terrainSupportLift(nodes, node.parentId, ...node.start) != null)
-      ? { supportSlabId: undefined }
-      : {}),
-  })
+  const repairBase = () => wallBaseRepairPatch(node, nodes)
   const number = (
     section: string,
     id: string,
@@ -218,17 +211,9 @@ export function wallSettings(
   const railing = node.wallType === 'railing'
   if (railing) rows.push(...railingWallRows(node, update))
   else {
-    choice(
-      'Dimensions',
-      'wall-top',
-      'Top',
-      node.height == null ? 'Follows level' : 'Custom height',
-      () =>
-        update(
-          node.height == null
-            ? { height: Math.max(0.1, height) }
-            : { height: undefined, ...repairBase() },
-        ),
+    const followsLevel = node.top == null && node.height == null
+    choice('Dimensions', 'wall-top', 'Top', followsLevel ? 'Follows level' : 'Custom height', () =>
+      update(followsLevel ? { height: Math.max(0.1, height) } : wallFollowsLevelPatch(node, nodes)),
     )
     if (node.height == null)
       choice('Dimensions', 'wall-height-auto', 'Current height', `${Number(height.toFixed(3))} m`)

@@ -1,15 +1,18 @@
+import { normalizeIncomingNode } from '../ingress/normalize-scene'
 import {
   elementContracts,
   resolveElementTransform,
   validateElementSurfaceFrame,
 } from '../lib/element-transform'
+import { placementIndex } from '../lib/placement-table'
 import { generateId } from '../schema/base'
 import type { BimClass } from '../schema/element-classes'
+import { bimClassOf, elementTypeFor, isElementNode } from '../schema/element-classes'
+import type { ElementLike } from '../schema/nodes/element'
 import {
   type AssemblyPartSpec,
   type ElementAddress,
   type ElementContracts,
-  ElementNode,
   type ElementNodeId,
   type ElementShapeSource,
   type ElementTypeId,
@@ -109,7 +112,7 @@ export type SetRepetitionOptions = {
 }
 
 export type SetRepetitionResult = {
-  node: ElementNode
+  node: ElementLike
   removedPlacementIds: string[]
   deletedHostedIds: ElementNodeId[]
   detachedHostedIds: ElementNodeId[]
@@ -125,7 +128,7 @@ export type PlacementOverride = {
 }
 
 export type OverridePlacementResult = {
-  node: ElementNode
+  node: ElementLike
   row: PlacementRow
   commit: DocumentCommit | null
 }
@@ -137,7 +140,7 @@ export type DetachPartOptions = {
 }
 
 export type DetachPartResult = {
-  node: ElementNode
+  node: ElementLike
   sourceId: ElementNodeId
   reanchoredOpeningIds: ElementNodeId[]
   commit: DocumentCommit | null
@@ -168,7 +171,7 @@ export type CutOpeningInput = {
   provenance?: Provenance
 }
 
-export type ElementOpResult<T extends ElementNode | ElementTypeNode> = {
+export type ElementOpResult<T extends ElementLike | ElementTypeNode> = {
   node: T
   commit: DocumentCommit | null
 }
@@ -436,7 +439,7 @@ function ancestorWorldMatrix(doc: SceneDocument, ancestorId: AnyNodeId | null): 
     params: {},
     slots: {},
     children: [],
-  } as unknown as ElementNode
+  } as unknown as ElementLike
   return resolveElementTransform(
     {
       get: (id) => (id === PROBE_NODE_ID ? probe : doc.get(id)),
@@ -528,8 +531,12 @@ export function varsFromSlotKey(slotKey: string | undefined): NameVars {
   return { slotKey }
 }
 
-function generatePlacementSlots(generator: PlacementGenerator): GeneratedSlot[] {
+function generatePlacementSlots(
+  generator: PlacementGenerator,
+  onlySlotKey?: string,
+): GeneratedSlot[] {
   const parsed = PlacementGenerator.parse(generator)
+  const requested = onlySlotKey === undefined ? undefined : varsFromSlotKey(onlySlotKey)
   if (parsed.kind === 'explicit') return []
   if (parsed.kind === 'linear') {
     const [ax, ay, az] = parsed.axis
@@ -547,7 +554,12 @@ function generatePlacementSlots(generator: PlacementGenerator): GeneratedSlot[] 
     const dir: Vec3 = [ax / len, ay / len, az / len]
     const step = hasPitch ? parsed.pitch! : parsed.count > 1 ? parsed.span! / (parsed.count - 1) : 0
     const slots: GeneratedSlot[] = []
-    for (let k = 0; k < parsed.count; k++) {
+    if (requested && (!onlySlotKey!.startsWith('i:') || requested.i === undefined)) return []
+    for (
+      let k = requested?.i ?? 0;
+      k < Math.min(parsed.count, requested ? requested.i! + 1 : parsed.count);
+      k++
+    ) {
       const offset =
         parsed.align === 'start'
           ? k * step
@@ -574,9 +586,18 @@ function generatePlacementSlots(generator: PlacementGenerator): GeneratedSlot[] 
     if (!Number.isFinite(parsed.pitchX) || !Number.isFinite(parsed.pitchZ))
       throw new Error('Grid placement generator pitch values must be finite')
     const slots: GeneratedSlot[] = []
-    let index = 0
-    for (let r = 0; r < parsed.countZ; r++) {
-      for (let c = 0; c < parsed.countX; c++) {
+    if (requested && (requested.r === undefined || requested.c === undefined)) return []
+    for (
+      let r = requested?.r ?? 0;
+      r < Math.min(parsed.countZ, requested ? requested.r! + 1 : parsed.countZ);
+      r++
+    ) {
+      for (
+        let c = requested?.c ?? 0;
+        c < Math.min(parsed.countX, requested ? requested.c! + 1 : parsed.countX);
+        c++
+      ) {
+        const index = r * parsed.countX + c
         const x =
           parsed.align === 'center'
             ? (c - (parsed.countX - 1) / 2) * parsed.pitchX
@@ -597,7 +618,6 @@ function generatePlacementSlots(generator: PlacementGenerator): GeneratedSlot[] 
             slotKey,
           }),
         })
-        index++
       }
     }
     return slots
@@ -612,7 +632,12 @@ function generatePlacementSlots(generator: PlacementGenerator): GeneratedSlot[] 
     throw new Error('Ellipse placement generator dimensions and angles must be finite')
   const sign = parsed.faceOutward ? 1 : -1
   const slots: GeneratedSlot[] = []
-  for (let k = 0; k < parsed.count; k++) {
+  if (requested && (!onlySlotKey!.startsWith('bay:') || requested.i === undefined)) return []
+  for (
+    let k = requested?.i ?? 0;
+    k < Math.min(parsed.count, requested ? requested.i! + 1 : parsed.count);
+    k++
+  ) {
     const theta = parsed.startAngle + (k * parsed.sweep) / parsed.count
     const x = parsed.rx * Math.cos(theta)
     const z = parsed.rz * Math.sin(theta)
@@ -955,9 +980,9 @@ function resolveTypeNode(tx: DocumentTx, typeId: ElementTypeId): ElementTypeNode
   return node
 }
 
-function resolveElementNode(tx: DocumentTx, nodeId: ElementNodeId): ElementNode {
+function resolveElementNode(tx: DocumentTx, nodeId: ElementNodeId): ElementLike {
   const node = tx.get(nodeId)
-  if (node?.type !== 'element') throw new Error(`Missing element: ${nodeId}`)
+  if (!isElementNode(node)) throw new Error(`Missing element: ${nodeId}`)
   return node
 }
 
@@ -973,7 +998,7 @@ function resolveContainedIn(
 
 function effectiveParamsForNode(
   type: ElementTypeNode | undefined,
-  node: ElementNode,
+  node: ElementLike,
   row?: PlacementRow,
 ): Record<string, ParamValue> {
   const out: Record<string, ParamValue> = {}
@@ -988,7 +1013,7 @@ function effectiveParamsForNode(
 
 function effectiveSlotsForNode(
   type: ElementTypeNode | undefined,
-  node: ElementNode,
+  node: ElementLike,
   row?: PlacementRow,
 ): Record<string, string> {
   const out: Record<string, string> = {}
@@ -1000,7 +1025,7 @@ function effectiveSlotsForNode(
 
 function effectiveParamsForPart(
   assemblyType: ElementTypeNode,
-  assemblyNode: ElementNode,
+  assemblyNode: ElementLike,
   row: PlacementRow,
   part: AssemblyPartSpec,
   partType: ElementTypeNode | undefined,
@@ -1022,7 +1047,7 @@ function effectiveParamsForPart(
 
 function effectiveSlotsForPart(
   assemblyType: ElementTypeNode,
-  assemblyNode: ElementNode,
+  assemblyNode: ElementLike,
   row: PlacementRow,
   part: AssemblyPartSpec,
   partType: ElementTypeNode | undefined,
@@ -1035,11 +1060,20 @@ function effectiveSlotsForPart(
   return out
 }
 
+function parseElement(bimClass: BimClass, data: Record<string, unknown>): ElementLike {
+  const type = elementTypeFor(bimClass)
+  return normalizeIncomingNode({
+    ...data,
+    id: data.id ?? generateId(type),
+    ...(type === bimClass ? { type } : { type, bimClass }),
+  }) as ElementLike
+}
+
 function buildElementNode(
   tx: DocumentTx,
   input: PlaceElementInput,
   placements?: PlacementTable,
-): ElementNode {
+): ElementLike {
   assertNoForbiddenFields(input as Record<string, unknown>, false)
   const type = input.typeId ? resolveTypeNode(tx, input.typeId) : undefined
   const bimClass = input.bimClass ?? type?.bimClass
@@ -1050,7 +1084,6 @@ function buildElementNode(
     id: input.id,
     name: input.name,
     parentId,
-    bimClass,
     predefinedType: input.predefinedType,
     containedIn,
     partOf: input.partOf,
@@ -1068,19 +1101,19 @@ function buildElementNode(
     metadata: input.metadata,
     provenance: input.provenance,
   })
-  return ElementNode.parse(candidate)
+  return parseElement(bimClass, candidate)
 }
 
 function hostedChildrenForPlacements(
   tx: Pick<DocumentReader, 'byParent'>,
   hostId: ElementNodeId,
   placementIds: ReadonlySet<string>,
-): ElementNode[] {
+): ElementLike[] {
   if (placementIds.size === 0) return []
-  const matches: ElementNode[] = []
+  const matches: ElementLike[] = []
   for (const child of tx.byParent(hostId)) {
     if (
-      child.type === 'element' &&
+      isElementNode(child) &&
       child.hostedBy?.hostId === hostId &&
       child.hostedBy.hostPlacementId !== undefined &&
       placementIds.has(child.hostedBy.hostPlacementId)
@@ -1186,11 +1219,11 @@ export function placeElement(
   doc: SceneDocument,
   input: PlaceElementInput,
   meta?: Partial<CommitMeta>,
-): ElementOpResult<ElementNode> {
+): ElementOpResult<ElementLike> {
   const { result, commit } = doc.transact(commitMeta('Place element', meta), (tx) => {
     const node = buildElementNode(tx, input)
     tx.createNode(node)
-    return tx.get(node.id) as ElementNode
+    return tx.get(node.id) as ElementLike
   })
   return { node: result, commit }
 }
@@ -1199,7 +1232,7 @@ export function placeElementSet(
   doc: SceneDocument,
   input: PlaceElementSetInput,
   meta?: Partial<CommitMeta>,
-): ElementOpResult<ElementNode> {
+): ElementOpResult<ElementLike> {
   const { result, commit } = doc.transact(commitMeta('Place element set', meta), (tx) => {
     const generator = PlacementGenerator.parse(input.generator)
     if (generator.kind !== 'explicit' && input.rows !== undefined)
@@ -1212,7 +1245,7 @@ export function placeElementSet(
     const table = PlacementTable.parse({ generator, rows })
     const node = buildElementNode(tx, input, table)
     tx.createNode(node)
-    return tx.get(node.id) as ElementNode
+    return tx.get(node.id) as ElementLike
   })
   return { node: result, commit }
 }
@@ -1304,7 +1337,7 @@ export function setRepetition(
     const table = PlacementTable.parse(tableCandidate)
     tx.updateNode(nodeId, { placements: table } as Partial<AnyNode>)
     return {
-      node: tx.get(nodeId) as ElementNode,
+      node: tx.get(nodeId) as ElementLike,
       removedPlacementIds,
       deletedHostedIds,
       detachedHostedIds,
@@ -1325,7 +1358,7 @@ export function overridePlacement(
     const node = resolveElementNode(tx, address.nodeId)
     const table = node.placements
     if (!table) throw new Error(`Missing element placement: ${address.placementId}`)
-    const index = table.rows.findIndex((row) => row.placementId === address.placementId)
+    const index = placementIndex(table, address.placementId)
     if (index < 0 || table.rows[index]!.suppressed)
       throw new Error(`Missing element placement: ${address.placementId}`)
     const currentRow = table.rows[index]!
@@ -1373,22 +1406,20 @@ export function overridePlacement(
         ...currentRow,
         partOverrides: Object.keys(nextPartOverrides).length > 0 ? nextPartOverrides : undefined,
       })
-      const nextRows = table.rows.map((r, i) => (i === index ? nextRow : cleanRow(r)))
-      const nextTable = PlacementTable.parse({
-        generator: table.generator,
-        rows: nextRows,
-        ...(table.retainedOverrides ? { retainedOverrides: table.retainedOverrides } : {}),
-      })
-      tx.updateNode(node.id, { placements: nextTable } as Partial<AnyNode>)
-      return { node: tx.get(node.id) as ElementNode, row: nextRow }
+      tx.updateNode(node.id, { [`placements.rows.${index}`]: nextRow } as Partial<AnyNode>)
+      return { node: tx.get(node.id) as ElementLike, row: nextRow }
     }
 
     if (override.pose !== undefined && override.poseDelta !== undefined)
       throw new Error('Cannot specify both pose and poseDelta in overridePlacement')
 
     let slotInfo: GeneratedSlot | undefined
-    if (table.generator.kind !== 'explicit' && currentRow.slotKey !== undefined) {
-      slotInfo = generatePlacementSlots(table.generator).find(
+    if (
+      table.generator.kind !== 'explicit' &&
+      currentRow.slotKey !== undefined &&
+      (override.pose !== undefined || override.poseDelta !== undefined || override.name === null)
+    ) {
+      slotInfo = generatePlacementSlots(table.generator, currentRow.slotKey).find(
         (slot) => slot.slotKey === currentRow.slotKey,
       )
     }
@@ -1452,14 +1483,8 @@ export function overridePlacement(
       slotOverrides: nextSlots && Object.keys(nextSlots).length > 0 ? nextSlots : undefined,
     })
 
-    const nextRows = table.rows.map((r, i) => (i === index ? nextRow : cleanRow(r)))
-    const nextTable = PlacementTable.parse({
-      generator: table.generator,
-      rows: nextRows,
-      ...(table.retainedOverrides ? { retainedOverrides: table.retainedOverrides } : {}),
-    })
-    tx.updateNode(node.id, { placements: nextTable } as Partial<AnyNode>)
-    return { node: tx.get(node.id) as ElementNode, row: nextRow }
+    tx.updateNode(node.id, { [`placements.rows.${index}`]: nextRow } as Partial<AnyNode>)
+    return { node: tx.get(node.id) as ElementLike, row: nextRow }
   })
   return { ...result, commit }
 }
@@ -1467,7 +1492,7 @@ export function overridePlacement(
 function detachContainerChild(
   doc: SceneDocument,
   tx: DocumentTx,
-  child: ElementNode,
+  child: ElementLike,
   options?: DetachPartOptions,
 ): Omit<DetachPartResult, 'commit'> {
   if (!child.partOf) throw new Error(`Element is not a part of an assembly: ${child.id}`)
@@ -1485,7 +1510,7 @@ function detachContainerChild(
   }
   tx.updateNode(child.id, data as Partial<AnyNode>, ['partOf'])
   return {
-    node: tx.get(child.id) as ElementNode,
+    node: tx.get(child.id) as ElementLike,
     sourceId: assemblyId,
     reanchoredOpeningIds: [],
   }
@@ -1500,7 +1525,7 @@ export type DetachEligibility = { ok: true } | { ok: false; reason: string }
 export function canDetachPart(reader: DocumentReader, address: ElementAddress): DetachEligibility {
   const refuse = (reason: string): DetachEligibility => ({ ok: false, reason })
   const source = reader.get(address.nodeId)
-  if (source?.type !== 'element') return refuse(`Missing element: ${address.nodeId}`)
+  if (!isElementNode(source)) return refuse(`Missing element: ${address.nodeId}`)
 
   if (address.placementId === undefined) {
     if (address.partId === undefined) {
@@ -1512,7 +1537,7 @@ export function canDetachPart(reader: DocumentReader, address: ElementAddress): 
       .byAssembly(source.id)
       .filter(
         (child) =>
-          child.type === 'element' &&
+          isElementNode(child) &&
           child.partOf?.assemblyId === source.id &&
           child.partOf.partId === address.partId,
       )
@@ -1541,7 +1566,7 @@ export function canDetachPart(reader: DocumentReader, address: ElementAddress): 
   // Openings hosted on this part move to the standalone element, which must offer their surface.
   const surfaces = elementContracts(reader, {
     typeId: part.typeId,
-  } as ElementNode)?.hostsOpening
+  } as ElementLike)?.hostsOpening
   for (const child of hostedChildrenForPlacements(reader, source.id, new Set([row.placementId]))) {
     const ref = child.hostedBy!
     if (assemblyPartIdFromPartKey(ref.partKey) !== address.partId) continue
@@ -1571,8 +1596,8 @@ export function detachPart(
       const matchingChildren = tx
         .byAssembly(source.id)
         .filter(
-          (child): child is ElementNode =>
-            child.type === 'element' &&
+          (child): child is ElementLike =>
+            isElementNode(child) &&
             child.partOf?.assemblyId === source.id &&
             child.partOf.partId === address.partId,
         )
@@ -1589,7 +1614,7 @@ export function detachPart(
 
     const table = source.placements
     if (!table) throw new Error(`Missing element placement: ${address.placementId}`)
-    const rowIndex = table.rows.findIndex((row) => row.placementId === address.placementId)
+    const rowIndex = placementIndex(table, address.placementId)
     if (rowIndex < 0 || table.rows[rowIndex]!.suppressed)
       throw new Error(`Missing element placement: ${address.placementId}`)
     const row = table.rows[rowIndex]!
@@ -1613,17 +1638,17 @@ export function detachPart(
         parent: row.name ?? source.name,
       })
 
-      const newId = options?.id ?? generateId('element')
+      const newId = options?.id ?? generateId(elementTypeFor(part.bimClass))
       const fromIds: ElementNodeId[] = source.partOf
         ? [source.id, source.partOf.assemblyId]
         : [source.id]
-      const detached = ElementNode.parse(
+      const detached = parseElement(
+        part.bimClass,
         stripUndefined({
           id: newId,
           name: options?.name ?? (defaultName !== '' ? defaultName : undefined),
           parentId: source.containedIn,
           containedIn: source.containedIn,
-          bimClass: part.bimClass,
           predefinedType: partType?.predefinedType,
           typeId: part.typeId,
           shapeSource: part.shape,
@@ -1665,11 +1690,6 @@ export function detachPart(
         ...row,
         detachedParts: [...(row.detachedParts ?? []), address.partId],
       })
-      const nextTable = PlacementTable.parse({
-        generator: table.generator,
-        rows: table.rows.map((r, i) => (i === rowIndex ? nextRow : cleanRow(r))),
-        ...(table.retainedOverrides ? { retainedOverrides: table.retainedOverrides } : {}),
-      })
 
       tx.createNode(detached)
       for (const plan of reanchorPlans) {
@@ -1680,10 +1700,10 @@ export function detachPart(
           rotation: plan.rotation,
         } as Partial<AnyNode>)
       }
-      tx.updateNode(source.id, { placements: nextTable } as Partial<AnyNode>)
+      tx.updateNode(source.id, { [`placements.rows.${rowIndex}`]: nextRow } as Partial<AnyNode>)
 
       return {
-        node: tx.get(detached.id) as ElementNode,
+        node: tx.get(detached.id) as ElementLike,
         sourceId: source.id,
         reanchoredOpeningIds: reanchorPlans.map((p) => p.childId),
       }
@@ -1725,14 +1745,14 @@ export function detachPart(
         })
       : undefined
 
-    const newId = options?.id ?? generateId('element')
-    const detached = ElementNode.parse(
+    const newId = options?.id ?? generateId(elementTypeFor(bimClassOf(source)))
+    const detached = parseElement(
+      bimClassOf(source),
       stripUndefined({
         id: newId,
         name: options?.name ?? row.name ?? source.name,
         parentId: source.containedIn,
         containedIn: source.containedIn,
-        bimClass: source.bimClass,
         predefinedType: source.predefinedType,
         typeId: source.typeId,
         shapeSource: source.shapeSource,
@@ -1749,11 +1769,6 @@ export function detachPart(
 
     const hosted = hostedChildrenForPlacements(tx, source.id, new Set([row.placementId]))
     const nextRow = cleanRow({ ...row, suppressed: true })
-    const nextTable = PlacementTable.parse({
-      generator: table.generator,
-      rows: table.rows.map((r, i) => (i === rowIndex ? nextRow : cleanRow(r))),
-      ...(table.retainedOverrides ? { retainedOverrides: table.retainedOverrides } : {}),
-    })
 
     tx.createNode(detached)
     const reanchoredOpeningIds: ElementNodeId[] = []
@@ -1768,10 +1783,10 @@ export function detachPart(
       } as Partial<AnyNode>)
       reanchoredOpeningIds.push(child.id)
     }
-    tx.updateNode(source.id, { placements: nextTable } as Partial<AnyNode>)
+    tx.updateNode(source.id, { [`placements.rows.${rowIndex}`]: nextRow } as Partial<AnyNode>)
 
     return {
-      node: tx.get(detached.id) as ElementNode,
+      node: tx.get(detached.id) as ElementLike,
       sourceId: source.id,
       reanchoredOpeningIds,
     }
@@ -1783,7 +1798,7 @@ export function cutOpening(
   doc: SceneDocument,
   input: CutOpeningInput,
   meta?: Partial<CommitMeta>,
-): ElementOpResult<ElementNode> {
+): ElementOpResult<ElementLike> {
   const { result, commit } = doc.transact(commitMeta('Cut opening', meta), (tx) => {
     assertNoForbiddenFields(input as Record<string, unknown>, false)
     const host = resolveElementNode(tx, input.hostId)
@@ -1835,13 +1850,13 @@ export function cutOpening(
       partKey: input.partKey,
     })
 
-    const opening = ElementNode.parse(
+    const opening = parseElement(
+      bimClass,
       stripUndefined({
         id: input.id,
         name: input.name,
         parentId: host.id,
         containedIn: host.containedIn,
-        bimClass,
         predefinedType: input.predefinedType,
         hostedBy,
         partOf: input.partOf,
@@ -1858,7 +1873,7 @@ export function cutOpening(
       }),
     )
     tx.createNode(opening)
-    return tx.get(opening.id) as ElementNode
+    return tx.get(opening.id) as ElementLike
   })
   return { node: result, commit }
 }

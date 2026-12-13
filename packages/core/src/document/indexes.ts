@@ -1,4 +1,8 @@
+import { IntentIndexes } from '../intent/indexes'
+import { indexedNodeRecord } from '../runtime/node-queries'
 import type { Collection, CollectionId } from '../schema/collections'
+import { isElementNode } from '../schema/element-classes'
+import type { ElementLike, ElementTypeNode } from '../schema/nodes/element'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 
 export function add<K, V>(index: Map<K, Set<V>>, key: K, value: V): void {
@@ -15,6 +19,31 @@ export function remove<K, V>(index: Map<K, Set<V>>, key: K, value: V): void {
   if (bucket?.size === 0) index.delete(key)
 }
 export class DocumentIndexes {
+  readonly intent = new IntentIndexes()
+  get followers() {
+    return this.intent.followers
+  }
+  get crossedLevels() {
+    return this.vertical().crossedLevels
+  }
+  get boundingLevels() {
+    return this.vertical().boundingLevels
+  }
+  get topLevel() {
+    return this.vertical().topLevel
+  }
+  private vertical() {
+    if (this.intent.vertical.pending)
+      this.intent.vertical.flush(
+        indexedNodeRecord(
+          (id) => this.get(id),
+          (kind) => [...(this.kind.get(kind) ?? [])].map((id) => this.get(id)!),
+          () => this.nodes.keys(),
+        ),
+      )
+    return this.intent.vertical
+  }
+  elementCount = 0
   elementReferenceWrites = 0
   readonly kind = new Map<string, Set<AnyNodeId>>()
   readonly parent = new Map<AnyNodeId | null, Set<AnyNodeId>>()
@@ -28,13 +57,28 @@ export class DocumentIndexes {
   readonly memberships = new Map<AnyNodeId, Set<CollectionId>>()
   private readonly levelOf = new Map<AnyNodeId, AnyNodeId | null>()
   private readonly dirtyLevels = new Set<AnyNodeId>()
-  constructor(private readonly nodes: Map<AnyNodeId, AnyNode>) {}
+  constructor(
+    private readonly nodes: Map<AnyNodeId, AnyNode>,
+    private readonly children?: (id: AnyNodeId) => readonly AnyNodeId[],
+  ) {}
+
+  private get(id: AnyNodeId): AnyNode | undefined {
+    const node = this.nodes.get(id)
+    return node && this.children && 'children' in node && Array.isArray(node.children)
+      ? ({ ...node, children: this.children(id) } as AnyNode)
+      : node
+  }
 
   node(before: AnyNode | undefined, after: AnyNode | undefined): void {
-    if (before?.type === 'element' || before?.type === 'element-type')
+    this.intent.node(before, after)
+    if (isElementNode(before)) {
+      this.elementCount--
       this.elementReferences(before, remove)
-    if (after?.type === 'element' || after?.type === 'element-type')
+    } else if (before?.type === 'element-type') this.typeReferences(before, remove)
+    if (isElementNode(after)) {
+      this.elementCount++
       this.elementReferences(after, add)
+    } else if (after?.type === 'element-type') this.typeReferences(after, add)
     if (before?.type !== after?.type) {
       if (before) remove(this.kind, before.type, before.id)
       if (after) add(this.kind, after.type, after.id)
@@ -46,19 +90,21 @@ export class DocumentIndexes {
     if (!before || !after || before.parentId !== after.parentId || before.type !== after.type)
       this.dirtyLevels.add((after ?? before)!.id)
   }
-  private elementReferences(node: AnyNode, update: typeof add): void {
+  private elementReferences(node: ElementLike, update: typeof add): void {
     this.elementReferenceWrites++
     const reference = (index: Map<AnyNodeId, Set<AnyNodeId>>, id: unknown) => {
       if (typeof id === 'string' && id !== 'ground') update(index, id as AnyNodeId, node.id)
     }
-    if (node.type === 'element') {
-      reference(this.byType, node.typeId)
-      reference(this.byHost, node.hostedBy?.hostId)
-      reference(this.byAssembly, node.partOf?.assemblyId)
-      reference(this.bySupport, node.supportedBy?.nodeId)
-      reference(this.byContainer, node.containedIn)
-    } else if (node.type === 'element-type' && Array.isArray(node.parts)) {
-      for (const part of node.parts) reference(this.byType, part?.typeId)
+    reference(this.byType, node.typeId)
+    reference(this.byHost, node.hostedBy?.hostId)
+    reference(this.byAssembly, node.partOf?.assemblyId)
+    reference(this.bySupport, node.supportedBy?.nodeId)
+    reference(this.byContainer, node.containedIn)
+  }
+  private typeReferences(node: ElementTypeNode, update: typeof add): void {
+    this.elementReferenceWrites++
+    for (const part of Array.isArray(node.parts) ? node.parts : []) {
+      if (typeof part?.typeId === 'string') update(this.byType, part.typeId, node.id)
     }
   }
   collectionChange(before: Collection | undefined, after: Collection | undefined): void {
@@ -72,6 +118,30 @@ export class DocumentIndexes {
         add(this.collection, after.id, id)
         add(this.memberships, id, after.id)
       }
+  }
+  /** Initial hydration has no prior memberships or descendants to invalidate. */
+  *hydrateLevels(): Generator<void> {
+    for (const id of this.nodes.keys()) {
+      let current = this.nodes.get(id)
+      const seen = new Set<AnyNodeId>()
+      let level: AnyNodeId | null = null
+      while (current && !seen.has(current.id)) {
+        if (current.type === 'level') {
+          level = current.id
+          break
+        }
+        if (this.levelOf.has(current.id)) {
+          level = this.levelOf.get(current.id)!
+          break
+        }
+        seen.add(current.id)
+        current = this.nodes.get(current.parentId as AnyNodeId)
+      }
+      this.levelOf.set(id, level)
+      add(this.level, level, id)
+      yield
+    }
+    this.dirtyLevels.clear()
   }
   flushLevels(): void {
     const visited = new Set<AnyNodeId>()

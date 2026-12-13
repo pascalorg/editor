@@ -1,4 +1,5 @@
 import { storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildSpawnFloorplan } from './floorplan'
 import { SpawnNode } from './schema'
@@ -6,7 +7,7 @@ import { SpawnNode } from './schema'
 export const spawnRenderDefinition: NodeRenderDefinition<typeof SpawnNode> & { kind: 'spawn' } = {
   kind: 'spawn',
   extensions: { 'pascal:viewer': { family: null } },
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['spawn'],
   schema: SpawnNode,
   frame: storedPlacementFrame,
   category: 'site',

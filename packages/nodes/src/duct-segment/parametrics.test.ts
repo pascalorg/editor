@@ -1,5 +1,11 @@
 import { expect, test } from 'bun:test'
-import { type AnyNode, type AnyNodeId, DuctFittingNode, DuctSegmentNode } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  DuctFittingNode,
+  DuctSegmentNode,
+  derivePortLinks,
+} from '@pascal-app/core'
 import { getDuctFittingPorts } from '../duct-fitting/ports'
 import { ductSegmentParametrics } from './parametrics'
 
@@ -39,6 +45,8 @@ test('flipping a riser to rect turns its profile through the elbow it rises from
     AnyNodeId,
     AnyNode
   >
+  for (const [id, links] of derivePortLinks(Object.values(nodes)))
+    Object.assign(nodes[id]!, { links })
   const patch = { shape: 'rect' as const }
 
   expect(

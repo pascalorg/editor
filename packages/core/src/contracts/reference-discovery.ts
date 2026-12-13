@@ -1,5 +1,6 @@
 import type { z } from 'zod'
 import { AssetUrl } from '../schema/asset-url'
+import { SurfaceBinding } from '../schema/intent'
 
 /**
  * Walks a zod schema's AST and returns every persisted path that could hold a
@@ -15,10 +16,16 @@ import { AssetUrl } from '../schema/asset-url'
  *
  * Paths use the `ReferencePath` grammar: tuple and array elements are `[]`,
  * record values `*`, record keys `@key`; union branches merge.
+ * Named relations (`attachTo`, `hostedBy`, `supportedBy`, `containedIn`, `target`)
+ * are candidates too; object-valued relations are walked to their ID leaves.
  */
-export function discoverReferenceCandidates(schema: z.ZodType): string[] {
+export function discoverReferenceCandidates(
+  schema: z.ZodType,
+  excludeField?: (owner: z.ZodType, field: string) => boolean,
+  excludeSchema?: (schema: z.ZodType, path: string) => boolean,
+): string[] {
   const found = new Set<string>()
-  walk(schema, '', '', found, new Set())
+  walk(schema, '', '', found, new Set(), excludeField, excludeSchema)
   return [...found].sort()
 }
 
@@ -58,6 +65,7 @@ const HOST_REFERENCE = /[a-z]Id$/
  */
 const DEPENDENT =
   /^(?:side|wallT|offset)$|[a-z]Face$|UV$|[a-z]Edge$|EdgeRange$|^host(?!.*Ids?$)[A-Z]/
+const REFERENCE_NAMES = new Set(['attachTo', 'hostedBy', 'supportedBy', 'containedIn', 'target'])
 const NAMED =
   /(^|[a-z])Ids?$|^children$|^members$|^url$|Url$|^src$|^slot$|^thumbnail$|^materialPreset$|MaterialPreset$/
 
@@ -67,58 +75,66 @@ function walk(
   field: string,
   found: Set<string>,
   seen: Set<z.ZodType>,
+  excludeField?: (owner: z.ZodType, field: string) => boolean,
+  excludeSchema?: (schema: z.ZodType, path: string) => boolean,
 ): void {
+  if (excludeSchema?.(schema, path)) return
   const def = defOf(schema)
   if (WRAPPERS.has(def.type)) {
-    walk(def.innerType!, path, field, found, seen)
+    walk(def.innerType!, path, field, found, seen, excludeField, excludeSchema)
     return
   }
   switch (def.type) {
     case 'pipe':
-      walk(def.in!, path, field, found, seen)
+      walk(def.in!, path, field, found, seen, excludeField, excludeSchema)
       return
     case 'lazy':
       if (seen.has(schema)) return
       seen.add(schema)
-      walk(def.getter!(), path, field, found, seen)
+      walk(def.getter!(), path, field, found, seen, excludeField, excludeSchema)
       return
     case 'object': {
       const keys = Object.keys(def.shape!)
       const hostsReference = keys.some((key) => HOST_REFERENCE.test(key))
       for (const [key, value] of Object.entries(def.shape!)) {
+        if (excludeField?.(schema, key)) continue
         const child = path ? `${path}.${key}` : key
         if (hostsReference && DEPENDENT.test(key)) found.add(child)
-        else walk(value, child, key, found, seen)
+        else walk(value, child, key, found, seen, excludeField, excludeSchema)
       }
       return
     }
     case 'array':
-      walk(def.element!, `${path}[]`, field, found, seen)
+      walk(def.element!, `${path}[]`, field, found, seen, excludeField, excludeSchema)
       return
     case 'tuple':
-      for (const item of def.items!) walk(item, `${path}[]`, field, found, seen)
-      if (def.rest) walk(def.rest, `${path}[]`, field, found, seen)
+      for (const item of def.items!)
+        walk(item, `${path}[]`, field, found, seen, excludeField, excludeSchema)
+      if (def.rest) walk(def.rest, `${path}[]`, field, found, seen, excludeField, excludeSchema)
       return
     case 'record':
       found.add(`${path}.@key`)
-      walk(def.valueType!, `${path}.*`, '*', found, seen)
+      walk(def.valueType!, `${path}.*`, '*', found, seen, excludeField, excludeSchema)
       return
     case 'union':
-      for (const option of def.options!) walk(option, path, field, found, seen)
+      for (const option of def.options!)
+        walk(option, path, field, found, seen, excludeField, excludeSchema)
       return
     case 'intersection':
-      walk(def.left!, path, field, found, seen)
-      walk(def.right!, path, field, found, seen)
+      walk(def.left!, path, field, found, seen, excludeField, excludeSchema)
+      walk(def.right!, path, field, found, seen, excludeField, excludeSchema)
       return
   }
   if (!STRING_LIKE.has(def.type)) return
   const nested = path.includes('.') || path.includes('[')
   if (
+    schema === SurfaceBinding.shape.feature ||
     schema === AssetUrl ||
     def.type === 'template_literal' ||
     def.type === 'custom' ||
     field === '*' ||
     NAMED.test(field) ||
+    REFERENCE_NAMES.has(field) ||
     (field === 'id' && nested)
   ) {
     found.add(path)
