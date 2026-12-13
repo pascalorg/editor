@@ -1,4 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
+import { retrySeconds, trustedClientAddress } from './rate-limit'
 
 /**
  * Single-admin authentication for a self-hosted editor.
@@ -11,8 +12,13 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 export const SESSION_COOKIE = 'pascal_session'
 export const ADMIN_PRINCIPAL = 'admin'
 export const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60
-const LOGIN_ATTEMPTS_PER_MINUTE = 10
-const LOGIN_WINDOW_MS = 60_000
+export const LOGIN_DEVICE_COOKIE = 'pascal_login_device'
+const LOGIN_DEVICE_TTL_SECONDS = 365 * 24 * 60 * 60
+const LOGIN_FREE_FAILURES = 5
+const LOGIN_BASE_DELAY_MS = 1_000
+const LOGIN_MAX_DELAY_MS = 5 * 60_000
+const LOGIN_FAILURE_MEMORY_MS = 15 * 60_000
+const LOGIN_MAX_TRACKED_KEYS = 10_000
 
 /**
  * - `password`: `PASCAL_ADMIN_PASSWORD` is set; every page and API needs a session or a bearer.
@@ -43,7 +49,7 @@ export function verifyPassword(supplied: string, env: NodeJS.ProcessEnv = proces
 
 export function issueSession(env: NodeJS.ProcessEnv = process.env, now = Date.now()): string {
   const issuedAt = Math.floor(now / 1000)
-  return `1.${issuedAt}.${sign(issuedAt, env)}`
+  return `1.${issuedAt}.${sign(`${ADMIN_PRINCIPAL}:${issuedAt}`, env)}`
 }
 
 export function verifySession(
@@ -51,14 +57,24 @@ export function verifySession(
   env: NodeJS.ProcessEnv = process.env,
   now = Date.now(),
 ): boolean {
+  return verifySigned(value, ADMIN_PRINCIPAL, SESSION_TTL_SECONDS, env, now)
+}
+
+function verifySigned(
+  value: string | undefined,
+  purpose: string,
+  ttlSeconds: number,
+  env: NodeJS.ProcessEnv,
+  now: number,
+): boolean {
   if (!value || !env.PASCAL_ADMIN_PASSWORD) return false
   const [version, issuedAtRaw, signature] = value.split('.')
   if (version !== '1' || !issuedAtRaw || !signature) return false
   const issuedAt = Number.parseInt(issuedAtRaw, 10)
   if (!Number.isFinite(issuedAt)) return false
   const ageSeconds = Math.floor(now / 1000) - issuedAt
-  if (ageSeconds < 0 || ageSeconds > SESSION_TTL_SECONDS) return false
-  return safeEqual(signature, sign(issuedAt, env))
+  if (ageSeconds < 0 || ageSeconds > ttlSeconds) return false
+  return safeEqual(signature, sign(`${purpose}:${issuedAt}`, env))
 }
 
 /** The signed-in principal, or null when the request carries no valid session. */
@@ -82,21 +98,80 @@ export function sessionCookie(request: Request, value: string, maxAge: number): 
   return parts.join('; ')
 }
 
-let loginWindow = { resetAt: 0, count: 0 }
+/**
+ * A browser that has signed in before carries this cookie. Only the password
+ * holder can mint it, so login attempts from that browser get their own failure
+ * budget, which strangers' wrong guesses cannot exhaust.
+ */
+export function loginDeviceCookie(
+  request: Request,
+  env: NodeJS.ProcessEnv = process.env,
+  now = Date.now(),
+): string {
+  const issuedAt = Math.floor(now / 1000)
+  const parts = [
+    `${LOGIN_DEVICE_COOKIE}=1.${issuedAt}.${sign(`device:${issuedAt}`, env)}`,
+    'Path=/api/auth/login',
+    'HttpOnly',
+    'SameSite=Strict',
+    `Max-Age=${LOGIN_DEVICE_TTL_SECONDS}`,
+  ]
+  if (isSecureRequest(request)) parts.push('Secure')
+  return parts.join('; ')
+}
 
 /**
- * True when a login may be attempted now. Attempts are counted for the whole
- * instance: route handlers never see the socket address, and Next.js passes a
- * client-sent `X-Forwarded-For` through untouched, so any per-client key read
- * from headers would let a guesser start a fresh budget on every request.
+ * Which failure budget a login attempt draws on: the browser's device cookie,
+ * else the client address recorded by trusted proxies (`PASCAL_TRUSTED_PROXY_HOPS`),
+ * else one budget for the whole instance. A client-sent `X-Forwarded-For` is
+ * never trusted on its own, or a guesser could start a fresh budget per request.
  */
-export function allowLoginAttempt(now = Date.now()): boolean {
-  if (loginWindow.resetAt <= now) {
-    loginWindow = { count: 1, resetAt: now + LOGIN_WINDOW_MS }
-    return true
+export function loginThrottleKey(
+  request: Request,
+  env: NodeJS.ProcessEnv = process.env,
+  now = Date.now(),
+): string {
+  const device = readCookie(request, LOGIN_DEVICE_COOKIE)
+  if (device && verifySigned(device, 'device', LOGIN_DEVICE_TTL_SECONDS, env, now)) {
+    return `device:${device}`
   }
-  loginWindow.count++
-  return loginWindow.count <= LOGIN_ATTEMPTS_PER_MINUTE
+  const address = trustedClientAddress(request, env)
+  return address ? `address:${address}` : 'global'
+}
+
+type LoginFailures = { count: number; lastFailureAt: number; blockedUntil: number }
+
+const loginFailures = new Map<string, LoginFailures>()
+
+/** Seconds `key` must wait before its next password check; 0 when it may try now. */
+export function loginRetryAfter(key: string, now = Date.now()): number {
+  const entry = loginFailures.get(key)
+  if (!entry || entry.blockedUntil <= now) return 0
+  return retrySeconds(entry.blockedUntil, now)
+}
+
+/**
+ * Counts a wrong password for `key`. The first few are free; each one after that
+ * doubles the wait before the next check, up to a cap. Failures are forgotten
+ * once `key` has been quiet for a while.
+ */
+export function recordLoginFailure(key: string, now = Date.now()): void {
+  const previous = loginFailures.get(key)
+  const count =
+    previous && now - previous.lastFailureAt <= LOGIN_FAILURE_MEMORY_MS ? previous.count + 1 : 1
+  const excess = count - LOGIN_FREE_FAILURES
+  const blockedUntil =
+    excess > 0 ? now + Math.min(LOGIN_MAX_DELAY_MS, LOGIN_BASE_DELAY_MS * 2 ** (excess - 1)) : 0
+  loginFailures.delete(key)
+  if (loginFailures.size >= LOGIN_MAX_TRACKED_KEYS) {
+    const oldest = loginFailures.keys().next().value
+    if (oldest !== undefined) loginFailures.delete(oldest)
+  }
+  loginFailures.set(key, { count, lastFailureAt: now, blockedUntil })
+}
+
+export function clearLoginFailures(key: string): void {
+  loginFailures.delete(key)
 }
 
 function isLoopbackRequest(request: Request): boolean {
@@ -115,11 +190,11 @@ function isSecureRequest(request: Request): boolean {
   return new URL(request.url).protocol === 'https:'
 }
 
-function sign(issuedAt: number, env: NodeJS.ProcessEnv): string {
+function sign(message: string, env: NodeJS.ProcessEnv): string {
   const key = createHash('sha256')
     .update(env.PASCAL_ADMIN_PASSWORD ?? '')
     .digest()
-  return createHmac('sha256', key).update(`${ADMIN_PRINCIPAL}:${issuedAt}`).digest('base64url')
+  return createHmac('sha256', key).update(message).digest('base64url')
 }
 
 function readCookie(request: Request, name: string): string | undefined {
