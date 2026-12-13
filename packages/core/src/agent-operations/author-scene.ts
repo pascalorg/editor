@@ -10,7 +10,7 @@ import {
   type WindowStyle,
 } from '../building/opening-style-presets'
 import { wallOpeningOf } from '../building/wall-opening-of'
-import { doorFacing, wallOpeningCeilingOver } from '../building/wall-openings'
+import { doorFacing, doorWallEnvelope, wallEnvelopeUnderTop } from '../building/wall-openings'
 import {
   NEW_WINDOW_FRAME_THICKNESS,
   windowTakesStyle,
@@ -52,7 +52,6 @@ import {
   type FloorOpeningNode,
   type GeometryArtifactManifest,
   getActiveRoofHeight,
-  getCurtainWallConfig,
   getSegmentSlopeFrame,
   LevelNode,
   RoofNode,
@@ -1134,9 +1133,6 @@ export function authorScene(
           o.kind === 'door' && !compiled
             ? getDoorOpeningSize(door)
             : { width, height, leafOffsetX: 0 }
-        // A part on the wall face over the cutout (an operator box) needs the wall up to its top.
-        const headroom =
-          (compiled ? undefined : wallOpeningOf(o.kind)?.headroom?.(door)) ?? size.height
         if (size.width > length + 0.01) {
           defect(
             id,
@@ -1145,19 +1141,25 @@ export function authorScene(
           )
           return
         }
+        // A part on the wall face over the cutout (an operator box) needs the wall up to its top,
+        // over the rail it runs along.
         if (o.kind === 'door') {
-          const wallHeight =
-            wallOpeningCeilingOver(
-              node,
-              draft,
-              o.along - size.width / 2,
-              o.along + size.width / 2,
-            ) - (node.wallType === 'curtain' ? getCurtainWallConfig(node).perimeterWidth : 0)
-          if (o.sill + headroom > wallHeight + 1e-6) {
+          const top = wallEnvelopeUnderTop(
+            node,
+            draft,
+            compiled
+              ? [{ left: -size.width / 2, right: size.width / 2, bottom: 0, top: size.height }]
+              : doorWallEnvelope({ ...door, leafCount: o.leaves } as Parameters<
+                  typeof doorWallEnvelope
+                >[0]),
+            o.along,
+            o.sill,
+          )
+          if (!top.fits) {
             defect(
               id,
               'wall_too_low',
-              `Wall ${w.spec.id} is ${metres(wallHeight)} high, too low for a ${metres(headroom)} door at sill ${metres(o.sill)}.`,
+              `Wall ${w.spec.id} is ${metres(top.wallHeight)} high, too low for a ${metres(top.height - o.sill)} door at sill ${metres(o.sill)}.`,
             )
             return
           }

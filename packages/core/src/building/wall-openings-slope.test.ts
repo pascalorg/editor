@@ -9,6 +9,8 @@ import {
   getWallCurveLength,
   getWallStationAtChordFraction,
 } from '../systems/wall/wall-curve'
+import { NEW_DOOR_FRAME_THICKNESS } from './door-types'
+import { wallOpeningFaceBand } from './wall-opening-of'
 import { clampDoorToWall, clampWindowToWall, planWallOpening } from './wall-openings'
 
 function scene(wall: Partial<WallNode>) {
@@ -296,6 +298,44 @@ describe('agents refuse an opening no stretch of a sloped wall can take', () => 
     expect(moved.result.position[0]).toBeCloseTo(3.35, 4)
     expect(moved.result.position[1]).toBeCloseTo(1.05, 6)
   })
+
+  test('a box on the face slides with its rail, not just its cutout, from a falling top', () => {
+    // 3 m at the start falling to 1 m at x = 6 m. The leaf parks right, toward the low end, and
+    // the box over it runs along that rail, well past the cutout: 2.3 m high, it clears the top
+    // only up to x = 2.1 m, where the 2.1 m cutout alone would go on to x = 2.7 m.
+    const falling = { end: [6, 0], height: 3, endHeightOffset: -2 } as const
+    const fields = {
+      width: 0.9,
+      height: 2.1,
+      doorType: 'sliding',
+      slidingStyle: 'single',
+      slideDirection: 'right',
+      operator: 'exposed',
+      operatorHeight: 0.2,
+      mountingOverlap: 0,
+      mounting: 'face',
+    } as const
+    const request = { kind: 'door', wallId: 'wall_slope', t: 1.8 / 6, ...fields } as const
+    const placed = DoorNode.parse({
+      ...door,
+      position: [1.6, 1.05, 0],
+      frameThickness: NEW_DOOR_FRAME_THICKNESS,
+      ...fields,
+    })
+    const planned = planWallOpening(scene(falling).nodes as never, request).node
+    const added = addWallOpening(scene(falling).nodes as never, request).changes.create[0]!
+      .node as DoorNode
+    const moved = move(withOpening(falling, placed), 'door_slope').result
+    for (const x of [planned.position[0], added.position[0], moved.position[0]]) {
+      const box = wallOpeningFaceBand({ ...placed, position: [x, 1.05, 0] })!
+      const { wall, nodes } = scene(falling)
+      expect(box.right).toBeGreaterThan(x + 0.9)
+      expect(box.top).toBeLessThanOrEqual(
+        getWallTopOver(wall, 'level_slope', nodes, 0, box.left, box.right) + 1e-6,
+      )
+    }
+    expect(moved.clamped).toBe(true)
+  })
 })
 
 describe('add_door, move_node and planWallOpening agree on a door against the wall top', () => {
@@ -365,6 +405,8 @@ describe('add_door, move_node and planWallOpening agree on a door against the wa
               parentId: 'wall_slope',
               wallId: 'wall_slope',
               position: [1, 1.05, 0],
+              // As add_door writes it: the frame sets the rail a box on the face runs along.
+              frameThickness: NEW_DOOR_FRAME_THICKNESS,
               ...fields,
             })
             const moved = outcome(() => {
@@ -388,6 +430,17 @@ describe('add_door, move_node and planWallOpening agree on a door against the wa
                 expect(result).toEqual({ code: 'wall_too_low', slopes: false })
               if (wall.expect === 'slopes')
                 expect(result).toEqual({ code: 'wall_too_low', slopes: true })
+            }
+            // Wherever a door lands, a box on the face stands under the top along its whole rail.
+            for (const result of [planned, added, moved]) {
+              const box =
+                result.code === 'ok' &&
+                wallOpeningFaceBand({ ...placed, position: [result.x, 1.05, 0] })
+              if (!box) continue
+              const { wall: host, nodes } = scene({ end: [6, 0], ...wall.top })
+              expect(box.top).toBeLessThanOrEqual(
+                getWallTopOver(host, 'level_slope', nodes, 0, box.left, box.right) + 1e-6,
+              )
             }
             // Slid along a rising top, the three land the door on the same spot.
             if (planned.code === 'ok' && added.code === 'ok' && moved.code === 'ok') {

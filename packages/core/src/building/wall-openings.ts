@@ -106,14 +106,16 @@ export function wallTopSlopes(
 }
 
 /**
- * The centres in `[min, max]` where a span `width` wide stays under a sloped top at `need`, or
- * null when there are none. A flat top keeps the whole range: there the editor clamps and the
- * agent path refuses an opening that is too tall, exactly as before tops could slope.
+ * The centres in `[min, max]` where a span from `left` to `right` of the centre stays under a
+ * sloped top at `need`, or null when there are none. A flat top keeps the whole range: there the
+ * editor clamps and the agent path refuses an opening that is too tall, exactly as before tops
+ * could slope.
  */
 function centresUnderCeiling(
   wall: WallNode,
   nodes: Readonly<Record<AnyNodeId, AnyNode>>,
-  width: number,
+  left: number,
+  right: number,
   need: number,
   min: number,
   max: number,
@@ -124,8 +126,8 @@ function centresUnderCeiling(
   if (min > max) return null
   // The top is linear along the chord: past this station it is lower than `need`.
   const limit = getWallStationAtChordFraction(wall, (need - start) / rise)
-  const lo = rise > 0 ? Math.max(min, limit + width / 2) : min
-  const hi = rise > 0 ? max : Math.min(max, limit - width / 2)
+  const lo = rise > 0 ? Math.max(min, limit - left) : min
+  const hi = rise > 0 ? max : Math.min(max, limit - right)
   return lo > hi + 1e-4 ? null : [lo, Math.max(lo, hi)]
 }
 
@@ -154,11 +156,26 @@ export function clampDoorToWall(
   const size = getDoorOpeningSize({ ...door, width, height })
   // What the transom cannot give up: the leaves, and the operator box over them.
   const leavesAndBox = getDoorHeadroom({ ...door, width, height, transomHeight: 0 })
-  const fixed = keepTransom ? getDoorHeadroom({ ...door, width, height }) : leavesAndBox
+  // Each part under the top over its own span: a box on the face runs along its rail, past the
+  // cutout, where a sloped top may be lower.
+  const parts = doorWallEnvelope({ ...door, width, height }, keepTransom)
   const offset = size.leafOffsetX * openingHostFacing(door ?? {})
   const min = margin + size.width / 2
   const max = length - margin - size.width / 2
-  const fit = centresUnderCeiling(wall, nodes, size.width, fixed + margin, min, max)
+  const fit = parts.reduce<[number, number] | null>(
+    (range, part) =>
+      range &&
+      centresUnderCeiling(
+        wall,
+        nodes,
+        part.left,
+        part.right,
+        part.top + margin,
+        range[0],
+        range[1],
+      ),
+    [min, max],
+  )
   const [lo, hi] = fit ?? [min, max]
   const centre = Math.max(lo, Math.min(hi, localX - offset))
   const room =
@@ -171,9 +188,55 @@ export function clampDoorToWall(
     clampedX: centre + offset,
     clampedY: height / 2,
     // A door with no operator box keeps today's rule: only a sloped top refuses it here.
-    fits: fit !== null && (leavesAndBox === height || fixed <= room + TOUCHING),
+    fits:
+      fit !== null &&
+      (leavesAndBox === height || wallEnvelopeUnderTop(wall, nodes, parts, centre, 0).fits),
     ...(transomHeight === undefined ? {} : { transomHeight }),
   }
+}
+
+/**
+ * What a door takes on its wall, relative to its cutout's centre and bottom: the cutout (its
+ * transom left out unless `withTransom`) and the band an operator box on the wall face takes over
+ * the leaves, as long as its rail. The envelope every check of a door against its wall's top reads.
+ */
+export function doorWallEnvelope(
+  door: Partial<DoorNode> & { width: number; height: number },
+  withTransom = true,
+): WallRect[] {
+  const size = getDoorOpeningSize(door)
+  const top = withTransom ? size.height : getDoorOpeningSize({ ...door, transomHeight: 0 }).height
+  const leafX = size.leafOffsetX * openingHostFacing(door)
+  // A draft without a frame is a new door's.
+  const band = wallOpeningOf('door')?.faceBand?.({
+    ...door,
+    frameThickness: door.frameThickness ?? NEW_DOOR_FRAME_THICKNESS,
+    position: [leafX, door.height / 2, 0],
+  })
+  return [{ left: -size.width / 2, right: size.width / 2, bottom: 0, top }, ...(band ? [band] : [])]
+}
+
+/**
+ * The part of an envelope (`doorWallEnvelope`) at cutout centre `centre` and bottom `bottom` that
+ * comes closest to the wall's top: how high it reaches and the wall's height over its span.
+ * `fits` when no part passes the top.
+ */
+export function wallEnvelopeUnderTop(
+  wall: WallNode,
+  nodes: Readonly<Record<AnyNodeId, AnyNode>>,
+  parts: readonly WallRect[],
+  centre: number,
+  bottom: number,
+): { fits: boolean; height: number; wallHeight: number } {
+  const margin = openingMargin(wall)
+  const tightest = parts
+    .map((part) => ({
+      height: bottom + part.top,
+      wallHeight:
+        wallOpeningCeilingOver(wall, nodes, centre + part.left, centre + part.right) - margin,
+    }))
+    .reduce((a, b) => (b.wallHeight - b.height < a.wallHeight - a.height ? b : a))
+  return { fits: tightest.height <= tightest.wallHeight + TOUCHING, ...tightest }
 }
 
 /**
@@ -193,7 +256,7 @@ export function clampWindowToWall(
   const length = getWallCurveLength(wall)
   const min = margin + width / 2
   const max = length - margin - width / 2
-  const fit = centresUnderCeiling(wall, nodes, width, height + 2 * margin, min, max)
+  const fit = centresUnderCeiling(wall, nodes, -width / 2, width / 2, height + 2 * margin, min, max)
   const [lo, hi] = fit ?? [min, max]
   const clampedX = Math.max(lo, Math.min(hi, localX))
   const ceiling = wallOpeningCeilingOver(wall, nodes, clampedX - width / 2, clampedX + width / 2)
@@ -630,6 +693,11 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
           operatorHeight: input.operatorHeight,
           mounting: input.mounting,
           mountingOverlap: input.mountingOverlap,
+          // What lays out the leaves, and so the rail an operator box on the face runs along.
+          leafCount: input.leafCount,
+          slideDirection: input.slideDirection,
+          frameThickness: NEW_DOOR_FRAME_THICKNESS,
+          rotation: doorFacing(wall).rotation,
         }
       : undefined
   // A part on the wall face over the cutout (an operator box) needs the wall up to its top.
@@ -637,9 +705,10 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
   const { clampedX, clampedY, fits } = onFloor
     ? draft
       ? (() => {
+          const leafX = size.leafOffsetX * openingHostFacing(draft)
           const fit = clampDoorToWall(
             wall,
-            rawX + size.leafOffsetX,
+            rawX + leafX,
             width,
             height,
             draft,
@@ -648,7 +717,7 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
           )
           return {
             ...fit,
-            clampedX: fit.clampedX - size.leafOffsetX,
+            clampedX: fit.clampedX - leafX,
             clampedY: fit.clampedY + (size.height - height) / 2,
           }
         })()
@@ -672,21 +741,19 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
   if (!fits && wallTopSlopes(wall, nodes))
     refuseOpeningAboveSlope(wall, nodes, kind, size.width, headroom)
   // Checked where the clamp put the door: under a sloped top it may have slid to the high end.
+  // The whole envelope, cutout and operator box on the face along its rail, stands under the top.
   if (kind === 'door') {
-    const wallHeight =
-      wallOpeningCeilingOver(
-        wall,
-        nodes as Record<AnyNodeId, AnyNode>,
-        clampedX - size.width / 2,
-        clampedX + size.width / 2,
-      ) - openingMargin(wall)
-    if (headroom > wallHeight + TOUCHING)
+    const parts = draft
+      ? doorWallEnvelope(draft)
+      : [{ left: -size.width / 2, right: size.width / 2, bottom: 0, top: size.height }]
+    const top = wallEnvelopeUnderTop(wall, nodes, parts, clampedX, 0)
+    if (!top.fits)
       refuse(
         'wall_too_low',
-        headroom > size.height
-          ? `Wall ${wallId} is ${metres(wallHeight)} high, too low for a ${metres(size.height)} door with its operator box over it on the wall face, ${metres(headroom)} in all.`
-          : `Wall ${wallId} is ${metres(wallHeight)} high, too low for a ${metres(size.height)} door${size.headHeight > 0 ? ' and its operator box' : ''}.`,
-        { wallId, wallHeight, height: headroom },
+        top.height > size.height + TOUCHING
+          ? `Wall ${wallId} is ${metres(top.wallHeight)} high, too low for a ${metres(size.height)} door with its operator box over it on the wall face, ${metres(top.height)} in all.`
+          : `Wall ${wallId} is ${metres(top.wallHeight)} high, too low for a ${metres(size.height)} door${size.headHeight > 0 ? ' and its operator box' : ''}.`,
+        { wallId, wallHeight: top.wallHeight, height: top.height },
       )
   }
 

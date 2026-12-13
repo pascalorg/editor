@@ -4,9 +4,10 @@ import {
   clampDoorToWall,
   clampWindowToWall,
   describeWallChildOverlap,
+  doorWallEnvelope,
   findWallChildCollision,
   refuseOpeningAboveSlope,
-  wallOpeningCeilingOver,
+  wallEnvelopeUnderTop,
   wallTopSlopes,
 } from '../building/wall-openings'
 import { getDoorOpeningSize } from '../lib/door-opening'
@@ -16,7 +17,6 @@ import {
   type AnyNode,
   type AnyNodeId,
   type DoorNode,
-  getCurtainWallConfig,
   getScaledDimensions,
   type ItemNode,
   TreeNode,
@@ -312,18 +312,18 @@ function planOpeningMove(
     refuseOpeningAboveSlope(wall, nodes, node.type, cutout.width, headroom)
   // Checked where the clamp put the door: under a sloped top it may have slid to the high end.
   if (node.type === 'door') {
-    const wallHeight =
-      wallOpeningCeilingOver(
-        wall,
-        nodes as Record<AnyNodeId, AnyNode>,
-        clampedX - cutoutOffsetX - cutout.width / 2,
-        clampedX - cutoutOffsetX + cutout.width / 2,
-      ) - (wall.wallType === 'curtain' ? getCurtainWallConfig(wall).perimeterWidth : 0)
-    if (headroom > wallHeight + 1e-6)
+    const top = wallEnvelopeUnderTop(
+      wall,
+      nodes as Record<AnyNodeId, AnyNode>,
+      doorWallEnvelope(node),
+      clampedX - cutoutOffsetX,
+      clampedY - node.height / 2,
+    )
+    if (!top.fits)
       refuse(
         'wall_too_low',
-        `Wall ${wall.id} is ${wallHeight.toFixed(2)} m high, too low for this ${headroom.toFixed(2)} m door${headroom > cutout.height ? ' with its operator box on the wall face' : cutout.headHeight > 0 ? ' and its operator box' : ''}.`,
-        { id: node.id, wallId: wall.id, wallHeight, height: headroom },
+        `Wall ${wall.id} is ${top.wallHeight.toFixed(2)} m high, too low for this ${top.height.toFixed(2)} m door${headroom > cutout.height ? ' with its operator box on the wall face' : cutout.headHeight > 0 ? ' and its operator box' : ''}.`,
+        { id: node.id, wallId: wall.id, wallHeight: top.wallHeight, height: top.height },
       )
   }
   overlapRefusal(
