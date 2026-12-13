@@ -3,9 +3,10 @@ import {
   guardSceneApiRequest,
   sceneApiJson,
   sceneApiPreflight,
+  validateRateLimit,
   withSceneApiHeaders,
 } from '@/lib/scene-api-security'
-import { isArtifactShared } from '@/lib/scene-sharing'
+import { isArtifactShared, refreshSharedArtifactIndexes } from '@/lib/scene-sharing'
 
 export const dynamic = 'force-dynamic'
 
@@ -17,7 +18,16 @@ export async function GET(request: Request, { params }: { params: Promise<{ sha2
   // A scene loads one artifact per scripted object; immutable reads stay outside the request budget.
   const guard = guardSceneApiRequest(request, { skipRateLimit: true })
   const { sha256 } = await params
-  if (guard && (!/^[0-9a-f]{64}$/.test(sha256) || !(await isArtifactShared(sha256)))) return guard
+  if (guard) {
+    if (!/^[0-9a-f]{64}$/.test(sha256)) return guard
+    if (!(await isArtifactShared(sha256))) {
+      // Only anonymous misses spend the budget: shared embeds hit the index and stay unlimited.
+      const rateError = validateRateLimit(request)
+      if (rateError) return rateError
+      await refreshSharedArtifactIndexes()
+      if (!(await isArtifactShared(sha256))) return guard
+    }
+  }
   if (!/^[0-9a-f]{64}$/.test(sha256))
     return sceneApiJson(request, { error: 'invalid_hash' }, { status: 400 })
   const bytes = await new DiskArtifactStore(resolveDefaultDatabasePath()).read(sha256)

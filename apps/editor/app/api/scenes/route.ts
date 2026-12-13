@@ -2,6 +2,7 @@ import type { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { apiGraphSchema } from '@/lib/graph-schema'
 import { guardSceneApiRequest, sceneApiJson, sceneApiPreflight } from '@/lib/scene-api-security'
+import { updateSharedSceneArtifacts } from '@/lib/scene-sharing'
 import { getSceneOperations } from '@/lib/scene-store-server'
 import { sceneThumbnailUrl } from '@/lib/scene-thumbnails'
 import { sessionPrincipal } from '@/lib/self-host-auth'
@@ -91,6 +92,7 @@ export async function POST(request: NextRequest) {
       graph: parsed.data.graph as never,
       thumbnailUrl: parsed.data.thumbnailUrl ?? null,
     })
+    await updateSharedSceneArtifacts(meta.id, parsed.data.graph)
     return sceneApiJson(request, meta, {
       status: 201,
       headers: { Location: `/project/${meta.id}` },
