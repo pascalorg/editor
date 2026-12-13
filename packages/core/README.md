@@ -40,6 +40,18 @@ const wall = WallNode.parse({
   thickness: 0.2,
 })
 
+// A sloped top, tilted from `start` toward `end` (e.g. a knee wall under a
+// single-pitch roof): `endHeightOffset` is added to the wall's top only at
+// its `end` point, interpolated linearly along the wall's length. It's
+// clamped so the wall's lower end never collapses below 1 cm.
+const kneeWall = WallNode.parse({
+  start: [0, 0],
+  end: [5, 0],
+  height: 2.4,
+  endHeightOffset: -1.2, // end point's top is 1.2 m lower than start's
+  thickness: 0.2,
+})
+
 useScene.getState().createNode(wall, parentLevelId)
 
 // Subscribe to scene changes

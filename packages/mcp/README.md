@@ -300,6 +300,39 @@ for (const contract of signageAgentTools.tools) {
 The contract shapes, versions and trust rules are in
 [plugin authoring](../../wiki/architecture/plugin-authoring.md#agent-tools-and-chat-extensions).
 
+### `author_scene`'s payload by reference (`payloadFile`)
+
+`author_scene` converts a whole design written as free three.js into native
+Pascal nodes; its conversion payload can be given inline (`payload`) or, for
+one too large for a single call, by reference with `payloadFile` — the
+`fileId` of a JSON project file holding it (a string, 1–128 characters).
+`payload` and `payloadFile` are mutually exclusive (`payload_twice`).
+
+Reading a `payloadFile` requires the host to supply a `readFile` callback
+(`ProjectFileReader` from `@pascal-app/core/agent-operations`) to
+`createPascalMcpServer`/`registerTools`:
+
+```ts
+import { createPascalMcpServer } from '@pascal-app/mcp'
+
+const server = createPascalMcpServer({
+  bridge,
+  readFile: async ({ projectId, fileId, maxBytes, signal }) => {
+    // Return the file's bytes, or throw/refuse if it's missing or too large.
+    return myProjectFiles.read(projectId, fileId, { maxBytes, signal })
+  },
+})
+```
+
+Without a `readFile` host, `author_scene` refuses `payloadFile` with
+`files_unavailable`; a plain `payload` still works. The file is read with a
+32 MiB cap (`PAYLOAD_FILE_MAX_BYTES`) and parsed as JSON; invalid JSON is
+refused with `payload_invalid`. This package ships no project-file storage of
+its own — a host wires `readFile` to wherever it keeps uploaded files (the
+hosted Pascal endpoint's `upload_project_file` tool is one such store; a local
+server without hosted files omits `readFile` and only takes `payload` inline).
+Shipped in [#1194](https://github.com/pascalorg/editor/pull/1194).
+
 ## Coordinate conventions
 
 Pascal is a **right-handed** scene where **X and Z form the ground plane and Y
@@ -543,6 +576,46 @@ same field.
 | `from_brief`             | `{ brief: string, constraints?: string }`                               | Guided workflow for turning a prose brief (e.g. "2-bed apartment in 80 m²") into an incremental sequence of `apply_patch` calls starting from an empty site. |
 | `iterate_on_feedback`    | `{ feedback: string }`                                                  | Minimal-diff instructions: examine the current scene, then propose the smallest patch set that satisfies the feedback.                                       |
 | `renovation_from_photos` | `{ currentPhotos: string[], referencePhotos: string[], goals: string }` | Chains the vision tools with the scene mutation tools to produce a renovation plan grounded in photos.                                                       |
+
+## Security notes
+
+### Asset URL allowlist
+
+Scene asset URLs (`scan.url`, `guide.url`, `item.asset.src`, material
+`texture.url` and the `*Map` fields) are validated against a scheme allowlist
+(`AssetUrl` in `@pascal-app/core/schema`): `artifact://<sha256>`, `asset://…`,
+`blob:…`, `data:image/…`, app-relative `/…` paths, `https://…`, and
+`http://localhost` / `http://127.0.0.1` for local dev. Every other scheme
+(`javascript:`, `file:`, `ftp:`, `data:text/html`, …) is rejected at the
+schema boundary.
+
+Set `PASCAL_ALLOWED_ASSET_ORIGINS` to a comma-separated list of origins (e.g.
+`https://cdn.pascal.app,https://assets.pascal.app`) to narrow which `https:`
+origins scene asset URLs and this package's `safeFetch` (used by
+`photo_to_scene`, `analyze_floorplan_image` and `analyze_room_photo` to fetch
+user-supplied image URLs) may reach:
+
+- Unset or empty: no allowlist — any `https:` origin is allowed.
+- Set: only the listed origins are allowed. A value with no valid entry (every
+  entry malformed, or whitespace only) allows no `https:` origin at all.
+- Wildcards (`https://*.example.com`) aren't supported and are skipped with a
+  warning.
+- Credentials in an entry (`https://user:pass@host`) are dropped; the origin
+  is still kept.
+- Each entry is normalised to its origin (`new URL(entry).origin`), so a
+  trailing slash, uppercase host, or explicit default port (`:443`) matches
+  the same origin.
+- Forms that never consult the allowlist — `artifact://`, `asset://`, `blob:`,
+  `data:image/`, app-relative paths, and `http://localhost`/`127.0.0.1` — are
+  always accepted regardless of this variable.
+- `safeFetch` additionally restricts plain (non-allowlisted) `https:`/`http:`
+  URLs to the default web ports (80/443); an allowlisted origin may name any
+  port.
+
+Both core's scene-asset validation and `safeFetch` read the variable through
+the same parser (`allowedOriginsFrom` / `parseAllowedOrigins` in
+`@pascal-app/core/schema`), so the same value governs both. See
+`packages/core/src/schema/asset-url.ts` and `packages/mcp/src/lib/safe-fetch.ts`.
 
 ## Limitations
 
