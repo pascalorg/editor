@@ -313,9 +313,9 @@ describe('automatic sliding door plan symbol', () => {
       expect((closed!.minX + closed!.maxX) / 2).toBeCloseTo(2 + sign * 0.015, 6)
       expect(closed!.maxX - closed!.minX).toBeCloseTo(0.99, 6)
       expect((parked!.minX + parked!.maxX) / 2).toBeCloseTo(2 + sign * (0.015 + 0.96), 6)
-      // On the first track, in front of the frame plane.
-      expect(closed!.minZ).toBeCloseTo(0.03, 6)
-      expect(closed!.maxZ).toBeCloseTo(0.07, 6)
+      // On the first track, 1 cm in front of the face of the 0.2 m deep frame.
+      expect(closed!.minZ).toBeCloseTo(0.11, 6)
+      expect(closed!.maxZ).toBeCloseTo(0.15, 6)
       expect(arrows(geometry)).toHaveLength(1)
     }
   })
@@ -362,9 +362,9 @@ describe('automatic sliding door plan symbol', () => {
         const parked = leaves(geometry, true)
         expect(closed).toHaveLength(leafCount)
         expect(parked).toHaveLength(leafCount)
-        // One track per leaf, 5 cm apart, the first 3 cm in front of the frame plane.
+        // One track per leaf, 5 cm apart, the first 1 cm in front of the frame's face.
         closed.forEach((leaf, i) => {
-          expect(leaf.minZ).toBeCloseTo(0.03 + i * 0.05, 6)
+          expect(leaf.minZ).toBeCloseTo(0.11 + i * 0.05, 6)
         })
         // Closed the leaves cover the leaf opening, the far leaf meeting the far jamb.
         const half = (width - 0.04) / 2
@@ -419,7 +419,7 @@ describe('automatic sliding door plan symbol', () => {
     })
     const [closed] = leaves(geometry, false)
     const [parked] = leaves(geometry, true)
-    expect(closed!.maxZ).toBeCloseTo(-0.03, 6)
+    expect(closed!.maxZ).toBeCloseTo(-0.11, 6)
     // Its left is the plan's right.
     expect(parked!.minX).toBeGreaterThan(closed!.maxX - 0.05)
   })
@@ -455,7 +455,7 @@ describe('automatic sliding door plan symbol', () => {
     expect(box!.minX).toBeCloseTo(2 - 1.15, 6)
     expect(box!.maxX).toBeCloseTo(2 + 1.15, 6)
     expect(box!.minZ).toBeCloseTo(-0.1, 6)
-    expect(box!.maxZ).toBeCloseTo(0.11, 6)
+    expect(box!.maxZ).toBeCloseTo(0.19, 6)
     expect(operatorLine(geometry)).toHaveLength(0)
   })
 

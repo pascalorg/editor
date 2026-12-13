@@ -136,16 +136,20 @@ export function getSlidingLeaves(door: SlidingDoor): SlidingLeaf[] {
 }
 
 /**
- * Door-local z of an outboard sliding track (m): track `i` stands `i` leaf depths and gaps in front
- * of the frame plane, toward the door's front face, where the operator is. A face-mounted door's
- * tracks also clear the wall face by `mountingOffset`. The frame and fixed panels stay at z = 0.
+ * Door-local z of an outboard sliding track (m): track `i` stands `i` leaf depths and gaps toward
+ * the door's front face, where the operator is. The jambs and fixed panels run the whole frame
+ * depth, so in the reveal track 1 clears the frame's front face by one gap; a face-mounted door's
+ * tracks also clear the wall face by `mountingOffset`.
  */
 export function slidingTrackZ(
   door: Pick<DoorNode, 'mounting' | 'mountingOffset'>,
   track: number,
   frameDepth: number,
 ): number {
-  const face = doorMounting(door) === 'face' ? frameDepth / 2 + doorMountingOffset(door) : 0
+  const face =
+    doorMounting(door) === 'face'
+      ? frameDepth / 2 + doorMountingOffset(door)
+      : frameDepth / 2 - SLIDING_LEAF_DEPTH / 2
   return face + track * (SLIDING_LEAF_DEPTH + SLIDING_TRACK_GAP)
 }
 

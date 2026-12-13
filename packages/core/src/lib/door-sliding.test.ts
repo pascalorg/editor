@@ -9,6 +9,7 @@ import {
   getSlidingLeaves,
   SLIDING_LEAF_DEPTH,
   SLIDING_LEAF_LAP,
+  SLIDING_TRACK_GAP,
   slidingTrackZ,
 } from '../index'
 
@@ -170,10 +171,18 @@ describe('leaf count', () => {
 
 describe('track depth', () => {
   test('each track stands one leaf depth and gap further toward the front face', () => {
-    expect(slidingTrackZ({}, 1, 0.1)).toBeCloseTo(0.05, 9)
-    expect(slidingTrackZ({}, 3, 0.1)).toBeCloseTo(0.15, 9)
-    // a 3+3 stack reaches 0.17 m from the frame plane, past a 0.1 m partition's face
-    expect(slidingTrackZ({}, 3, 0.1) + SLIDING_LEAF_DEPTH / 2).toBeCloseTo(0.17, 9)
+    expect(slidingTrackZ({}, 1, 0.1)).toBeCloseTo(0.08, 9)
+    expect(slidingTrackZ({}, 3, 0.1)).toBeCloseTo(0.18, 9)
+    // a 3+3 stack reaches 0.2 m from the frame plane, 0.15 m past a 0.1 m frame's face
+    expect(slidingTrackZ({}, 3, 0.1) + SLIDING_LEAF_DEPTH / 2).toBeCloseTo(0.2, 9)
+  })
+
+  test('in the reveal track 1 clears the frame face by one gap, however deep the frame', () => {
+    for (const frameDepth of [0.05, 0.1, 0.2, 0.3])
+      expect(slidingTrackZ({}, 1, frameDepth) - SLIDING_LEAF_DEPTH / 2).toBeCloseTo(
+        frameDepth / 2 + SLIDING_TRACK_GAP,
+        9,
+      )
   })
 
   test('face-mounted tracks start from the wall face, past the mounting offset', () => {

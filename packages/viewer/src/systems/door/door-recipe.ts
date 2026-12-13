@@ -2227,7 +2227,7 @@ function addSlidingDoor(
 
 /**
  * An outboard sliding door (single, bi-parting, telescopic): each leaf on its own track in front of
- * the frame plane (or of the wall face, face-mounted, lapping the jambs and head), built closed in
+ * the frame's face (or of the wall face, face-mounted, lapping the jambs and head), built closed in
  * its named group, under a head rail long enough for the parked stack. The fixed side panels and
  * transom are the door's fixed lights, on the frame plane; the operator box or cover and the floor
  * guides come from core, as the plan draws them.
@@ -2263,7 +2263,8 @@ function addOutboardSlidingDoor(
   const railLeft = Math.min(...edges)
   const railRight = Math.max(...edges)
   const bottom = -node.height / 2
-  // In the reveal the leaves hang inside the frame head; on the wall face, from the box over it.
+  // In the reveal the leaves hang level with the frame head, in front of it; on the wall face,
+  // from the box over it.
   const face = node.mounting === 'face'
   const leafTop = face ? bottom + stack.top : leafCenterY + leafHeight / 2
   currentDoorSlot = 'hardware'

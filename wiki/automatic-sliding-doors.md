@@ -62,7 +62,7 @@ The cutout is the leaves plus the side panels, the transom and, for an exposed o
 
 ## Rendering, plan and exports
 
-- **3D**: each leaf on its own track in front of the frame plane, on the door's front face; fixed side panels and transom in the leaf's look; the operator box or cover strip; pins or track on the floor. The leaves follow the Open slider. The door is included in GLB export, with its leaf look and paint.
+- **3D**: each leaf on its own track in front of the frame's face, on the door's front face; fixed side panels and transom in the leaf's look; the operator box or cover strip; pins or track on the floor. The leaves follow the Open slider. The door is included in GLB export, with its leaf look and paint.
 - **Plan**: each leaf drawn closed on its own track line, a dashed outline where it parks, and one arrow per moving side. An operator overhead is dashed: an exposed box's outline, or a flush cover's line.
 - **Schedules**: the door schedule's operation reads Slide Left / Right (single leaf), Bi-parting, Telescopic Left / Right or Telescopic Bi-parting. Both door schedules list "Automatic operator" in the hardware when it applies.
 - **IFC**: an automatic door exports as `OperationType = USERDEFINED`. `UserDefinedOperationType` carries the layout, leaf count and direction, for example `AUTOMATIC_SLIDING_TO_LEFT`, `AUTOMATIC_BI_PARTING_SLIDING`, `AUTOMATIC_TELESCOPIC_3_LEAF_SLIDING_TO_RIGHT` or `AUTOMATIC_TELESCOPIC_6_LEAF_BI_PARTING_SLIDING`. `Pset_DoorCommon.HasDrive` is `true` when the door has an operator. On import, these values are read back as the same layout, leaf count and direction, and `HasDrive` as an exposed operator.
@@ -83,7 +83,7 @@ The `pascal-3d` skill carries the same rules for agents.
 - Clear width is reported only for the automatic styles. Patio, bypass and swing doors report none.
 - Different defaults for agents and the panel: `add_door` with an automatic `slidingStyle` and no `style` gives the sliding door's glazed leaves (patio look) with a pull handle and no operator, while the panel's Layout row gives **All glass**, no pull and an exposed operator. Pass `style: 'all-glass'` and `operator` for the panel's look and operator; `add_door` has no field to remove the pull.
 - Face mounting does not reserve the wall beside the opening where the open leaves park, as for the existing sliding doors. Keep that run of wall clear of other openings and wall items yourself.
-- The tracks stand in front of the frame plane, one leaf depth and gap apart. With three tracks, the stack can stand proud of a thin wall.
+- The tracks stand in front of the frame's face, one leaf depth and gap apart, so the leaves never cross the jambs or side panels, whatever the frame depth. With an explicit frame shallower than the wall they run in the reveal; with the default frame (as deep as the wall) the stack stands proud of the wall face.
 - A face-mounted operator box sits right over the leaves, so it can hide the bottom of a transom on that face.
 - IFC keeps that a door is automatic, not how its operator is housed: flush and hidden operators come back exposed.
 - An IFC round trip does not bring back the side panels or the transom, nor the mounting, operator height or floor guide. A re-imported automatic door in the reveal therefore has no side panel to park its leaves behind.

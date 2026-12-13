@@ -84,8 +84,11 @@ describe('operator box', () => {
       slidingTrackZ(door, 1, FRAME_DEPTH) + SLIDING_LEAF_DEPTH / 2 + OPERATOR_BOX_CLEARANCE,
       9,
     )
-    // In a thick wall the box still fills it to the face.
-    expect(getDoorOperatorBox(door, 0.4)!.front).toBe(0.2)
+    // However deep the frame, the box stands proud of the tracks in front of it.
+    expect(getDoorOperatorBox(door, 0.4)!.front).toBeCloseTo(
+      slidingTrackZ(door, 1, 0.4) + SLIDING_LEAF_DEPTH / 2 + OPERATOR_BOX_CLEARANCE,
+      9,
+    )
     const deep = getDoorOperatorBox(
       automatic({
         slidingStyle: 'telescopic-bi-parting',
@@ -96,7 +99,7 @@ describe('operator box', () => {
       }),
       0.1,
     )!
-    // A 3 + 3 stack reaches 0.17 m: the box stands 4 cm proud of it.
+    // A 3 + 3 stack reaches 0.2 m: the box stands 4 cm proud of it.
     expect(deep.front).toBeCloseTo(
       slidingTrackZ({}, 3, 0.1) + SLIDING_LEAF_DEPTH / 2 + OPERATOR_BOX_CLEARANCE,
       9,
@@ -130,7 +133,7 @@ describe('operator box', () => {
     expect(box.kind).toBe('flush')
     expect(box.top).toBe(2.1)
     expect(box.bottom).toBeCloseTo(2.1 - OPERATOR_COVER_HEIGHT, 9)
-    expect(box.back).toBe(FRAME_DEPTH / 2)
+    expect(box.back).toBeCloseTo(slidingTrackZ({}, 1, FRAME_DEPTH) + SLIDING_LEAF_DEPTH / 2, 9)
   })
 
   test('nothing shows for a hidden operator, a manual door or a patio door', () => {
