@@ -1,6 +1,6 @@
 import {
   type AnyNode,
-  AssetUrl,
+  allowedAssetUrl,
   type FloorplanGeometry,
   getEffectiveNode,
   proceduralItemSlots,
@@ -118,8 +118,8 @@ export const proceduralItemRenderDefinition: NodeRenderDefinition<typeof Procedu
     }
     const q = queryProceduralItem(node, chain),
       b = q.levelBounds
-    const floorPlanUrl = node.metadata.floorPlanUrl
-    if (typeof floorPlanUrl === 'string' && AssetUrl.safeParse(floorPlanUrl).success) {
+    const floorPlanUrl = allowedAssetUrl(node.metadata.floorPlanUrl)
+    if (floorPlanUrl) {
       const local = q.localBounds
       const center = transformPoint(
         q.frame,

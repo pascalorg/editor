@@ -81,6 +81,10 @@ const nextConfig: NextConfig = {
     unoptimized:
       portableBuild ||
       (process.env.NEXT_PUBLIC_ASSETS_CDN_URL?.startsWith('http://localhost') ?? false),
+    // Any https host stays allowed here even when PASCAL_ALLOWED_ASSET_ORIGINS
+    // narrows `AssetUrl`: that variable is read at runtime and this list is
+    // fixed at build time. Scene URLs are checked against `AssetUrl` before
+    // they reach `next/image`, which is what keeps other hosts out.
     remotePatterns: [
       {
         protocol: 'https',

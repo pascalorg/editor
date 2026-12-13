@@ -7,6 +7,7 @@ import {
   type FloorplanGeometry,
   type GeometryContext,
   ItemNode,
+  itemThumbnailUrl,
   type ProceduralItemNode,
   validateBuildJson,
 } from '@pascal-app/core'
@@ -14,6 +15,7 @@ import {
   ProceduralItemNode as ProceduralItemNodeSchema,
   shelfRecipe,
 } from '@pascal-app/core/procedural-items'
+import { normalizeScene } from '@pascal-app/core/scene-migrations'
 import { FloorplanGeometryRenderer } from '@pascal-app/viewer/ui'
 import { Window } from 'happy-dom'
 import { imageConfigDefault } from 'next/dist/shared/lib/image-config'
@@ -78,7 +80,10 @@ test('an allowlisted floor-plan image is still requested', async () => {
 
 test('a non-local http item floor-plan image is not requested', async () => {
   for (const plan of [PUBLIC_PLAN, LAN_PLAN, LINK_LOCAL_PLAN]) {
-    for (const node of scenesThatWouldLoad(itemGraph(plan, ALLOWED_THUMB))) {
+    const nodes = scenesThatWouldLoad(itemGraph(plan, ALLOWED_THUMB))
+    // Every load path still accepts the scene; only the URL is refused.
+    expect(nodes).toHaveLength(LOAD_PATHS)
+    for (const node of nodes) {
       expect(references(await expose(node), plan)).toBe(false)
     }
   }
@@ -86,15 +91,51 @@ test('a non-local http item floor-plan image is not requested', async () => {
 
 test('a non-local http item thumbnail is not sent to the image optimizer', async () => {
   for (const thumb of [PUBLIC_THUMB, LAN_PLAN, LINK_LOCAL_PLAN]) {
-    for (const node of scenesThatWouldLoad(itemGraph(ALLOWED_PLAN, thumb))) {
+    const nodes = scenesThatWouldLoad(itemGraph(ALLOWED_PLAN, thumb))
+    expect(nodes).toHaveLength(LOAD_PATHS)
+    for (const node of nodes) {
       expect(references(await expose(node), thumb)).toBe(false)
     }
   }
 })
 
+test('the item inspector does not show a thumbnail outside the allowlist', () => {
+  for (const thumb of [PUBLIC_THUMB, LAN_PLAN, LINK_LOCAL_PLAN]) {
+    const raw = itemGraph(ALLOWED_PLAN, thumb).nodes.item_attacker as unknown as ItemNode
+    expect(itemThumbnailUrl(raw)).toBe('/icons/item.webp')
+  }
+  const allowed = itemGraph(ALLOWED_PLAN, ALLOWED_THUMB).nodes.item_attacker as unknown as ItemNode
+  expect(itemThumbnailUrl(allowed)).toBe(ALLOWED_THUMB)
+})
+
+test('a legacy scene with a bad thumbnail and floor-plan URL loads and saves with them cleared', () => {
+  const graph = itemGraph(PUBLIC_PLAN, PUBLIC_THUMB)
+
+  const saved = apiGraphSchema.safeParse(graph)
+  expect(saved.success).toBe(true)
+  const stored = saved.data?.nodes.item_attacker as ItemNode
+  expect(stored.asset.thumbnail).toBe('')
+  expect('floorPlanUrl' in stored.asset).toBe(false)
+  expect(stored.asset.src).toBe(MODEL)
+
+  // What the route stored saves again unchanged.
+  const resaved = apiGraphSchema.safeParse(saved.data)
+  expect(resaved.success).toBe(true)
+  expect(resaved.data?.nodes).toEqual(saved.data?.nodes)
+
+  expect(validateBuildJson(graph).ok).toBe(true)
+
+  const { scene } = normalizeScene(graph as Parameters<typeof normalizeScene>[0])
+  const loaded = scene.nodes.item_attacker as unknown as ItemNode
+  expect(loaded.asset.thumbnail).toBe('')
+  expect(loaded.asset.floorPlanUrl).toBeUndefined()
+})
+
 test('a procedural item floor-plan URL outside the allowlist is not requested', async () => {
   for (const plan of [PUBLIC_PLAN, LAN_PLAN, LINK_LOCAL_PLAN]) {
-    for (const node of scenesThatWouldLoad(proceduralGraph(plan))) {
+    const nodes = scenesThatWouldLoad(proceduralGraph(plan))
+    expect(nodes).toHaveLength(LOAD_PATHS)
+    for (const node of nodes) {
       const exposure = await expose(node)
       expect(references(exposure, plan)).toBe(false)
     }
@@ -141,6 +182,8 @@ function proceduralGraph(floorPlanUrl: string) {
     rootNodeIds: [item.id],
   }
 }
+
+const LOAD_PATHS = 3
 
 /**
  * Every node a supplied scene can become on a path the product actually
