@@ -1,6 +1,6 @@
 import type { FenceNode, WallNode } from '../../schema'
-import { getWallFaceOffsets } from './wall-frame'
 import type { Point2D } from './wall-mitering'
+import { getWallFaceOffsets } from './wall-offsets'
 
 const CURVE_EPSILON = 1e-6
 const DEFAULT_SAMPLE_SEGMENTS = 24

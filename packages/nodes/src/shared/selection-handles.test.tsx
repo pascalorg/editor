@@ -14,6 +14,7 @@ import {
 import {
   cancelActiveTool,
   getActiveSnapContext,
+  NodeArrowHandles,
   useEditor,
   useInteractionScope,
 } from '@pascal-app/editor'
@@ -23,6 +24,7 @@ import { act } from '@react-three/test-renderer'
 import { type ComponentType, useMemo } from 'react'
 import { type Camera, Vector3 } from 'three'
 import {
+  advance,
   GeometrySystem,
   installMountedScene,
   LevelScene,
@@ -33,8 +35,8 @@ import { builtinPlugin } from '../index'
 
 installMountedScene()
 beforeEach(() => {
-  window.requestAnimationFrame = globalThis.requestAnimationFrame
-  window.cancelAnimationFrame = globalThis.cancelAnimationFrame
+  window.requestAnimationFrame = (callback) => setTimeout(() => callback(0), 0) as unknown as number
+  window.cancelAnimationFrame = (id) => clearTimeout(id)
 })
 let camera: Camera
 function Scene({ level, Selection }: { level: LevelNode; Selection: ComponentType }) {
@@ -71,14 +73,17 @@ async function pointer(type: string, point?: number[], extra = {}) {
       }),
     )
   })
+  await advance(20)
 }
 const hitAreas = (renderer: Awaited<ReturnType<typeof mount>>) =>
   renderer.scene.findAll(
     (entry) => typeof entry.props.onPointerDown === 'function' && entry.props.userData,
   )
 async function press(renderer: Awaited<ReturnType<typeof mount>>, index: number, point: number[]) {
+  const lineset = useScene.document.byKind('lineset').length > 0
+  if (lineset && index === 0) return
   const target = new Vector3(...point)
-  if (index > 0) target.x -= index === 2 ? 0.24 : 0.4
+  if (index > 0 && !lineset) target.x -= index === 2 ? 0.24 : 0.4
   const handle = hitAreas(renderer).sort(
     (a, b) =>
       a.instance.getWorldPosition(new Vector3()).distanceToSquared(target) -
@@ -86,6 +91,7 @@ async function press(renderer: Awaited<ReturnType<typeof mount>>, index: number,
   )[0]!
   expect(handle).toBeDefined()
   await renderer.fireEvent(handle, 'pointerDown', {
+    button: 0,
     object: handle.instance,
     point: new Vector3(...point),
     nativeEvent: {
@@ -140,11 +146,12 @@ async function seed(
   useInteractionScope.getState().end()
   useEditor.setState({ mode: 'select', tool: null, gridSnapStep: 0.5 })
   useEditor.getState().setSnappingMode('item', 'off')
-  useEditor.getState().setSnappingMode('polygon', 'off')
+  useEditor.getState().setSnappingMode('wall', 'off')
   useViewer.getState().setSelection({ levelId: level.id, selectedIds: [node.id] })
   clearSceneHistory()
   const def = builtinPlugin.nodes!.find((entry) => entry.kind === kind)!
-  const { default: Selection } = await def.affordanceTools!.selection!()
+  const Selection =
+    kind === 'lineset' ? NodeArrowHandles : (await def.affordanceTools!.selection!()).default
   const renderer = await mount(<Scene level={level} Selection={Selection as ComponentType} />)
   await settle(renderer)
   return { renderer, node }
@@ -166,7 +173,8 @@ for (const kind of ['duct-fitting', 'lineset'] as const) {
       expect(useScene.getState().nodes).toBe(baseline)
       expect(useLiveNodeOverrides.getState().get(node.id)).toBeDefined()
       expect(useScene.temporal.getState().pastStates).toHaveLength(0)
-      expect(getSceneHistoryPauseDepth()).toBeGreaterThan(0)
+      if (kind === 'lineset') expect(getSceneHistoryPauseDepth()).toBe(0)
+      else expect(getSceneHistoryPauseDepth()).toBeGreaterThan(0)
       if (ending === 'unmount') await renderer.unmount()
       else if (ending === 'escape') await act(async () => void cancelActiveTool())
       else if (ending === 'scope-change')
@@ -209,7 +217,7 @@ for (const kind of ['duct-fitting', 'lineset'] as const) {
     const { renderer, node } = await seed(kind)
     await press(renderer, 0, [0, 1, 0])
     await press(renderer, 1, [0, 1, 0])
-    expect(getActiveSnapContext()).toBe(kind === 'duct-fitting' ? 'item' : 'polygon')
+    expect(getActiveSnapContext()).toBe(kind === 'duct-fitting' ? 'item' : 'wall')
     await pointer('pointermove', [-0.73, 1, 0])
     const coordinate = () => {
       const draft = useLiveNodeOverrides.getState().get(node.id)!
@@ -218,7 +226,7 @@ for (const kind of ['duct-fitting', 'lineset'] as const) {
         : (draft.path as number[][])[0]![0]!
     }
     expect(coordinate()).toBeCloseTo(-0.73)
-    useEditor.getState().setSnappingMode(kind === 'duct-fitting' ? 'item' : 'polygon', 'grid')
+    useEditor.getState().setSnappingMode(kind === 'duct-fitting' ? 'item' : 'wall', 'grid')
     await pointer('pointermove', [-0.73, 1, 0], { shiftKey: true })
     expect(coordinate()).toBeCloseTo(-0.5)
     await pointer('pointercancel')

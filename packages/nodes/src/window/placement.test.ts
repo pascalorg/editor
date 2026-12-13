@@ -1,23 +1,20 @@
-import { afterEach, expect, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 import { WindowNode } from '@pascal-app/core'
-import { windowTakesStyle } from '@pascal-app/core/building'
-import { placedWindowFields, useWindowPlacement, WINDOW_PLACEMENT_HINTS } from './placement'
+import { windowDefinition } from './definition'
 
-const initial = useWindowPlacement.getState()
-afterEach(() => useWindowPlacement.setState(initial))
-
-// The window tool updates its draft by merging the chips' fields, so a type that writes no sill
-// keeps whatever the previous type left: cycled past Bay or Bow, a Fixed window placed without one.
-test("the window tool's type chip gives every type its own sill, cycled past Bay and Bow", () => {
-  let draft = WindowNode.parse({ ...placedWindowFields() })
+test('the family type choices restore the sill and opening direction across every type', () => {
+  const choices = windowDefinition.placement!.choices!
+  let draft = WindowNode.parse(windowDefinition.defaults())
   expect(draft.frameThickness).toBe(0.02)
   expect(draft.casingFaceA).toBe(true)
   expect(draft.casingFaceB).toBe(true)
   const seen: Record<string, boolean> = {}
-  for (let step = 0; step < 18; step++) {
-    useWindowPlacement.getState().cycleType()
-    draft = { ...draft, ...placedWindowFields() }
+  for (const patch of [...choices[0]!.patches, ...choices[0]!.patches]) {
+    draft = WindowNode.parse({ ...draft, ...patch })
     seen[draft.windowType] = draft.sill
+    if (draft.windowType === 'casement' || draft.windowType === 'awning')
+      expect(draft.openingDirection).toBe('outward')
+    else expect(draft.openingDirection).toBeUndefined()
   }
   expect(seen).toEqual({
     fixed: true,
@@ -31,41 +28,6 @@ test("the window tool's type chip gives every type its own sill, cycled past Bay
     bow: false,
     louvered: true,
   })
-})
-
-// A style shapes a Fixed window's panes; every other type draws its own sashes and ignores them.
-test('a style is offered only on a Fixed window: the panel row, the L chip and what is placed', () => {
-  expect(windowTakesStyle('fixed')).toBe(true)
-  for (const type of [
-    'sliding',
-    'casement',
-    'awning',
-    'single-hung',
-    'double-hung',
-    'bay',
-    'bow',
-    'louvered',
-  ] as const)
-    expect([type, windowTakesStyle(type)]).toEqual([type, false])
-
-  const styleChip = WINDOW_PLACEMENT_HINTS.find((hint) => hint.key === 'L')!
-  useWindowPlacement.setState({ type: 'fixed', style: 'grid' })
-  expect(styleChip.visible?.value()).toBe(true)
-  expect(placedWindowFields().columnRatios).toHaveLength(2)
-
-  useWindowPlacement.getState().cycleType()
-  expect(useWindowPlacement.getState().type).not.toBe('fixed')
-  expect(styleChip.visible?.value()).toBe(false)
-  expect(placedWindowFields()).not.toHaveProperty('columnRatios')
-})
-
-test('new casement and awning placement writes outward; tilt-turn has no direction field', () => {
-  for (const type of ['casement', 'awning'] as const) {
-    useWindowPlacement.setState({ type })
-    expect(placedWindowFields().openingDirection).toBe('outward')
-  }
-  useWindowPlacement.setState({ type: 'tilt-turn' })
-  expect(placedWindowFields()).not.toHaveProperty('openingDirection')
-  expect(placedWindowFields().openingShape).toBe('rectangle')
-  expect(windowTakesStyle('tilt-turn')).toBe(false)
+  expect(choices[1]!.when).toEqual({ windowType: 'fixed' })
+  expect(choices[1]!.patches.some((p) => (p.columnRatios?.length ?? 0) > 1)).toBe(true)
 })

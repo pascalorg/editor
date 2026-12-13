@@ -16,6 +16,7 @@ import {
   remapCopiedBindings,
   remapElementReferences,
   remapMeasurementReferences,
+  remapPortLinks,
   runAsSingleSceneHistoryStep,
   SceneMaterial,
   type SceneMaterialId,
@@ -294,7 +295,7 @@ function remapNodeReferences(
 
   remapElementReferences(clone, idMap)
   if (isElementNode(clone)) clone.containedIn = targetLevel.id
-  return AnyNode.parse(clone)
+  return AnyNode.parse(remapPortLinks(clone, idMap))
 }
 
 function buildClipboardPayload(ids: AnyNodeId[]): ClipboardPayload | null {

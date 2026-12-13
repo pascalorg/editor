@@ -9,8 +9,8 @@ import {
   detachPart,
   ELEMENT_CLASSES,
   type ElementTypeNode,
-  type HandleDescriptor,
-  type LinearResizeHandle,
+  type ExtentHandle,
+  type CanonicalHandleDescriptor as HandleDescriptor,
   overridePlacement,
   type ParamAction,
   type ParametricDescriptor,
@@ -346,7 +346,7 @@ function dimensionHandle(
   spec: ParamSpec & { axis: 'x' | 'y' | 'z' },
   subId: string | null,
   sceneApi: SceneApi,
-): LinearResizeHandle<ElementLike> {
+): ExtentHandle<ElementLike> {
   const get = getter(sceneApi)
   const resolve = (node: ElementLike) => resolveElementTarget(node, subId, get)
   const numeric = (target: ElementTarget, id: string) => {
@@ -356,7 +356,7 @@ function dimensionHandle(
   const axisIndex = AXES[spec.axis]
   const direction = spec.anchor === 'max' ? -1 : 1
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: spec.axis,
     anchor: spec.anchor ?? 'center',
     direction,

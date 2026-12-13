@@ -33,6 +33,11 @@ export const slabRenderDefinition: NodeRenderDefinition<typeof SlabNode> & { kin
     autoFromWalls: false,
   }),
   capabilities: {
+    movable: {
+      axes: ['x', 'z'],
+      gridSnap: true,
+      override: ({ node }) => ((node as SlabNode).plateRole ? { axes: [] } : null),
+    },
     reveal: { phase: 'foundation', style: 'settle', height: 0.08 },
     revealOnEdit: [
       'polygon',

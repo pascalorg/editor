@@ -26,11 +26,7 @@ import {
   useWallDrawVariant,
   withToolShortcut,
 } from '@pascal-app/editor'
-import {
-  framingPostToolChoices,
-  RoofTypeThumbnail,
-  useLiquidLineToolOptions,
-} from '@pascal-app/nodes'
+import { framingPostToolChoices, RoofTypeThumbnail } from '@pascal-app/nodes'
 import { useViewer } from '@pascal-app/viewer'
 import Image from 'next/image'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
@@ -95,8 +91,6 @@ export function BuildTab() {
     mode === 'build' && activeTool === 'fence' ? fenceDefaults?.featurePlacement : undefined
   const floorplanMode = useFloorplanMode((s) => s.mode)
   const wallVariant = useWallDrawVariant()
-  const follow = useLiquidLineToolOptions((s) => s.follow)
-  const toggleFollow = useLiquidLineToolOptions((s) => s.toggleFollow)
   useRegistryVersion()
   const registryReady = useSyncExternalStore(
     subscribeToClientMount,
@@ -110,7 +104,6 @@ export function BuildTab() {
   const pipeContext =
     mode === 'build' &&
     (activeTool === 'pipe-segment' || activeTool === 'pipe-fitting' || activeTool === 'pipe-trap')
-  const liquidLineContext = mode === 'build' && activeTool === 'liquid-line'
   const fenceContext = !!selectedFence || (mode === 'build' && activeTool === 'fence')
 
   const isMepItemActive = (item: MepItem) => mode === 'build' && activeTool === item.kind
@@ -656,48 +649,6 @@ export function BuildTab() {
                     }}
                   />
                 ))}
-
-              {liquidLineContext ? (
-                <div className="flex flex-col gap-1.5">
-                  <span className="text-muted-foreground text-xs">
-                    {i18n._({ id: 'app.buildTab.liquidLine', message: 'Liquid Line' })}
-                  </span>
-                  <button
-                    className={cn(
-                      'flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm transition-all duration-200',
-                      follow
-                        ? 'bg-primary/10 ring-1 ring-primary/50'
-                        : 'bg-muted/40 hover:bg-muted',
-                    )}
-                    onClick={() => {
-                      triggerSFX('sfx:menu-click')
-                      toggleFollow()
-                    }}
-                    onMouseEnter={() => triggerSFX('sfx:menu-hover')}
-                    type="button"
-                  >
-                    <span>
-                      {i18n._({ id: 'app.buildTab.followLineset', message: 'Follow lineset' })}
-                    </span>
-                    <span className="text-muted-foreground text-xs">
-                      {follow
-                        ? i18n._({ id: 'app.buildTab.on', message: 'On' })
-                        : i18n._({ id: 'app.buildTab.off', message: 'Off' })}
-                    </span>
-                  </button>
-                  <span className="px-1 text-[11px] text-muted-foreground">
-                    {follow
-                      ? i18n._({
-                          id: 'app.buildTab.clickALinesetToLayThe',
-                          message: 'Click a lineset to lay the line beside it.',
-                        })
-                      : i18n._({
-                          id: 'app.buildTab.traceALineAlongsideAnExisting',
-                          message: 'Trace a line alongside an existing lineset (F).',
-                        })}
-                  </span>
-                </div>
-              ) : null}
             </div>
           ) : null}
         </>

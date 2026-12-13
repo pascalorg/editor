@@ -33,12 +33,36 @@ cp .env.example .env
 | `PORT` | No | Dev server port (default: 3002) |
 | `PASCAL_PUBLIC_URL` | No | The address people use to reach the editor. Read per request; set it when Pascal is hosted outside localhost (Mint sign-in and agent links use it). |
 | `PASCAL_ADMIN_PASSWORD` | On a network host | The one password that unlocks a self-hosted editor. See "Self-hosting". |
-| `PASCAL_AUTH` | No | `proxy` lets a reverse proxy that already authenticates every request replace the password. Ignored when `PASCAL_ADMIN_PASSWORD` is set. |
+| `PASCAL_AUTH` | No | `proxy` lets a reverse proxy that already authenticates every request replace the password. `loopback` declares that the server listens on a loopback address only (`bun dev` and the CLI set it); never set it on a server other machines can reach. Ignored when `PASCAL_ADMIN_PASSWORD` is set. |
 | `PASCAL_SCENE_API_TOKEN` | No | Bearer token for agents, scripts, or reverse-proxy deployments calling `/api/scenes`. |
 | `PASCAL_SCENE_API_ORIGINS` | No | Comma-separated allowed origins for cross-origin scene API requests. |
+| `PASCAL_ALLOWED_ASSET_ORIGINS` | No | Comma-separated origins. For scene asset URLs (`scan.url`, `guide.url`, `item.asset.src`, material textures/maps) the list narrows `https:` origins only; `http:` scene assets are accepted only on `localhost`/`127.0.0.1`, regardless of the list. The MCP server's `safeFetch` applies the list to both `http:` and `https:`, subject to its own SSRF checks. Unset or empty allows any `https:` origin; a value with no valid entry rejects every origin the list applies to. Matching is exact (scheme, hostname and port, no subdomains or paths); wildcards aren't supported and credentials in an entry are dropped. See `packages/mcp/README.md`, "Security notes". |
 | `PASCAL_DATA_DIR` | No | Directory holding `pascal.db` and artifacts (default: `~/.pascal/data`). |
 
 Local development and the official hosted editor work without any environment variables.
+
+Each variable only takes effect in the process that validates it — setting it
+somewhere else does nothing. In particular:
+
+- **Docker Compose:** a variable must be listed in the service's own
+  `environment:` block to reach the container; putting it in `.env` alone
+  does not forward it, since Compose only passes along the variables named
+  there. The shipped `docker-compose.yml` forwards `PASCAL_ADMIN_PASSWORD`,
+  `PASCAL_PUBLIC_URL` and `PASCAL_SCENE_API_TOKEN` this way. To configure
+  additional server-side allowlists, add `PASCAL_ALLOWED_ASSET_ORIGINS` or
+  `PASCAL_SCENE_API_ORIGINS` to that same block. Keep the container's internal
+  port at 3000 and its data directory at `/data` (don't forward `PORT` or
+  `PASCAL_DATA_DIR`) — the image fixes both, and the port mapping, the
+  healthcheck, and the `pascal-data` volume all assume them; change the host
+  side of the port mapping instead. Proxy authentication (`PASCAL_AUTH=proxy`)
+  also requires removing the mandatory `PASCAL_ADMIN_PASSWORD` line, since a
+  set password always wins over it.
+- **Browser-side validation:** scene asset URLs (`PASCAL_ALLOWED_ASSET_ORIGINS`)
+  are validated in the browser as well as on the server (the same `AssetUrl`
+  schema runs wherever a scene is parsed), and the browser never inherits the
+  server process's environment variables. Setting the variable for the
+  server process alone narrows server-side checks only — browser-side
+  validation sees it unset and falls back to allowing any `https:` origin.
 
 ## Self-hosting
 
@@ -70,9 +94,12 @@ How it is protected, by `apps/editor/lib/self-host-auth.ts`:
   If you protect the scene API with `PASCAL_SCENE_API_TOKEN` behind a proxy, configure your
   reverse proxy to inject `Authorization: Bearer <token>` or `X-Pascal-Scene-Token: <token>`
   on forwarded requests to `/api/scenes`.
-- **Loopback stays open.** `bun dev`, the CLI's managed editor and `docker run` reached at
-  `localhost` need no password. Opening a dev server to another device on your LAN counts
-  as a network host: set `PASCAL_ADMIN_PASSWORD` in `.env.local` for that.
+- **Loopback stays open.** `bun dev` and the CLI's managed editor listen on `127.0.0.1` and
+  set `PASCAL_AUTH=loopback`, so they need no password. The `Host` header alone never opens
+  the editor, since any client can send `Host: localhost`; a container or `next start` bound
+  to every interface needs `PASCAL_ADMIN_PASSWORD` even when you reach it at `localhost`.
+  To open a dev server to another device on your LAN, set `PASCAL_ADMIN_PASSWORD` in
+  `.env.local` and run `bun run dev -H 0.0.0.0` in `apps/editor`.
 
 Nothing is fixed at build time: `PASCAL_PUBLIC_URL` and the port are read when a request
 comes in, so one image serves any domain. `/api/health` answers without a session.

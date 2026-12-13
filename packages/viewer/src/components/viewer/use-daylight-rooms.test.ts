@@ -10,6 +10,8 @@ import {
   useLiveTransforms,
   useScene,
 } from '@pascal-app/core'
+// biome-ignore lint/style/noRestrictedImports: Integration coverage exercises the public shared handle controller.
+import { startPlanHandleDrag } from '@pascal-app/editor'
 // biome-ignore lint/style/noRestrictedImports: Integration coverage exercises built-in commit paths through their public package export.
 import { builtinPlugin, doorDefinition, windowDefinition } from '@pascal-app/nodes'
 import { useFrame, useThree } from '@react-three/fiber'
@@ -809,14 +811,22 @@ test.each([
         useViewer.setState({
           selection: { ...useViewer.getState().selection, selectedIds: [node.id] },
         })
-        const session = definition.floorplanAffordances!['resize-width']!.start({
-          node,
-          nodes,
-          payload: { side: 'end' },
-          initialPlanPoint: edit === 'window' ? [3.6, 0] : [5.5, 16],
-        } as never)
+        const handles =
+          typeof definition.handles === 'function'
+            ? definition.handles(node as never)
+            : (definition.handles ?? [])
+        const widthHandle = handles.find(
+          (handle) => handle.kind === 'extent' && handle.axis === 'x' && handle.anchor === 'min',
+        )!
+        const session = startPlanHandleDrag({
+          descriptor: widthHandle as coreSchemas.CanonicalHandleDescriptor,
+          nodeId: node.id,
+          levelId: nodes[node.parentId!]!.parentId,
+          planPoint: edit === 'window' ? [3.6, 0] : [5.5, 16],
+          modifiers,
+        })!
         await act(async () => {
-          session.apply({ planPoint: edit === 'window' ? [4.6, 0] : [4.5, 16], modifiers })
+          session.preview({ planPoint: edit === 'window' ? [4.6, 0] : [4.5, 16], modifiers })
         })
         await tick()
         await act(async () => {

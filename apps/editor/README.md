@@ -361,3 +361,9 @@ pnpm dev
 | `packages/viewer/src/components/viewer/` | Main Viewer component |
 | `apps/editor/components/tools/` | Editor tools |
 | `apps/editor/store/` | Editor-specific state |
+
+---
+
+## Bundled Static Assets (`public/`)
+
+Static assets under `apps/editor/public/` (3D item GLBs, KTX2/WebP/JPG/PNG PBR materials, UI icons, HDRI, fonts, demo scenes, and sound effects) have separate licence and provenance terms and are **not** covered as a blanket group by the repository's MIT code licence. See [`ASSETS.md`](../../ASSETS.md) at the repository root before redistributing or reusing bundled assets.

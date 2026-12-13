@@ -2,29 +2,28 @@ import {
   type BeamNode as BeamNodeType,
   beamPlan,
   beamTopElevation,
-  type HandleDescriptor,
+  type CanonicalHandleDescriptor as HandleDescriptor,
   type SceneApi,
 } from '@pascal-app/core'
 
 import {
   clearStructuralElevationGuide,
+  drawingPointSnapper,
   FLOORPLAN_NODE_EXTENSION_KEY,
   type FloorplanNodeExtension,
   PANEL_MODEL_EXTENSION,
   publishStructuralElevationGuide,
   resolveStructuralElevationSnap,
+  useEditor,
 } from '@pascal-app/editor'
 
 import { useViewer } from '@pascal-app/viewer'
 import type { NodeEditContribution } from '../definition-contributions'
 import { beamToolOptions } from './draft-settings'
-import { beamEndpointAffordance } from './floorplan-affordances'
-import { beamFloorplanMoveTarget } from './floorplan-move'
+import { draftBeam } from './drafting'
 import { beamPanelModel } from './panel-model'
 import { beamParametrics } from './parametrics'
 import type { BeamNode } from './schema'
-
-const SIDE_HANDLE_OFFSET = 0.22
 
 const INCH = 0.0254
 
@@ -47,43 +46,20 @@ function guideSource(beam: BeamNodeType) {
   return { nodeId: beam.id, levelId: beam.parentId, anchor: mid }
 }
 
-// Side arrows: a tap hands the beam to its move tool, either side of its middle at mid-depth.
-function beamSideMoveHandle(side: 1 | -1): HandleDescriptor<BeamNodeType> {
+function beamEndpoint(
+  node: BeamNodeType,
+  endpoint: 'start' | 'end',
+): HandleDescriptor<BeamNodeType> {
+  const snap = drawingPointSnapper(node)
   return {
-    kind: 'tap-action',
-    onActivate: (node, _scene, editor) => editor.engageMove(node),
-    placement: {
-      position: (n, sceneApi) => {
-        const { mid, normal } = midFrame(n)
-        const offset = (n.width / 2 + SIDE_HANDLE_OFFSET) * side
-        return [
-          mid[0] + normal[0] * offset,
-          topOf(n, sceneApi) - n.depth / 2,
-          mid[1] + normal[1] * offset,
-        ]
-      },
-      rotationY: (n) => {
-        const { normal } = midFrame(n)
-        return Math.atan2(-normal[1] * side, normal[0] * side)
-      },
-    },
-    cursor: 'ew-resize',
-  }
-}
-
-// End pickers: a dashed leader down the beam's depth and a disc at its end; a tap drags the end.
-function beamEndPicker(endpoint: 'start' | 'end'): HandleDescriptor<BeamNodeType> {
-  return {
-    kind: 'tap-action',
-    shape: 'corner-picker',
-    cursor: 'move',
-    nodeHeight: (n) => n.depth,
-    onActivate: (node, _scene, editor) => editor.engageEndpointMove(node, endpoint),
-    placement: {
-      position: (n, sceneApi) => {
-        const point = n[endpoint]
-        return [point[0], topOf(n, sceneApi) - n.depth, point[1]]
-      },
+    kind: 'point',
+    field: endpoint,
+    endpoint,
+    placement: { position: (n, scene) => [n[endpoint][0], topOf(n, scene), n[endpoint][1]] },
+    apply: (initial, point, _scene, modifiers) => {
+      const other = initial[endpoint === 'start' ? 'end' : 'start']
+      const next = snap([point[0], point[2]], modifiers?.altKey ?? false, other)
+      return Math.hypot(next[0] - other[0], next[1] - other[1]) < 0.05 ? {} : { [endpoint]: next }
     },
   }
 }
@@ -95,7 +71,7 @@ function beamEndPicker(endpoint: 'start' | 'end'): HandleDescriptor<BeamNodeType
  */
 function beamTopHandle(current: number): HandleDescriptor<BeamNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     shape: 'tracker',
@@ -120,19 +96,17 @@ function beamTopHandle(current: number): HandleDescriptor<BeamNodeType> {
 }
 
 const beamHandles = (node: BeamNodeType, sceneApi?: SceneApi): HandleDescriptor<BeamNodeType>[] => [
-  beamSideMoveHandle(1),
-  beamSideMoveHandle(-1),
-  beamEndPicker('start'),
-  beamEndPicker('end'),
+  beamEndpoint(node, 'start'),
+  beamEndpoint(node, 'end'),
   beamTopHandle(topOf(node, sceneApi)),
 ]
 
 export const beamEditContribution: NodeEditContribution<typeof BeamNode> = {
+  drawingSnap: 'segment',
   snapProfile: 'structural',
+  preview: () => import('./preview'),
   extensions: {
     [FLOORPLAN_NODE_EXTENSION_KEY]: {
-      // In 2D-only view the 3D tool never mounts: the plan drafts beams itself.
-      tool: () => import('./tool').then((module) => ({ default: module.BeamFloorplanTool })),
       // A beam crosses rooms: a plan click on it picks the beam, not the room.
       planHitSelectsNode: true,
     } satisfies FloorplanNodeExtension,
@@ -140,19 +114,20 @@ export const beamEditContribution: NodeEditContribution<typeof BeamNode> = {
   },
   parametrics: beamParametrics,
   handles: beamHandles,
-  tool: () => import('./tool'),
+  placement: {
+    family: 'draw-along-path',
+    options: { ends: 'free', vertical: false, closable: false, single: false },
+    placedFields: (node, context) => ({
+      ...draftBeam(
+        node.start,
+        node.end,
+        node.parentId!,
+        context?.nodes ?? {},
+        undefined,
+        useEditor.getState().toolDefaults.beam,
+      ),
+      id: node.id,
+    }),
+  },
   toolOptions: beamToolOptions,
-  toolHints: [
-    { key: 'Left click', label: 'Set beam start / end; the next beam starts there' },
-    { key: 'Alt', label: 'Free place' },
-    { key: 'Esc', label: 'End the run' },
-  ],
-  floorplanMoveTarget: beamFloorplanMoveTarget,
-  floorplanAffordances: {
-    'move-endpoint': beamEndpointAffordance,
-  },
-  affordanceTools: {
-    move: () => import('./move-tool'),
-    'move-endpoint': () => import('./move-endpoint-tool'),
-  },
 }

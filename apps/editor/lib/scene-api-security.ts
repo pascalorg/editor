@@ -65,8 +65,8 @@ function validateOrigin(request: Request): NextResponse | null {
 
 /**
  * Who may call the scene API: the signed-in admin (session cookie), an agent
- * holding `PASCAL_SCENE_API_TOKEN`, or anyone on a loopback host when no
- * token is configured. A network host with nothing configured answers 503
+ * holding `PASCAL_SCENE_API_TOKEN`, or anyone when no token is configured and
+ * `resolveAuthMode` is open. A network host with nothing configured answers 503
  * so a misconfigured deployment is loud rather than open.
  */
 function validateAuth(request: Request): NextResponse | null {

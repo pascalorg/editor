@@ -50,6 +50,7 @@ export const fenceGateRenderDefinition: NodeRenderDefinition<
   schemaVersion: FAMILY_VERSIONS['fence-gate'],
   category: 'structure' as const,
   capabilities: {
+    movable: { axes: ['x', 'z'], gridSnap: true },
     exterior: true,
     selectable: { hitVolume: 'bbox' as const },
     deletable: true,
@@ -87,6 +88,7 @@ export const fenceOpeningRenderDefinition: NodeRenderDefinition<
   schemaVersion: FAMILY_VERSIONS['fence-opening'],
   category: 'structure' as const,
   capabilities: {
+    movable: { axes: ['x', 'z'], gridSnap: true },
     exterior: true,
     selectable: { hitVolume: 'bbox' as const },
     deletable: true,

@@ -1,6 +1,7 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import { SurfaceBinding } from '../intent'
 import { MaterialSchema } from '../material'
 
 export const TurbineVentMaterialRole = z.enum(['base', 'head'])
@@ -18,6 +19,8 @@ export const TurbineVentNode = BaseNode.extend({
   materialPreset: z.string().default('preset-white'),
 
   roofSegmentId: z.string().optional(),
+  surfaceBinding: SurfaceBinding.optional(),
+  surfaceRotation: z.number().finite().optional(),
   position: z.tuple([z.number(), z.number(), z.number()]).default([0, 0, 0]),
   rotation: z.number().default(0),
 

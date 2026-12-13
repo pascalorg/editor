@@ -1,7 +1,8 @@
-import { GutterNode as GutterNodeSchema, gutterSlots, storedPlacementFrame } from '@pascal-app/core'
+import { GutterNode as GutterNodeSchema, gutterSlots } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
+import { gutterFrame } from '../shared/roof-hosted-frames'
 import { buildGutterFloorplan } from './floorplan'
 import { GutterNode } from './schema'
 
@@ -11,7 +12,7 @@ export const gutterRenderDefinition: NodeRenderDefinition<typeof GutterNode> & {
     extensions: { 'pascal:viewer': { family: 'roof-services' } },
     schemaVersion: FAMILY_VERSIONS['gutter'],
     schema: GutterNode,
-    frame: storedPlacementFrame,
+    frame: gutterFrame,
     category: 'structure',
     surfaceRole: 'roof',
     defaults: () => {
@@ -23,6 +24,15 @@ export const gutterRenderDefinition: NodeRenderDefinition<typeof GutterNode> & {
       return rest
     },
     capabilities: {
+      movable: { axes: ['x', 'z'], gridSnap: true },
+      alignmentFootprint: (node) => {
+        const n = node as GutterNode
+        return {
+          shape: 'box',
+          dimensions: [n.length, n.size, n.size],
+          rotation: [0, n.rotation, 0],
+        }
+      },
       exterior: true,
       slots: gutterSlots,
       selectable: { hitVolume: 'bbox' },

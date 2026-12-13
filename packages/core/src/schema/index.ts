@@ -1,3 +1,7 @@
+export type {
+  AutoDownspoutPlacement,
+  AutomaticDownspoutInput,
+} from '../systems/roof/automatic-downspout'
 // Base
 
 export { ProceduralItemNode } from '../procedural-items/node'
@@ -16,6 +20,7 @@ export {
   ALLOWED_SCHEMES,
   type AllowedOriginIssue,
   AssetUrl,
+  allowedAssetUrl,
   allowedOriginsFrom,
   parseAllowedOrigins,
 } from './asset-url'
@@ -109,12 +114,6 @@ export {
   resolveMaterial,
   TextureWrapMode,
 } from './material'
-export {
-  type AutoDownspoutPlacement,
-  type AutomaticDownspoutInput,
-  planAutomaticDownspouts,
-  resolveAutomaticDownspoutLength,
-} from './nodes/automatic-downspout'
 export {
   BEAM_SIZE_PRESETS,
   BeamMaterial,

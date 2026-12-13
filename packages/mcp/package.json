@@ -67,16 +67,16 @@
   "dependencies": {
     "@hono/node-server": "^2.1.11",
     "@modelcontextprotocol/node": "^2.1.2",
-    "@modelcontextprotocol/server": "^2.4.0",
+    "@modelcontextprotocol/server": "^2.5.0",
     "@pascal-app/geometry-script": "^1.1.6",
     "@pascal-app/lingo": "^0.5.0",
     "zod": ">=4.6.7 <4.7"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "^2.4.0",
+    "@modelcontextprotocol/client": "^2.5.0",
     "@pascal-app/core": "^1.1.6",
     "@pascal/typescript-config": "*",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.12",
     "typescript": "7.0.2"
   },
   "keywords": [
