@@ -22,18 +22,17 @@ import PDFDocument from 'pdfkit'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { apiGraphSchema } from '../../../../../apps/editor/lib/graph-schema'
-import nextConfig from '../../../../../apps/editor/next.config'
-// These are the floorplan builders the viewer plugin registers. They are not
-// re-exported from a package entry the editor is allowed to import.
-// biome-ignore lint: the request is produced by these builders.
-import { itemRenderDefinition } from '../../../../nodes/src/item/definition.render'
-// biome-ignore lint: the request is produced by these builders.
-import { proceduralItemRenderDefinition } from '../../../../nodes/src/procedural-item/definition.render'
-import { NodeIconImage } from '../../components/ui/node-icon-image'
-import { getNodeDisplay } from '../../components/ui/panels/node-display'
-import { FloorplanPdfDocument, loadFloorplanPdfFonts } from './floorplan-pdfkit-document'
-import { renderFloorplanGeometryToPdfKit } from './floorplan-pdfkit-renderer'
+import { NodeIconImage } from '../../../packages/editor/src/components/ui/node-icon-image'
+import { getNodeDisplay } from '../../../packages/editor/src/components/ui/panels/node-display'
+import {
+  FloorplanPdfDocument,
+  loadFloorplanPdfFonts,
+} from '../../../packages/editor/src/lib/floorplan/floorplan-pdfkit-document'
+import { renderFloorplanGeometryToPdfKit } from '../../../packages/editor/src/lib/floorplan/floorplan-pdfkit-renderer'
+import { itemRenderDefinition } from '../../../packages/nodes/src/item/definition.render'
+import { proceduralItemRenderDefinition } from '../../../packages/nodes/src/procedural-item/definition.render'
+import nextConfig from '../next.config'
+import { apiGraphSchema } from './graph-schema'
 
 /**
  * Asset URLs outside the scheme allowlist must not be requested when a scene
