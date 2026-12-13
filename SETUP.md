@@ -125,7 +125,9 @@ workers or replicas each keep their own counters):
   `pascal_login_device` cookie that gives it its own budget, so strangers' guesses cannot
   lock it out.
 - **Scene API** (`/api/scenes`, `/api/artifacts`): `PASCAL_SCENE_API_RATE_LIMIT` requests per
-  minute (default 120) per credential (admin session, scene API token, or none).
+  minute (default 120) per kind of credential: all admin sessions share one budget, all
+  scene API token callers another, and unauthenticated callers a third. Artifact and
+  thumbnail reads are not counted.
 - **Public reads** (`/api/scenes/<id>/public`): their own budget of 240 a minute per client,
   never shared with the scene API or sign-in.
 
@@ -133,12 +135,16 @@ Which client sent a request is known only behind trusted proxies. Next.js passes
 client-sent `X-Forwarded-For` through unchanged, so by default Pascal ignores it: sign-in
 failures from strangers then share one budget (browsers with the device cookie excepted),
 the scene API budgets are not split by client, and public reads share one instance-wide
-budget of 6,000 a minute. Set `PASCAL_TRUSTED_PROXY_HOPS` to the number of reverse proxies
+budget of 6,000 a minute. In particular, while someone is guessing passwords, a browser that
+has never signed in (no `pascal_login_device` cookie) can be told to wait, and a correct
+password does not skip the wait. Returning browsers are unaffected, and restarting the
+server clears the in-memory counters. Set `PASCAL_TRUSTED_PROXY_HOPS` to the number of reverse proxies
 in front of Pascal that append the client address to `X-Forwarded-For` (nginx with
 `proxy_add_x_forwarded_for`, Caddy, Traefik, a cloud load balancer): `1` behind one reverse
 proxy, `2` behind a CDN in front of that proxy, and so on. Pascal then reads the client
-address that many entries from the right of the header and gives every client its own
-sign-in, scene API and public-read budget. Only set it when every request reaches Pascal
+address that many entries from the right of the header (dropping a `:port` some proxies
+append; IPv6 clients count per /64) and gives every client its own sign-in, scene API and
+public-read budget. Only set it when every request reaches Pascal
 through those proxies; if clients can also connect to Pascal directly, they can choose
 their own address and pick a fresh budget for each request.
 
