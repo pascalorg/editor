@@ -227,6 +227,44 @@ describe('agents refuse an opening no stretch of a sloped wall can take', () => 
     expect(message).not.toContain('slopes')
   })
 
+  test('a face-mounted box over a door on a sill must clear the wall top with the sill', () => {
+    // 2.1 m leaves on a 0.2 m sill, a 0.2 m box on the face over them: 2.5 m up a 2.4 m flat wall.
+    const request = (sillHeight: number) =>
+      ({
+        kind: 'door',
+        wallId: 'wall_slope',
+        t: 0.5,
+        width: 1,
+        height: 2.1,
+        sillHeight,
+        doorType: 'sliding',
+        slidingStyle: 'single',
+        operator: 'exposed',
+        operatorHeight: 0.2,
+        mountingOverlap: 0,
+        mounting: 'face',
+      }) as const
+    const nodes = () => scene({ height: 2.4 }).nodes as never
+    for (const run of [
+      () => planWallOpening(nodes(), request(0.2)),
+      () => addWallOpening(nodes(), request(0.2)),
+    ]) {
+      let message = ''
+      try {
+        run()
+      } catch (error) {
+        if (!isAgentRefusal(error)) throw error
+        expect(error.code).toBe('wall_too_low')
+        message = error.message
+      }
+      expect(message).toContain('2.40 m high')
+      expect(message).toContain('2.50 m')
+      expect(message).not.toContain('slopes')
+    }
+    // On a 0.1 m sill the box tops out at the wall's 2.4 m.
+    expect(planWallOpening(nodes(), request(0.1)).sillHeight).toBeCloseTo(0.1, 6)
+  })
+
   test('moving a window or a door', () => {
     expect(refusal(() => move(withOpening(sloped, window(2.4)), 'window_slope'))).toBe(
       'wall_too_low',

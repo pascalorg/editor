@@ -740,21 +740,26 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
   // Only a sloped top is told it slopes; a flat one too low for the door is told so below.
   if (!fits && wallTopSlopes(wall, nodes))
     refuseOpeningAboveSlope(wall, nodes, kind, size.width, headroom)
-  // Checked where the clamp put the door: under a sloped top it may have slid to the high end.
-  // The whole envelope, cutout and operator box on the face along its rail, stands under the top.
+  // Checked where the clamp put the door, under a sloped top maybe slid to the high end, and on
+  // its sill: the whole envelope, cutout and operator box on the face along its rail, stands under
+  // the top.
   if (kind === 'door') {
+    // A door reaching down to a floor sunk beside the wall is still measured from the floor.
+    const sill = Math.max(0, clampedY - size.height / 2)
     const parts = draft
       ? doorWallEnvelope(draft)
       : [{ left: -size.width / 2, right: size.width / 2, bottom: 0, top: size.height }]
-    const top = wallEnvelopeUnderTop(wall, nodes, parts, clampedX, 0)
-    if (!top.fits)
+    const top = wallEnvelopeUnderTop(wall, nodes, parts, clampedX, sill)
+    if (!top.fits) {
+      const onSill = sill > TOUCHING ? ` on a ${metres(sill)} sill` : ''
       refuse(
         'wall_too_low',
         top.height > size.height + TOUCHING
-          ? `Wall ${wallId} is ${metres(top.wallHeight)} high, too low for a ${metres(size.height)} door with its operator box over it on the wall face, ${metres(top.height)} in all.`
+          ? `Wall ${wallId} is ${metres(top.wallHeight)} high, too low for a ${metres(size.height)} door${onSill}${headroom > size.height ? ' with its operator box over it on the wall face' : ''}, ${metres(top.height)} in all.`
           : `Wall ${wallId} is ${metres(top.wallHeight)} high, too low for a ${metres(size.height)} door${size.headHeight > 0 ? ' and its operator box' : ''}.`,
         { wallId, wallHeight: top.wallHeight, height: top.height },
       )
+    }
   }
 
   const levelId = wall.parentId
