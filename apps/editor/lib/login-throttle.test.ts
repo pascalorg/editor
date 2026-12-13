@@ -5,8 +5,16 @@ import type { AddressInfo } from 'node:net'
 import { NextRequest } from 'next/server'
 import { POST } from '../app/api/auth/login/route'
 import { proxy } from '../proxy'
-import { validateRateLimit } from './scene-api-security'
-import { SESSION_COOKIE, sessionPrincipal } from './self-host-auth'
+import { trustedClientAddress, trustedProxyHops } from './rate-limit'
+import { validatePublicReadRateLimit, validateRateLimit } from './scene-api-security'
+import {
+  clearLoginFailures,
+  LOGIN_DEVICE_COOKIE,
+  loginRetryAfter,
+  recordLoginFailure,
+  SESSION_COOKIE,
+  sessionPrincipal,
+} from './self-host-auth'
 
 /**
  * Stand-in for the Next.js 16.5.1 node server (the version this app depends on):
@@ -15,6 +23,7 @@ import { SESSION_COOKIE, sessionPrincipal } from './self-host-auth'
  * given; the login route receives that request.
  */
 const PLACEHOLDER_PASSWORD = 'placeholder'
+const WRONG_PASSWORD = 'not-the-placeholder'
 const SAFETY_BOUND = 80
 
 const STABLE_FORWARDED_FOR = '203.0.113.10'
@@ -184,36 +193,49 @@ test('spoofed client addresses do not reset login throttling or issue a session'
   process.env.PASCAL_ADMIN_PASSWORD = PLACEHOLDER_PASSWORD
   const server = await startLoginServer()
   try {
+    const first = await sendLogin(
+      server.port,
+      { 'x-forwarded-for': STABLE_FORWARDED_FOR },
+      PLACEHOLDER_PASSWORD,
+    )
+    expect(first.status).toBe(204)
+    expect(setsAdminSession(first.setCookie)).toBe(true)
+
     let blockedOnStableAddress = false
     for (let attempt = 0; attempt < SAFETY_BOUND; attempt++) {
       const response = await sendLogin(
         server.port,
         { 'x-forwarded-for': STABLE_FORWARDED_FOR },
-        PLACEHOLDER_PASSWORD,
+        WRONG_PASSWORD,
       )
       expect(response.seenForwardedFor).toBe(STABLE_FORWARDED_FOR)
-      if (!setsAdminSession(response.setCookie)) {
+      expect(setsAdminSession(response.setCookie)).toBe(false)
+      if (response.status === 429) {
         blockedOnStableAddress = true
         break
       }
+      expect(response.status).toBe(401)
     }
     expect(blockedOnStableAddress).toBe(true)
+    // A sustained attack: push the shared backoff well past the time this test takes.
+    for (let i = 0; i < 10; i++) recordLoginFailure('global')
 
     const bypasses = [
       { 'x-forwarded-for': '198.51.100.20' },
       { 'x-forwarded-for': `198.51.100.21, ${STABLE_FORWARDED_FOR}` },
       { 'x-real-ip': '198.51.100.22' },
     ]
-    const minted: boolean[] = []
+    const results: { status: number; minted: boolean }[] = []
     for (const headers of bypasses) {
       const response = await sendLogin(server.port, headers, PLACEHOLDER_PASSWORD)
       if (headers['x-forwarded-for']) {
         expect(response.seenForwardedFor).toBe(headers['x-forwarded-for'])
       }
-      minted.push(setsAdminSession(response.setCookie))
+      results.push({ status: response.status, minted: setsAdminSession(response.setCookie) })
     }
-    expect(minted).toEqual([false, false, false])
+    expect(results).toEqual(bypasses.map(() => ({ status: 429, minted: false })))
   } finally {
+    clearLoginFailures('global')
     keepAliveAgent.destroy()
     await server.close()
     if (previous === undefined) delete process.env.PASCAL_ADMIN_PASSWORD
@@ -227,16 +249,266 @@ function sceneRequest(forwardedFor: string): Request {
   })
 }
 
-test('scene API throttling does not restart when the client changes X-Forwarded-For', () => {
-  const stable = '203.0.113.50'
-  let blocked = false
-  for (let attempt = 0; attempt < 400; attempt++) {
-    if (validateRateLimit(sceneRequest(stable))) {
-      blocked = true
-      break
+// A small budget keeps this file from draining the instance-wide anonymous bucket
+// that other test files in the same process share.
+const SMALL_SCENE_API_LIMIT = '5'
+
+test('scene API throttling does not restart when the client changes X-Forwarded-For', async () => {
+  await withEnv(
+    { PASCAL_TRUSTED_PROXY_HOPS: undefined, PASCAL_SCENE_API_RATE_LIMIT: SMALL_SCENE_API_LIMIT },
+    () => {
+      const stable = '203.0.113.50'
+      let blocked = false
+      for (let attempt = 0; attempt < 400; attempt++) {
+        if (validateRateLimit(sceneRequest(stable))) {
+          blocked = true
+          break
+        }
+      }
+      expect(blocked).toBe(true)
+      expect(validateRateLimit(sceneRequest('198.51.100.60'))).not.toBeNull()
+      expect(validateRateLimit(sceneRequest(`198.51.100.61, ${stable}`))).not.toBeNull()
+    },
+  )
+})
+
+async function withEnv(
+  vars: Record<string, string | undefined>,
+  run: () => void | Promise<void>,
+): Promise<void> {
+  const previous = Object.fromEntries(Object.keys(vars).map((key) => [key, process.env[key]]))
+  const apply = (values: Record<string, string | undefined>) => {
+    for (const [key, value] of Object.entries(values)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
     }
   }
-  expect(blocked).toBe(true)
-  expect(validateRateLimit(sceneRequest('198.51.100.60'))).not.toBeNull()
-  expect(validateRateLimit(sceneRequest(`198.51.100.61, ${stable}`))).not.toBeNull()
+  apply(vars)
+  try {
+    await run()
+  } finally {
+    apply(previous)
+  }
+}
+
+function login(password: unknown, headers: Record<string, string> = {}): Promise<Response> {
+  return POST(
+    new Request('http://editor.example/api/auth/login', {
+      method: 'POST',
+      headers: { host: 'editor.example', 'content-type': 'application/json', ...headers },
+      body: JSON.stringify({ password }),
+    }),
+  )
+}
+
+async function failUntilThrottled(headers: Record<string, string>): Promise<Response> {
+  for (let attempt = 0; attempt < SAFETY_BOUND; attempt++) {
+    const response = await login(WRONG_PASSWORD, headers)
+    if (response.status === 429) return response
+    expect(response.status).toBe(401)
+  }
+  throw new Error('login was never throttled')
+}
+
+function deviceCookieFrom(response: Response): string {
+  const cookie = response.headers
+    .getSetCookie()
+    .map((value) => value.split(';')[0] ?? '')
+    .find((pair) => pair.startsWith(`${LOGIN_DEVICE_COOKIE}=`))
+  if (!cookie) throw new Error('no device cookie')
+  return cookie
+}
+
+test('PASCAL_TRUSTED_PROXY_HOPS picks the client address counted from the right', () => {
+  const request = (forwardedFor?: string) =>
+    new Request('http://editor.example/', {
+      headers: forwardedFor ? { 'x-forwarded-for': forwardedFor } : {},
+    })
+  const chain = '198.51.100.1, 203.0.113.7, 10.0.0.2'
+
+  expect(trustedClientAddress(request(chain), {})).toBeNull()
+  expect(trustedClientAddress(request(chain), { PASCAL_TRUSTED_PROXY_HOPS: '0' })).toBeNull()
+  expect(trustedClientAddress(request(chain), { PASCAL_TRUSTED_PROXY_HOPS: '1' })).toBe('10.0.0.2')
+  expect(trustedClientAddress(request(chain), { PASCAL_TRUSTED_PROXY_HOPS: '2' })).toBe(
+    '203.0.113.7',
+  )
+  expect(trustedClientAddress(request('10.0.0.2'), { PASCAL_TRUSTED_PROXY_HOPS: '2' })).toBeNull()
+  expect(trustedClientAddress(request(), { PASCAL_TRUSTED_PROXY_HOPS: '1' })).toBeNull()
+
+  for (const invalid of ['abc', '-1', '1.5', '1e2', '99']) {
+    expect(trustedProxyHops({ PASCAL_TRUSTED_PROXY_HOPS: invalid })).toBe(0)
+  }
+  expect(trustedProxyHops({ PASCAL_TRUSTED_PROXY_HOPS: ' 3 ' })).toBe(3)
+})
+
+test('login backoff starts after a few failures, doubles, caps, and expires', () => {
+  const key = 'test:backoff'
+  const t0 = 1_000_000
+  try {
+    for (let i = 0; i < 5; i++) recordLoginFailure(key, t0)
+    expect(loginRetryAfter(key, t0)).toBe(0)
+
+    recordLoginFailure(key, t0)
+    expect(loginRetryAfter(key, t0)).toBe(1)
+    expect(loginRetryAfter(key, t0 + 1_000)).toBe(0)
+
+    recordLoginFailure(key, t0 + 1_000)
+    expect(loginRetryAfter(key, t0 + 1_000)).toBe(2)
+
+    for (let i = 0; i < 20; i++) recordLoginFailure(key, t0 + 2_000)
+    expect(loginRetryAfter(key, t0 + 2_000)).toBe(300)
+    expect(loginRetryAfter(key, t0 + 2_000 + 300_000)).toBe(0)
+
+    // Failures are forgotten after a quiet spell: the budget starts over.
+    const later = t0 + 2_000 + 16 * 60_000
+    recordLoginFailure(key, later)
+    expect(loginRetryAfter(key, later)).toBe(0)
+  } finally {
+    clearLoginFailures(key)
+  }
+})
+
+test('only wrong passwords count: successful and malformed logins never throttle', async () => {
+  await withEnv(
+    { PASCAL_ADMIN_PASSWORD: PLACEHOLDER_PASSWORD, PASCAL_TRUSTED_PROXY_HOPS: '1' },
+    async () => {
+      const headers = { 'x-forwarded-for': '203.0.113.30' }
+      try {
+        for (let i = 0; i < 30; i++) {
+          expect((await login(PLACEHOLDER_PASSWORD, headers)).status).toBe(204)
+        }
+        for (let i = 0; i < 30; i++) {
+          expect((await login(42, headers)).status).toBe(400)
+        }
+        for (let i = 0; i < 5; i++) {
+          expect((await login(WRONG_PASSWORD, headers)).status).toBe(401)
+        }
+        // A successful login resets the key, so five more failures are free again.
+        expect((await login(PLACEHOLDER_PASSWORD, headers)).status).toBe(204)
+        for (let i = 0; i < 5; i++) {
+          expect((await login(WRONG_PASSWORD, headers)).status).toBe(401)
+        }
+        const throttled = await failUntilThrottled(headers)
+        expect(Number(throttled.headers.get('retry-after'))).toBeGreaterThanOrEqual(1)
+      } finally {
+        clearLoginFailures('address:203.0.113.30')
+      }
+    },
+  )
+})
+
+test('behind a trusted proxy, one client guessing does not lock out another', async () => {
+  await withEnv(
+    { PASCAL_ADMIN_PASSWORD: PLACEHOLDER_PASSWORD, PASCAL_TRUSTED_PROXY_HOPS: '1' },
+    async () => {
+      try {
+        await failUntilThrottled({ 'x-forwarded-for': '198.51.100.40' })
+        for (let i = 0; i < 20; i++) recordLoginFailure('address:198.51.100.40')
+
+        // Rewriting the client-controlled part of the chain does not escape the backoff.
+        const spoofed = await login(PLACEHOLDER_PASSWORD, {
+          'x-forwarded-for': '203.0.113.99, 198.51.100.40',
+        })
+        expect(spoofed.status).toBe(429)
+        expect(setsAdminSession(spoofed.headers.get('set-cookie'))).toBe(false)
+
+        const admin = await login(PLACEHOLDER_PASSWORD, { 'x-forwarded-for': '203.0.113.41' })
+        expect(admin.status).toBe(204)
+        expect(setsAdminSession(admin.headers.get('set-cookie'))).toBe(true)
+      } finally {
+        clearLoginFailures('address:198.51.100.40')
+        clearLoginFailures('address:203.0.113.41')
+      }
+    },
+  )
+})
+
+test('without a trusted proxy, a browser that signed in before is not locked out', async () => {
+  await withEnv(
+    { PASCAL_ADMIN_PASSWORD: PLACEHOLDER_PASSWORD, PASCAL_TRUSTED_PROXY_HOPS: undefined },
+    async () => {
+      try {
+        const earlier = await login(PLACEHOLDER_PASSWORD)
+        expect(earlier.status).toBe(204)
+        const device = deviceCookieFrom(earlier)
+        const deviceValue = device.slice(`${LOGIN_DEVICE_COOKIE}=`.length)
+        expect(
+          sessionPrincipal(
+            new Request('https://editor.example/', {
+              headers: { cookie: `${SESSION_COOKIE}=${deviceValue}` },
+            }),
+          ),
+        ).toBeNull()
+
+        await failUntilThrottled({ 'x-forwarded-for': '198.51.100.50' })
+        for (let i = 0; i < 20; i++) recordLoginFailure('global')
+        expect((await login(PLACEHOLDER_PASSWORD)).status).toBe(429)
+
+        const admin = await login(PLACEHOLDER_PASSWORD, { cookie: device })
+        expect(admin.status).toBe(204)
+        expect(setsAdminSession(admin.headers.get('set-cookie'))).toBe(true)
+
+        // A forged device cookie falls back to the throttled instance budget.
+        const forged = await login(PLACEHOLDER_PASSWORD, {
+          cookie: `${LOGIN_DEVICE_COOKIE}=1.${Math.floor(Date.now() / 1000)}.forged`,
+        })
+        expect(forged.status).toBe(429)
+      } finally {
+        clearLoginFailures('global')
+      }
+    },
+  )
+})
+
+function publicRead(forwardedFor?: string): Request {
+  return new Request('https://editor.example/api/scenes/shared-project/public', {
+    headers: {
+      host: 'editor.example',
+      ...(forwardedFor ? { 'x-forwarded-for': forwardedFor } : {}),
+    },
+  })
+}
+
+test('public reads have their own budget, separate from the scene API and login', async () => {
+  await withEnv(
+    { PASCAL_TRUSTED_PROXY_HOPS: undefined, PASCAL_SCENE_API_RATE_LIMIT: SMALL_SCENE_API_LIMIT },
+    () => {
+      for (let i = 0; i < 400 && !validateRateLimit(sceneRequest('203.0.113.60')); i++) {}
+      expect(validateRateLimit(sceneRequest('203.0.113.60'))).not.toBeNull()
+      for (let i = 0; i < 20; i++) recordLoginFailure('global')
+      try {
+        // The instance-wide fallback is generous: far more than one client's scene API budget.
+        for (let i = 0; i < 1_000; i++) {
+          expect(validatePublicReadRateLimit(publicRead('203.0.113.60'))).toBeNull()
+        }
+      } finally {
+        clearLoginFailures('global')
+      }
+    },
+  )
+})
+
+test('behind a trusted proxy, one client cannot starve public reads for others', async () => {
+  await withEnv({ PASCAL_TRUSTED_PROXY_HOPS: '1', PASCAL_SCENE_API_RATE_LIMIT: undefined }, () => {
+    let throttled: Response | null = null
+    for (let i = 0; i < 1_000 && !throttled; i++) {
+      throttled = validatePublicReadRateLimit(publicRead('203.0.113.70, 198.51.100.70'))
+    }
+    expect(throttled?.status).toBe(429)
+    expect(Number(throttled?.headers.get('retry-after'))).toBeGreaterThanOrEqual(1)
+    expect(validatePublicReadRateLimit(publicRead('203.0.113.71, 198.51.100.70'))).not.toBeNull()
+    expect(validatePublicReadRateLimit(publicRead('198.51.100.71'))).toBeNull()
+  })
+})
+
+test('behind a trusted proxy, scene API budgets are per client', async () => {
+  await withEnv({ PASCAL_TRUSTED_PROXY_HOPS: '1', PASCAL_SCENE_API_RATE_LIMIT: undefined }, () => {
+    let throttled: Response | null = null
+    for (let i = 0; i < 400 && !throttled; i++) {
+      throttled = validateRateLimit(sceneRequest('198.51.100.80'))
+    }
+    expect(throttled?.status).toBe(429)
+    expect(validateRateLimit(sceneRequest('203.0.113.1, 198.51.100.80'))).not.toBeNull()
+    expect(validateRateLimit(sceneRequest('198.51.100.81'))).toBeNull()
+  })
 })
