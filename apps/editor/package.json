@@ -4,7 +4,7 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "dev": "dotenv -e ../../.env.local -e ../../.env.defaults -- next dev",
+    "dev": "dotenv -e ../../.env.local -e ../../.env.defaults -v PASCAL_AUTH=loopback -- next dev -H 127.0.0.1",
     "build": "dotenv -e ../../.env.local -- next build",
     "start": "next start",
     "smoke": "bun scripts/smoke-production-server.ts",

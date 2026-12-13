@@ -16,16 +16,22 @@ const LOGIN_WINDOW_MS = 60_000
 
 /**
  * - `password`: `PASCAL_ADMIN_PASSWORD` is set; every page and API needs a session or a bearer.
- * - `open`: no password, but the host is loopback (dev server, the CLI's managed editor) or
- *   `PASCAL_AUTH=proxy` says an upstream proxy authenticates.
+ * - `open`: no password, and either `PASCAL_AUTH=proxy` says an upstream proxy authenticates,
+ *   or `PASCAL_AUTH=loopback` says the server listens on a loopback address only (dev server,
+ *   the CLI's managed editor) and the request names a loopback host.
  * - `unconfigured`: reachable from the network with nothing set; the app refuses to serve.
+ *
+ * The Host header is chosen by the client, so it never proves a request is local: whether
+ * only local clients can connect is known to whoever bound the socket, hence
+ * `PASCAL_AUTH=loopback`. The Host check still applies on top of it so a page that
+ * DNS-rebinds its own name to 127.0.0.1 cannot drive a loopback editor from a browser.
  */
 export type AuthMode = 'password' | 'open' | 'unconfigured'
 
 export function resolveAuthMode(request: Request, env: NodeJS.ProcessEnv = process.env): AuthMode {
   if (env.PASCAL_ADMIN_PASSWORD) return 'password'
   if (env.PASCAL_AUTH === 'proxy') return 'open'
-  if (isLoopbackRequest(request)) return 'open'
+  if (env.PASCAL_AUTH === 'loopback' && isLoopbackRequest(request)) return 'open'
   return 'unconfigured'
 }
 
@@ -93,7 +99,7 @@ export function allowLoginAttempt(request: Request, now = Date.now()): boolean {
   return bucket.count <= LOGIN_ATTEMPTS_PER_MINUTE
 }
 
-export function isLoopbackRequest(request: Request): boolean {
+function isLoopbackRequest(request: Request): boolean {
   const host = request.headers.get('host') ?? new URL(request.url).host
   return isLoopbackHostname(stripPort(host))
 }
