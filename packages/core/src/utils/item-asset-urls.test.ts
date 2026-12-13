@@ -60,8 +60,13 @@ describe('item asset URLs outside the allowlist', () => {
 
     const clean = legacyItem({ thumbnail: '', floorPlanUrl: '/p.png' })
     expect(sanitizeItemAssetUrls(clean)).toBe(clean)
-    const wall = { type: 'wall', metadata: { thumbnail: BAD_THUMB } }
-    expect(sanitizeItemAssetUrls(wall)).toBe(wall)
+    const plugin = {
+      type: 'acme:poster',
+      asset: { thumbnail: { url: '/thumb.webp', width: 64 }, floorPlanUrl: BAD_PLAN },
+    }
+    expect(sanitizeItemAssetUrls(plugin)).toBe(plugin)
+    const untyped = { asset: { thumbnail: BAD_THUMB } }
+    expect(sanitizeItemAssetUrls(untyped)).toBe(untyped)
   })
 
   test('a stored scene with them loads with the values cleared', () => {
