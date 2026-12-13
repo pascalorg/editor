@@ -308,8 +308,10 @@ one too large for a single call, by reference with `payloadFile` — the
 `fileId` of a JSON project file holding it (a string, 1–128 characters).
 `payload` and `payloadFile` are mutually exclusive (`payload_twice`).
 
-Arguments that fail `author_scene`'s input schema are refused with
-`invalid_input` before any of this runs. Past that, both forms need a
+With `createPascalMcpServer`, arguments that fail `author_scene`'s input
+schema are refused with `invalid_input` before the tool handler runs; calling
+`registerTools` directly doesn't install that wrapper, so schema errors
+follow the host server's own behavior. Past that, both forms need a
 `GeometryScriptHost` passed as `geometryScripts` and an active scene: without
 a host, `author_scene` refuses with `scripts_unavailable` before looking at
 either payload form; without an open scene, with `no_active_scene`. Reading a
