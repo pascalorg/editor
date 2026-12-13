@@ -136,6 +136,7 @@ const ELEVATOR_COLLIDER_DOOR_DEPTH = 0.12
 const ELEVATOR_ENTRY_DOOR_OPEN_THRESHOLD = 0.72
 const VOID_FALL_RESPAWN_DEPTH = 12
 const PENDING_BUILD_STALL_MS = 1000
+const PENDING_BUILD_MAX_WAIT_MS = 3000
 const HUD_LABEL_SAMPLE_FRAMES = 10
 
 type MovementKeyName = Exclude<keyof MovementInput, 'joystick'>
@@ -859,12 +860,14 @@ function LiveWalkthroughSession({
   const rideLockedRef = useRef(false)
   const worldRef = useRef<FirstPersonColliderWorld | null>(null)
   // Scene builds since the world was last built: whether any were pending then, the pending count
-  // and whether the scene root had mounted, whether either has changed since, and when.
+  // and whether the scene root had mounted, whether either has changed since, and when first and
+  // last.
   const pendingBuildsRef = useRef({
     waiting: false,
     last: 0,
     rooted: false,
     moved: false,
+    movedAt: 0,
     changedAt: 0,
   })
   const elevatorColliderMeshesRef = useRef<ElevatorColliderMesh[]>([])
@@ -927,12 +930,14 @@ function LiveWalkthroughSession({
 
   const rebuildColliderWorld = useCallback(() => {
     const pending = pendingSceneBuildCount()
+    const now = performance.now()
     pendingBuildsRef.current = {
       waiting: pending > 0,
       last: pending,
       rooted: hasCommittedSceneRoot(),
       moved: false,
-      changedAt: performance.now(),
+      movedAt: now,
+      changedAt: now,
     }
     replaceColliderWorld(buildFirstPersonColliderWorldFromRegistry())
     replaceElevatorColliderMeshes(buildElevatorColliderMeshes())
@@ -1454,7 +1459,8 @@ function LiveWalkthroughSession({
   // Rebuild as those builds settle: none left, or a count that moved since the last build and then
   // stopped (a node no system settles). Moved, not lower: other nodes can become pending while
   // walls finish. The count reads 1 before the scene root mounts, so the root mounting counts as a
-  // move.
+  // move. While the count keeps moving (models loading one after another), rebuild a few seconds
+  // after it started to, so what has built already blocks the player.
   useFrame(() => {
     const builds = pendingBuildsRef.current
     if (isDroneMode || !builds.waiting) return
@@ -1462,13 +1468,15 @@ function LiveWalkthroughSession({
     const rooted = hasCommittedSceneRoot()
     const now = performance.now()
     if (pending !== builds.last || rooted !== builds.rooted) {
+      if (!builds.moved) builds.movedAt = now
       builds.last = pending
       builds.rooted = rooted
       builds.moved = true
       builds.changedAt = now
     }
     const stalled = builds.moved && now - builds.changedAt >= PENDING_BUILD_STALL_MS
-    if (pending === 0 || stalled) rebuildColliderWorld()
+    const overdue = builds.moved && now - builds.movedAt >= PENDING_BUILD_MAX_WAIT_MS
+    if (pending === 0 || stalled || overdue) rebuildColliderWorld()
   })
 
   // A walk session started before a drone detour would otherwise resume at its

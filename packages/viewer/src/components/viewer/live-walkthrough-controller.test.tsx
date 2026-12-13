@@ -3,6 +3,7 @@ import {
   BuildingNode,
   CeilingNode,
   DoorNode,
+  ItemNode,
   LevelNode,
   nodeRegistry,
   SiteNode,
@@ -443,9 +444,11 @@ for (const variant of [
   'another node never settles',
   'the scene root mounts after the walk started',
   'the scene root mounts and the wall builds between two frames',
+  'item models keep settling',
 ] as const) {
   test(`live: walls that build after the walk started block the player (${variant})`, async () => {
-    const stalled = variant !== 'every build settles'
+    const settling = variant === 'item models keep settling'
+    const stalled = variant !== 'every build settles' && !settling
     const rootLater = variant.startsWith('the scene root mounts')
     const site = SiteNode.parse({ id: 'site_late', children: ['building_late'] })
     const building = BuildingNode.parse({
@@ -464,7 +467,15 @@ for (const variant of [
         [-2, -2],
       ],
     })
-    level.children = stalled ? [wall.id, ceiling.id] : [wall.id]
+    // Items hold their dirty mark until their model loads; these load one after another.
+    const items = Array.from({ length: settling ? 12 : 0 }, (_, index) =>
+      ItemNode.parse({
+        parentId: level.id,
+        position: [-2, 0, index - 6],
+        asset: { id: 'chair', name: 'Chair', category: 'seating', thumbnail: '', src: '/c.glb' },
+      }),
+    )
+    level.children = [wall.id, ...(stalled ? [ceiling.id] : []), ...items.map((item) => item.id)]
     // The wall mounts as its renderer mounts it, on a placeholder the wall system replaces later.
     const placeholder = new BufferGeometry()
     placeholder.setAttribute('position', new Float32BufferAttribute(new Float32Array(9), 3))
@@ -488,7 +499,7 @@ for (const variant of [
         capabilities: {},
       } as never)
       const camera = await mountWalk('live', true, {}, () => {
-        const nodes = [site, building, level, wall, ...(stalled ? [ceiling] : [])]
+        const nodes = [site, building, level, wall, ...(stalled ? [ceiling] : []), ...items]
         useScene
           .getState()
           .setScene(Object.fromEntries(nodes.map((node) => [node.id, node])), [site.id])
@@ -516,7 +527,7 @@ for (const variant of [
         }
       }
       if (useScene.getState().dirtyNodes.has(wall.id)) {
-        expect(pendingSceneBuildCount()).toBe(stalled ? 2 : 1)
+        expect(pendingSceneBuildCount()).toBe(1 + (stalled ? 1 : 0) + items.length)
         buildWall()
       }
       await act(async () => {
@@ -528,12 +539,22 @@ for (const variant of [
           await frames(2)
         })
       }
+      // A model loads every 400 ms, too soon for the count to stall, and two are still loading
+      // as the player walks.
+      for (const item of items.slice(0, -2)) {
+        now += 400
+        useScene.getState().clearDirty(item.id)
+        await act(async () => {
+          await frames(1)
+        })
+      }
+      expect(pendingSceneBuildCount()).toBe((stalled ? 1 : 0) + (settling ? 2 : 0))
       createWalkthroughInput().setMove(1, 0)
       await frames(90)
       expect(camera.position.x).toBeGreaterThan(0.3)
       expect(camera.position.x).toBeLessThan(0.9)
     } finally {
-      useScene.getState().clearDirty(ceiling.id)
+      for (const node of [ceiling, ...items]) useScene.getState().clearDirty(node.id)
       clock.mockRestore()
       restoreRegistry()
     }
