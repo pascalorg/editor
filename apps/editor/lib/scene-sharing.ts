@@ -1,18 +1,17 @@
-import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { resolveDefaultDatabasePath } from '@pascal-app/mcp/storage'
+import { resolveDefaultDatabasePath, type SceneVersionStamp } from '@pascal-app/mcp/storage'
 import { getSceneStore } from './scene-store-server'
 
 const SCENE_ID = /^[A-Za-z0-9_-]{1,64}$/
 const ARTIFACT_HASH = /^[0-9a-f]{64}$/
 const ARTIFACT_REFERENCE = /[0-9a-f]{64}/g
-// Scenes can change outside this process (MCP writes the same database), so an index
-// older than this is rebuilt from the graph — at most once per interval, never per request.
-const ARTIFACT_INDEX_MAX_AGE_MS = 30_000
 
-type ArtifactIndex = { mtimeMs: number; hashes: Set<string> }
+type ArtifactIndex = SceneVersionStamp & { fileKey: string; hashes: Set<string> }
 
 const artifactIndexCache = new Map<string, ArtifactIndex>()
+const artifactIndexWrites = new Map<string, Promise<void>>()
 let artifactIndexRefresh: Promise<void> | null = null
 
 function sharesDirectory(): string {
@@ -72,36 +71,43 @@ export async function sharedSceneIds(): Promise<string[]> {
   }
 }
 
-/** Records which artifacts a shared scene references, from a graph the caller already holds. */
-export async function updateSharedSceneArtifacts(id: string, graph: unknown): Promise<void> {
+/** Records which artifacts a shared scene references, from the graph and stamp of a save the caller just made. */
+export async function updateSharedSceneArtifacts(
+  id: string,
+  stamp: SceneVersionStamp,
+  graph: unknown,
+): Promise<void> {
   if (!(await isSceneShared(id))) return
-  await writeArtifactIndex(id, graph)
+  await writeArtifactIndex(id, stamp, graph)
 }
 
 /**
- * Answers from the per-scene artifact index only; it never loads a scene graph, so an
- * anonymous caller cannot make it cost the size of the shared corpus.
+ * Answers from the per-scene artifact index and the scene's version stamp; it never loads
+ * a scene graph, so an anonymous caller cannot make it cost the size of the shared corpus.
+ * An index built from an older version of the scene grants nothing: scenes also change
+ * outside this process (MCP writes the same database).
  */
 export async function isArtifactShared(sha256: string): Promise<boolean> {
   if (!ARTIFACT_HASH.test(sha256)) return false
   for (const id of await sharedSceneIds()) {
-    if ((await readArtifactIndex(id))?.hashes.has(sha256)) return true
+    const index = await readArtifactIndex(id)
+    if (!index?.hashes.has(sha256)) continue
+    if (sameStamp(index, await currentSceneStamp(id))) return true
   }
   return false
 }
 
 /**
- * Rebuilds indexes that are missing or older than `ARTIFACT_INDEX_MAX_AGE_MS`. Concurrent
- * callers share one rebuild, and a fresh index is left alone, so request volume does not
- * multiply graph loads.
+ * Rebuilds indexes that are missing or built from an older version of their scene.
+ * Concurrent callers share one rebuild, and a current index is left alone, so request
+ * volume does not multiply graph loads.
  */
 export function refreshSharedArtifactIndexes(): Promise<void> {
   artifactIndexRefresh ??= (async () => {
     try {
-      const now = Date.now()
       for (const id of await sharedSceneIds()) {
         const index = await readArtifactIndex(id)
-        if (index && now - index.mtimeMs < ARTIFACT_INDEX_MAX_AGE_MS) continue
+        if (index && sameStamp(index, await currentSceneStamp(id))) continue
         await indexSceneArtifacts(id)
       }
     } finally {
@@ -111,39 +117,95 @@ export function refreshSharedArtifactIndexes(): Promise<void> {
   return artifactIndexRefresh
 }
 
-async function indexSceneArtifacts(id: string): Promise<void> {
-  const scene = await (await getSceneStore()).load(id)
-  await writeArtifactIndex(id, scene?.graph ?? null)
+async function currentSceneStamp(id: string): Promise<SceneVersionStamp | null> {
+  const store = await getSceneStore()
+  if (store.getSceneVersion) return store.getSceneVersion(id)
+  // A store without a graph-free version lookup pays one load, for one scene, per hit.
+  const scene = await store.load(id)
+  return scene && { version: scene.version, updatedAt: scene.updatedAt }
 }
 
-async function writeArtifactIndex(id: string, graph: unknown): Promise<void> {
+function sameStamp(a: SceneVersionStamp | null, b: SceneVersionStamp | null): boolean {
+  return !!a && !!b && a.version === b.version && a.updatedAt === b.updatedAt
+}
+
+async function indexSceneArtifacts(id: string): Promise<void> {
+  const scene = await (await getSceneStore()).load(id)
+  if (scene) {
+    await writeArtifactIndex(
+      id,
+      { version: scene.version, updatedAt: scene.updatedAt },
+      scene.graph,
+    )
+  } else {
+    await withArtifactIndexLock(id, async () => {
+      await rm(artifactIndexFile(id), { force: true })
+      artifactIndexCache.delete(id)
+    })
+  }
+}
+
+function withArtifactIndexLock(id: string, write: () => Promise<void>): Promise<void> {
+  const next = (artifactIndexWrites.get(id) ?? Promise.resolve()).then(write)
+  const settled = next.catch(() => {})
+  artifactIndexWrites.set(id, settled)
+  void settled.then(() => {
+    if (artifactIndexWrites.get(id) === settled) artifactIndexWrites.delete(id)
+  })
+  return next
+}
+
+/**
+ * Compare-and-set against the store: the index is replaced only while `stamp` is still the
+ * scene's current version, so a slow rebuild of an older graph cannot overwrite a newer index.
+ */
+function writeArtifactIndex(id: string, stamp: SceneVersionStamp, graph: unknown): Promise<void> {
   const file = artifactIndexFile(id)
   const hashes = [...new Set(JSON.stringify(graph ?? null).match(ARTIFACT_REFERENCE) ?? [])]
-  await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, JSON.stringify(hashes))
-  artifactIndexCache.delete(id)
+  return withArtifactIndexLock(id, async () => {
+    if (!sameStamp(stamp, await currentSceneStamp(id))) return
+    await mkdir(dirname(file), { recursive: true })
+    const temp = `${file}.${randomUUID()}.tmp`
+    try {
+      await writeFile(
+        temp,
+        JSON.stringify({ version: stamp.version, updatedAt: stamp.updatedAt, hashes }),
+      )
+      await rename(temp, file)
+    } finally {
+      await rm(temp, { force: true })
+    }
+    artifactIndexCache.delete(id)
+  })
 }
 
 async function readArtifactIndex(id: string): Promise<ArtifactIndex | null> {
   const file = artifactIndexFile(id)
-  let mtimeMs: number
+  let fileKey: string
   try {
-    mtimeMs = (await stat(file)).mtimeMs
+    const info = await stat(file)
+    fileKey = `${info.ino}:${info.mtimeMs}:${info.size}`
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw error
   }
   const cached = artifactIndexCache.get(id)
-  if (cached && cached.mtimeMs === mtimeMs) return cached
-  let hashes: unknown
+  if (cached && cached.fileKey === fileKey) return cached
+  let parsed: unknown
   try {
-    hashes = JSON.parse(await readFile(file, 'utf8'))
+    parsed = JSON.parse(await readFile(file, 'utf8'))
   } catch {
     return null
   }
-  if (!Array.isArray(hashes)) return null
+  if (!parsed || typeof parsed !== 'object') return null
+  const { version, updatedAt, hashes } = parsed as Record<string, unknown>
+  if (typeof version !== 'number' || typeof updatedAt !== 'string' || !Array.isArray(hashes)) {
+    return null
+  }
   const index = {
-    mtimeMs,
+    fileKey,
+    version,
+    updatedAt,
     hashes: new Set(hashes.filter((hash): hash is string => typeof hash === 'string')),
   }
   artifactIndexCache.set(id, index)

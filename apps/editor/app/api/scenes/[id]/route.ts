@@ -125,7 +125,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
         parsed.data.thumbnailUrl === undefined ? existing.thumbnailUrl : parsed.data.thumbnailUrl,
       expectedVersion: expectedVersion ?? existing.version,
     })
-    await updateSharedSceneArtifacts(id, parsed.data.graph)
+    await updateSharedSceneArtifacts(id, meta, parsed.data.graph)
     return sceneApiJson(request, meta, {
       headers: { ETag: `"${meta.version}"` },
     })

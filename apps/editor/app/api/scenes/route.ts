@@ -92,7 +92,7 @@ export async function POST(request: NextRequest) {
       graph: parsed.data.graph as never,
       thumbnailUrl: parsed.data.thumbnailUrl ?? null,
     })
-    await updateSharedSceneArtifacts(meta.id, parsed.data.graph)
+    await updateSharedSceneArtifacts(meta.id, meta, parsed.data.graph)
     return sceneApiJson(request, meta, {
       status: 201,
       headers: { Location: `/project/${meta.id}` },
