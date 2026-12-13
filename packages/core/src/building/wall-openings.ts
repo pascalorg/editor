@@ -240,6 +240,26 @@ export function wallEnvelopeUnderTop(
 }
 
 /**
+ * Whether a door stands under its wall's top where it is: its envelope, on its sill. A door with
+ * no operator box keeps today's rule and is not held to it here, like the clamp's `fits`.
+ */
+export function doorStandsUnderWallTop(
+  wall: WallNode,
+  door: DoorNode,
+  nodes: Readonly<Record<AnyNodeId, AnyNode>>,
+): boolean {
+  if (door.source || getDoorHeadroom({ ...door, transomHeight: 0 }) === door.height) return true
+  const size = getDoorOpeningSize(door)
+  return wallEnvelopeUnderTop(
+    wall,
+    nodes,
+    doorWallEnvelope(door),
+    door.position[0] - size.leafOffsetX * openingHostFacing(door),
+    Math.max(0, door.position[1] - door.height / 2),
+  ).fits
+}
+
+/**
  * A window's centre: slid to stay on the wall, and between the wall's bottom and its ceiling. The
  * bottom is the floor, or lower where the wall fills down beside a sunken floor (a garage). Under
  * a sloped top the window slides to where its span clears; `fits` is false when nowhere does.
