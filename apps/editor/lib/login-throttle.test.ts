@@ -448,6 +448,19 @@ test('without a trusted proxy, a browser that signed in before is not locked out
         expect(admin.status).toBe(204)
         expect(setsAdminSession(admin.headers.get('set-cookie'))).toBe(true)
 
+        // Re-encoded copies of a valid device cookie are not new budgets.
+        const [, issuedAt, signature] = deviceValue.split('.')
+        for (const variant of [
+          `${deviceValue}.x`,
+          `1.0${issuedAt}.${signature}`,
+          `1.${issuedAt}abc.${signature}`,
+        ]) {
+          const response = await login(WRONG_PASSWORD, {
+            cookie: `${LOGIN_DEVICE_COOKIE}=${variant}`,
+          })
+          expect(response.status).toBe(429)
+        }
+
         // A forged device cookie falls back to the throttled instance budget.
         const forged = await login(PLACEHOLDER_PASSWORD, {
           cookie: `${LOGIN_DEVICE_COOKIE}=1.${Math.floor(Date.now() / 1000)}.forged`,

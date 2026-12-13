@@ -68,10 +68,11 @@ function verifySigned(
   now: number,
 ): boolean {
   if (!value || !env.PASCAL_ADMIN_PASSWORD) return false
-  const [version, issuedAtRaw, signature] = value.split('.')
-  if (version !== '1' || !issuedAtRaw || !signature) return false
-  const issuedAt = Number.parseInt(issuedAtRaw, 10)
-  if (!Number.isFinite(issuedAt)) return false
+  // One encoding per token: the login throttle keys on the device cookie's text.
+  const match = /^1\.(0|[1-9]\d{0,15})\.([A-Za-z0-9_-]+)$/.exec(value)
+  if (!match?.[1] || !match[2]) return false
+  const issuedAt = Number(match[1])
+  const signature = match[2]
   const ageSeconds = Math.floor(now / 1000) - issuedAt
   if (ageSeconds < 0 || ageSeconds > ttlSeconds) return false
   return safeEqual(signature, sign(`${purpose}:${issuedAt}`, env))
