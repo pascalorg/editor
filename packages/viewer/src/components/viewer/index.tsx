@@ -293,7 +293,7 @@ export const pendingFrameWork = () =>
   getPendingWallRebuildCount() +
   (PERF_OVERLAY_ENABLED && perfPendingWork.needsFrames ? 1 : 0)
 
-function hasCommittedSceneRoot() {
+export function hasCommittedSceneRoot() {
   const { nodes, rootNodeIds } = useScene.getState()
   if (rootNodeIds.length === 0) return Object.keys(nodes).length === 0
   return rootNodeIds.some((id) => sceneRegistry.nodes.has(id))

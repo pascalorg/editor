@@ -442,10 +442,11 @@ for (const variant of [
   'every build settles',
   'another node never settles',
   'the scene root mounts after the walk started',
+  'the scene root mounts and the wall builds between two frames',
 ] as const) {
   test(`live: walls that build after the walk started block the player (${variant})`, async () => {
     const stalled = variant !== 'every build settles'
-    const rootLater = variant === 'the scene root mounts after the walk started'
+    const rootLater = variant.startsWith('the scene root mounts')
     const site = SiteNode.parse({ id: 'site_late', children: ['building_late'] })
     const building = BuildingNode.parse({
       id: 'building_late',
@@ -493,21 +494,31 @@ for (const variant of [
           .setScene(Object.fromEntries(nodes.map((node) => [node.id, node])), [site.id])
         if (!rootLater) mountGraph()
       })
+      const buildWall = () => {
+        for (let frame = 0; frame < 20 && useScene.getState().dirtyNodes.has(wall.id); frame++) {
+          now += 200
+          runWallBuildFrame()
+        }
+        expect(useScene.getState().dirtyNodes.has(wall.id)).toBe(false)
+      }
       if (rootLater) {
         // Before the graph mounts the count reads 1, the same as the ceiling left pending later.
         expect(pendingSceneBuildCount()).toBe(1)
         mountGraph()
-        await act(async () => {
-          await frames(2)
-        })
+        if (variant === 'the scene root mounts after the walk started') {
+          await act(async () => {
+            await frames(2)
+          })
+        } else {
+          // No frame sees the graph before the wall is built: the count goes from 1 to 1.
+          buildWall()
+          expect(pendingSceneBuildCount()).toBe(1)
+        }
       }
-      expect(pendingSceneBuildCount()).toBe(stalled ? 2 : 1)
-
-      for (let frame = 0; frame < 20 && useScene.getState().dirtyNodes.has(wall.id); frame++) {
-        now += 200
-        runWallBuildFrame()
+      if (useScene.getState().dirtyNodes.has(wall.id)) {
+        expect(pendingSceneBuildCount()).toBe(stalled ? 2 : 1)
+        buildWall()
       }
-      expect(useScene.getState().dirtyNodes.has(wall.id)).toBe(false)
       await act(async () => {
         await frames(2)
       })

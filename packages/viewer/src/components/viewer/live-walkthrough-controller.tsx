@@ -122,7 +122,7 @@ import {
   STAND_FLOAT_HEIGHT,
   WALKTHROUGH_FOV,
 } from './glb-walkthrough-controller'
-import { pendingSceneBuildCount } from './index'
+import { hasCommittedSceneRoot, pendingSceneBuildCount } from './index'
 import { applyWalkthroughCameraClipping } from './viewer-camera'
 
 const CAMERA_EYE_OFFSET = 0.45
@@ -858,9 +858,15 @@ function LiveWalkthroughSession({
   } | null>(null)
   const rideLockedRef = useRef(false)
   const worldRef = useRef<FirstPersonColliderWorld | null>(null)
-  // Whether scene builds were pending when the world was last built, whether their count has
-  // moved since, and its last value and when that changed.
-  const pendingBuildsRef = useRef({ waiting: false, moved: false, last: 0, changedAt: 0 })
+  // Scene builds since the world was last built: whether any were pending then, the pending count
+  // and whether the scene root had mounted, whether either has changed since, and when.
+  const pendingBuildsRef = useRef({
+    waiting: false,
+    last: 0,
+    rooted: false,
+    moved: false,
+    changedAt: 0,
+  })
   const elevatorColliderMeshesRef = useRef<ElevatorColliderMesh[]>([])
   const [world, setWorld] = useState<FirstPersonColliderWorld | null>(null)
   const [elevatorColliderMeshes, setElevatorColliderMeshes] = useState<ElevatorColliderMesh[]>([])
@@ -923,8 +929,9 @@ function LiveWalkthroughSession({
     const pending = pendingSceneBuildCount()
     pendingBuildsRef.current = {
       waiting: pending > 0,
-      moved: false,
       last: pending,
+      rooted: hasCommittedSceneRoot(),
+      moved: false,
       changedAt: performance.now(),
     }
     replaceColliderWorld(buildFirstPersonColliderWorldFromRegistry())
@@ -1445,15 +1452,18 @@ function LiveWalkthroughSession({
   // A world built while walls, roofs, stairs or item models were still on their mount-time
   // placeholders (a walk started right after the viewer mounted) lets the player through them.
   // Rebuild as those builds settle: none left, or a count that moved since the last build and then
-  // stopped (a node no system settles). Moved, not lower: the count reads 1 before the scene root
-  // mounts, and other nodes can become pending while walls finish.
+  // stopped (a node no system settles). Moved, not lower: other nodes can become pending while
+  // walls finish. The count reads 1 before the scene root mounts, so the root mounting counts as a
+  // move.
   useFrame(() => {
     const builds = pendingBuildsRef.current
     if (isDroneMode || !builds.waiting) return
     const pending = pendingSceneBuildCount()
+    const rooted = hasCommittedSceneRoot()
     const now = performance.now()
-    if (pending !== builds.last) {
+    if (pending !== builds.last || rooted !== builds.rooted) {
       builds.last = pending
+      builds.rooted = rooted
       builds.moved = true
       builds.changedAt = now
     }
