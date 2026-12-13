@@ -6,6 +6,8 @@ import {
   LevelNode,
   nodeRegistry,
   SiteNode,
+  StairNode,
+  StairSegmentNode,
   sceneRegistry,
   useInteractive,
   useScene,
@@ -18,12 +20,14 @@ import {
   LiveWalkthroughController,
   type LiveWalkthroughControllerProps,
   pendingSceneBuildCount,
+  StairSystem,
   useFirstPersonHud,
   useViewer,
 } from '@pascal-app/viewer'
 import { useFirstPersonHud as uiHud, WalkthroughTouchControls } from '@pascal-app/viewer/ui'
 import { useGLTF } from '@react-three/drei'
 import { act, create } from '@react-three/test-renderer'
+import type { ReactNode } from 'react'
 import {
   AnimationClip,
   BoxGeometry,
@@ -242,6 +246,7 @@ async function mountWalk(
   touch = true,
   props: Pick<LiveWalkthroughControllerProps, 'speeds' | 'seeDistance'> = {},
   seedScene = ground,
+  systems?: ReactNode,
 ) {
   if (touch) useViewer.getState().setWalkthroughInputMode('touch')
   useViewer.getState().setWalkthroughMode(true)
@@ -249,13 +254,19 @@ async function mountWalk(
   camera.position.set(0, 1.65, 0)
   if (kind === 'live') {
     seedScene()
-    renderer = await create(<LiveWalkthroughController {...props} />, {
-      camera,
-      beforeReturn: (element) => {
-        canvas = element as HTMLCanvasElement
-        configureCanvas(canvas)
+    renderer = await create(
+      <>
+        {systems}
+        <LiveWalkthroughController {...props} />
+      </>,
+      {
+        camera,
+        beforeReturn: (element) => {
+          canvas = element as HTMLCanvasElement
+          configureCanvas(canvas)
+        },
       },
-    })
+    )
   } else {
     const scene = new Group()
     const floor = new Mesh(new BoxGeometry(100, 0.1, 100), new MeshBasicMaterial())
@@ -517,6 +528,86 @@ for (const variant of [
     }
   })
 }
+
+test('live: a stair merged frames after its dirty mark cleared blocks the player', async () => {
+  const site = SiteNode.parse({ id: 'site_stairs', children: ['building_stairs'] })
+  const building = BuildingNode.parse({
+    id: 'building_stairs',
+    parentId: site.id,
+    children: ['level_stairs'],
+  })
+  const level = LevelNode.parse({ id: 'level_stairs', parentId: building.id, height: 3 })
+  // The stair system clears a stair's dirty mark as it queues the merged body and merges two
+  // stairs a frame, so the last of three keeps its placeholder a frame longer. That one runs up
+  // beside the player's path: its side, over 2 m high there, stands at x = 1.
+  const stairs = [
+    [-4, -6],
+    [-4, 4],
+    [1.5, -2.5],
+  ].map(([x, z], index) => ({
+    stair: StairNode.parse({
+      id: `stair_late_${index}`,
+      parentId: level.id,
+      children: [`sseg_late_${index}`],
+      position: [x, 0, z],
+      totalRise: 2.5,
+    }),
+    segment: StairSegmentNode.parse({ id: `sseg_late_${index}`, parentId: `stair_late_${index}` }),
+  }))
+  level.children = stairs.map(({ stair }) => stair.id)
+  const restoreRegistry = nodeRegistry._snapshot()
+  try {
+    nodeRegistry._register({
+      kind: 'stair',
+      schemaVersion: 1,
+      category: 'structure',
+      capabilities: {},
+    } as never)
+    const camera = await mountWalk(
+      'live',
+      true,
+      {},
+      () => {
+        const nodes = [site, building, level, ...stairs.flatMap((s) => [s.stair, s.segment])]
+        useScene
+          .getState()
+          .setScene(Object.fromEntries(nodes.map((node) => [node.id, node])), [site.id])
+        for (const node of [site, building, level]) {
+          sceneRegistry.nodes.set(node.id, new Group())
+          sceneRegistry.byType[node.type]!.add(node.id)
+        }
+        // As the stair renderer mounts a straight stair: the merged body on a placeholder, the
+        // flights in a hidden wrapper.
+        for (const { stair, segment } of stairs) {
+          const placeholder = new BufferGeometry()
+          placeholder.setAttribute('position', new Float32BufferAttribute(new Float32Array(9), 3))
+          const body = new Mesh(placeholder, new MeshBasicMaterial())
+          body.name = 'merged-stair'
+          const flight = new Mesh(new BufferGeometry(), new MeshBasicMaterial())
+          const wrapper = new Group()
+          wrapper.name = 'segments-wrapper'
+          wrapper.visible = false
+          wrapper.add(flight)
+          const group = new Group()
+          group.position.set(...stair.position)
+          group.add(body, wrapper)
+          sceneRegistry.nodes.set(stair.id, group)
+          sceneRegistry.byType.stair!.add(stair.id)
+          sceneRegistry.nodes.set(segment.id, flight)
+          sceneRegistry.byType['stair-segment']!.add(segment.id)
+        }
+      },
+      <StairSystem />,
+    )
+    expect(pendingSceneBuildCount()).toBe(0)
+    createWalkthroughInput().setMove(1, 0)
+    await frames(90)
+    expect(camera.position.x).toBeGreaterThan(0.3)
+    expect(camera.position.x).toBeLessThan(0.9)
+  } finally {
+    restoreRegistry()
+  }
+})
 
 test('live touch Interact operates the reticle target exactly once', async () => {
   await mountWalk('live')
