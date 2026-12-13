@@ -53,9 +53,10 @@ class GatedSceneStore extends SqliteSceneStore {
     if (this.failLoads.has(id)) throw new Error(`load failed for ${id}`)
     const scene = await super.load(id)
     this.graphLoads++
-    if (this.loadGate) {
+    const gate = this.loadGate
+    if (gate) {
       this.onLoadPaused?.()
-      await this.loadGate
+      await gate
     }
     return scene
   }
