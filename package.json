@@ -38,7 +38,7 @@
   "devDependencies": {
     "@ai-sdk/anthropic": "^4.0.120",
     "@ai-sdk/openai": "^4.0.134",
-    "@biomejs/biome": "^2.6.11",
+    "@biomejs/biome": "^2.6.10",
     "@lingui/cli": "6.13.0",
     "@lingui/conf": "6.13.0",
     "@lingui/format-po": "6.13.0",
