@@ -92,13 +92,20 @@ function startSwing(gate: FenceGateNode, to: number, reportAtRest: boolean) {
   requestViewerFrame('fence-gate')
 }
 
-/** Drops the gate's walkthrough state, switch included, so it is drawn at its saved angle. */
+/**
+ * Drops the gate's walkthrough state, switch included, so it is drawn at its saved angle. If that
+ * moves its leaves (or takes a removed gate's away), it reports them at rest once rebuilt there,
+ * so the walkthrough's collider follows.
+ */
 export function releaseFenceGatePose(nodeId: AnyNodeId) {
-  const had = poses.delete(nodeId)
+  const moved = poses.delete(nodeId) || swings.has(nodeId)
   swings.delete(nodeId)
   settling.delete(nodeId)
   useInteractive.getState().removeMechanism(nodeId)
-  if (had && isGate(useScene.getState().nodes[nodeId])) useScene.getState().markDirty(nodeId)
+  if (!moved) return
+  if (isGate(useScene.getState().nodes[nodeId])) useScene.getState().markDirty(nodeId)
+  settling.set(nodeId, MAX_GATE_SETTLE_FRAMES)
+  requestViewerFrame('fence-gate')
 }
 
 /** Starts a swing for every gate whose switch changed. */
@@ -174,12 +181,8 @@ export function stepFenceGatePoses(now: number) {
   if (swings.size > 0) requestViewerFrame('fence-gate')
 
   for (const [id, framesLeft] of settling) {
-    // A gate removed meanwhile has nothing left to land.
-    if (!isGate(scene.nodes[id])) {
-      settling.delete(id)
-      continue
-    }
-    if (scene.dirtyNodes.has(id) && framesLeft > 1) {
+    // A gate removed meanwhile has no rebuild to wait for: its leaves are gone.
+    if (isGate(scene.nodes[id]) && scene.dirtyNodes.has(id) && framesLeft > 1) {
       settling.set(id, framesLeft - 1)
       continue
     }

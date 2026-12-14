@@ -183,7 +183,21 @@ describe('a fence gate in the walkthrough', () => {
     useScene.getState().updateNode(closedGate.id as AnyNodeId, { openAngle: 30 } as Partial<AnyNode>)
     expect(useInteractive.getState().mechanisms[closedGate.id as AnyNodeId]).toBeUndefined()
     expect(displayedFenceGateAngle(gate())).toBe(30)
-    // Taken back, not sent anywhere: nothing lands, so nothing reports landing.
+    // Taken back to its saved angle: rebuilt there, it reports, so the collider follows.
+    runFrames(1, { rebuild: false })
+    expect(settled).toEqual([closedGate.id])
+    runFrames(1)
+    runFrames(5)
+    expect(settled).toEqual([closedGate.id, closedGate.id])
+  })
+
+  test('taken back where it already stands, it reports nothing', () => {
+    // Switched closed while saved closed: one report, for that switch.
+    useInteractive.getState().setMechanism(closedGate.id as AnyNodeId, false)
+    runFrames(1)
+    expect(settled).toEqual([closedGate.id])
+    // A saved edit removes the switch; the leaves don't move, so there is nothing to report.
+    useScene.getState().updateNode(closedGate.id as AnyNodeId, { openAngle: 0.5 } as Partial<AnyNode>)
     runFrames(5)
     expect(settled).toEqual([closedGate.id])
   })
@@ -251,7 +265,18 @@ describe('a fence gate in the walkthrough', () => {
     expect(settled).toEqual([closedGate.id])
   })
 
-  test('a gate removed before it reports at rest never does', () => {
+  test('a gate removed while the walkthrough holds it open reports, so its leaves stop blocking', () => {
+    toggleNodeMechanism(gate())
+    runFrames(50)
+    expect(settled).toEqual([closedGate.id])
+    useScene.setState({
+      nodes: { [fence.id]: { ...fence, children: [] } },
+    } as never)
+    runFrames(1, { rebuild: false })
+    expect(settled).toEqual([closedGate.id, closedGate.id])
+  })
+
+  test('a gate removed before its no-op switch reports never does', () => {
     useInteractive.getState().setMechanism(closedGate.id as AnyNodeId, false)
     useScene.setState({
       nodes: { [fence.id]: { ...fence, children: [] } },
