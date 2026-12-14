@@ -1,9 +1,13 @@
+import { IDENTITY_FRAME, transformPoint } from '../procedural-items/spatial'
+import { worldPoses } from '../procedural-items/world-pose'
+import { indexedNodeRecord } from '../runtime/node-queries'
 import { isElementNode } from '../schema/element-classes'
 import type { AnyNode } from '../schema/types'
 import { bindingEntries, supportsIntent } from './bindings'
 import { axisAlong, axisDatum, axisOffset, MIN_AXIS_SINE } from './datums'
 import type { IntentGet } from './derived'
 import { ancestorOfKind, freezeBindings } from './resolver'
+import { relativeSurfaceFrame, surfaceCoordinates } from './surfaces'
 
 /** Place an owned copy through its authored bindings so resolution preserves the move. */
 export function positionCopiedNode(
@@ -13,6 +17,43 @@ export function positionCopiedNode(
 ): void {
   if (node.type === 'element-type') return
   if (supportsIntent(node)) {
+    if ('surfaceBinding' in node && node.surfaceBinding) {
+      const binding = node.surfaceBinding
+      const host = get(binding.target)
+      try {
+        if (!host) throw new Error('Missing surface host')
+        const nodes = indexedNodeRecord(
+          get,
+          () => [],
+          () => [],
+        )
+        const poses = worldPoses(nodes, { explicitParents: true, builtinOnly: true })
+        const parent = node.parentId
+          ? (poses.pose(node.parentId) ?? IDENTITY_FRAME)
+          : IDENTITY_FRAME
+        const point = transformPoint(parent, [...position])
+        const local = relativeSurfaceFrame(
+          { ...IDENTITY_FRAME, position: point },
+          poses.pose(host.id) ?? IDENTITY_FRAME,
+        ).position
+        node.surfaceBinding = {
+          ...binding,
+          ...surfaceCoordinates(host, binding.feature, local, get),
+        }
+      } catch {
+        const frozen = freezeBindings(
+          { ...node, position: [...position] } as AnyNode,
+          new Set([binding.target]),
+          get,
+        )
+        if (frozen) {
+          Object.assign(node, frozen.data)
+          for (const field of frozen.removeFields ?? [])
+            delete (node as unknown as Record<string, unknown>)[field]
+          if ('position' in node) position = node.position
+        }
+      }
+    }
     if (isElementNode(node) && node.base)
       node.base = { ...node.base, offset: node.base.offset + position[1] - node.position[1] }
     const plan = 'planBinding' in node ? node.planBinding : undefined

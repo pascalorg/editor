@@ -3,6 +3,7 @@ import {
   recordPerfBatchMerge,
   recordPerfBatchRebuild,
   recordPerfBatchRelease,
+  sortBatchByGeometryThenDepth,
 } from '@pascal-app/viewer'
 import { BatchedMesh, type BufferGeometry, type Material, type Matrix4, type Object3D } from 'three'
 import { guardBatchUpload } from './batch-upload'
@@ -16,20 +17,6 @@ import {
 } from './types'
 
 function skipRaycast() {}
-
-type DrawItem = { start: number; z: number }
-
-/**
- * Draw order inside a batch: by geometry, then front to back. The WebGPU
- * backend issues one instanced draw per run of consecutive instances sharing a
- * geometry range, so the default depth-only sort, which interleaves the
- * geometries of a scene of repeats, cost one draw per instance. Batches hold
- * opaque materials only (transparent ones are never batched), so front to back
- * within a geometry keeps early depth rejection.
- */
-function sortByGeometryThenDepth(list: DrawItem[]) {
-  list.sort((a, b) => a.start - b.start || a.z - b.z)
-}
 
 function matricesEqual(a: Matrix4, b: Matrix4, epsilon = 1e-5): boolean {
   const ae = a.elements
@@ -657,7 +644,7 @@ export class NodeBatchStore implements NodeBatchStoreApi {
     batched.castShadow = shadows.castShadow
     batched.receiveShadow = shadows.receiveShadow
     batched.perObjectFrustumCulled = true
-    batched.setCustomSort(sortByGeometryThenDepth)
+    batched.setCustomSort(sortBatchByGeometryThenDepth)
     // Whole-container culling would use a bounding sphere computed at first
     // cull — instances joining farther out later could vanish with the whole
     // batch. Per-instance culling above already handles visibility.

@@ -1,6 +1,7 @@
 import { describe, expect, spyOn, test } from 'bun:test'
 import { familyVersionFields } from '../ingress/family-versions'
 import { changedNodeKeys } from '../runtime/record-edits'
+import { PipeSegmentNode } from '../schema/nodes/pipe-segment'
 import type { SceneMaterial } from '../schema/scene-material'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import type { SceneSnapshot } from '../store/history-control'
@@ -513,3 +514,36 @@ for (const publication of ['edit', 'load', 'loadChunked'] as const)
     doc.transact(local, rename('item_a', 'After notification'))
     expect(doc.get(id('item_a'))?.name).toBe('After notification')
   })
+
+test('port halves reject malformed own endpoints with exact transaction rollback', () => {
+  const pipe = PipeSegmentNode.parse({
+    id: 'pipe-segment_boundary',
+    path: [
+      [0, 0, 0],
+      [1, 0, 0],
+    ],
+  })
+  const doc = new SceneDocument()
+  doc.transact(local, (tx) => tx.createNodes([{ node: pipe }]))
+  doc.history.clear()
+  for (const link of [
+    {
+      port: 'unknown',
+      target: 'pipe-segment_missing',
+      targetPort: 'start',
+      mode: 'linked' as const,
+    },
+    { port: 'start', target: pipe.id, targetPort: 'end', mode: 'linked' as const },
+  ])
+    expectRollback(
+      doc,
+      () => doc.transact(local, (tx) => tx.updateNode(pipe.id, { links: [link] })),
+      'Invalid port link',
+    )
+  // A well-formed lone half is valid and inert, including a missing neighbour.
+  exactReplay(doc, (tx) =>
+    tx.updateNode(pipe.id, {
+      links: [{ port: 'start', target: 'pipe-segment_missing', targetPort: 'end', mode: 'linked' }],
+    }),
+  )
+})

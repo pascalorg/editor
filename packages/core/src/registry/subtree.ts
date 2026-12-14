@@ -10,6 +10,7 @@ import { remapSurfaceSupportReferences } from '../lib/surface-support-references
 import { generateId } from '../schema/base'
 import { isElementNode } from '../schema/element-classes'
 import type { AnyNode, AnyNodeId } from '../schema/types'
+import { remapPortLinks } from '../services/port-links'
 import { remapElementReferences } from '../utils/clone-scene-graph'
 
 // Generic, opinion-free primitives the host app composes to implement
@@ -51,13 +52,25 @@ function extractIdPrefix(id: string): string {
 function copiedPosition(
   node: AnyNode,
   displacement: number[] | undefined,
+  copiedIds: ReadonlySet<string>,
 ): [number, number, number] | undefined {
   if (!displacement || !supportsIntent(node) || !('position' in node)) return undefined
+  if ('surfaceBinding' in node && node.surfaceBinding)
+    return copiedIds.has(node.surfaceBinding.target)
+      ? undefined
+      : (node.position.map(
+          (value, axis) =>
+            value + (node.parentId && copiedIds.has(node.parentId) ? 0 : displacement[axis]!),
+        ) as [number, number, number])
   const local = !isElementNode(node) || Boolean(node.hostedBy || node.partOf)
-  if (local && !node.planBinding && !(isElementNode(node) && node.base)) return undefined
+  if (local && !('planBinding' in node && node.planBinding) && !(isElementNode(node) && node.base))
+    return undefined
   return node.position.map((value, axis) => {
     const pinned =
-      !local || (axis === 1 ? Boolean(isElementNode(node) && node.base) : Boolean(node.planBinding))
+      !local ||
+      (axis === 1
+        ? Boolean(isElementNode(node) && node.base)
+        : Boolean('planBinding' in node && node.planBinding))
     return pinned ? value + displacement[axis]! : value
   }) as [number, number, number]
 }
@@ -200,6 +213,7 @@ export function cloneNodesInto(
         .filter((cid): cid is AnyNodeId => cid !== undefined)
     }
 
+    cloned = remapPortLinks(cloned, idMap)
     remapElementReferences(cloned, idMap)
     // A type remains a root definition, even when a caller supplies a destination parent.
     if (cloned.type === 'element-type') cloned.parentId = null
@@ -286,9 +300,10 @@ export function cloneNodesInto(
     opts.position && 'position' in root
       ? opts.position.map((value, axis) => value - root.position[axis]!)
       : undefined
+  const copiedIds = new Set(idMap.values())
   for (const node of copies) {
     // Classify before remapping can freeze bindings and erase their coordinate intent.
-    const position = node === root ? opts.position : copiedPosition(node, displacement)
+    const position = node === root ? opts.position : copiedPosition(node, displacement, copiedIds)
     remapCopiedBindings(node, idMap, destinationBuilding, get)
     if (position) positionCopiedNode(node, position, get)
   }
@@ -345,4 +360,46 @@ function deleteReferenceField(target: unknown, path: string): void {
     if (container !== null && typeof container === 'object' && !Array.isArray(container))
       delete (container as Record<string, unknown>)[field]
   }
+}
+
+const NODE_REFERENCES = [...EXISTING_REFERENCES, ...METADATA_REFERENCES].filter(
+  (row) =>
+    row.namespace === 'node' &&
+    row.kind !== '#scene' &&
+    row.extractor === 'path' &&
+    row.path !== 'children[]' &&
+    !row.path.startsWith('metadata.authorScene'),
+)
+
+function readReferenceIds(source: unknown, path: string): string[] {
+  const segments = path.replace(/\[\]/g, '.[]').split('.')
+  let current: unknown[] = [source]
+  for (const segment of segments) {
+    current = current.flatMap((value) => {
+      if (value === null || typeof value !== 'object') return []
+      if (segment === '[]') return Array.isArray(value) ? value : []
+      if (segment === '@key') return Array.isArray(value) ? [] : Object.keys(value)
+      if (segment === '*') return Array.isArray(value) ? [] : Object.values(value)
+      return [(value as Record<string, unknown>)[segment]]
+    })
+  }
+  return current.filter((value): value is string => typeof value === 'string')
+}
+
+/**
+ * Whether `node` holds any inventoried node-namespace reference to `targetId`
+ * (excluding structural `children[]` lists and author-scene bookkeeping).
+ */
+export function nodeReferencesTarget(
+  node: AnyNode,
+  targetId: string,
+  targetKind?: string,
+): boolean {
+  if (node.id === targetId) return false
+  for (const row of NODE_REFERENCES) {
+    if (row.kind !== '*' && row.kind !== node.type) continue
+    if (targetKind && row.targetKinds && !row.targetKinds.includes(targetKind)) continue
+    if (readReferenceIds(node, row.path).includes(targetId)) return true
+  }
+  return false
 }

@@ -4,7 +4,12 @@ import { ElementNode } from '../schema/nodes/element'
 import { LevelNode } from '../schema/nodes/level'
 import { StructuralGridNode } from '../schema/nodes/structural-grid'
 import type { AnyNode, AnyNodeId } from '../schema/types'
-import { cloneNodesInto, collectSubtree, withoutSourceIdentity } from './subtree'
+import {
+  cloneNodesInto,
+  collectSubtree,
+  nodeReferencesTarget,
+  withoutSourceIdentity,
+} from './subtree'
 
 function makeNode(id: string, type: string, extra: Record<string, unknown> = {}): AnyNode {
   return {
@@ -378,6 +383,96 @@ describe('withoutSourceIdentity (preset save, D5)', () => {
     const { provenance: _, ...rest } = wall as AnyNode & { provenance?: unknown }
     // `metadata.sourceIds[]` is a `source` row the inventory strips on preset; `expressID` keeps.
     expect(withoutSourceIdentity(wall)).toEqual({ ...rest, metadata: { expressID: 42 } } as AnyNode)
+  })
+})
+
+describe('nodeReferencesTarget', () => {
+  const slabId = 'slab_legacy'
+
+  test('detects every inventoried node reference targeting a slab, including lean-to hostSlabId', () => {
+    expect(
+      nodeReferencesTarget(makeNode('wall_1', 'wall', { parentId: slabId }), slabId, 'slab'),
+    ).toBe(true)
+    expect(
+      nodeReferencesTarget(
+        makeNode('wall_2', 'wall', { parentId: 'lvl0', supportSlabId: slabId }),
+        slabId,
+        'slab',
+      ),
+    ).toBe(true)
+    expect(
+      nodeReferencesTarget(
+        makeNode('stair_1', 'stair', { parentId: 'lvl0', deckSlabId: slabId }),
+        slabId,
+        'slab',
+      ),
+    ).toBe(true)
+    expect(
+      nodeReferencesTarget(
+        makeNode('stair_2', 'stair', { parentId: 'lvl0', destinationSurfaceId: slabId }),
+        slabId,
+        'slab',
+      ),
+    ).toBe(true)
+    expect(
+      nodeReferencesTarget(
+        makeNode('fence_1', 'fence', { parentId: 'lvl0', supportSurfaceNodeId: slabId }),
+        slabId,
+        'slab',
+      ),
+    ).toBe(true)
+    expect(
+      nodeReferencesTarget(
+        makeNode('leanto_1', 'lean-to-extension', { parentId: 'lvl0', hostSlabId: slabId }),
+        slabId,
+        'slab',
+      ),
+    ).toBe(true)
+    expect(
+      nodeReferencesTarget(
+        makeNode('zone_1', 'zone', { parentId: 'lvl0', floor: { sourceSlabId: slabId } }),
+        slabId,
+        'slab',
+      ),
+    ).toBe(true)
+    expect(
+      nodeReferencesTarget(
+        makeNode('opening_1', 'floor-opening', {
+          parentId: 'lvl0',
+          legacyPlateCuts: { [slabId]: [] },
+        }),
+        slabId,
+        'slab',
+      ),
+    ).toBe(true)
+    expect(
+      nodeReferencesTarget(
+        makeNode('item_1', 'item', { parentId: 'lvl0', metadata: { balcony: { id: slabId } } }),
+        slabId,
+        'slab',
+      ),
+    ).toBe(true)
+  })
+
+  test('ignores self, children[] arrays, authorScene bookkeeping, and non-slab targetKinds', () => {
+    expect(nodeReferencesTarget(makeNode(slabId, 'slab', {}), slabId, 'slab')).toBe(false)
+    expect(
+      nodeReferencesTarget(makeNode('lvl0', 'level', { children: [slabId] }), slabId, 'slab'),
+    ).toBe(false)
+    expect(
+      nodeReferencesTarget(
+        makeNode('lvl0', 'level', { metadata: { authorSceneWritten: { ids: [slabId] } } }),
+        slabId,
+        'slab',
+      ),
+    ).toBe(false)
+    expect(
+      nodeReferencesTarget(
+        makeNode('door_1', 'door', { parentId: 'lvl0', wallId: slabId }),
+        slabId,
+        'slab',
+      ),
+    ).toBe(false)
   })
 })
 

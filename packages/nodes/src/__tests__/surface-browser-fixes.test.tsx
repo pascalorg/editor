@@ -24,13 +24,19 @@ import {
   sceneRegistry,
   spatialGridManager,
   useScene,
+  worldPoses,
 } from '@pascal-app/core'
 import { ProceduralItemNode } from '@pascal-app/core/procedural-items'
-import { MoveRegistryNodeTool, useEditor } from '@pascal-app/editor'
+import {
+  PlacementFamilyTool as ItemTool,
+  MoveRegistryNodeTool,
+  useEditor,
+  usePlacementPreview,
+} from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { events, type RootStore, useThree } from '@react-three/fiber'
 import { act, create } from '@react-three/test-renderer'
-import { Children, isValidElement, type ReactNode } from 'react'
+import { Children, isValidElement, type ReactNode, useEffect } from 'react'
 import {
   BoxGeometry,
   Euler,
@@ -57,12 +63,13 @@ import useInteractionScope, {
   useMovingNode,
 } from '../../../editor/src/store/use-interaction-scope'
 import { ItemGLTFLoader } from '../item/model-loader'
-import ItemTool from '../item/tool'
 import {
   boxAsset as asset,
   CatalogMover,
   installMountedScene,
   LevelScene,
+  placementNode,
+  placementObject,
   boxRecipe as recipe,
   SceneSystems,
   settle,
@@ -101,6 +108,21 @@ function Grid() {
   useGridEvents(0)
   return null
 }
+function OriginGrab({ node }: { node: AnyNode }) {
+  useEffect(() => {
+    // Hosting cases start at the origin; offset-grab behavior has its own mounted input test.
+    const position = worldPoses(useScene.getState().nodes, { explicitParents: true }).pose(
+      node.id,
+    )?.position
+    if (position)
+      emitter.emit('grid:move', {
+        position,
+        localPosition: position,
+        nativeEvent: { altKey: false },
+      } as never)
+  }, [node.id])
+  return null
+}
 function Scene({
   mover,
   child,
@@ -129,6 +151,7 @@ function Scene({
         ) : (
           <MoveRegistryNodeTool node={source} />
         ))}
+      {moving && source && <OriginGrab node={source} />}
       <SceneSystems />
     </>
   )
@@ -288,6 +311,8 @@ function arm(mover: Mover, child: AnyNode, fresh: boolean) {
   else useEditor.getState().setMovingNode(child)
 }
 function liveChild(mover: Mover) {
+  const preview = usePlacementPreview.getState().node
+  if (preview) return preview as ItemNode
   return Object.values(useScene.getState().nodes).find(
     (n) => n.type === (mover === 'catalog' ? 'item' : 'procedural-item'),
   )! as ItemNode
@@ -321,8 +346,11 @@ for (const mover of ['catalog', 'registry'] as const)
             await pointer.send(new Vector3(1, height, 0.1), order)
             await settle(renderer)
             expect(liveChild(mover).parentId).toBe(run.id)
-            expect(world(liveChild(mover).id).y).toBeCloseTo(height, 6)
-            const before = world(liveChild(mover).id).toArray()
+            expect(placementObject(renderer).getWorldPosition(new Vector3()).y).toBeCloseTo(
+              height,
+              6,
+            )
+            const before = placementObject(renderer).getWorldPosition(new Vector3()).toArray()
             const basin = new Vector3(0.1, 0.826, 0.03)
             const hit = pointer
               .ray(basin)
@@ -338,9 +366,13 @@ for (const mover of ['catalog', 'registry'] as const)
             await pointer.send(basin, order)
             await settle(renderer)
             expect(seen).toContain(sink.id)
-            expect(seen).toContain(run.id)
+            expect(liveChild(mover).surfaceBinding?.target).toBe(run.id)
             expect(liveChild(mover).parentId).toBe(run.id)
-            expect(world(liveChild(mover).id).toArray()).toEqual(before)
+            expect(placementObject(renderer).getWorldPosition(new Vector3()).y).toBeCloseTo(
+              before[1]!,
+              6,
+            )
+            expect(usePlacementPreview.getState().valid).toBe(false)
             await pointer.send(basin, order, true)
             await settle(renderer)
             expect(
@@ -393,8 +425,14 @@ for (const mover of ['catalog', 'registry'] as const)
           await pointer.send(point, order)
           await settle(renderer)
           expect(liveChild(mover).parentId).toBe(level.id)
-          expect(world(liveChild(mover).id).x).toBeCloseTo(floor.x, 6)
-          expect(world(liveChild(mover).id).z).toBeCloseTo(floor.z, 6)
+          expect(placementObject(renderer).getWorldPosition(new Vector3()).x).toBeCloseTo(
+            floor.x,
+            6,
+          )
+          expect(placementObject(renderer).getWorldPosition(new Vector3()).z).toBeCloseTo(
+            floor.z,
+            6,
+          )
           await pointer.send(point, order, true)
           await settle(renderer)
           expect(useInteractionScope.getState().scope.kind).toBe('idle')
@@ -420,7 +458,7 @@ for (const order of ['grid first', 'host first'])
       await pointer.send(point, order)
       await settle(renderer)
       expect(liveChild('registry').parentId).toBe(host.id)
-      const before = world(child.id).toArray()
+      const before = placementObject(renderer).getWorldPosition(new Vector3()).toArray()
       await pointer.send(point, order, true)
       await settle(renderer)
       expect(useInteractionScope.getState().scope.kind).toBe('idle')
@@ -517,7 +555,8 @@ for (const mover of ['catalog', 'registry'] as const)
           await pointer.send(notch, order)
           await settle(renderer)
           expect(liveChild(mover).parentId).toBe(level.id)
-          world(liveChild(mover).id)
+          placementObject(renderer)
+            .getWorldPosition(new Vector3())
             .toArray()
             .forEach((v, i) => {
               expect(v).toBeCloseTo([0.5, 0, 0.5][i]!, 6)
@@ -534,7 +573,7 @@ for (const mover of ['catalog', 'registry'] as const)
           const clearFloor = new Vector3(2, 0, 2)
           await pointer.send(clearFloor, order)
           await settle(renderer)
-          expect(previewColors(renderer)).toContain('22c55e')
+          expect(usePlacementPreview.getState().valid).toBe(true)
           await pointer.send(clearFloor, order, true)
           await settle(renderer)
           expect(useInteractionScope.getState().scope.kind).toBe('idle')
@@ -590,7 +629,9 @@ function previewColors(renderer: Awaited<ReturnType<typeof create>>) {
   const colors: string[] = []
   renderer.scene.instance.traverse((object) => {
     const material = (object as Mesh).material as MeshBasicMaterial | undefined
-    if (object.renderOrder === 999 && material?.color) colors.push(material.color.getHexString())
+    let parent = object.parent
+    while (parent && parent.name !== 'placement-preview') parent = parent.parent
+    if (parent && material?.color) colors.push(material.color.getHexString())
   })
   return colors
 }
@@ -612,7 +653,7 @@ for (const order of ['grid first', 'host first'])
       await pointer.send(point, order)
       await settle(renderer)
       expect(liveChild('catalog').parentId).toBe(host.id)
-      expect(world(liveChild('catalog').id).y).toBeCloseTo(1)
+      expect(placementObject(renderer).getWorldPosition(new Vector3()).y).toBeCloseTo(1)
       await pointer.send(point, order, true)
       await settle(renderer)
       expect(useInteractionScope.getState().scope.kind).toBe('idle')
@@ -824,7 +865,7 @@ async function dropOnCounter(
     const target = point(counters)
     await pointer.send(target, order)
     await settle(renderer)
-    const previewMesh = sceneRegistry.nodes.get(child.id)!
+    const previewMesh = placementObject(renderer)
     previewMesh.updateWorldMatrix(true, false)
     const preview = previewMesh.matrixWorld.clone()
     await pointer.send(target, order, true)
@@ -994,9 +1035,7 @@ for (const kind of ['column', 'box', 'L notch'] as const)
             ).toBeGreaterThan(0.75)
             await pointer.send(point, order)
             await settle(renderer)
-            const before = structuredClone(
-              useScene.getState().nodes[child.id],
-            ) as ProceduralItemNode
+            const before = structuredClone(placementNode()) as ProceduralItemNode
             expect(before.parentId).toBe(host.id)
             const bounds = nodeRegistry.get(child.type)!.capabilities.dragBounds!(
               before,
@@ -1029,7 +1068,7 @@ for (const kind of ['column', 'box', 'L notch'] as const)
             expect(fit(before, before.rotation[1])).not.toBeNull()
             const proposedYaw = before.rotation[1] + ((key === 'r' ? 1 : -1) * Math.PI) / 4
             expect(fit(before, proposedYaw) === null).toBe(!centred)
-            const beforeWorld = world(child.id).toArray()
+            const beforeWorld = placementObject(renderer).getWorldPosition(new Vector3()).toArray()
             await act(async () =>
               window.dispatchEvent(
                 Object.assign(new Event('keydown', { cancelable: true }), {
@@ -1042,21 +1081,32 @@ for (const kind of ['column', 'box', 'L notch'] as const)
               ),
             )
             await settle(renderer)
-            const rotated = useScene.getState().nodes[child.id] as ProceduralItemNode
+            const rotated = placementNode() as ProceduralItemNode
             expect(rotated.parentId).toBe(host.id)
             expect(rotated.position).toEqual(before.position)
-            expect(rotated.rotation[1]).toBeCloseTo(centred ? proposedYaw : before.rotation[1])
-            expect(sceneRegistry.nodes.get(child.id)!.rotation.y).toBeCloseTo(rotated.rotation[1])
-            expect(fit(rotated, rotated.rotation[1])).not.toBeNull()
-            expect(world(child.id).toArray()).toEqual(beforeWorld)
-            expect(previewColors(renderer)).toContain(centred ? '22c55e' : 'ef4444')
+            expect(rotated.rotation[1]).toBeCloseTo(proposedYaw)
+            expect(placementObject(renderer).rotation.y).toBeCloseTo(rotated.rotation[1])
+            expect(fit(rotated, rotated.rotation[1]) !== null).toBe(centred)
+            expect(placementObject(renderer).getWorldPosition(new Vector3()).toArray()).toEqual(
+              beforeWorld,
+            )
+            expect(usePlacementPreview.getState().valid).toBe(centred)
+            if (!centred) expect(previewColors(renderer)).toContain('ef4444')
             if (!centred) {
               await pointer.send(point, order, true)
               await settle(renderer)
               expect(useInteractionScope.getState().scope.kind).toBe(fresh ? 'placing' : 'moving')
+              await act(async () =>
+                window.dispatchEvent(
+                  Object.assign(new Event('keydown', { cancelable: true }), {
+                    key: key === 'r' ? 't' : 'r',
+                    code: key === 'r' ? 'KeyT' : 'KeyR',
+                  }),
+                ),
+              )
               await pointer.send(point, order)
               await settle(renderer)
-              expect(previewColors(renderer)).toContain('22c55e')
+              expect(usePlacementPreview.getState().valid).toBe(true)
               await pointer.send(point, order, true)
               await settle(renderer)
               expect(useInteractionScope.getState().scope.kind).toBe('idle')
@@ -1148,16 +1198,14 @@ for (const height of [0.8688, 2])
             await settle(renderer)
             await pointer.send(new Vector3(0.23, height, 0.04), order)
             await settle(renderer)
-            const draft = Object.values(useScene.getState().nodes).find(
-              (node) => node.type === 'item' && node.id !== host.id,
-            )! as ItemNode
+            const draft = placementNode() as ItemNode
             expect(draft.parentId).toBe(host.id)
             expect(draft.position[1]).toBeCloseTo(height, 6)
-            const mesh = sceneRegistry.nodes.get(draft.id)!
+            const mesh = placementObject(renderer)
             mesh.updateWorldMatrix(true, false)
             expect(mesh.getWorldPosition(new Vector3()).y).toBeCloseTo(height, 6)
             expect(mesh.getWorldPosition(new Vector3()).x).toBeCloseTo(
-              mode === 'grid' ? 0.25 : 0.23,
+              mode === 'grid' ? 0.2 : 0.23,
               6,
             )
             const preview = mesh.matrixWorld.clone()
@@ -1169,7 +1217,7 @@ for (const height of [0.8688, 2])
             )! as ItemNode
             expect(committed.parentId).toBe(host.id)
             expect(committed.position[1]).toBeCloseTo(height, 6)
-            expect(committed.position[0]).toBeCloseTo(mode === 'grid' ? 0.25 : 0.23, 6)
+            expect(committed.position[0]).toBeCloseTo(mode === 'grid' ? 0.2 : 0.23, 6)
             const committedMesh = sceneRegistry.nodes.get(committed.id)!
             committedMesh.updateWorldMatrix(true, false)
             expectSameMatrix(committedMesh.matrixWorld, preview)

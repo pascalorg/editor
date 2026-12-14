@@ -1745,10 +1745,14 @@ export function getRetractTurn(
   }
 }
 
-/** Draws the clone as the scene pass does: a batched source keeps no layer of its own. */
+/**
+ * Draws a deletion ghost only in the scene pass: batched sources keep no layer of their own, and
+ * deleted nodes must not keep casting shadows (which redraws cached shadow maps every frame).
+ */
 function drawnInScenePass(root: Object3D) {
   root.traverse((object) => {
     object.layers.set(SCENE_LAYER)
+    object.castShadow = false
   })
 }
 

@@ -158,17 +158,35 @@ export function openingLandings(
   elevationOf: (room: PlateRoom) => number,
   nodes: Readonly<Record<string, AnyNode>>,
   apertures?: ReadonlyMap<string, MultiPolygon>,
+  ownerZoneIds?: ReadonlySet<string>,
 ): OpeningLanding[] {
   const result: OpeningLanding[] = []
+  if (ownerZoneIds && ownerZoneIds.size === 0) return result
   const context = rooms[0]?.context
   if (!context) return result
+  const spansByWallId = new Map<
+    string,
+    Array<{ room: PlateRoom; span: PlateRoom['spans'][number] }>
+  >()
+  for (let r = 0; r < rooms.length; r += 1) {
+    const room = rooms[r]!
+    for (let s = 0; s < room.spans.length; s += 1) {
+      const span = room.spans[s]!
+      let list = spansByWallId.get(span.boundaryId)
+      if (!list) {
+        list = []
+        spansByWallId.set(span.boundaryId, list)
+      }
+      list.push({ room, span })
+    }
+  }
   for (const wall of context.walls.values()) {
+    if (!wall.children?.length) continue
     const length = getWallCurveLength(wall)
     if (length < 1e-9) continue
-    const spans = rooms.flatMap((room) =>
-      room.spans.filter((span) => span.boundaryId === wall.id).map((span) => ({ room, span })),
-    )
-    for (const id of wall.children ?? []) {
+    const spans = spansByWallId.get(wall.id)
+    if (!spans || spans.length === 0) continue
+    for (const id of wall.children) {
       const opening = nodes[id]
       if (
         (opening?.type !== 'door' && opening?.type !== 'window') ||
@@ -230,6 +248,7 @@ export function openingLandings(
           return Math.abs(delta) > 0.001 ? delta : a.zone.id.localeCompare(b.zone.id)
         })[0]
       if (!owner) continue
+      if (ownerZoneIds && !ownerZoneIds.has(owner.zone.id)) continue
       if (!openingFitsAtDatum(wall, opening, elevationOf(owner), nodes)) continue
       result.push({
         openingId: id,
@@ -248,9 +267,11 @@ export function floorOpeningFootprints(
   rooms: PlateRoom[],
   elevationOf: (room: PlateRoom) => number,
   nodes: Readonly<Record<string, AnyNode>>,
+  ownerZoneIds?: ReadonlySet<string>,
 ): Map<string, MultiPolygon> {
   const result = new Map<string, MultiPolygon>()
-  for (const landing of openingLandings(rooms, elevationOf, nodes)) {
+  if (ownerZoneIds && ownerZoneIds.size === 0) return result
+  for (const landing of openingLandings(rooms, elevationOf, nodes, undefined, ownerZoneIds)) {
     // Exterior ownership changes paint, not the existing step footprint.
     if (landing.exterior) continue
     result.set(landing.zoneId, union([result.get(landing.zoneId) ?? [], landing.polygons]))

@@ -10,6 +10,7 @@ import {
   Frustum,
   Group,
   Matrix4,
+  Mesh,
   MeshStandardMaterial,
   OrthographicCamera,
   PointLight,
@@ -18,7 +19,7 @@ import {
   Vector3,
 } from 'three'
 import { renderWithSceneMatrices } from '../../lib/scene-matrices'
-import { requestShadowUpdate, SHADOW_SETTLE_FRAMES } from '../../lib/shadow-cache'
+import { requestShadowUpdate } from '../../lib/shadow-cache'
 import { buildPageWorkerResult, type PageWorkerOutput, type PageWorkerRequest } from './page-worker'
 import { COMPILER_CELL_SIZE, RenderCompiler } from './render-compiler'
 import { worldBounds } from './stand-in'
@@ -618,6 +619,26 @@ test('source and framing bounds follow a moved root above a frozen storey withou
   }
 })
 
+test('bounds of a group holding stand-ins (a building) materialise none of them', () => {
+  const c = compiler()
+  try {
+    c.apply({ revision, upsert: [entry(0, 2), entry(1, 6)] })
+    const standIn = c.standIns.get('element_table')!
+    const building = new Group()
+    const wing = new Mesh(new BoxGeometry(2, 2, 2))
+    wing.position.set(-10, 0, 0)
+    building.add(wing)
+    building.add(standIn)
+    const framed = worldBounds(building)
+    expect(framed.min.x).toBeCloseTo(-11)
+    expect(framed.max.x).toBeGreaterThan(6)
+    expect(standIn.children).toHaveLength(0)
+    expect([...c.identity.slots.values()].every((slot) => !slot.proxy)).toBe(true)
+  } finally {
+    c.clear()
+  }
+})
+
 for (const interruption of ['load', 'pause', 'throw'] as const) {
   test(`async page upload stops at the first yield after ${interruption}`, async () => {
     const c = compiler()
@@ -971,7 +992,7 @@ test.each(['batched', 'merged', 'separate'])(
           { ...entry(1), geometryHash: mode === 'merged' ? 'unique' : 'box' },
         ],
       })
-      for (let i = 0; i <= SHADOW_SETTLE_FRAMES; i++) frame()
+      frame()
       c.setOverride(entry(0).address, tint)
       expect(frame()).toBe(false)
       c.setOverride(entry(0).address, null)
@@ -1007,7 +1028,7 @@ test('a paint that moves a part to another page keeps cached shadow maps when it
   try {
     c.apply({ revision, upsert: [entry(0), entry(1), entry(2)] })
     expect(c.takeShadowChange()).toBe(true)
-    for (let i = 0; i <= SHADOW_SETTLE_FRAMES; i++) frame()
+    frame()
     // Painted red: a new page for the part, the same shadow.
     c.apply({ revision, upsert: [{ ...entry(1), material: red }] })
     expect(c.takeShadowChange()).toBe(false)
@@ -1138,7 +1159,7 @@ test('separate compiled pages invalidate shadows when their local matrix moves',
     })
   try {
     c.apply({ revision, upsert: [{ ...entry(0), animated: true }] })
-    for (let i = 0; i <= SHADOW_SETTLE_FRAMES; i++) frame()
+    frame()
     const page = [...c.pages.values()][0]!.mesh
     page.matrix.makeTranslation(2, 0, 0)
     expect(frame()).toBe(true)

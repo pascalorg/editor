@@ -241,6 +241,12 @@ export {
   yawOf,
 } from './lib/building-footprint'
 export {
+  getRunSpanGroups,
+  getRunSpans,
+  RUN_ADJACENCY_EPSILON,
+  type RunSpan,
+} from './lib/cabinet-spans'
+export {
   CEILING_SURFACE_ROLE,
   type CeilingSurfaceCell,
   ceilingPaintRegions,
@@ -252,12 +258,6 @@ export {
 } from './lib/ceiling-surface'
 export { linearColor, type Rgb } from './lib/color-rgb'
 export { cornerPair, fusesAtCorner } from './lib/corner-pair'
-export {
-  type CornerBlock,
-  type CornerBlockReason,
-  type CornerSnap,
-  evaluateCorner,
-} from './lib/corner-snap'
 export { criticallyDamped } from './lib/critically-damped'
 export { isCutterName, resolveCutterHost } from './lib/cutter-host'
 export {
@@ -503,6 +503,7 @@ export {
   hedgeNormal,
 } from './lib/hedge-line'
 export { hierarchyCycleErrors, wouldCreateHierarchyCycle } from './lib/hierarchy'
+export { ITEM_FALLBACK_ICON, itemFloorPlanUrl, itemThumbnailUrl } from './lib/item-images'
 export {
   buildLawn,
   buildLawnChunk,
@@ -577,6 +578,7 @@ export {
   openingInteriorFace,
   resolveOpeningCasingHost,
 } from './lib/opening-casing'
+export { movedOpeningCasingFaces } from './lib/opening-casing-move'
 export { getOpeningCutoutBottomPadding, hasFlatOpeningCutoutBottom } from './lib/opening-cutout'
 export { openingExteriorFace } from './lib/opening-exterior-face'
 export {
@@ -591,6 +593,7 @@ export {
   resolveHostedOpeningFrameDepth,
   resolveOpeningFrameDepth,
 } from './lib/opening-frame-depth'
+export * from './lib/opening-placement'
 export {
   DECK_FLOOR_DROP,
   DECKING_THICKNESS,
@@ -661,6 +664,7 @@ export {
   type PlateLevelContext,
   type PlateSideInterval,
   type PlateSideRole,
+  type PlateSideUnderpinning,
   type PlateSurfacePartition,
   type PlateTopCell,
   parseRoomFinishRole,
@@ -673,10 +677,14 @@ export {
 } from './lib/plate-surface'
 export {
   hasPointAskHandler,
+  hasPointAskSaveHandler,
   type PointAskHandler,
   registerPointAskHandler,
+  registerPointAskSaveHandler,
   submitPointAsk,
+  submitPointAskSave,
   useHasPointAskHandler,
+  useHasPointAskSaveHandler,
 } from './lib/point-ask'
 export {
   area,
@@ -787,7 +795,7 @@ export {
   roomFloorElevationFromRelative,
   roundFloorElevation,
 } from './lib/room-floor-feasibility'
-export { floorPlateRoom } from './lib/room-floor-plate'
+export { floorPlateRoom, roomFloorPlate } from './lib/room-floor-plate'
 export type { OpenWallEnd } from './lib/room-graph'
 export { isAllocatedRoomName } from './lib/room-name'
 export {
@@ -1050,6 +1058,9 @@ export {
   toSceneMaterialRef,
   unregisterLibraryMaterials,
 } from './material-library'
+export { ductTerminalSurfacePose } from './node-behaviors/duct-terminal-surface-pose'
+export { itemSurfacePose } from './node-behaviors/item-surface-pose'
+export { proceduralItemSurfacePose } from './node-behaviors/procedural-item-surface-pose'
 export * from './node-slots'
 export { matchPascalMaterial, type PascalMaterialHints } from './procedural-items/library-colors'
 export { storedPlacementFrame } from './procedural-items/node-frames'
@@ -1070,6 +1081,7 @@ export { changedNodeKeys, editRecord } from './runtime/record-edits'
 export * from './schema'
 export { Binding, PlanBinding, Reference } from './schema/intent'
 export * from './schema/nodes/stair-defaults'
+export { PortLink, PortLinks } from './schema/port-link'
 export * from './services'
 export {
   isMovable,
@@ -1078,6 +1090,8 @@ export {
   moveToward,
   resolveMovable,
 } from './services/movement'
+export * from './services/port-links'
+export * from './services/ports'
 export * from './services/project-file-sink'
 export {
   collectionIdsOf,
@@ -1096,6 +1110,7 @@ export {
   type DerivedSurfaceNode,
   type DerivedWriteOperation,
   derivedDeletionIntent,
+  derivedDetachPatch,
   derivedFieldViolations,
   filterDerivedNodeWrites,
   isDerivedNode,
@@ -1160,6 +1175,7 @@ export {
   type WindowAnimationState,
   type WindowInteractiveState,
 } from './store/use-interactive'
+export { useLiveNode, withHostLocalTransform } from './store/use-live-node'
 export {
   default as useLiveNodeOverrides,
   getEffectiveNode,
@@ -1267,6 +1283,12 @@ export {
   sampleFenceSpline,
 } from './systems/fence/fence-spline'
 export { authorStairOpeningPatches, planOwnedFloorOpenings } from './systems/owned-floor-openings'
+export {
+  type AutoDownspoutPlacement,
+  type AutomaticDownspoutInput,
+  planAutomaticDownspouts,
+  resolveAutomaticDownspoutLength,
+} from './systems/roof/automatic-downspout'
 export { resolveRoofElevation, resolveRoofWallTopElevation } from './systems/roof/roof-elevation'
 export { RoofElevationSystem } from './systems/roof/roof-elevation-system'
 export {

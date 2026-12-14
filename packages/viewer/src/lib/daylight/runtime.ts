@@ -1,34 +1,72 @@
-import { Color } from 'three'
-import { uniform } from 'three/tsl'
+import { Color, type DataTexture } from 'three'
+import { renderGroup, uniform } from 'three/tsl'
+import { TextureNode } from 'three/webgpu'
+
+/**
+ * Texture node for integer-loaded lookup tables (`textureLoad`): never uses UV transforms,
+ * so `updateMatrix` stays `false` across `clone()`/`load()` calls and emits no unused `mat3`
+ * UV-transform uniform into every mesh's per-object UBO.
+ */
+class LookupTextureNode extends TextureNode {
+  constructor(value: DataTexture) {
+    super(value)
+    this.updateMatrix = false
+  }
+  override clone(): this {
+    const node = super.clone() as this
+    node.updateMatrix = false
+    return node
+  }
+}
+
+export function lookupTexture(value: DataTexture): TextureNode {
+  return new LookupTextureNode(value)
+}
 
 /**
  * Live controls of the colored appearance's daylight look, shared by the atmosphere (which drives
  * them every frame), the material hooks and the post-processing. Uniforms only: switching time,
- * weather, lamps or quality never recompiles a material.
+ * weather, lamps or quality never recompiles a material. Kept in Three's shared `renderGroup` so
+ * they upload once per render pass instead of duplicating into every object's UBO.
  */
 export const daylightUniforms = {
   /** EON rough-diffuse amount on matte surfaces (0 = Lambert). Off on the Low tier. */
-  eon: uniform(0),
+  eon: uniform(0).setGroup(renderGroup),
   /** 1 = albedo remapped into sRGB 40–243 (no black holes, no pure whites). */
-  albedoClamp: uniform(0),
+  albedoClamp: uniform(0).setGroup(renderGroup),
   /** Time-of-day lamp level: 0 by day … 1 at night (lamps on 'auto'). */
-  lampLevel: uniform(0),
+  lampLevel: uniform(0).setGroup(renderGroup),
   /** Extra emission of lamp shades and screens at night (× lampLevel). */
-  emissiveBoost: uniform(5),
+  emissiveBoost: uniform(5).setGroup(renderGroup),
   /** 1 / the night exposure lift, so glows don't blow out when the meter brightens the scene. */
-  glowComp: uniform(1),
+  glowComp: uniform(1).setGroup(renderGroup),
   /** 1 / exposure: lit lamp emitters target a fixed display brightness (always read as lit). */
-  emitterExpInv: uniform(1),
+  emitterExpInv: uniform(1).setGroup(renderGroup),
   /** Lit lamp emitter brightness on screen, × display white. */
-  emitterDisplay: uniform(4),
+  emitterDisplay: uniform(4).setGroup(renderGroup),
   /** 1 = the camera stands outside every room (drives the exterior window glow). */
-  cameraOutside: uniform(1),
+  cameraOutside: uniform(1).setGroup(renderGroup),
   /** Night window glow, and whether panes emit enough to bloom softly. */
-  windowGlow: uniform(1.12),
-  windowEmit: uniform(1),
+  windowGlow: uniform(1.12).setGroup(renderGroup),
+  windowEmit: uniform(1).setGroup(renderGroup),
   /** Tuned glass: base opacity at normal incidence and tint. */
-  glassOpacity: uniform(0.1),
-  glassTint: uniform(new Color(0.86, 0.95, 0.93)),
+  glassOpacity: uniform(0.1).setGroup(renderGroup),
+  glassTint: uniform(new Color(0.86, 0.95, 0.93)).setGroup(renderGroup),
+}
+
+/**
+ * Monotonic revision bumped whenever a daylight DataTexture (room lighting table or room-id map)
+ * is replaced or dirtied. Lets static render-object refresh skip per-object binding updates while
+ * daylight textures are unchanged, and rebind every daylight object immediately on commit.
+ */
+let daylightTextureRevision = 0
+
+export function getDaylightTextureRevision(): number {
+  return daylightTextureRevision
+}
+
+export function bumpDaylightTextureRevision(): void {
+  daylightTextureRevision++
 }
 
 /** Renderers currently showing the daylight look; material hooks only attach for these. */

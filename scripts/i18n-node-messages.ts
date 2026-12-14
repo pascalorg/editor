@@ -45,6 +45,13 @@ type Hint = {
   chip?: { labels?: Record<string, string>; tooltip?: string }
 }
 
+type DefinitionField = {
+  key?: string
+  kind?: string
+  options?: string[]
+  presets?: readonly { label?: string | MessageDescriptor }[]
+}
+
 type Definition = {
   kind?: string
   type?: string
@@ -53,10 +60,15 @@ type Definition = {
     description?: string
     classes?: { labels?: Record<string, string> }
   }
+  placement?: { choices?: readonly { labels?: readonly string[] }[] }
   toolHints?: Hint[]
   affordanceHints?: Record<string, Hint[]>
   parametrics?: {
-    groups?: { label?: string; fields?: { key?: string; kind?: string; options?: string[] }[] }[]
+    groups?: { label?: string; fields?: DefinitionField[] }[]
+    extractionGroups?: {
+      label?: string
+      fields?: DefinitionField[]
+    }[]
     actions?: { label?: string }[]
   }
 }
@@ -124,15 +136,23 @@ function descriptorsOf(definitions: Definition[]): MessageDescriptor[] {
       add(nodeClassDescriptor(kind, key, english))
     }
     for (const hint of definition.toolHints ?? []) addHint(hint)
+    for (const choice of definition.placement?.choices ?? [])
+      for (const label of choice.labels ?? []) add(toolHintDescriptor(label))
     for (const hints of Object.values(definition.affordanceHints ?? {})) {
       for (const hint of hints) addHint(hint)
     }
-    for (const group of definition.parametrics?.groups ?? []) {
+    for (const group of [
+      ...(definition.parametrics?.groups ?? []),
+      ...(definition.parametrics?.extractionGroups ?? []),
+    ]) {
       if (group.label) add(inspectorGroupDescriptor(group.label))
       for (const field of group.fields ?? []) {
         if (field.kind === 'custom' || !field.key) continue
         add(inspectorFieldDescriptor(field.key))
         for (const option of field.options ?? []) add(inspectorOptionDescriptor(option))
+        for (const preset of field.presets ?? []) {
+          if (typeof preset.label === 'string') add(inspectorOptionDescriptor(preset.label))
+        }
       }
     }
     for (const action of definition.parametrics?.actions ?? []) {

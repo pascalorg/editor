@@ -39,10 +39,12 @@ import type {
 import {
   applyWorldPlanarWallUVs,
   generateExtrudedWall,
+  getWallFinishData,
   getWallFinishRefs,
   groupedGeometryToPlain,
   WALL_UV_UNIT_SCALE,
   WALL_UV_Y_AXIS,
+  type WallUnderpinningPalette,
 } from '@pascal-app/viewer/geometry'
 import { type BufferGeometry, Matrix4, Quaternion, Vector3 } from 'three'
 import { buildCurtainWallGeometry } from './curtain-wall-geometry'
@@ -171,6 +173,7 @@ function faceSlotDescriptor(wall: WallNode, face: WallFace): MaterialSlotDescrip
 export function wallMaterialSlots(
   wall: WallNode,
   finishRefs: readonly string[] = [],
+  underpinning?: WallUnderpinningPalette,
 ): MaterialSlotDescriptor[] {
   if (wall.wallType === 'curtain') {
     const config = getCurtainWallConfig(wall)
@@ -235,7 +238,7 @@ export function wallMaterialSlots(
     ]
   }
 
-  return [
+  const baseSlots: MaterialSlotDescriptor[] = [
     {
       slotId: 'edge',
       defaultRef: WALL_SLOT_DEFAULT.a,
@@ -251,6 +254,16 @@ export function wallMaterialSlots(
         defaultRef: WALL_SLOT_DEFAULT.a,
         surfaceRole: 'wall',
         shader: 'default',
+      }),
+    ),
+  ]
+  if (!underpinning?.sources.length) return baseSlots
+  return [
+    ...baseSlots,
+    ...underpinning.sources.map(
+      (src, index): MaterialSlotDescriptor => ({
+        ...(baseSlots[src] ?? baseSlots[0]!),
+        slotId: `underpinning:${index}`,
       }),
     ),
   ]
@@ -387,10 +400,11 @@ export function buildPlainWallGeometry(input: PlainGeometryInput<WallNode>): Pla
       )
     }
 
-    const finishRefs = getWallFinishRefs(envelope)
+    const finishData = getWallFinishData(envelope)
+    const finishRefs = finishData?.refs ?? getWallFinishRefs(envelope)
     geometry = applyWorldPlanarWallUVs(envelope, wallWorldMatrix)
     envelope = null
-    const slots = wallMaterialSlots(wall, finishRefs)
+    const slots = wallMaterialSlots(wall, finishRefs, finishData?.underpinning)
     return groupedGeometryToPlain(
       geometry,
       input,

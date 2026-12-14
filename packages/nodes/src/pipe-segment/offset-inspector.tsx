@@ -1,5 +1,6 @@
 'use client'
 import { type AnyNodeId, type PipeSegmentNode, usePascalI18n, useScene } from '@pascal-app/core'
+import { SliderControl } from '@pascal-app/editor'
 import { useMemo, useState } from 'react'
 import { offsetPipe, type PipeOffsetInput } from './offset-operation'
 
@@ -112,20 +113,20 @@ function OffsetForm({ node }: { node: PipeSegmentNode }) {
         })}
       </p>
       {(['from', 'to', 'offset'] as const).map((key) => (
-        <label key={key} className="flex justify-between gap-2">
-          {fieldLabels[key]}
-          <input
-            aria-label={fieldLabels[key]}
-            type="number"
-            step={0.05}
-            className="w-24 border bg-background p-1"
-            value={Number.isFinite(input[key]) ? input[key] : ''}
-            onChange={(event) => {
-              setInput({ ...input, [key]: event.target.valueAsNumber })
-              setNotice('')
-            }}
-          />
-        </label>
+        <SliderControl
+          ariaLabel={fieldLabels[key]}
+          key={key}
+          label={fieldLabels[key]}
+          onChange={(next) => {
+            setInput({ ...input, [key]: next })
+            setNotice('')
+          }}
+          precision={2}
+          restoreOnCommit={false}
+          step={0.05}
+          unit="m"
+          value={Number.isFinite(input[key]) ? input[key] : 0}
+        />
       ))}
       {paths.length > 0 && (
         <>

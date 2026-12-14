@@ -21,6 +21,7 @@ export const pipeTrapRenderDefinition: NodeRenderDefinition<typeof PipeTrapNode>
   // trap is anchored; dragging a connected run stretches the arm, not the trap
 
   defaults: () => ({
+    links: [],
     object: 'node',
     parentId: null,
     visible: true,

@@ -35,6 +35,7 @@ export const ceilingRenderDefinition: NodeRenderDefinition<typeof CeilingNode> &
     autoFromWalls: false,
   }),
   capabilities: {
+    movable: { axes: ['x', 'z'], gridSnap: true },
     reveal: { phase: 'roof', style: 'settle', height: 0.08 },
     revealOnEdit: ['polygon', 'holes', 'height'],
     batchable: surfaceBatchable,

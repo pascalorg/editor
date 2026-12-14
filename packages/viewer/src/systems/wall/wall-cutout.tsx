@@ -3,6 +3,7 @@ import { useFrame } from '@react-three/fiber'
 import { useEffect, useMemo } from 'react'
 import type { Camera, Material } from 'three'
 import { type Mesh, Vector3 } from 'three/webgpu'
+import { hasMaterialsForGroups } from '../../lib/pointer-events'
 import useViewer, { type WallMode } from '../../store/use-viewer'
 import {
   sameMaterialArray,
@@ -10,10 +11,11 @@ import {
   type WallCutoutViewerStore,
   wallHiddenFromFacing,
 } from './wall-cutout-cache'
-import { getWallFinishRefs } from './wall-finish-data'
+import { getWallFinishData, getWallFinishRefs } from './wall-finish-data'
 import {
   getMaterialsForWall,
   getSelectionHighlightMaterials,
+  normalizeWallMaterialsForUnderpinning,
   type WallMaterialsResolver,
 } from './wall-materials'
 import { subscribeWallRebuilds } from './wall-rebuild-notifications'
@@ -66,26 +68,37 @@ export function wallsForCapture(
     if (!wallMesh) return
     const wallNode = useScene.getState().nodes[wallId as AnyNodeId] as WallNode | undefined
     if (wallNode?.type !== 'wall') return
-    const mats = materialResolver(
-      wallNode,
-      viewer.shading,
-      viewer.textures,
-      viewer.colorPreset,
-      viewer.sceneTheme,
-      useScene.getState().materials,
-      getWallFinishRefs(wallMesh.geometry),
+    const finishData = getWallFinishData(wallMesh.geometry)
+    const finishRefs = finishData?.refs ?? getWallFinishRefs(wallMesh.geometry)
+    const mats = normalizeWallMaterialsForUnderpinning(
+      materialResolver(
+        wallNode,
+        viewer.shading,
+        viewer.textures,
+        viewer.colorPreset,
+        viewer.sceneTheme,
+        useScene.getState().materials,
+        finishRefs,
+        finishData?.underpinning,
+      ),
+      finishRefs.length,
+      finishData?.underpinning,
     )
     const current = wallMesh.material as Material | Material[]
-    snapshot.set(wallMesh, current)
-    if (wholeWalls || current === mats.deleteVisible) {
-      wallMesh.material = mats.visible
-    } else if (current === mats.deleteInvisible) {
-      wallMesh.material = mats.invisible
+    let next: Material[] | null = null
+    if (wholeWalls || sameMaterialArray(current, mats.deleteVisible)) {
+      next = mats.visible
+    } else if (sameMaterialArray(current, mats.deleteInvisible)) {
+      next = mats.invisible
     } else if (
-      current === mats.deleteTranslucent ||
+      sameMaterialArray(current, mats.deleteTranslucent) ||
       sameMaterialArray(current, getSelectionHighlightMaterials(mats.translucent))
     ) {
-      wallMesh.material = mats.translucent
+      next = mats.translucent
+    }
+    if (next && (hasMaterialsForGroups(wallMesh, next) || !hasMaterialsForGroups(wallMesh))) {
+      snapshot.set(wallMesh, current)
+      wallMesh.material = next
     }
   })
   return () => {

@@ -1,7 +1,9 @@
 import {
+  type AnyNode,
   EXPLODED_GAP,
   getLevelElevations,
   type LevelNode,
+  queryNodes,
   sceneRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -17,6 +19,7 @@ import {
   temporarilyShowShadowOnly,
 } from '../../lib/scene-visibility'
 import { applyShadowOnly, clearShadowOnly } from '../../lib/shadow-only'
+import type useViewer from '../../store/use-viewer'
 import { shadowOnlyLevels } from './shadow-only-levels'
 
 export { EXPLODED_GAP } from '@pascal-app/core'
@@ -95,6 +98,32 @@ export function resolveLevelVisibility({
     (hideAbove && selectedIndex !== undefined && index > selectedIndex)
   const shadowOnly = hidden && selectedIndex !== undefined && index > selectedIndex
   return { visible: shadowOnly || !hidden, shadowOnly }
+}
+
+/** Reveal bookkeeping only invalidates consumers when a level's rendered visibility changes. */
+export function levelVisibilityKey(
+  nodes: Record<string, AnyNode>,
+  state: Pick<
+    ReturnType<typeof useViewer.getState>,
+    'levelMode' | 'hideLevelsAboveSelection' | 'selection' | 'levelsRevealing'
+  >,
+): string {
+  const selected = state.selection.levelId ? nodes[state.selection.levelId] : undefined
+  const levels: string[] = []
+  for (const level of queryNodes<LevelNode>(nodes, { type: 'level' })) {
+    const { visible, shadowOnly } = resolveLevelVisibility({
+      levelMode: state.levelMode,
+      hideAbove: state.hideLevelsAboveSelection,
+      hasSelectedLevel: Boolean(state.selection.levelId),
+      isSelected: level.id === state.selection.levelId,
+      index: level.level,
+      selectedIndex: selected?.type === 'level' ? selected.level : undefined,
+      nodeVisible: level.visible !== false,
+      revealing: state.levelsRevealing.includes(level.id),
+    })
+    if (visible) levels.push(`${level.id}:${shadowOnly ? 'shadow' : 'visible'}`)
+  }
+  return JSON.stringify(levels.sort())
 }
 
 /**

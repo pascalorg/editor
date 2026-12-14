@@ -8,6 +8,7 @@ import {
   createRoomTopologyIndex,
   getWallArcData,
   getWallFaceOffsets,
+  levelBoundaries,
   type MultiPolygon,
   queryNodes,
   roomClearPolygon,
@@ -443,7 +444,12 @@ export class RoomSelectionIndex {
         if (prevBound && nextBound && sameBoundary(prev, next)) continue
         changed.add(id)
       }
-      if (changed.size) this.topology.applyWallDelta(this.levelId, changed, this.nodes, nodes)
+      // Selection needs the current faces, not the before/after component scopes used by settlers.
+      if (changed.size)
+        this.topology.syncBoundaries(
+          this.levelId,
+          levelBoundaries(nodes, this.levelId).filter(isBoundary),
+        )
     }
     this.nodes = nodes
     const topology = this.topology.getLevelTopology(this.levelId)

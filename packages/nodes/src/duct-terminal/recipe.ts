@@ -31,6 +31,7 @@ export function buildDuctTerminalGeometry(node: DuctTerminalNode): Group {
   const group = new Group()
   const oriented = new Group()
   oriented.quaternion.copy(mountQuaternion(node.mount))
+  if (node.surfaceBinding?.pose === 'normal') oriented.rotateY(node.surfaceRotation ?? 0)
   group.add(oriented)
 
   const frameMaterial = standardMaterial({

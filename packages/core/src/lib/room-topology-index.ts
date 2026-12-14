@@ -1,4 +1,5 @@
 import { boundsLevel, levelBoundaries, verticalLevelIndexes } from '../intent/graph'
+import { untracked } from '../runtime/reader'
 import type { SeparatorNode, WallNode } from '../schema'
 import { getCachedLevelMiters } from '../systems/wall/level-miter-cache'
 import { getClampedWallCurveOffset, isCurvedWall } from '../systems/wall/wall-curve'
@@ -6,6 +7,7 @@ import { getWallPlanFootprint, type WallMiterData } from '../systems/wall/wall-f
 import { containsPoint, type Ring } from './polygon-boolean'
 import {
   boundariesCross,
+  isCleanLocalBoundarySet,
   junctionReach,
   type Point2D,
   pointFromTuple,
@@ -79,6 +81,7 @@ export type IndexedTopologyDelta<TRoom extends IndexedRoom> = {
   previousWalls: WallNode[]
   currentWalls: WallNode[]
   examinedWallIds: string[]
+  directWallIds?: string[]
 }
 
 type RoomTopologyIndexOptions<TRoom extends IndexedRoom> = {
@@ -93,6 +96,28 @@ const CELL_SIZE = 2
 const MAX_CELL_ENTRIES = 4096
 const roomBoxCache = new WeakMap<object, Box>()
 
+function pointKey(point: Point): string {
+  return `${point[0].toFixed(3)},${point[1].toFixed(3)}`
+}
+
+function boxesOverlap(a: Box, b: Box, margin = 0): boolean {
+  return (
+    a.minX <= b.maxX + margin &&
+    a.maxX >= b.minX - margin &&
+    a.minY <= b.maxY + margin &&
+    a.maxY >= b.minY - margin
+  )
+}
+
+function boxesInteriorOverlap(a: Box, b: Box): boolean {
+  return (
+    a.minX < b.maxX - 1e-4 &&
+    b.minX < a.maxX - 1e-4 &&
+    a.minY < b.maxY - 1e-4 &&
+    b.minY < a.maxY - 1e-4
+  )
+}
+
 function roomBbox(room: IndexedRoom): Box {
   let box = roomBoxCache.get(room.referencePolygon)
   if (!box) {
@@ -104,6 +129,36 @@ function roomBbox(room: IndexedRoom): Box {
 
 function indexedRoomArea(room: IndexedRoom): number {
   return Math.abs(polygonArea(room.polygon ?? room.referencePolygon.map(pointFromTuple)))
+}
+
+function firstHalfEdgeSpan(room: IndexedRoom): BoundarySpan | undefined {
+  let best: BoundarySpan | undefined
+  for (let i = 0; i < room.spans.length; i += 1) {
+    const span = room.spans[i]!
+    if (
+      !best ||
+      span.boundaryId.localeCompare(best.boundaryId) < 0 ||
+      (span.boundaryId === best.boundaryId &&
+        (span.t0 < best.t0 || (span.t0 === best.t0 && span.face < best.face)))
+    ) {
+      best = span
+    }
+  }
+  return best
+}
+
+function compareRoomsByExtractionOrder(a: IndexedRoom, b: IndexedRoom): number {
+  const areaDiff = indexedRoomArea(b) - indexedRoomArea(a)
+  if (areaDiff !== 0) return areaDiff
+  const sa = firstHalfEdgeSpan(a)
+  const sb = firstHalfEdgeSpan(b)
+  if (!sa || !sb) return a.id.localeCompare(b.id)
+  return (
+    sa.boundaryId.localeCompare(sb.boundaryId) ||
+    sa.t0 - sb.t0 ||
+    sa.face.localeCompare(sb.face) ||
+    a.id.localeCompare(b.id)
+  )
 }
 
 function bboxOf(points: Point[]): Box {
@@ -167,6 +222,67 @@ function roomUsesAnyWall(room: IndexedRoom, wallIds: ReadonlySet<string>) {
   return room.spans.some((span) => wallIds.has(span.boundaryId))
 }
 
+function roomReferenceNetArea(room: IndexedRoom): number {
+  let total = Math.abs(polygonArea(room.referencePolygon.map(pointFromTuple)))
+  for (const hole of room.holes) {
+    total -= Math.abs(polygonArea(hole.map(pointFromTuple)))
+  }
+  return total
+}
+
+function mergeSpanIntervals(raw: Array<[number, number]> | undefined): Array<[number, number]> {
+  if (!raw || raw.length === 0) return []
+  const sorted = raw.length > 1 ? [...raw].sort((a, b) => a[0] - b[0] || a[1] - b[1]) : [raw[0]!]
+  const merged: Array<[number, number]> = [[sorted[0]![0], sorted[0]![1]]]
+  for (let i = 1; i < sorted.length; i += 1) {
+    const [t0, t1] = sorted[i]!
+    const last = merged[merged.length - 1]!
+    if (t0 <= last[1] + 1e-4) {
+      if (t1 > last[1]) last[1] = t1
+    } else {
+      merged.push([t0, t1])
+    }
+  }
+  return merged
+}
+
+function buildWallFaceIntervals(rooms: Iterable<IndexedRoom>) {
+  const raw = new Map<string, Array<[number, number]>>()
+  for (const room of rooms) {
+    for (const span of room.spans) {
+      const key = `${span.boundaryId}:${span.face}`
+      let list = raw.get(key)
+      if (!list) {
+        list = []
+        raw.set(key, list)
+      }
+      list.push([span.t0, span.t1])
+    }
+  }
+  const merged = new Map<string, Array<[number, number]>>()
+  for (const [key, list] of raw) merged.set(key, mergeSpanIntervals(list))
+  return merged
+}
+
+function coversFullSpan(intervals: ReadonlyArray<[number, number]> | undefined): boolean {
+  if (intervals?.length !== 1) return false
+  const [t0, t1] = intervals[0]!
+  return t0 <= 1e-4 && t1 >= 1 - 1e-4
+}
+
+function intervalsEqual(
+  left: ReadonlyArray<[number, number]> | undefined,
+  right: ReadonlyArray<[number, number]> | undefined,
+): boolean {
+  const a = left ?? []
+  const b = right ?? []
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i += 1) {
+    if (Math.abs(a[i]![0] - b[i]![0]) > 1e-4 || Math.abs(a[i]![1] - b[i]![1]) > 1e-4) return false
+  }
+  return true
+}
+
 function sameIndexedWall(left: BoundaryNode | undefined, right: BoundaryNode | undefined) {
   if (!(left && right)) return left === right
   return (
@@ -217,7 +333,15 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
     }
   }
 
-  rebuildLevel(levelId: string, nodes: SceneNodes) {
+  rebuildLevel(
+    levelId: string,
+    nodes: SceneNodes,
+    delta?: { beforeNodes: SceneNodes; changedWallIds: ReadonlySet<string> },
+  ) {
+    if (delta?.changedWallIds.size && this.levels.has(levelId)) {
+      this.applyWallDelta(levelId, delta.changedWallIds, delta.beforeNodes, nodes)
+      return this.levels.get(levelId)!
+    }
     const level = this.createLevel(this.wallsForLevel(nodes, levelId))
     this.levels.set(levelId, level)
     return level
@@ -225,6 +349,102 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
 
   getLevelRooms(levelId: string): TRoom[] | undefined {
     return this.levels.get(levelId)?.rooms
+  }
+
+  getAllLevelRooms(): Map<string, TRoom[]> {
+    const out = new Map<string, TRoom[]>()
+    for (const [levelId, level] of this.levels) out.set(levelId, level.rooms)
+    return out
+  }
+
+  hasLevel(levelId: string): boolean {
+    return this.levels.has(levelId)
+  }
+
+  getLevelWallIds(levelId: string): Iterable<string> | undefined {
+    return this.levels.get(levelId)?.walls.keys()
+  }
+
+  /**
+   * Synchronize a level from an explicit boundary list without needing a full SceneNodes map,
+   * reusing local room-subgraph extraction whenever only a subset of boundaries changed.
+   */
+  syncBoundaries(levelId: string, boundaries: readonly BoundaryNode[]): TRoom[] {
+    const currentById = new Map<string, BoundaryNode>()
+    for (const boundary of boundaries) {
+      if (this.isBoundary(boundary)) currentById.set(boundary.id, boundary)
+    }
+    const level = this.levels.get(levelId)
+    if (!level) {
+      const created = this.createLevel([...currentById.values()])
+      this.levels.set(levelId, created)
+      return created.rooms
+    }
+    const changedWallIds = new Set<string>()
+    for (const [id, boundary] of currentById) {
+      if (!sameIndexedWall(level.walls.get(id), boundary)) changedWallIds.add(id)
+    }
+    for (const id of level.walls.keys()) {
+      if (!currentById.has(id)) changedWallIds.add(id)
+    }
+    if (changedWallIds.size === 0) return level.rooms
+    const resolveCurrent = (id: string) => currentById.get(id)
+    const beforeSnapshotWalls = new Map<string, BoundaryNode>()
+    const beforeTouched = new Set<string>()
+    const changedBoxes: Box[] = []
+    if (!level.flat && level.rooms.length > 1) {
+      for (const wallId of changedWallIds) {
+        const wall = level.walls.get(wallId)
+        if (!wall) continue
+        beforeSnapshotWalls.set(wallId, wall)
+        const box = level.bboxByWallId.get(wallId)
+        if (box) changedBoxes.push(box)
+        for (const neighborId of this.queryWalls(level, wall)) {
+          if (neighborId === wallId || changedWallIds.has(neighborId)) continue
+          const neighbor = level.walls.get(neighborId)
+          if (neighbor && this.wallsTouch(level, wall, neighbor, this.queryMargin))
+            beforeTouched.add(neighborId)
+        }
+      }
+      for (const wallId of changedWallIds) {
+        const current = resolveCurrent(wallId)
+        if (current) this.setWall(level, current)
+        else this.removeWall(level, wallId)
+      }
+      const afterTouched = new Set<string>()
+      for (const wallId of changedWallIds) {
+        const wall = level.walls.get(wallId)
+        if (!wall) continue
+        const box = level.bboxByWallId.get(wallId)
+        if (box) changedBoxes.push(box)
+        for (const neighborId of this.queryWalls(level, wall)) {
+          if (neighborId === wallId || changedWallIds.has(neighborId)) continue
+          const neighbor = level.walls.get(neighborId)
+          if (neighbor && this.wallsTouch(level, wall, neighbor, this.queryMargin))
+            afterTouched.add(neighborId)
+        }
+      }
+      const localDelta = this.tryLocalWallDelta(
+        level,
+        levelId,
+        changedWallIds,
+        beforeSnapshotWalls,
+        beforeTouched,
+        afterTouched,
+        changedBoxes,
+        null,
+        null,
+      )
+      if (localDelta) return localDelta.allCurrentRooms
+      for (const wallId of changedWallIds) {
+        const prev = beforeSnapshotWalls.get(wallId)
+        if (prev) this.setWall(level, prev)
+        else this.removeWall(level, wallId)
+      }
+    }
+    const created = this.createLevel([...currentById.values()])
+    this.levels.set(levelId, created)
+    return created.rooms
   }
 
   applyWallDelta(
@@ -250,6 +470,66 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
         level = this.rebuildLevel(levelId, beforeNodes)
         strategy = 'fallback'
         break
+      }
+    }
+
+    const beforeSnapshotWalls = new Map<string, BoundaryNode>()
+    const beforeTouched = new Set<string>()
+    const changedBoxes: Box[] = []
+    const canTryLocal = strategy === 'indexed' && !level.flat && level.rooms.length > 1
+    if (canTryLocal) {
+      for (const wallId of changedWallIds) {
+        const wall = level.walls.get(wallId)
+        if (!wall) continue
+        beforeSnapshotWalls.set(wallId, wall)
+        const box = level.bboxByWallId.get(wallId)
+        if (box) changedBoxes.push(box)
+        for (const neighborId of this.queryWalls(level, wall)) {
+          if (neighborId === wallId || changedWallIds.has(neighborId)) continue
+          const neighbor = level.walls.get(neighborId)
+          if (neighbor && this.wallsTouch(level, wall, neighbor, this.queryMargin))
+            beforeTouched.add(neighborId)
+        }
+      }
+      // Compute beforeComponentIds lazily only if local extraction cannot seal the edit.
+      for (const wallId of changedWallIds) {
+        const current = currentNodes[wallId]
+        if (this.isBoundary(current) && boundsLevel(currentNodes, current, levelId)) {
+          this.setWall(level, current)
+        } else {
+          this.removeWall(level, wallId)
+        }
+      }
+      const afterTouched = new Set<string>()
+      for (const wallId of changedWallIds) {
+        const wall = level.walls.get(wallId)
+        if (!wall) continue
+        const box = level.bboxByWallId.get(wallId)
+        if (box) changedBoxes.push(box)
+        for (const neighborId of this.queryWalls(level, wall)) {
+          if (neighborId === wallId || changedWallIds.has(neighborId)) continue
+          const neighbor = level.walls.get(neighborId)
+          if (neighbor && this.wallsTouch(level, wall, neighbor, this.queryMargin))
+            afterTouched.add(neighborId)
+        }
+      }
+      const localDelta = this.tryLocalWallDelta(
+        level,
+        levelId,
+        changedWallIds,
+        beforeSnapshotWalls,
+        beforeTouched,
+        afterTouched,
+        changedBoxes,
+        beforeNodes,
+        currentNodes,
+      )
+      if (localDelta) return localDelta
+      // Restore before-walls temporarily only long enough to gather beforeComponentIds on fallback.
+      for (const wallId of changedWallIds) {
+        const prev = beforeSnapshotWalls.get(wallId)
+        if (prev) this.setWall(level, prev)
+        else this.removeWall(level, wallId)
       }
     }
 
@@ -335,15 +615,17 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
     const previousWalls = this.wallsFromNodes(beforeNodes, levelId, examinedIds)
     const currentWalls = this.wallsFromNodes(currentNodes, levelId, examinedIds)
     const currentRooms = this.options.detectRooms(
-      [...examinedIds].flatMap((id) => {
-        const boundary = level.walls.get(id)
-        return boundary ? [boundary] : []
-      }),
+      [...examinedIds]
+        .sort((a, b) => a.localeCompare(b))
+        .flatMap((id) => {
+          const boundary = level.walls.get(id)
+          return boundary ? [boundary] : []
+        }),
     )
     const allCurrentRooms = [
       ...level.rooms.filter((room) => !roomUsesAnyWall(room, examinedIds)),
       ...currentRooms,
-    ].sort((a, b) => indexedRoomArea(b) - indexedRoomArea(a))
+    ].sort(compareRoomsByExtractionOrder)
     level.rooms = allCurrentRooms
     level.revision = ++this.revision
     level.topology = undefined
@@ -356,6 +638,303 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
       previousWalls,
       currentWalls,
       examinedWallIds: [...examinedIds].sort(),
+    }
+  }
+
+  private tryLocalWallDelta(
+    level: IndexedLevelTopology<TRoom>,
+    levelId: string,
+    changedWallIds: ReadonlySet<string>,
+    beforeSnapshotWalls: ReadonlyMap<string, BoundaryNode>,
+    beforeTouched: ReadonlySet<string>,
+    afterTouched: ReadonlySet<string>,
+    changedBoxes: readonly Box[],
+    beforeNodes: SceneNodes | null,
+    currentNodes: SceneNodes | null,
+  ): IndexedTopologyDelta<TRoom> | null {
+    if (changedBoxes.length === 0 || level.flat) return null
+    const margin = this.queryMargin
+    const overlapsAnyChangedBox = (box: Box) =>
+      changedBoxes.some((changedBox) => boxesOverlap(box, changedBox, margin))
+    const directWallIds = new Set<string>([...changedWallIds, ...beforeTouched, ...afterTouched])
+    const dirtyRooms = new Set<TRoom>()
+    for (const room of level.rooms) {
+      if (roomUsesAnyWall(room, directWallIds) || overlapsAnyChangedBox(roomBbox(room))) {
+        dirtyRooms.add(room)
+      }
+    }
+    if (dirtyRooms.size === 0 || dirtyRooms.size >= level.rooms.length) return null
+
+    // Expand dirtyRooms to any room whose interior overlaps a dirty room (courtyard/island nesting).
+    let grew = true
+    while (grew) {
+      grew = false
+      for (const room of level.rooms) {
+        if (dirtyRooms.has(room)) continue
+        const box = roomBbox(room)
+        for (const dirty of dirtyRooms) {
+          if (boxesInteriorOverlap(box, roomBbox(dirty))) {
+            dirtyRooms.add(room)
+            grew = true
+            break
+          }
+        }
+      }
+    }
+    if (dirtyRooms.size >= level.rooms.length) return null
+
+    // Every changed wall that existed before must be strictly interior-sealed inside dirtyRooms
+    // (both faces fully covered [0, 1]); exterior/exposed wall edits fall back so they cannot
+    // open or close non-room chases, alcoves, or courtyards beyond the local patch.
+    const beforeDirtyIntervals = buildWallFaceIntervals(dirtyRooms)
+    for (const wallId of changedWallIds) {
+      if (beforeSnapshotWalls.has(wallId)) {
+        if (
+          !coversFullSpan(beforeDirtyIntervals.get(`${wallId}:a`)) ||
+          !coversFullSpan(beforeDirtyIntervals.get(`${wallId}:b`))
+        ) {
+          return null
+        }
+      } else if (afterTouched.size === 0) {
+        return null
+      }
+    }
+
+    const dirtyRoomWallIds = new Set<string>()
+    for (const room of dirtyRooms) {
+      for (const span of room.spans) dirtyRoomWallIds.add(span.boundaryId)
+    }
+    // Seal check: no changed wall may now touch a wall outside dirtyRooms' boundary (e.g. a free
+    // exterior wall that could close a new courtyard face outside the local patch).
+    for (const wallId of afterTouched) {
+      if (!dirtyRoomWallIds.has(wallId) && !beforeTouched.has(wallId)) return null
+    }
+
+    const untouchedRooms = level.rooms.filter((room) => !dirtyRooms.has(room))
+    const untouchedWallIds = new Set<string>()
+    for (const room of untouchedRooms) {
+      for (const span of room.spans) untouchedWallIds.add(span.boundaryId)
+    }
+
+    // Core walls: direct changed/touched walls, all walls of dirtyRooms, plus any non-untouched-room
+    // walls (e.g. dangling/island walls) overlapping dirtyRooms' bboxes.
+    const coreWallIds = new Set<string>([...directWallIds, ...dirtyRoomWallIds])
+    const dirtyBoxes = [...dirtyRooms].map((room) => roomBbox(room))
+    for (const [wallId, box] of level.bboxByWallId) {
+      if (coreWallIds.has(wallId)) continue
+      if (overlapsAnyChangedBox(box)) return null
+      if (untouchedWallIds.has(wallId)) continue
+      if (dirtyBoxes.some((roomBox) => boxesOverlap(box, roomBox, margin))) {
+        coreWallIds.add(wallId)
+      }
+    }
+
+    // 1-hop collar walls within full snap reach (or crossing) coreWalls preserve exact T-junction
+    // splits and crossings on the perimeter of dirtyRooms without pulling in the whole floor plan.
+    const collarWallIds = new Set<string>()
+    for (const wallId of coreWallIds) {
+      const wall = level.walls.get(wallId)
+      if (!wall) continue
+      for (const neighborId of this.queryWalls(level, wall)) {
+        if (coreWallIds.has(neighborId) || collarWallIds.has(neighborId)) continue
+        const neighbor = level.walls.get(neighborId)
+        if (neighbor && this.wallsTouch(level, wall, neighbor, margin))
+          collarWallIds.add(neighborId)
+      }
+    }
+
+    const subWallIds = new Set<string>([...coreWallIds, ...collarWallIds])
+    if (subWallIds.size >= level.walls.size) return null
+
+    // Guard against an omitted wall bending a collar wall (off-line interior split or curve split)
+    // or altering a separator collar vertex's `wallEndpoint` flag.
+    for (const wallId of collarWallIds) {
+      const wall = level.walls.get(wallId)
+      const pts = level.sampledByWallId.get(wallId)
+      const wallBox = level.bboxByWallId.get(wallId)
+      if (!(wall && pts)) continue
+      const curved = isCurvedWall(wall)
+      const wallStartKey = pointKey(wall.start)
+      const wallEndKey = pointKey(wall.end)
+      const tol = wall.type === 'separator' ? 1e-6 : this.options.junctionTolerance
+      for (const neighborId of this.queryWalls(level, wall)) {
+        if (subWallIds.has(neighborId)) continue
+        const omitted = level.walls.get(neighborId)
+        const omittedBox = level.bboxByWallId.get(neighborId)
+        if (!omitted) continue
+        if (
+          wallBox &&
+          omittedBox &&
+          !boxesOverlap(wallBox, omittedBox, this.options.junctionTolerance + 1e-4)
+        )
+          continue
+        for (const pt of [omitted.start, omitted.end] as const) {
+          const pk = pointKey(pt)
+          if (pk === wallStartKey || pk === wallEndKey) {
+            if (wall.type === 'separator' && omitted.type === 'wall') return null
+            continue
+          }
+          if (
+            Math.hypot(pt[0] - wall.start[0], pt[1] - wall.start[1]) <=
+              this.options.junctionTolerance ||
+            Math.hypot(pt[0] - wall.end[0], pt[1] - wall.end[1]) <= this.options.junctionTolerance
+          ) {
+            continue
+          }
+          let minDist = Number.POSITIVE_INFINITY
+          for (let i = 0; i < pts.length - 1; i += 1) {
+            const d = distanceToSegment(pt, pts[i]!, pts[i + 1]!)
+            if (d < minDist) minDist = d
+          }
+          if (minDist <= tol && (curved || minDist > 1e-6)) return null
+        }
+      }
+    }
+
+    // Build half-edge occupancy map of untouched rooms on subWallIds so any accidental face
+    // closed by collarWalls on the untouched side is discarded in favor of exact untouchedRooms.
+    const untouchedSpansByWall = new Map<
+      string,
+      Array<{ face: 'a' | 'b'; t0: number; t1: number }>
+    >()
+    for (const room of untouchedRooms) {
+      for (const span of room.spans) {
+        if (!subWallIds.has(span.boundaryId)) continue
+        let list = untouchedSpansByWall.get(span.boundaryId)
+        if (!list) {
+          list = []
+          untouchedSpansByWall.set(span.boundaryId, list)
+        }
+        list.push({ face: span.face, t0: span.t0, t1: span.t1 })
+      }
+    }
+
+    // Reject off-line T-junction bends on unchanged exterior perimeter walls (which could alter
+    // an exterior chase or alcove outside dirtyRooms).
+    for (const wallId of dirtyRoomWallIds) {
+      if (changedWallIds.has(wallId)) continue
+      if (!(beforeTouched.has(wallId) || afterTouched.has(wallId))) continue
+      const untouchedOnWall = untouchedSpansByWall.get(wallId)
+      const beforeA = beforeDirtyIntervals.get(`${wallId}:a`)
+      const beforeB = beforeDirtyIntervals.get(`${wallId}:b`)
+      const hasUntouchedA = untouchedOnWall?.some((s) => s.face === 'a') ?? false
+      const hasUntouchedB = untouchedOnWall?.some((s) => s.face === 'b') ?? false
+      const hasExposedFace =
+        (!coversFullSpan(beforeA) && !hasUntouchedA) || (!coversFullSpan(beforeB) && !hasUntouchedB)
+      if (!hasExposedFace) continue
+      const pts = level.sampledByWallId.get(wallId)
+      if (!pts) continue
+      for (const changedId of changedWallIds) {
+        for (const candidate of [beforeSnapshotWalls.get(changedId), level.walls.get(changedId)]) {
+          if (!candidate) continue
+          for (const pt of [candidate.start, candidate.end] as const) {
+            let minDist = Number.POSITIVE_INFINITY
+            for (let i = 0; i < pts.length - 1; i += 1) {
+              const d = distanceToSegment(pt, pts[i]!, pts[i + 1]!)
+              if (d < minDist) minDist = d
+            }
+            if (minDist > 1e-6 && minDist <= this.options.junctionTolerance) return null
+          }
+        }
+      }
+    }
+
+    const beforeSubBoundaries: BoundaryNode[] = []
+    const subBoundaries: BoundaryNode[] = []
+    for (const id of subWallIds) {
+      const beforeBoundary = changedWallIds.has(id)
+        ? beforeSnapshotWalls.get(id)
+        : level.walls.get(id)
+      if (beforeBoundary) beforeSubBoundaries.push(beforeBoundary)
+      const boundary = level.walls.get(id)
+      if (boundary) subBoundaries.push(boundary)
+    }
+    beforeSubBoundaries.sort((a, b) => a.id.localeCompare(b.id))
+    subBoundaries.sort((a, b) => a.id.localeCompare(b.id))
+
+    // Both before and after local subgraphs must be clean exact-junction graphs (no loose ends
+    // within snap reach, no crossings, no doubled split spans). Otherwise omitted walls in the
+    // same component can change near-miss junctions, `joined` pair deduplication, or
+    // `keepPlainRoomsWhereLost` group outcomes.
+    if (!isCleanLocalBoundarySet(beforeSubBoundaries) || !isCleanLocalBoundarySet(subBoundaries)) {
+      return null
+    }
+
+    const rawCurrentRooms = this.options.detectRooms(subBoundaries)
+    const currentRooms = rawCurrentRooms.filter((room) => {
+      for (const span of room.spans) {
+        const occupied = untouchedSpansByWall.get(span.boundaryId)
+        if (!occupied) continue
+        for (const existing of occupied) {
+          if (
+            existing.face === span.face &&
+            Math.min(span.t1, existing.t1) - Math.max(span.t0, existing.t0) > 1e-4
+          ) {
+            return false
+          }
+        }
+      }
+      return true
+    })
+    for (const currentRoom of currentRooms) {
+      for (const span of currentRoom.spans) {
+        if (!coreWallIds.has(span.boundaryId)) return null
+      }
+      const currentBox = roomBbox(currentRoom)
+      for (const untouched of untouchedRooms) {
+        if (boxesInteriorOverlap(currentBox, roomBbox(untouched))) return null
+      }
+    }
+
+    // Post-edit sealing and area conservation: every surviving changed wall must remain
+    // interior-sealed (both faces covered [0, 1]), every unchanged wall of dirtyRooms must keep
+    // its exact covered face intervals, and net reference area must be conserved.
+    const afterCurrentIntervals = buildWallFaceIntervals(currentRooms)
+    for (const wallId of changedWallIds) {
+      if (!level.walls.has(wallId)) continue
+      if (
+        !coversFullSpan(afterCurrentIntervals.get(`${wallId}:a`)) ||
+        !coversFullSpan(afterCurrentIntervals.get(`${wallId}:b`))
+      ) {
+        return null
+      }
+    }
+    for (const wallId of dirtyRoomWallIds) {
+      if (changedWallIds.has(wallId)) continue
+      if (
+        !intervalsEqual(
+          beforeDirtyIntervals.get(`${wallId}:a`),
+          afterCurrentIntervals.get(`${wallId}:a`),
+        ) ||
+        !intervalsEqual(
+          beforeDirtyIntervals.get(`${wallId}:b`),
+          afterCurrentIntervals.get(`${wallId}:b`),
+        )
+      ) {
+        return null
+      }
+    }
+    let beforeNetArea = 0
+    for (const room of dirtyRooms) beforeNetArea += roomReferenceNetArea(room)
+    let afterNetArea = 0
+    for (const room of currentRooms) afterNetArea += roomReferenceNetArea(room)
+    if (Math.abs(afterNetArea - beforeNetArea) > 1e-3) return null
+
+    const beforeRooms = [...dirtyRooms]
+    const allCurrentRooms = [...untouchedRooms, ...currentRooms].sort(compareRoomsByExtractionOrder)
+    level.rooms = allCurrentRooms
+    level.revision = ++this.revision
+    level.topology = undefined
+
+    return {
+      strategy: 'indexed',
+      beforeRooms,
+      currentRooms,
+      allCurrentRooms,
+      previousWalls: beforeNodes ? this.wallsFromNodes(beforeNodes, levelId, subWallIds) : [],
+      currentWalls: currentNodes ? this.wallsFromNodes(currentNodes, levelId, subWallIds) : [],
+      examinedWallIds: [...subWallIds].sort(),
+      directWallIds: [...directWallIds].sort(),
     }
   }
 
@@ -505,12 +1084,14 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
   }
 
   private setWall(level: IndexedLevelTopology<TRoom>, wall: BoundaryNode) {
-    this.removeWall(level, wall.id)
-    level.walls.set(wall.id, wall)
+    // Store the underlying plain node so tracked reader proxies cannot outlive their scene.
+    const raw = untracked(wall)
+    this.removeWall(level, raw.id)
+    level.walls.set(raw.id, raw)
     const points = this.options.sampleWall(wall)
     const box = bboxOf(points)
-    level.sampledByWallId.set(wall.id, points)
-    level.bboxByWallId.set(wall.id, box)
+    level.sampledByWallId.set(raw.id, points)
+    level.bboxByWallId.set(raw.id, box)
     if (level.flat) return
     const keys = this.cellKeysForBox(box)
     if (!keys || level.cellEntries + keys.length > MAX_CELL_ENTRIES) {
@@ -521,14 +1102,14 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
       return
     }
     level.cellEntries += keys.length
-    level.cellKeysByWallId.set(wall.id, keys)
+    level.cellKeysByWallId.set(raw.id, keys)
     for (const key of keys) {
       let ids = level.wallIdsByCell.get(key)
       if (!ids) {
         ids = new Set<string>()
         level.wallIdsByCell.set(key, ids)
       }
-      ids.add(wall.id)
+      ids.add(raw.id)
     }
   }
 
@@ -546,9 +1127,15 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
     return ids
   }
 
-  private wallsTouch(level: IndexedLevelTopology<TRoom>, left: BoundaryNode, right: BoundaryNode) {
+  private wallsTouch(
+    level: IndexedLevelTopology<TRoom>,
+    left: BoundaryNode,
+    right: BoundaryNode,
+    overrideReach?: number,
+  ) {
     // Detection joins a wall end to another wall's body as far as the bodies can touch.
-    const reach = Math.max(this.options.junctionTolerance, junctionReach(left, right))
+    const reach =
+      overrideReach ?? Math.max(this.options.junctionTolerance, junctionReach(left, right))
     const leftBox = level.bboxByWallId.get(left.id)
     const rightBox = level.bboxByWallId.get(right.id)
     if (

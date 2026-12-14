@@ -13,6 +13,7 @@ import {
   wallFaceScriptPlacement,
 } from '@pascal-app/core'
 import {
+  getWallFinishData,
   getWallFinishRefs,
   NodeRenderer,
   SHADOW_ONLY_LAYER,
@@ -212,6 +213,7 @@ const WallRenderer = ({ node }: { node: WallNode }) => {
   const libraryMaterialsVersion = useLibraryMaterialsVersion()
   // Built geometry's groups index its finish palette; WallCutout swaps the
   // array whenever a rebuild changes that palette.
+  const finishData = getWallFinishData(ref.current?.geometry)
   const baseMaterials = getCurtainAwareWallMaterials(
     treatmentNode,
     shading,
@@ -219,7 +221,8 @@ const WallRenderer = ({ node }: { node: WallNode }) => {
     colorPreset,
     sceneTheme,
     sceneMaterials,
-    getWallFinishRefs(ref.current?.geometry),
+    finishData?.refs ?? getWallFinishRefs(ref.current?.geometry),
+    finishData?.underpinning,
   ).visible
   // Trim and scripted finishes dress a wall's faces: a curtain wall and a railing have none.
   const hasFaces = node.wallType !== 'curtain' && node.wallType !== 'railing'

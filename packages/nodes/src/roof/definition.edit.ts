@@ -1,6 +1,6 @@
 import type {
   AnyNodeId,
-  HandleDescriptor,
+  CanonicalHandleDescriptor as HandleDescriptor,
   RoofNode as RoofNodeType,
   RoofSegmentNode,
   SceneApi,
@@ -76,7 +76,7 @@ function getRoofFootprintBounds(node: RoofNodeType, sceneApi: SceneApi): RoofFoo
 
 function roofMoveHandle(): HandleDescriptor<RoofNodeType> {
   return {
-    kind: 'translate',
+    kind: 'point',
     placement: {
       position: (node, sceneApi) => {
         const bounds = getRoofFootprintBounds(node, sceneApi)

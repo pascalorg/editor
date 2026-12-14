@@ -50,6 +50,7 @@ import { materialForGeometrySlot } from '../../lib/plain-geometry'
 import { markPureRaycast } from '../../lib/pure-raycast'
 import { sceneMaskIgnoring } from '../../lib/scene-visibility'
 import useViewer from '../../store/use-viewer'
+import { levelVisibilityKey } from '../../systems/level/level-utils'
 import { SectionGroup } from './section-group'
 
 /** Predicted main-thread build time above which a compiled build goes to a worker. */
@@ -631,8 +632,14 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
         state.hideLevelsAboveSelection !== previous.hideLevelsAboveSelection ||
         state.selection.levelId !== previous.selection.levelId ||
         state.levelsRevealing !== previous.levelsRevealing
-      )
-        invalidateCrossings()
+      ) {
+        const nodes = document.view().nodes
+        if (
+          (state.levelMode === 'exploded') !== (previous.levelMode === 'exploded') ||
+          levelVisibilityKey(nodes, state) !== levelVisibilityKey(nodes, previous)
+        )
+          invalidateCrossings()
+      }
       if (
         state.shading !== previous.shading ||
         state.textures !== previous.textures ||

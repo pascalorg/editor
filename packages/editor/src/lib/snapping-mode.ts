@@ -152,6 +152,7 @@ export function snapContextOf(args: {
     tool?: string
     handle?: string
     operator?: string
+    directional?: boolean
   }
   mode: string
   tool: string | null
@@ -184,7 +185,9 @@ export function snapContextOf(args: {
     case 'handle-drag':
       if (scope.handle === ROTATE_HANDLE_DRAG_LABEL || scope.handle === GROUP_ROTATE_DRAG_LABEL)
         return 'rotation'
-      return scope.nodeId ? contextForProfile(profileOfNode?.(scope.nodeId), false) : null
+      return scope.nodeId
+        ? contextForProfile(profileOfNode?.(scope.nodeId), scope.directional ?? false)
+        : null
     case 'placing':
     case 'moving':
       // A whole-node translate never sets direction → no angle.

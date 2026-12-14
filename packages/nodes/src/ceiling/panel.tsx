@@ -168,35 +168,7 @@ export function CeilingPanel() {
   const handleAddHole = useCallback(() => {
     if (!(node && selectedId)) return
 
-    const polygon = node.polygon
-    let cx = 0
-    let cz = 0
-    for (const [x, z] of polygon) {
-      cx += x
-      cz += z
-    }
-    cx /= polygon.length
-    cz /= polygon.length
-
-    const holeSize = 0.5
-    const newHole: Array<[number, number]> = [
-      [cx - holeSize, cz - holeSize],
-      [cx + holeSize, cz - holeSize],
-      [cx + holeSize, cz + holeSize],
-      [cx - holeSize, cz + holeSize],
-    ]
-    const currentHoles = node?.holes || []
-    const currentMetadata = currentHoles.map(
-      (_, index) => node?.holeMetadata?.[index] ?? { source: 'manual' as const },
-    )
-    const added = setCeilingHoles(selectedId, {
-      holes: [...currentHoles, newHole],
-      holeMetadata: [...currentMetadata, { source: 'manual' }],
-    })
-    if (!added) return
-    useInteractionScope
-      .getState()
-      .begin(holeEditScope({ nodeId: selectedId, holeIndex: currentHoles.length }))
+    useInteractionScope.getState().begin(holeEditScope({ nodeId: selectedId, holeIndex: -1 }))
   }, [node, selectedId])
 
   const handleEditHole = useCallback(

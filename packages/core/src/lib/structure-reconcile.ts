@@ -13,6 +13,7 @@ import {
 } from './room-graph'
 import { RoomTopologyIndex } from './room-topology-index'
 import {
+  type LevelStructureMetrics,
   type NodePatch,
   reconcileLevelStructure,
   type SceneNodes,
@@ -29,6 +30,7 @@ export type SceneStructureInput = {
   mintId: StructureIdFactory
   previousNodes?: SceneNodes
   examinedWallIdsByLevel?: ReadonlyMap<string, ReadonlySet<string>>
+  miterChangedWallIdsByLevel?: ReadonlyMap<string, ReadonlySet<string>>
   extractedRoomsByLevel?: ReadonlyMap<string, ExtractedRoom[]>
   floorPreviewCacheByLevel?: Map<string, FloorPlatePreviewCache>
 }
@@ -36,6 +38,7 @@ export type SceneStructureResult = {
   nodes: SceneNodes
   patches: NodePatch[]
   events: StructureEvent[]
+  levelMetrics?: LevelStructureMetrics[]
 }
 
 function levelChildren(nodes: SceneNodes, levelId: string) {
@@ -116,11 +119,13 @@ export function reconcileSceneStructure({
   mintId,
   previousNodes,
   examinedWallIdsByLevel,
+  miterChangedWallIdsByLevel,
   extractedRoomsByLevel,
   floorPreviewCacheByLevel,
 }: SceneStructureInput): SceneStructureResult {
   const draft = hasNodeQueries(nodes) ? editRecord(nodes) : { ...nodes }
   const events: StructureEvent[] = []
+  const levelMetrics: LevelStructureMetrics[] = []
   const openingIndex = createFloorOpeningIndex(nodes)
   // Reconcile covering slabs before the ceilings on the level below them.
   const levels = [
@@ -164,8 +169,11 @@ export function reconcileSceneStructure({
       previousNodes,
       openingIndex,
       extractedRooms: extractedRoomsByLevel?.get(levelId),
+      examinedWallIds:
+        miterChangedWallIdsByLevel?.get(levelId) ?? examinedWallIdsByLevel?.get(levelId),
       floorPreviewCache,
     })
+    levelMetrics.push(structure.metrics)
     let wallIdsResolved = false
     let wallIds: ReadonlySet<string> | undefined
     const getWallIds = () => {
@@ -308,5 +316,6 @@ export function reconcileSceneStructure({
       (event, index) =>
         events.findIndex((other) => JSON.stringify(other) === JSON.stringify(event)) === index,
     ),
+    levelMetrics,
   }
 }

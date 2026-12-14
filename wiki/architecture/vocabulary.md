@@ -5,7 +5,7 @@
 Canonical field names and their meanings. Status describes the current schema: adopted,
 kept with a reason, to-fix with a reason, or to-add when the proposed field does not exist yet.
 
-Rows: 132 (104 adopted, 17 kept, 10 to-fix, 1 to-add).
+Rows: 144 (116 adopted, 17 kept, 10 to-fix, 1 to-add).
 
 The gate covers every direct field of BaseNode, ElementBaseShape, ElementTypeNode, SiteNode,
 BuildingNode, LevelNode, StructuralGridNode, ZoneNode and UnitNode. Inherited BaseNode fields
@@ -21,7 +21,7 @@ and uses the existing reference inventory to distinguish node IDs from other nam
 It counts distinct persisted node-reference paths across all kinds (shared paths count once),
 including historical node IDs in provenance. Scene-root collections and open metadata are
 not node schema fields. Unknown reference candidates require inventory classification.
-referenceSpellings excludes canonical target fields owned by shared Reference / Binding schemas (including PlanBinding) and the top-level showOnLevels field using the shared ShowOnLevels schema by identity; copied shapes and every other node-id path count.
+referenceSpellings excludes canonical target fields owned by shared Reference / Binding / SurfaceBinding / PortLink schemas (including PlanBinding), the canonical SurfaceBinding feature and the top-level showOnLevels field using the shared ShowOnLevels schema by identity; copied shapes and every other node-id path count.
 
 Both ratchets must equal vocabulary-ratchet.json: remove debt first, then lower the stored
 count to the measured value. Raising the baseline is not a way to accept new debt.
@@ -31,6 +31,18 @@ Regenerate with `bun scripts/generate-vocabulary.ts`; check with
 
 | Concept | Field or type | Area | IFC | Revit | ArchiCAD | Status | Reason |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| Joint local port | PortLink.port | common |  |  |  | adopted |  |
+| Joint neighbour | PortLink.target | common |  |  |  | adopted |  |
+| Joint neighbour port | PortLink.targetPort | common |  |  |  | adopted |  |
+| Joint follow mode | PortLink.mode | common |  |  |  | adopted |  |
+| Declared surface host | SurfaceBinding.target | intent |  |  |  | adopted |  |
+| Declared surface role | SurfaceBinding.feature | intent |  |  |  | adopted |  |
+| Surface first coordinate | SurfaceBinding.u | intent |  |  |  | adopted |  |
+| Surface second coordinate | SurfaceBinding.v | intent |  |  |  | adopted |  |
+| Surface normal offset | SurfaceBinding.offset | intent |  |  |  | adopted |  |
+| Surface orientation policy | SurfaceBinding.pose | intent |  |  |  | adopted |  |
+| Element surface binding | element.surfaceBinding | intent |  |  |  | adopted |  |
+| Authored surface turn | element.surfaceRotation | intent |  |  |  | adopted |  |
 | Referenced node | Reference.target | intent |  |  |  | adopted |  |
 | Referenced placement | Reference.placementId | intent |  |  |  | adopted |  |
 | Referenced assembly part | Reference.partId | intent |  |  |  | adopted |  |
