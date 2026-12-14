@@ -11,7 +11,7 @@ import {
 import { Html } from '@react-three/drei'
 import { createPortal, useThree } from '@react-three/fiber'
 import { useCallback, useEffect } from 'react'
-import { RingGeometry } from 'three'
+import { MeshBasicMaterial, RingGeometry } from 'three'
 import { GardenDraftPreview } from '../shared/garden-draft-preview'
 import { siteFrame } from '../shared/site-frame'
 import { useSiteGroundNavigationGuard } from '../shared/site-ground-navigation'
@@ -25,7 +25,11 @@ const HEDGE_DRAFT_VOLUME = {
 }
 /** The ring round a hedge end the pointer has snapped onto: the green of the fence's end ring. */
 const END_RING = new RingGeometry(0.085, 0.13, 32)
-const END_RING_COLOR = '#22c55e'
+const END_RING_MATERIAL = new MeshBasicMaterial({
+  color: '#22c55e',
+  depthTest: false,
+  depthWrite: false,
+})
 const NO_RAYCAST = () => {}
 
 /** Canvas input and the SVG tool share one Site-space draft, never the same pointer event. */
@@ -115,16 +119,17 @@ export default function HedgeTool() {
         volume={HEDGE_DRAFT_VOLUME}
       />
       {end && (
+        // The ring's shape and colour are shared and outlive this mesh: R3F must not dispose them.
         <mesh
+          dispose={null}
           geometry={END_RING}
           layers={EDITOR_LAYER}
+          material={END_RING_MATERIAL}
           position={[end[0], ground.heightAt(end[0], end[1]) + 0.06, end[1]]}
           raycast={NO_RAYCAST}
           renderOrder={3}
           rotation={[-Math.PI / 2, 0, 0]}
-        >
-          <meshBasicMaterial color={END_RING_COLOR} depthTest={false} depthWrite={false} />
-        </mesh>
+        />
       )}
       {error && first && (
         <Html

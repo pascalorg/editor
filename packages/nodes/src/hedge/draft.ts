@@ -133,11 +133,14 @@ export function resolveHedgeDraftPoint(
   point: Point,
   force = false,
 ): { point: Point; end: HedgeEnd | null } {
+  const snapped = snapHedgeDraftPoint(point, force)
   if (!force && (isGridSnapActive() || isMagneticSnapActive() || isAngleSnapActive())) {
-    const end = nearestHedgeEnd(nodes, point, useHedgeDraft.getState().extend?.id)
+    // The pointer, or the grid point it is drawn at, resting near an end lands on it.
+    const skip = useHedgeDraft.getState().extend?.id
+    const end = nearestHedgeEnd(nodes, point, skip) ?? nearestHedgeEnd(nodes, snapped, skip)
     if (end) return { point: end.point, end }
   }
-  return { point: snapHedgeDraftPoint(point, force), end: null }
+  return { point: snapped, end: null }
 }
 
 /** Both views snap in Site metres; Alt keeps the raw cursor. */
