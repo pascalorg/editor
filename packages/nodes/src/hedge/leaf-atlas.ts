@@ -57,7 +57,7 @@ export function hedgeLeafMapsOf(pixels: Uint8ClampedArray, width: number, tall: 
     for (let x = 0; x < width; x++) {
       const dx = at(x + 1, y) - at(x - 1, y)
       const dy = at(x, y + 1) - at(x, y - 1)
-      const [nx, ny] = [-dx * 2.5, dy * 2.5]
+      const [nx, ny] = [-dx * 2.5, -dy * 2.5]
       const d = Math.sqrt(nx * nx + ny * ny + 1)
       const i = (y * width + x) * 4
       normal[i] = 127.5 + (127.5 * nx) / d

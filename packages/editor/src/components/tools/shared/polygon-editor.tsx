@@ -1109,7 +1109,8 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
             color={isHighlighted ? EDGE_ARROW_HOVER_COLOR : EDGE_ARROW_COLOR}
             height={height}
             key={`vertex-${index}`}
-            {...handleProps}
+            // A passive handle is only shown: it never takes the pointer from the drag.
+            {...(isPassive ? {} : handleProps)}
             position={position}
             radius={radius}
           />

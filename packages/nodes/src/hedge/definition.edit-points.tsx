@@ -237,9 +237,11 @@ function useHedgePointEditing(id: HedgeNode['id'], screenDistance: ScreenDistanc
     if (mode !== 'vertex' || vertexIndex === null || current?.type !== 'hedge') return snapped
     snap.current.dragged = vertexIndex
     // Alt places freely, without the grid; it lets go of other points too.
+    // The handle is drawn at the grid-snapped point: resting on a point there merges too.
     const target = nativeEvent?.altKey
       ? null
-      : findSnapTarget(initialPolygon, current.closed, vertexIndex, rawPoint, screenDistance)
+      : (findSnapTarget(initialPolygon, current.closed, vertexIndex, rawPoint, screenDistance) ??
+        findSnapTarget(initialPolygon, current.closed, vertexIndex, snapped, screenDistance))
     if (target !== snap.current.target) setTarget(target)
     const at = target === null ? null : initialPolygon[target]
     return at ? [at[0], at[1]] : snapped
@@ -457,8 +459,13 @@ function HedgePointEditor({ hedge }: { hedge: HedgeNode }) {
   // Points are told apart where they are grabbed: over the top of the hedge.
   const screenDistance: ScreenDistance = ([ax, az], [bx, bz]) => {
     const { camera, size } = getThree()
-    const a = new Vector3(ax, ground.heightAt(ax, az) + hedge.height, az).project(camera)
-    const b = new Vector3(bx, ground.heightAt(bx, bz) + hedge.height, bz).project(camera)
+    const a = new Vector3(ax, ground.heightAt(ax, az) + hedge.height, az)
+    const b = new Vector3(bx, ground.heightAt(bx, bz) + hedge.height, bz)
+    // A point behind the camera is not on screen: projected, it would land mirrored anywhere.
+    const behind = (v: Vector3) => v.clone().applyMatrix4(camera.matrixWorldInverse).z >= 0
+    if (behind(a) || behind(b)) return Number.POSITIVE_INFINITY
+    a.project(camera)
+    b.project(camera)
     return Math.hypot(((a.x - b.x) * size.width) / 2, ((a.y - b.y) * size.height) / 2)
   }
   const edit = useHedgePointEditing(hedge.id, screenDistance)

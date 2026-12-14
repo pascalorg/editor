@@ -15,6 +15,7 @@ import {
   HEDGE_PLANTS,
   HEDGE_SPECIES,
   HedgeNode,
+  hedgeCentreline,
   LevelNode,
   SITE_GROUND_DEPENDENCY_TYPES,
   SiteNode,
@@ -27,6 +28,7 @@ import { Mesh, PerspectiveCamera, Scene } from 'three'
 import { WebGPURenderer } from 'three/webgpu'
 import { siteKindsOnChangedGround } from '../shared/site-ground-invalidation'
 import { hedgeDefinition } from './definition'
+import { extendedHedge } from './draft'
 import { buildHedgeFloorplan } from './floorplan'
 import { hedgeFloorplanMoveTarget } from './floorplan-move'
 import { buildHedgeGeometry } from './geometry'
@@ -257,11 +259,13 @@ describe('a hedge’s meshes', () => {
         expect(mesh.bodyIndexCount).toBe(mesh.index.length)
         for (let v = 0; v < p.length; v += 3) {
           const [x, z] = [p[v] as number, p[v + 2] as number]
-          // How far from the centreline, from 0 to 8 along x, rounded past its ends.
+          // How far from the centreline, from 0 to 8 along x. Past its ends the band rounds the
+          // tip in half an ellipse, reaching only its offset and width beyond it.
           const dx = x < 0 ? x : x > 8 ? x - 8 : 0
-          const out = Math.sqrt(dx * dx + z * z)
-          expect(out).toBeGreaterThan(half + offset - 0.01)
-          expect(out).toBeLessThan(half + offset + band + 0.01)
+          const ellipse = (along: number, across: number) =>
+            Math.sqrt((dx / along) ** 2 + (z / across) ** 2)
+          expect(ellipse(offset, half + offset)).toBeGreaterThan(0.95)
+          expect(ellipse(offset + band, half + offset + band)).toBeLessThan(1.05)
         }
         for (let t = 0; t < mesh.index.length; t += 3) {
           const [a, b, c] = [mesh.index[t], mesh.index[t + 1], mesh.index[t + 2]] as number[]
@@ -300,6 +304,56 @@ describe('a hedge’s meshes', () => {
     })
     const ringPlain = buildHedge({ ...ring, edging: 'none' }, FLAT_GROUND).meshes.length
     expect(buildHedge(ring, FLAT_GROUND).meshes.length - ringPlain).toBe(2)
+  })
+
+  test('an edging rounds the ends at an opening without closing it', () => {
+    const plain = buildHedge(hedge({ gaps: [{ at: 4, width: 1.2 }] }), FLAT_GROUND).meshes.length
+    const node = hedge({
+      edging: 'stone',
+      edgingOffset: 0.2,
+      edgingWidth: 0.3,
+      gaps: [{ at: 4, width: 1.2 }],
+    })
+    const edges = buildHedge(node, FLAT_GROUND).meshes.slice(plain)
+    expect(edges.length).toBeGreaterThan(0)
+    for (const { position } of edges)
+      for (let v = 0; v < position.length; v += 3) {
+        const x = position[v] as number
+        // Each run stops at 3.4 or 4.6 and its band reaches 0.5 past that.
+        expect(x < 3.92 || x > 4.08).toBe(true)
+      }
+  })
+
+  test('drawn on before its start, a curved hedge keeps its openings where they were', () => {
+    const node = hedge({
+      path: [
+        [0, 0],
+        [4, 1],
+        [8, 0],
+      ],
+      curve: true,
+      gaps: [{ at: 6, width: 1 }],
+    })
+    const drawn: [number, number][] = [
+      [0, 0],
+      [-2, 1.5],
+      [-4, 0],
+    ]
+    const data = extendedHedge(node, { id: node.id, atStart: true }, drawn)
+    const pointAt = (path: [number, number][], at: number) => {
+      const { points } = hedgeCentreline({ ...node, path })
+      let left = at
+      for (let i = 1; i < points.length; i++) {
+        const [a, b] = [points[i - 1]!, points[i]!]
+        const d = Math.hypot(b[0] - a[0], b[1] - a[1])
+        if (left <= d) return [a[0] + ((b[0] - a[0]) * left) / d, a[1] + ((b[1] - a[1]) * left) / d]
+        left -= d
+      }
+      return points.at(-1)!
+    }
+    const before = pointAt(node.path as [number, number][], 6)
+    const after = pointAt(data.path, data.gaps![0]!.at)
+    expect(Math.hypot(after[0]! - before[0]!, after[1]! - before[1]!)).toBeLessThan(0.05)
   })
 
   test('on stilts with an edging, it says how many triangles it holds', () => {

@@ -54,7 +54,14 @@ function bandsOf(run: HedgeFootRun, input: HedgeFormInput): Frame[][] {
     }
   }
   if (run.ring) return [run.stations.map((s) => side(s, 1)), run.stations.map((s) => side(s, -1))]
-  // Round an end: from one side, over the end, to the other, a quarter circle at a time.
+  // Round an end: from one side, over the end, to the other, a quarter at a time. The body comes
+  // to a point at its tip, so past it the band keeps only its offset and width: half an ellipse,
+  // not a circle as wide as the hedge, which would close an opening between two runs.
+  const reach = (across: number, along: number, cos: number, sin: number) => {
+    const b = Math.max(1e-3, along)
+    return (across * b) / Math.hypot(b * cos, across * sin)
+  }
+  const [innerPast, outerPast] = [input.edgingOffset, input.edgingOffset + input.edgingWidth]
   const end = (station: HedgeFootStation, sign: 1 | -1): Frame[] => {
     const [nx, nz] = hedgeNormal(station)
     const [tx, tz] = [station.tx * sign, station.tz * sign]
@@ -70,8 +77,8 @@ function bandsOf(run: HedgeFootRun, input: HedgeFormInput): Frame[][] {
           z: station.z,
           dx: sign * nx * cos + tx * sin,
           dz: sign * nz * cos + tz * sin,
-          inner,
-          outer,
+          inner: reach(inner, innerPast, cos, sin),
+          outer: reach(outer, outerPast, cos, sin),
         })
       }
     return frames

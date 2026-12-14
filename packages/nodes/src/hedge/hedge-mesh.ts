@@ -711,9 +711,12 @@ function buildRun(
     const t = span > 0 ? clamp01((s - a.s) / span) : 0
     trunkRow[k] = i
     trunkAt[k * 4] = mix(a.x, b.x, t)
-    trunkAt[k * 4 + 1] = mix(a.yC, b.yC, t)
+    const foot = mix(a.yC, b.yC, t)
+    trunkAt[k * 4 + 1] = foot
     trunkAt[k * 4 + 2] = mix(a.z, b.z, t)
-    trunkAt[k * 4 + 3] = mix(a.yTop, b.yTop, t) + lift
+    // On a crest the evened underside can come down to the ground under the trunk: the trunk
+    // still rises from its foot, so it never folds back over itself.
+    trunkAt[k * 4 + 3] = Math.max(mix(a.yTop, b.yTop, t) + lift, foot + 0.1)
   }
   const trunkRadius = Math.min(0.14, Math.max(0.035, 0.1 * width))
 

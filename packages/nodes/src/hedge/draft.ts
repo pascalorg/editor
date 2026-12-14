@@ -1,6 +1,6 @@
 'use client'
 
-import { type AnyNodeId, HedgeNode, type SceneApi } from '@pascal-app/core'
+import { type AnyNodeId, HedgeNode, hedgeCentreline, type SceneApi } from '@pascal-app/core'
 import {
   isAngleSnapActive,
   isGridSnapActive,
@@ -63,19 +63,26 @@ const lineLength = (points: Point[]) =>
     0,
   )
 
+/** Length of the hedge's smoothed centreline, which its openings are measured along. */
+const centreLength = (hedge: HedgeNode, path: Point[]) =>
+  lineLength(hedgeCentreline({ ...hedge, path }).points)
+
 /**
  * The hedge with the drawn points added at the end it was drawn on from. Drawn on before its
- * start, its openings move along with the start, so each stays where it was planted.
+ * start, its openings move by what that adds to the centreline, so each stays where it was planted.
  */
-function extendedHedge(hedge: HedgeNode, { atStart }: Extension, drawn: Point[]) {
+export function extendedHedge(hedge: HedgeNode, { atStart }: Extension, drawn: Point[]) {
   const added = drawn.slice(1)
   if (!atStart) return { path: [...hedge.path, ...added] as Point[] }
-  const before = [...added].reverse()
-  const shift = lineLength([...before, drawn[0]!])
-  return {
-    path: [...before, ...hedge.path] as Point[],
-    gaps: hedge.gaps.map((gap) => ({ ...gap, at: gap.at + shift })),
-  }
+  const path = [...[...added].reverse(), ...hedge.path] as Point[]
+  const shift = centreLength(hedge, path) - centreLength(hedge, hedge.path as Point[])
+  return { path, gaps: hedge.gaps.map((gap) => ({ ...gap, at: gap.at + shift })) }
+}
+
+/** Where the hedge drawn on from ends now, if it can still be drawn on from there. */
+const liveEnd = (hedge: HedgeNode, atStart: boolean): Point | undefined => {
+  const end = atStart ? hedge.path[0] : hedge.path.at(-1)
+  return !hedge.closed && end ? [end[0], end[1]] : undefined
 }
 
 /** Both views snap in Site metres; Alt keeps the raw cursor. */
@@ -127,6 +134,18 @@ export function useHedgeDraftController({
       if (hedge?.type !== 'hedge') return leaveExtension(extend.id)
       // Nothing drawn past the end: the hedge stays as it was.
       if (points.length < 2) return leaveExtension(extend.id)
+      const end = liveEnd(hedge, extend.atStart)
+      if (!end) return leaveExtension(extend.id)
+      // The hedge was changed while drawing (an undo): the line starts again from its end as it
+      // is now, shown before it is planted.
+      const start = points[0]!
+      if (Math.hypot(end[0] - start[0], end[1] - start[1]) > 1e-6) {
+        useHedgeDraft.setState({
+          points: [end, ...points.slice(1)],
+          error: 'The hedge changed while drawing: check the line and finish again.',
+        })
+        return
+      }
       const data = extendedHedge(hedge, extend, points)
       if (!HedgeNode.safeParse({ ...hedge, ...data }).success) {
         useHedgeDraft.setState({ error: 'The hedge can not take these points.' })

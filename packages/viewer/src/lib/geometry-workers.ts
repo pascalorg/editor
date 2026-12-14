@@ -76,7 +76,11 @@ export function connectGeometryWorkers(document: SceneDocument, wake: () => void
         kindPools.set(create, kindPool)
         kindPoolStarts.set(kindPool, performance.now())
       }
-      if (!kindPool.available || !document.get(id as never)) return undefined
+      if (!kindPool.available) return undefined
+      if (!document.get(id as never)) {
+        kindJobs.delete(id)
+        return undefined
+      }
       if (!kindPool.ready) {
         // Briefly, a load waits for its workers rather than building everything here first; a
         // pool slower to start than that leaves the main thread building until it answers.
@@ -98,13 +102,21 @@ export function connectGeometryWorkers(document: SceneDocument, wake: () => void
       kindJobs.set(id, next)
       void kindPool.run(input).then(
         (output) => {
+          // Deleted while its job was out: nothing will ask for it again, so nothing is kept.
+          if (!document.get(id as never)) {
+            if (kindJobs.get(id) === next) kindJobs.delete(id)
+            return
+          }
           next.output = output
           next.done = true
           wake()
         },
         (error) => {
           // A result built on a scene since edited is asked for again, not given up on.
-          if (error instanceof Error && error.name === 'StaleWorkerResultError') {
+          if (
+            !document.get(id as never) ||
+            (error instanceof Error && error.name === 'StaleWorkerResultError')
+          ) {
             if (kindJobs.get(id) === next) kindJobs.delete(id)
           } else {
             next.failed = true
