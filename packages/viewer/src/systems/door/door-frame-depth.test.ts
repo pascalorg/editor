@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { DoorNode, useScene, WallNode } from '@pascal-app/core'
 import * as THREE from 'three'
 import { OPENING_CASING_MESH_NAME } from '../wall/opening-casing-geometry'
-import { buildDoorPreviewMesh } from './door-system'
+import { buildDoorPreviewMesh, doorStaticSignature, updateDoorMesh } from './door-system'
 
 /**
  * A door's frame used to be 0.07 m deep whatever its wall, so a thicker wall showed its cut faces
@@ -101,4 +101,63 @@ describe("a door's frame depth follows its wall", () => {
     expect(hitboxDepth(doorOn(0.1))).toBeCloseTo(0.1, 9)
     expect(hitboxDepth(doorOn(0.35))).toBeCloseTo(0.35, 9)
   })
+})
+
+describe('a face-mounted door set off the wall centre', () => {
+  test('rebuilds its leaves on the wall face when its offset across the wall changes', () => {
+    const wall = WallNode.parse({
+      id: 'wall_frame_offset',
+      start: [0, 0],
+      end: [4, 0],
+      thickness: 0.3,
+    })
+    const door = DoorNode.parse({
+      id: 'door_frame_offset',
+      parentId: wall.id,
+      wallId: wall.id,
+      position: [2, 1.05, 0],
+      width: 1,
+      height: 2.1,
+      frameDepth: 0.07,
+      doorType: 'sliding',
+      slidingStyle: 'single',
+      sidelightLeft: 1.1,
+      mounting: 'face',
+      handle: false,
+    })
+    const previous = useScene.getState().nodes
+    useScene.setState({ nodes: { ...previous, [wall.id]: wall } })
+    // In the door's own frame: the leaf's back face, from the door's centre plane.
+    const leafBack = (mesh: THREE.Object3D) => {
+      mesh.updateWorldMatrix(true, true)
+      const leaf = mesh.getObjectByName('door-sliding-leaf-left-1')!
+      const box = new THREE.Box3().setFromObject(leaf)
+      return box.applyMatrix4(mesh.matrixWorld.clone().invert()).min.z
+    }
+    const mesh = new THREE.Mesh()
+    updateDoorMesh(door, mesh)
+    const centred = leafBack(mesh)
+    // 5 cm toward the front face: the leaves stand 5 cm nearer the door's centre plane.
+    updateDoorMesh({ ...door, position: [2, 1.05, 0.05] }, mesh)
+    const set = leafBack(mesh)
+    useScene.setState({ nodes: previous })
+    expect(centred).toBeCloseTo(0.15 + 0.02 + 0.03, 6)
+    expect(set).toBeCloseTo(0.1 + 0.02 + 0.03, 6)
+  })
+})
+
+test('the geometry key of a face-mounted door follows its offset across the wall', () => {
+  const door = DoorNode.parse({
+    doorType: 'sliding',
+    slidingStyle: 'single',
+    mounting: 'face',
+    position: [2, 1.05, 0],
+  })
+  const key = (over: Partial<DoorNode>) =>
+    doorStaticSignature({ ...door, ...over } as DoorNode, 0.3, null, true)
+  // The worker's cache and the in-place pose read this key: a stale one keeps the old leaves.
+  expect(key({ position: [2, 1.05, 0.05] })).not.toBe(key({}))
+  // Moving along the wall or up keeps it, and so does any offset of a door in the reveal.
+  expect(key({ position: [3, 1.2, 0] })).toBe(key({}))
+  expect(key({ mounting: 'reveal', position: [2, 1.05, 0.05] })).toBe(key({ mounting: 'reveal' }))
 })
