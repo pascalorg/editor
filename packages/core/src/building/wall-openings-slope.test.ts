@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { moveNode } from '../agent-operations/move-node'
 import { addWallOpening } from '../agent-operations/wall-opening'
 import { isAgentRefusal } from '../agent-tools/refusal'
+import { getSlidingLeaves } from '../lib/door-sliding'
 import { type AnyNode, DoorNode, LevelNode, WallNode, WindowNode } from '../schema'
 import { getWallTopOver } from '../services/storey'
 import {
@@ -11,7 +12,12 @@ import {
 } from '../systems/wall/wall-curve'
 import { NEW_DOOR_FRAME_THICKNESS } from './door-types'
 import { wallOpeningFaceBand } from './wall-opening-of'
-import { clampDoorToWall, clampWindowToWall, planWallOpening } from './wall-openings'
+import {
+  clampDoorToWall,
+  clampWindowToWall,
+  doorStandsUnderWallTop,
+  planWallOpening,
+} from './wall-openings'
 
 function scene(wall: Partial<WallNode>) {
   const node = WallNode.parse({
@@ -265,6 +271,55 @@ describe('agents refuse an opening no stretch of a sloped wall can take', () => 
     expect(planWallOpening(nodes(), request(0.1)).sillHeight).toBeCloseTo(0.1, 6)
   })
 
+  test('face-mounted leaves and their rail must clear the wall top whatever the operator', () => {
+    // 2.35 m leaves lapping the head by 0.15 m reach 2.50 m, rail over them, on a 2.40 m wall.
+    for (const operator of ['hidden', 'flush', undefined] as const) {
+      const fields = {
+        width: 1,
+        height: 2.35,
+        doorType: 'sliding',
+        slidingStyle: 'single',
+        mounting: 'face',
+        mountingOverlap: 0.15,
+        ...(operator ? { operator } : {}),
+      } as const
+      const request = { kind: 'door', wallId: 'wall_slope', t: 0.5, ...fields } as const
+      const nodes = () => scene({ height: 2.4 }).nodes as never
+      for (const run of [
+        () => planWallOpening(nodes(), request),
+        () => addWallOpening(nodes(), request),
+      ]) {
+        let message = ''
+        try {
+          run()
+        } catch (error) {
+          if (!isAgentRefusal(error)) throw error
+          expect(error.code).toBe('wall_too_low')
+          message = error.message
+        }
+        expect(message).toContain('2.40 m high')
+        expect(message).not.toContain('slopes')
+        expect(message).toContain('what it carries over its head on the wall face')
+      }
+      const placed = DoorNode.parse({
+        ...door,
+        position: [2, 1.175, 0],
+        frameThickness: NEW_DOOR_FRAME_THICKNESS,
+        ...fields,
+      })
+      expect(refusal(() => move(withOpening({ height: 2.4 }, placed), 'door_slope'))).toBe(
+        'wall_too_low',
+      )
+      // The panel's check, on the door as it stands.
+      const standing = withOpening({ height: 2.4 }, placed)
+      expect(
+        doorStandsUnderWallTop(standing.wall_slope as WallNode, placed, standing as never),
+      ).toBe(false)
+      // In the reveal the same door stands in its 2.35 m cutout.
+      expect(refusal(() => planWallOpening(nodes(), { ...request, mounting: 'reveal' }))).toBeNull()
+    }
+  })
+
   test('moving a window or a door', () => {
     expect(refusal(() => move(withOpening(sloped, window(2.4)), 'window_slope'))).toBe(
       'wall_too_low',
@@ -384,6 +439,12 @@ describe('add_door, move_node and planWallOpening agree on a door against the wa
     'flat, too low': { top: { height: 2 }, expect: 'too low' },
     'sloped, clear at its high end': { top: { height: 1, endHeightOffset: 2 }, expect: 'slid' },
     'sloped, too low everywhere': { top: { height: 1, endHeightOffset: 1 }, expect: 'slopes' },
+    // Over the 2.1 m leaves, not over what laps the head on the face: told by `need` below.
+    'flat, just over the leaves': { top: { height: 2.12 }, expect: 'need' },
+    'sloped, just over the leaves at its high end': {
+      top: { height: 2, endHeightOffset: 0.2 },
+      expect: 'need',
+    },
   } as const
   // The box stands 0.2 m over the 2.1 m leaves either way: in the reveal (its head in the
   // cutout, under the transom) or on the face (beside the transom, lapping no head).
@@ -396,7 +457,15 @@ describe('add_door, move_node and planWallOpening agree on a door against the wa
       operator: 'hidden',
     },
     'an automatic door with a box': { doorType: 'sliding', slidingStyle: 'single', ...box },
+    'an automatic door with a flush operator': {
+      doorType: 'sliding',
+      slidingStyle: 'single',
+      operator: 'flush',
+    },
+    'a manual automatic-style door': { doorType: 'sliding', slidingStyle: 'single' },
   } as const
+  // A frame as deep as the wall, or a shallow one: neither changes what the wall must clear.
+  const frames = { 'a frame through the wall': undefined, 'a 70 mm frame': 0.07 } as const
   const transoms = {
     'no transom': undefined,
     'a transom lower than the box': 0.1,
@@ -417,73 +486,127 @@ describe('add_door, move_node and planWallOpening agree on a door against the wa
   const wallOf = (top: Partial<WallNode>, children: string[] = []) =>
     scene({ end: [6, 0], ...top, children }).nodes
 
+  /**
+   * Worked out apart from the code under test: the height the door needs over its cutout (leaves,
+   * a box in the reveal, the transom) and, on the face, over its rail (leaves lapping the head by
+   * the overlap, the 3 cm rail they hang from, or an exposed box over them).
+   */
+  const need = (kind: Partial<DoorNode>, mounting: string, transomHeight = 0) => {
+    const exposed = kind.operator === 'exposed'
+    const cutout = 2.1 + (exposed && mounting === 'reveal' ? 0.2 : 0) + transomHeight
+    if (kind.doorType !== 'sliding' || mounting !== 'face') return { cutout, face: 0 }
+    const overlap = kind.mountingOverlap ?? 0.05
+    return { cutout, face: 2.1 + overlap + (exposed ? 0.2 : 0.03) }
+  }
+
   for (const [wallName, wall] of Object.entries(walls))
     for (const [boxName, kind] of Object.entries(boxes))
       for (const [transomName, transomHeight] of Object.entries(transoms))
         for (const mounting of mountings)
-          test(`${boxName}, ${transomName}, ${mounting}, on a wall ${wallName}`, () => {
-            const fields = {
-              width: 0.9,
-              height: 2.1,
-              ...kind,
-              mounting,
-              ...(transomHeight === undefined ? {} : { transomHeight }),
-            }
-            const request = { kind: 'door', wallId: 'wall_slope', t: 1.1 / 6, ...fields } as const
-            const planned = outcome(() => {
-              const plan = planWallOpening(wallOf(wall.top) as never, request)
-              return { x: plan.localX, clamped: plan.clamped }
-            })
-            const added = outcome(() => {
-              const { result } = addWallOpening(wallOf(wall.top) as never, request)
-              return { x: result.localX, clamped: result.clamped }
-            })
-            const placed = DoorNode.parse({
-              id: 'door_slope',
-              parentId: 'wall_slope',
-              wallId: 'wall_slope',
-              position: [1, 1.05, 0],
-              // As add_door writes it: the frame sets the rail a box on the face runs along.
-              frameThickness: NEW_DOOR_FRAME_THICKNESS,
-              ...fields,
-            })
-            const moved = outcome(() => {
-              const nodes = { ...wallOf(wall.top, [placed.id]), [placed.id]: placed }
-              const { result } = moveNode(
-                nodes as never,
-                { id: placed.id, by: [0.1, 0] } as never,
-                {
-                  activeLevelId: null,
-                },
-              )
-              return { x: result.position[0], clamped: result.clamped }
-            })
+          for (const [frameName, frameDepth] of Object.entries(frames))
+            test(`${boxName}, ${transomName}, ${mounting}, ${frameName}, on a wall ${wallName}`, () => {
+              const fields = {
+                width: 0.9,
+                height: 2.1,
+                ...kind,
+                mounting,
+                ...(transomHeight === undefined ? {} : { transomHeight }),
+              }
+              const depth = frameDepth === undefined ? {} : { frameDepth }
+              const request = { kind: 'door', wallId: 'wall_slope', t: 1.1 / 6, ...fields } as const
+              const planned = outcome(() => {
+                const plan = planWallOpening(wallOf(wall.top) as never, request)
+                return { x: plan.localX, clamped: plan.clamped }
+              })
+              const added = outcome(() => {
+                const { result } = addWallOpening(wallOf(wall.top) as never, request)
+                return { x: result.localX, clamped: result.clamped }
+              })
+              const placed = DoorNode.parse({
+                id: 'door_slope',
+                parentId: 'wall_slope',
+                wallId: 'wall_slope',
+                position: [1, 1.05, 0],
+                // As add_door writes it: the frame sets the rail a box on the face runs along.
+                frameThickness: NEW_DOOR_FRAME_THICKNESS,
+                ...fields,
+                ...depth,
+              })
+              const moved = outcome(() => {
+                const nodes = { ...wallOf(wall.top, [placed.id]), [placed.id]: placed }
+                const { result } = moveNode(
+                  nodes as never,
+                  { id: placed.id, by: [0.1, 0] } as never,
+                  {
+                    activeLevelId: null,
+                  },
+                )
+                return { x: result.position[0], clamped: result.clamped }
+              })
 
-            for (const result of [planned, added, moved]) {
-              if (wall.expect === 'placed')
-                expect(result).toEqual({ code: 'ok', x: expect.closeTo(1.1, 6), clamped: false })
-              if (wall.expect === 'slid')
-                expect(result).toMatchObject({ code: 'ok', clamped: true })
-              if (wall.expect === 'too low')
-                expect(result).toEqual({ code: 'wall_too_low', slopes: false })
-              if (wall.expect === 'slopes')
-                expect(result).toEqual({ code: 'wall_too_low', slopes: true })
-            }
-            // Wherever a door lands, a box on the face stands under the top along its whole rail.
-            for (const result of [planned, added, moved]) {
-              const box =
-                result.code === 'ok' &&
-                wallOpeningFaceBand({ ...placed, position: [result.x, 1.05, 0] })
-              if (!box) continue
-              const { wall: host, nodes } = scene({ end: [6, 0], ...wall.top })
-              expect(box.top).toBeLessThanOrEqual(
-                getWallTopOver(host, 'level_slope', nodes, 0, box.left, box.right) + 1e-6,
-              )
-            }
-            // Slid along a rising top, the three land the door on the same spot.
-            if (planned.code === 'ok' && added.code === 'ok' && moved.code === 'ok') {
-              expect(added.x).toBeCloseTo(planned.x, 6)
-              expect(moved.x).toBeCloseTo(planned.x, 6)
-            }
-          })
+              for (const result of [planned, added, moved]) {
+                if (wall.expect === 'placed')
+                  expect(result).toEqual({ code: 'ok', x: expect.closeTo(1.1, 6), clamped: false })
+                if (wall.expect === 'slid')
+                  expect(result).toMatchObject({ code: 'ok', clamped: true })
+                if (wall.expect === 'too low')
+                  expect(result).toEqual({ code: 'wall_too_low', slopes: false })
+                if (wall.expect === 'slopes')
+                  expect(result).toEqual({ code: 'wall_too_low', slopes: true })
+              }
+              // Where the top is just over the leaves, the door is placed only if all it needs
+              // stands under the top where it lands: its cutout, and on the face its rail.
+              const needed = need(kind as Partial<DoorNode>, mounting, transomHeight)
+              const { wall: host, nodes: hostNodes } = scene({ end: [6, 0], ...wall.top })
+              const railOf = (x: number) => {
+                const at = DoorNode.parse({ ...placed, position: [x, 1.05, 0] })
+                const leaves = getSlidingLeaves(at)
+                const edges = leaves.flatMap((l) =>
+                  [0, l.travel].flatMap((d) => [
+                    x + l.x + d - l.width / 2,
+                    x + l.x + d + l.width / 2,
+                  ]),
+                )
+                return [Math.min(...edges), Math.max(...edges)] as const
+              }
+              for (const result of [planned, added, moved]) {
+                if (wall.expect === 'need' && 'slopes' in result) {
+                  // Refused: nowhere along the wall clears what the door needs.
+                  const best = getWallTopOver(host, 'level_slope', hostNodes, 0, 5.1, 6)
+                  expect(Math.max(needed.cutout, needed.face)).toBeGreaterThan(best - 1e-6)
+                }
+                if (result.code !== 'ok') continue
+                expect(needed.cutout).toBeLessThanOrEqual(
+                  getWallTopOver(
+                    host,
+                    'level_slope',
+                    hostNodes,
+                    0,
+                    result.x - 0.45,
+                    result.x + 0.45,
+                  ) + 1e-6,
+                )
+                if (!needed.face) continue
+                const [left, right] = railOf(result.x)
+                expect(needed.face).toBeLessThanOrEqual(
+                  getWallTopOver(host, 'level_slope', hostNodes, 0, left, right) + 1e-6,
+                )
+              }
+              // Wherever a door lands, a box on the face stands under the top along its whole rail.
+              for (const result of [planned, added, moved]) {
+                const box =
+                  result.code === 'ok' &&
+                  wallOpeningFaceBand({ ...placed, position: [result.x, 1.05, 0] })
+                if (!box) continue
+                const { wall: host, nodes } = scene({ end: [6, 0], ...wall.top })
+                expect(box.top).toBeLessThanOrEqual(
+                  getWallTopOver(host, 'level_slope', nodes, 0, box.left, box.right) + 1e-6,
+                )
+              }
+              // Slid along a rising top, the three land the door on the same spot.
+              if (planned.code === 'ok' && added.code === 'ok' && moved.code === 'ok') {
+                expect(added.x).toBeCloseTo(planned.x, 6)
+                expect(moved.x).toBeCloseTo(planned.x, 6)
+              }
+            })
 })

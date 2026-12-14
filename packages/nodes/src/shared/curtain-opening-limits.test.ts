@@ -234,6 +234,30 @@ describe('a door edit the wall is too low for is not written', () => {
     })
   })
 
+  test('lapping the head further on the wall face, with no box: leaves and rail past the top', () => {
+    // 2.35 m leaves lapping the head by 0.15 m reach 2.50 m with their rail on a 2.40 m wall.
+    for (const operator of ['hidden', 'flush', undefined] as const) {
+      const fields = {
+        doorType: 'sliding',
+        slidingStyle: 'single',
+        leafCount: 1,
+        width: 1,
+        height: 2.35,
+        ...(operator ? { operator } : {}),
+      } as const
+      const { opening, nodes } = on(2.4, { ...fields, mounting: 'face', mountingOverlap: 0 })
+      expect(constrainCurtainOpening(opening, { mountingOverlap: 0.15 }, nodes)).toEqual({})
+      expect(constrainCurtainOpening(opening, { mountingOverlap: 0.02 }, nodes)).toEqual({
+        mountingOverlap: 0.02,
+      })
+      // Choosing the face for a door in the reveal is checked too.
+      const reveal = on(2.4, { ...fields, mountingOverlap: 0.15 })
+      expect(constrainCurtainOpening(reveal.opening, { mounting: 'face' }, reveal.nodes)).toEqual(
+        {},
+      )
+    }
+  })
+
   test('a door with no operator box keeps today’s edits, taller than its wall or not', () => {
     const { opening, nodes } = on(2.4, { width: 0.9, height: 2.1 })
     expect(constrainCurtainOpening(opening, { height: 3 }, nodes)).toEqual({ height: 3 })

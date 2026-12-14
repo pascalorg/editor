@@ -1,6 +1,7 @@
 import { refuseParamsWithoutScript } from '../agent-operations/add-object'
 import { refuse } from '../agent-tools/refusal'
-import { doorPositionForFacing, getDoorHeadroom, getDoorOpeningSize } from '../lib/door-opening'
+import { doorPositionForFacing, getDoorOpeningSize } from '../lib/door-opening'
+import { getDoorHeadroom } from '../lib/door-sliding'
 import {
   matchScriptSlotsToLibrary,
   requireMeasured,
@@ -138,8 +139,9 @@ const openingMargin = (wall: WallNode) =>
 /**
  * A door's centre: slid along the wall to stay on it, standing on the floor, and under a sloped
  * top. The transom shrinks to what the wall leaves above the door; an automatic door's operator
- * box does not (in the cutout's head, or on the wall face over the leaves). `fits` is false when
- * no position along the wall clears the door, or when the wall is too low for its leaves and box.
+ * box does not (in the cutout's head), nor on the wall face what laps the head (leaves, rail, box).
+ * `fits` is false when no position along the wall clears the door, or when the wall is too low for
+ * its leaves and what they carry.
  * With `keepTransom` the transom is part of what must clear, as a door moved whole needs.
  */
 export function clampDoorToWall(
@@ -154,8 +156,8 @@ export function clampDoorToWall(
   const margin = openingMargin(wall)
   const length = getWallCurveLength(wall)
   const size = getDoorOpeningSize({ ...door, width, height })
-  // What the transom cannot give up: the leaves, and the operator box over them.
-  const leavesAndBox = getDoorHeadroom({ ...door, width, height, transomHeight: 0 })
+  // What the transom cannot give up: the leaves, and on the face what laps their head.
+  const overHead = getDoorHeadroom({ ...door, width, height, transomHeight: 0 })
   // Each part under the top over its own span: a box on the face runs along its rail, past the
   // cutout, where a sloped top may be lower.
   const parts = doorWallEnvelope({ ...door, width, height }, keepTransom)
@@ -187,18 +189,19 @@ export function clampDoorToWall(
   return {
     clampedX: centre + offset,
     clampedY: height / 2,
-    // A door with no operator box keeps today's rule: only a sloped top refuses it here.
+    // A door with nothing over its leaves keeps today's rule: only a sloped top refuses it here.
     fits:
       fit !== null &&
-      (leavesAndBox === height || wallEnvelopeUnderTop(wall, nodes, parts, centre, 0).fits),
+      (overHead === height || wallEnvelopeUnderTop(wall, nodes, parts, centre, 0).fits),
     ...(transomHeight === undefined ? {} : { transomHeight }),
   }
 }
 
 /**
  * What a door takes on its wall, relative to its cutout's centre and bottom: the cutout (its
- * transom left out unless `withTransom`) and the band an operator box on the wall face takes over
- * the leaves, as long as its rail. The envelope every check of a door against its wall's top reads.
+ * transom left out unless `withTransom`) and the band a face-mounted automatic door takes over its
+ * leaves (their rail, and an exposed operator box), as long as the rail, whatever the operator. The
+ * envelope every check of a door against its wall's top reads.
  */
 export function doorWallEnvelope(
   door: Partial<DoorNode> & { width: number; height: number },
@@ -241,7 +244,8 @@ export function wallEnvelopeUnderTop(
 
 /**
  * Whether a door stands under its wall's top where it is: its envelope, on its sill. A door with
- * no operator box keeps today's rule and is not held to it here, like the clamp's `fits`.
+ * nothing over its leaves (no operator box, not face-mounted) keeps today's rule and is not held
+ * to it here, like the clamp's `fits`.
  */
 export function doorStandsUnderWallTop(
   wall: WallNode,
@@ -301,9 +305,10 @@ const rectsOverlap = (a: WallRect, b: WallRect) =>
   a.top > b.bottom + TOUCHING
 
 /**
- * What a placement hits on its wall: the child, and, when a face-mounted operator box is what
- * collides, whose box (the child's, or that of the door being placed) and its span along the wall.
- * When a child's box and its cutout both collide, the box is the one quoted: it is the wider.
+ * What a placement hits on its wall: the child, and, when what a face-mounted door carries over
+ * its head (its rail, an operator box) is what collides, whose (the child's, or that of the door
+ * being placed) and its span along the wall. When a child's band and its cutout both collide, the
+ * band is the one quoted: it is the wider.
  */
 export type WallChildOverlap = {
   node: AnyNode
@@ -313,7 +318,7 @@ export type WallChildOverlap = {
 /**
  * The first child of the wall (door, window, or wall-mounted item) that a rectangle centred on
  * (`clampedX`, `clampedY`) would overlap. Items store their bottom Y; doors and windows their
- * centre Y. The band a kind's `wallOpening.faceBand` gives (a face-mounted door's operator box)
+ * centre Y. The band a kind's `wallOpening.faceBand` gives (a face-mounted door's rail and box)
  * counts with its cutout: a child's, and that of `placed`, the node being placed, at its placement.
  */
 export function findWallChildOverlap(
@@ -332,7 +337,7 @@ export function findWallChildOverlap(
   )
 }
 
-/** `findWallChildOverlap`, saying whether an operator box is what collides, for a refusal. */
+/** `findWallChildOverlap`, saying whether a face band (`faceBand`) is what collides, for a refusal. */
 export function findWallChildCollision(
   wallId: string,
   nodes: Nodes,
@@ -403,7 +408,7 @@ const alongWall = (rect: WallRect) => ({ left: rect.left, right: rect.right })
 
 /**
  * What an `opening_overlap` refusal says the placement hits: the child, with `childSpan` (its
- * span along the wall) when given, or the operator box that collides with the span it runs.
+ * span along the wall) when given, or what a door carries over its head on the face that collides.
  */
 export function describeWallChildOverlap(
   { node, operatorBox: box }: WallChildOverlap,
@@ -413,8 +418,8 @@ export function describeWallChildOverlap(
   if (!box) return child
   const boxSpan = `(${metres(box.left)}–${metres(box.right)}), on the wall face along the rail its leaves run`
   return box.of === 'blocking'
-    ? `the operator box of ${node.type} ${node.id} ${boxSpan}`
-    : `${child} with its operator box ${boxSpan}`
+    ? `what ${node.type} ${node.id} carries over its head ${boxSpan}`
+    : `${child} with what it carries over its head ${boxSpan}`
 }
 
 /** Whether a placement collides; a missing wall counts as blocked, as in the editor's tools. */
@@ -720,7 +725,7 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
           rotation: doorFacing(wall).rotation,
         }
       : undefined
-  // A part on the wall face over the cutout (an operator box) needs the wall up to its top.
+  // A part on the wall face over the cutout (leaves lapping the head, rail, box) needs the wall.
   const headroom = (draft && contribution?.headroom?.(draft)) ?? size.height
   const { clampedX, clampedY, fits } = onFloor
     ? draft
@@ -761,7 +766,7 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
   if (!fits && wallTopSlopes(wall, nodes))
     refuseOpeningAboveSlope(wall, nodes, kind, size.width, headroom)
   // Checked where the clamp put the door, under a sloped top maybe slid to the high end, and on
-  // its sill: the whole envelope, cutout and operator box on the face along its rail, stands under
+  // its sill: the whole envelope, cutout and what laps the head on the face along its rail, stands under
   // the top.
   if (kind === 'door') {
     // A door reaching down to a floor sunk beside the wall is still measured from the floor.
@@ -775,7 +780,7 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
       refuse(
         'wall_too_low',
         top.height > size.height + TOUCHING
-          ? `Wall ${wallId} is ${metres(top.wallHeight)} high, too low for a ${metres(size.height)} door${onSill}${headroom > size.height ? ' with its operator box over it on the wall face' : ''}, ${metres(top.height)} in all.`
+          ? `Wall ${wallId} is ${metres(top.wallHeight)} high, too low for a ${metres(size.height)} door${onSill}${headroom > size.height ? ' with what it carries over its head on the wall face' : ''}, ${metres(top.height)} in all.`
           : `Wall ${wallId} is ${metres(top.wallHeight)} high, too low for a ${metres(size.height)} door${size.headHeight > 0 ? ' and its operator box' : ''}.`,
         { wallId, wallHeight: top.wallHeight, height: top.height },
       )

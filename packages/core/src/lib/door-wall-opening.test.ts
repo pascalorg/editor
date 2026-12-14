@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test'
-import { DoorNode, getDoorClearSpan, getDoorOpeningSize, getDoorOperatorBox } from '../index'
+import {
+  DoorNode,
+  getDoorClearSpan,
+  getDoorOpeningSize,
+  getDoorOperatorBox,
+  getSlidingRail,
+  SLIDING_RAIL_HEIGHT,
+} from '../index'
 import { doorWallOpening } from './door-wall-opening'
 
 const automatic = (over: Partial<DoorNode> = {}) =>
@@ -20,11 +27,20 @@ describe('headroom', () => {
     expect(doorWallOpening.headroom!(automatic({ mounting: 'face' }))).toBeCloseTo(2.3, 9)
   })
 
+  test('face-mounted leaves and their rail need it too, whatever the operator', () => {
+    for (const operator of ['flush', 'hidden', undefined] as const)
+      expect(doorWallOpening.headroom!(automatic({ operator, mounting: 'face' }))).toBeCloseTo(
+        2.1 + 0.05 + SLIDING_RAIL_HEIGHT,
+        9,
+      )
+  })
+
   test('any other door needs its cutout', () => {
     for (const door of [
       automatic(),
-      automatic({ operator: 'flush', mounting: 'face' }),
+      automatic({ operator: 'flush' }),
       automatic({ doorType: 'hinged' }),
+      automatic({ doorType: 'hinged', mounting: 'face' }),
     ])
       expect(doorWallOpening.headroom!(door)).toBe(getDoorOpeningSize(door).height)
   })
@@ -53,10 +69,23 @@ describe('faceBand', () => {
     expect(back.right).toBeCloseTo(6 - front.left, 9)
   })
 
-  test('none in the reveal, for a flush operator or a swing door', () => {
+  test('without a box, the rail over the leaves on the face', () => {
+    for (const operator of ['flush', 'hidden', undefined] as const) {
+      const door = automatic({ mounting: 'face', operator })
+      const rail = getSlidingRail(door, { frame: 0, wall: 0 })!
+      expect(doorWallOpening.faceBand!(door)).toEqual({
+        left: 3 + rail.left,
+        right: 3 + rail.right,
+        bottom: 2.1 + 0.05,
+        top: 2.1 + 0.05 + SLIDING_RAIL_HEIGHT,
+      })
+    }
+  })
+
+  test('none in the reveal, or for a swing door', () => {
     for (const door of [
       automatic(),
-      automatic({ mounting: 'face', operator: 'flush' }),
+      automatic({ operator: 'flush' }),
       automatic({ mounting: 'face', doorType: 'hinged' }),
     ])
       expect(doorWallOpening.faceBand!(door)).toBeNull()

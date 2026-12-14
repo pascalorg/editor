@@ -93,7 +93,7 @@ export const doorDetailFields = {
     min: 0.05,
     max: 0.5,
     description:
-      'Height of an exposed operator box (default 0.15 m). The full cutout, transom included, and a face-mounted box must fit under the wall top, or the door is refused (wall_too_low).',
+      'Height of an exposed operator box (default 0.15 m). The full cutout, transom included, and on the wall face what laps the head (leaves, their rail, a box) must fit under the wall top, or the door is refused (wall_too_low).',
   }).optional(),
   mounting: z
     .enum(['reveal', 'face'])
@@ -105,7 +105,7 @@ export const doorDetailFields = {
     min: 0,
     max: 0.3,
     description:
-      'How far a face-mounted closed leaf laps past each jamb and the head (default 0.05 m).',
+      'How far a face-mounted closed leaf laps past each jamb and the head (default 0.05 m). The lap and the 3 cm rail over it count against the wall top, whatever the operator.',
   }).optional(),
   mountingOffset: measurement('length', 'm', {
     min: 0,

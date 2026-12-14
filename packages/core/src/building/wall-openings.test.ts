@@ -522,7 +522,7 @@ describe('a face-mounted operator box', () => {
     }
     // Over the parked leaf, only the box is hit: its span along the rail, not the leaf's.
     const rail = windowMessage(2.9, 2.18, 0.1)
-    expect(rail).toContain(`operator box of door ${door.id} (1.47 m–3.62 m)`)
+    expect(rail).toContain(`what door ${door.id} carries over its head (1.47 m–3.62 m)`)
     // Through the cutout under the box, the leaf's span as before.
     expect(windowMessage(2, 1, 0.5)).toContain(`overlap door ${door.id} (1.50 m–2.50 m).`)
     // The door brought under a window on its rail quotes its own box.
@@ -560,7 +560,7 @@ describe('a face-mounted operator box', () => {
       placed = (error as Error).message
     }
     expect(placed).toContain(
-      `window ${window.id} (2.70 m–3.10 m) with its operator box (1.47 m–3.62 m)`,
+      `window ${window.id} (2.70 m–3.10 m) with what it carries over its head (1.47 m–3.62 m)`,
     )
   })
 

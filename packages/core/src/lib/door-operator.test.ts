@@ -11,6 +11,7 @@ import {
   OPERATOR_BOX_CLEARANCE,
   OPERATOR_COVER_HEIGHT,
   SLIDING_LEAF_DEPTH,
+  SLIDING_RAIL_HEIGHT,
   slidingTrackZ,
   WallNode,
 } from '../index'
@@ -70,6 +71,20 @@ describe('operator head in the cutout', () => {
     expect(getDoorHeadroom(automatic({ mounting: 'face', transomHeight: 0.6 }))).toBeCloseTo(2.7, 9)
     // In the reveal the box is in the cutout.
     expect(getDoorHeadroom(automatic())).toBe(getDoorOpeningSize(automatic()).height)
+  })
+
+  test('face-mounted leaves and their rail need the wall above the head without a box too', () => {
+    // 2.35 m leaves lapping the head by 0.15 m, the 3 cm rail over them: 2.53 m.
+    for (const operator of ['hidden', 'flush', undefined] as const)
+      expect(
+        getDoorHeadroom(
+          automatic({ operator, mounting: 'face', height: 2.35, mountingOverlap: 0.15 }),
+        ),
+      ).toBeCloseTo(2.35 + 0.15 + SLIDING_RAIL_HEIGHT, 9)
+    // In the reveal they hang under the head; a swing door marked face-mounted has no such parts.
+    for (const operator of ['hidden', 'flush', undefined] as const)
+      expect(getDoorHeadroom(automatic({ operator }))).toBe(2.1)
+    expect(getDoorHeadroom(automatic({ doorType: 'hinged', mounting: 'face' }))).toBe(2.1)
   })
 })
 

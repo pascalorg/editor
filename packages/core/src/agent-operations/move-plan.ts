@@ -267,7 +267,8 @@ function planOpeningMove(
     node.type === 'door'
       ? getDoorOpeningSize(node)
       : { width: node.width, height: node.height, leafOffsetX: 0, headHeight: 0 }
-  // …and it reaches higher when a part on the wall face (an operator box) stands over it.
+  // …and it reaches higher when parts on the wall face (leaves lapping the head, their rail, an
+  // operator box) stand over it.
   const headroom = wallOpeningOf(node.type)?.headroom?.(node) ?? cutout.height
   const cutoutOffsetX = cutout.leafOffsetX * openingHostFacing(node)
   const length = wallLength(wall)
@@ -322,7 +323,7 @@ function planOpeningMove(
     if (!top.fits)
       refuse(
         'wall_too_low',
-        `Wall ${wall.id} is ${top.wallHeight.toFixed(2)} m high, too low for this ${top.height.toFixed(2)} m door${headroom > cutout.height ? ' with its operator box on the wall face' : cutout.headHeight > 0 ? ' and its operator box' : ''}.`,
+        `Wall ${wall.id} is ${top.wallHeight.toFixed(2)} m high, too low for this ${top.height.toFixed(2)} m door${headroom > cutout.height ? ' with what it carries over its head on the wall face' : cutout.headHeight > 0 ? ' and its operator box' : ''}.`,
         { id: node.id, wallId: wall.id, wallHeight: top.wallHeight, height: top.height },
       )
   }
@@ -336,7 +337,7 @@ function planOpeningMove(
     cutout.height,
     target,
     checkOverlap,
-    // Where it lands, with what it stands on the wall face (an operator box).
+    // Where it lands, with what it stands on the wall face (its rail and an operator box).
     { ...node, position: [clampedX, clampedY, node.position[2]] },
   )
   const position: [number, number, number] = [clampedX, clampedY, node.position[2]]

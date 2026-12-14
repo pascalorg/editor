@@ -1141,7 +1141,8 @@ export function authorScene(
           )
           return
         }
-        // A part on the wall face over the cutout (an operator box) needs the wall up to its top,
+        // Parts on the wall face over the cutout (leaves lapping the head, their rail, an operator
+        // box) need the wall up to their top,
         // over the rail it runs along.
         if (o.kind === 'door') {
           const top = wallEnvelopeUnderTop(

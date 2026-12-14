@@ -58,7 +58,7 @@ The 3D door, the plan, the panel's clear width, the agent tools and the usage ch
 
 ## Wall fit
 
-The cutout is the leaves plus the side panels, the transom and, for an exposed operator in the reveal, the operator box at its top. On the face, the box sits on the wall over the leaves, so the wall must reach the box's top. In the editor, when the wall is too low, only the transom shrinks; the leaves and the operator box never do. Pasting a door with its wall applies this rule. Agent tools do not shrink the transom: `add_door` and `move_node` refuse a door whose cutout, transom included, or face-mounted operator box is above the wall top (`wall_too_low`).
+The cutout is the leaves plus the side panels, the transom and, for an exposed operator in the reveal, the operator box at its top. On the face, whatever the operator, the leaves lap the head by the overlap, the 3 cm rail they hang from sits on them and an exposed box sits on the rail, all on the wall along the rail, so the wall must reach their top there. In the editor, when the wall is too low, only the transom shrinks; the leaves, rail and operator box never do. Agent tools do not shrink the transom: `add_door`, `move_node` and `author_scene` refuse a door whose cutout, transom included, or face-mounted parts are above the wall top (`wall_too_low`).
 
 ## Rendering, plan and exports
 

@@ -3466,6 +3466,46 @@ test('author_scene stands an automatic door with an operator box on the floor', 
   for (const door of doors) expect((door as DoorNode).position[1]).toBeCloseTo(2.1 / 2, 9)
 })
 
+test('author_scene refuses face-mounted leaves and rail above the wall, whatever the operator', () => {
+  // 2.35 m leaves lapping the head by 0.15 m, the rail over them: 2.53 m on a 2.40 m wall.
+  for (const operator of ['hidden', 'flush', undefined] as const) {
+    const payload = authorScenePayload.parse({
+      levels: [
+        {
+          name: 'Entry',
+          walls: [
+            {
+              id: 'front',
+              start: [0, 0],
+              end: [10, 0],
+              height: 2.4,
+              thickness: 0.2,
+              openings: [
+                {
+                  kind: 'door',
+                  along: 5,
+                  width: 1,
+                  height: 2.35,
+                  type: 'sliding',
+                  slidingStyle: 'single',
+                  mounting: 'face',
+                  mountingOverlap: 0.15,
+                  ...(operator ? { operator } : {}),
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    })
+    const outcome = run(payload, {})
+    const doors =
+      outcome.changes?.create?.map(({ node }) => node).filter((node) => node.type === 'door') ?? []
+    expect(doors).toHaveLength(0)
+    expect(outcome.result.defects).toContainEqual(expect.objectContaining({ code: 'wall_too_low' }))
+  }
+})
+
 for (const sill of [0, 0.2]) {
   test(`author_scene refuses a transom above its wall at sill ${sill}`, () => {
     const payload = authorScenePayload.parse({

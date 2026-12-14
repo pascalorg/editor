@@ -602,10 +602,10 @@ test('moving next to a face-mounted door keeps clear of its operator box', () =>
     }
     return ''
   }
-  expect(message(window(-1.6))).toContain('overlap the operator box of door door_a (')
+  expect(message(window(-1.6))).toContain('overlap what door door_a carries over its head (')
   expect(
     message(() => moveNode(nodes, { id: 'door_a', by: [2.6, 0] } as never, context)),
-  ).toContain('overlap window window_band with its operator box (')
+  ).toContain('overlap window window_band with what it carries over its head (')
   // In the reveal the box stays in the cutout's head, under 2.25 m: beside it is clear.
   ;(nodes.door_a as DoorNode).mounting = 'reveal'
   expect(window(-1.6)).not.toThrow()

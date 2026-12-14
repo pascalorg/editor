@@ -10,7 +10,7 @@ import {
   doorSlidingStyle,
   isOutboardSlidingStyle,
 } from '../schema/nodes/door'
-import { getDoorOpeningSize } from './door-opening'
+import { type DoorOpeningInput, getDoorOpeningSize } from './door-opening'
 
 /** How far each outboard leaf laps the next one toward its parking side, and the jamb (m). */
 export const SLIDING_LEAF_LAP = 0.03
@@ -22,6 +22,8 @@ export const SLIDING_TRACK_GAP = 0.01
 export const OPERATOR_BOX_CLEARANCE = 0.04
 /** Height of the cover strip a flush operator shows over the leaf tops (m). */
 export const OPERATOR_COVER_HEIGHT = 0.1
+/** Height of the head rail the leaves hang from (m). */
+export const SLIDING_RAIL_HEIGHT = 0.03
 
 const LEAF_COUNTS: Record<DoorSlidingStyle, readonly DoorNode['leafCount'][]> = {
   patio: [2, 3, 4],
@@ -241,6 +243,26 @@ export function getSlidingLeafStack(
 }
 
 /**
+ * The head rail an automatic sliding door's leaves hang from, whatever its operator: as long as
+ * the leaves run closed and open, as deep as their stack. On the wall face it sits on the leaf
+ * tops, which lap the head; in the reveal it hangs under the frame's head, inside the cutout. Null
+ * for any other door.
+ */
+export function getSlidingRail(
+  door: SlidingDoor & Pick<DoorNode, 'height'> & Partial<Pick<DoorNode, 'position' | 'rotation'>>,
+  depth: DoorDepth,
+): DoorLocalBox | null {
+  const stack = getSlidingLeafStack(door, depth)
+  if (!stack) return null
+  const span = railSpan(getSlidingLeaves(door))
+  const across = { back: stack.back, front: stack.front }
+  if (doorMounting(door) === 'face')
+    return { ...span, bottom: stack.top, top: stack.top + SLIDING_RAIL_HEIGHT, ...across }
+  const bottom = door.height - door.frameThickness
+  return { ...span, bottom, top: Math.min(door.height, bottom + SLIDING_RAIL_HEIGHT), ...across }
+}
+
+/**
  * The visible part of an automatic sliding door's operator, or null (no operator, or a hidden one).
  * - exposed, in the reveal: a box filling the cutout's head, across the whole cutout and the wall
  *   depth, standing proud of the front face far enough to cover the track stack;
@@ -319,4 +341,38 @@ export function getDoorFloorGuides(
     const x = (dir * layout.inside) / 2 + dir * 0.03
     return { left: x - 0.02, right: x + 0.02, bottom: 0, top: 0.015, ...across }
   })
+}
+
+/**
+ * How high above its bottom a door reaches: its cutout, or higher where an automatic sliding door
+ * on the wall face carries parts over its head there, outside the cutout but needing the wall
+ * above it: the leaves lapping the head by `mountingOverlap`, the rail they hang from and, for an
+ * exposed operator, the box over them. Every operator counts, none included.
+ */
+export function getDoorHeadroom(
+  door: DoorOpeningInput &
+    Partial<
+      Pick<
+        DoorNode,
+        | 'mountingOverlap'
+        | 'frameThickness'
+        | 'leafCount'
+        | 'slideDirection'
+        | 'position'
+        | 'rotation'
+      >
+    >,
+): number {
+  const { height } = getDoorOpeningSize(door)
+  if (door.source || doorMounting(door) !== 'face') return height
+  // Only heights are read here: the depth across the wall does not matter.
+  const sliding = {
+    ...door,
+    frameThickness: door.frameThickness ?? 0,
+    leafCount: door.leafCount ?? 1,
+    slideDirection: door.slideDirection ?? 'left',
+  } as SlidingDoor & Pick<DoorNode, 'height'>
+  const flat = { frame: 0, wall: 0 }
+  const parts = [getSlidingRail(sliding, flat), getDoorOperatorBox(sliding, flat)]
+  return Math.max(height, ...parts.map((part) => part?.top ?? 0))
 }

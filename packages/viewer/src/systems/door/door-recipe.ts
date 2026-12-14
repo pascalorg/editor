@@ -10,8 +10,8 @@ import {
   getDoorOpeningSize,
   getDoorOperatorBox,
   getDoorRenderOpenAmount,
-  getSlidingLeafStack,
   getSlidingLeaves,
+  getSlidingRail,
   getWallThickness,
   isOutboardSlidingStyle,
   type OpeningCasingHost,
@@ -2236,15 +2236,11 @@ function addOutboardSlidingDoor(
   mesh: THREE.Mesh,
   node: DoorNode & { frameDepth: number },
   {
-    leafHeight,
-    leafCenterY,
     handleY,
     segments,
     contentPadding,
     wallThickness,
   }: {
-    leafHeight: number
-    leafCenterY: number
     handleY: number
     segments: DoorNode['segments']
     contentPadding: DoorNode['contentPadding']
@@ -2253,33 +2249,24 @@ function addOutboardSlidingDoor(
 ) {
   const leaves = getSlidingLeaves(node)
   const depth = { frame: node.frameDepth, wall: wallThickness }
-  const stack = getSlidingLeafStack(node, depth)
-  if (!stack) return
+  const rail = getSlidingRail(node, depth)
+  if (!rail) return
   const trackZ = (track: number) => slidingTrackZ(node, track, depth)
   const tracks = Math.max(...leaves.map((leaf) => leaf.track))
-  const edges = leaves.flatMap((leaf) => [
-    leaf.x - leaf.width / 2,
-    leaf.x + leaf.width / 2,
-    leaf.x + leaf.travel - leaf.width / 2,
-    leaf.x + leaf.travel + leaf.width / 2,
-  ])
-  const railLeft = Math.min(...edges)
-  const railRight = Math.max(...edges)
   const bottom = -node.height / 2
-  // In the reveal the leaves hang level with the frame head, in front of it; on the wall face,
-  // from the box over it.
-  const face = node.mounting === 'face'
-  const leafTop = face ? bottom + stack.top : leafCenterY + leafHeight / 2
+  // The leaves hang from the rail: in the reveal level with the frame head, in front of it; on the
+  // wall face, lapping the head, under the box over it. Core gives the rail, as the wall checks read.
+  const leafTop = bottom + rail.bottom
   currentDoorSlot = 'hardware'
   addBox(
     mesh,
     hardwareMaterial,
-    railRight - railLeft,
-    0.03,
-    stack.front - stack.back,
-    (railLeft + railRight) / 2,
-    leafTop + 0.015,
-    (stack.front + stack.back) / 2,
+    rail.right - rail.left,
+    rail.top - rail.bottom,
+    rail.front - rail.back,
+    (rail.left + rail.right) / 2,
+    bottom + (rail.bottom + rail.top) / 2,
+    (rail.front + rail.back) / 2,
   )
   const box = getDoorOperatorBox(node, depth)
   if (box) {
@@ -3164,8 +3151,6 @@ export function buildDoorDraft(rawNode: DoorNode, deps: DoorGeometryDeps = {}): 
       })
     } else if (doorType === 'sliding' && isOutboardSlidingStyle(slidingStyle)) {
       addOutboardSlidingDoor(root as unknown as THREE.Mesh, node, {
-        leafHeight: leafH,
-        leafCenterY,
         handleY: handleHeight - height / 2,
         segments,
         contentPadding,

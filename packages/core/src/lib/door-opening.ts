@@ -1,14 +1,13 @@
 import {
   type DoorNode,
   doorMounting,
-  doorMountingOverlap,
   doorOperator,
   doorOperatorHeight,
   isOutboardSlidingStyle,
 } from '../schema/nodes/door'
 import { openingHostFacing } from './opening-casing'
 
-type DoorOpeningInput = {
+export type DoorOpeningInput = {
   width: number
   height: number
   doorType?: string
@@ -55,20 +54,6 @@ export function getDoorOpeningSize(door: DoorOpeningInput): {
     leafOffsetX: (left - right) / 2,
     headHeight,
   }
-}
-
-/**
- * How high above its bottom a door reaches: its cutout, or the exposed operator box of a
- * face-mounted door where that is higher. That box sits on the wall face over the leaves, which
- * lap the head by `mountingOverlap`, so it is outside the cutout but needs the wall above it.
- */
-export function getDoorHeadroom(
-  door: DoorOpeningInput & Pick<Partial<DoorNode>, 'mountingOverlap'>,
-): number {
-  const { height } = getDoorOpeningSize(door)
-  if (door.source || doorOperator(door) !== 'exposed' || doorMounting(door) !== 'face')
-    return height
-  return Math.max(height, door.height + doorMountingOverlap(door) + doorOperatorHeight(door))
 }
 
 /** Keep the host cutout fixed when the leaf's facing changes. */

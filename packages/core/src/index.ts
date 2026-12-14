@@ -311,7 +311,7 @@ export {
 } from './lib/deck-framing'
 export { deepestDrawnY, lowestGroundY } from './lib/deepest-drawn'
 export * from './lib/door-interaction'
-export { doorPositionForFacing, getDoorHeadroom, getDoorOpeningSize } from './lib/door-opening'
+export { doorPositionForFacing, getDoorOpeningSize } from './lib/door-opening'
 export {
   clampDoorOperationState,
   getDoorRenderOpenAmount,
@@ -326,13 +326,16 @@ export {
   doorWallFaces,
   getDoorClearSpan,
   getDoorFloorGuides,
+  getDoorHeadroom,
   getDoorOperatorBox,
   getSlidingLeafStack,
   getSlidingLeaves,
+  getSlidingRail,
   OPERATOR_BOX_CLEARANCE,
   OPERATOR_COVER_HEIGHT,
   SLIDING_LEAF_DEPTH,
   SLIDING_LEAF_LAP,
+  SLIDING_RAIL_HEIGHT,
   SLIDING_TRACK_GAP,
   type SlidingLeaf,
   slidingStyleLeafCounts,
