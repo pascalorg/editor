@@ -3,7 +3,6 @@ import {
   LinearFilter,
   LinearMipmapLinearFilter,
   NoColorSpace,
-  RepeatWrapping,
   SRGBColorSpace,
 } from 'three'
 import { HEDGE_LEAF_ATLAS_WEBP } from './leaf-atlas-data'
@@ -24,7 +23,6 @@ let loading: Promise<HedgeLeafMaps | undefined> | undefined
 function texture(data: Uint8Array, width: number, height: number, srgb: boolean) {
   const out = new DataTexture(data, width, height)
   out.colorSpace = srgb ? SRGBColorSpace : NoColorSpace
-  out.wrapS = RepeatWrapping
   out.generateMipmaps = true
   out.minFilter = LinearMipmapLinearFilter
   out.magFilter = LinearFilter

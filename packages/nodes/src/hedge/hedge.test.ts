@@ -37,7 +37,7 @@ import { hedgeFloorplanMoveTarget } from './floorplan-move'
 import { buildHedgeGeometry } from './geometry'
 import { clearHedgeProbes, hedgeGeometryKey } from './ground-probe'
 import { buildHedgeArrays, buildHedgeArraysOn, hedgeArrayTransfers } from './hedge-arrays'
-import { buildHedge } from './hedge-mesh'
+import { buildHedge, HEDGE_ATLAS_INSET } from './hedge-mesh'
 import { HEDGE_LEAF_ATLAS_WEBP } from './leaf-atlas-data'
 import { hedgeCardMaterial, hedgeMaterial } from './material'
 import { hedgeParametrics } from './parametrics'
@@ -169,7 +169,8 @@ describe('a hedge’s meshes', () => {
         vertices += mesh.position.length / 3
         expect(mesh.position.every(Number.isFinite)).toBe(true)
         expect(mesh.roughness).toBe(HEDGE_FOLIAGE[plant].roughness)
-        // Every card reads its plant's tile of the atlas, and nothing else does.
+        // Every card reads its plant's tile of the atlas, kept clear of the tile's edge so a far
+        // card's mip levels never blend in the next plant.
         const uv = mesh.uv as Float32Array
         expect(uv.length).toBe((mesh.position.length / 3) * 2)
         const tile = HEDGE_PLANTS.indexOf(plant) - 1
@@ -177,7 +178,9 @@ describe('a hedge’s meshes', () => {
         for (let t = mesh.bodyIndexCount; t < mesh.index.length; t++) {
           const k = mesh.index[t] as number
           const [u, v] = [uv[k * 2] as number, uv[k * 2 + 1] as number]
-          expect(u >= u0 && u <= u0 + 0.25 && v >= v0 && v <= v0 + 0.5).toBe(true)
+          const [du, dv] = [HEDGE_ATLAS_INSET / 4 - 1e-6, HEDGE_ATLAS_INSET / 2 - 1e-6]
+          expect(u >= u0 + du && u <= u0 + 0.25 - du).toBe(true)
+          expect(v >= v0 + dv && v <= v0 + 0.5 - dv).toBe(true)
         }
       }
       expect(triangles).toBe(plan.estimate.triangles)

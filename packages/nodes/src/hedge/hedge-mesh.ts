@@ -274,6 +274,12 @@ function writeSpray(
 /** The leaf atlas is four tiles across and two down, a plant's after another's, `default` none. */
 export const HEDGE_ATLAS_COLUMNS = 4
 export const HEDGE_ATLAS_ROWS = 2
+/**
+ * How far inside its tile, as a share of the tile, a card reads the atlas. Every picture has at
+ * least 8 of its tile's 256 pixels clear round it; reading 4 in keeps a far card's smaller mip
+ * levels from blending in the next plant's edge.
+ */
+export const HEDGE_ATLAS_INSET = 4 / 256
 
 /**
  * One spray of a plant as a card: a square bearing the atlas's picture of a real sprig of it, cut
@@ -350,12 +356,16 @@ function writeCard(
     base[2] + shoot[2] * side + normal[2] * (sink + rise),
   ]
   // The atlas's rows run down the picture: a tile's stalk is at its foot, its larger v.
+  const column = tile % HEDGE_ATLAS_COLUMNS
   const [u0, u1] = [
-    (tile % HEDGE_ATLAS_COLUMNS) / HEDGE_ATLAS_COLUMNS,
-    ((tile % HEDGE_ATLAS_COLUMNS) + 1) / HEDGE_ATLAS_COLUMNS,
+    (column + HEDGE_ATLAS_INSET) / HEDGE_ATLAS_COLUMNS,
+    (column + 1 - HEDGE_ATLAS_INSET) / HEDGE_ATLAS_COLUMNS,
   ]
-  const row = (tile - (tile % HEDGE_ATLAS_COLUMNS)) / HEDGE_ATLAS_COLUMNS
-  const [vTip, vStalk] = [row / HEDGE_ATLAS_ROWS, (row + 1) / HEDGE_ATLAS_ROWS]
+  const row = (tile - column) / HEDGE_ATLAS_COLUMNS
+  const [vTip, vStalk] = [
+    (row + HEDGE_ATLAS_INSET) / HEDGE_ATLAS_ROWS,
+    (row + 1 - HEDGE_ATLAS_INSET) / HEDGE_ATLAS_ROWS,
+  ]
   // Half the cards show the sprig mirrored, so a hedge of one picture does not repeat it.
   const [left, right] = random() < 0.5 ? [u0, u1] : [u1, u0]
   const corner = (at: Rgb, sign: number, u: number, v: number, by: number) => {
