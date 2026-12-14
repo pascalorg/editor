@@ -570,29 +570,51 @@ for (const caller of ['movement', 'fresh', 'commit', 'clipboard'] as const)
       building.children = [level.id]
       other.children = [target.id]
       Object.assign(level, { children: [axis.id, node.id] })
+      // A datum and its follower are siblings in the copied assembly. Parenting
+      // the datum under its own follower would now correctly form a pose cycle.
+      const assembly = ElementNode.parse({
+        id: 'element_copy_assembly',
+        bimClass: 'building-element-proxy',
+        containedIn: level.id,
+        parentId: level.id,
+        shapeSource: { kind: 'none' },
+      })
       if (internal) {
-        node.children = [axis.id]
-        axis.parentId = node.id
-        Object.assign(level, { children: [node.id] })
+        assembly.children = [axis.id, node.id]
+        axis.parentId = assembly.id
+        node.parentId = assembly.id
+        node.partOf = { assemblyId: assembly.id, partId: 'component' }
+        Object.assign(level, { children: [assembly.id] })
       }
+      const sourceId = internal ? assembly.id : node.id
+      const followerOf = (id: string) =>
+        internal
+          ? useScene.document
+              .byParent(id)
+              .find((child) => 'planBinding' in child && child.planBinding)!.id
+          : id
       useScene
         .getState()
         .setScene(
-          Object.fromEntries([building, other, level, target, axis, node].map((n) => [n.id, n])),
+          Object.fromEntries(
+            [building, other, level, target, axis, node, ...(internal ? [assembly] : [])].map(
+              (n) => [n.id, n],
+            ),
+          ),
           [building.id, other.id],
         )
       const copy = (outside: boolean) => {
         const parentId = outside ? target.id : level.id
-        if (caller === 'movement') return duplicateWithoutMove(useScene.getState().nodes[node.id]!)
-        if (caller === 'fresh') return createFreshPlacementSubtree(node.id, { parentId })
+        if (caller === 'movement') return duplicateWithoutMove(useScene.getState().nodes[sourceId]!)
+        if (caller === 'fresh') return createFreshPlacementSubtree(sourceId, { parentId })
         if (caller === 'commit') {
-          const draft = createFreshPlacementSubtree(node.id)!
+          const draft = createFreshPlacementSubtree(sourceId)!
           return commitFreshPlacementSubtree(draft, { parentId })
         }
-        expect(copySelectedNodesToEditorClipboard([node.id])).toBe(true)
+        expect(copySelectedNodesToEditorClipboard([sourceId])).toBe(true)
         return pasteEditorClipboardToLevel(parentId)?.pastedIds[0]
       }
-      const same = copy(false)!
+      const same = followerOf(copy(false)!)
       expect(same).toBeTruthy()
       const binding = (useScene.getState().nodes[same] as ElementNode).planBinding!
       expect(binding).toBeDefined()
@@ -600,7 +622,7 @@ for (const caller of ['movement', 'fresh', 'commit', 'clipboard'] as const)
       else expect(binding.primary.target).toBe(axis.id)
       expect((useScene.getState().nodes[same] as ElementNode).position).toEqual([2, 1, 3])
       if (caller !== 'movement') {
-        const outside = copy(true)!
+        const outside = followerOf(copy(true)!)
         expect(outside).toBeTruthy()
         const binding = (useScene.getState().nodes[outside] as ElementNode).planBinding
         if (internal) {

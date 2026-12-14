@@ -6,6 +6,7 @@ import {
   usePascalI18n,
   useScene,
 } from '@pascal-app/core'
+import { SliderControl } from '@pascal-app/editor'
 import { useState } from 'react'
 import { resizePipe } from './resize-operation'
 
@@ -74,25 +75,27 @@ export default function PipeResizeInspector({ node }: { node: PipeSegmentNode })
           values: { diameter: formatNumber(node.diameter, { locale: i18n.getLocale() }) },
         })}
       </p>
-      <label className="flex justify-between">
-        {i18n._({ id: 'node.pipeSegment.resizeInspector.diameterIn', message: 'Diameter (in)' })}
-        <input
-          aria-label={i18n._({
-            id: 'node.pipeSegment.resizeInspector.pipeResizeDiameter',
-            message: 'Pipe resize diameter',
-          })}
-          type="number"
-          min={1.25}
-          max={8}
-          step={0.25}
-          value={Number.isFinite(diameter) ? diameter : ''}
-          onChange={(event) => {
-            setDiameter(event.target.valueAsNumber)
-            setMessage('')
-          }}
-          className="w-24 border bg-background p-1"
-        />
-      </label>
+      <SliderControl
+        ariaLabel={i18n._({
+          id: 'node.pipeSegment.resizeInspector.pipeResizeDiameter',
+          message: 'Pipe resize diameter',
+        })}
+        label={i18n._({
+          id: 'node.pipeSegment.resizeInspector.diameterIn',
+          message: 'Diameter (in)',
+        })}
+        max={8}
+        min={1.25}
+        onChange={(next) => {
+          setDiameter(next)
+          setMessage('')
+        }}
+        precision={2}
+        restoreOnCommit={false}
+        step={0.25}
+        unit="in"
+        value={Number.isFinite(diameter) ? diameter : 1.25}
+      />
       <select
         aria-label={i18n._({
           id: 'node.pipeSegment.resizeInspector.pipeResizeScope',

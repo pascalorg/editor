@@ -1,6 +1,12 @@
 'use client'
 
-import { type AnyNode, type DuctFittingNode, DuctSegmentNode, nodeRegistry } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type DuctFittingNode,
+  DuctSegmentNode,
+  nodeRegistry,
+  withPortPlacementLinks,
+} from '@pascal-app/core'
 import {
   EDITOR_LAYER,
   triggerSFX,
@@ -681,34 +687,36 @@ const DuctSegmentTool = () => {
       const ducts = plan.ducts.map(attachDuct)
       const tails = plan.tails
       if (!sceneApi.applyChanges) throw new Error('Registry SceneApi must support atomic changes')
-      sceneApi.applyChanges({
-        create: [
-          ...plan.fittings.map((node) => ({ node, parentId: activeLevelId })),
-          ...tails.map((node) => ({ node, parentId: activeLevelId })),
-          ...ducts.map((node) => ({ node, parentId: activeLevelId })),
-        ],
-        update: [
-          ...(promotedFitting
-            ? [
-                {
-                  id: promotedFitting.id,
-                  data: {
-                    name: promotedFitting.name,
-                    fittingType: promotedFitting.fittingType,
-                    rotation: promotedFitting.rotation,
-                    branchAngle: promotedFitting.branchAngle,
-                    shape2: promotedFitting.shape2,
-                    width2: promotedFitting.width2,
-                    height2: promotedFitting.height2,
-                    diameter2: promotedFitting.diameter2,
-                  } as Partial<AnyNode>,
-                },
-              ]
-            : []),
-          ...plan.updates,
-        ],
-        delete: plan.delete,
-      })
+      sceneApi.applyChanges(
+        withPortPlacementLinks(sceneApi.nodes(), {
+          create: [
+            ...plan.fittings.map((node) => ({ node, parentId: activeLevelId })),
+            ...tails.map((node) => ({ node, parentId: activeLevelId })),
+            ...ducts.map((node) => ({ node, parentId: activeLevelId })),
+          ],
+          update: [
+            ...(promotedFitting
+              ? [
+                  {
+                    id: promotedFitting.id,
+                    data: {
+                      name: promotedFitting.name,
+                      fittingType: promotedFitting.fittingType,
+                      rotation: promotedFitting.rotation,
+                      branchAngle: promotedFitting.branchAngle,
+                      shape2: promotedFitting.shape2,
+                      width2: promotedFitting.width2,
+                      height2: promotedFitting.height2,
+                      diameter2: promotedFitting.diameter2,
+                    } as Partial<AnyNode>,
+                  },
+                ]
+              : []),
+            ...plan.updates,
+          ],
+          delete: plan.delete,
+        }),
+      )
       pendingPromotionRef.current = null
       const startOwner =
         startConnection.port && !promotedFitting ? sceneApi.get(startConnection.port.nodeId) : null

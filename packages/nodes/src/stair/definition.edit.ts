@@ -1,6 +1,6 @@
 import {
   computeStairSegmentFloorStackTransforms,
-  type HandleDescriptor,
+  type CanonicalHandleDescriptor as HandleDescriptor,
   planStairSweepEdit,
   resolveStairTotalRise,
   resolveStairWinder,
@@ -190,7 +190,7 @@ function readStairMoveBounds(node: StairNodeType, sceneApi: SceneApi): StairMove
 
 function curvedRiseHandle(): HandleDescriptor<StairNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     min: MIN_CURVED_RISE,
@@ -211,7 +211,7 @@ function curvedRiseHandle(): HandleDescriptor<StairNodeType> {
 
 function curvedWidthHandle(): HandleDescriptor<StairNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'x',
     anchor: 'min',
     min: MIN_CURVED_WIDTH,
@@ -235,7 +235,7 @@ function curvedWidthHandle(): HandleDescriptor<StairNodeType> {
 
 function curvedInnerRadiusHandle(): HandleDescriptor<StairNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'x',
     anchor: 'min',
     min: (n) =>
@@ -278,7 +278,7 @@ function curvedInnerRadiusHandle(): HandleDescriptor<StairNodeType> {
 
 function curvedSweepHandle(end: 'start' | 'end'): HandleDescriptor<StairNodeType> {
   return {
-    kind: 'arc-resize',
+    kind: 'angle',
     axis: 'angular',
     end,
     apply: (initial, delta) => planStairSweepEdit(initial, delta, end),
@@ -324,7 +324,7 @@ function stairRotateGizmoPosition(n: StairNodeType): [number, number, number] {
 
 function stairRotateHandle(): HandleDescriptor<StairNodeType> {
   return {
-    kind: 'arc-resize',
+    kind: 'angle',
     axis: 'angular',
     shape: 'rotate',
     apply: (initial, delta) => ({ rotation: (initial.rotation ?? 0) - delta }),
@@ -361,28 +361,6 @@ function stairRotateHandle(): HandleDescriptor<StairNodeType> {
   }
 }
 
-function stairMoveHandle(): HandleDescriptor<StairNodeType> {
-  return {
-    // Tap-to-engage: hand the stair to its `MoveRoofTool` (same path the
-    // floating action menu's Move button takes via `setMovingNode`) so the
-    // 3D grip and the floating-UI button share one move flow — green
-    // bounding box, alignment guides, R/T rotation, click-to-commit.
-    kind: 'tap-action',
-    shape: 'move-cross',
-    cursor: 'move',
-    onActivate: (node, _scene, editor) => editor.engageMove(node),
-    placement: {
-      // Low to the floor at the front edge (matches the item move grip) so it
-      // reads as a floor-move grip and stays clear of the body resize / rotate
-      // handles that sit at mid-height.
-      position: (n, sceneApi) => {
-        const bounds = readStairMoveBounds(n, sceneApi)
-        return [(bounds.minX + bounds.maxX) / 2, 0.02, bounds.maxZ + STAIR_MOVE_FRONT_OFFSET]
-      },
-    },
-  }
-}
-
 function stairHandles(node: StairNodeType): HandleDescriptor<StairNodeType>[] {
   // Straight stairs have no parent-level shape arrows — the segment
   // children each render their own (width / length / height). Curved +
@@ -399,7 +377,7 @@ function stairHandles(node: StairNodeType): HandleDescriptor<StairNodeType>[] {
       curvedSweepHandle('end'),
     )
   }
-  handles.push(stairRotateHandle(), stairMoveHandle())
+  handles.push(stairRotateHandle())
   return handles
 }
 

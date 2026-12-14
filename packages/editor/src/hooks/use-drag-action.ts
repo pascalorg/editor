@@ -4,7 +4,6 @@ import {
   type AnyNode,
   type AnyNodeId,
   type ChildQuery,
-  createDragSession,
   createSceneApi,
   type DragAction,
   type DragSessionInput,
@@ -21,6 +20,7 @@ import {
   notifyViewportActivity,
 } from '@pascal-app/viewer'
 import { useEffect, useRef } from 'react'
+import { createDragSession } from '../lib/drag-session'
 import { markGestureCancelled } from '../lib/input-marks'
 
 const sceneApi = createSceneApi(useScene)
@@ -63,11 +63,11 @@ export type UseDragActionArgs<Ctx, Draft> = {
 }
 
 /**
- * React hook wrapping the pure `createDragSession` orchestrator with the
+ * React hook wrapping the `createDragSession` adapter with the
  * editor's grid event emitter and an Esc-to-cancel keyboard binding.
  *
- * - Pauses scene history when active → resumes on commit/cancel/unmount
- * - Per `grid:move` runs preview + snap + apply and cascades dirty marks
+ * - Runs the edit through the shared gesture lifecycle
+ * - Per `grid:move` stages preview + snap + apply without authored writes
  * - `grid:click` triggers commit; Escape triggers cancel
  *
  * For tests of the underlying behavior, drive `createDragSession` directly

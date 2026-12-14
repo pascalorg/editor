@@ -33,7 +33,7 @@ export const pipeGradePointAffordance: FloorplanAffordance<PipeSegmentNode> = {
     // Like the 3D handles: a straight run whose other end sits on an elbow
     // swings that elbow to follow the drag instead of refusing the turn.
     const fittingEndpoint = isEndpoint
-      ? detectFittingEndpoint('pipe-segment', initialPath, index, nodes)
+      ? detectFittingEndpoint('pipe-segment', initialPath, index, nodes, node.id)
       : null
     let updates: Update[] = []
     let noticeId: number | null = null

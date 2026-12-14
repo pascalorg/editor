@@ -1,4 +1,4 @@
-import { type AnyNode, snapSlabEdgeToWallBand, useScene } from '@pascal-app/core'
+import { type AnyNode, snapSlabEdgeToWallBand, useScene, type WallNode } from '@pascal-app/core'
 import { WALL_CONNECT_SNAP_RADIUS } from '../components/tools/wall/wall-drafting'
 import useAlignmentGuides from '../store/use-alignment-guides'
 import { isMagneticSnapActive } from '../store/use-editor'
@@ -35,6 +35,7 @@ export type SlabEdgeBandSnapInput = {
   edge: [[number, number], [number, number]]
   levelId?: string | null
   nodes?: Readonly<Record<string, AnyNode>>
+  walls?: readonly WallNode[]
   /**
    * Plan point (typically the cursor) the snap beacon should hug along
    * the wall. Falls back to the snapped edge's midpoint.
@@ -65,7 +66,7 @@ export function resolveSlabEdgeBandSnap(
   input: SlabEdgeBandSnapInput,
 ): SlabEdgeBandSnapResult | null {
   const nodes = input.nodes ?? useScene.getState().nodes
-  const walls = getLevelWalls(nodes, input.levelId)
+  const walls = getLevelWalls(nodes, input.levelId, input.walls)
   const magnetic = input.magnetic ?? isMagneticSnapActive()
 
   const snap = snapSlabEdgeToWallBand(

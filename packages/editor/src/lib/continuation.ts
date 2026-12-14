@@ -1,4 +1,4 @@
-import type { MessageDescriptor } from '@pascal-app/core'
+import { type MessageDescriptor, nodeRegistry } from '@pascal-app/core'
 export type ContinuationContext = 'wall' | 'fence' | 'point' | 'cabinet' | 'canopy'
 export type ContinuationMode = string
 
@@ -115,5 +115,5 @@ export function continuationContextOf(kind: string): ContinuationContext | null 
   if (kind === 'fence') return 'fence'
   if (kind === 'cabinet') return 'cabinet'
   if (kind === 'lean-to-extension') return 'canopy'
-  return POINT_KINDS.has(kind) ? 'point' : null
+  return nodeRegistry.get(kind)?.placement || POINT_KINDS.has(kind) ? 'point' : null
 }

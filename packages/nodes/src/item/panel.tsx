@@ -4,7 +4,7 @@ import {
   type AnyNode,
   getScaledDimensions,
   type ItemNode,
-  scriptImages,
+  itemThumbnailUrl,
   usePascalI18n,
   useScene,
 } from '@pascal-app/core'
@@ -189,7 +189,7 @@ export default function ItemPanel() {
 
   return (
     <PanelWrapper
-      icon={scriptImages(node)?.thumbnail ?? (node.asset.thumbnail || '/icons/item.webp')}
+      icon={itemThumbnailUrl(node)}
       onClose={handleClose}
       title={node.name || node.asset.name}
       width={300}
@@ -315,10 +315,10 @@ export default function ItemPanel() {
       <PanelSection title={i18n._({ id: 'node.item.panel.scale', message: 'Scale' })}>
         <div className="flex items-center justify-between px-2 pb-2">
           <span className="font-medium text-[10px] text-muted-foreground/80 uppercase tracking-wider">
-            {i18n._({ id: 'node.item.panel.uniformScale', message: 'Uniform Scale' })}
+            {i18n._({ id: 'node.item.panel.uniformScale', message: 'Uniform scale' })}
           </span>
           <button
-            aria-label={i18n._({ id: 'node.item.panel.uniformScale', message: 'Uniform Scale' })}
+            aria-label={i18n._({ id: 'node.item.panel.uniformScale', message: 'Uniform scale' })}
             aria-pressed={uniformScale}
             className={
               uniformScale

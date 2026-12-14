@@ -6,6 +6,7 @@ import {
   usePascalI18n,
   useScene,
 } from '@pascal-app/core'
+import { SliderControl } from '@pascal-app/editor'
 import { useState } from 'react'
 import RunHangerInspector from '../shared/run-hanger-inspector'
 import { pipeGradeLabel } from './grade-label'
@@ -84,21 +85,20 @@ function GradeForm({ node }: { node: PipeSegmentNode }) {
             'Arrows show downhill direction. Level runs have no gravity fall. Editing a path point preserves each leg’s grade.',
         })}
       </p>
-      <label className="flex justify-between">
-        {i18n._({ id: 'node.pipeSegment.gradeInspector.grade', message: 'Grade (%)' })}
-        <input
-          aria-label={i18n._({
-            id: 'node.pipeSegment.gradeInspector.pipeGradePercent',
-            message: 'Pipe grade percent',
-          })}
-          type="number"
-          min={0}
-          step={0.1}
-          value={Number.isFinite(grade) ? grade : ''}
-          onChange={(event) => setGrade(event.target.valueAsNumber)}
-          className="w-24 border bg-background p-1"
-        />
-      </label>
+      <SliderControl
+        ariaLabel={i18n._({
+          id: 'node.pipeSegment.gradeInspector.pipeGradePercent',
+          message: 'Pipe grade percent',
+        })}
+        label={i18n._({ id: 'node.pipeSegment.gradeInspector.grade', message: 'Grade (%)' })}
+        min={0}
+        onChange={setGrade}
+        precision={1}
+        restoreOnCommit={false}
+        step={0.1}
+        unit="%"
+        value={Number.isFinite(grade) ? grade : 0}
+      />
       <select
         aria-label={i18n._({
           id: 'node.pipeSegment.gradeInspector.pipeDownhillFlow',
@@ -151,28 +151,29 @@ function GradeForm({ node }: { node: PipeSegmentNode }) {
           message: 'Apply grade to horizontal legs',
         })}
       </button>
-      <label className="flex justify-between">
-        {anchor === 'start'
-          ? i18n._({
-              id: 'node.pipeSegment.gradeInspector.startElevation',
-              message: 'Start elevation (m)',
-            })
-          : i18n._({
-              id: 'node.pipeSegment.gradeInspector.endElevation',
-              message: 'End elevation (m)',
-            })}
-        <input
-          aria-label={i18n._({
-            id: 'node.pipeSegment.gradeInspector.pipeAnchorElevation',
-            message: 'Pipe anchor elevation',
-          })}
-          type="number"
-          step={0.01}
-          value={Number.isFinite(elevation) ? elevation : ''}
-          onChange={(event) => setElevation(event.target.valueAsNumber)}
-          className="w-24 border bg-background p-1"
-        />
-      </label>
+      <SliderControl
+        ariaLabel={i18n._({
+          id: 'node.pipeSegment.gradeInspector.pipeAnchorElevation',
+          message: 'Pipe anchor elevation',
+        })}
+        label={
+          anchor === 'start'
+            ? i18n._({
+                id: 'node.pipeSegment.gradeInspector.startElevation',
+                message: 'Start elevation (m)',
+              })
+            : i18n._({
+                id: 'node.pipeSegment.gradeInspector.endElevation',
+                message: 'End elevation (m)',
+              })
+        }
+        onChange={setElevation}
+        precision={2}
+        restoreOnCommit={false}
+        step={0.01}
+        unit="m"
+        value={Number.isFinite(elevation) ? elevation : 0}
+      />
       <button
         type="button"
         className="w-full rounded border p-1"

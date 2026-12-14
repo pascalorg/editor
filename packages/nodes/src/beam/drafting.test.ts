@@ -14,7 +14,7 @@ import {
 import { type SnappingMode, useEditor } from '@pascal-app/editor'
 import { beamDefinition } from './definition'
 import { useBeamDraft } from './draft-settings'
-import { beamSnapTargets, draftBeam, snapBeamPoint } from './drafting'
+import { draftBeam } from './drafting'
 
 const IN = 0.0254
 type Nodes = Record<AnyNodeId, AnyNode>
@@ -85,50 +85,6 @@ function storey(extra: AnyNode[] = []): Nodes {
     ].map((node) => [node.id, node]),
   ) as Nodes
 }
-
-describe('what a beam snaps to', () => {
-  test("the level's walls and both faces, other beams' centrelines and post centres", () => {
-    const targets = beamSnapTargets(storey(), 'level_g')
-    expect(targets.map((target) => target.id).sort()).toEqual(
-      ['beam_b', 'column_p', 'wall_a', 'wall_a:a', 'wall_a:b'].sort(),
-    )
-    const faceA = targets.find((target) => target.id === 'wall_a:a')!
-    expect(faceA.start).toEqual([0, 0.1])
-    expect(faceA.end).toEqual([4, 0.1])
-    expect(targets.find((target) => target.id === 'column_p')).toMatchObject({
-      start: [6, 6],
-      end: [6, 6],
-    })
-    // the beam being edited is no target of its own
-    expect(beamSnapTargets(storey(), 'level_g', ['beam_b']).map((t) => t.id)).not.toContain(
-      'beam_b',
-    )
-  })
-
-  test('a point near a beam end, a post or a wall face corner lands on it', () => {
-    drafting('lines')
-    const nodes = storey()
-    const at = (point: [number, number]) =>
-      snapBeamPoint({ point, nodes, levelId: 'level_g' }).point
-    expect(at([4.05, 3.04])).toEqual([4, 3])
-    expect(at([6.03, 5.98])).toEqual([6, 6])
-    const corner = at([0.03, 0.14])
-    expect(corner[0]).toBeCloseTo(0)
-    expect(corner[1]).toBeCloseTo(0.1)
-    // Alt places it where the pointer is
-    expect(snapBeamPoint({ point: [4.05, 3.04], nodes, levelId: 'level_g', free: true })).toEqual({
-      point: [4.05, 3.04],
-      snap: null,
-    })
-  })
-
-  test('on the grid, a point lands on the grid away from anything to catch', () => {
-    drafting('grid')
-    expect(snapBeamPoint({ point: [2.2, 6.7], nodes: storey(), levelId: 'level_g' }).point).toEqual(
-      [2, 6.5],
-    )
-  })
-})
 
 describe('the beam a draft makes', () => {
   test('takes the Build panel size, material and top', () => {

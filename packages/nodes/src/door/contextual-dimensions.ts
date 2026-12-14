@@ -19,7 +19,7 @@ export function buildDoorContextualDimensions(
     },
     ctx,
     {
-      showClearancesWhileMoving: false,
+      showClearancesWhileMoving: true,
       useExteriorNormal: false,
     },
   )

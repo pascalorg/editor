@@ -29,13 +29,16 @@ import {
   isDefaultGutterNode,
   isDefaultRidgeVentNode,
   parseNode,
-  planAutomaticDownspouts,
   type RoofSegmentNode,
-  resolveAutomaticDownspoutLength,
   type WallNode,
 } from '../../schema'
 import type { Collection, CollectionId } from '../../schema/collections'
 import { Provenance } from '../../schema/provenance'
+import { pruneChangedPortLinks, removeDeletedPortLinks } from '../../services/port-links'
+import {
+  planAutomaticDownspouts,
+  resolveAutomaticDownspoutLength,
+} from '../../systems/roof/automatic-downspout'
 import { constrainWallCurveOffsetToAvoidIntersections } from '../../systems/wall/wall-curve'
 import {
   areWallStylesCompatible,
@@ -1521,6 +1524,14 @@ const applyNodeChangesActionImpl = (
       nodesToClearDirty.add(id)
     }
 
+    for (const id of removeDeletedPortLinks(nextNodes, allIdsToDelete))
+      nodesToMarkDirty.add(id as AnyNodeId)
+    for (const id of pruneChangedPortLinks(
+      nextNodes,
+      state.nodes,
+      updateOps.map((u) => u.id),
+    ))
+      nodesToMarkDirty.add(id as AnyNodeId)
     refreshDefaultGuttersForRoofIds(nextNodes, roofsToRefresh, nodesToMarkDirty, nodesToClearDirty)
 
     addActiveSceneCommitNodeIds([
@@ -1655,6 +1666,12 @@ const updateNodesActionImpl = (
       extraNodesToDelete,
     )
 
+    for (const id of pruneChangedPortLinks(
+      nextNodes,
+      state.nodes,
+      updates.map((u) => u.id),
+    ))
+      extraNodesToUpdate.add(id as AnyNodeId)
     addActiveSceneCommitNodeIds([
       ...updates.map(({ id }) => id),
       ...parentsToUpdate,
@@ -2005,6 +2022,7 @@ export function planNodeDeletion(
     collectRefreshedDefaults(nextNodes, affectedRoofIds, unsettledIds, regeneratedHostIds)
   }
 
+  for (const id of removeDeletedPortLinks(nextNodes, allIds)) nodesToMarkDirty.add(id as AnyNodeId)
   return {
     nodes: nextNodes,
     rootNodeIds: nextRootIds,

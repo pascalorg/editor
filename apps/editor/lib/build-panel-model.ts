@@ -9,7 +9,7 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { type PanelToolOption, useEditor, useFloorplanMode } from '@pascal-app/editor'
-import { framingPostToolChoices, useLiquidLineToolOptions } from '@pascal-app/nodes'
+import { framingPostToolChoices } from '@pascal-app/nodes'
 import { useViewer } from '@pascal-app/viewer'
 import type { XRWandBuildItem, XRWandBuildModel } from '@webxr/plugin'
 import {
@@ -39,25 +39,7 @@ export function useBuildToolOptions(): PanelToolOption[] {
   const mode = useEditor((state) => state.mode)
   const tool = useEditor((state) => state.tool)
   const defaults = useEditor((state) => state.toolDefaults.roof)
-  const follow = useLiquidLineToolOptions((state) => state.follow)
-  const toggleFollow = useLiquidLineToolOptions((state) => state.toggleFollow)
   if (mode !== 'build') return []
-  if (tool === 'liquid-line') {
-    return [
-      {
-        id: 'liquid-line-follow',
-        label: i18n._({ id: 'app.lib.buildPanelModel.followLineset', message: 'Follow lineset' }),
-        value: follow ? 'on' : 'off',
-        choices: [
-          { value: 'on', label: i18n._({ id: 'app.lib.buildPanelModel.on', message: 'On' }) },
-          { value: 'off', label: i18n._({ id: 'app.lib.buildPanelModel.off', message: 'Off' }) },
-        ],
-        set: (value) => {
-          if ((value === 'on') !== useLiquidLineToolOptions.getState().follow) toggleFollow()
-        },
-      },
-    ]
-  }
   const parsed = RoofTypeSchema.safeParse(defaults?.roofType)
   const roofType = parsed.success ? parsed.data : 'gable'
   if (tool !== 'roof' || roofType === 'conical') return []

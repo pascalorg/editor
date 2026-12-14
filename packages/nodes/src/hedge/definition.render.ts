@@ -30,6 +30,7 @@ export const hedgeRenderDefinition: NodeRenderDefinition<typeof HedgeNode> & { k
     return defaults
   },
   capabilities: {
+    movable: { axes: ['x', 'z'], gridSnap: true },
     exterior: true,
     revealOnEdit: ['path', 'closed', 'curve', 'height', 'width', 'clip', 'gaps'],
     drawTool: true,

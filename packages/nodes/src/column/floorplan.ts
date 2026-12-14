@@ -11,8 +11,6 @@ import {
 } from '@pascal-app/core'
 import { resolveStructuralGridReference } from '../structural-grid/coordination'
 import { columnFootprintHalf } from './bounds'
-import { isManagedColumn } from './edit-policy'
-import type { ColumnResizePayload } from './floorplan-affordances'
 
 // Offsets for the floor-plan selection arrows. Resize chevrons hug the
 // footprint a hair off the rim; the rotate-arrow corner sits a bit
@@ -202,103 +200,6 @@ export function buildColumnFloorplan(
       points,
       color: palette.selectedHatch,
       opacity: 0.7,
-    })
-  }
-
-  // Selection chrome — move-handle dot at the centre (body move), one
-  // resize chevron per dimension the 3D handle set exposes (radius /
-  // uniform / width+depth or brace-width+brace-depth + per-style spread
-  // arrows), and a rotate-arrow at the front-right corner. Mirrors
-  // `column/definition.ts`'s handle selection so what users can
-  // manipulate in 3D top-view is the same in the floor plan.
-  if (isSelected) {
-    if (!isManagedColumn(node))
-      children.push({
-        kind: 'move-handle',
-        point: [node.position[0], node.position[2]],
-      })
-
-    const cx = node.position[0]
-    const cz = node.position[2]
-    // Floor-plan plots at `-rotation` so SVG-CW maps to Three.js-CCW.
-    // Selection chrome (side arrows, rotate-arrow) follows the same
-    // convention so it stays glued to the rotated footprint.
-    const rot = -node.rotation
-    const emitArrowAlong = (
-      dim: ColumnResizePayload['dim'],
-      localDirection: 'x' | 'z',
-      localOffsetDistance: number,
-    ) => {
-      // Local position of the arrow's chevron tip relative to the
-      // column centre. The chevron sits a hair past the dimension's
-      // current half-extent so it never overlaps the footprint stroke.
-      const localPos: [number, number] =
-        localDirection === 'x' ? [localOffsetDistance, 0] : [0, localOffsetDistance]
-      const [worldOffsetX, worldOffsetZ] = rotatePlanVector(localPos[0], localPos[1], rot)
-      // The cursor projection axis: same direction as the arrow's
-      // outward tip in plan coords. Captured at emit-time so the
-      // affordance doesn't need to recompute `column.rotation` (and
-      // a mid-drag rotation can't drift the projection basis).
-      const outwardLocal: [number, number] = localDirection === 'x' ? [1, 0] : [0, 1]
-      const [planAxisX, planAxisY] = rotatePlanVector(outwardLocal[0], outwardLocal[1], rot)
-      children.push({
-        kind: 'move-arrow',
-        point: [cx + worldOffsetX, cz + worldOffsetZ],
-        angle: Math.atan2(planAxisY, planAxisX),
-        affordance: 'column-resize',
-        payload: { dim, planAxis: [planAxisX, planAxisY] } satisfies ColumnResizePayload,
-      })
-    }
-
-    if (node.source) {
-      const params = new Set(node.source.manifest.params.map((spec) => spec.id))
-      if (params.has('width')) emitArrowAlong('width', 'x', node.width / 2 + RESIZE_ARROW_OFFSET)
-      if (params.has('depth')) emitArrowAlong('depth', 'z', node.depth / 2 + RESIZE_ARROW_OFFSET)
-    } else if (node.supportStyle !== 'vertical') {
-      // Brace columns — width + depth of the bracing structure. Spread
-      // arrows (top + bottom) project to the same XZ in top-view, so
-      // we only surface bracing dimensions here. The 3D set still has
-      // spread arrows at different heights.
-      const halfBraceX =
-        Math.max(
-          node.width,
-          node.braceWidth ?? 0,
-          node.braceBottomSpread ?? 0,
-          node.braceTopSpread ?? 0,
-        ) / 2
-      const halfBraceZ = Math.max(node.depth, node.braceDepth ?? 0) / 2
-      emitArrowAlong('brace-width', 'x', halfBraceX + RESIZE_ARROW_OFFSET)
-      emitArrowAlong('brace-depth', 'z', halfBraceZ + RESIZE_ARROW_OFFSET)
-    } else if (isManagedColumn(node)) {
-      // The parent assembly owns this post's footprint.
-    } else if (ROUND_CROSS_SECTIONS.has(node.crossSection)) {
-      // Round shafts — single radius arrow. `radial-resize` factor 1
-      // (cursor delta = radius delta), so dragging the chevron
-      // outward 1 unit grows the column by 1 unit.
-      emitArrowAlong('radius', 'x', node.radius + RESIZE_ARROW_OFFSET)
-    } else if (node.crossSection === 'square') {
-      // Square shafts — single uniform arrow that grows width + depth
-      // together (matches 3D `columnUniformHandle`).
-      emitArrowAlong('uniform', 'x', node.width / 2 + RESIZE_ARROW_OFFSET)
-    } else {
-      // Rectangular — independent width + depth arrows.
-      emitArrowAlong('width', 'x', node.width / 2 + RESIZE_ARROW_OFFSET)
-      emitArrowAlong('depth', 'z', node.depth / 2 + RESIZE_ARROW_OFFSET)
-    }
-
-    // Rotate-arrow at the +X / +Z corner — matches the 3D
-    // `columnRotateHandle` corner placement so users see the rotation
-    // affordance in the same quadrant across views.
-    const cornerLocalX = halfX + ROTATE_ARROW_CORNER_OFFSET
-    const cornerLocalZ = halfZ + ROTATE_ARROW_CORNER_OFFSET
-    const [cornerWorldX, cornerWorldZ] = rotatePlanVector(cornerLocalX, cornerLocalZ, rot)
-    const [radialX, radialZ] = rotatePlanVector(1, 1, rot)
-    children.push({
-      kind: 'rotate-arrow',
-      point: [cx + cornerWorldX, cz + cornerWorldZ],
-      angle: Math.atan2(radialZ, radialX),
-      affordance: 'column-rotate',
-      pivot: [cx, cz],
     })
   }
 

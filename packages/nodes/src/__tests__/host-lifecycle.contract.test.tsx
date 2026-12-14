@@ -48,7 +48,7 @@ import {
   snapshot,
   world,
 } from './editor-scene'
-import { boxAsset as asset, mount, boxRecipe as recipe, settle } from './harness'
+import { boxAsset as asset, mount, placementObject, boxRecipe as recipe, settle } from './harness'
 
 installEditorScene()
 
@@ -97,14 +97,14 @@ for (const view of ['3d', '2d'] as const)
         const renderer = await mount(<Scene menu />)
         try {
           await duplicate(renderer)
-          // The copy on screen is the one new node (a catalog item's draft replaces the moving
-          // node's id as soon as its mover takes over).
           const copy = () => {
-            const nodes = created(before)
-            expect(nodes).toHaveLength(1)
-            return nodes[0]!
+            const draft = usePlacementPreview.getState().node ?? getMovingNode()
+            expect(draft).toBeDefined()
+            expect(draft!.id).not.toBe(root.id)
+            return draft!
           }
-          const start = world(copy().id).clone()
+          copy()
+          const start = new Vector3(...root.position)
           expect(commits).toHaveLength(0)
           expect(history().pastStates).toHaveLength(0)
 
@@ -116,7 +116,7 @@ for (const view of ['3d', '2d'] as const)
           if (pointer) await pointer.send(target, 'grid first')
           else await planPointer(target.x, target.z)
           await settle(renderer)
-          const preview = world(copy().id).clone()
+          const preview = placementObject(renderer).getWorldPosition(new Vector3())
           expect(preview.distanceTo(start)).toBeGreaterThan(1)
 
           if (outcome === 'Escape') {
@@ -157,7 +157,7 @@ for (const view of ['3d', '2d'] as const)
 for (const kind of ['item', 'shelf', 'procedural-item'] as const)
   for (const producer of ['3d', '2d'] as const)
     for (const outcome of ['Escape', 'commit', 'unmount'] as const)
-      test(`tearing down the ${producer} view mid-move cancels the ${kind} move; ${outcome} afterwards keeps it in place`, async () => {
+      test(`tearing down the ${producer} pane mid-move: ${kind} ${outcome}`, async () => {
         const { root } = lifecycleFixture(kind, true, false)
         usePlacementPreview.getState().clear()
         select(root, producer)
@@ -176,14 +176,22 @@ for (const kind of ['item', 'shelf', 'procedural-item'] as const)
         }
         await settle(renderer)
 
+        const preview = world(root.id).clone()
+        const family = nodeRegistry.get(root.type)?.placement
         await renderer.update(
           <Scene menu panes={{ plan: producer === '3d', spatial: producer === '2d' }} />,
         )
         await settle(renderer)
         expect(snapshot()).toBe(before)
-        expectSamePoint(world(root.id), start)
-        expect(useLiveTransforms.getState().transforms.size).toBe(0)
-        expect(useLiveNodeOverrides.getState().overrides.size).toBe(0)
+        if (family) {
+          // One shared controller survives switching between its two input views.
+          expectSamePoint(world(root.id), preview)
+          expect(useLiveTransforms.getState().get(root.id)).toBeDefined()
+        } else {
+          expectSamePoint(world(root.id), start)
+          expect(useLiveTransforms.getState().transforms.size).toBe(0)
+          expect(useLiveNodeOverrides.getState().overrides.size).toBe(0)
+        }
 
         if (outcome === 'Escape') await key('Escape')
         else if (outcome === 'commit') {
@@ -196,8 +204,13 @@ for (const kind of ['item', 'shelf', 'procedural-item'] as const)
           }
         } else await renderer.update(<Scene menu panes={{ plan: false, spatial: false }} />)
         await settle(renderer)
-        expect(useScene.getState().nodes[root.id]).toMatchObject({ position: root.position })
-        expectSamePoint(world(root.id), start)
+        if (family && outcome === 'commit') {
+          expectSamePoint(world(root.id), new Vector3(6, 0, 5))
+          expect(history().pastStates).toHaveLength(1)
+        } else {
+          expect(useScene.getState().nodes[root.id]).toMatchObject({ position: root.position })
+          expectSamePoint(world(root.id), start)
+        }
         expect(usePlacementPreview.getState().node).toBeNull()
         expect(useLiveTransforms.getState().transforms.size).toBe(0)
         expect(useLiveNodeOverrides.getState().overrides.size).toBe(0)

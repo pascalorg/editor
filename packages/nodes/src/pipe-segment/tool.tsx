@@ -6,6 +6,7 @@ import {
   type PipeFittingNode,
   PipeSegmentNode,
   usePascalI18n,
+  withPortPlacementLinks,
 } from '@pascal-app/core'
 import {
   EDITOR_LAYER,
@@ -431,7 +432,7 @@ const PipeSegmentTool = () => {
     }
     if (!previewOnly) {
       if (!sceneApi.applyChanges) throw new Error('Registry SceneApi must support atomic changes')
-      sceneApi.applyChanges(changes)
+      sceneApi.applyChanges(withPortPlacementLinks(sceneApi.nodes(), changes))
       pendingPromotionRef.current = null
       // A riser out of a fixed collar reaches the target; staying vertical would aim the
       // next section at the riser's own top.
@@ -595,11 +596,11 @@ const PipeSegmentTool = () => {
           displayStart && run.cursor
             ? i18n._({
                 id: 'node.pipeSegment.tool.gradeDetail',
-                message: '{grade} · Start {start} m · End {end} m above level',
+                message: '{grade} · {start} → {end} m',
                 values: {
                   grade: pipeGradeLabel(displayStart, run.cursor, i18n),
-                  start: formatFixed(displayStart[1], 3, i18n.getLocale()),
-                  end: formatFixed(run.cursor[1], 3, i18n.getLocale()),
+                  start: formatFixed(displayStart[1], 2, i18n.getLocale()),
+                  end: formatFixed(run.cursor[1], 2, i18n.getLocale()),
                 },
               })
             : undefined

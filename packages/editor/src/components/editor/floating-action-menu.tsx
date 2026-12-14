@@ -3,7 +3,6 @@
 import {
   type AnyNode,
   type AnyNodeId,
-  type CeilingNode,
   createSceneApi,
   emitter,
   type FenceNode,
@@ -21,7 +20,6 @@ import {
   type NodeQuickAction,
   nodeRegistry,
   runAsSingleSceneHistoryStep,
-  type SlabNode,
   sceneRegistry,
   summarizeSystemFor,
   useLiveNodeOverrides,
@@ -542,39 +540,11 @@ export function FloatingActionMenu() {
       e.stopPropagation()
       if (!(node && selectedId && (node.type === 'slab' || node.type === 'ceiling'))) return
 
-      const polygon = (node as SlabNode | CeilingNode).polygon
-      let cx = 0
-      let cz = 0
-      for (const [x, z] of polygon) {
-        cx += x
-        cz += z
-      }
-      cx /= polygon.length
-      cz /= polygon.length
-
-      const holeSize = 0.5
-      const newHole: Array<[number, number]> = [
-        [cx - holeSize, cz - holeSize],
-        [cx + holeSize, cz - holeSize],
-        [cx + holeSize, cz + holeSize],
-        [cx - holeSize, cz + holeSize],
-      ]
-      const surfaceNode = node as SlabNode | CeilingNode
-      const currentHoles = surfaceNode.holes || []
-      const currentMetadata = currentHoles.map(
-        (_, index) => surfaceNode.holeMetadata?.[index] ?? { source: 'manual' as const },
-      )
-      updateNode(selectedId as AnyNodeId, {
-        holes: [...currentHoles, newHole],
-        holeMetadata: [...currentMetadata, { source: 'manual' }],
-      })
-      useInteractionScope
-        .getState()
-        .begin(holeEditScope({ nodeId: selectedId, holeIndex: currentHoles.length }))
+      useInteractionScope.getState().begin(holeEditScope({ nodeId: selectedId, holeIndex: -1 }))
       // Re-assert selection so the node stays selected
       setSelection({ selectedIds: [selectedId] })
     },
-    [node, selectedId, updateNode, setSelection],
+    [node, selectedId, setSelection],
   )
 
   const handleDelete = useCallback(

@@ -1,6 +1,7 @@
 import {
   migrateLegacyWallAssemblies,
   type SceneQuarantine,
+  sanitizeItemAssetUrls,
   upgradeFamilies,
 } from '@pascal-app/core/scene-migrations'
 import { ANY_NODE_KINDS, AnyNode, AssetUrl, BaseNode, SceneMaterial } from '@pascal-app/core/schema'
@@ -139,8 +140,18 @@ export const apiGraphSchema = z
   })
   .transform((graph, ctx) => {
     try {
-      const migration = migrateLegacyWallAssemblies(graph.nodes)
-      return upgradeFamilies(migration.changed ? { ...graph, nodes: migration.nodes } : graph)
+      // `ItemNode` drops a thumbnail or floor-plan URL outside the allowlist
+      // rather than rejecting the node; clear the stored copy to match.
+      let sanitized = false
+      const nodes: Record<string, unknown> = {}
+      for (const [id, node] of Object.entries(graph.nodes)) {
+        nodes[id] = sanitizeItemAssetUrls(node)
+        if (nodes[id] !== node) sanitized = true
+      }
+      const migration = migrateLegacyWallAssemblies(sanitized ? nodes : graph.nodes)
+      return upgradeFamilies(
+        migration.changed || sanitized ? { ...graph, nodes: migration.nodes } : graph,
+      )
     } catch (error) {
       ctx.addIssue({
         code: 'custom',

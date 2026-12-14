@@ -293,6 +293,28 @@ describe('by hand: wrap, keep in step, unwrap', () => {
     expect(strayCornerClears(apply(cornerScene(90), windows), a.id)).toEqual({})
   })
 
+  test('rehosting clears both links even when the moved edge still reaches a wall end', () => {
+    const scene = cornerScene(90)
+    const { windows } = planCornerWindow(scene, { corner: [0, 0], width: 1.2 })
+    const [a, b] = windows as [WindowNode, WindowNode]
+    const other = WallNode.parse({
+      id: 'wall_other',
+      parentId: LEVEL,
+      start: [10, 0],
+      end: [14, 0],
+    })
+    const moved = { ...a, parentId: other.id, wallId: other.id }
+    const nodes = apply({ ...scene, [other.id]: other }, [moved, b])
+    expect(strayCornerClears(nodes, a.id)).toEqual({
+      [a.id]: { corner: undefined },
+      [b.id]: { corner: undefined },
+    })
+    const plain = { ...b, corner: undefined }
+    expect(strayCornerClears(apply(nodes, [plain]), a.id)).toEqual({
+      [a.id]: { corner: undefined },
+    })
+  })
+
   test('unwrapping keeps both windows, plain, ending at the corner', () => {
     const { windows } = planCornerWindow(cornerScene(90), { corner: [0, 0], width: 1.2 })
     const nodes = apply(cornerScene(90), windows)

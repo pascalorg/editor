@@ -25,7 +25,9 @@ import {
 } from '@pascal-app/core'
 import { ProceduralItemNode } from '@pascal-app/core/procedural-items'
 import {
+  PlacementFamilyTool as ItemTool,
   MoveRegistryNodeTool,
+  PlacementFamilyTool,
   sceneLayout,
   useEditor,
   type VisibleScene,
@@ -34,7 +36,7 @@ import {
 import { useViewer, WallSystem } from '@pascal-app/viewer'
 import { events, type RootStore, useThree } from '@react-three/fiber'
 import { act, type create } from '@react-three/test-renderer'
-import { Children, isValidElement, type ReactNode } from 'react'
+import { Children, isValidElement, type ReactElement, type ReactNode } from 'react'
 import {
   BoxGeometry,
   Group,
@@ -55,7 +57,6 @@ import useInteractionScope, {
   getMovingNode,
   useMovingNode,
 } from '../../../editor/src/store/use-interaction-scope'
-import ItemTool from '../item/tool'
 import {
   boxAsset as asset,
   CatalogMover,
@@ -65,6 +66,9 @@ import {
   SceneSystems,
   settle,
 } from './harness'
+
+export { RegistryActionContributions } from '../../../editor/src/components/editor/registry-action-contributions'
+export { FloorplanRegisteredToolLayer } from '../../../editor/src/components/editor-2d/floorplan-registered-tool-layer'
 
 export const site = SiteNode.parse({})
 export const building = BuildingNode.parse({ parentId: site.id })
@@ -143,15 +147,18 @@ export function Scene({
   const activeNode = useMovingNode()
   const source = child ?? activeNode
   const moving = useInteractionScope((s) => s.scope.kind === 'moving' || s.scope.kind === 'placing')
+  const family = source && nodeRegistry.get(source.type)?.placement
   const armed = useEditor((s) => s.mode === 'build' && s.tool === 'item')
   return (
     <>
       <LevelScene level={level} />
       <Grid />
       {menu && (plan ? <FloorplanRegistryActionMenu /> : <FloatingActionMenu />)}
-      {(panes?.plan ?? plan) && moving && <FloorplanRegistryMoveOverlay />}
+      {(panes?.plan ?? plan) && moving && !family && <FloorplanRegistryMoveOverlay />}
+      {moving && family && (panes ? panes.plan || panes.spatial : true) && <PlacementFamilyTool />}
       {fresh && armed && <ItemTool />}
       {moving &&
+        !family &&
         (panes?.spatial ?? !plan) &&
         source &&
         (source.type === 'item' ? (
@@ -192,6 +199,7 @@ export function seed(entries: AnyNode[], slab = false) {
     collections: {},
     installedPlugins: [],
   })
+  useScene.getState().invalidateHydration()
   if (slab) spatialGridManager.handleNodeCreated(support, level.id)
   useScene.temporal.getState().clear()
   useScene.temporal.getState().pause()
@@ -280,18 +288,21 @@ export function pointerDispatcher(side = false) {
       }),
   }
 }
-export function menuAction(
-  action: 'onDuplicate' | 'onMove' = 'onDuplicate',
-): ((event: { stopPropagation(): void }) => void) | undefined {
-  const search = (value: ReactNode): any => {
+export function selectedActionMenu(): ReactElement | undefined {
+  const search = (value: ReactNode): ReactElement | undefined => {
     for (const element of Children.toArray(value)) {
-      if (!isValidElement(element)) continue
-      if (element.type === NodeActionMenu) return (element.props as any)[action]
-      const child = search((element.props as any).children)
+      if (!isValidElement<{ children?: ReactNode }>(element)) continue
+      if (element.type === NodeActionMenu) return element
+      const child = search(element.props.children)
       if (child) return child
     }
   }
   return htmlChildren.map(search).filter(Boolean).at(-1)
+}
+export function menuAction(
+  action: 'onDuplicate' | 'onMove' = 'onDuplicate',
+): ((event: { stopPropagation(): void }) => void) | undefined {
+  return (selectedActionMenu()?.props as any)?.[action]
 }
 export function genericHost(declared = false) {
   const kind = 'plugin:browser-host'
