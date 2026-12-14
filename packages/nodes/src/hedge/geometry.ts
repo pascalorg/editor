@@ -1,8 +1,8 @@
 import type { GeometryContext, HedgeMesh, HedgeNode } from '@pascal-app/core'
 import { BufferAttribute, BufferGeometry, DoubleSide, Group, Mesh } from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
-import { hedgeGround, recordHedgeBuild, recordingGround } from './ground-probe'
-import { buildHedge } from './hedge-mesh'
+import { recordHedgeBuild } from './ground-probe'
+import { buildHedgeArrays, type HedgeArrays } from './hedge-arrays'
 import { hedgeCardMaterial, hedgeMaterial, hedgePlainCardMaterial } from './material'
 
 /**
@@ -37,14 +37,23 @@ export function buildHedgeGeometry(
   _shading?: unknown,
   textures = true,
 ): Group {
+  return assembleHedgeGeometry(buildHedgeArrays(hedge, ctx), hedge, ctx, _shading, textures)
+}
+
+/** `def.geometryOffThread.assemble`: a hedge's arrays as its meshes, in the finish shown now. */
+export function assembleHedgeGeometry(
+  arrays: HedgeArrays,
+  hedge: HedgeNode,
+  _ctx?: Partial<GeometryContext>,
+  _shading?: unknown,
+  textures = true,
+): Group {
   const group = new Group()
   group.name = 'hedge-geometry'
-  const ground = recordingGround(hedgeGround(hedge, ctx))
-  const { plan, meshes } = buildHedge(hedge, ground.read)
-  recordHedgeBuild(hedge, ground.probe)
+  recordHedgeBuild(hedge, arrays.probe)
   if (!textures)
     plain ??= new MeshStandardNodeMaterial({ color: '#b9c4ae', roughness: 0.95, side: DoubleSide })
-  meshes.forEach((data, index) => {
+  arrays.meshes.forEach((data, index) => {
     const material = !textures
       ? data.uv
         ? [plain as MeshStandardNodeMaterial, hedgePlainCardMaterial('#b9c4ae')]
@@ -59,6 +68,6 @@ export function buildHedgeGeometry(
     mesh.userData.hedgeBodyIndexCount = data.bodyIndexCount
     group.add(mesh)
   })
-  group.userData.hedge = { triangles: plan.estimate.triangles, gen: 1 }
+  group.userData.hedge = { triangles: arrays.triangles, gen: 1 }
   return group
 }

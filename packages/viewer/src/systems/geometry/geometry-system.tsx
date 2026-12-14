@@ -25,7 +25,7 @@ import { useViewerEngine } from '../../components/viewer/viewer-island'
 import { disposeObject3DResources } from '../../lib/dispose-object3d'
 import { applyElementGroupTransform } from '../../lib/element-group-transform'
 import { sameGeometryShape } from '../../lib/geometry-shape-hash'
-import { readPlainWorkerGeometry } from '../../lib/geometry-workers'
+import { readKindWorkerGeometry, readPlainWorkerGeometry } from '../../lib/geometry-workers'
 import {
   type ColorPreset,
   createSurfaceRoleMaterial,
@@ -306,29 +306,64 @@ export const GeometrySystem = () => {
         continue
       }
       if (workerResult) noteLevelBaseConsumer(node.type)
-      const built = workerResult
-        ? (plainGeometryToObject3D(workerResult, node.id, {
-            materials: sceneMaterials,
-            shading,
-            textures,
-            colorPreset,
-            sceneTheme,
-          }) as Group)
-        : timeSpan(
+      // A kind that builds on its own worker: the replica answers for the committed scene, and for
+      // a live edit of this node alone, sent along; any other live edit is built here.
+      const offThread =
+        def.geometryOffThread && !workerResult && onlyOwnLiveEdit(id)
+          ? readKindWorkerGeometry(
+              id,
+              effectiveNode === node ? '' : JSON.stringify(effectiveNode),
+              def.geometryOffThread.worker,
+              { nodeId: id, override: effectiveNode === node ? undefined : effectiveNode },
+            )
+          : undefined
+      if (offThread === 'pending') {
+        builtGeometryKeyRef.current.delete(id)
+        continue
+      }
+      const built = offThread
+        ? (timeSpan(
             'geometry',
             () =>
-              (
-                builder as (
-                  n: AnyNode,
-                  c: GeometryContext,
-                  shading: RenderShading,
-                  textures: boolean,
-                  colorPreset: ColorPreset,
-                  sceneTheme: string,
-                ) => { children: unknown[] }
-              )(effectiveNode, ctx, shading, textures, colorPreset, sceneTheme) as unknown as Group,
-            { name: `geometry:${node.type}`, properties: [['node', id]] },
-          )
+              def.geometryOffThread!.assemble(
+                offThread.output,
+                (offThread.input as { override?: AnyNode }).override ?? node,
+                ctx,
+                shading,
+                textures,
+              ),
+            { name: `geometry:${node.type}:assemble`, properties: [['node', id]] },
+          ) as unknown as Group)
+        : workerResult
+          ? (plainGeometryToObject3D(workerResult, node.id, {
+              materials: sceneMaterials,
+              shading,
+              textures,
+              colorPreset,
+              sceneTheme,
+            }) as Group)
+          : timeSpan(
+              'geometry',
+              () =>
+                (
+                  builder as (
+                    n: AnyNode,
+                    c: GeometryContext,
+                    shading: RenderShading,
+                    textures: boolean,
+                    colorPreset: ColorPreset,
+                    sceneTheme: string,
+                  ) => { children: unknown[] }
+                )(
+                  effectiveNode,
+                  ctx,
+                  shading,
+                  textures,
+                  colorPreset,
+                  sceneTheme,
+                ) as unknown as Group,
+              { name: `geometry:${node.type}`, properties: [['node', id]] },
+            )
 
       if (!textures && def.surfaceRole) {
         applyDefaultSurfaceRole(built, def.surfaceRole, colorPreset, sceneTheme)
@@ -354,6 +389,11 @@ export const GeometrySystem = () => {
       // tick, R3F wouldn't re-apply the props, leaving the group stuck at
       // origin. Geometry builders are expected to emit local-space children.
 
+      // An answer to inputs since moved on: shown meanwhile, and the node stays dirty for its own.
+      if (offThread && !offThread.current) {
+        builtGeometryKeyRef.current.delete(id)
+        continue
+      }
       liveBuildIds.current.delete(id as AnyNodeId)
       if (dirtyNodes.has(id)) clearDirty(id as AnyNodeId)
       if (cover) {
@@ -365,6 +405,17 @@ export const GeometrySystem = () => {
   }, 2)
 
   return null
+}
+
+/** No live edit is under way but this node's own, so a worker's replica sees the rest as it is. */
+function onlyOwnLiveEdit(id: string): boolean {
+  const { overrides } = useLiveNodeOverrides.getState()
+  return (
+    (overrides.size === 0 || (overrides.size === 1 && overrides.has(id as AnyNodeId))) &&
+    !useLiveTransforms.getState().transforms.size &&
+    !useLiveTerrain.getState().strokes.size &&
+    !useLiveTerrain.getState().remoteStrokes.size
+  )
 }
 
 function liveChildOverrideKey(node: AnyNode): string {

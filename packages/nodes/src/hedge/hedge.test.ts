@@ -22,6 +22,7 @@ import {
   useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
+import { SceneDocument } from '@pascal-app/core/document'
 import { Mesh, PerspectiveCamera, Scene } from 'three'
 import { WebGPURenderer } from 'three/webgpu'
 import { siteKindsOnChangedGround } from '../shared/site-ground-invalidation'
@@ -30,6 +31,7 @@ import { buildHedgeFloorplan } from './floorplan'
 import { hedgeFloorplanMoveTarget } from './floorplan-move'
 import { buildHedgeGeometry } from './geometry'
 import { clearHedgeProbes, hedgeGeometryKey } from './ground-probe'
+import { buildHedgeArrays, buildHedgeArraysOn, hedgeArrayTransfers } from './hedge-arrays'
 import { buildHedge } from './hedge-mesh'
 import { HEDGE_LEAF_ATLAS_WEBP } from './leaf-atlas-data'
 import { hedgeCardMaterial, hedgeMaterial } from './material'
@@ -842,6 +844,38 @@ describe('the ground under a hedge', () => {
     expect(hedgesOnChangedGround(scene({ [otherSlab.id]: otherSlab }), first.parts).dirty).toEqual([
       other.id,
     ])
+  })
+
+  test('a worker grows from its replica the very hedge the editor grows, dragged or not', () => {
+    const document = new SceneDocument()
+    document.transact({ origin: 'local', history: 'record' }, (tx) =>
+      tx.createNodes([site, building, level, slab, node].map((each) => ({ node: each }))),
+    )
+    const nodes = document.view().nodes as Record<string, AnyNode>
+    // As the geometry system hands a build its context.
+    const context = {
+      sceneNodes: nodes,
+      parent: nodes[site.id],
+      resolve: (id: AnyNodeId) => nodes[id],
+    } as never
+    const here = buildHedgeArrays(node, context)
+    // The slab under it lifts it: the ground is no flat stand-in.
+    expect(here.probe.answers.some((answer) => answer === 0.7)).toBe(true)
+    expect(buildHedgeArraysOn(document, { nodeId: node.id as AnyNodeId })).toEqual(here)
+    const dragged = HedgeNode.parse({
+      ...node,
+      path: [
+        [0, 0],
+        [6, 1.5],
+      ],
+    })
+    expect(
+      buildHedgeArraysOn(document, { nodeId: node.id as AnyNodeId, override: dragged }),
+    ).toEqual(buildHedgeArrays(dragged, context))
+    // Every buffer crosses once, so a transfer never names one twice.
+    const transfers = hedgeArrayTransfers(here)
+    expect(new Set(transfers).size).toBe(transfers.length)
+    expect(transfers.length).toBeGreaterThan(0)
   })
 
   test('a Site edit that leaves the ground under a hedge alone keeps its meshes', () => {

@@ -2,8 +2,10 @@ import { HedgeNode, storedPlacementFrame } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildHedgeFloorplan } from './floorplan'
-import { buildHedgeGeometry } from './geometry'
+import { assembleHedgeGeometry, buildHedgeGeometry } from './geometry'
 import { hedgeGeometryKey } from './ground-probe'
+import type { HedgeArrays } from './hedge-arrays'
+import { createHedgeWorker } from './hedge-worker'
 
 /**
  * Hedge: a planted run along a line on the Site's ground. Its form is derived from its line, its
@@ -43,6 +45,13 @@ export const hedgeRenderDefinition: NodeRenderDefinition<typeof HedgeNode> & { k
     surfaces: { hosting: false },
   },
   geometry: buildHedgeGeometry,
+  // A long hedge takes tens of milliseconds to grow: workers grow it, and loading many or
+  // dragging one leaves the editor free; the meshes come out the same as `geometry`'s.
+  geometryOffThread: {
+    worker: createHedgeWorker,
+    assemble: (output, node, ctx, shading, textures) =>
+      assembleHedgeGeometry(output as HedgeArrays, node, ctx, shading, textures),
+  },
   // A Site edit dirties every hedge on it; one the edit leaves standing as it was keeps its meshes.
   geometryKey: hedgeGeometryKey,
   geometryChildTypes: [],

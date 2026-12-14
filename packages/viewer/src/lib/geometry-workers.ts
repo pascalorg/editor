@@ -1,5 +1,6 @@
 import {
   DocumentWorkerPool,
+  type DocumentWorkerPort,
   documentWorkerCount,
   type SceneDocument,
 } from '@pascal-app/core/document'
@@ -16,6 +17,20 @@ import type {
  * legacy loads advance about 8 builds per frame.
  */
 export const WORKER_MAX_PENDING = 128
+/** How long a kind's geometry waits for its new worker pool before building on the main thread. */
+const KIND_POOL_START_WAIT_MS = 1500
+
+const workerCount = () =>
+  Math.max(
+    1,
+    Math.floor(
+      documentWorkerCount(typeof navigator === 'undefined' ? 4 : navigator.hardwareConcurrency) / 2,
+    ),
+  )
+
+type KindJob = { key: string; input: unknown; output?: unknown; done?: boolean; failed?: boolean }
+/** A kind worker's answer, the input it answered, and whether that input is the one asked now. */
+export type KindWorkerAnswer = { output: unknown; input: unknown; current: boolean }
 
 let active: ReturnType<typeof connectGeometryWorkers> | undefined
 export function connectGeometryWorkers(document: SceneDocument, wake: () => void) {
@@ -25,17 +40,83 @@ export function connectGeometryWorkers(document: SceneDocument, wake: () => void
       new Worker(new URL('../systems/geometry/legacy.worker.js', import.meta.url), {
         type: 'module',
       }),
-    Math.max(
-      1,
-      Math.floor(
-        documentWorkerCount(typeof navigator === 'undefined' ? 4 : navigator.hardwareConcurrency) /
-          2,
-      ),
-    ),
+    workerCount(),
   )
+
   const requests = new Map<string, { key: string; output?: LegacyWorkerOutput; failed?: boolean }>()
+  const kindPools = new Map<() => DocumentWorkerPort, DocumentWorkerPool<unknown, unknown>>()
+  const kindJobs = new Map<string, KindJob>()
+  const kindPoolStarts = new WeakMap<object, number>()
+  let wakeQueued = false
+  /** A pool still starting answers nothing yet: look again shortly, as no job will wake us. */
+  const wakeSoon = () => {
+    if (wakeQueued) return
+    wakeQueued = true
+    setTimeout(() => {
+      wakeQueued = false
+      wake()
+    }, 50)
+  }
   const service = {
     pool,
+    kindPools: () => [...kindPools.values()],
+    /**
+     * One job a node at a time. A node whose inputs move on while its job is out (a drag) waits
+     * for that job, is shown what it answered, and is asked again with its inputs as they are now.
+     */
+    kind(
+      id: string,
+      key: string,
+      create: () => DocumentWorkerPort,
+      input: unknown,
+    ): KindWorkerAnswer | 'pending' | undefined {
+      let kindPool = kindPools.get(create)
+      if (!kindPool) {
+        kindPool = new DocumentWorkerPool<unknown, unknown>(document, create, workerCount())
+        kindPools.set(create, kindPool)
+        kindPoolStarts.set(kindPool, performance.now())
+      }
+      if (!kindPool.available || !document.get(id as never)) return undefined
+      if (!kindPool.ready) {
+        // Briefly, a load waits for its workers rather than building everything here first; a
+        // pool slower to start than that leaves the main thread building until it answers.
+        if (performance.now() - (kindPoolStarts.get(kindPool) ?? 0) > KIND_POOL_START_WAIT_MS)
+          return undefined
+        wakeSoon()
+        return 'pending'
+      }
+      const revision = document.revision()
+      key = `${revision.epoch}:${revision.sequence}:${key}`
+      const job = kindJobs.get(id)
+      if (job && !job.done) return 'pending'
+      if (job?.key === key) {
+        kindJobs.delete(id)
+        return job.failed ? undefined : { output: job.output, input: job.input, current: true }
+      }
+      if (kindPool.pending >= WORKER_MAX_PENDING) return 'pending'
+      const next: KindJob = { key, input }
+      kindJobs.set(id, next)
+      void kindPool.run(input).then(
+        (output) => {
+          next.output = output
+          next.done = true
+          wake()
+        },
+        (error) => {
+          // A result built on a scene since edited is asked for again, not given up on.
+          if (error instanceof Error && error.name === 'StaleWorkerResultError') {
+            if (kindJobs.get(id) === next) kindJobs.delete(id)
+          } else {
+            next.failed = true
+            next.done = true
+          }
+          wake()
+        },
+      )
+      return job && !job.failed
+        ? { output: job.output, input: job.input, current: false }
+        : 'pending'
+    },
     pending(id: string): boolean {
       if (!pool.available || !document.get(id as never)) return false
       const request = requests.get(id)
@@ -90,11 +171,23 @@ export function connectGeometryWorkers(document: SceneDocument, wake: () => void
     dispose() {
       pool.dispose()
       requests.clear()
+      for (const kindPool of kindPools.values()) kindPool.dispose()
+      kindPools.clear()
+      kindJobs.clear()
       if (active === service) active = undefined
     },
   }
   active = service
   return service
+}
+/** def.geometryOffThread's worker, asked for a node under the key of its current inputs. */
+export function readKindWorkerGeometry(
+  id: string,
+  key: string,
+  create: () => DocumentWorkerPort,
+  input: unknown,
+) {
+  return active?.kind(id, key, create, input)
 }
 export function readWorkerGeometry(id: string, key: string, input: LegacyWorkerRequest) {
   return active?.read(id, key, input)

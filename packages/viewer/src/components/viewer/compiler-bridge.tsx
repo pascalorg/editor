@@ -198,6 +198,7 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
       pages: engine.compiler.pages.size,
       legacyPool: geometryWorkers ? poolCensus(geometryWorkers.pool as never) : null,
       builderPools: [...workers.values()].map((pool) => poolCensus(pool as never)),
+      kindPools: geometryWorkers?.kindPools().map((pool) => poolCensus(pool)) ?? [],
     }))
     const stopPlainReader = connectPlainWorkerReader((nodeId, create) => {
       if (typeof Worker === 'undefined' || !document.get(nodeId)) return undefined

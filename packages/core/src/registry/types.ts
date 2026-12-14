@@ -1307,6 +1307,24 @@ export type NodeDefinition<S extends ZodObject<any>> = {
   geometry?: (node: z.infer<S>, ctx: GeometryContext) => Object3D
   /** Optional plain-buffer worker implementing the document geometry request protocol. */
   geometryWorker?: () => import('../document/worker').DocumentWorkerPort
+  /**
+   * Runs `geometry`'s costly part on a document worker, for kinds whose builders own renderer
+   * materials and so cannot answer with plain buffers. The worker answers a
+   * `GeometryWorkerRequest` (its replica scene, the node or its live `override`) with whatever
+   * `assemble` turns, on the main thread, into the `Object3D` that `geometry` would have built
+   * from the same scene. While a job is out the node keeps its meshes; `geometry` stands in when
+   * no worker can answer (no `Worker`, a failed pool, a live edit elsewhere the replica lacks).
+   */
+  geometryOffThread?: {
+    worker: () => import('../document/worker').DocumentWorkerPort
+    assemble: (
+      output: unknown,
+      node: z.infer<S>,
+      ctx: GeometryContext,
+      shading?: unknown,
+      textures?: boolean,
+    ) => Object3D
+  }
   /** Static asset adapter. Null leaves animated or unsupported assets on the renderer island. */
   compiledAsset?: {
     eligible: (node: z.infer<S>) => boolean
