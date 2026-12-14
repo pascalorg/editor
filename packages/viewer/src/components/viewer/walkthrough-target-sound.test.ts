@@ -54,7 +54,9 @@ afterEach(() => {
 
 test('closing a mechanism that reports when it lands swings, then latches when it settles', async () => {
   const gate = openable(true)
+  // E: the sound, then the switch, as the walkthrough runs them.
   playTargetSound({ id: gate.id as AnyNodeId, type: 'mechanism' } as never)
+  useInteractive.getState().setMechanism(gate.id as AnyNodeId, false)
   expect(sounds).toEqual(['door-swing'])
 
   emitter.emit('mechanism:settled', { nodeId: 'other_1' as AnyNodeId })
@@ -70,4 +72,36 @@ test('a mechanism that does not report its landing still closes with one sound a
   const other = openable(false)
   playTargetSound({ id: other.id as AnyNodeId, type: 'mechanism' } as never)
   expect(sounds).toEqual(['door-close'])
+})
+
+test('a close sent back open before it lands never latches', async () => {
+  const gate = openable(true)
+  const target = { id: gate.id as AnyNodeId, type: 'mechanism' } as never
+  playTargetSound(target)
+  useInteractive.getState().setMechanism(gate.id as AnyNodeId, false)
+  // E again before the leaves land: they swing open.
+  playTargetSound(target)
+  useInteractive.getState().setMechanism(gate.id as AnyNodeId, true)
+  expect(sounds).toEqual(['door-swing', 'door-open'])
+
+  emitter.emit('mechanism:settled', { nodeId: gate.id as AnyNodeId })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(sounds).toEqual(['door-swing', 'door-open'])
+})
+
+test('close, open, close before landing: one latch, when the last close lands', async () => {
+  const gate = openable(true)
+  const target = { id: gate.id as AnyNodeId, type: 'mechanism' } as never
+  const press = (on: boolean) => {
+    playTargetSound(target)
+    useInteractive.getState().setMechanism(gate.id as AnyNodeId, on)
+  }
+  press(false)
+  press(true)
+  press(false)
+  expect(sounds).toEqual(['door-swing', 'door-open', 'door-swing'])
+
+  emitter.emit('mechanism:settled', { nodeId: gate.id as AnyNodeId })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(sounds).toEqual(['door-swing', 'door-open', 'door-swing', 'door-close'])
 })

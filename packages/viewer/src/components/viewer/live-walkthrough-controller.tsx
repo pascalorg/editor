@@ -437,6 +437,9 @@ function resolveHudInteract(target: FirstPersonInteractableTarget | null): Walkt
   return { label: node.name || 'door', verb: isOpen ? 'close' : 'open' }
 }
 
+/** The latest close of each mechanism whose latch waits for its parts to land. */
+const pendingMechanismLatches = new Map<string, object>()
+
 /** E plays what the viewer's callout plays for the same door, window or switch. */
 export function playTargetSound(target: FirstPersonInteractableTarget) {
   const verb = resolveHudInteract(target)?.verb
@@ -458,19 +461,34 @@ export function playTargetSound(target: FirstPersonInteractableTarget) {
   else if (node?.type === 'door' && node.doorType?.startsWith('garage-')) sound = 'garage'
   else if (node?.type === 'window') sound = verb === 'open' ? 'window-open' : 'window-close'
   else sound = verb === 'open' ? 'door-open' : 'door-close'
-  // A built-in leaf or sash, or a mechanism that reports when its parts land (a gate's leaves),
-  // swings shut, then latches on the frame it lands.
+  // A built-in leaf or sash swings shut, then latches on the frame it lands.
   if (
     (sound === 'door-close' || sound === 'window-close') &&
-    node &&
-    (target.type === 'door' ||
-      target.type === 'window' ||
-      (target.type === 'mechanism' && nodeMechanism(node)?.settles === true))
+    (target.type === 'door' || target.type === 'window') &&
+    node
   ) {
     emitter.emit('interaction:sound', sound === 'door-close' ? 'door-swing' : 'window-swing')
     void openingSettled(node).then(() => emitter.emit('interaction:sound', sound))
     return
   }
+  // So does a mechanism that reports when its parts land (a gate's leaves), unless another E
+  // has sent them elsewhere before they land: only the latest close, still closed, latches.
+  const mechanism = node && target.type === 'mechanism' ? nodeMechanism(node) : undefined
+  if (sound === 'door-close' && node && mechanism?.settles === true) {
+    const close = {}
+    pendingMechanismLatches.set(node.id, close)
+    emitter.emit('interaction:sound', 'door-swing')
+    void openingSettled(node).then(() => {
+      if (pendingMechanismLatches.get(node.id) !== close) return
+      pendingMechanismLatches.delete(node.id)
+      const current = useScene.getState().nodes[node.id as AnyNodeId]
+      if (current && !mechanism.isOn(current, useInteractive.getState()))
+        emitter.emit('interaction:sound', sound)
+    })
+    return
+  }
+  // Any other press supersedes a close still waiting for its parts.
+  if (node) pendingMechanismLatches.delete(node.id)
   emitter.emit('interaction:sound', sound)
 }
 

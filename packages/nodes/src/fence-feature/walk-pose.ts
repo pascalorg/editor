@@ -74,6 +74,9 @@ function startSwing(gate: FenceGateNode, to: number) {
   if (Math.abs(to - from) < 1e-6) {
     swings.delete(id)
     if (to === savedAngle(gate)) poses.delete(id)
+    // Already where it was sent: it reports at rest on the next frame, as a landed swing does.
+    settling.set(id, MAX_GATE_SETTLE_FRAMES)
+    requestViewerFrame('fence-gate')
     return
   }
   swings.set(id, {

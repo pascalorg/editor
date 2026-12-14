@@ -237,6 +237,15 @@ describe('a fence gate in the walkthrough', () => {
     expect(isFenceGateOn(gate(), useInteractive.getState())).toBe(true)
   })
 
+  test('a switch that moves nothing still reports the gate at rest', () => {
+    // Saved closed and switched closed: no swing, but whoever waits for it hears it land.
+    useInteractive.getState().setMechanism(closedGate.id as AnyNodeId, false)
+    expect(isFenceGateSwinging(closedGate.id)).toBe(false)
+    expect(settled).toEqual([])
+    runFrames(1)
+    expect(settled).toEqual([closedGate.id])
+  })
+
   test('the editor action menu leaves its button to the gate', () => {
     expect(nodeMechanism(gate())?.actionMenu).toBe(false)
   })
