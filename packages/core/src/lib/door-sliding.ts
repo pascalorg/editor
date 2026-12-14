@@ -10,6 +10,7 @@ import {
   doorSlidingStyle,
   isOutboardSlidingStyle,
 } from '../schema/nodes/door'
+import { OPENING_CASING_PROUD } from '../schema/nodes/opening-types'
 import { type DoorOpeningInput, getDoorOpeningSize } from './door-opening'
 
 /** How far each outboard leaf laps the next one toward its parking side, and the jamb (m). */
@@ -266,7 +267,8 @@ export function getSlidingRail(
  * The visible part of an automatic sliding door's operator, or null (no operator, or a hidden one).
  * - exposed, in the reveal: a box filling the cutout's head, across the whole cutout and the wall
  *   depth, standing proud of the front face far enough to cover the track stack;
- * - exposed, on the wall face: a box on the face right over the leaves, as long as the rail;
+ * - exposed, on the wall face: a box on the face right over the leaves, as long as the rail, its
+ *   back off the face by a casing's projection so it clears the casing there;
  * - flush: the operator is in the structure; a cover strip shows over the leaf tops, in front of
  *   the stack, as long as the rail.
  */
@@ -294,7 +296,8 @@ export function getDoorOperatorBox(
       back: stack.front,
       front: stack.front + 0.01,
     }
-  // An exposed box reaches the wall's face: it sits on it, or fills the cutout's head through it.
+  // An exposed box reaches the wall's face: it stands on it, clear of a casing there, or fills
+  // the cutout's head through it.
   const walls = doorWallFaces(door, depth)
   const front = Math.max(walls.front, stack.front + OPERATOR_BOX_CLEARANCE)
   if (doorMounting(door) === 'face')
@@ -303,8 +306,8 @@ export function getDoorOperatorBox(
       ...rail,
       bottom: stack.top,
       top: stack.top + doorOperatorHeight(door),
-      back: walls.front,
-      front,
+      back: walls.front + OPENING_CASING_PROUD,
+      front: Math.max(front, walls.front + OPENING_CASING_PROUD),
     }
   const size = getDoorOpeningSize(door)
   return {

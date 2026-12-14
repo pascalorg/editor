@@ -1,7 +1,7 @@
 // @ts-expect-error — bun:test is provided by the Bun runtime; viewer does not
 // depend on @types/bun so the import type is unresolved at compile time.
 import { describe, expect, test } from 'bun:test'
-import { DoorNode, doorSlots } from '@pascal-app/core'
+import { DoorNode, doorSlots, OPENING_CASING_PROUD } from '@pascal-app/core'
 import { doorStyleLook } from '@pascal-app/core/building'
 import * as THREE from 'three'
 import { buildDoorPreviewMesh, poseDoorMovingParts } from '../../index'
@@ -52,7 +52,8 @@ describe('operator box', () => {
     const box = bounds(mesh.getObjectByName('door-operator-box')!)
     expect(box.min.y).toBeCloseTo(bottom + 2.1 + 0.05, 6)
     expect(box.max.y).toBeCloseTo(bottom + 2.1 + 0.05 + 0.2, 6)
-    expect(box.min.z).toBeCloseTo(0.05, 6)
+    // Off the wall face by a casing's projection, clear of the casing there.
+    expect(box.min.z).toBeCloseTo(0.05 + OPENING_CASING_PROUD, 6)
     // As long as the rail: the leaves parked open on the wall beside the opening.
     expect(box.max.x - box.min.x).toBeGreaterThan(2 * 1.1)
     const leaf = bounds(mesh.getObjectByName('door-sliding-leaf-left-1')!)

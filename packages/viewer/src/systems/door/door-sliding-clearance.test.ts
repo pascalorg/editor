@@ -168,3 +168,40 @@ describe('face-mounted leaves stand in front of the wall face', () => {
     expect(boxOf(leaf).min.z).toBeGreaterThanOrEqual(0.15 + 0.02 - EPS)
   })
 })
+
+describe('a face-mounted operator box clears the casing on its face', () => {
+  for (const [variant, over] of Object.entries(VARIANTS))
+    test(`${variant}: the box does not cut the casing head or legs`, () => {
+      const crossings: string[] = []
+      for (const mountingOverlap of [0, 0.05, 0.15])
+        for (const transomHeight of [0, 0.3]) {
+          const door = DoorNode.parse({
+            doorType: 'sliding',
+            height: 2.1,
+            frameThickness: 0.05,
+            mounting: 'face',
+            mountingOverlap,
+            transomHeight,
+            operator: 'exposed',
+            casingFaceA: true,
+            casingFaceB: true,
+            handle: false,
+            ...over,
+          })
+          const root = buildDoorDraft(door, { wallThickness: 0.2, casingHost: { thickness: 0.2 } })
+          const box = faceParts(root).find((part) => part.name === 'door-operator-box')!
+          const casings: THREE.Mesh[] = []
+          root.traverse((part) => {
+            if (part instanceof THREE.Mesh && String(part.userData.slotId).startsWith('casing-'))
+              casings.push(part)
+          })
+          expect(casings.length).toBeGreaterThan(0)
+          for (const casing of casings)
+            if (crosses(boxOf(box), boxOf(casing)))
+              crossings.push(
+                `overlap ${mountingOverlap}, transom ${transomHeight}: ${casing.userData.slotId}`,
+              )
+        }
+      expect([...new Set(crossings)]).toEqual([])
+    })
+})

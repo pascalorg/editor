@@ -8,6 +8,7 @@ import {
   getDoorOpeningSize,
   getDoorOperatorBox,
   getSlidingLeaves,
+  OPENING_CASING_PROUD,
   OPERATOR_BOX_CLEARANCE,
   OPERATOR_COVER_HEIGHT,
   SLIDING_LEAF_DEPTH,
@@ -139,7 +140,8 @@ describe('operator box', () => {
     expect(box.right).toBeCloseTo(Math.max(...edges), 9)
     expect(box.bottom).toBeCloseTo(2.1 + 0.05, 9)
     expect(box.top).toBeCloseTo(2.1 + 0.05 + 0.15, 9)
-    expect(box.back).toBe(FRAME_DEPTH / 2)
+    // Off the wall face by a casing's projection, clear of the casing there.
+    expect(box.back).toBeCloseTo(FRAME_DEPTH / 2 + OPENING_CASING_PROUD, 9)
     expect(box.front).toBeCloseTo(
       slidingTrackZ(door, 1, DEPTH) + SLIDING_LEAF_DEPTH / 2 + OPERATOR_BOX_CLEARANCE,
       9,

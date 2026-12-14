@@ -5,6 +5,7 @@ import {
   type GeometryContext,
   getDoorOpeningSize,
   LevelNode,
+  OPENING_CASING_PROUD,
   openingHostFacing,
   registerNode,
   useLiveNodeOverrides,
@@ -462,7 +463,8 @@ describe('automatic sliding door plan symbol', () => {
   test('a face-mounted door draws its leaves and box in front of the wall face', () => {
     const geometry = buildDoor({ ...biParting, operator: 'exposed', mounting: 'face' })
     const [box] = polygons(operatorOutline(geometry), true)
-    expect(box!.minZ).toBeCloseTo(0.1, 6)
+    // Off the 0.2 m wall's face by a casing's projection.
+    expect(box!.minZ).toBeCloseTo(0.1 + OPENING_CASING_PROUD, 6)
     for (const leaf of leaves(geometry, false)) expect(leaf.minZ).toBeGreaterThan(0.1)
   })
 
@@ -476,7 +478,7 @@ describe('automatic sliding door plan symbol', () => {
       frameDepth: 0.07,
     })
     const [box] = polygons(operatorOutline(face), true)
-    expect(box!.minZ).toBeCloseTo(0.1, 6)
+    expect(box!.minZ).toBeCloseTo(0.1 + OPENING_CASING_PROUD, 6)
     for (const leaf of leaves(face, false)) expect(leaf.minZ).toBeGreaterThanOrEqual(0.12 - 1e-6)
     // In the reveal the leaves stand 1 cm off the frame's face, as the 3D door has them.
     const reveal = buildDoor({ ...biParting, frameDepth: 0.07 })
