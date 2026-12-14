@@ -67,16 +67,20 @@ function targetAngle(gate: FenceGateNode, on: boolean | undefined): number {
   return isSavedOpen(gate) ? savedAngle(gate) : OPEN_ANGLE
 }
 
-function startSwing(gate: FenceGateNode, to: number) {
+/** `reportAtRest`: a switch sent it, and whoever waits for that hears it land even if it can't move. */
+function startSwing(gate: FenceGateNode, to: number, reportAtRest: boolean) {
   const id = gate.id as AnyNodeId
   const from = displayedFenceGateAngle(gate)
   settling.delete(id)
   if (Math.abs(to - from) < 1e-6) {
     swings.delete(id)
     if (to === savedAngle(gate)) poses.delete(id)
-    // Already where it was sent: it reports at rest on the next frame, as a landed swing does.
-    settling.set(id, MAX_GATE_SETTLE_FRAMES)
-    requestViewerFrame('fence-gate')
+    // Already where its switch sent it: it reports at rest on the next frame, as a landed swing
+    // does. A switch taken away (a saved edit taking the gate back) sends nothing to wait for.
+    if (reportAtRest) {
+      settling.set(id, MAX_GATE_SETTLE_FRAMES)
+      requestViewerFrame('fence-gate')
+    }
     return
   }
   swings.set(id, {
@@ -106,7 +110,7 @@ function followSwitches(state: InteractiveState, previous: InteractiveState) {
     const on = state.mechanisms[id]
     if (on === previous.mechanisms[id]) continue
     const gate = nodes[id]
-    if (isGate(gate)) startSwing(gate, targetAngle(gate, on))
+    if (isGate(gate)) startSwing(gate, targetAngle(gate, on), on !== undefined)
   }
 }
 
@@ -170,6 +174,11 @@ export function stepFenceGatePoses(now: number) {
   if (swings.size > 0) requestViewerFrame('fence-gate')
 
   for (const [id, framesLeft] of settling) {
+    // A gate removed meanwhile has nothing left to land.
+    if (!isGate(scene.nodes[id])) {
+      settling.delete(id)
+      continue
+    }
     if (scene.dirtyNodes.has(id) && framesLeft > 1) {
       settling.set(id, framesLeft - 1)
       continue

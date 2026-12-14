@@ -178,9 +178,14 @@ describe('a fence gate in the walkthrough', () => {
     runFrames(50)
     expect(useInteractive.getState().mechanisms[closedGate.id as AnyNodeId]).toBe(true)
 
+    expect(settled).toEqual([closedGate.id])
+
     useScene.getState().updateNode(closedGate.id as AnyNodeId, { openAngle: 30 } as Partial<AnyNode>)
     expect(useInteractive.getState().mechanisms[closedGate.id as AnyNodeId]).toBeUndefined()
     expect(displayedFenceGateAngle(gate())).toBe(30)
+    // Taken back, not sent anywhere: nothing lands, so nothing reports landing.
+    runFrames(5)
+    expect(settled).toEqual([closedGate.id])
   })
 
   test('it leaves the static batch while it swings, and joins it again when it lands', () => {
@@ -244,6 +249,15 @@ describe('a fence gate in the walkthrough', () => {
     expect(settled).toEqual([])
     runFrames(1)
     expect(settled).toEqual([closedGate.id])
+  })
+
+  test('a gate removed before it reports at rest never does', () => {
+    useInteractive.getState().setMechanism(closedGate.id as AnyNodeId, false)
+    useScene.setState({
+      nodes: { [fence.id]: { ...fence, children: [] } },
+    } as never)
+    runFrames(3, { rebuild: false })
+    expect(settled).toEqual([])
   })
 
   test('the editor action menu leaves its button to the gate', () => {
