@@ -31,7 +31,7 @@ import { Mesh, PerspectiveCamera, Scene } from 'three'
 import { WebGPURenderer } from 'three/webgpu'
 import { siteKindsOnChangedGround } from '../shared/site-ground-invalidation'
 import { hedgeDefinition } from './definition'
-import { extendedHedge } from './draft'
+import { extendedHedge, nearestHedgeEnd } from './draft'
 import { buildHedgeFloorplan } from './floorplan'
 import { hedgeFloorplanMoveTarget } from './floorplan-move'
 import { buildHedgeGeometry } from './geometry'
@@ -620,6 +620,44 @@ describe('a hedge’s meshes', () => {
       .getAttributesArray()
       .map((attribute: { name: string }) => attribute.name)
     expect(attributes.sort()).toEqual(['color', 'normal', 'position'])
+  })
+})
+
+describe('drawing near a hedge’s end', () => {
+  test('snaps onto the nearest open end within reach, never a closed hedge’s', () => {
+    const open = hedge()
+    const other = hedge({
+      id: 'hedge_other' as HedgeNode['id'],
+      path: [
+        [8.2, 0],
+        [8.2, 5],
+      ],
+    })
+    const loop = hedge({
+      id: 'hedge_loop' as HedgeNode['id'],
+      path: [
+        [0, 0.1],
+        [3, 3],
+        [-3, 3],
+      ],
+      closed: true,
+    })
+    const nodes = { [open.id]: open, [other.id]: other, [loop.id]: loop }
+    expect(nearestHedgeEnd(nodes, [0.1, 0.05])).toEqual({
+      id: open.id,
+      atStart: true,
+      point: [0, 0],
+    })
+    // Between two ends, the nearer one wins.
+    expect(nearestHedgeEnd(nodes, [8.15, 0])?.id).toBe(other.id)
+    expect(nearestHedgeEnd(nodes, [7.95, 0])).toEqual({
+      id: open.id,
+      atStart: false,
+      point: [8, 0],
+    })
+    // Out of reach, or the hedge being drawn on itself: no end.
+    expect(nearestHedgeEnd(nodes, [1, 1])).toBeNull()
+    expect(nearestHedgeEnd(nodes, [0.1, 0], open.id)).toBeNull()
   })
 })
 

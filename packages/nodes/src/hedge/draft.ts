@@ -1,9 +1,16 @@
 'use client'
 
-import { type AnyNodeId, HedgeNode, hedgeCentreline, type SceneApi } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  HedgeNode,
+  hedgeCentreline,
+  type SceneApi,
+} from '@pascal-app/core'
 import {
   isAngleSnapActive,
   isGridSnapActive,
+  isMagneticSnapActive,
   isTypingTarget,
   markToolCancelConsumed,
   useEditor,
@@ -20,23 +27,31 @@ type Extension = { id: HedgeNode['id']; atStart: boolean }
 type Draft = {
   points: Point[]
   hover: Point | null
+  /** The open hedge end the pointer has snapped onto, marked with a ring as a fence's end is. */
+  end: Point | null
   error: string | null
   extend: Extension | null
 }
 
 /** A click this close to the last point ends the line there instead of adding a point. */
 const FINISH_RADIUS_M = 0.15
+/** How near an open hedge's end the pointer must come to snap onto it (the fence's reach). */
+const END_SNAP_RADIUS_M = 0.28
+
+/** An end of an open hedge, in Site metres, and which end it is. */
+export type HedgeEnd = { id: HedgeNode['id']; atStart: boolean; point: Point }
 const MAX_POINTS = 64
 
 export const useHedgeDraft = create<Draft>(() => ({
   points: [],
   hover: null,
+  end: null,
   error: null,
   extend: null,
 }))
 let owners = 0
 const resetDraft = () =>
-  useHedgeDraft.setState({ points: [], hover: null, error: null, extend: null })
+  useHedgeDraft.setState({ points: [], hover: null, end: null, error: null, extend: null })
 
 /**
  * Goes back to drawing an existing open hedge from one of its ends: each click adds a point
@@ -48,6 +63,7 @@ export function startHedgeExtension(hedge: HedgeNode, atStart: boolean) {
   useHedgeDraft.setState({
     points: [[end[0], end[1]]],
     hover: null,
+    end: null,
     error: null,
     extend: { id: hedge.id, atStart },
   })
@@ -83,6 +99,45 @@ export function extendedHedge(hedge: HedgeNode, { atStart }: Extension, drawn: P
 const liveEnd = (hedge: HedgeNode, atStart: boolean): Point | undefined => {
   const end = atStart ? hedge.path[0] : hedge.path.at(-1)
   return !hedge.closed && end ? [end[0], end[1]] : undefined
+}
+
+/** The open hedge end nearest `point` within the snap reach, leaving out the hedge `skip`. */
+export function nearestHedgeEnd(
+  nodes: Readonly<Record<string, AnyNode>>,
+  point: Point,
+  skip?: string,
+): HedgeEnd | null {
+  let best: HedgeEnd | null = null
+  let bestDistance = END_SNAP_RADIUS_M
+  for (const node of Object.values(nodes)) {
+    if (node?.type !== 'hedge' || node.id === skip || node.closed || node.path.length < 2) continue
+    for (const atStart of [true, false]) {
+      const end = atStart ? node.path[0] : node.path.at(-1)
+      if (!end) continue
+      const distance = Math.hypot(end[0] - point[0], end[1] - point[1])
+      if (distance >= bestDistance) continue
+      bestDistance = distance
+      best = { id: node.id, atStart, point: [end[0], end[1]] }
+    }
+  }
+  return best
+}
+
+/**
+ * Where a drawn point lands: on an open hedge's end when the pointer comes near one (as a fence
+ * snaps onto a fence's end) in any snapping mode but off, otherwise as `snapHedgeDraftPoint` puts
+ * it. Alt keeps the raw cursor.
+ */
+export function resolveHedgeDraftPoint(
+  nodes: Readonly<Record<string, AnyNode>>,
+  point: Point,
+  force = false,
+): { point: Point; end: HedgeEnd | null } {
+  if (!force && (isGridSnapActive() || isMagneticSnapActive() || isAngleSnapActive())) {
+    const end = nearestHedgeEnd(nodes, point, useHedgeDraft.getState().extend?.id)
+    if (end) return { point: end.point, end }
+  }
+  return { point: snapHedgeDraftPoint(point, force), end: null }
 }
 
 /** Both views snap in Site metres; Alt keeps the raw cursor. */
@@ -166,8 +221,20 @@ export function useHedgeDraftController({
     }
   }, [sceneApi, selectNode, siteId, finishTool, leaveExtension])
   const addPoint = useCallback(
-    (point: Point) => {
+    (point: Point, end?: HedgeEnd | null) => {
       const { points, extend } = useHedgeDraft.getState()
+      // A line begun on an open hedge's end goes on from that hedge, as its + handle does.
+      const joined = end && !extend && points.length === 0 ? sceneApi.get(end.id) : null
+      if (end && joined?.type === 'hedge') {
+        useHedgeDraft.setState({
+          points: [end.point],
+          hover: end.point,
+          end: null,
+          error: null,
+          extend: { id: end.id, atStart: end.atStart },
+        })
+        return
+      }
       const last = points.at(-1)
       const onLast = last && Math.hypot(point[0] - last[0], point[1] - last[1]) < FINISH_RADIUS_M
       const hedge = extend ? sceneApi.get(extend.id) : null

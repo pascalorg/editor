@@ -1,11 +1,11 @@
 'use client'
 
-import type { FloorplanToolContext } from '@pascal-app/editor'
+import { type FloorplanToolContext, useFloorplanRender } from '@pascal-app/editor'
 import { useRef } from 'react'
 import { GardenPlanDraft } from '../shared/garden-plan-draft'
 import { useSiteFloorplanSvgInput } from '../shared/site-floorplan-draft'
 import { planToSite, siteFloorplanFrame, siteFrame, siteToPlan } from '../shared/site-frame'
-import { snapHedgeDraftPoint, useHedgeDraft, useHedgeDraftController } from './draft'
+import { resolveHedgeDraftPoint, useHedgeDraft, useHedgeDraftController } from './draft'
 
 /**
  * Draws a hedge on the plan, in the frame the drawing is in (a floor plan in its building's, a
@@ -25,14 +25,23 @@ export default function FloorplanHedgeTool(context: FloorplanToolContext) {
     context.drawingType ?? 'floor-plan',
   )
   const resolve = (raw: [number, number], altKey: boolean) =>
-    snapHedgeDraftPoint(planToSite(building, raw), altKey)
+    resolveHedgeDraftPoint(context.sceneApi.nodes(), planToSite(building, raw), altKey)
   useSiteFloorplanSvgInput({
     groupRef,
     allowButtonHeldHover: true,
-    onMove: (raw, event) => useHedgeDraft.setState({ hover: resolve(raw, event.altKey) }),
-    onClick: (raw, event) => addPoint(resolve(raw, event.altKey)),
+    onMove: (raw, event) => {
+      const { point, end } = resolve(raw, event.altKey)
+      useHedgeDraft.setState({ hover: point, end: end?.point ?? null })
+    },
+    onLeave: () => useHedgeDraft.setState({ hover: null, end: null }),
+    onClick: (raw, event) => {
+      const { point, end } = resolve(raw, event.altKey)
+      addPoint(point, end)
+    },
   })
   const draft = useHedgeDraft()
+  const unitsPerPixel = useFloorplanRender()?.unitsPerPixel ?? 0.01
+  const end = draft.end ? siteToPlan(building, draft.end) : null
   return (
     <g ref={groupRef}>
       <GardenPlanDraft
@@ -41,6 +50,18 @@ export default function FloorplanHedgeTool(context: FloorplanToolContext) {
         message={error}
         points={draft.points.map((point) => siteToPlan(building, point))}
       />
+      {end && (
+        // The ring round a snapped hedge end, the 3D tool's in screen pixels.
+        <circle
+          cx={end[0]}
+          cy={end[1]}
+          fill="none"
+          pointerEvents="none"
+          r={7 * unitsPerPixel}
+          stroke="#22c55e"
+          strokeWidth={3 * unitsPerPixel}
+        />
+      )}
     </g>
   )
 }
