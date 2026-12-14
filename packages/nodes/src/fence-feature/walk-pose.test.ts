@@ -191,14 +191,14 @@ describe('a fence gate in the walkthrough', () => {
     expect(settled).toEqual([closedGate.id, closedGate.id])
   })
 
-  test('taken back where it already stands, it reports nothing', () => {
+  test('an edit that leaves its angle alone keeps its switch and reports nothing', () => {
     // Switched closed while saved closed: one report, for that switch.
     useInteractive.getState().setMechanism(closedGate.id as AnyNodeId, false)
     runFrames(1)
     expect(settled).toEqual([closedGate.id])
-    // A saved edit removes the switch; the leaves don't move, so there is nothing to report.
-    useScene.getState().updateNode(closedGate.id as AnyNodeId, { openAngle: 0.5 } as Partial<AnyNode>)
+    useScene.getState().updateNode(closedGate.id as AnyNodeId, { name: 'Front gate' } as Partial<AnyNode>)
     runFrames(5)
+    expect(useInteractive.getState().mechanisms[closedGate.id as AnyNodeId]).toBe(false)
     expect(settled).toEqual([closedGate.id])
   })
 
@@ -244,15 +244,23 @@ describe('a fence gate in the walkthrough', () => {
       requestAnimationFrame: (callback: FrameRequestCallback) => frames.push(callback),
       cancelAnimationFrame: () => {},
     }
+    const reports = settled.length
     try {
       toggleFenceGate(closedGate.id as AnyNodeId)
       // The swing starts where the gate stands, not at its saved angle.
       expect(useInteractive.getState().mechanisms[closedGate.id as AnyNodeId]).toBeUndefined()
-      for (let time = 16; frames.length > 0 && time < 5000; time += 16) frames.shift()?.(time)
+      // Mid-swing, nothing reports the leaves at rest.
+      for (let i = 0; i < 10; i++) frames.shift()?.(16 * (i + 1))
+      runFrames(3)
+      expect(settled.length).toBe(reports)
+      for (let time = 176; frames.length > 0 && time < 5000; time += 16) frames.shift()?.(time)
     } finally {
       host.window = realWindow
     }
     expect(gate().openAngle).toBe(90)
+    // Landed and saved: reported once, at the angle it landed on, once rebuilt there.
+    runFrames(5)
+    expect(settled.length).toBe(reports + 1)
     expect(isFenceGateOn(gate(), useInteractive.getState())).toBe(true)
   })
 
@@ -276,13 +284,14 @@ describe('a fence gate in the walkthrough', () => {
     expect(settled).toEqual([closedGate.id, closedGate.id])
   })
 
-  test('a gate removed before its no-op switch reports never does', () => {
+  test('a gate removed reports once, whatever was pending for it', () => {
+    // A switch that moves nothing queues a report; the removal replaces it, not adds to it.
     useInteractive.getState().setMechanism(closedGate.id as AnyNodeId, false)
     useScene.setState({
       nodes: { [fence.id]: { ...fence, children: [] } },
     } as never)
     runFrames(3, { rebuild: false })
-    expect(settled).toEqual([])
+    expect(settled).toEqual([closedGate.id])
   })
 
   test('the editor action menu leaves its button to the gate', () => {

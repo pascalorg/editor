@@ -2,6 +2,7 @@ import {
   type AnyNode,
   type AnyNodeId,
   emitter,
+  sceneRegistry,
   type FenceGateNode,
   type InteractiveState,
   useInteractive,
@@ -77,10 +78,7 @@ function startSwing(gate: FenceGateNode, to: number, reportAtRest: boolean) {
     if (to === savedAngle(gate)) poses.delete(id)
     // Already where its switch sent it: it reports at rest on the next frame, as a landed swing
     // does. A switch taken away (a saved edit taking the gate back) sends nothing to wait for.
-    if (reportAtRest) {
-      settling.set(id, MAX_GATE_SETTLE_FRAMES)
-      requestViewerFrame('fence-gate')
-    }
+    if (reportAtRest) reportAtRestLater(id)
     return
   }
   swings.set(id, {
@@ -93,17 +91,19 @@ function startSwing(gate: FenceGateNode, to: number, reportAtRest: boolean) {
 }
 
 /**
- * Drops the gate's walkthrough state, switch included, so it is drawn at its saved angle. If that
- * moves its leaves (or takes a removed gate's away), it reports them at rest once rebuilt there,
- * so the walkthrough's collider follows.
+ * Drops the gate's walkthrough state, switch included, so it is drawn at its saved angle. What
+ * then saves its angle (the editor's swing landing, an edit, an undo) reports it at rest.
  */
 export function releaseFenceGatePose(nodeId: AnyNodeId) {
-  const moved = poses.delete(nodeId) || swings.has(nodeId)
+  const had = poses.delete(nodeId) || swings.has(nodeId)
   swings.delete(nodeId)
   settling.delete(nodeId)
   useInteractive.getState().removeMechanism(nodeId)
-  if (!moved) return
-  if (isGate(useScene.getState().nodes[nodeId])) useScene.getState().markDirty(nodeId)
+  if (had && isGate(useScene.getState().nodes[nodeId])) useScene.getState().markDirty(nodeId)
+}
+
+/** Reports the gate at rest once its geometry is rebuilt (or at once, if it is gone). */
+function reportAtRestLater(nodeId: AnyNodeId) {
   settling.set(nodeId, MAX_GATE_SETTLE_FRAMES)
   requestViewerFrame('fence-gate')
 }
@@ -121,7 +121,11 @@ function followSwitches(state: InteractiveState, previous: InteractiveState) {
   }
 }
 
-/** A gate removed, or its saved angle edited, leaves its walkthrough state behind. */
+/**
+ * A gate removed, or its saved angle changed (the editor's swing landing, an edit, an undo, a
+ * collaborator), leaves its walkthrough state behind, and reports its leaves at rest where they
+ * now stand, so the walkthrough's collider follows.
+ */
 function followSaves(
   nodes: Readonly<Record<string, AnyNode>>,
   previous: Readonly<Record<string, AnyNode>>,
@@ -131,13 +135,15 @@ function followSaves(
     ...poses.keys(),
     ...swings.keys(),
     ...Object.keys(useInteractive.getState().mechanisms),
+    ...(sceneRegistry.byType['fence-gate'] ?? []),
   ])
   for (const id of ids) {
     const before = previous[id]
     if (!isGate(before)) continue
     const after = nodes[id]
-    if (!isGate(after) || savedAngle(after) !== savedAngle(before))
-      releaseFenceGatePose(id as AnyNodeId)
+    if (isGate(after) && savedAngle(after) === savedAngle(before)) continue
+    releaseFenceGatePose(id as AnyNodeId)
+    reportAtRestLater(id as AnyNodeId)
   }
 }
 
