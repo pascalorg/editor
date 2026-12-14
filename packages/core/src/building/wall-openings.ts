@@ -142,7 +142,8 @@ export const wallOpeningMargin = (wall: WallNode) =>
  * box does not (in the cutout's head), nor on the wall face what laps the head (leaves, rail, box).
  * `fits` is false when no position along the wall clears the door, or when the wall is too low for
  * its leaves and what they carry.
- * With `keepTransom` the transom is part of what must clear, as a door moved whole needs.
+ * With `keepTransom` the transom is part of what must clear, as a door moved whole needs. A door
+ * on a sill (`sill` above the floor) is held to the same envelope from its sill up.
  */
 export function clampDoorToWall(
   wall: WallNode,
@@ -152,6 +153,7 @@ export function clampDoorToWall(
   door?: Partial<DoorNode>,
   nodes: Readonly<Record<AnyNodeId, AnyNode>> = {},
   keepTransom = false,
+  sill = 0,
 ): { clampedX: number; clampedY: number; fits: boolean; transomHeight?: number } {
   const margin = wallOpeningMargin(wall)
   const length = getWallCurveLength(wall)
@@ -175,7 +177,7 @@ export function clampDoorToWall(
         nodes,
         part.left,
         part.right,
-        part.top + margin,
+        sill + part.top + margin,
         range[0],
         range[1],
       ),
@@ -187,16 +189,16 @@ export function clampDoorToWall(
     wallOpeningCeilingOver(wall, nodes, centre - size.width / 2, centre + size.width / 2) - margin
   const transomHeight =
     door?.transomHeight !== undefined && size.height > height + size.headHeight
-      ? Math.min(door.transomHeight, Math.max(0, room - height - size.headHeight))
+      ? Math.min(door.transomHeight, Math.max(0, room - sill - height - size.headHeight))
       : undefined
   return {
     clampedX: centre + offset,
-    clampedY: height / 2,
+    clampedY: sill + height / 2,
     // A door with nothing over its leaves keeps today's rule: only a sloped top refuses it here.
     fits:
       fit !== null &&
       (overHead === height ||
-        (min <= max + TOUCHING && wallEnvelopeUnderTop(wall, nodes, parts, centre, 0).fits)),
+        (min <= max + TOUCHING && wallEnvelopeUnderTop(wall, nodes, parts, centre, sill).fits)),
     ...(transomHeight === undefined ? {} : { transomHeight }),
   }
 }
@@ -761,26 +763,36 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
         { wallId, wallLength, width },
       )
   }
-  const placed = onFloor
-    ? draft
-      ? (() => {
-          const leafX = size.leafOffsetX * openingHostFacing(draft)
-          const fit = clampDoorToWall(
-            wall,
-            rawX + leafX,
-            width,
-            height,
-            draft,
-            nodes as Record<AnyNodeId, AnyNode>,
-            true,
-          )
-          return {
-            ...fit,
-            clampedX: fit.clampedX - leafX,
-            clampedY: fit.clampedY + (size.height - height) / 2,
-          }
-        })()
-      : clampDoorToWall(
+  // A door that carries parts over its cutout (an operator box, or on the face what laps the
+  // head) is clamped whole, on the floor or on its sill; any other door on a sill as a window.
+  const wholeDoor =
+    draft &&
+    (onFloor ||
+      (sill !== undefined &&
+        (contribution?.headroom?.({ ...draft, transomHeight: 0 }) ?? height) > height))
+      ? draft
+      : undefined
+  const placed = wholeDoor
+    ? (() => {
+        const leafX = size.leafOffsetX * openingHostFacing(wholeDoor)
+        const fit = clampDoorToWall(
+          wall,
+          rawX + leafX,
+          width,
+          height,
+          wholeDoor,
+          nodes as Record<AnyNodeId, AnyNode>,
+          true,
+          onFloor ? 0 : sill,
+        )
+        return {
+          ...fit,
+          clampedX: fit.clampedX - leafX,
+          clampedY: fit.clampedY + (size.height - height) / 2,
+        }
+      })()
+    : onFloor
+      ? clampDoorToWall(
           wall,
           rawX,
           size.width,
@@ -788,24 +800,25 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
           undefined,
           nodes as Record<AnyNodeId, AnyNode>,
         )
-    : clampWindowToWall(
-        wall,
-        rawX,
-        rawY + (size.height - height) / 2,
-        size.width,
-        size.height,
-        nodes as Record<AnyNodeId, AnyNode>,
-      )
-  // A door on a sill is clamped as a window is, by its cutout: what it runs along the face past
-  // the cutout stays on the wall too.
-  const clampedX =
-    reach && !onFloor
-      ? Math.max(margin - reach.left, Math.min(wallLength - margin - reach.right, placed.clampedX))
-      : placed.clampedX
-  const { clampedY, fits } = placed
+      : clampWindowToWall(
+          wall,
+          rawX,
+          rawY + (size.height - height) / 2,
+          size.width,
+          size.height,
+          nodes as Record<AnyNodeId, AnyNode>,
+        )
+  const { clampedX, clampedY, fits } = placed
   // Only a sloped top is told it slopes; a flat one too low for the door is told so below.
   if (!fits && wallTopSlopes(wall, nodes))
-    refuseOpeningAboveSlope(wall, nodes, kind, size.width, headroom)
+    // From the floor: a door clamped whole on its sill needs the sill too.
+    refuseOpeningAboveSlope(
+      wall,
+      nodes,
+      kind,
+      size.width,
+      (wholeDoor && sill !== undefined ? sill : 0) + headroom,
+    )
   // Checked where the clamp put the door, under a sloped top maybe slid to the high end, and on
   // its sill: the whole envelope, cutout and what laps the head on the face along its rail, stands under
   // the top.

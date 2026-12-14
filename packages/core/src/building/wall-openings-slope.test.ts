@@ -716,3 +716,50 @@ describe('face-mounted parts stay on their wall, end to end', () => {
     expect(code).toBe('wall_too_short')
   })
 })
+
+describe('a door on a sill slides with what it carries over its head, as one on the floor', () => {
+  // 3 m at the start falling to 2 m at x = 6 m. A face-mounted single leaf parking right, 0.2 m
+  // sill, 2.1 m leaves lapping the head by 0.05 m under their rail: 2.38 m from the floor along
+  // the rail, clear up to x = 3.72 m, where the cutout alone would stand at x = 4 m.
+  const falling = { end: [6, 0], height: 3, endHeightOffset: -1 } as const
+  const fields = {
+    width: 0.9,
+    height: 2.1,
+    doorType: 'sliding',
+    slidingStyle: 'single',
+    slideDirection: 'right',
+    mounting: 'face',
+  } as const
+
+  for (const operator of [undefined, 'hidden', 'exposed'] as const)
+    test(`${operator ?? 'manual'}: add_door slides it to where its rail clears, not refuses it`, () => {
+      const request = {
+        kind: 'door',
+        wallId: 'wall_slope',
+        t: 4 / 6,
+        sillHeight: 0.2,
+        ...fields,
+        ...(operator ? { operator, operatorHeight: 0.15 } : {}),
+      } as const
+      const planned = planWallOpening(scene(falling).nodes as never, request)
+      expect(planned.clamped).toBe(true)
+      expect(planned.sillHeight).toBeCloseTo(0.2, 6)
+      const door = DoorNode.parse({
+        id: 'door_slope',
+        parentId: 'wall_slope',
+        wallId: 'wall_slope',
+        ...fields,
+        ...(operator ? { operator, operatorHeight: 0.15 } : {}),
+        frameThickness: NEW_DOOR_FRAME_THICKNESS,
+        position: planned.node.position,
+      })
+      const { wall, nodes } = scene(falling)
+      expect(doorStandsUnderWallTop(wall, door, nodes as never)).toBe(true)
+      // On the floor it lands as far along, less what the sill takes.
+      const onFloor = planWallOpening(scene(falling).nodes as never, {
+        ...request,
+        sillHeight: undefined,
+      })
+      expect(planned.node.position[0]).toBeLessThan(onFloor.node.position[0])
+    })
+})
