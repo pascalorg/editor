@@ -763,3 +763,22 @@ describe('a door on a sill slides with what it carries over its head, as one on 
       expect(planned.node.position[0]).toBeLessThan(onFloor.node.position[0])
     })
 })
+
+test('an ordinary door on a curtain wall keeps the length check it had', () => {
+  // A 0.9 m hinged door on a 0.95 m curtain wall: no wider than the wall, so not refused as short,
+  // whatever the frame the clamp then keeps it off.
+  let code: string | null = null
+  try {
+    planWallOpening(scene({ end: [0.95, 0], wallType: 'curtain' }).nodes as never, {
+      kind: 'door',
+      wallId: 'wall_slope',
+      t: 0.5,
+      width: 0.9,
+      height: 2.1,
+    })
+  } catch (error) {
+    if (!isAgentRefusal(error)) throw error
+    code = error.code
+  }
+  expect(code).toBeNull()
+})

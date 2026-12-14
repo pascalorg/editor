@@ -753,7 +753,9 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
   const headroom = (draft && contribution?.headroom?.(draft)) ?? size.height
   // …and a face-mounted door runs its rail and parked leaves along it, past the cutout, between
   // the wall's ends (and a curtain wall's frame).
-  const reach = draft && contribution?.faceBand ? envelopeReach(doorWallEnvelope(draft)) : undefined
+  // Only a door that has such a band: any other keeps the cutout's length check above.
+  const parts = draft && contribution?.faceBand ? doorWallEnvelope(draft) : []
+  const reach = parts.length > 1 ? envelopeReach(parts) : undefined
   const margin = wallOpeningMargin(wall)
   if (reach) {
     if (wallLength - 2 * margin < reach.right - reach.left - TOUCHING)
