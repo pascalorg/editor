@@ -105,7 +105,11 @@ export async function compileAndStoreGeometryScript(
     if (!blenderBuilder) throw new Error('This editor cannot run Blender (bpy) scripts')
     return { ...(await blenderBuilder({ code, params, nodeId, metadata })), nodeId }
   }
-  const { glb, ...compiled } = await compileGeometryScriptInWorker({
+  const {
+    glb,
+    geometry: _geometry,
+    ...compiled
+  } = await compileGeometryScriptInWorker({
     code,
     params,
     inputs: input.inputs,

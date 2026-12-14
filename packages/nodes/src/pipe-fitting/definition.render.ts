@@ -1,4 +1,7 @@
+import { storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildPipeFittingFloorplan } from './floorplan'
 import { buildPipeFittingGeometry } from './geometry'
 import { getPipeFittingPorts } from './ports'
@@ -9,11 +12,13 @@ export const pipeFittingRenderDefinition: NodeRenderDefinition<typeof PipeFittin
 } = {
   kind: 'pipe-fitting',
   extensions: { 'pascal:viewer': { family: 'plumbing' } },
-  schemaVersion: 2,
+  schemaVersion: FAMILY_VERSIONS['pipe-fitting'],
   schema: PipeFittingNode,
+  frame: storedPlacementFrame,
   category: 'utility',
   distributionRole: 'fitting',
   defaults: () => ({
+    links: [],
     object: 'node',
     parentId: null,
     visible: true,
@@ -29,6 +34,7 @@ export const pipeFittingRenderDefinition: NodeRenderDefinition<typeof PipeFittin
     system: 'waste',
   }),
   capabilities: {
+    batchable: staticBatchable,
     selectable: { hitVolume: 'bbox' },
     movable: { axes: ['x', 'y', 'z'], gridSnap: true, cursorAttached: true },
     duplicable: true,

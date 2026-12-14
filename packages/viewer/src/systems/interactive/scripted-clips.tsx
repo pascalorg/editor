@@ -44,7 +44,16 @@ export function useClipActions(clips: AnimationClip[], root: RefObject<Object3D 
     }
     return { mixer, actions, cached, lifecycle }
   }, [clips, root])
-  useFrame((_, delta) => mixer.update(delta))
+  useFrame((state, delta) => {
+    mixer.update(delta)
+    // A one-shot clip (a door opening) plays to its end; a looping one is ambient motion.
+    for (const action of cached.values()) {
+      if (action.loop === LoopOnce && action.isRunning()) {
+        state.invalidate()
+        break
+      }
+    }
+  })
   useLayoutEffect(() => {
     lifecycle.active = true
     return () => {

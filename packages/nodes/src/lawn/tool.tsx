@@ -1,6 +1,6 @@
 'use client'
 
-import { type AnyNode, resolveSiteGround, type SceneApi } from '@pascal-app/core'
+import { type AnyNode, emitter, resolveSiteGround, type SceneApi } from '@pascal-app/core'
 import { useEditor, useRegistryToolContext, visibleScene } from '@pascal-app/editor'
 import { Html } from '@react-three/drei'
 import { createPortal, useThree } from '@react-three/fiber'
@@ -21,8 +21,7 @@ type LawnCanvasControls = {
   sceneApi: SceneApi
   siteId?: string
   mode: LawnSettings['mode']
-  addPoint: (point: Point) => void
-  finish: () => void
+  addPoint: (point: Point, detail?: number) => void
   brush: Pick<ReturnType<typeof useLawnBrushController>, 'start' | 'move' | 'cancel'>
   isCameraDragging: () => boolean
 }
@@ -64,6 +63,7 @@ function moveLawnCursor(event: PointerEvent, context: LawnCanvasInput, press: La
     press.clickEligible = false
     context.brush.cancel()
     context.setCursor(null)
+    if (useLawnDraft.getState().hover !== null) useLawnDraft.setState({ hover: null })
     return
   }
   if (!ownsLawnInput(event, context)) return
@@ -71,11 +71,13 @@ function moveLawnCursor(event: PointerEvent, context: LawnCanvasInput, press: La
     press.clickEligible = false
     context.brush.cancel()
     context.setCursor(null)
+    if (useLawnDraft.getState().hover !== null) useLawnDraft.setState({ hover: null })
     return
   }
   const point = lawnGroundPoint(event, context)
   if (!point) {
     context.setCursor(null)
+    if (useLawnDraft.getState().hover !== null) useLawnDraft.setState({ hover: null })
     return
   }
   if (context.mode === 'brush') {
@@ -104,6 +106,7 @@ function beginLawnPress(event: PointerEvent, context: LawnCanvasInput, press: La
 }
 
 function clickLawnArea(event: MouseEvent, context: LawnCanvasInput, press: LawnPress) {
+  if (!context.navigationAllows(event)) event.preventDefault()
   const eligible = press.clickEligible
   press.clickEligible = false
   if (
@@ -116,7 +119,7 @@ function clickLawnArea(event: MouseEvent, context: LawnCanvasInput, press: LawnP
   consumeLawnInput(event)
   if (context.mode !== 'area') return
   const point = lawnGroundPoint(event, context)
-  if (point) context.addPoint(snapLawnPoint(point, event.altKey))
+  if (point) context.addPoint(snapLawnPoint(point, event.altKey), event.detail)
 }
 
 function installLawnCanvasInput(context: LawnCanvasInput) {
@@ -124,23 +127,25 @@ function installLawnCanvasInput(context: LawnCanvasInput) {
   const move = (event: PointerEvent) => moveLawnCursor(event, context, press)
   const down = (event: PointerEvent) => beginLawnPress(event, context, press)
   const click = (event: MouseEvent) => clickLawnArea(event, context, press)
-  const cancel = () => {
+  const leave = () => {
     press.clickEligible = false
+    context.setCursor(null)
+    if (useLawnDraft.getState().hover !== null) useLawnDraft.setState({ hover: null })
+  }
+  const cancel = () => {
     context.brush.cancel()
+    leave()
   }
-  // The second click of a double-click repeats the last point and is dropped; the outline closes.
-  const doubleClick = (event: MouseEvent) => {
-    if (context.mode !== 'area' || event.button !== 0 || !ownsLawnInput(event, context)) return
-    consumeLawnInput(event)
-    context.finish()
-  }
-  context.canvas.addEventListener('dblclick', doubleClick, true)
+  emitter.on('grid:leave', leave)
+  context.canvas.addEventListener('pointerleave', leave, true)
   context.canvas.addEventListener('pointermove', move, true)
   context.canvas.addEventListener('pointerdown', down, true)
   context.canvas.addEventListener('click', click, true)
   context.canvas.addEventListener('pointercancel', cancel, true)
   return () => {
-    context.canvas.removeEventListener('dblclick', doubleClick, true)
+    emitter.off('grid:leave', leave)
+    context.canvas.removeEventListener('pointerleave', leave, true)
+    cancel()
     context.canvas.removeEventListener('pointermove', move, true)
     context.canvas.removeEventListener('pointerdown', down, true)
     context.canvas.removeEventListener('click', click, true)
@@ -153,7 +158,6 @@ function useLawnCanvasInput({
   siteId,
   mode,
   addPoint,
-  finish,
   brush,
   isCameraDragging,
 }: LawnCanvasControls) {
@@ -169,7 +173,6 @@ function useLawnCanvasInput({
         siteId,
         mode,
         addPoint,
-        finish,
         isCameraDragging,
         camera,
         canvas,
@@ -182,7 +185,6 @@ function useLawnCanvasInput({
       siteId,
       mode,
       addPoint,
-      finish,
       isCameraDragging,
       camera,
       canvas,
@@ -217,7 +219,6 @@ export default function LawnTool() {
     siteId: frame?.site.id,
     mode: settings.mode,
     addPoint: draft.addPoint,
-    finish: draft.finish,
     brush,
   })
   return (

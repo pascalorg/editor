@@ -193,43 +193,8 @@ export function SlabPanel() {
   const handleAddHole = useCallback(() => {
     if (!(node && selectedId)) return
 
-    const polygon = node.polygon
-    let cx = 0
-    let cz = 0
-    for (const [x, z] of polygon) {
-      cx += x
-      cz += z
-    }
-    cx /= polygon.length
-    cz /= polygon.length
-
-    const holeSize = 0.5
-    const newHole: Array<[number, number]> = [
-      [cx - holeSize, cz - holeSize],
-      [cx + holeSize, cz - holeSize],
-      [cx + holeSize, cz + holeSize],
-      [cx - holeSize, cz + holeSize],
-    ]
-    const currentHoles = node?.holes || []
-    const currentMetadata = currentHoles.map(
-      (_, index) => node?.holeMetadata?.[index] ?? { source: 'manual' as const },
-    )
-    handleUpdate({
-      holes: [...currentHoles, newHole],
-      holeMetadata: [...currentMetadata, { source: 'manual' }],
-    })
-    useInteractionScope
-      .getState()
-      .begin(holeEditScope({ nodeId: selectedId, holeIndex: currentHoles.length }))
-  }, [node, selectedId, handleUpdate])
-
-  const handleEditHole = useCallback(
-    (index: number) => {
-      if (!selectedId) return
-      useInteractionScope.getState().begin(holeEditScope({ nodeId: selectedId, holeIndex: index }))
-    },
-    [selectedId],
-  )
+    useInteractionScope.getState().begin(holeEditScope({ nodeId: selectedId, holeIndex: -1 }))
+  }, [node, selectedId])
 
   const handleDeleteHole = useCallback(
     (index: number) => {
@@ -536,13 +501,6 @@ export function SlabPanel() {
                       </div>
                     ) : (
                       <>
-                        <button
-                          className="flex h-7 w-7 items-center justify-center rounded-md bg-black/4 dark:bg-[#2C2C2E] text-muted-foreground hover:bg-black/8 dark:hover:bg-[#3e3e3e] hover:text-foreground"
-                          onClick={() => handleEditHole(index)}
-                          type="button"
-                        >
-                          <Edit className="h-3.5 w-3.5" />
-                        </button>
                         <button
                           className="flex h-7 w-7 items-center justify-center rounded-md bg-red-500/10 text-red-600 dark:text-red-400 hover:bg-red-500/20 hover:text-red-700 dark:hover:text-red-300"
                           onClick={() => handleDeleteHole(index)}

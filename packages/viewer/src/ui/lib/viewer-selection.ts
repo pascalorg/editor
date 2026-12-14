@@ -51,7 +51,11 @@ export type ViewerSource = {
 }
 
 /** A pointer hit, whichever renderer took it: the node and the hit in its level's local XZ. */
-export type ViewerPick = { nodeId: string; point: readonly [number, number] | null }
+export type ViewerPick = {
+  nodeId: string
+  point: readonly [number, number] | null
+  levelId?: string
+}
 
 export type ViewerSelection = {
   buildingId: BuildingNode['id'] | null
@@ -131,14 +135,21 @@ const hitPoint = new Vector3()
  */
 export function viewerPickFromNodeEvent(event: NodeEvent, nodes: ViewerNodes): ViewerPick | null {
   if (VIEWER_PASS_THROUGH_KINDS.has(event.node.type)) return null
-  const levelId = levelOfNode(event.node.id, nodes)
+  const sliceLevel = event.object?.userData.compilerProxy
+    ? event.object.userData.storeyId
+    : undefined
+  const levelId = sliceLevel ?? levelOfNode(event.node.id, nodes)
   const level = levelId ? sceneRegistry.nodes.get(levelId) : undefined
   if (level?.visible === false) return null
   if (!level) return { nodeId: event.node.id, point: null }
   level.updateWorldMatrix(true, false)
   hitPoint.set(...event.position)
   level.worldToLocal(hitPoint)
-  return { nodeId: event.node.id, point: [hitPoint.x, hitPoint.z] }
+  return {
+    nodeId: event.node.id,
+    point: [hitPoint.x, hitPoint.z],
+    ...(sliceLevel ? { levelId: sliceLevel } : {}),
+  }
 }
 
 /**
@@ -155,7 +166,7 @@ export function resolveViewerTarget(
 ): ViewerTarget | null {
   const node = nodes[pick.nodeId]
   if (!node || VIEWER_PASS_THROUGH_KINDS.has(node.type)) return null
-  const levelId = levelOfNode(node.id, nodes)
+  const levelId = pick.levelId ?? levelOfNode(node.id, nodes)
   const bypass = modifiers.alt || modifiers.shift || modifiers.ctrl || modifiers.meta
   if (!bypass && levelId && pick.point && ROOM_SURFACES.has(node.type)) {
     const room = resolveRoomHit(
@@ -349,13 +360,30 @@ function expandByZone(target: Box3, zone: ZoneNode, source: ViewerSource) {
   }
 }
 
+/** A saved view as a framing pose: its projection and lens too, when they were saved. */
+export function savedViewPose(
+  saved: AnyNode['camera'] | undefined,
+): CameraControlFrameEvent['pose'] | null {
+  return saved?.position && saved.target
+    ? {
+        position: saved.position,
+        target: saved.target,
+        ...(saved.mode === undefined ? {} : { mode: saved.mode }),
+        ...(typeof saved.fov === 'number' && Number.isFinite(saved.fov) && saved.fov > 0
+          ? { fov: saved.fov }
+          : {}),
+        ...(typeof saved.zoom === 'number' && Number.isFinite(saved.zoom) && saved.zoom > 0
+          ? { zoom: saved.zoom }
+          : {}),
+      }
+    : null
+}
+
 /** The frame request for a node: the box it spans, and its saved view when it has one. */
 function viewerFrameEvent(id: string, source: ViewerSource): CameraControlFrameEvent | null {
   const node = source.nodes[id]
   if (!node) return null
-  const saved = node.camera
-  const pose =
-    saved?.position && saved.target ? { position: saved.position, target: saved.target } : null
+  const pose = savedViewPose(node.camera)
   box.makeEmpty()
   if (node.type === 'zone') expandByZone(box, node, source)
   else if (node.type === 'unit') {
@@ -439,14 +467,56 @@ export function frameViewerCamera(
   )
   if (!pose) return
   const animate = framingAnimates()
+  const perspective = camera as PerspectiveCamera
+  if (
+    event.pose?.fov !== undefined &&
+    event.pose.mode !== 'orthographic' &&
+    perspective.isPerspectiveCamera
+  ) {
+    perspective.fov = Math.min(Math.max(event.pose.fov, 1), 179)
+    perspective.updateProjectionMatrix()
+  }
   control.setLookAt(...pose.position, ...pose.target, animate)
-  if ((camera as OrthographicCamera).isOrthographicCamera && event.bounds && !event.pose) {
+  const orthographic = camera as OrthographicCamera
+  if (
+    event.pose?.zoom !== undefined &&
+    event.pose.mode !== 'perspective' &&
+    orthographic.isOrthographicCamera
+  ) {
+    control.zoomTo(event.pose.zoom, animate)
+  } else if (orthographic.isOrthographicCamera && event.bounds && !event.pose) {
     box.min.set(...event.bounds.min)
     box.max.set(...event.bounds.max)
     box.getBoundingSphere(frameSphere)
     frameSphere.radius = Math.max(frameSphere.radius * 1.3, 1)
     control.fitToSphere(frameSphere, animate)
   }
+}
+
+function cameraHasProjection(camera: Camera, mode: 'perspective' | 'orthographic'): boolean {
+  return mode === 'orthographic'
+    ? (camera as OrthographicCamera).isOrthographicCamera === true
+    : (camera as PerspectiveCamera).isPerspectiveCamera === true
+}
+
+/**
+ * Frame a saved view in the projection it was saved in. When the camera has the other one, this
+ * asks for the saved projection instead and returns false: the caller frames the same event once
+ * controls over the matching camera mount.
+ */
+export function frameViewerCameraInProjection(
+  control: CameraControlsImpl,
+  camera: Camera,
+  event: CameraControlFrameEvent,
+  setCameraMode: (mode: 'perspective' | 'orthographic') => void,
+): boolean {
+  const mode = event.pose?.mode
+  if (mode && !cameraHasProjection(camera, mode)) {
+    setCameraMode(mode)
+    return false
+  }
+  frameViewerCamera(control, camera, event)
+  return true
 }
 
 // ── Breadcrumb ───────────────────────────────────────────────────────────────

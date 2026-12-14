@@ -121,4 +121,13 @@ describe('buildImportedMeshGeometry', () => {
     expect(importedMeshDefinition.capabilities.deletable).toBe(true)
     expect('movable' in importedMeshDefinition.capabilities).toBe(false)
   })
+
+  test('exposes an O(1) geometryKey that ignores rename and changes when primitives change', () => {
+    const primitives = [{ positions: QUAD, indices: UP_INDICES, color: '#ebe9de', opacity: 1 }]
+    const base = ImportedMeshNode.parse({ id: 'imesh_key', name: 'Original', primitives })
+    const key = importedMeshDefinition.geometryKey!
+    const replaced = [{ ...primitives[0]!, indices: DOWN_INDICES }]
+    expect(key({ ...base, name: 'Renamed' })).toBe(key(base))
+    expect(key({ ...base, primitives: replaced })).not.toBe(key(base))
+  })
 })

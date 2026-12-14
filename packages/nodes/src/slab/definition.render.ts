@@ -1,22 +1,22 @@
-import {
-  liftedManualSlab,
-  pointInPolygon2D,
-  type SlabNode as SlabNodeType,
-  slabSlots,
-} from '@pascal-app/core'
+import { type SlabNode as SlabNodeType, slabSlots } from '@pascal-app/core'
+import { slabFrame } from '@pascal-app/core/procedural-items'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { createGeometryWorker } from '../shared/geometry-worker'
 import { surfaceBatchable } from '../shared/node-batch/batchable'
 import { polygonMeasurementFeatures } from '../shared/polygon-measurement'
 import { buildSlabFloorplan } from './floorplan'
 import { buildSlabGeometry } from './geometry'
 import { slabQuickMeasurement } from './quick-measurement'
 import { SlabNode } from './schema'
+import { slabSupportHeightAt } from './support-height'
 
 export const slabRenderDefinition: NodeRenderDefinition<typeof SlabNode> & { kind: 'slab' } = {
   kind: 'slab',
   extensions: { 'pascal:viewer': { family: 'floors' } },
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['slab'],
   schema: SlabNode,
+  frame: slabFrame,
   category: 'structure',
   surfaceRole: 'floor',
   defaults: () => ({
@@ -33,6 +33,11 @@ export const slabRenderDefinition: NodeRenderDefinition<typeof SlabNode> & { kin
     autoFromWalls: false,
   }),
   capabilities: {
+    movable: {
+      axes: ['x', 'z'],
+      gridSnap: true,
+      override: ({ node }) => ((node as SlabNode).plateRole ? { axes: [] } : null),
+    },
     reveal: { phase: 'foundation', style: 'settle', height: 0.08 },
     revealOnEdit: [
       'polygon',
@@ -47,19 +52,8 @@ export const slabRenderDefinition: NodeRenderDefinition<typeof SlabNode> & { kin
     surfaces: {
       top: {
         height: (n) => (n as SlabNode).elevation,
-        supportHeight: (node, x, z, context) => {
-          const slab = node as SlabNodeType
-          if (
-            slab.polygon.length < 3 ||
-            !pointInPolygon2D([x, z], slab.polygon, { includeBoundary: true }) ||
-            slab.holes.some(
-              (hole) =>
-                hole.length >= 3 && pointInPolygon2D([x, z], hole, { includeBoundary: false }),
-            )
-          )
-            return null
-          return liftedManualSlab(context.nodes, slab).elevation
-        },
+        supportHeight: (node, x, z, context) =>
+          slabSupportHeightAt(node as SlabNodeType, x, z, context.nodes),
       },
     },
     duplicable: true,
@@ -88,6 +82,7 @@ export const slabRenderDefinition: NodeRenderDefinition<typeof SlabNode> & { kin
   },
   // Stage B: pure geometry function.
   geometry: buildSlabGeometry,
+  geometryWorker: createGeometryWorker,
   // Dependency tracker only — dirties level slabs when walls / sibling
   // slabs change, since the renderable polygon derives from level context.
   system: {

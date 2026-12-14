@@ -65,6 +65,7 @@ type FloorplanGeometryMetadata = {
 }
 
 type FloorplanContextExtension = {
+  levelId?: string
   automaticDimensions: boolean
   purpose: FloorplanRenderPurpose
   /**
@@ -142,6 +143,7 @@ export function createFloorplanContextExtensions(
 ): Readonly<Record<string, unknown>> {
   return {
     [FLOORPLAN_CONTEXT_EXTENSION_KEY]: {
+      levelId: values.levelId,
       automaticDimensions: values.automaticDimensions !== false,
       purpose: values.purpose === 'document' ? 'document' : 'edit',
       drafting: values.drafting === true,
@@ -157,6 +159,7 @@ export function readFloorplanContext(ctx: GeometryContext): FloorplanContextExte
   if (value && typeof value === 'object' && !Array.isArray(value)) {
     const extension = value as Partial<FloorplanContextExtension>
     return {
+      levelId: extension.levelId,
       automaticDimensions: extension.automaticDimensions !== false,
       purpose: extension.purpose === 'document' ? 'document' : 'edit',
       drafting: extension.drafting === true,
@@ -189,6 +192,7 @@ export function readFloorplanMetricNotationOverride(
 export type FloorplanViewState = {
   automaticDimensions?: boolean
   selected: boolean
+  selectedSubId?: string | null
   unit: 'metric' | 'imperial'
   metricNotation?: 'meters' | 'millimeters'
   purpose?: 'edit' | 'document'
@@ -252,6 +256,7 @@ export function buildFloorplanContext(
     viewState: viewState.palette
       ? {
           selected: viewState.selected,
+          selectedSubId: viewState.selectedSubId ?? null,
           unit: viewState.unit,
           highlighted: viewState.highlighted,
           hovered: viewState.hovered,

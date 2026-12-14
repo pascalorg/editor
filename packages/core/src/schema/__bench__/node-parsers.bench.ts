@@ -29,7 +29,7 @@ import {
   nodeSchemaForKind,
   parseNode,
 } from '../compiled-node-parsers'
-import { AnyNode, type AnyNodeOption, type AnyNodeType } from '../types'
+import { AnyNode, type AnyNodeOption, type AnyNodeType, nodeKindsOf } from '../types'
 
 const ITERATIONS = 10_000
 
@@ -53,7 +53,9 @@ function summarize(values: number[]) {
 }
 
 function optionsByKind(): Map<AnyNodeType, AnyNodeOption> {
-  return new Map(AnyNode.options.map((option) => [option.shape.type.value, option]))
+  return new Map(
+    AnyNode.options.flatMap((option) => nodeKindsOf(option).map((kind) => [kind, option] as const)),
+  )
 }
 
 /**

@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 import type { WallNode } from '../../schema'
 import { getWallPlanFootprint } from './wall-footprint'
-import { calculateLevelMiters, getWallMiterBoundaryPoints, pointToKey } from './wall-mitering'
+import {
+  calculateLevelMiters,
+  getAdjacentWallIds,
+  getWallMiterBoundaryPoints,
+  pointToKey,
+} from './wall-mitering'
 
 function wall(id: string, start: [number, number], end: [number, number]): WallNode {
   return {
@@ -222,5 +227,35 @@ describe('a wall T-joined into a wall body', () => {
     expect(ends.closing?.y).toBeCloseTo(0.05, 9)
     const footprint = getWallPlanFootprint(stem, miter)
     expect(Math.min(...footprint.map((p) => p.y))).toBeCloseTo(0.05, 9)
+  })
+})
+
+describe('getAdjacentWallIds', () => {
+  // Ten boxes, each with a stem T-joined into its north wall, plus a 140m corridor (well past the
+  // spatial-grid cell span) with a spur T-joined into its middle.
+  const walls: WallNode[] = [wall('corridor', [0, 10], [140, 10]), wall('spur', [60, 10], [60, 14])]
+  for (let i = 0; i < 10; i++) {
+    const x = i * 6
+    walls.push(
+      wall(`r${i}_n`, [x, 0], [x + 4, 0]),
+      wall(`r${i}_e`, [x + 4, 0], [x + 4, 4]),
+      wall(`r${i}_s`, [x + 4, 4], [x, 4]),
+      wall(`r${i}_w`, [x, 4], [x, 0]),
+      wall(`r${i}_t`, [x + 2, 0], [x + 2, -2]),
+    )
+  }
+  test.each([
+    [
+      ['r3_n', 'corridor'],
+      ['r3_e', 'r3_w', 'r3_t', 'spur'],
+    ],
+    [['r2_t'], ['r2_n']],
+    [['spur'], ['corridor']],
+    [
+      ['r4_e', 'r5_s'],
+      ['r4_n', 'r4_s', 'r5_e', 'r5_w'],
+    ],
+  ])('dirty %p touches corners, T-junctions and long walls: %p', (dirty, expected) => {
+    expect([...getAdjacentWallIds(walls, new Set(dirty))].sort()).toEqual(expected.sort())
   })
 })

@@ -6,13 +6,16 @@ import {
   floorConstructionLift,
   levelBaseElevationAt,
   type SceneApi,
+  storedPlacementFrame,
 } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 
 import {
   createNodeTopSurfaceHeightSampler,
   createSceneSupportHeightSampler,
 } from '@pascal-app/viewer'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildFenceFloorplan } from './floorplan'
 import { buildFenceGeometry } from './geometry'
 import { resolveFenceLiftElevation, resolveFenceLiftElevationForNodes } from './lift'
@@ -58,8 +61,9 @@ export function fenceBaseElevation(
 export const fenceRenderDefinition: NodeRenderDefinition<typeof FenceNode> & { kind: 'fence' } = {
   kind: 'fence',
   extensions: { 'pascal:viewer': { family: 'site' } },
-  schemaVersion: 3,
+  schemaVersion: FAMILY_VERSIONS['fence'],
   schema: FenceNode,
+  frame: storedPlacementFrame,
   category: 'structure',
   surfaceRole: 'wall',
   defaults: () => ({
@@ -127,6 +131,7 @@ export const fenceRenderDefinition: NodeRenderDefinition<typeof FenceNode> & { k
     // seeds its build parameters via `toolDefaults.fence` (see `tool.tsx`
     // and `createFenceOnCurrentLevel`).
     drawTool: true,
+    batchable: staticBatchable,
   },
   relations: {
     linkedBy: 'endpoint-match',

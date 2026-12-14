@@ -4,6 +4,7 @@ import { AssetUrl } from '../asset-url'
 import { BaseNode, nodeType, objectId } from '../base'
 import type { CollectionId } from '../collections'
 import { GeometryScriptSource, LightGlow, LightSpot } from '../geometry-source'
+import { SurfaceBinding } from '../intent'
 
 // --- Control descriptors ---
 
@@ -92,10 +93,13 @@ const assetSchema = z.object({
   id: z.string(),
   category: z.string(),
   name: z.string(),
-  thumbnail: z.string(),
+  // Empty when the asset has no thumbnail. This and `floorPlanUrl` drop a URL
+  // outside the allowlist instead of failing the node, so scenes saved before
+  // the allowlist covered them still load and save.
+  thumbnail: z.union([z.literal(''), AssetUrl]).catch(''),
   // Optional top-down 2D image shown inside the item's footprint on the
   // floor plan. When present, replaces the default diagonal-cross marker.
-  floorPlanUrl: z.string().optional(),
+  floorPlanUrl: AssetUrl.optional().catch(undefined),
   // Where the item came from in the catalog. Used by the editor's items
   // panel to filter Library / Community / Mine. The server populates it
   // from `items.userId`: null → 'library', current user → 'mine',
@@ -138,6 +142,8 @@ export type Asset = z.infer<typeof assetSchema>
 
 export const ItemNode = BaseNode.extend({
   id: objectId('item'),
+  surfaceBinding: SurfaceBinding.optional(),
+  surfaceRotation: z.number().finite().optional(),
   type: nodeType('item'),
   position: z.tuple([z.number(), z.number(), z.number()]).default([0, 0, 0]),
   rotation: z.tuple([z.number(), z.number(), z.number()]).default([0, 0, 0]),

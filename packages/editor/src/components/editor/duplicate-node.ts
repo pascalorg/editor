@@ -11,6 +11,7 @@ import {
   ItemNode,
   isNodeDuplicable,
   nodeRegistry,
+  positionCopiedNode,
   RoofSegmentNode,
   runSceneHistoryDraftWrite,
   SpawnNode,
@@ -209,11 +210,11 @@ export function duplicateNodeAndPickUp(node: AnyNode) {
       // roof-segment / stair-segment behavior.
       if ('position' in duplicate && Array.isArray((duplicate as any).position)) {
         const pos = (duplicate as { position: [number, number, number] }).position
-        ;(duplicate as { position: [number, number, number] }).position = [
-          pos[0] + 1,
-          pos[1],
-          pos[2] + 1,
-        ]
+        positionCopiedNode(
+          duplicate,
+          [pos[0] + 1, pos[1], pos[2] + 1],
+          (id) => useScene.getState().nodes[id],
+        )
       } else if ('path' in duplicate && Array.isArray((duplicate as any).path)) {
         // Other polyline kinds (pipe / lineset) carry a `path`, not a
         // `position`. Create the copy HIDDEN so nothing is auto-placed:

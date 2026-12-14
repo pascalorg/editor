@@ -22,17 +22,9 @@ import {
   vec3,
 } from 'three/tsl'
 import { MeshStandardNodeMaterial, type Node } from 'three/webgpu'
+import { ROCK_BASE_COLORS } from './colors'
 
-/** sRGB authoring colours; TSL color() converts these to the renderer's linear working space. */
-export const ROCK_BASE_COLORS: Record<RockNode['rockType'], string> = {
-  boulder: '#89847b',
-  fjord: '#7c8384',
-  granite: '#b1a39b',
-  volcanic: '#514c48',
-  river: '#8a8980',
-  stacked: '#978c79',
-  stepping: '#92958d',
-}
+export { ROCK_BASE_COLORS }
 
 const noise = (p: Node<'vec3'>) => mx_noise_float(p).mul(0.5).add(0.5)
 const fbm = (p: Node<'vec3'>, octaves = 3) =>

@@ -50,7 +50,7 @@ try {
         NODE_ENV: 'production',
         PASCAL_DATA_DIR: dataDirectory,
         PASCAL_ADMIN_PASSWORD: '',
-        PASCAL_AUTH: '',
+        PASCAL_AUTH: 'loopback',
         PASCAL_SCENE_API_TOKEN: '',
       },
       stdio: ['ignore', 'pipe', 'pipe'],

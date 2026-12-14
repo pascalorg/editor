@@ -1,12 +1,16 @@
 'use client'
 
+import {PlacementFamilyHelper} from './placement-family-helper'
+
 import {
   type AnyNode,
   type AnyNodeId,
   floorPlacedCollides,
   nodeRegistry,
   type TerrainVerb,
-  useScene, usePascalI18n,
+  useHasPointAskSaveHandler,
+  usePascalI18n,
+  useScene,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
@@ -33,6 +37,7 @@ import {
   TERRACE_HUD_TITLE,
   MOVE_ROOM_HUD_TITLE,
   MOVE_SELECTION_HUD_TITLE,
+  nodeHudTitle,
   nodeKindHudTitle,
   ERASE_HUD_TITLE,
   PAINT_HUD_TITLE,
@@ -69,7 +74,6 @@ import {
   usePaintRegionMode,
 } from '../../../lib/paint-region-mode'
 import { snapContextOf } from '../../../lib/snapping-mode'
-import { cornerHintRows, useCornerSnapHint } from '../../../store/use-corner-snap-hint'
 import useEditor, { getActiveContinuationContext } from '../../../store/use-editor'
 import useInteractionScope, {
   useActiveHandleDrag,
@@ -375,19 +379,19 @@ export function commentToolHints({
       return [
         {
           keys: ['Enter'],
-          label: /* i18n */ { id: 'editor.helpers.helperManager.saveComment', message: 'Save comment' },
+          label: /* i18n */ { id: 'editor.helpers.helperManager.askArchitect', message: 'Ask Architect' },
           subtitle: /* i18n */ {
-            id: 'editor.helpers.helperManager.pinWithoutAskingArchitect',
-            message: 'Pin without asking Architect',
+            id: 'editor.helpers.helperManager.startAnAiThreadHere',
+            message: 'Start an AI thread here',
           },
           pinned: true,
         },
         {
           keys: ['Cmd/Ctrl', 'Enter'],
-          label: /* i18n */ { id: 'editor.helpers.helperManager.askArchitect', message: 'Ask Architect' },
+          label: /* i18n */ { id: 'editor.helpers.helperManager.saveComment', message: 'Save comment' },
           subtitle: /* i18n */ {
-            id: 'editor.helpers.helperManager.startAnAiThreadHere',
-            message: 'Start an AI thread here',
+            id: 'editor.helpers.helperManager.pinWithoutAskingArchitect',
+            message: 'Pin without asking Architect',
           },
           pinned: true,
         },
@@ -507,7 +511,6 @@ export function HelperManager({
   const openingShape = useOpeningDraft((s) => (s.host ? s.shape : null))
   const terraceShape = useTerraceDraft((s) => (s.host ? s.shape : null))
   const movingNode = useMovingNode()
-  const cornerHint = useCornerSnapHint((s) => s.hint)
   // A tool whose kind gives placement notices: its transient draft is the node in hand.
   const toolNotices = !!(tool && nodeRegistry.get(tool)?.placementNotice)
   const toolDraftId = useScene((s) => (toolNotices ? transientDraftId(s.nodes) : null))
@@ -588,6 +591,8 @@ export function HelperManager({
     })
   }, [modifiers.command, modifiers.shift, selectedNodes])
 
+  const hasPointAskSaveHandler = useHasPointAskSaveHandler()
+
   // Helpers are keyboard-driven hints (Esc, R, etc.) — irrelevant on touch.
   if (isMobile) return null
 
@@ -605,7 +610,7 @@ export function HelperManager({
           composing: pointAskComposing,
           enrichedRegions: pointAsk?.enrichedRegions === true,
           freeClick: pointAsk?.freeClick === true,
-          noteComposer: pointAsk?.noteComposer === true,
+          noteComposer: pointAsk?.noteComposer === true && hasPointAskSaveHandler,
         })}
         title={COMMENT_HUD_TITLE}
       />
@@ -754,7 +759,7 @@ export function HelperManager({
       ? nodeRegistry.get(reshapingNode.type)?.affordanceHints?.[scope.reshape]
       : undefined
     const title = reshapingNode
-      ? nodeKindHudTitle(reshapingNode.type, scope.reshape === 'split' ? 'split' : 'edit')
+      ? nodeHudTitle(reshapingNode, useScene.getState().nodes, scope.reshape === 'split' ? 'split' : 'edit')
       : null
     if (hints) {
       return (
@@ -775,6 +780,34 @@ export function HelperManager({
     )
   }
 
+  const placementDefinition = nodeRegistry.get(
+    movingNode?.type ?? (mode === 'build' ? tool : null) ?? '',
+  )
+  if (placementDefinition?.placement) {
+    const isFreshPlacement = movingNode ? isFreshPlacementMetadata(movingNode.metadata) : false
+    const placementTitle = movingNode
+      ? nodeHudTitle(movingNode, useScene.getState().nodes, isFreshPlacement ? undefined : 'move')
+      : tool
+        ? toolHudTitle(tool, wallMode)
+        : null
+    const placementContinuationContext = movingNode
+      ? isFreshPlacement
+        ? keyCyclableContinuationContext(continuationContextOf(movingNode.type))
+        : null
+      : continuationContext
+    return (
+      <PlacementFamilyHelper
+        continuationContext={placementContinuationContext}
+        definition={placementDefinition}
+        moving={!!movingNode}
+        notice={placementNotice?.line ?? null}
+        shiftPressed={modifiers.shift}
+        snapContext={snapContext}
+        title={placementTitle}
+      />
+    )
+  }
+
   if (
     movingNode &&
     !toolHintsOwnPlacing(scope, tool, tool ? (nodeRegistry.get(tool)?.toolHints?.length ?? 0) : 0)
@@ -783,7 +816,7 @@ export function HelperManager({
     // once/repeat continuation, exactly like the GLB item tool — but an existing
     // node being *moved* is not a placement, so it gets no continuation chip.
     const isFreshPlacement = isFreshPlacementMetadata(movingNode.metadata)
-    const movingTitle = nodeKindHudTitle(movingNode.type, isFreshPlacement ? undefined : 'move')
+    const movingTitle = nodeHudTitle(movingNode, useScene.getState().nodes, isFreshPlacement ? undefined : 'move')
     if (movingNode.type === 'building') return <BuildingHelper showRotate title={movingTitle} />
     const movingContinuationContext = isFreshPlacement
       ? keyCyclableContinuationContext(continuationContextOf(movingNode.type))
@@ -797,10 +830,6 @@ export function HelperManager({
         continuationContext={movingContinuationContext}
         notice={placementNotice?.line}
         showEsc
-        extraHints={movingNode.type === 'window' ? cornerHintRows(cornerHint) : []}
-        replacesPlace={
-          movingNode.type === 'window' && (cornerHint === 'join' || cornerHint === 'new')
-        }
         showForce={collisionValidatesDrop}
         snapContext={snapContext}
         title={movingTitle}
@@ -846,7 +875,7 @@ export function HelperManager({
       <ContextualHelperPanel
         hints={contextualEditHints}
         snapContext={snapContext}
-        title={contextualHelpNode ? nodeKindHudTitle(contextualHelpNode.type, 'edit') : null}
+        title={contextualHelpNode ? nodeHudTitle(contextualHelpNode, useScene.getState().nodes, 'edit') : null}
       />
     )
   }

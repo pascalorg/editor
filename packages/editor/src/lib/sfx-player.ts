@@ -10,6 +10,13 @@ import {
   updateSoundVolumes,
 } from '@pascal-app/viewer/sfx'
 
+/** Two taps are never quite the same: a little pitch and level drift, and no machine-gunning. */
+const MATERIAL_TAP_VARIATION = {
+  rateRange: [0.95, 1.05],
+  volumeRange: [0.85, 1.0],
+  minIntervalMs: 60,
+} satisfies Partial<SoundDefinition>
+
 export const SFX = {
   ...SOUNDS,
   gridSnap: {
@@ -76,6 +83,16 @@ export const SFX = {
   turnDone: { src: 'turn_done.mp3' },
   turnFailed: { src: 'turn_failed.mp3' },
   turnNeedsInput: { src: 'turn_needs_input.mp3' },
+  // Tapping a material in the preview: one voice per kind of material
+  // (lib/material-tap-sound.ts picks it by category).
+  materialTapKnock: { src: 'material_tap_knock.mp3', ...MATERIAL_TAP_VARIATION },
+  materialTapDrywall: { src: 'material_tap_drywall.mp3', ...MATERIAL_TAP_VARIATION },
+  materialTapClick: { src: 'material_tap_click.mp3', ...MATERIAL_TAP_VARIATION },
+  materialTapStone: { src: 'material_tap_stone.mp3', ...MATERIAL_TAP_VARIATION },
+  materialTapRing: { src: 'material_tap_ring.mp3', ...MATERIAL_TAP_VARIATION },
+  materialTapPing: { src: 'material_tap_ping.mp3', ...MATERIAL_TAP_VARIATION },
+  materialTapThud: { src: 'material_tap_thud.mp3', ...MATERIAL_TAP_VARIATION },
+  materialTapScuff: { src: 'material_tap_scuff.mp3', ...MATERIAL_TAP_VARIATION },
 } satisfies Record<string, SoundDefinition>
 
 export type SFXName = keyof typeof SFX

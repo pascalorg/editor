@@ -131,15 +131,17 @@ describe('SFX audio context lifecycle', () => {
     expect(instances.reduce((sum, sound) => sum + sound.playCount, 0)).toBe(1)
   })
 
-  test('a one-shot requested before loading is dropped, not replayed on load', () => {
+  test('a one-shot requested before loading plays once when loaded', () => {
     initialState = 'loading'
     initSFXBus()
     triggerSFX('sfx:item-place')
-    for (const sound of instances) sound.finishLoading()
     expect(instances.every((sound) => sound.playCount === 0)).toBe(true)
-    // A different fresh cue avoids relying on the per-name repeat clock.
-    triggerSFX('sfx:structure-build')
+    for (const sound of instances) sound.finishLoading()
     expect(instances.reduce((sum, sound) => sum + sound.playCount, 0)).toBe(1)
+    for (const sound of instances) sound.finishLoading()
+    expect(instances.reduce((sum, sound) => sum + sound.playCount, 0)).toBe(1)
+    triggerSFX('sfx:structure-build')
+    expect(instances.reduce((sum, sound) => sum + sound.playCount, 0)).toBe(2)
   })
 
   test('muted startup neither starts audio nor consumes a later fresh cue', () => {

@@ -1,4 +1,5 @@
 import type { BufferGeometry, Material, Object3D } from 'three'
+import { releasePlainGeometry } from './plain-geometry'
 
 function isCachedMaterial(material: Material): boolean {
   return Boolean(material.userData?.__pascalCachedMaterial)
@@ -10,6 +11,7 @@ export function disposeObject3DResources(root: Object3D): void {
   const materials = new Set<Material>()
 
   root.traverse((object) => {
+    releasePlainGeometry(object)
     const renderable = object as Object3D & {
       geometry?: BufferGeometry
       material?: Material | Material[]

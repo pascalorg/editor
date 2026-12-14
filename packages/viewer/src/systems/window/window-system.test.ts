@@ -213,9 +213,9 @@ describe('window sash sections, hardware and pane grids', () => {
     const mesh = buildWindowPreviewMesh(node)
     const count = 'casementStyle' in fields ? 2 : 1
     expect(named(mesh, 'window-handle')).toHaveLength(count)
-    expect(named(mesh, 'window-hinge')).toHaveLength(count * 2)
+    // Each sash's hinges merge into one shared hardware mesh.
+    expect(named(mesh, 'window-hinge')).toHaveLength(count)
     for (const hinge of named(mesh, 'window-hinge')) {
-      expect(hinge.children).toHaveLength(2)
       expect(
         new THREE.Box3().setFromObject(hinge).getSize(new THREE.Vector3()).length(),
       ).toBeGreaterThan(0)
@@ -250,7 +250,7 @@ describe('window sash sections, hardware and pane grids', () => {
     }
     const noHandle = buildWindowPreviewMesh({ ...node, windowHandle: false })
     expect(named(noHandle, 'window-handle')).toHaveLength(0)
-    expect(named(noHandle, 'window-hinge')).toHaveLength(2)
+    expect(named(noHandle, 'window-hinge')).toHaveLength(1)
   })
 
   test.each(['fixed', 'single-hung', 'double-hung', 'sliding', 'bay', 'bow', 'louvered'] as const)(
@@ -278,20 +278,21 @@ describe('window sash sections, hardware and pane grids', () => {
       'casementStyle' in fields
         ? 2
         : 1
-    const grids = named(mesh, 'window-sash-grid')
+    const grids = named(mesh, 'window-sash-grid') as THREE.Mesh[]
     expect(grids).toHaveLength(count)
     for (const grid of grids) {
-      expect(grid.children).toHaveLength(5)
-      for (const bar of grid.children as THREE.Mesh[]) {
-        expect(bar.userData.slotId).toBe('frame')
-        bar.geometry.computeBoundingBox()
-        expect(bar.geometry.boundingBox!.getSize(new THREE.Vector3()).z).toBeCloseTo(0.05)
-      }
+      expect(grid.userData.slotId).toBe('frame')
+      grid.geometry.computeBoundingBox()
+      // 2 vertical + 3 horizontal bars merged into 1 mesh = 5 boxes = 60 triangles.
+      const idx = grid.geometry.getIndex()
+      const triCount = (idx ? idx.count : grid.geometry.getAttribute('position').count) / 3
+      expect(triCount).toBe(5 * 12)
+      expect(grid.geometry.boundingBox!.getSize(new THREE.Vector3()).z).toBeCloseTo(0.05)
       const glass = (grid.parent!.children as THREE.Mesh[]).find(
         (part) => part.userData.slotId === 'glass',
       )!
       glass.geometry.computeBoundingBox()
-      expect(grid.position.z).toBeCloseTo(
+      expect(grid.geometry.boundingBox!.getCenter(new THREE.Vector3()).z).toBeCloseTo(
         glass.position.z + glass.geometry.boundingBox!.getCenter(new THREE.Vector3()).z,
       )
     }
@@ -319,25 +320,28 @@ describe('window sash sections, hardware and pane grids', () => {
   test.each(['rectangle', 'rounded', 'arch'] as const)(
     'fixed %s mullions are at most 50 mm deep',
     (openingShape) => {
-      const mesh = buildWindowPreviewMesh(
-        WindowNode.parse({
-          frameDepth: 0.3,
-          openingShape,
-          columnRatios: [1, 1, 1],
-          rowRatios: [1, 1],
-          sill: false,
-        }),
-      )
-      const bars = meshes(mesh, 'frame').filter((part) => {
-        part.geometry.computeBoundingBox()
-        const size = part.geometry.boundingBox!.getSize(new THREE.Vector3())
-        return size.z < 0.29
+      const node = WindowNode.parse({
+        frameDepth: 0.3,
+        openingShape,
+        columnRatios: [1, 1, 1],
+        rowRatios: [1, 1],
+        sill: false,
       })
-      expect(bars.length).toBeGreaterThan(0)
-      for (const part of bars)
-        expect(part.geometry.boundingBox!.getSize(new THREE.Vector3()).z).toBeLessThanOrEqual(
-          0.050001,
-        )
+      const mesh = buildWindowPreviewMesh(node)
+      mesh.updateWorldMatrix(true, true)
+      // `rowRatios: [1, 1]` places the horizontal mullion across y = 0; raycast both faces at (0, 0).
+      const frameParts = meshes(mesh, 'frame')
+      const frontHit = new THREE.Raycaster(
+        new THREE.Vector3(0, 0, 2),
+        new THREE.Vector3(0, 0, -1),
+      ).intersectObjects(frameParts)[0]
+      const backHit = new THREE.Raycaster(
+        new THREE.Vector3(0, 0, -2),
+        new THREE.Vector3(0, 0, 1),
+      ).intersectObjects(frameParts)[0]
+      expect(frontHit).toBeDefined()
+      expect(backHit).toBeDefined()
+      expect(frontHit!.point.z - backHit!.point.z).toBeLessThanOrEqual(0.050001)
     },
   )
 })
@@ -418,11 +422,28 @@ describe('window stool and decorative shutters', () => {
     expect(buildWindowPreviewMesh(node).getObjectByName('shutter-left')).toBeUndefined()
     const mesh = buildWindowPreviewMesh({ ...node, shutters: 'louvered', shutterWidth: 0.4 })
     const shutter = mesh.getObjectByName('shutter-left')!
-    const slats = shutter.children.slice(4)
-    expect(slats.length).toBeGreaterThan(10)
-    expect(slats[1]!.position.y - slats[0]!.position.y).toBeCloseTo(0.04)
+    const bodyMesh = shutter.children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.name !== 'window-shutter-overlap',
+    )!
+    // 4 frame rails + >10 louvered slats merged into 1 mesh (>= 15 boxes = >= 180 triangles).
+    const idx = bodyMesh.geometry.getIndex()
+    const boxCount = (idx ? idx.count : bodyMesh.geometry.getAttribute('position').count) / 3 / 12
+    expect(boxCount).toBeGreaterThan(14)
+    // Extract unique slat center Y values from the outward-facing face of each tilted slat.
+    const pos = bodyMesh.geometry.getAttribute('position')
+    const norm = bodyMesh.geometry.getAttribute('normal')
+    const slatYs = new Set<number>()
+    for (let i = 0; i < pos.count; i += 4) {
+      if (Math.abs(norm.getY(i)) > 0.1 && norm.getZ(i) > 0.5) {
+        const yAvg = (pos.getY(i) + pos.getY(i + 1) + pos.getY(i + 2) + pos.getY(i + 3)) / 4
+        slatYs.add(Math.round(yAvg * 10000) / 10000)
+      }
+    }
+    const sortedYs = [...slatYs].sort((a, b) => a - b)
+    expect(sortedYs.length).toBeGreaterThan(10)
+    expect(sortedYs[1]! - sortedYs[0]!).toBeCloseTo(0.04, 4)
     expect(new THREE.Box3().setFromObject(shutter).getSize(new THREE.Vector3()).x).toBeCloseTo(0.41)
-    const material = (slats[0] as THREE.Mesh).material as THREE.MeshStandardMaterial
+    const material = bodyMesh.material as THREE.MeshStandardMaterial
     expect(material.color.getHexString()).toBe('4e5257')
   })
 })
@@ -484,11 +505,14 @@ describe('room-aware window motion and exterior accessories', () => {
                 })
                 const mesh = buildWindowPreviewMesh(node)
                 const sash = mesh.children.find((part) => /sash$/.test(part.name))!
-                const handle = mesh.getObjectByName('window-handle')!
+                const handle = mesh.getObjectByName('window-handle') as THREE.Mesh
                 expect(handle).toBeDefined()
                 expect(collect(mesh, 'window-sash-grid')).toHaveLength(1)
                 const interior = side === 'front' ? 1 : -1
-                expect(handle.position.z * interior).toBeGreaterThan(0)
+                handle.geometry.computeBoundingBox()
+                expect(
+                  handle.geometry.boundingBox!.getCenter(new THREE.Vector3()).z * interior,
+                ).toBeGreaterThan(0)
                 const maxAngle =
                   windowType === 'tilt-turn'
                     ? mode === 'tilt'
@@ -522,8 +546,16 @@ describe('room-aware window motion and exterior accessories', () => {
                     expect(moved * interior * (opensInward ? 1 : -1)).toBeGreaterThan(0)
                 }
                 if (windowType === 'tilt-turn') {
-                  expect(collect(mesh, 'window-hinge')).toHaveLength(3)
-                  expect(handle.rotation.z).toBeCloseTo(Math.PI / 2)
+                  const hingeMesh = mesh.getObjectByName('window-hinge') as THREE.Mesh
+                  expect(hingeMesh).toBeDefined()
+                  // 3 tilt-turn hinges merged into 1 hardware mesh (wider bounding box than 2-hinge casement).
+                  hingeMesh.geometry.computeBoundingBox()
+                  const hingeSize = hingeMesh.geometry.boundingBox!.getSize(new THREE.Vector3())
+                  expect(hingeSize.x).toBeGreaterThan(node.width * 0.3)
+                  expect(hingeSize.y).toBeGreaterThan(node.height * 0.4)
+                  // Tilt-turn handle is rotated 90° so its lever spans more in X than Y.
+                  const handleSize = handle.geometry.boundingBox!.getSize(new THREE.Vector3())
+                  expect(handleSize.x).toBeGreaterThan(handleSize.y)
                 }
                 // A detached export clone retains the room side after the live scene goes away.
                 const clone = mesh.clone(true)
@@ -632,7 +664,13 @@ describe('room-aware window motion and exterior accessories', () => {
       const slatCount = Math.floor(((1 - node.rollerShutterOpen!) * node.height) / 0.04)
       expect(curtainBox.getSize(new THREE.Vector3()).y).toBeCloseTo(slatCount * 0.04 - 0.004)
       expect(curtainBox.getSize(new THREE.Vector3()).z).toBeCloseTo(0.01)
-      expect(collect(mesh, 'window-roller-guide')).toHaveLength(2)
+      const guides = collect(mesh, 'window-roller-guide') as THREE.Mesh[]
+      expect(guides).toHaveLength(1)
+      // Left and right roller guides merged into 1 mesh = 2 boxes = 24 triangles.
+      const guideIdx = guides[0]!.geometry.getIndex()
+      expect(
+        (guideIdx ? guideIdx.count : guides[0]!.geometry.getAttribute('position').count) / 3,
+      ).toBe(24)
       expect(curtain.children).toHaveLength(1)
       expect(curtain.children[0]!.userData.slotId).toBe('shutters')
       poseWindowMovingParts(node, mesh, 1)
@@ -883,8 +921,13 @@ describe('room-aware window motion and exterior accessories', () => {
               })
               expect(vertices).toBeGreaterThan(0)
               expect(curtain.position.z * exterior - extent).toBeCloseTo(0.015, 6)
-              for (const guide of collect(mesh, 'window-roller-guide'))
-                expect(guide.position.z).toBeCloseTo(curtain.position.z, 6)
+              for (const guide of collect(mesh, 'window-roller-guide') as THREE.Mesh[]) {
+                guide.geometry.computeBoundingBox()
+                expect(guide.geometry.boundingBox!.getCenter(new THREE.Vector3()).z).toBeCloseTo(
+                  curtain.position.z,
+                  6,
+                )
+              }
             }
           }
         }
@@ -916,7 +959,8 @@ describe('room-aware window motion and exterior accessories', () => {
         mesh.traverse((part) => {
           if (part instanceof THREE.Mesh && part.userData.slotId === 'shutters') parts.push(part)
         })
-        expect(parts).toHaveLength(4)
+        // Merged shutter meshes: lintel, merged left+right guides, and curtain.
+        expect(parts).toHaveLength(3)
         for (const part of parts) {
           const bounds = new THREE.Box3().setFromObject(part)
           expect(bounds.min.x).toBeGreaterThanOrEqual(2 - node.width / 2 - 1e-6)
@@ -926,22 +970,36 @@ describe('room-aware window motion and exterior accessories', () => {
           expect(bounds.min.z).toBeGreaterThanOrEqual(-0.15 - 1e-6)
           expect(bounds.max.z).toBeLessThanOrEqual(0.15 + 1e-6)
         }
-        const lintel = new THREE.Box3().setFromObject(mesh.getObjectByName('window-roller-lintel')!)
+        const lintelMesh = mesh.getObjectByName('window-roller-lintel') as THREE.Mesh
+        const lintel = new THREE.Box3().setFromObject(lintelMesh)
         expect(lintel.getSize(new THREE.Vector3()).y).toBeCloseTo(0.03)
         expect(lintel.max.y).toBeCloseTo(1.5 + node.height / 2 - 0.001, 6)
         expect(lintel.min.x).toBeCloseTo(2 - node.width / 2 + 0.001, 6)
         expect(lintel.max.x).toBeCloseTo(2 + node.width / 2 - 0.001, 6)
         // The head strip shares the curtain plane, clear of the frame head's face.
-        expect(mesh.getObjectByName('window-roller-lintel')!.position.z).toBeCloseTo(
+        lintelMesh.geometry.computeBoundingBox()
+        expect(lintelMesh.geometry.boundingBox!.getCenter(new THREE.Vector3()).z).toBeCloseTo(
           mesh.getObjectByName('window-roller-curtain')!.position.z,
         )
-        for (const guide of collect(mesh, 'window-roller-guide')) {
-          const size = new THREE.Box3().setFromObject(guide).getSize(new THREE.Vector3())
-          expect(guide.position.z).toBeCloseTo(
+        for (const guide of collect(mesh, 'window-roller-guide') as THREE.Mesh[]) {
+          guide.geometry.computeBoundingBox()
+          const localBox = guide.geometry.boundingBox!
+          expect(localBox.getCenter(new THREE.Vector3()).z).toBeCloseTo(
             mesh.getObjectByName('window-roller-curtain')!.position.z,
           )
-          expect(size.x).toBeCloseTo(0.025)
-          expect(size.z).toBeCloseTo(0.03)
+          // Each rail is 0.025m wide on left and right edges, 0.03m deep.
+          const pos = guide.geometry.getAttribute('position')
+          let leftMin = Infinity,
+            leftMax = -Infinity
+          for (let i = 0; i < pos.count; i++) {
+            const x = pos.getX(i)
+            if (x < 0) {
+              leftMin = Math.min(leftMin, x)
+              leftMax = Math.max(leftMax, x)
+            }
+          }
+          expect(leftMax - leftMin).toBeCloseTo(0.025)
+          expect(localBox.getSize(new THREE.Vector3()).z).toBeCloseTo(0.03)
         }
         const curtain = mesh.getObjectByName('window-roller-curtain')!
         expect(Math.abs(curtain.position.z)).toBeCloseTo(0.07 / 2 + 0.015)
@@ -958,8 +1016,12 @@ describe('room-aware window motion and exterior accessories', () => {
         const boxedCurtain = boxed.getObjectByName('window-roller-curtain')!
         const curtainBounds = new THREE.Box3().setFromObject(boxedCurtain)
         expect(box.min.z - curtainBounds.getCenter(new THREE.Vector3()).z).toBeCloseTo(0.015)
-        for (const guide of collect(boxed, 'window-roller-guide'))
-          expect(guide.position.z).toBeCloseTo(boxedCurtain.position.z)
+        for (const guide of collect(boxed, 'window-roller-guide') as THREE.Mesh[]) {
+          guide.geometry.computeBoundingBox()
+          expect(guide.geometry.boundingBox!.getCenter(new THREE.Vector3()).z).toBeCloseTo(
+            boxedCurtain.position.z,
+          )
+        }
       }),
   )
 })

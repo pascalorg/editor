@@ -313,3 +313,66 @@ test('does not rewrite materials it accepts', () => {
   expect(res.success).toBe(true)
   expect(res.data?.materials?.[MATERIAL_ID]).toEqual(sparse)
 })
+
+test('class-named elements and opaque version metadata survive the standalone save boundary', () => {
+  const held = {
+    nodes: { old: { opaque: true } },
+    versions: { old: 1 },
+    links: {},
+    rootNodeIds: [],
+  }
+  const graph = {
+    nodes: {
+      element_pump: {
+        id: 'element_pump',
+        type: 'element',
+        bimClass: 'pump',
+        parentId: null,
+        containedIn: null,
+      },
+    },
+    rootNodeIds: ['element_pump'],
+    quarantine: held,
+  }
+  const current = apiGraphSchema.parse(graph)
+  expect(current.nodes.element_pump).toEqual({
+    id: 'element_pump',
+    type: 'pump',
+    parentId: null,
+    containedIn: null,
+  })
+  expect(current.familyVersions).toEqual({
+    'duct-fitting': 4,
+    'duct-segment': 3,
+    'duct-terminal': 3,
+    'hvac-equipment': 3,
+    lineset: 2,
+    'liquid-line': 2,
+    'pipe-fitting': 3,
+    'pipe-segment': 3,
+    'pipe-trap': 3,
+    element: 6,
+    shelf: 3,
+    'procedural-item': 2,
+    spawn: 2,
+    robot: 2,
+    item: 3,
+    block: 6,
+    elevator: 2,
+    'box-vent': 4,
+    'eyebrow-vent': 4,
+    'turbine-vent': 4,
+    'ridge-vent': 2,
+    cupola: 5,
+    'solar-panel': 2,
+    chimney: 2,
+    gutter: 5,
+    skylight: 2,
+    'element-type': 3,
+    wall: 12,
+    column: 3,
+    'structural-grid': 2,
+  })
+  expect(current.quarantine).toEqual(held)
+  expect(apiGraphSchema.parse(current)).toEqual(current)
+})

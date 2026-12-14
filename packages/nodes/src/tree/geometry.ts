@@ -6,7 +6,7 @@ import {
   type TreeNode,
   type TreeParameters,
 } from '@pascal-app/core'
-import { markPureRaycast } from '@pascal-app/viewer'
+import { markPureRaycast } from '@pascal-app/viewer/geometry'
 import {
   BufferAttribute,
   BufferGeometry,

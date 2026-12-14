@@ -1,4 +1,5 @@
-import { SiteNode as SiteNodeSchema } from '@pascal-app/core'
+import { SiteNode as SiteNodeSchema, storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { polygonMeasurementFeatures } from '../shared/polygon-measurement'
 import { SiteNode } from './schema'
@@ -6,8 +7,9 @@ import { SiteNode } from './schema'
 export const siteRenderDefinition: NodeRenderDefinition<typeof SiteNode> & { kind: 'site' } = {
   kind: 'site',
   extensions: { 'pascal:viewer': { family: 'site' } },
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['site'],
   schema: SiteNode,
+  frame: storedPlacementFrame,
   category: 'site',
   defaults: () => {
     const stub = SiteNodeSchema.parse({ id: 'site_default' as never, type: 'site' })

@@ -1,8 +1,5 @@
-import {
-  attachmentBounds,
-  attachmentRegionsOverlap,
-  isProceduralItem,
-} from '../procedural-items/query'
+import { isProceduralItem } from '../procedural-items/node-frames'
+import { attachmentBounds, attachmentRegionsOverlap } from '../procedural-items/query'
 import { evaluateRecipe, type Recipe, type Vec3 } from '../procedural-items/recipe'
 import { boundsOf, boxCorners, frame, transformPoint } from '../procedural-items/spatial'
 import { nodeRegistry } from '../registry/registry'
@@ -79,6 +76,7 @@ export type SurfacePlacement = {
 }
 
 export const NON_PHYSICAL_HOST_KINDS: readonly string[] = [
+  'element-type',
   'guide',
   'measurement',
   'scan',
@@ -298,7 +296,7 @@ export function resolveSurfacePlacement(args: {
   hit: SurfaceHit
   /** Child origin after grab-offset correction; the hit still elects the actual support. */
   origin?: readonly [number, number, number]
-  scene: SceneApi
+  scene: Pick<SceneApi, 'get' | 'nodes'>
   /** Pure child-centered grid function; omitted means snapping is off. */
   snapScalar?: (position: number, dimension: number) => number
   /** Defaults to true; drag previews may skip fit while still enforcing host and child eligibility. */

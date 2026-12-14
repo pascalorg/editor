@@ -6,7 +6,6 @@ import {
   assemblyThickness,
   FRAMING_SPACINGS,
   formatLinearMeasurement,
-  GROUND_SUPPORT_ID,
   GYPSUM_HALF,
   GYPSUM_SHEATHING,
   getClampedWallCurveOffset,
@@ -20,7 +19,6 @@ import {
   normalizeWallCurveOffset,
   resolveWallAssembly,
   runAsSingleSceneHistoryStep,
-  terrainSupportLift,
   useLiveNodeOverrides,
   usePascalI18n,
   useScene,
@@ -68,6 +66,7 @@ import { formatLayerThickness, parseLayerThickness } from '../shared/layer-thick
 import { resolveWallOpeningCeiling } from '../shared/wall-opening-ceiling'
 import { CurtainWallPanel } from './curtain-wall-panel'
 import { hasWallCurveBlockingChildren } from './curve-eligibility'
+import { wallBaseRepairPatch } from './intent'
 import { buildWallLengthPatch } from './length-patch'
 import {
   EXTERIOR_FINISH_DEFAULT,
@@ -78,24 +77,6 @@ import {
 import { createWallPropertyPreview } from './property-preview'
 import { RailingWallPanel } from './railing-wall-panel'
 import { railingWallTypePatch } from './railing-wall-panel-model'
-
-/**
- * Base half of the plane-bound repair: a stamped draft offset goes, and a
- * ground host is dropped unless sculpted terrain actually supports it — a
- * terrain-less ground host (regression-era data) pins the base at the level
- * floor and buries the wall in any later slab.
- */
-function wallBaseRepairPatch(n: WallNode): Partial<WallNode> {
-  const nodes = useScene.getState().nodes
-  const terrainSupported =
-    n.parentId != null && terrainSupportLift(nodes, n.parentId, n.start[0], n.start[1]) != null
-  return {
-    supportOffset: undefined,
-    ...(n.supportSlabId === GROUND_SUPPORT_ID && !terrainSupported
-      ? { supportSlabId: undefined }
-      : {}),
-  }
-}
 
 const WALL_REFERENCE_LABELS: Record<WallReferenceValue, MessageDescriptor> = {
   outside: /* i18n */ { id: 'node.wall.reference.outside', message: 'Outside face' },
@@ -232,24 +213,6 @@ export default function WallPanel() {
     [handlePreview],
   )
 
-  const handleTopModeChange = useCallback(
-    (mode: 'storey' | 'custom') => {
-      const n = nodeRef.current
-      if (!n) return
-      const isCustom = n.height != null
-      if (mode === 'custom' && !isCustom) {
-        // Seed from the current effective height so the geometry doesn't
-        // jump at the moment of detaching from the storey plane.
-        const seeded = resolveWallOpeningCeiling(n, useScene.getState().nodes, 0)
-        handleUpdate({ height: Math.max(0.1, seeded) })
-      } else if (mode === 'storey' && isCustom) {
-        // Absent `height` = plane-bound; the store strips undefined keys.
-        handleUpdate({ height: undefined, ...wallBaseRepairPatch(n) })
-      }
-    },
-    [handleUpdate],
-  )
-
   // Terrain infill only extends the bottom; it must never materialize an
   // explicit height, or toggling it would silently detach the wall top from
   // the storey plane. "Auto" is a re-election, so it carries the same base
@@ -264,7 +227,10 @@ export default function WallPanel() {
         handleUpdate({ fillToTerrain: true })
         return
       }
-      handleUpdate({ fillToTerrain: undefined, ...wallBaseRepairPatch(n) })
+      handleUpdate({
+        fillToTerrain: undefined,
+        ...wallBaseRepairPatch(n, useScene.getState().nodes),
+      })
     },
     [handleUpdate],
   )
@@ -285,7 +251,6 @@ export default function WallPanel() {
   const length = getWallCurveLength(node)
 
   const followsTerrain = node.fillToTerrain === true
-  const isPlaneBound = node.height == null
   const height = node.height ?? resolvedHeightMeters ?? 2.5
   const endHeightOffset = node.endHeightOffset ?? 0
   const thickness = node.thickness ?? 0.1
@@ -293,7 +258,6 @@ export default function WallPanel() {
   const maxCurveOffset = getMaxWallCurveOffset(node)
   const unitLabel = getLinearUnitLabel(unit)
   const displayLength = metersToLinearUnit(length, unit)
-  const displayHeight = metersToLinearUnit(height, unit)
   const displayEndHeightOffset = metersToLinearUnit(endHeightOffset, unit)
   const displayThickness = metersToLinearUnit(thickness, unit)
   const displayCurveOffset = metersToLinearUnit(curveOffset, unit)
@@ -340,7 +304,10 @@ export default function WallPanel() {
       {node.wallType !== 'curtain' && !railing && (
         <WallAssemblySection node={node} onUpdate={handleUpdate} unit={unit} />
       )}
-      <PanelSection title={i18n._({ id: 'node.wall.panel.dimensions', message: 'Dimensions' })}>
+      <PanelSection
+        sectionId="dimensions"
+        title={i18n._({ id: 'node.wall.panel.dimensions', message: 'Dimensions' })}
+      >
         <SliderControl
           onCommit={handleCommit}
           onCancel={handleCancel}
@@ -361,54 +328,6 @@ export default function WallPanel() {
         />
         {!railing && (
           <>
-            <div className="px-1 font-medium text-[10px] text-muted-foreground/80 uppercase tracking-wider">
-              {i18n._({ id: 'node.wall.panel.top', message: 'Top' })}
-            </div>
-            <SegmentedControl
-              onChange={handleTopModeChange}
-              options={[
-                {
-                  label: i18n._({ id: 'node.wall.panel.followsLevel', message: 'Follows level' }),
-                  value: 'storey',
-                },
-                {
-                  label: i18n._({ id: 'node.wall.panel.customHeight', message: 'Custom height' }),
-                  value: 'custom',
-                },
-              ]}
-              value={isPlaneBound ? 'storey' : 'custom'}
-            />
-            {isPlaneBound ? (
-              <div className="px-1 text-[11px] text-muted-foreground">
-                {i18n._({
-                  id: 'node.panel.currently',
-                  message: 'Currently {value}',
-                  values: { value: formatLinearMeasurement(height, unit) },
-                })}
-              </div>
-            ) : (
-              <SliderControl
-                onCommit={handleCommit}
-                onCancel={handleCancel}
-                restoreOnCommit={false}
-                previewWhileTyping
-                label={i18n._({ id: 'node.wall.panel.height', message: 'Height' })}
-                max={metersToLinearUnit(1000, unit)}
-                min={metersToLinearUnit(0.1, unit)}
-                onChange={(v) =>
-                  handlePreview({
-                    height: linearControlValueToMeters(v, unit, {
-                      maxMeters: 1000,
-                      minMeters: 0.1,
-                    }),
-                  })
-                }
-                precision={2}
-                step={0.1}
-                unit={unitLabel}
-                value={Math.round(displayHeight * 100) / 100}
-              />
-            )}
             <SliderControl
               onCommit={handleCommit}
               onCancel={handleCancel}

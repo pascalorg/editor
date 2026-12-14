@@ -70,6 +70,7 @@ function addLawnDraftPoint(
   mode: 'area' | 'brush',
   finish: () => void,
   i18n: PascalI18n,
+  detail = 1,
 ) {
   if (
     mode !== 'area' ||
@@ -77,6 +78,11 @@ function addLawnDraftPoint(
   )
     return
   const { points } = useLawnDraft.getState()
+  // A double-click finishes the accepted corners; its second point may have drifted.
+  if (detail > 1) {
+    if (points.length >= LAWN_LIMITS.minPoints) finish()
+    return
+  }
   const first = points[0],
     last = points.at(-1)
   if (first && points.length >= 3 && Math.hypot(point[0] - first[0], point[1] - first[1]) < 0.15)
@@ -139,7 +145,7 @@ export function useLawnDraftController(context: DraftContext) {
     [sceneApi, selectNode, siteId, finishTool, view, i18n],
   )
   const addPoint = useCallback(
-    (point: Point) => addLawnDraftPoint(point, mode, finish, i18n),
+    (point: Point, detail = 1) => addLawnDraftPoint(point, mode, finish, i18n, detail),
     [finish, mode, i18n],
   )
   useEffect(() => {

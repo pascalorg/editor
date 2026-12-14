@@ -2,9 +2,11 @@ import {
   type BlockNode as BlockNodeType,
   blockSlots,
   createBoxBlockTopology,
+  storedPlacementFrame,
 } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
-import { perNodeGeometryBatchable } from '../shared/node-batch/batchable'
+import { staticBatchable } from '../shared/node-batch/batchable'
 import { blockFaceHost } from './face-host'
 import { buildBlockFloorplan } from './floorplan'
 import { buildBlockGeometry } from './geometry'
@@ -63,8 +65,9 @@ function footprintPosition(node: BlockNodeType, center: [number, number, number]
 export const blockRenderDefinition: NodeRenderDefinition<typeof BlockNode> & { kind: 'block' } = {
   kind: 'block',
   extensions: { 'pascal:viewer': { family: 'structure' } },
-  schemaVersion: 5,
+  schemaVersion: FAMILY_VERSIONS['block'],
   schema: BlockNode,
+  frame: storedPlacementFrame,
   category: 'structure',
   surfaceRole: 'wall',
   defaults: () => ({
@@ -80,7 +83,7 @@ export const blockRenderDefinition: NodeRenderDefinition<typeof BlockNode> & { k
     slotNames: { body: 'Body' },
   }),
   capabilities: {
-    batchable: perNodeGeometryBatchable,
+    batchable: staticBatchable,
     selectable: { hitVolume: 'bbox' },
     surfaces: {
       hosting: blockSurfaceProvider,

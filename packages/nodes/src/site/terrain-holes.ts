@@ -1,5 +1,5 @@
 import { difference, type Ring, union } from '@pascal-app/core'
-import { BufferAttribute, BufferGeometry, DynamicDrawUsage, ShapeUtils, Vector2 } from 'three'
+import { BufferAttribute, BufferGeometry, ShapeUtils, Vector2 } from 'three'
 import type { TerrainMeshBuffers } from './terrain-geometry'
 
 type Sample = { indices: number[]; weights: number[] }
@@ -60,10 +60,7 @@ export function cutTerrainHoles(
   buffers.indices = new Uint32Array(kept)
   const geometry = new BufferGeometry()
   for (const name of ['position', 'normal'] as const)
-    geometry.setAttribute(
-      name,
-      new BufferAttribute(new Float32Array(samples.length * 3), 3).setUsage(DynamicDrawUsage),
-    )
+    geometry.setAttribute(name, new BufferAttribute(new Float32Array(samples.length * 3), 3))
   const uv = new Float32Array(samples.length * 2)
   for (let i = 0; i < samples.length; i++)
     for (let axis = 0; axis < 2; axis++)

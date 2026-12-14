@@ -10,7 +10,9 @@ import {
   resolveElevatorDimensions,
   resolveElevatorLevels,
   resolveElevatorNodeSupportY,
+  storedPlacementFrame,
 } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildElevatorFloorplan } from './floorplan'
 import { ElevatorNode } from './schema'
@@ -30,8 +32,9 @@ export const elevatorRenderDefinition: NodeRenderDefinition<typeof ElevatorNode>
 } = {
   kind: 'elevator',
   extensions: { 'pascal:viewer': { family: 'circulation' } },
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['elevator'],
   schema: ElevatorNode,
+  frame: storedPlacementFrame,
   category: 'structure',
   surfaceRole: 'joinery',
   defaults: () => {

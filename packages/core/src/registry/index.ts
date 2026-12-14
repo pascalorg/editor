@@ -1,23 +1,36 @@
+export type { EditGesture, GestureContext, GesturePreview, SnapResult } from './edit-gesture'
+export { type PlanHandleProjection, projectHandleToPlan } from './handle-projection'
 export type {
-  ArcResizeHandle,
-  CornerRadiusHandle,
+  ActionHandle,
+  AngleHandle,
   Cursor,
   EditorApi,
-  EndpointMoveHandle,
+  ExtentHandle,
   HandleAnchor,
   HandleAxis,
-  HandleDescriptor,
+  HandleDescriptor as CanonicalHandleDescriptor,
   HandleDragModifiers,
-  HandleList,
+  HandleList as CanonicalHandleList,
   HandlePlacement,
   HandlePortal,
   HandlePreviewSession,
+  HandleTarget,
+  PointHandle,
+} from './handles'
+export type {
+  ArcResizeHandle,
+  CornerRadiusHandle,
+  EndpointMoveHandle,
+  HandleInput as HandleDescriptor,
+  HandleListInput,
+  HandleListInput as HandleList,
   LatchHandle,
+  LegacyHandleDescriptor,
   LinearResizeHandle,
   RadialResizeHandle,
   TapActionHandle,
   TranslateHandle,
-} from './handles'
+} from './legacy-handles'
 export {
   nodeMechanism,
   nodeMechanismParts,
@@ -25,6 +38,9 @@ export {
   toggleMechanismPart,
   toggleNodeMechanism,
 } from './mechanism'
+export { type ParamBoundsField, resolveParamBounds, resolveParamHost } from './param-bounds'
+export { matchActivePreset } from './param-presets'
+export * from './placement'
 export {
   bakePolicyOf,
   discoverPlugins,
@@ -69,6 +85,7 @@ export {
   type CloneNodesIntoResult,
   cloneNodesInto,
   collectSubtree,
+  nodeReferencesTarget,
   type Subtree,
   withoutSourceIdentity,
 } from './subtree'
@@ -121,6 +138,7 @@ export type {
   FloorplanPoint,
   FloorplanScope,
   FloorplanStyle,
+  FrameContext,
   GeometryContext,
   GridSnapPositionArgs,
   GroupMoveSnapArgs,
@@ -128,6 +146,10 @@ export type {
   HostableConfig,
   IconRef,
   InspectorExtension,
+  IntentConfig,
+  IntentTopConfig,
+  IntentTopPlacement,
+  IntentTopReset,
   Issue,
   KeyboardAction,
   KeyboardActions,
@@ -162,8 +184,12 @@ export type {
   PaintSurfaceScopes,
   ParamAction,
   ParametricDescriptor,
+  ParametricTarget,
+  ParametricTargetContext,
   ParamField,
   ParamGroup,
+  ParamPresetOption,
+  ParamValues,
   ParentFrameSnapMatch,
   PascalBakeExtras,
   PascalPartTag,
@@ -180,6 +206,7 @@ export type {
   ReferencePath,
   ReferencePresetPolicy,
   ReferenceRole,
+  RegisteredNodeDefinition,
   Relations,
   RendererSource,
   RevealClears,

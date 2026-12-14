@@ -8,14 +8,21 @@ import {
   generateId,
   initSpaceDetectionSync,
   LevelNode,
+  sceneRegistry,
   useLiveNodeOverrides,
   useScene,
   type WallNode,
 } from '@pascal-app/core'
-import { useViewer } from '@pascal-app/viewer'
+import {
+  registerViewportTelemetryCollector,
+  useViewer,
+  ViewportTelemetryCollector,
+  type ViewportTelemetryEvent,
+} from '@pascal-app/viewer'
 import type { ThreeEvent } from '@react-three/fiber'
 import { createElement } from 'react'
-import { Object3D, OrthographicCamera, Raycaster } from 'three'
+import { BoxGeometry, Mesh, Object3D, OrthographicCamera, Raycaster } from 'three'
+import { armGroupMove3d } from '../components/editor/group-move-3d'
 import { startHandleDrag } from '../components/editor/handles/use-handle-drag'
 import { runHistoryShortcut } from '../hooks/use-keyboard'
 import useEditor from '../store/use-editor'
@@ -592,4 +599,98 @@ describe('throwing commits', () => {
     })
     expect(hasLiveGestures()).toBe(false)
   })
+})
+
+describe('field telemetry', () => {
+  /** A collecting viewer, as `<Viewer onTelemetry>` mounts one; the returned call delivers a frame. */
+  function collect() {
+    const events: ViewportTelemetryEvent[] = []
+    const origin = { x: 0, y: 0, z: 0 }
+    const camera = { position: origin, quaternion: { ...origin, w: 1 }, zoom: 1 }
+    const collector = new ViewportTelemetryCollector({
+      emit: (event) => events.push(event),
+      now: () => performance.now(),
+      sample: () => ({ nodeCount: 0, quality: 'high', drawingBuffer: null }),
+      renderCounters: () => null,
+      buildBaseline: () => ({}),
+      buildsPendingSince: () => false,
+    })
+    collector.start(true)
+    collector.setDelivering(true)
+    const unregister = registerViewportTelemetryCollector(collector)
+    return () => {
+      collector.frameStart()
+      collector.frameEnd(performance.now(), camera)
+      unregister()
+      collector.stop()
+      return events.find((event) => event.type === 'viewport_window')
+    }
+  }
+  const input = { input_delay_samples: 1, input_kinds: { other: 1 } }
+
+  // Only a released drag is an input; a cancel, or an undo that reverts a live drag, is nothing.
+  test.each([
+    ['end', input],
+    ['cancel', undefined],
+    ['undo', undefined],
+  ] as const)('a handle drag finished by %s records %p', (finish, expected) => {
+    const sent = collect()
+    const scope = { kind: 'handle-drag', nodeId: wallId, handle: 'test-handle' } as const
+    const gesture = beginGesture({ kind: 'handle-drag', onCancel: () => {}, scope })
+    if (finish === 'undo') runHistoryShortcut('undo')
+    else gesture[finish]()
+    if (expected) expect(sent()).toMatchObject(expected)
+    else expect(sent()).toBeUndefined()
+  })
+
+  test.each(['Escape', 'undo', 'Delete', 'pointercancel', 'release'])(
+    'a manual 3D group move records only a release, trigger: %s',
+    (trigger) => {
+      const ids = Object.values(nodes())
+        .filter((node) => node.type === 'wall')
+        .slice(0, 2)
+        .map((wall) => wall.id)
+      const previousMeshes = ids.map((id) => sceneRegistry.nodes.get(id))
+      const geometry = new BoxGeometry(1, 1, 1)
+      const sent = collect()
+      try {
+        for (const id of ids) sceneRegistry.nodes.set(id, new Mesh(geometry).translateY(0.5))
+        useViewer.getState().setSelection({ selectedIds: ids })
+        const camera = new OrthographicCamera(-10, 10, 10, -10, 0.1, 100)
+        camera.position.set(0, 10, 0)
+        camera.up.set(0, 0, -1)
+        camera.lookAt(0, 0, 0)
+        camera.updateMatrixWorld(true)
+        const rect = () => ({ left: 0, top: 0, width: 100, height: 100 })
+        const domElement = { style: { cursor: '' }, getBoundingClientRect: rect } as never
+        const pointer = { clientX: 50, clientY: 50, pointerId: 7, nativeEvent: {} as PointerEvent }
+        const raycaster = new Raycaster()
+        expect(armGroupMove3d({ nodeId: ids[0]!, ...pointer, camera, raycaster, domElement })).toBe(
+          true,
+        )
+        fire('pointermove', { pointerId: 7, clientX: 70, clientY: 50, altKey: false })
+        expect(useInteractionScope.getState().scope.kind).toBe('handle-drag')
+        const noop = () => {}
+        if (trigger === 'release') fire('pointerup', { pointerId: 7 })
+        else if (trigger === 'pointercancel') fire('pointercancel', { pointerId: 7 })
+        else
+          fire('keydown', {
+            key: trigger === 'undo' ? 'z' : trigger,
+            metaKey: trigger === 'undo',
+            preventDefault: noop,
+            stopPropagation: noop,
+          })
+        expect(useInteractionScope.getState().scope.kind).toBe('idle')
+        if (trigger === 'release') expect(sent()).toMatchObject({ input_kinds: { other: 1 } })
+        else expect(sent()).toBeUndefined()
+      } finally {
+        fire('pointercancel', { pointerId: 7 })
+        ids.forEach((id, i) => {
+          if (previousMeshes[i]) sceneRegistry.nodes.set(id, previousMeshes[i])
+          else sceneRegistry.nodes.delete(id)
+        })
+        geometry.dispose()
+      }
+    },
+  )
 })

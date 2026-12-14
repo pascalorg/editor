@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server'
-import { nodeRegistry, registerNode } from '@pascal-app/core'
+import { isElementNode, nodeRegistry, registerNode } from '@pascal-app/core'
 import { shelfRecipe } from '@pascal-app/core/procedural-items'
 import * as schema from '@pascal-app/core/schema'
 import {
@@ -13,10 +13,13 @@ import {
   BuildingNode,
   CabinetModuleNode,
   CabinetNode,
+  ClassElementNode,
   FenceNode,
+  FREE_ELEMENT_CLASSES,
+  ItemNode,
   LevelNode,
   MeasurementNode,
-  nodeKindOf,
+  nodeKindsOf,
   RoofNode,
   RoofSegmentNode,
   SlabNode,
@@ -43,6 +46,8 @@ type MeasurePayload = {
 /** Fields a kind needs beyond its schema defaults (mirrors core's node fixtures). */
 const REQUIRED_FIELDS: Record<string, Record<string, unknown>> = {
   'procedural-item': { recipe: shelfRecipe },
+  element: { bimClass: 'column', containedIn: null },
+  'element-type': { bimClass: 'column', shapeSource: { kind: 'none' } },
   beam: { start: [0, 0], end: [4, 0] },
   ceiling: {
     polygon: [
@@ -163,7 +168,9 @@ const CORE_LIFTED = new Set(['item', 'procedural-item', 'shelf'])
 
 /** One minimal node per kind the per-kind schemas can build from defaults. */
 function minimalNodes(): AnyNode[] {
-  const out: AnyNode[] = []
+  const out: AnyNode[] = FREE_ELEMENT_CLASSES.map((type) =>
+    ClassElementNode.parse({ type, id: `${type}_fixture`, containedIn: null }),
+  )
   for (const exported of Object.values(schema)) {
     const shape = (exported as { shape?: Record<string, unknown> })?.shape
     const discriminator = shape?.type as { unwrap?: () => { value?: unknown } } | undefined
@@ -264,6 +271,30 @@ describe('measure in world space', () => {
       { op: 'create', node: window, parentId: wall.id as AnyNodeId },
     ])
     expectPoint(await pointOf(window.id), [0, 1.2, 2])
+  })
+
+  test('a wall-side item is measured on the face it hangs from', async () => {
+    seedRef()
+    const wall = WallNode.parse({ start: [10, 0], end: [16, 0], thickness: 0.3 })
+    const asset = {
+      id: 'wall-shelf',
+      name: 'Wall shelf',
+      category: 'decor',
+      thumbnail: '',
+      src: '/wall-shelf.glb',
+      dimensions: [0.6, 0.3, 0.2] as Vec3,
+      attachTo: 'wall-side' as const,
+    }
+    const front = ItemNode.parse({ asset, side: 'front', position: [2, 1.5, 0] })
+    const back = ItemNode.parse({ asset, side: 'back', position: [4, 1.5, 0] })
+    bridge.applyPatch([
+      { op: 'create', node: wall, parentId: level.id as AnyNodeId },
+      { op: 'create', node: front, parentId: wall.id as AnyNodeId },
+      { op: 'create', node: back, parentId: wall.id as AnyNodeId },
+    ])
+    expectPoint(await pointOf(front.id), [12, 1.5, 0.15])
+    expectPoint(await pointOf(back.id), [14, 1.5, -0.15])
+    expect(await approximateOf(front.id)).toBeUndefined()
   })
 
   test('upper levels add their stacked base and the building transform', async () => {
@@ -567,7 +598,12 @@ describe('measure in world space', () => {
     for (const node of minimalNodes()) {
       if (covered.has(node.type) || hosts[node.type]) continue
       covered.add(node.type)
+      if (node.type === 'element-type') {
+        patches.push({ op: 'create', node })
+        continue
+      }
       const host = hosts[hostOf[node.type] ?? ''] ?? level
+      if (isElementNode(node) && level.type === 'level') node.containedIn = level.id
       const data = node as Record<string, unknown>
       if (host.type === 'wall') data.wallId = host.id
       if (host.type === 'roof-segment') data.roofSegmentId = host.id
@@ -576,7 +612,7 @@ describe('measure in world space', () => {
     for (const kind of Object.keys(hosts)) covered.add(kind)
     bridge.applyPatch(patches)
     // Every kind of the node union is in the scene, none skipped.
-    expect([...covered].sort()).toEqual(AnyNode.options.map(nodeKindOf).sort())
+    expect([...covered].sort()).toEqual(AnyNode.options.flatMap(nodeKindsOf).sort())
 
     const failures: string[] = []
     const approximate: string[] = []
@@ -608,6 +644,7 @@ describe('measure in world space', () => {
       'gutter',
       'hvac-equipment',
       'ridge-vent',
+      'robot',
       'skylight',
       'solar-panel',
       'spawn',

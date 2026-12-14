@@ -1,3 +1,4 @@
+import { queryNodes } from '../runtime/node-queries'
 import type { AnyNode, FloorOpeningNode } from '../schema'
 
 export type FloorOpeningSurface = 'floor' | 'ceiling'
@@ -9,7 +10,7 @@ export type FloorOpeningIndex = {
 
 function levelOrder(nodes: Readonly<Record<string, AnyNode>>) {
   const buildings = new Map<string | null | undefined, Array<Extract<AnyNode, { type: 'level' }>>>()
-  for (const node of Object.values(nodes)) {
+  for (const node of queryNodes(nodes, { type: 'level' })) {
     if (node.type !== 'level') continue
     const levels = buildings.get(node.parentId) ?? []
     levels.push(node)
@@ -64,7 +65,7 @@ export function createFloorOpeningIndex(
   const neighbors = levelOrder(nodes)
   const targets = new Map<string, Target[]>()
   const surfaces = new Map<string, FloorOpeningNode[]>()
-  for (const node of Object.values(nodes)) {
+  for (const node of queryNodes(nodes, { type: 'floor-opening' })) {
     if (node.type !== 'floor-opening') continue
     if (
       (node.source === 'stair' || node.source === 'elevator') &&

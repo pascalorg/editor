@@ -1,7 +1,9 @@
 import {
+  type AnyNode,
   EXPLODED_GAP,
   getLevelElevations,
   type LevelNode,
+  queryNodes,
   sceneRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -10,12 +12,14 @@ import {
   sceneViewPresentationLevel,
 } from '@pascal-app/core/agent-operations'
 import type { Object3D } from 'three'
+import { syncCompiledFrames } from '../../lib/compiled-frame-sync'
 import {
   temporarilyHideFromScene,
   temporarilyShowPresentation,
   temporarilyShowShadowOnly,
 } from '../../lib/scene-visibility'
 import { applyShadowOnly, clearShadowOnly } from '../../lib/shadow-only'
+import type useViewer from '../../store/use-viewer'
 import { shadowOnlyLevels } from './shadow-only-levels'
 
 export { EXPLODED_GAP } from '@pascal-app/core'
@@ -96,6 +100,32 @@ export function resolveLevelVisibility({
   return { visible: shadowOnly || !hidden, shadowOnly }
 }
 
+/** Reveal bookkeeping only invalidates consumers when a level's rendered visibility changes. */
+export function levelVisibilityKey(
+  nodes: Record<string, AnyNode>,
+  state: Pick<
+    ReturnType<typeof useViewer.getState>,
+    'levelMode' | 'hideLevelsAboveSelection' | 'selection' | 'levelsRevealing'
+  >,
+): string {
+  const selected = state.selection.levelId ? nodes[state.selection.levelId] : undefined
+  const levels: string[] = []
+  for (const level of queryNodes<LevelNode>(nodes, { type: 'level' })) {
+    const { visible, shadowOnly } = resolveLevelVisibility({
+      levelMode: state.levelMode,
+      hideAbove: state.hideLevelsAboveSelection,
+      hasSelectedLevel: Boolean(state.selection.levelId),
+      isSelected: level.id === state.selection.levelId,
+      index: level.level,
+      selectedIndex: selected?.type === 'level' ? selected.level : undefined,
+      nodeVisible: level.visible !== false,
+      revealing: state.levelsRevealing.includes(level.id),
+    })
+    if (visible) levels.push(`${level.id}:${shadowOnly ? 'shadow' : 'visible'}`)
+  }
+  return JSON.stringify(levels.sort())
+}
+
 /**
  * Instantly snaps all level Objects3D to their true stacked Y positions
  * (ignores levelMode — always uses stacked, no exploded gap). Presentation
@@ -152,6 +182,7 @@ export function snapLevelsToTruePositions({
   const restoreMasks = readOnly ? shadowOnly.map(({ obj }) => temporarilyShowShadowOnly(obj)) : []
   if (!readOnly) for (const { obj } of shadowOnly) clearShadowOnly(obj)
 
+  syncCompiledFrames()
   return () => {
     for (const { levelId, obj } of entries) {
       const saved = snapshot.get(levelId)
@@ -162,6 +193,7 @@ export function snapLevelsToTruePositions({
     }
     if (readOnly) for (const restore of restoreMasks.reverse()) restore()
     else for (const { obj } of shadowOnly) applyShadowOnly(obj)
+    syncCompiledFrames()
   }
 }
 
@@ -196,7 +228,9 @@ export function presentLevelsForCapture(presentation: SceneViewPresentation): ()
     )
     if (shadowOnly) restores.push(temporarilyHideFromScene(obj, 'shadow-only'))
   }
+  syncCompiledFrames()
   return () => {
     for (const restore of restores.reverse()) restore()
+    syncCompiledFrames()
   }
 }

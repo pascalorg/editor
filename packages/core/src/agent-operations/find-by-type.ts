@@ -2,16 +2,10 @@ import { FIND_BY_TYPE_LIMIT } from '../agent-tools/find-by-type'
 import { refuse } from '../agent-tools/refusal'
 import { isScriptedNode } from '../lib/geometry-script-node'
 import { measurementCentroid } from '../lib/measurement-geometry'
-import { nodeLevelFrame } from '../procedural-items/query'
 import { type Frame, transformPoint } from '../procedural-items/spatial'
+import { nodeLevelFrame } from '../procedural-items/world-pose'
 import { nodeRegistry } from '../registry'
-import {
-  type AnyNode,
-  AnyNode as AnyNodeSchema,
-  type ItemNode,
-  nodeKindOf,
-  type ZoneNode,
-} from '../schema'
+import { ANY_NODE_KINDS, type AnyNode, type ItemNode, type ZoneNode } from '../schema'
 import { pointInPolygon } from '../systems/slab/slab-support'
 import { requireLevel } from './level-target'
 import type { Vec2 } from './plan-geometry'
@@ -64,7 +58,7 @@ function boundsInLevel(item: ItemNode, bounds: Bounds): Bounds {
   }
 }
 
-const CORE_KINDS = new Set<string>(AnyNodeSchema.options.map(nodeKindOf))
+const CORE_KINDS = ANY_NODE_KINDS
 
 /** A node's kind, lower case; a malformed node stored without one has none. */
 const kindOf = (node: AnyNode) => String(node.type).toLowerCase()
@@ -260,7 +254,7 @@ function namesAnything(
   { nodeSchema }: AgentContext,
 ): boolean {
   if (names.has('light')) return true
-  const registered = [...nodeRegistry.entries()].map(([kind]) => kind.toLowerCase())
+  const registered = [...nodeRegistry.kindEntries()].map(([kind]) => kind.toLowerCase())
   const known = (name: string) =>
     CORE_KINDS.has(name) || registered.includes(name) || Boolean(nodeSchema?.(name))
   if ([...names].some(known)) return true

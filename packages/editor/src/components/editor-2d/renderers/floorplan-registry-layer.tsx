@@ -17,6 +17,8 @@ import {
   type FloorplanWallDimensionFaces,
   floorplanAnnotationObstacleMode,
   floorplanLayerRank,
+  floorplanLevelContext,
+  floorplanLevelNodes,
   type GeometryContext,
   hidesDescendants,
   isFloorplanAnnotationObstacleGeometry,
@@ -27,6 +29,7 @@ import {
   type LiveTransform,
   nodeRegistry,
   pauseSceneHistory,
+  queryNodes,
   readFloorplanGeometryMetadata,
   resolveBuildingForLevel,
   resolveSelectionProxyId,
@@ -35,16 +38,19 @@ import {
   useInteractive,
   useLiveNodeOverrides,
   useLiveTransforms,
+  useRegistryVersion,
   useScene,
   WALL_PULL_AFFORDANCE,
   WALL_PUSH_AFFORDANCE,
   type WallPullGripPayload,
   withFloorplanGeometryMetadata,
+  withHostLocalTransform,
 } from '@pascal-app/core'
 import {
   beginPerfAction,
   cancelPerfAction,
   commitPerfAction,
+  isTypingTarget,
   useRevealPlanActive,
   useRevealWaiting,
   useViewer,
@@ -84,13 +90,16 @@ import {
   ROTATE_HANDLE_DRAG_LABEL,
 } from '../../../lib/contextual-help'
 import {
+  canDirectMoveNode,
   canDirectRotateNode,
   resolveDirectManipulationNode,
   resolveDirectRotationDragDelta,
   resolveDirectRotationPatch,
+  resolveMoveActionNode,
   shouldStartDirectMoveDrag,
   snapDirectRotationDelta,
 } from '../../../lib/direct-manipulation'
+import { translateDrawing } from '../../../lib/drawing-translation'
 import { createEditorApi } from '../../../lib/editor-api'
 import { isRoomOwnedPlate, roomOwnedPlateDrillTarget } from '../../../lib/floor-footprints'
 import {
@@ -104,6 +113,7 @@ import {
   resolveFloorplanAnnotationVisibility,
 } from '../../../lib/floorplan/floorplan-mode'
 import { clientToPlan } from '../../../lib/floorplan/plan-coords'
+import { type FloorplanGestureSession, startFloorplanGesture } from '../../../lib/floorplan-gesture'
 import {
   type ActiveInteractionScope,
   boundaryReshapeScope,
@@ -114,6 +124,7 @@ import {
   isIdle,
   tangentReshapeScope,
 } from '../../../lib/interaction/scope'
+import { registryMoveDisabled } from '../../../lib/node-action-movement'
 import { runFloorplanWallPush } from '../../../lib/room-handle-drag'
 import { selectRoom, selectRoomFromHit } from '../../../lib/room-selection-commands'
 import { clickZoneArea, hoverZoneArea } from '../../../lib/room-zone-routing'
@@ -166,7 +177,20 @@ import {
   FloorplanDimensionEditOverlay,
   typeableDimensionAt,
 } from './floorplan-dimension-edit-overlay'
+import {
+  moveArrowPath,
+  PLAN_HANDLE_FILL,
+  PLAN_HANDLE_HOVER_FILL,
+  rotateArrowPaths,
+} from './floorplan-handle-glyphs'
 import { useFloorplanReveal } from './floorplan-reveal'
+import {
+  affectedFloorplanSiblingIds,
+  useFloorplanEntryNodes,
+  useFloorplanTopology,
+} from './floorplan-scene'
+
+export { computeAffectedSiblingIds } from './floorplan-invalidation'
 
 /**
  * Registry-driven floor-plan layer.
@@ -233,7 +257,7 @@ type ActiveDrag = {
   captureTarget: Element
   /** Key for the visual `active` flag — e.g. `${nodeId}:${endpoint}`. */
   handleId: string
-  session: FloorplanAffordanceSession
+  session: FloorplanGestureSession<FloorplanAffordanceSession>
   /**
    * What the session itself wrote to the scene during `apply()` (legacy
    * sessions only; override-only sessions write nothing). Cancel and commit
@@ -293,6 +317,7 @@ export function cancelFloorplanAffordanceDrag(
     drag.historyPaused = false
   }
   effects.clearSnapFeedback()
+  drag.session.cancel?.()
   for (const id of drag.session.affectedIds) effects.clearPreview(id)
   effects.endReshapeScope(drag)
   effects.clearDragFeedback?.()
@@ -414,6 +439,7 @@ type NodeDeps = {
   metricNotation: 'meters' | 'millimeters'
   wallDimensionFaces?: FloorplanWallDimensionFaces
   selected: boolean
+  selectedSubId: string | null
   highlighted: boolean
   hovered: boolean
   moving: boolean
@@ -424,6 +450,7 @@ type NodeDeps = {
   committedNodes: Record<string, AnyNode> | null
   dependencyNodes: AnyNode[]
   interactiveElevators: unknown
+  planLevelId?: string
   ctxOverrides: FloorplanContextOverrides | undefined
 }
 
@@ -436,6 +463,7 @@ type CacheEntry = {
 }
 
 type LevelDataCacheEntry = {
+  levelId?: string
   nodes: Record<string, AnyNode>
   liveOverrides: Map<string, LiveNodeOverrides>
   ids: readonly AnyNodeId[]
@@ -461,7 +489,7 @@ export function collectDirectFloorplanScopeNodes(
       ? (parent as { children: AnyNodeId[] }).children
       : [],
   )
-  return Object.values(nodes).filter(
+  return queryNodes(nodes, { type: [...scopedKinds] }).filter(
     (node) =>
       scopedKinds.has(node.type) && (node.parentId === parent.id || declaredChildren.has(node.id)),
   )
@@ -483,6 +511,7 @@ export function siteToFloorplanTransform(
 }
 
 type FloorplanLevelDataHook = (args: {
+  levelId?: string
   siblings: ReadonlyArray<AnyNode>
   nodes: Record<string, AnyNode>
 }) => unknown
@@ -556,13 +585,20 @@ function floorplanEntryYieldsToToolNow(): boolean {
 const EMPTY_LIVE_OVERRIDES: Map<string, LiveNodeOverrides> = new Map()
 const NO_MEMBER_IDS: readonly string[] = []
 
+/** The sub-target address of the clicked primitive's `group.subId`, if it sits in one. */
+export function floorplanSubIdFromEvent(event: { target: EventTarget | null }): string | null {
+  const target = event.target as Element | null
+  return target?.closest?.('[data-sub-id]')?.getAttribute('data-sub-id') ?? null
+}
+
 export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
   const selectedLevelId = useViewer((s) => s.selection.levelId)
   const selectedBuildingId = useViewer((s) => s.selection.buildingId)
   const unit = useViewer((s) => s.unit)
   const metricNotation = useViewer((s) => s.metricNotation)
   const setSelection = useViewer((s) => s.setSelection)
-  const nodes = useScene((s) => s.nodes)
+  const nodes = useFloorplanTopology()
+  const registryVersion = useRegistryVersion()
   const focusedUnitId = useViewer((s) => s.focusedUnitId)
   const focusedUnitMemberIds = useScene(
     useShallow((s) => {
@@ -668,7 +704,6 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
   const [rotationOverlay, setRotationOverlay] = useState<RotationOverlayState | null>(null)
   const geometryCacheRef = useRef<Map<string, CacheEntry>>(new Map())
   const levelDataCacheRef = useRef<Map<string, LevelDataCacheEntry>>(new Map())
-  const nodesRef = useRef(nodes)
   const [siblingEpochs, setSiblingEpochs] = useState<Map<AnyNodeId, number>>(() => new Map())
   // Per-node sibling epoch (replaces a single global epoch). Bumped only for the
   // nodes affected by this frame's live drags, so an unaffected wall/opening
@@ -680,14 +715,10 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
   const nodeSiblingEpochRef = useRef<Map<AnyNodeId, number>>(new Map())
   const prevLiveFlaggedIdsRef = useRef<AnyNodeId[]>([])
 
-  useEffect(() => {
-    nodesRef.current = nodes
-  }, [nodes])
-
   const bumpAffectedSiblingEpochs = useCallback(() => {
     if (!floorplanVisible) return
 
-    const sceneNodes = nodesRef.current
+    const sceneNodes = useScene.document.retainedView().nodes
     const liveTransforms = useLiveTransforms.getState().transforms
     const liveOverrides = useLiveNodeOverrides.getState().overrides
     const liveFlaggedIds: AnyNodeId[] = []
@@ -718,7 +749,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
     }
 
     const expandFrom = Array.from(new Set([...liveFlaggedIds, ...prevLiveFlaggedIdsRef.current]))
-    const affectedSiblingIds = computeAffectedSiblingIds(expandFrom, sceneNodes, liveOverrides)
+    const affectedSiblingIds = affectedFloorplanSiblingIds(expandFrom, sceneNodes, liveOverrides)
     const nodeSiblingEpochs = nodeSiblingEpochRef.current
     for (const id of affectedSiblingIds) {
       nodeSiblingEpochs.set(id, (nodeSiblingEpochs.get(id) ?? 0) + 1)
@@ -739,8 +770,68 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
     }
   }, [bumpAffectedSiblingEpochs])
 
+  const pickupGesture = useRef<{
+    pointerId: number
+    clientX: number
+    clientY: number
+    id: AnyNodeId
+    subId: string | null
+    wasSoleSelected: boolean
+  } | null>(null)
+
+  useEffect(() => {
+    let releaseTimer: ReturnType<typeof setTimeout> | undefined
+    const clear = () => {
+      clearTimeout(releaseTimer)
+      pickupGesture.current = null
+    }
+    const release = (event: PointerEvent) => {
+      const gesture = pickupGesture.current
+      if (!gesture || gesture.pointerId !== event.pointerId) return
+      // Touch compatibility clicks can arrive in a later task after release.
+      clearTimeout(releaseTimer)
+      releaseTimer = setTimeout(() => {
+        if (pickupGesture.current === gesture) clear()
+      }, 500)
+    }
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') clear()
+    }
+    const stopSelection = useViewer.subscribe((state, previous) => {
+      if (state.selection !== previous.selection || state.selectedSubId !== previous.selectedSubId)
+        clear()
+    })
+    const stopMode = useEditor.subscribe((state, previous) => {
+      if (
+        state.mode !== previous.mode ||
+        state.tool !== previous.tool ||
+        state.floorplanSelectionTool !== previous.floorplanSelectionTool
+      )
+        clear()
+    })
+    window.addEventListener('pointerdown', clear, true)
+    window.addEventListener('pointerup', release, true)
+    window.addEventListener('pointercancel', clear, true)
+    window.addEventListener('keydown', onEscape, true)
+    return () => {
+      clear()
+      stopSelection()
+      stopMode()
+      window.removeEventListener('pointerdown', clear, true)
+      window.removeEventListener('pointerup', release, true)
+      window.removeEventListener('pointercancel', clear, true)
+      window.removeEventListener('keydown', onEscape, true)
+    }
+  }, [])
   const applyEntrySelection = useCallback(
-    (id: AnyNodeId, options: { shouldToggle: boolean; isolateMember: boolean }) => {
+    (
+      id: AnyNodeId,
+      options: {
+        shouldToggle: boolean
+        isolateMember: boolean
+        subId?: string | null
+      },
+    ) => {
       const focusedUnitId = useViewer.getState().focusedUnitId
       const clickedNode = useScene.getState().nodes[id]
       if (focusedUnitId && clickedNode?.type === 'zone') {
@@ -760,6 +851,12 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
         return
       }
       const currentSelectedIds = useViewer.getState().selection.selectedIds
+      if (
+        !options.shouldToggle &&
+        !options.isolateMember &&
+        resolveEntryPickupTarget(id, options.subId)
+      )
+        return
       let nextSelectedIds: string[]
       if (options.shouldToggle) {
         if (currentSelectedIds.includes(id)) {
@@ -785,8 +882,12 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
         const expanded = expandSessionSelectionForNode(id)
         nextSelectedIds = expanded && expanded.length > 1 ? expanded : [id]
       }
-      setSelection({ selectedIds: nextSelectedIds })
-      if (nextSelectedIds.length === 1 && nextSelectedIds[0] === id) {
+      const single = nextSelectedIds.length === 1 && nextSelectedIds[0] === id
+      setSelection({
+        selectedIds: nextSelectedIds,
+        ...(single && options.subId ? { selectedSubId: options.subId } : {}),
+      })
+      if (single) {
         const node = useScene.getState().nodes[id]
         if (node) emitCanvasNodeSelection(node)
       }
@@ -810,15 +911,45 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
       applyEntrySelection(id, {
         shouldToggle: event.metaKey || event.ctrlKey || event.shiftKey,
         isolateMember: event.altKey && !(event.metaKey || event.ctrlKey || event.shiftKey),
+        subId: floorplanSubIdFromEvent(event),
       })
     },
     [applyEntrySelection],
   )
 
-  const handleClickStop = useCallback((event: React.MouseEvent<SVGGElement>) => {
-    if (floorplanEntryYieldsToToolNow() || !isIdle(useInteractionScope.getState().scope)) return
-    event.stopPropagation()
-  }, [])
+  const handleClickStop = useCallback(
+    (event: React.MouseEvent<SVGGElement>) => {
+      const gesture = pickupGesture.current
+      pickupGesture.current = null
+      if (floorplanEntryYieldsToToolNow() || !isIdle(useInteractionScope.getState().scope)) return
+      event.stopPropagation()
+      const clickPointerId = (event.nativeEvent as PointerEvent).pointerId
+      if (
+        !gesture?.wasSoleSelected ||
+        (typeof clickPointerId === 'number' && clickPointerId !== gesture.pointerId) ||
+        (event.target as Element).closest('[data-node-id]')?.getAttribute('data-node-id') !==
+          gesture.id ||
+        floorplanSubIdFromEvent(event) !== gesture.subId ||
+        event.detail !== 1 ||
+        Math.hypot(event.clientX - gesture.clientX, event.clientY - gesture.clientY) >
+          DIRECT_DRAG_THRESHOLD_PX ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      )
+        return
+      const moveTarget = resolveEntryPickupTarget(gesture.id, gesture.subId)
+      if (!moveTarget) return
+      const active = document.activeElement as HTMLElement | null
+      if (isTypingTarget(active)) active?.blur()
+      sfxEmitter.emit('sfx:item-pick')
+      setMovingNode(moveTarget)
+      setMovingNodeOrigin('2d')
+      setSelection({ selectedIds: [] })
+    },
+    [setSelection, setMovingNode, setMovingNodeOrigin],
+  )
 
   const startDirectMoveDrag = useCallback(
     (id: AnyNodeId, event: ReactPointerEvent<SVGGElement>): boolean => {
@@ -850,15 +981,25 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
       const startX = event.clientX
       const startY = event.clientY
       const pointerId = event.pointerId
+      const shouldToggle = commandModifier || event.shiftKey
+      const subId = floorplanSubIdFromEvent(event)
+      if (!shouldToggle)
+        applyEntrySelection(id, { shouldToggle: false, isolateMember: false, subId })
       let engaged = false
 
       const cleanup = () => {
         window.removeEventListener('pointermove', onMove)
         window.removeEventListener('pointerup', onEnd)
         window.removeEventListener('pointercancel', onEnd)
+        emitter.off('tool:cancel', onCancel)
         if (engaged) {
           useViewer.getState().setInputDragging(false)
         }
+      }
+
+      const onCancel = () => {
+        if (!engaged) markToolCancelConsumed()
+        cleanup()
       }
 
       const onMove = (moveEvent: PointerEvent) => {
@@ -893,17 +1034,15 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
       const onEnd = (endEvent: PointerEvent) => {
         if (endEvent.pointerId !== pointerId) return
         cleanup()
-        if (!engaged) {
-          applyEntrySelection(id, {
-            shouldToggle: commandModifier,
-            isolateMember: false,
-          })
+        if (!engaged && shouldToggle && endEvent.type === 'pointerup') {
+          applyEntrySelection(id, { shouldToggle, isolateMember: false, subId })
         }
       }
 
       window.addEventListener('pointermove', onMove)
       window.addEventListener('pointerup', onEnd)
       window.addEventListener('pointercancel', onEnd)
+      emitter.on('tool:cancel', onCancel)
       return true
     },
     [applyEntrySelection],
@@ -1079,6 +1218,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
 
   const handleEntryPointerDown = useCallback(
     (id: AnyNodeId, event: ReactPointerEvent<SVGGElement>) => {
+      pickupGesture.current = null
       // Keep this handler mounted during opening placement and arbitrate from
       // the stores at event time. Commit clears the interaction scope before
       // React paints the next frame; a render-time `undefined` handler leaves
@@ -1112,6 +1252,21 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
         }
         return
       }
+      const subId = floorplanSubIdFromEvent(event)
+      pickupGesture.current = {
+        pointerId: event.pointerId,
+        clientX: event.clientX,
+        clientY: event.clientY,
+        id,
+        subId,
+        wasSoleSelected:
+          event.button === 0 &&
+          !event.metaKey &&
+          !event.ctrlKey &&
+          !event.shiftKey &&
+          !event.altKey &&
+          !!resolveEntryPickupTarget(id, subId),
+      }
       if (startDirectMoveDrag(id, event)) return
       if (startDirectRotateDrag(id, event)) return
       if (startGroupMoveDrag(id, event)) return
@@ -1121,6 +1276,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
   )
 
   const floorplanData = useMemo(() => {
+    void registryVersion
     if (!levelId) {
       geometryCacheRef.current.clear()
       levelDataCacheRef.current.clear()
@@ -1143,13 +1299,10 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
         if (ids) ids.push(id)
         else levelNodeIdsByType.set(node.type, [id])
       }
-      const childIds = (node as unknown as { children?: AnyNodeId[] }).children
-      if (Array.isArray(childIds)) {
-        for (const cid of childIds) collectLevelDataKind(cid)
-      }
     }
 
-    collectLevelDataKind(levelId as AnyNodeId)
+    const planNodes = floorplanLevelNodes(nodes, levelId)
+    for (const node of planNodes) collectLevelDataKind(node.id)
 
     const pushEntry = (
       id: AnyNodeId,
@@ -1178,13 +1331,9 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
       const node = nodes[id]
       if (!node) return
       pushEntry(id, node)
-      const childIds = (node as unknown as { children?: AnyNodeId[] }).children
-      if (Array.isArray(childIds)) {
-        for (const cid of childIds) visit(cid)
-      }
     }
 
-    visit(levelId as AnyNodeId)
+    for (const node of planNodes) visit(node.id)
 
     const activeLevelNode = nodes[levelId as AnyNodeId] as AnyNode | undefined
     if (activeLevelNode) {
@@ -1209,13 +1358,13 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
     // `GeometryContext` whose `parent` is the active level.
     if (activeLevelNode && activeBuildingId) {
       const buildingScopedKinds = kindsWithFloorplanScope('building')
-      const buildingScopedKindSet = new Set(buildingScopedKinds)
-      for (const [id, node] of Object.entries(nodes)) {
-        if (!node || !buildingScopedKindSet.has(node.type)) continue
+      for (const node of queryNodes(nodes, {
+        type: buildingScopedKinds,
+        parentId: activeBuildingId,
+      })) {
         const parentId = (node as { parentId?: AnyNodeId | null }).parentId
         if (parentId !== activeBuildingId) continue
-        const cid = id as AnyNodeId
-        pushEntry(cid, node, {
+        pushEntry(node.id, node, {
           children: [],
           siblings: [],
           parent: activeLevelNode,
@@ -1282,7 +1431,15 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
       if (!levelNodeIdsByType.has(type)) levelDataCacheRef.current.delete(type)
     }
     return { entries: out, levelNodeIdsByType }
-  }, [activeBuildingId, activeBuildingLiveTransform, drawingType, installedPlugins, levelId, nodes])
+  }, [
+    activeBuildingId,
+    activeBuildingLiveTransform,
+    drawingType,
+    installedPlugins,
+    levelId,
+    nodes,
+    registryVersion,
+  ])
 
   // ── Generic 2D affordance dispatch ─────────────────────────────────
   //
@@ -1308,15 +1465,22 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
       const initialPlanPoint = clientToPlan(event.clientX, event.clientY)
       if (!initialPlanPoint) return
 
-      const session = handler.start({
-        node,
-        payload,
-        nodes: sceneNodes,
-        initialPlanPoint,
-        gridSnapStep: useEditor.getState().gridSnapStep,
-        sceneApi: createSceneApi(useScene),
-      })
-      if (!(session.commit && session.canCommit())) return
+      const session = startFloorplanGesture(
+        (sceneApi) =>
+          handler.start({
+            node,
+            payload,
+            nodes: sceneNodes,
+            initialPlanPoint,
+            gridSnapStep: useEditor.getState().gridSnapStep,
+            sceneApi,
+          }),
+        nodeId,
+      )
+      if (!(session.commit && session.canCommit())) {
+        session.cancel?.()
+        return
+      }
       session.commit()
       sfxEmitter.emit('sfx:structure-build')
     },
@@ -1373,16 +1537,22 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
       suppressBoxSelectForPointer(event)
 
       beginPerfAction(floorplanAffordancePerfAction(node, affordance), `${node.type}:${node.id}`)
-      const session = handler.start({
-        node,
-        payload,
-        nodes: sceneNodes,
-        initialPlanPoint,
-        gridSnapStep: useEditor.getState().gridSnapStep,
-        sceneApi: createSceneApi(useScene),
-      })
+      const session = startFloorplanGesture(
+        (sceneApi) =>
+          handler.start({
+            node,
+            payload,
+            nodes: sceneNodes,
+            initialPlanPoint,
+            gridSnapStep: useEditor.getState().gridSnapStep,
+            sceneApi,
+          }),
+        nodeId,
+      )
 
-      pauseSceneHistory(useScene)
+      // Staged sessions never write the store while previewing, so history stays
+      // live for unrelated edits; `applyDrag` pauses it only for a session that
+      // does write (legacy global-store sessions).
       const writes = createSessionWrites()
       writes.watch(session.affectedIds)
 
@@ -1417,7 +1587,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
         handleId,
         session,
         writes,
-        historyPaused: true,
+        historyPaused: false,
         lastPlanPoint: initialPlanPoint,
         rotation,
         reshapeScopeNodeId: reshapeScope ? nodeId : undefined,
@@ -1443,6 +1613,19 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
               s.nodeId === drag.reshapeScopeNodeId,
           )
       }
+    }
+
+    // One tick of the session. History pauses around it, and stays paused only
+    // once the session (a legacy global-store one) has written the scene.
+    const applyDrag = (drag: ActiveDrag, apply: () => void) => {
+      if (drag.historyPaused) {
+        drag.writes.record(apply)
+        return
+      }
+      pauseSceneHistory(useScene)
+      drag.writes.record(apply)
+      if (drag.writes.size > 0) drag.historyPaused = true
+      else resumeSceneHistory(useScene)
     }
 
     const cancelActiveDrag = (pointerId?: number, clearDragFeedback = true) =>
@@ -1474,7 +1657,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
       if (!planPoint) return
 
       drag.lastPlanPoint = planPoint
-      drag.writes.record(() =>
+      applyDrag(drag, () =>
         drag.session.apply({
           planPoint,
           modifiers: {
@@ -1559,6 +1742,8 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
           drag.historyPaused = false
         }
         useScene.getState().applyNodeChanges(changes)
+        // Committed outside the runner: close it so the cancel below is a no-op.
+        drag.session.end()
         commitPerfAction()
         sfxEmitter.emit('sfx:structure-build')
       } else {
@@ -1576,6 +1761,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
         cancelPerfAction()
       }
 
+      drag.session.cancel?.()
       clearSurfacePlanSnapFeedback()
       endReshapeScope(drag)
       dragRef.current = null
@@ -1602,7 +1788,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
       ) {
         return
       }
-      drag.writes.record(() =>
+      applyDrag(drag, () =>
         drag.session.apply({
           planPoint: drag.lastPlanPoint,
           modifiers: {
@@ -1660,9 +1846,10 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
         levelDataCacheRef={levelDataCacheRef}
         levelNodeIdsByType={floorplanData.levelNodeIdsByType}
         moving={movingNode?.id === entry.id}
-        node={entry.node}
+        initialNode={entry.node}
+        drawingType={drawingType}
         nodeId={entry.id}
-        nodes={nodes}
+        planLevelId={levelId ?? undefined}
         onClickStop={handleClickStop}
         onEntryPointerDown={handleEntryPointerDown}
         onGroupMovePointerDown={handleGroupMoveHandlePointerDown}
@@ -2018,6 +2205,7 @@ type FloorplanRegistryEntryProps = {
   annotationVisibility: FloorplanAnnotationVisibility
   showDimensions: boolean
   floorplanMode: FloorplanMode
+  planLevelId?: string
   ctxOverrides: FloorplanContextOverrides | undefined
   floorplanVisible: boolean
   geometryCacheRef: { current: Map<string, CacheEntry> }
@@ -2030,9 +2218,9 @@ type FloorplanRegistryEntryProps = {
   levelDataCacheRef: { current: Map<string, LevelDataCacheEntry> }
   levelNodeIdsByType: ReadonlyMap<string, readonly AnyNodeId[]>
   moving: boolean
-  node: AnyNode
+  initialNode: AnyNode
+  drawingType: Parameters<typeof resolveNodeForDrawingType>[2]
   nodeId: AnyNodeId
-  nodes: Record<string, AnyNode>
   onClickStop: (event: React.MouseEvent<SVGGElement>) => void
   onEntryPointerDown: (id: AnyNodeId, event: ReactPointerEvent<SVGGElement>) => void
   onGroupMovePointerDown: (id: AnyNodeId, event: ReactPointerEvent<SVGGElement>) => boolean
@@ -2070,6 +2258,7 @@ const FloorplanRegistryEntry = memo(function FloorplanRegistryEntry({
   showDimensions,
   floorplanMode,
   ctxOverrides,
+  planLevelId,
   floorplanVisible,
   geometryCacheRef,
   hatchPatternId,
@@ -2080,9 +2269,9 @@ const FloorplanRegistryEntry = memo(function FloorplanRegistryEntry({
   levelDataCacheRef,
   levelNodeIdsByType,
   moving,
-  node,
+  initialNode,
+  drawingType,
   nodeId,
-  nodes,
   onClickStop,
   onEntryPointerDown,
   onGroupMovePointerDown,
@@ -2101,11 +2290,41 @@ const FloorplanRegistryEntry = memo(function FloorplanRegistryEntry({
   wallDimensionFaces,
   visibilityRootId,
 }: FloorplanRegistryEntryProps): React.ReactElement | null {
+  const nodes = useFloorplanEntryNodes(
+    nodeId,
+    visibilityRootId,
+    ctxOverrides,
+    showDimensions ||
+      (annotationVisibility.structuralGrids &&
+        !!nodeRegistry
+          .get(initialNode.type)
+          ?.floorplanLevelDataAnnotations?.includes('structural-grid')),
+    planLevelId,
+  )
+  const storedNode = nodes[nodeId] ?? initialNode
+  const node = resolveNodeForDrawingType(storedNode, nodes, drawingType) ?? storedNode
+  const currentCtxOverrides = useMemo(
+    () =>
+      ctxOverrides
+        ? {
+            ...ctxOverrides,
+            parent: ctxOverrides.parent ? (nodes[ctxOverrides.parent.id] ?? null) : null,
+            children: ctxOverrides.children.flatMap((child) =>
+              nodes[child.id] ? [nodes[child.id]!] : [],
+            ),
+            siblings: ctxOverrides.siblings.flatMap((sibling) =>
+              nodes[sibling.id] ? [nodes[sibling.id]!] : [],
+            ),
+          }
+        : undefined,
+    [ctxOverrides, nodes],
+  )
   // A node an agent just built is drawn on its construction-reveal turn, as in 3D.
   const revealWaiting = useRevealWaiting(nodeId)
   const revealActive = useRevealPlanActive(nodeId)
   const entryRef = useRef<SVGGElement>(null)
   const selected = useViewer((state) => state.selection.selectedIds.includes(nodeId))
+  const selectedSubId = useViewer((state) => (selected ? state.selectedSubId : null))
   const highlighted = useViewer((state) => state.previewSelectedIds.includes(nodeId))
   const multiSelected = useViewer(
     (state) =>
@@ -2272,7 +2491,8 @@ const FloorplanRegistryEntry = memo(function FloorplanRegistryEntry({
 
   const cacheEntry = buildFloorplanEntryGeometry({
     automaticDimensions: presentationVisibility.automaticDimensions,
-    ctxOverrides,
+    ctxOverrides: currentCtxOverrides,
+    planLevelId,
     geometryCache: geometryCacheRef.current,
     highlighted,
     hovered,
@@ -2289,6 +2509,7 @@ const FloorplanRegistryEntry = memo(function FloorplanRegistryEntry({
     palette,
     unitFocus,
     selected,
+    selectedSubId,
     siblingEpoch,
     unit,
     metricNotation,
@@ -2345,6 +2566,7 @@ const FloorplanRegistryEntry = memo(function FloorplanRegistryEntry({
 
 type BuildFloorplanEntryGeometryArgs = {
   automaticDimensions: boolean
+  planLevelId?: string
   ctxOverrides: FloorplanContextOverrides | undefined
   geometryCache: Map<string, CacheEntry>
   highlighted: boolean
@@ -2362,6 +2584,8 @@ type BuildFloorplanEntryGeometryArgs = {
   palette: FloorplanPalette | undefined
   unitFocus?: FloorplanUnitFocus
   selected: boolean
+  /** Defaults to null: no sub-target. */
+  selectedSubId?: string | null
   siblingEpoch: number
   unit: 'metric' | 'imperial'
   metricNotation: 'meters' | 'millimeters'
@@ -2406,6 +2630,7 @@ function floorplanEntryReferencedAnnotationRole(
 export function buildFloorplanEntryGeometry({
   automaticDimensions,
   ctxOverrides,
+  planLevelId,
   geometryCache,
   highlighted,
   hovered,
@@ -2422,6 +2647,7 @@ export function buildFloorplanEntryGeometry({
   palette,
   unitFocus,
   selected,
+  selectedSubId = null,
   siblingEpoch,
   unit,
   metricNotation,
@@ -2450,11 +2676,13 @@ export function buildFloorplanEntryGeometry({
     automaticDimensions,
     node,
     ctxOverrides,
+    planLevelId,
     live,
     unit,
     metricNotation,
     wallDimensionFaces,
     selected,
+    selectedSubId,
     highlighted,
     hovered,
     moving,
@@ -2464,7 +2692,10 @@ export function buildFloorplanEntryGeometry({
     siblingEpoch: dependsOnSiblingInputs ? siblingEpoch : 0,
     // Sibling-dependent kinds (wall miters, opening cuts) read other nodes'
     // committed state via `ctx`, so committed sibling edits still invalidate.
-    committedNodes: dependsOnSiblingInputs || ctxOverrides?.trackAllNodes ? nodes : null,
+    committedNodes:
+      dependsOnSiblingInputs || ctxOverrides?.trackAllNodes || def.computeFloorplanLevelData
+        ? nodes
+        : null,
     dependencyNodes,
     interactiveElevators,
   }
@@ -2489,6 +2720,9 @@ export function buildFloorplanEntryGeometry({
           : r,
       } as AnyNode
     }
+    // A host-local transform (a handle's rigid preview) is in the node's own
+    // frame: apply it in place and keep its host, whatever the kind.
+    if (live.hostLocal && hasPosition) return withHostLocalTransform(sourceNode, live)
     if (
       (def.capabilities?.floorPlaced ||
         def.floorplanScope === 'building' ||
@@ -2496,6 +2730,12 @@ export function buildFloorplanEntryGeometry({
       hasPosition
     ) {
       return applyPositionLiveTransform(sourceNode, live)
+    }
+    if (def.placement?.family === 'draw-area' || def.placement?.family === 'draw-along-path') {
+      return {
+        ...sourceNode,
+        ...translateDrawing(sourceNode, live.position[0], live.position[2]),
+      } as AnyNode
     }
     if (sourceNode.type === 'slab' || sourceNode.type === 'ceiling' || sourceNode.type === 'zone') {
       const dx = live.position[0]
@@ -2533,10 +2773,12 @@ export function buildFloorplanEntryGeometry({
     liveOverrides,
     levelNodeIdsByType,
     levelDataCache,
+    planLevelId,
   )
   const viewState = {
     automaticDimensions,
     selected,
+    selectedSubId,
     unit,
     metricNotation,
     roomLabelOverlay: true,
@@ -2552,7 +2794,11 @@ export function buildFloorplanEntryGeometry({
     const contextNode = contextNodes[rid]
     if (!contextNode) return undefined
     const contextOverride = liveOverrides.get(contextNode.id)
-    return (contextOverride ? { ...contextNode, ...contextOverride } : contextNode) as N
+    const effective = (
+      contextOverride ? { ...contextNode, ...contextOverride } : contextNode
+    ) as AnyNode
+    const transform = useLiveTransforms.getState().get(contextNode.id)
+    return (transform?.hostLocal ? withHostLocalTransform(effective, transform) : effective) as N
   }
   const ctx: GeometryContext = ctxOverrides
     ? {
@@ -2561,6 +2807,7 @@ export function buildFloorplanEntryGeometry({
         siblings: ctxOverrides.siblings,
         parent: ctxOverrides.parent,
         levelData,
+        sceneNodes: contextNodes,
         extensions: createFloorplanContextExtensions({
           automaticDimensions,
           metricNotation,
@@ -2571,6 +2818,7 @@ export function buildFloorplanEntryGeometry({
         viewState: palette
           ? {
               selected,
+              selectedSubId,
               unit,
               highlighted,
               hovered,
@@ -2585,12 +2833,15 @@ export function buildFloorplanEntryGeometry({
         ...buildContext(effectiveNode, contextNodes, viewState, levelData),
         resolve: resolveContextNode,
       }
+  const planContext = planLevelId
+    ? floorplanLevelContext(ctx, effectiveNode, contextNodes, planLevelId)
+    : ctx
   const modelGeometry = (builder as (n: AnyNode, c: GeometryContext) => FloorplanGeometry | null)(
     effectiveNode,
-    ctx,
+    planContext,
   )
   const contextualGeometry = selected
-    ? (getFloorplanNodeExtension(def)?.contextualDimensions?.(effectiveNode, ctx) ?? null)
+    ? (getFloorplanNodeExtension(def)?.contextualDimensions?.(effectiveNode, planContext) ?? null)
     : null
   const taggedContextualGeometry = withFloorplanGeometryMetadata(contextualGeometry, {
     annotationRole: 'contextual-dimension',
@@ -2624,6 +2875,7 @@ export function getFloorplanLevelData(
   liveOverrides: Map<string, LiveNodeOverrides>,
   levelNodeIdsByType: ReadonlyMap<string, readonly AnyNodeId[]>,
   levelDataCache: Map<string, LevelDataCacheEntry>,
+  levelId?: string,
 ): unknown {
   const def = nodeRegistry.get(type)
   if (!def?.computeFloorplanLevelData) return undefined
@@ -2635,6 +2887,7 @@ export function getFloorplanLevelData(
   if (
     cached &&
     cached.nodes === nodes &&
+    cached.levelId === levelId &&
     cached.liveOverrides === liveOverrides &&
     cached.ids === ids
   ) {
@@ -2655,8 +2908,8 @@ export function getFloorplanLevelData(
     const sibling = contextNodes[id]
     if (sibling?.type === type) siblings.push(sibling)
   }
-  const value = computeLevelData({ siblings, nodes: contextNodes })
-  levelDataCache.set(type, { nodes, liveOverrides, ids, value })
+  const value = computeLevelData({ siblings, nodes: contextNodes, levelId })
+  levelDataCache.set(type, { nodes, liveOverrides, ids, value, levelId })
   return value
 }
 
@@ -2805,6 +3058,7 @@ export const InteractiveGeometry = memo(function InteractiveGeometry({
               floorplanAnnotationObstacleMode(g) ??
               (isFloorplanAnnotationObstacleGeometry(g) ? '' : undefined)
             }
+            data-sub-id={g.subId}
             key={keyHint}
             transform={transform}
           >
@@ -3040,33 +3294,11 @@ export const InteractiveGeometry = memo(function InteractiveGeometry({
         // "rotate either way."
         const handleId = makeHandleId(nodeId, g.payload)
         const isHovered = hoveredHandleId === handleId || activeRotateNodeId === nodeId
-        // Arc geometry (all values precomputed for a 72° arc of
-        // radius 0.13 — comparable footprint to `move-arrow`).
-        const R = 0.13
-        const halfSpan = Math.PI / 5
-        const cosH = Math.cos(halfSpan)
-        const sinH = Math.sin(halfSpan)
-        const endY = R * sinH
-        const headLen = 0.06
-        const headHalfBase = 0.045
-        // End-1 (top) arrowhead — tip along CCW tangent.
-        const t1x = -sinH * headLen
-        const t1y = endY + cosH * headLen
-        const b1ax = cosH * headHalfBase
-        const b1ay = endY + sinH * headHalfBase
-        const b1bx = -cosH * headHalfBase
-        const b1by = endY - sinH * headHalfBase
-        // End-2 (bottom) arrowhead — mirror of End-1.
-        const t2x = -sinH * headLen
-        const t2y = -endY - cosH * headLen
-        const b2ax = cosH * headHalfBase
-        const b2ay = -endY - sinH * headHalfBase
-        const b2bx = -cosH * headHalfBase
-        const b2by = -endY + sinH * headHalfBase
-        const arcPath = `M 0 ${-endY} A ${R} ${R} 0 0 1 0 ${endY}`
-        const head1 = `M ${t1x} ${t1y} L ${b1ax} ${b1ay} L ${b1bx} ${b1by} Z`
-        const head2 = `M ${t2x} ${t2y} L ${b2ax} ${b2ay} L ${b2bx} ${b2by} Z`
-        const fill = isHovered ? '#a5b4fc' : '#8381ed'
+        const {
+          arc: arcPath,
+          heads: [head1, head2],
+        } = rotateArrowPaths()
+        const fill = isHovered ? PLAN_HANDLE_HOVER_FILL : PLAN_HANDLE_FILL
         const scale = g.scale ?? 1
         const strokeWidthPx = (isHovered ? 2.4 : 1.8) * Math.sqrt(scale)
         const angleDeg = (g.angle * 180) / Math.PI
@@ -3142,19 +3374,8 @@ export const InteractiveGeometry = memo(function InteractiveGeometry({
         // so it shrinks on zoom-out and grows on zoom-in, matching the
         // wall it accompanies. Composed of a rectangular shaft + triangular
         // head, drawn as a single path for a clean fill + stroke outline.
-        const k = g.scale ?? 1
-        const sl = 0.1 * k // shaft length (shortened body)
-        const hl = 0.12 * k // head length
-        const sh = 0.04 * k // shaft half-height
-        const hh = 0.1 * k // head half-height
-        // Inset the shaft start so the arrow sits a little off the wall
-        // body (matches the 3D `HANDLE_OFFSET`).
-        const bi = 0.03 * k // base inset
-        const arrowD = `M ${bi},${-sh} L ${bi + sl},${-sh} L ${bi + sl},${-hh} L ${bi + sl + hl},0 L ${bi + sl},${hh} L ${bi + sl},${sh} L ${bi},${sh} Z`
-        // Indigo palette to match the 3D wall push arrows
-        // (`ARROW_COLOR` / `ARROW_HOVER_COLOR`) and the corner-sphere
-        // accent in `floating-action-menu.tsx`.
-        const fill = isHovered ? '#a5b4fc' : '#8381ed'
+        const arrowD = moveArrowPath(g.scale ?? 1)
+        const fill = isHovered ? PLAN_HANDLE_HOVER_FILL : PLAN_HANDLE_FILL
         const angleDeg = (g.angle * 180) / Math.PI
         const cursor =
           g.affordance === WALL_PUSH_AFFORDANCE ? 'grab' : g.affordance ? 'ew-resize' : 'move'
@@ -3634,12 +3855,14 @@ export function collectFloorplanLinkedLevelNodes(
   excludedIds: ReadonlySet<AnyNodeId> = new Set(),
 ): Array<{ id: AnyNodeId; node: AnyNode; children: AnyNode[] }> {
   const linked: Array<{ id: AnyNodeId; node: AnyNode; children: AnyNode[] }> = []
-  for (const [rawId, node] of Object.entries(nodes)) {
-    if (!node) continue
+  const kinds = [...nodeRegistry.kindEntries()]
+    .filter(([, definition]) => definition.floorplan && definition.floorplanLinkedLevelIds)
+    .map(([kind]) => kind)
+  for (const node of queryNodes(nodes, { type: kinds })) {
     const definition = nodeRegistry.get(node.type)
     const linkedLevelIds = definition?.floorplanLinkedLevelIds
     if (!definition?.floorplan || !linkedLevelIds) continue
-    const id = rawId as AnyNodeId
+    const id = node.id
     if (excludedIds.has(id)) continue
     if (!linkedLevelIds(node).includes(levelId)) continue
     const childIds = (node as { children?: AnyNodeId[] }).children
@@ -3818,108 +4041,6 @@ function stripHandleChrome(
   return g
 }
 
-// Stable string key for a wall endpoint, rounded to 1 mm so floating-point
-// drift collapses while distinct corners stay distinct.
-function endpointKey(x: number, y: number): string {
-  return `${Math.round(x * 1000)},${Math.round(y * 1000)}`
-}
-
-// Given the sibling-dependent nodes with a live drag in flight, the set of
-// floor-plan geometries that must rebuild this frame. A node's geometry depends
-// on more than its own data:
-//   - a wall's miters depend on the walls meeting at each of its endpoints, so a
-//     dragged wall invalidates the walls at its old AND new junctions, plus its
-//     own door/window children (their cuts are drawn into it);
-//   - a door/window cut is drawn into its host wall, so it invalidates that wall;
-//   - a gutter join depends on sibling gutters under the same roof.
-// Everything else stays cached, so dragging one wall/opening rebuilds a handful
-// of geometries rather than every wall + opening on the level.
-export function computeAffectedSiblingIds(
-  liveFlaggedIds: readonly AnyNodeId[],
-  nodes: Record<string, AnyNode>,
-  liveOverrides: Map<string, Record<string, unknown>>,
-): Set<AnyNodeId> {
-  const affected = new Set<AnyNodeId>()
-  if (liveFlaggedIds.length === 0) return affected
-
-  // Junction map (committed wall endpoint → wall ids), built lazily on first use.
-  let junctions: Map<string, AnyNodeId[]> | null = null
-  const wallsAtPoint = (x: number, y: number): AnyNodeId[] => {
-    if (!junctions) {
-      junctions = new Map()
-      for (const id in nodes) {
-        const n = nodes[id]
-        if (n?.type !== 'wall') continue
-        const w = n as unknown as { start: [number, number]; end: [number, number] }
-        for (const [px, py] of [w.start, w.end]) {
-          const key = endpointKey(px, py)
-          const arr = junctions.get(key)
-          if (arr) arr.push(id as AnyNodeId)
-          else junctions.set(key, [id as AnyNodeId])
-        }
-      }
-    }
-    return junctions.get(endpointKey(x, y)) ?? []
-  }
-
-  for (const id of liveFlaggedIds) {
-    const node = nodes[id]
-    if (!node) continue
-    affected.add(id)
-    const def = nodeRegistry.get(node.type)
-    const extraAffectedIds = def?.floorplanAffectedIds?.({
-      nodeId: id,
-      node,
-      nodes: nodes as Record<AnyNodeId, AnyNode>,
-      liveTransforms: useLiveTransforms.getState().transforms,
-      liveOverrides,
-    })
-    if (extraAffectedIds) {
-      for (const extraId of extraAffectedIds) affected.add(extraId)
-    }
-    if (node.type === 'wall') {
-      const w = node as unknown as {
-        start: [number, number]
-        end: [number, number]
-        children?: AnyNodeId[]
-      }
-      // Use the live (override-merged) endpoints as well as the committed ones,
-      // so walls at both the wall's old and new junctions get fresh miters.
-      const ov = liveOverrides.get(id) as
-        | { start?: [number, number]; end?: [number, number] }
-        | undefined
-      const points: [number, number][] = [w.start, w.end]
-      if (ov?.start) points.push(ov.start)
-      if (ov?.end) points.push(ov.end)
-      for (const [px, py] of points) {
-        for (const wid of wallsAtPoint(px, py)) affected.add(wid)
-      }
-      if (Array.isArray(w.children)) {
-        for (const cid of w.children) {
-          const child = nodes[cid]
-          if (child?.type === 'door' || child?.type === 'window') affected.add(cid)
-        }
-      }
-    } else if (node.type === 'door' || node.type === 'window') {
-      const hostId = (node as { parentId?: string }).parentId
-      if (hostId) affected.add(hostId as AnyNodeId)
-      const liveHostId = (liveOverrides.get(id) as { parentId?: string } | undefined)?.parentId
-      if (liveHostId) affected.add(liveHostId as AnyNodeId)
-    } else if (node.type === 'gutter') {
-      const roofId = (node as { parentId?: string }).parentId
-      if (roofId) {
-        for (const sid in nodes) {
-          const s = nodes[sid]
-          if (s?.type === 'gutter' && (s as { parentId?: string }).parentId === roofId) {
-            affected.add(sid as AnyNodeId)
-          }
-        }
-      }
-    }
-  }
-  return affected
-}
-
 function nodeDepsEqual(a: NodeDeps, b: NodeDeps): boolean {
   const keys: Array<keyof NodeDeps> = [
     'automaticDimensions',
@@ -3929,6 +4050,7 @@ function nodeDepsEqual(a: NodeDeps, b: NodeDeps): boolean {
     'metricNotation',
     'wallDimensionFaces',
     'selected',
+    'selectedSubId',
     'highlighted',
     'hovered',
     'moving',
@@ -3937,6 +4059,7 @@ function nodeDepsEqual(a: NodeDeps, b: NodeDeps): boolean {
     'unitFocus',
     'siblingEpoch',
     'ctxOverrides',
+    'planLevelId',
     'committedNodes',
     'dependencyNodes',
     'interactiveElevators',
@@ -4079,6 +4202,31 @@ function formatGroupTransform(t?: {
   if (t.translate) parts.push(`translate(${t.translate[0]} ${t.translate[1]})`)
   if (t.rotate !== undefined) parts.push(`rotate(${(t.rotate * 180) / Math.PI})`)
   return parts.length > 0 ? parts.join(' ') : undefined
+}
+
+function resolveEntryPickupTarget(id: AnyNodeId, subId?: string | null): AnyNode | null {
+  const { nodes, readOnly } = useScene.getState()
+  const { selection, selectedSubId } = useViewer.getState()
+  const node = nodes[id]
+  if (
+    !node ||
+    readOnly ||
+    useEditor.getState().mode !== 'select' ||
+    getMovingNode() ||
+    selection.selectedIds.length !== 1 ||
+    selection.selectedIds[0] !== id ||
+    selectedSubId !== (subId ?? null) ||
+    expandSessionSelectionForNode(id) ||
+    !canDirectMoveNode(node) ||
+    registryMoveDisabled(node)
+  )
+    return null
+  const definition = nodeRegistry.get(node.type)
+  // A bespoke 3D mover needs a plan adapter for its local pose.
+  if (definition?.affordanceTools?.move && !definition.floorplanMoveTarget && !definition.placement)
+    return null
+  const target = resolveMoveActionNode(node, nodes)
+  return target && !registryMoveDisabled(target) ? target : null
 }
 
 function swallowNextClick(timeoutMs = 0) {

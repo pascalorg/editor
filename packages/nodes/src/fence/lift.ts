@@ -36,13 +36,16 @@ export function resolveFenceLiftElevation(
   resolve: (id: string) => AnyNode | undefined,
   levelBase = 0,
   nodes: Record<string, AnyNode> = {},
+  // What the support surface's height reads: wider than `nodes` where it needs the storey above.
+  surfaceNodes: Record<string, AnyNode> = nodes,
 ): number {
   const offset = node.supportOffset ?? 0
   if (node.supportSurfaceNodeId) {
     const surface = resolve(node.supportSurfaceNodeId)
     const top = surface && nodeRegistry.get(surface.type)?.capabilities?.surfaces?.top
     if (surface && top && surface.parentId === node.parentId) {
-      const height = typeof top.height === 'function' ? top.height(surface, { nodes }) : top.height
+      const height =
+        typeof top.height === 'function' ? top.height(surface, { nodes: surfaceNodes }) : top.height
       const position = (surface as unknown as { position?: number[] }).position
       return (position?.[1] ?? 0) + height + floorConstructionLift(nodes, surface) + offset
     }

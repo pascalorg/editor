@@ -1,14 +1,11 @@
 import type { BuildingPose } from '@pascal-app/core'
-import { type Object3D, Quaternion, Vector3 } from 'three'
+import { Matrix4, type Object3D, Quaternion, Vector3 } from 'three'
 
 // Placement surfaces are world-space; the grid lives under the scalable XR
 // scene root. Keep its lattice and reveal in that root's model coordinates.
 export function gridLocalPoint(parent: Object3D | null, world: Vector3, target: Vector3) {
   target.copy(world)
-  if (parent) {
-    parent.updateWorldMatrix(true, false)
-    parent.worldToLocal(target)
-  }
+  if (parent) target.applyMatrix4(new Matrix4().copy(parent.matrixWorld).invert())
   return target
 }
 

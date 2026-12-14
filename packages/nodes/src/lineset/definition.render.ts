@@ -1,4 +1,7 @@
+import { getRunPorts, storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildLinesetFloorplan } from './floorplan'
 import { buildLinesetGeometry } from './geometry'
 import { LinesetNode } from './schema'
@@ -8,11 +11,13 @@ export const linesetRenderDefinition: NodeRenderDefinition<typeof LinesetNode> &
 } = {
   kind: 'lineset',
   extensions: { 'pascal:viewer': { family: 'hvac' } },
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['lineset'],
   schema: LinesetNode,
+  frame: storedPlacementFrame,
   category: 'utility',
   distributionRole: 'run',
   defaults: () => ({
+    links: [],
     object: 'node',
     parentId: null,
     visible: true,
@@ -26,6 +31,8 @@ export const linesetRenderDefinition: NodeRenderDefinition<typeof LinesetNode> &
     insulated: true,
   }),
   capabilities: {
+    movable: { axes: ['x', 'z'], gridSnap: true },
+    batchable: staticBatchable,
     selectable: { hitVolume: 'bbox' },
     duplicable: true,
     deletable: true,
@@ -35,38 +42,7 @@ export const linesetRenderDefinition: NodeRenderDefinition<typeof LinesetNode> &
   // Open run ends as typed refrigerant ports — directions point outward
   // along the path tangent so they mate flush onto a service valve. Path
   // coords are already level-local, so no transform is needed.
-  ports: (n) => {
-    if (n.path.length < 2) return []
-    const diameter = n.suctionDiameter
-    const unit = (
-      a: readonly [number, number, number],
-      b: readonly [number, number, number],
-    ): [number, number, number] => {
-      const d: [number, number, number] = [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-      const len = Math.hypot(d[0], d[1], d[2])
-      return len < 1e-9 ? [1, 0, 0] : [d[0] / len, d[1] / len, d[2] / len]
-    }
-    const first = n.path[0]!
-    const second = n.path[1]!
-    const last = n.path[n.path.length - 1]!
-    const prev = n.path[n.path.length - 2]!
-    return [
-      {
-        id: 'start',
-        position: first,
-        direction: unit(first, second),
-        diameter,
-        system: 'refrigerant',
-      },
-      {
-        id: 'end',
-        position: last,
-        direction: unit(last, prev),
-        diameter,
-        system: 'refrigerant',
-      },
-    ]
-  },
+  ports: getRunPorts,
   floorplan: buildLinesetFloorplan,
   presentation: {
     label: 'Lineset',

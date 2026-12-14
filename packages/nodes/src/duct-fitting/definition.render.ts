@@ -1,5 +1,7 @@
-import { ductBodySlots } from '@pascal-app/core'
+import { ductBodySlots, storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildDuctFittingFloorplan } from './floorplan'
 import { buildDuctFittingGeometry } from './geometry'
 import { getDuctFittingPorts } from './ports'
@@ -10,11 +12,13 @@ export const ductFittingRenderDefinition: NodeRenderDefinition<typeof DuctFittin
 } = {
   kind: 'duct-fitting',
   extensions: { 'pascal:viewer': { family: 'hvac' } },
-  schemaVersion: 3,
+  schemaVersion: FAMILY_VERSIONS['duct-fitting'],
   schema: DuctFittingNode,
+  frame: storedPlacementFrame,
   category: 'utility',
   distributionRole: 'fitting',
   defaults: () => ({
+    links: [],
     object: 'node',
     parentId: null,
     visible: true,
@@ -39,6 +43,7 @@ export const ductFittingRenderDefinition: NodeRenderDefinition<typeof DuctFittin
     system: 'supply',
   }),
   capabilities: {
+    batchable: staticBatchable,
     selectable: { hitVolume: 'bbox' },
     // `cursorAttached`: a fitting is a small connector — an offset-
     // preserving drag reads as the mesh trailing the mouse, so pin its

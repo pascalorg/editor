@@ -20,11 +20,11 @@ import {
 import {
   ActionButton,
   ActionGroup,
-  MetricControl,
   PanelSection,
   PanelWrapper,
   SegmentedControl,
   SelectControl,
+  SliderControl,
   triggerSFX,
   useEditor,
 } from '@pascal-app/editor'
@@ -32,6 +32,7 @@ import { useViewer } from '@pascal-app/viewer'
 import { Columns2, Move, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { electedPostFoot, framingPostsUnderBeam } from '../column/post-placement'
+import { useNodesFieldPreview } from '../shared/live-preview'
 import {
   BEAM_MATERIAL_OPTIONS,
   beamSizeOptions,
@@ -47,21 +48,32 @@ const CUSTOM = 'custom'
 function InchField({
   label,
   value,
+  onPreview,
   onCommit,
+  onCancel,
 }: {
   label: string
   value: number
+  onPreview?: (meters: number) => void
   onCommit: (meters: number) => void
+  onCancel?: () => void
 }) {
   const [draft, setDraft] = useState<number | null>(null)
   const imperial = useViewer((state) => state.unit) === 'imperial'
   const toShown = (meters: number) => (imperial ? meters / IN : meters)
   return (
-    <MetricControl
+    <SliderControl
       className="h-9 text-xs"
       label={label}
       min={toShown(0.01)}
-      onChange={(next) => setDraft(next)}
+      onCancel={() => {
+        setDraft(null)
+        onCancel?.()
+      }}
+      onChange={(next) => {
+        setDraft(next)
+        onPreview?.(imperial ? next * IN : next)
+      }}
       onCommit={(next) => {
         setDraft(null)
         onCommit(imperial ? next * IN : next)
@@ -92,10 +104,16 @@ export default function BeamPanel() {
   const unit = useViewer((state) => state.unit)
   const metricNotation = useViewer((state) => state.metricNotation)
   const nodes = useScene((state) => state.nodes)
+  const { preview, clear } = useNodesFieldPreview()
   const beam = selectedId ? nodes[selectedId as AnyNodeId] : undefined
   if (beam?.type !== 'beam') return null
 
   const update = (patch: Partial<BeamNode>) => useScene.getState().updateNode(beam.id, patch)
+  const previewBeam = (patch: Partial<BeamNode>) => preview([{ id: beam.id, data: patch }])
+  const commitBeam = (patch: Partial<BeamNode>) => {
+    clear()
+    update(patch)
+  }
   const length = (meters: number) => formatLinearMeasurement(meters, unit, metricNotation)
   const size = beamSizeValue(beam)
   const top = beamTopValue(nodes, beam)
@@ -132,12 +150,16 @@ export default function BeamPanel() {
         />
         <InchField
           label={i18n._({ id: 'node.beam.panel.width', message: 'Width' })}
-          onCommit={(width) => update({ width, size: undefined })}
+          onCancel={clear}
+          onCommit={(width) => commitBeam({ width, size: undefined })}
+          onPreview={(width) => previewBeam({ width, size: undefined })}
           value={beam.width}
         />
         <InchField
           label={i18n._({ id: 'node.beam.panel.depth', message: 'Depth' })}
-          onCommit={(depth) => update({ depth, size: undefined })}
+          onCancel={clear}
+          onCommit={(depth) => commitBeam({ depth, size: undefined })}
+          onPreview={(depth) => previewBeam({ depth, size: undefined })}
           value={beam.depth}
         />
         <SegmentedControl
@@ -177,10 +199,13 @@ export default function BeamPanel() {
           options={beamTopOptions(top)}
           value={top}
         />
-        <MetricControl
+        <SliderControl
           label={i18n._({ id: 'node.beam.panel.topElevation', message: 'Top elevation' })}
-          onChange={(value) => update({ topElevation: value })}
+          onCancel={clear}
+          onChange={(value) => previewBeam({ topElevation: value })}
+          onCommit={(value) => commitBeam({ topElevation: value })}
           precision={3}
+          restoreOnCommit={false}
           step={0.01}
           unit="m"
           value={topY}

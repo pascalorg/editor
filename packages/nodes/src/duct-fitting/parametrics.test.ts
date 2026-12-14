@@ -1,10 +1,10 @@
-import { beforeEach, describe, expect, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeId,
   DuctFittingNode,
   DuctSegmentNode,
-  useScene,
+  derivePortLinks,
 } from '@pascal-app/core'
 import { readAutoOffsetTag, withAutoOffsetTag } from '../shared/auto-offset-tag'
 import { ductFittingParametrics } from './parametrics'
@@ -59,38 +59,24 @@ function verticalRectRunFrom(point: Point, roll: number) {
 }
 
 describe('ductFittingParametrics', () => {
-  beforeEach(() => {
-    useScene.setState({
-      nodes: {},
-      rootNodeIds: [],
-      dirtyNodes: new Set(),
-      collections: {},
-      readOnly: false,
-    } as never)
-    useScene.temporal.getState().clear()
-  })
-
   test('resizing a fitting retrims connected ducts without changing their roll', () => {
     const fitting = rectElbow()
     const outlet = getDuctFittingPorts(fitting).find((p) => p.id === 'outlet')!
     const originalRoll = 0.37
     const duct = verticalRectRunFrom([...outlet.position] as Point, originalRoll)
 
-    useScene.setState({
-      nodes: {
-        [fitting.id]: fitting as AnyNode,
-        [duct.id]: duct as AnyNode,
-      },
-      rootNodeIds: [fitting.id, duct.id],
-      dirtyNodes: new Set(),
-      collections: {},
-      readOnly: false,
-    } as never)
+    const nodes: Record<AnyNodeId, AnyNode> = {
+      [fitting.id]: fitting as AnyNode,
+      [duct.id]: duct as AnyNode,
+    }
+    for (const [id, links] of derivePortLinks(Object.values(nodes)))
+      Object.assign(nodes[id]!, { links })
 
     const patch = { width: 20 }
-    const derived = ductFittingParametrics.derive?.({ ...fitting, ...patch }, patch) ?? {}
+    const derived =
+      ductFittingParametrics.derive?.({ ...fitting, ...patch }, patch, fitting, nodes) ?? {}
     const next = DuctFittingNode.parse({ ...fitting, ...patch, ...derived })
-    const updates = ductFittingParametrics.reconcile?.(fitting, next) ?? []
+    const updates = ductFittingParametrics.reconcile?.(fitting, next, nodes) ?? []
     const ductUpdate = updates.find((u) => u.id === duct.id)
 
     expect(ductUpdate).toBeDefined()
@@ -112,21 +98,18 @@ describe('ductFittingParametrics', () => {
       }),
     })
 
-    useScene.setState({
-      nodes: {
-        [fitting.id]: fitting as AnyNode,
-        [taggedDuct.id]: taggedDuct as AnyNode,
-      },
-      rootNodeIds: [fitting.id, taggedDuct.id],
-      dirtyNodes: new Set(),
-      collections: {},
-      readOnly: false,
-    } as never)
+    const nodes: Record<AnyNodeId, AnyNode> = {
+      [fitting.id]: fitting as AnyNode,
+      [taggedDuct.id]: taggedDuct as AnyNode,
+    }
+    for (const [id, links] of derivePortLinks(Object.values(nodes)))
+      Object.assign(nodes[id]!, { links })
 
     const patch = { width: 20 }
-    const derived = ductFittingParametrics.derive?.({ ...fitting, ...patch }, patch) ?? {}
+    const derived =
+      ductFittingParametrics.derive?.({ ...fitting, ...patch }, patch, fitting, nodes) ?? {}
     const next = DuctFittingNode.parse({ ...fitting, ...patch, ...derived })
-    const updates = ductFittingParametrics.reconcile?.(fitting, next) ?? []
+    const updates = ductFittingParametrics.reconcile?.(fitting, next, nodes) ?? []
     const ductUpdate = updates.find((u) => u.id === taggedDuct.id)
     const nextOutlet = getDuctFittingPorts(next).find((p) => p.id === 'outlet')!
     const nextTag = readAutoOffsetTag({ metadata: ductUpdate?.data.metadata })
@@ -158,6 +141,8 @@ describe('ductFittingParametrics', () => {
       [outletRun.id]: outletRun as AnyNode,
       [inletRun.id]: inletRun as AnyNode,
     }
+    for (const [id, links] of derivePortLinks(Object.values(nodes)))
+      Object.assign(nodes[id]!, { links })
 
     const updates = ductFittingParametrics.onDelete?.(fitting, nodes) ?? []
     const outletUpdate = updates.find((u) => u.id === outletRun.id)
@@ -182,6 +167,8 @@ describe('ductFittingParametrics', () => {
       [fitting.id]: fitting as AnyNode,
       [outletRun.id]: outletRun as AnyNode,
     }
+    for (const [id, links] of derivePortLinks(Object.values(nodes)))
+      Object.assign(nodes[id]!, { links })
 
     const updates = ductFittingParametrics.onDelete?.(fitting, nodes) ?? []
     const outletUpdate = updates.find((u) => u.id === outletRun.id)
@@ -208,6 +195,8 @@ describe('ductFittingParametrics', () => {
       [fitting.id]: fitting as AnyNode,
       [taggedDuct.id]: taggedDuct as AnyNode,
     }
+    for (const [id, links] of derivePortLinks(Object.values(nodes)))
+      Object.assign(nodes[id]!, { links })
 
     const updates = ductFittingParametrics.onDelete?.(fitting, nodes) ?? []
     const finalDuctUpdate = updates.filter((u) => u.id === taggedDuct.id).at(-1)
@@ -223,8 +212,53 @@ describe('ductFittingParametrics', () => {
       [tee.id]: tee as AnyNode,
       [duct.id]: duct as AnyNode,
     }
+    for (const [id, links] of derivePortLinks(Object.values(nodes)))
+      Object.assign(nodes[id]!, { links })
 
     expect(ductFittingParametrics.onDelete?.(tee, nodes) ?? []).toEqual([])
+  })
+
+  test('switching a round fitting to rect sizes it off the duct mated to its collar', () => {
+    const fitting = DuctFittingNode.parse({
+      ...rectElbow(),
+      shape: 'round',
+      diameter: 10,
+      width: 10,
+      height: 6,
+    })
+    const patch = { shape: 'rect' as const }
+    const next = { ...fitting, ...patch }
+    const inlet = getDuctFittingPorts(next).find((p) => p.id === 'inlet')!
+    const duct = DuctSegmentNode.parse({
+      ...verticalRectRunFrom([...inlet.position] as Point, 0),
+      width: 18,
+      height: 10,
+      path: [
+        [...inlet.position] as Point,
+        [inlet.position[0] - 3, inlet.position[1], inlet.position[2]],
+      ],
+    })
+    const nodes: Record<AnyNodeId, AnyNode> = {
+      [fitting.id]: fitting as AnyNode,
+      [duct.id]: duct as AnyNode,
+    }
+    for (const [id, links] of derivePortLinks(Object.values(nodes)))
+      Object.assign(nodes[id]!, { links })
+
+    expect(
+      ductFittingParametrics.derive?.({ ...next, links: fitting.links }, patch, fitting, nodes),
+    ).toMatchObject({
+      width: 18,
+      height: 10,
+    })
+  })
+
+  test('reconciling against a pending edit with an absent node does not throw', () => {
+    const fitting = rectElbow()
+    const next = DuctFittingNode.parse({ ...fitting, width: 20 })
+    const nodes = { [fitting.id]: next, 'duct-segment_gone': undefined }
+
+    expect(ductFittingParametrics.reconcile?.(fitting, next, nodes)).toEqual([])
   })
 
   test('resizing a generated fitting clears the owner duct auto-offset tag', () => {
@@ -241,21 +275,18 @@ describe('ductFittingParametrics', () => {
       }),
     })
 
-    useScene.setState({
-      nodes: {
-        [fitting.id]: fitting as AnyNode,
-        [taggedDuct.id]: taggedDuct as AnyNode,
-      },
-      rootNodeIds: [fitting.id, taggedDuct.id],
-      dirtyNodes: new Set(),
-      collections: {},
-      readOnly: false,
-    } as never)
+    const nodes: Record<AnyNodeId, AnyNode> = {
+      [fitting.id]: fitting as AnyNode,
+      [taggedDuct.id]: taggedDuct as AnyNode,
+    }
+    for (const [id, links] of derivePortLinks(Object.values(nodes)))
+      Object.assign(nodes[id]!, { links })
 
     const patch = { width: 20 }
-    const derived = ductFittingParametrics.derive?.({ ...fitting, ...patch }, patch) ?? {}
+    const derived =
+      ductFittingParametrics.derive?.({ ...fitting, ...patch }, patch, fitting, nodes) ?? {}
     const next = DuctFittingNode.parse({ ...fitting, ...patch, ...derived })
-    const updates = ductFittingParametrics.reconcile?.(fitting, next) ?? []
+    const updates = ductFittingParametrics.reconcile?.(fitting, next, nodes) ?? []
     const finalDuctUpdate = updates.filter((u) => u.id === taggedDuct.id).at(-1)
 
     expect(readAutoOffsetTag({ metadata: finalDuctUpdate?.data.metadata })).toBeNull()

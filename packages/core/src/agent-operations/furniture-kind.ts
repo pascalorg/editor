@@ -1,4 +1,6 @@
 import { foldRoomName } from '../building/room-use'
+import type { ProceduralItemNode } from '../procedural-items/node'
+import { evaluateRecipe, sweptEvaluationBoundsAtYaw } from '../procedural-items/recipe'
 import { getScaledDimensions, type ItemNode, LOW_PROFILE_ITEM_SURFACE_MAX_HEIGHT } from '../schema'
 
 /** How a piece of furniture stands in a room, read from what the catalog calls it. */
@@ -6,7 +8,12 @@ export type FurnitureKind = 'chair' | 'free' | 'wall'
 
 type Named = { id: string; name?: string | undefined }
 
-const read = (asset: Named) => `${asset.id} ${asset.name ?? ''}`.toLowerCase().replace(/[_]+/g, ' ')
+const asText = (value: unknown): string => (typeof value === 'string' ? value : '')
+
+const foldText = (value: unknown): string => foldRoomName(asText(value))
+
+const read = (asset: { id?: unknown; name?: unknown } | null | undefined) =>
+  `${asText(asset?.id)} ${asText(asset?.name)}`.toLowerCase().replace(/[_]+/g, ' ')
 
 /** An armchair is a free-standing seat of the living group, not a chair of a table. */
 const ARMCHAIR = /arm ?chair|living ?room|lounge|rocking|recliner/
@@ -34,10 +41,16 @@ const VEHICLE_WORD =
  * A car, a ute: filed as a vehicle, or named as one when nothing is filed. What stands in a garage
  * to be driven out of it, so the garage door's opening is its way and not a thing it obstructs.
  */
-export function isVehicle(item: ItemNode): boolean {
-  const category = foldRoomName(item.asset.category ?? '')
+export function isVehicle(node: ItemNode | ProceduralItemNode): boolean {
+  const rawCategory =
+    node.type === 'procedural-item' ? node.recipe?.classification?.category : node.asset?.category
+  const category = foldText(rawCategory).replace(/[-_]+/g, ' ')
   if (category) return VEHICLE_CATEGORY.test(category)
-  return VEHICLE_WORD.test(foldRoomName(read(item.asset)))
+  const named =
+    node.type === 'procedural-item'
+      ? { id: node.recipe?.name ?? node.id, name: node.name ?? node.recipe?.name }
+      : node.asset
+  return VEHICLE_WORD.test(foldText(read(named)))
 }
 
 /**
@@ -45,31 +58,124 @@ export function isVehicle(item: ItemNode): boolean {
  * a rug by what it is filed under (its category: "rug", "rugs", "tapis"), else by what it is called
  * in English or French, and in both cases it must lie flat on the floor.
  */
-export function isFloorUnderlay(item: ItemNode): boolean {
-  const category = foldRoomName(item.asset.category ?? '')
+export function isFloorUnderlay(node: ItemNode | ProceduralItemNode): boolean {
+  if (node.type === 'procedural-item') {
+    if (node.recipe?.mounting || node.wallId || !Array.isArray(node.recipe?.parts)) return false
+    const category = foldText(node.recipe.classification?.category).replace(/[-_]+/g, ' ')
+    const filedAsRug = RUG_CATEGORY.test(category)
+    const text = foldText(
+      read({ id: node.recipe.name ?? node.id, name: node.name ?? node.recipe.name }),
+    )
+    if (
+      !(filedAsRug || RUG_WORD.test(text)) ||
+      (!filedAsRug &&
+        (WALL.test(text) || CHAIR.test(text) || /table|desk|ottoman|pouf/.test(text))) ||
+      !Array.isArray(node.position) ||
+      node.position.length !== 3 ||
+      !Array.isArray(node.rotation) ||
+      node.rotation.length !== 3 ||
+      ![...node.position, ...node.rotation].every(
+        (value) => typeof value === 'number' && Number.isFinite(value),
+      ) ||
+      Math.abs(node.position[1]) > 1e-6 ||
+      Math.abs(node.rotation[0]) > 1e-6 ||
+      Math.abs(node.rotation[2]) > 1e-6
+    )
+      return false
+    try {
+      const evaluated = evaluateRecipe(node.recipe, node.parameters)
+      const hasMotion = evaluated.shapes.some((shape) => Boolean(shape.motionGroup))
+      const vertical = hasMotion
+        ? sweptEvaluationBoundsAtYaw(evaluated, 0)
+        : (evaluated.reach ?? evaluated)
+      if (!vertical) return false
+      return (
+        evaluated.dimensions[0] > 0 &&
+        evaluated.dimensions[2] > 0 &&
+        Number.isFinite(vertical.min[1]) &&
+        Number.isFinite(vertical.max[1]) &&
+        vertical.min[1] >= -1e-6 &&
+        vertical.max[1] >= vertical.min[1] &&
+        vertical.max[1] <= LOW_PROFILE_ITEM_SURFACE_MAX_HEIGHT
+      )
+    } catch {
+      return false
+    }
+  }
+  if (!node.asset || typeof node.asset !== 'object') return false
+  const category = foldText(node.asset.category).replace(/[-_]+/g, ' ')
   const filedAsRug = RUG_CATEGORY.test(category)
-  const text = foldRoomName(read(item.asset))
+  const text = foldText(read(node.asset))
   if (
     !(filedAsRug || RUG_WORD.test(text)) ||
     (!filedAsRug &&
       (WALL.test(text) || CHAIR.test(text) || /table|desk|ottoman|pouf/.test(text))) ||
-    item.asset.attachTo
+    node.asset.attachTo ||
+    node.roofSegmentId ||
+    node.roofFace ||
+    node.blockFaceId ||
+    !Array.isArray(node.position) ||
+    node.position.length !== 3 ||
+    !Array.isArray(node.rotation) ||
+    node.rotation.length !== 3 ||
+    !Array.isArray(node.scale) ||
+    node.scale.length !== 3
   )
     return false
-  const dims = getScaledDimensions(item)
+  const dims = getScaledDimensions(node)
   if (
-    ![...item.position, ...item.rotation, ...item.scale, ...dims].every(Number.isFinite) ||
-    !item.scale.every((value) => value > 0) ||
+    ![...node.position, ...node.rotation, ...node.scale, ...dims].every(
+      (value) => typeof value === 'number' && Number.isFinite(value),
+    ) ||
+    !node.scale.every((value) => value > 0) ||
     dims[0] <= 0 ||
     dims[2] <= 0 ||
-    Math.abs(item.position[1]) > 1e-6 ||
-    Math.abs(item.rotation[0]) > 1e-6 ||
-    Math.abs(item.rotation[2]) > 1e-6
+    Math.abs(node.position[1]) > 1e-6 ||
+    Math.abs(node.rotation[0]) > 1e-6 ||
+    Math.abs(node.rotation[2]) > 1e-6
   )
     return false
-  const bounds = item.source?.manifest.bounds
-  const bottom = bounds ? bounds.min[1] * item.scale[1] : 0
-  const top = bounds ? bounds.max[1] * item.scale[1] : dims[1]
+  if (node.source?.manifest?.animations?.length) return false
+  const bounds = node.source?.manifest?.bounds
+  if (bounds !== undefined) {
+    const assetScale = node.asset.scale ?? [1, 1, 1]
+    const assetOffset = node.asset.offset ?? [0, 0, 0]
+    const assetRotation = node.asset.rotation ?? [0, 0, 0]
+    if (
+      !bounds ||
+      !Array.isArray(bounds.min) ||
+      bounds.min.length !== 3 ||
+      !bounds.min.every((v) => typeof v === 'number' && Number.isFinite(v)) ||
+      !Array.isArray(bounds.max) ||
+      bounds.max.length !== 3 ||
+      !bounds.max.every((v) => typeof v === 'number' && Number.isFinite(v)) ||
+      bounds.min.some((lo, axis) => lo > bounds.max[axis]!) ||
+      !Array.isArray(assetScale) ||
+      assetScale.length !== 3 ||
+      !assetScale.every((v) => typeof v === 'number' && Number.isFinite(v) && v > 0) ||
+      !Array.isArray(assetOffset) ||
+      assetOffset.length !== 3 ||
+      !assetOffset.every((v) => typeof v === 'number' && Number.isFinite(v)) ||
+      !Array.isArray(assetRotation) ||
+      assetRotation.length !== 3 ||
+      !assetRotation.every((v) => typeof v === 'number' && Number.isFinite(v)) ||
+      Math.abs(assetRotation[0]) > 1e-6 ||
+      Math.abs(assetRotation[2]) > 1e-6
+    ) {
+      return false
+    }
+    const bottom = (bounds.min[1]! * assetScale[1]! + assetOffset[1]!) * node.scale[1]!
+    const top = (bounds.max[1]! * assetScale[1]! + assetOffset[1]!) * node.scale[1]!
+    return (
+      Number.isFinite(bottom) &&
+      Number.isFinite(top) &&
+      bottom >= -1e-6 &&
+      top >= bottom &&
+      top <= LOW_PROFILE_ITEM_SURFACE_MAX_HEIGHT
+    )
+  }
+  const bottom = 0
+  const top = dims[1]
   return (
     Number.isFinite(bottom) &&
     Number.isFinite(top) &&
@@ -89,7 +195,7 @@ const WALL_DRESSING_CATEGORY =
  * it keeps from anything else.
  */
 export function isWallDressing(item: ItemNode): boolean {
-  return WALL_DRESSING_CATEGORY.test(foldRoomName(item.asset.category ?? ''))
+  return WALL_DRESSING_CATEGORY.test(foldText(item.asset?.category).replace(/[-_]+/g, ' '))
 }
 
 /** The pieces that are designed to stand together, a few centimetres apart (see `designedTogether`). */
@@ -126,12 +232,18 @@ const ROLE_NOT: Partial<Record<PairRole, RegExp>> = {
 }
 const PAIR_ROLES: PairRole[] = ['bedside', 'bed', 'seat', 'sidetable', 'sofa', 'worktop']
 
-function pairRole(item: ItemNode): PairRole | null {
-  const category = foldRoomName(item.asset.category ?? '').replace(/[-_]+/g, ' ')
+function pairRole(node: ItemNode | ProceduralItemNode): PairRole | null {
+  const rawCategory =
+    node.type === 'procedural-item' ? node.recipe?.classification?.category : node.asset?.category
+  const named =
+    node.type === 'procedural-item'
+      ? { id: node.recipe?.name ?? node.id, name: node.name ?? node.recipe?.name }
+      : node.asset
+  const category = foldText(rawCategory).replace(/[-_]+/g, ' ')
   const filed = PAIR_ROLES.find((role) => ROLE_CATEGORY[role].test(category))
   if (filed) return filed
   if (!GENERIC_CATEGORY.test(category)) return null
-  const text = foldRoomName(read(item.asset))
+  const text = foldText(read(named))
   if (ARMCHAIR.test(text)) return null
   return (
     PAIR_ROLES.find((role) => ROLE_WORDS[role].test(text) && !ROLE_NOT[role]?.test(text)) ?? null
@@ -150,7 +262,10 @@ const DESIGNED_PAIRS: readonly [PairRole, PairRole][] = [
  * the design, not a finding; two of them overlapping is still one. Read from what each is filed
  * under (its category), by its words only where the category says nothing.
  */
-export function designedTogether(a: ItemNode, b: ItemNode): boolean {
+export function designedTogether(
+  a: ItemNode | ProceduralItemNode,
+  b: ItemNode | ProceduralItemNode,
+): boolean {
   const roles = [pairRole(a), pairRole(b)]
   return DESIGNED_PAIRS.some(
     ([first, second]) =>
@@ -163,8 +278,10 @@ export function designedTogether(a: ItemNode, b: ItemNode): boolean {
  * middle of a room; free-standing ones (a dining table, a rug, a plant) may take the middle; a chair
  * is placed around its table. A name the table does not know is free-standing.
  */
+const foldAssetText = (asset: Named) => foldText(read(asset)).replace(/[-]+/g, ' ')
+
 export function furnitureKind(asset: Named): FurnitureKind {
-  const text = read(asset)
+  const text = foldAssetText(asset)
   if (ARMCHAIR.test(text)) return 'free'
   if (CHAIR.test(text)) return 'chair'
   if (BEDSIDE.test(text)) return 'wall'
@@ -181,7 +298,7 @@ const FLOATS_IN_OPEN_PLAN = /sofa|couch|loveseat|stool/
  * against a wall; null for every other piece, a sofa or stools that float by design included.
  */
 export function wallBoundWord(asset: Named): string | null {
-  const text = read(asset)
+  const text = foldAssetText(asset)
   if (furnitureKind(asset) !== 'wall' || FLOATS_IN_OPEN_PLAN.test(text)) return null
   return WALL.exec(text)?.[0].trim() ?? BEDSIDE.exec(text)?.[0] ?? 'piece'
 }
@@ -191,7 +308,7 @@ export function wallBoundWord(asset: Named): string | null {
  * it belongs with: the coffee table and the TV face the sofa, a chair faces its table.
  */
 export function anchorOf(asset: Named): string | null {
-  const text = read(asset)
+  const text = foldAssetText(asset)
   if (ARMCHAIR.test(text) || /coffee[ -]?table|tv[ -]?(?:stand|unit)/.test(text))
     return 'sofa|couch'
   if (CHAIR.test(text)) return 'table|desk'

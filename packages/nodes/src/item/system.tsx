@@ -1,9 +1,16 @@
 'use client'
 
+import { type AnyNode, useScene } from '@pascal-app/core'
 import { ItemLightSystem, ItemSystem } from '@pascal-app/viewer'
 import { useEffect } from 'react'
 import { NodeBatchSystem } from '../shared/node-batch/system'
 import { registerWallObjectSceneCheck } from './wall-object-observations'
+
+/** What the mounted viewer has drawn: the editor's scene holds this object, with no rebuild pending. */
+function drawnByViewer(node: AnyNode): boolean {
+  const { nodes, dirtyNodes } = useScene.getState()
+  return nodes[node.id] === node && !dirtyNodes.has(node.id)
+}
 
 /**
  * Registry-driven item system bundle.
@@ -20,7 +27,7 @@ import { registerWallObjectSceneCheck } from './wall-object-observations'
  */
 const ItemSystems = () => {
   useEffect(() => {
-    registerWallObjectSceneCheck()
+    registerWallObjectSceneCheck(drawnByViewer)
   }, [])
 
   return (

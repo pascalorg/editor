@@ -49,7 +49,7 @@ export function buildMeasurementFloorplan(
 
   const unit = ctx.viewState?.unit ?? 'metric'
   const metricNotation = readFloorplanContext(ctx).metricNotation
-  const resolved = resolveMeasurementNode(node, (id) => ctx.resolve(id))
+  const resolved = resolveMeasurementNode(node, (id) => ctx.resolve(id), ctx.sceneNodes)
   const measurement = resolved.payload
   const selected = ctx.viewState?.selected || ctx.viewState?.highlighted
   const editable = ctx.viewState?.selected === true

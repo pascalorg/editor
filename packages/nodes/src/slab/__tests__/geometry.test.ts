@@ -14,6 +14,7 @@ import {
   WallNode,
   ZoneNode,
 } from '@pascal-app/core'
+import { disposeObject3DResources } from '@pascal-app/viewer'
 import { type Group, Mesh, type MeshStandardMaterial } from 'three'
 import { buildSlabGeometry } from '../geometry'
 
@@ -27,9 +28,7 @@ function triangleCount(mesh: Mesh): number {
 }
 
 function disposeGroup(group: Group) {
-  group.traverse((object) => {
-    if (object instanceof Mesh) object.geometry.dispose()
-  })
+  disposeObject3DResources(group)
 }
 
 // A threshold strip spans a wall between two rectangular floors. Both long edges

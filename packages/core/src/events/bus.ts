@@ -102,6 +102,8 @@ export interface GridEvent {
 }
 
 export interface NodeEvent<T extends AnyNode = AnyNode> {
+  /** Full address of the hit placement/part, when the mesh provides one. */
+  subId?: string
   node: T
   position: [number, number, number]
   localPosition: [number, number, number]
@@ -311,7 +313,13 @@ export interface CameraControlFitSceneEvent {
  */
 export interface CameraControlFrameEvent {
   bounds: { min: [number, number, number]; max: [number, number, number] } | null
-  pose?: { position: [number, number, number]; target: [number, number, number] }
+  pose?: {
+    position: [number, number, number]
+    target: [number, number, number]
+    mode?: 'perspective' | 'orthographic'
+    fov?: number
+    zoom?: number
+  }
 }
 
 export interface CameraPose {

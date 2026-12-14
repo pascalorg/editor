@@ -36,6 +36,7 @@ beforeAll(async () => {
   const saved = {
     PASCAL_DB_PATH: process.env.PASCAL_DB_PATH,
     PASCAL_SCENE_API_TOKEN: process.env.PASCAL_SCENE_API_TOKEN,
+    PASCAL_AUTH: process.env.PASCAL_AUTH,
   }
   restoreEnv = () => {
     for (const [key, value] of Object.entries(saved)) {
@@ -44,7 +45,9 @@ beforeAll(async () => {
     }
   }
   process.env.PASCAL_DB_PATH = join(tempDir, 'pascal.db')
-  delete process.env.PASCAL_SCENE_API_TOKEN // loopback requests need no token
+  // A loopback-only server needs no token for loopback requests.
+  delete process.env.PASCAL_SCENE_API_TOKEN
+  process.env.PASCAL_AUTH = 'loopback'
 
   const storeServer = await import('./scene-store-server')
   storeServer.__resetSceneStoreForTests()

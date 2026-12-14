@@ -60,11 +60,13 @@ export function buildPlanting(
   node: PlantingNode,
   ground: GroundRead,
   accept?: PlantingAccept,
+  options?: { bodyOnly?: boolean },
 ): { plan: PlantingPlan; meshes: PlantingMesh[] } {
   const plan = planPlanting(node, ground, accept)
   if (!plan.withinBudget || plan.estimate.triangles > PLANTING_MAX_TRIANGLES) {
     return { plan, meshes: [] }
   }
+  const bodyOnly = options?.bodyOnly ?? false
   const { node: parsed, outline, placements, groundTriangles } = plan.input
   const { share } = plantingBudgetOf(parsed, plan.input)
   const meshes: PlantingMesh[] = []
@@ -83,7 +85,7 @@ export function buildPlanting(
       const placement = placements[i] as PlantingPlacement
       const species = parsed.plants[placement.species] as PlantingSpecies
       const body = plantingBodyCount(species)
-      const leaves = Math.floor(plantingDetailCount(species, placement) * share)
+      const leaves = bodyOnly ? 0 : Math.floor(plantingDetailCount(species, placement) * share)
       vertices += body.vertices + 4 * leaves
       triangles += body.triangles + 2 * leaves
     }
@@ -93,15 +95,17 @@ export function buildPlanting(
       writePlantingBody(out, parsed.plants[placement.species] as PlantingSpecies, placement)
     }
     const bodyIndexCount = out.indices
-    for (let i = first; i < end; i++) {
-      const placement = placements[i] as PlantingPlacement
-      const species = parsed.plants[placement.species] as PlantingSpecies
-      writePlantingDetail(
-        out,
-        species,
-        placement,
-        Math.floor(plantingDetailCount(species, placement) * share),
-      )
+    if (!bodyOnly) {
+      for (let i = first; i < end; i++) {
+        const placement = placements[i] as PlantingPlacement
+        const species = parsed.plants[placement.species] as PlantingSpecies
+        writePlantingDetail(
+          out,
+          species,
+          placement,
+          Math.floor(plantingDetailCount(species, placement) * share),
+        )
+      }
     }
     meshes.push(finish(out, bodyIndexCount))
   }

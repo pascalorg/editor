@@ -1,4 +1,5 @@
-import { leanToSlots } from '@pascal-app/core'
+import { leanToSlots, storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildLeanToExtensionFloorplan } from './floorplan'
 import { buildLeanToExtensionGeometry, leanToExtensionGeometryKey } from './geometry'
@@ -9,8 +10,9 @@ export const leanToExtensionRenderDefinition: NodeRenderDefinition<typeof LeanTo
 } = {
   kind: 'lean-to-extension',
   extensions: { 'pascal:viewer': { family: 'roofs' } },
-  schemaVersion: 13,
+  schemaVersion: FAMILY_VERSIONS['lean-to-extension'],
   schema: LeanToExtensionNode,
+  frame: storedPlacementFrame,
   category: 'structure',
   defaults: () => {
     const parsed = LeanToExtensionNode.parse({})

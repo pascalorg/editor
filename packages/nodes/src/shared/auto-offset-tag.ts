@@ -117,7 +117,7 @@ export function translateAutoOffsetBase(tag: AutoOffsetTag, delta: Point): AutoO
 
 /** Scene updates that drop auto-offset ownership when a participating part is edited manually. */
 export function autoOffsetInvalidationUpdates(
-  nodes: Readonly<Record<string, AnyNode>>,
+  nodes: Readonly<Record<string, AnyNode | undefined>>,
   editedNodeId: AnyNodeId,
 ): { id: AnyNodeId; data: Partial<AnyNode> }[] {
   const updates: { id: AnyNodeId; data: Partial<AnyNode> }[] = []

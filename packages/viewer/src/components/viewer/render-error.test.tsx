@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { useFrame } from '@react-three/fiber'
 import { create } from '@react-three/test-renderer'
-import FrameLimiter from './frame-limiter'
+import { createTestEngine } from './__tests__/test-engine'
 import { composeRenderErrorHandlers, SceneErrorBoundary } from './render-error'
+import { ViewerIsland } from './viewer-island'
 
 function FailingRenderer(): null {
   throw new Error('Failed to fetch dynamically imported module: /plugin-renderer.js')
@@ -65,7 +66,7 @@ test('a handler that throws does not stop the others', () => {
 })
 
 test('a system that throws in a frame reaches onFrameError, once, and frames keep coming', async () => {
-  // FrameLimiter drives R3F's advance from requestAnimationFrame; drive it by hand.
+  // The engine advances the island from requestAnimationFrame; drive it by hand.
   const frames: FrameRequestCallback[] = []
   const saved = {
     window: (globalThis as { window?: unknown }).window,
@@ -84,11 +85,15 @@ test('a system that throws in a frame reaches onFrameError, once, and frames kee
   })
   const seen: unknown[] = []
   try {
+    const { engine } = await createTestEngine({
+      maxFps: 1000,
+      bridgeGlobalDemand: false,
+      onFrameError: (cause) => seen.push(cause),
+    })
     const renderer = await create(
-      <>
-        <FrameLimiter fps={1000} onFrameError={(cause) => seen.push(cause)} />
+      <ViewerIsland engine={engine}>
         <FailingSystem />
-      </>,
+      </ViewerIsland>,
     )
     let time = 0
     for (let i = 0; i < 4; i++) {
@@ -100,6 +105,7 @@ test('a system that throws in a frame reaches onFrameError, once, and frames kee
     // The loop keeps scheduling frames after the failure.
     expect(frames.length).toBeGreaterThan(0)
     await renderer.unmount()
+    await engine.dispose()
   } finally {
     // Bun has no window or document: put back their absence, not an undefined value, which a later
     // file's `'window' in globalThis` would take for a window.

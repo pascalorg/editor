@@ -7,6 +7,7 @@ import { builtinPlugin } from './index'
 // declares its reveal or comes in with the default one; the kinds below draw nothing of their own
 // (data, containers, annotations, a hole cut in a slab), so there is nothing to move in.
 const DRAWS_NOTHING_OF_ITS_OWN = new Set([
+  'element-type',
   'site',
   'building',
   'level',

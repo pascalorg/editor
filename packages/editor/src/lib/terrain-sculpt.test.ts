@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test } from 'bun:test'
 import {
   createTerrainField,
   DEFAULT_TERRAIN_SPACING,
+  ElementTypeNode,
   heightAt,
   minBrushRadius,
   type SiteNode,
@@ -9,7 +10,9 @@ import {
   useLiveTerrain,
   useScene,
 } from '@pascal-app/core'
+import { siteTerrainField } from './ground-surface'
 import {
+  activeSiteNode,
   brushRadiusRange,
   clampBrushRadius,
   clipTerrainPatchToSite,
@@ -396,6 +399,29 @@ describe('lot-wide terrain writes vs a stroke in flight', () => {
     useScene.setState({ nodes: {}, rootNodeIds: [], dirtyNodes: new Set() } as never)
     useScene.temporal.getState().clear()
     useScene.temporal.getState().resume()
+  })
+
+  test('terrain commands and ground queries find a site after an element type root', () => {
+    const site = siteNodeWithTerrain(undefined)
+    const type = ElementTypeNode.parse({
+      id: 'element-type_first',
+      bimClass: 'column',
+      shapeSource: { kind: 'none' },
+    })
+    useScene.setState({
+      nodes: { [type.id]: type, [site.id]: site },
+      rootNodeIds: [type.id, site.id],
+    } as never)
+    try {
+      expect(activeSiteNode()?.id).toBe(site.id)
+      flattenSite(activeSiteNode()!, 3)
+      const field = siteTerrainField()
+      expect(field).not.toBeNull()
+      expect(heightAt(field!, 0, 0)).toBeCloseTo(3, 6)
+    } finally {
+      useScene.getState().setScene({}, [])
+      useScene.temporal.getState().clear()
+    }
   })
 
   test('levelling the lot drops the stroke instead of hiding behind it', () => {

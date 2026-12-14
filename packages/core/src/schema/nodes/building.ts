@@ -1,15 +1,26 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import { FREE_ELEMENT_CLASSES } from '../element-class-names'
 import { ElevatorNode } from './elevator'
 import { LevelNode } from './level'
+import { StructuralGridNode } from './structural-grid'
 import { UnitNode } from './unit'
 
 export const BuildingNode = BaseNode.extend({
   id: objectId('building'),
   type: nodeType('building'),
   children: z
-    .array(z.union([LevelNode.shape.id, ElevatorNode.shape.id, UnitNode.shape.id]))
+    .array(
+      z.union([
+        LevelNode.shape.id,
+        ElevatorNode.shape.id,
+        StructuralGridNode.shape.id,
+        UnitNode.shape.id,
+        objectId('element'),
+        z.templateLiteral([z.enum(FREE_ELEMENT_CLASSES), '_', z.string()]),
+      ]),
+    )
     .default([]),
   position: z.tuple([z.number(), z.number(), z.number()]).default([0, 0, 0]),
   rotation: z.tuple([z.number(), z.number(), z.number()]).default([0, 0, 0]),

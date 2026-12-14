@@ -4,6 +4,7 @@ import {
   type AnyNode,
   type AnyNodeId,
   emitter,
+  queryNodes,
   roomFloorElevation,
   sceneRegistry,
   usePascalI18n,
@@ -25,7 +26,7 @@ import {
   useFadePresence,
   zoneLabel,
 } from '@pascal-app/viewer/ui'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Vector3 } from 'three'
 import { useShallow } from 'zustand/react/shallow'
 import { useRoomRecords } from '../../hooks/use-selected-room'
@@ -121,14 +122,15 @@ function useRoomLabelEntries(levelId: string | null): RoomLabelEntry[] {
   const rooms = useRoomRecords(levelId)
   const zones = useScene(
     useShallow((s) =>
-      levelId
-        ? Object.values(s.nodes).filter(
-            (node): node is ZoneNode => node.type === 'zone' && node.parentId === levelId,
-          )
-        : [],
+      levelId ? queryNodes<ZoneNode>(s.nodes, { type: 'zone', parentId: levelId }) : [],
     ),
   )
-  return useMemo(() => roomLabelEntries(rooms, zones), [rooms, zones])
+  // Entries whose outline is unchanged keep their identity, so each label keeps its placement.
+  const previous = useRef<RoomLabelEntry[] | undefined>(undefined)
+  return useMemo(() => {
+    previous.current = roomLabelEntries(rooms, zones, previous.current)
+    return previous.current
+  }, [rooms, zones])
 }
 
 function useLabelZone(zoneId: string) {
@@ -141,7 +143,7 @@ function useLabelZone(zoneId: string) {
  * zone's area in the plan (`hoverZoneArea`, `clickZoneArea`); only the pill
  * itself takes the pointer.
  */
-function RoomPill({
+const RoomPill = memo(function RoomPill({
   entry,
   view,
   elements,
@@ -152,6 +154,17 @@ function RoomPill({
 }) {
   const i18n = usePascalI18n()
   const zone = useLabelZone(entry.zoneId)
+  const handleClick = useCallback(
+    (event: Parameters<typeof selectionModifiersFromEvent>[0]) =>
+      clickZoneArea(entry.zoneId, selectionModifiersFromEvent(event)),
+    [entry.zoneId],
+  )
+  const handleHover = useCallback(
+    (event: Parameters<typeof selectionModifiersFromEvent>[0]) =>
+      hoverZoneArea(entry.zoneId, selectionModifiersFromEvent(event)),
+    [entry.zoneId],
+  )
+  const handleLeave = useCallback(() => leaveZoneArea(entry.zoneId), [entry.zoneId])
   // A pill that disappears under the cursor (its click selected something)
   // fires no leave: end the hover it set.
   useEffect(() => () => leaveZoneArea(entry.zoneId), [entry.zoneId])
@@ -162,14 +175,14 @@ function RoomPill({
       color={zone.color}
       elements={elements}
       name={zoneLabel(zone, i18n)}
-      onClick={(event) => clickZoneArea(entry.zoneId, selectionModifiersFromEvent(event))}
-      onHover={(event) => hoverZoneArea(entry.zoneId, selectionModifiersFromEvent(event))}
-      onLeave={() => leaveZoneArea(entry.zoneId)}
+      onClick={handleClick}
+      onHover={handleHover}
+      onLeave={handleLeave}
       view={view}
       zoneId={entry.zoneId}
     />
   )
-}
+})
 
 function RoomDetail({ entry, view }: { entry: RoomLabelEntry; view: '2d' | '3d' }) {
   const i18n = usePascalI18n()
@@ -188,6 +201,14 @@ function RoomDetail({ entry, view }: { entry: RoomLabelEntry; view: '2d' | '3d' 
 
 const renderDetail2D = (entry: RoomLabelEntry) => <RoomDetail entry={entry} view="2d" />
 const renderDetail3D = (entry: RoomLabelEntry) => <RoomDetail entry={entry} view="3d" />
+const renderLabel2D = (entry: RoomLabelEntry, elements: Map<string, HTMLElement>) => (
+  <RoomPill elements={elements} entry={entry} view="2d" />
+)
+const renderLabel3D = (
+  entry: RoomLabelEntry,
+  anchors: Map<string, Vector3>,
+  elements: Map<string, HTMLElement>,
+) => <EditorRoomLabel3D anchors={anchors} elements={elements} entry={entry} />
 
 /** Light name-and-area pills over each room and drawn zone of the active level. */
 export function RoomLabels3D() {
@@ -209,23 +230,23 @@ function LevelRoomLabels3D({
   shown: boolean
   onGone: (levelId: string) => void
 }) {
-  const present = useFadePresence(shown, () => onGone(levelId))
+  const handleGone = useCallback(() => onGone(levelId), [levelId, onGone])
+  const levelObject = useCallback(() => sceneRegistry.nodes.get(levelId), [levelId])
+  const present = useFadePresence(shown, handleGone)
   const entries = useRoomLabelEntries(present ? levelId : null)
   if (!present) return null
   return (
     <RoomPillsLayer3D
       entries={entries}
-      levelObject={() => sceneRegistry.nodes.get(levelId)}
+      levelObject={levelObject}
       renderDetail={renderDetail3D}
-      renderLabel={(entry, anchors, elements) => (
-        <EditorRoomLabel3D anchors={anchors} elements={elements} entry={entry} />
-      )}
+      renderLabel={renderLabel3D}
       shown={shown}
     />
   )
 }
 
-function EditorRoomLabel3D({
+const EditorRoomLabel3D = memo(function EditorRoomLabel3D({
   entry,
   anchors,
   elements,
@@ -240,7 +261,7 @@ function EditorRoomLabel3D({
       <RoomPill elements={elements} entry={entry} view="3d" />
     </RoomLabelAnchor3D>
   )
-}
+})
 
 /** The same pills over the 2D plan, for the plan's active level. */
 export function RoomLabels2D({ levelId }: { levelId: string | null }) {
@@ -261,14 +282,15 @@ function LevelRoomLabels2D({
   shown: boolean
   onGone: (levelId: string) => void
 }) {
-  const present = useFadePresence(shown, () => onGone(levelId))
+  const handleGone = useCallback(() => onGone(levelId), [levelId, onGone])
+  const present = useFadePresence(shown, handleGone)
   const entries = useRoomLabelEntries(present ? levelId : null)
   if (!present) return null
   return (
     <RoomPillsLayer2D
       entries={entries}
       renderDetail={renderDetail2D}
-      renderLabel={(entry, elements) => <RoomPill elements={elements} entry={entry} view="2d" />}
+      renderLabel={renderLabel2D}
       shown={shown}
     />
   )

@@ -17,6 +17,7 @@ import {
   getEffectiveNode,
   type MovableConfig,
   nodeRegistry,
+  type PlanBindingSnapResult,
   runAsSingleSceneHistoryStep,
   runSceneHistoryDraftWrite,
   sceneHistoryDraftRevertUpdates,
@@ -28,8 +29,14 @@ import {
 import { nodeLevelFrame } from '@pascal-app/core/procedural-items'
 import { isTypingTarget, useViewer } from '@pascal-app/viewer'
 import { useEffect, useMemo } from 'react'
+import { startFloorplanGesture } from '../../lib/floorplan-gesture'
 import { commitFreshPlacementSubtree } from '../../lib/fresh-planar-placement'
 import { isHistoryShortcut } from '../../lib/history'
+import {
+  buildIntentPlanCommitPatch,
+  publishIntentPlanSnap,
+  resolveIntentPlanMoveSnap,
+} from '../../lib/intent-plan-move'
 import { isFreshPlacementMetadata, stripPlacementMetadataFlags } from '../../lib/placement-metadata'
 import { resolvePrioritizedPlanarCursorPosition } from '../../lib/planar-cursor-placement'
 import {
@@ -92,7 +99,7 @@ export function FloorplanRegistryMoveOverlay() {
   const setMovingNodeOrigin = useEditor((s) => s.setMovingNodeOrigin)
 
   const def = movingNode ? nodeRegistry.get(movingNode.type) : null
-  const isActive = !!movingNode && !!def?.floorplan
+  const isActive = !!movingNode && !!def?.floorplan && !def.placement
   const hasMoveTarget = !!def?.floorplanMoveTarget
 
   useEffect(() => {
@@ -141,14 +148,17 @@ export function FloorplanRegistryMoveOverlay() {
     // ── Path 1 — kind-owned `floorplanMoveTarget` ───────────────────
     if (hasMoveTarget && def?.floorplanMoveTarget) {
       const sceneNodes = useScene.getState().nodes
-      const sceneApi = createSceneApi(useScene)
-      const session: FloorplanMoveTargetSession = (
-        def.floorplanMoveTarget as (a: {
-          node: AnyNode
-          nodes: Record<AnyNodeId, AnyNode>
-          sceneApi: ReturnType<typeof createSceneApi>
-        }) => FloorplanMoveTargetSession
-      )({ node: movingNode, nodes: sceneNodes, sceneApi })
+      const session = startFloorplanGesture(
+        (sceneApi) =>
+          (
+            def.floorplanMoveTarget as (a: {
+              node: AnyNode
+              nodes: Record<AnyNodeId, AnyNode>
+              sceneApi: ReturnType<typeof createSceneApi>
+            }) => FloorplanMoveTargetSession
+          )({ node: movingNode, nodes: sceneNodes, sceneApi }),
+        movingNode.id,
+      )
 
       const initialAffectedIds = session.affectedIds.filter((id) => sceneNodes[id])
 
@@ -364,6 +374,8 @@ export function FloorplanRegistryMoveOverlay() {
               )
             : null
           if (!committedId) return false
+          // The placement is committed: close the gesture so teardown's cancel is a no-op.
+          session.end()
           setMovingNodeOrigin('2d')
           if (atomicPreview) {
             for (const id of session.affectedIds) {
@@ -444,6 +456,8 @@ export function FloorplanRegistryMoveOverlay() {
             useScene.getState().updateNodes(finalUpdates)
             endTransientMarkers()
           })
+          // Committed outside the runner: close it so teardown's cancel is a no-op.
+          session.end()
           sfxEmitter.emit('sfx:item-place')
           // Re-select the moved node(s) — mirrors the legacy 3D move
           // tool. The action menu cleared selection on Move click so
@@ -621,6 +635,7 @@ export function FloorplanRegistryMoveOverlay() {
         // The wall session's `commit()` already clears them on the
         // happy path; this just covers the rest.
         useWallMoveGhosts.getState().clear()
+        session.cancel?.()
       }
     }
 
@@ -693,6 +708,7 @@ export function FloorplanRegistryMoveOverlay() {
           : 0
     let currentRotation = originalRotation
     let lastSnapped: { point: [number, number]; rotation: number } | null = null
+    let lastPlanSnap: PlanBindingSnapResult | null = null
     let dragAnchor: [number, number] | null = null
     let lastPositionValid = true
     let forcePlace = false
@@ -735,7 +751,15 @@ export function FloorplanRegistryMoveOverlay() {
       const groupMoveSnapPose = def?.capabilities?.movable?.groupMoveSnapPose
       const gridSnapPosition = def?.capabilities?.movable?.gridSnapPosition
       const attachmentEnabled = isGridSnapActive() || isMagneticSnapActive()
+      const activeLevelId =
+        (useViewer.getState().selection.levelId as AnyNodeId | null) ??
+        (movingNode.parentId as AnyNodeId | null) ??
+        null
+      const liveMoveNode = useScene.getState().nodes[movingNode.id] ?? movingNode
+      const hasIntentPlan = Boolean(nodeRegistry.get(liveMoveNode.type)?.intent?.plan)
       let attachmentRotation: number | null = null
+      let kindAttachmentSnapped = false
+      const planSnapState: { current: PlanBindingSnapResult | null } = { current: null }
       const resolved = resolvePrioritizedPlanarCursorPosition({
         cursor: [m[0], m[1]],
         original: [originalPosition[0], originalPosition[2]],
@@ -751,45 +775,57 @@ export function FloorplanRegistryMoveOverlay() {
                   candidateRotation: originalRotation,
                   movingIds: [movingNode.id as AnyNodeId],
                   nodes: useScene.getState().nodes as Record<string, AnyNode>,
-                  levelId:
-                    (useViewer.getState().selection.levelId as AnyNodeId | null) ??
-                    (movingNode.parentId as AnyNodeId | undefined) ??
-                    null,
+                  levelId: activeLevelId,
                   gridStep,
                 })
                 return [snappedPosition[0], snappedPosition[2]]
               }
             : undefined,
         resolveAttachment:
-          attachmentEnabled && (groupMoveSnapPose || groupMoveSnap)
+          (attachmentEnabled && (groupMoveSnapPose || groupMoveSnap)) || hasIntentPlan
             ? ([planX, planZ]) => {
-                const snapArgs: Parameters<NonNullable<typeof groupMoveSnapPose>>[0] = {
-                  node: movingNode,
-                  candidatePosition: [planX, originalPosition[1], planZ],
-                  candidateRotation: currentRotation,
-                  movingIds: [movingNode.id as AnyNodeId],
-                  nodes: useScene.getState().nodes as Record<string, AnyNode>,
-                  levelId:
-                    (useViewer.getState().selection.levelId as AnyNodeId | null) ??
-                    (movingNode.parentId as AnyNodeId | undefined) ??
-                    null,
+                if (attachmentEnabled && (groupMoveSnapPose || groupMoveSnap)) {
+                  const snapArgs: Parameters<NonNullable<typeof groupMoveSnapPose>>[0] = {
+                    node: movingNode,
+                    candidatePosition: [planX, originalPosition[1], planZ],
+                    candidateRotation: currentRotation,
+                    movingIds: [movingNode.id as AnyNodeId],
+                    nodes: useScene.getState().nodes as Record<string, AnyNode>,
+                    levelId: activeLevelId,
+                  }
+                  const snappedPosition: GroupMoveSnapResult | null = groupMoveSnapPose
+                    ? groupMoveSnapPose(snapArgs)
+                    : (() => {
+                        const position = groupMoveSnap?.(snapArgs)
+                        return position ? { position } : null
+                      })()
+                  if (snappedPosition) {
+                    kindAttachmentSnapped = true
+                    attachmentRotation = snappedPosition.rotation ?? null
+                    return [snappedPosition.position[0], snappedPosition.position[2]]
+                  }
                 }
-                const snappedPosition: GroupMoveSnapResult | null = groupMoveSnapPose
-                  ? groupMoveSnapPose(snapArgs)
-                  : (() => {
-                      const position = groupMoveSnap?.(snapArgs)
-                      return position ? { position } : null
-                    })()
-                if (!snappedPosition) return null
-                attachmentRotation = snappedPosition.rotation ?? null
-                return [snappedPosition.position[0], snappedPosition.position[2]]
+                if (hasIntentPlan) {
+                  const resolvedPlan = resolveIntentPlanMoveSnap({
+                    node: liveMoveNode,
+                    nodes: useScene.getState().nodes,
+                    point: [planX, planZ],
+                    levelId: activeLevelId,
+                    enabled: attachmentEnabled,
+                  })
+                  planSnapState.current = resolvedPlan
+                  if (resolvedPlan && !resolvedPlan.willUnbind) {
+                    return resolvedPlan.point
+                  }
+                }
+                return null
               }
             : undefined,
       })
       dragAnchor = resolved.anchor
       currentRotation = resolveAttachmentPreviewRotation(
         originalRotation,
-        resolved.attachmentSnapped ? attachmentRotation : null,
+        kindAttachmentSnapped ? attachmentRotation : null,
       )
       const [gridX, gridZ] = resolved.point
 
@@ -801,41 +837,53 @@ export function FloorplanRegistryMoveOverlay() {
       // force-place, not a snap bypass.
       let finalX = gridX
       let finalZ = gridZ
-      if (!resolved.attachmentSnapped && isAlignmentGuideActive() && candidateAnchors.length > 0) {
-        // Translate the cached local bbox to the proposed pos to get the
-        // moving anchors at that location. The entry's untransformed
-        // bbox is in world meters relative to the node's origin, so a
-        // simple translate suffices.
-        const dxProposed = gridX - originalPosition[0]
-        const dzProposed = gridZ - originalPosition[2]
-        // Corner-only for the moving node so it aligns by its edges, never
-        // its centreline — matching the placement tools and Path 1 move
-        // sessions. Candidates keep their full 9-point set (we DO want to
-        // align to a neighbour's centre / edge-midpoints).
-        const movingAnchors = bboxCornerAnchors(
-          movingNode.id,
-          movingLocalBBox.x + dxProposed,
-          movingLocalBBox.y + dzProposed,
-          movingLocalBBox.x + movingLocalBBox.width + dxProposed,
-          movingLocalBBox.y + movingLocalBBox.height + dzProposed,
-        )
-        // Local-frame resolve (anchors come from the building-local
-        // SVG `getBBox()`). Guides land in the editor-local alignment
-        // store, which the 2D FloorplanAlignmentGuideLayer renders
-        // inside the rotated scene <g>. The 3D pipeline uses a
-        // separate store, so frames stay isolated per surface.
-        const result = resolveAlignmentForFloorplanView({
-          moving: movingAnchors,
-          candidates: candidateAnchors,
-          threshold: ALIGNMENT_THRESHOLD_M,
-        })
-        if (result.snap && isMagneticSnapActive()) {
-          finalX += result.snap.dx
-          finalZ += result.snap.dz
-        }
-        useAlignmentGuides.getState().set(result.guides)
+      const planSnap = planSnapState.current
+      lastPlanSnap = planSnap
+      if (planSnap && !planSnap.willUnbind) {
+        useAlignmentGuides.getState().set([])
+        publishIntentPlanSnap(planSnap)
       } else {
-        useAlignmentGuides.getState().clear()
+        publishIntentPlanSnap(planSnap)
+        if (
+          !resolved.attachmentSnapped &&
+          isAlignmentGuideActive() &&
+          candidateAnchors.length > 0
+        ) {
+          // Translate the cached local bbox to the proposed pos to get the
+          // moving anchors at that location. The entry's untransformed
+          // bbox is in world meters relative to the node's origin, so a
+          // simple translate suffices.
+          const dxProposed = gridX - originalPosition[0]
+          const dzProposed = gridZ - originalPosition[2]
+          // Corner-only for the moving node so it aligns by its edges, never
+          // its centreline — matching the placement tools and Path 1 move
+          // sessions. Candidates keep their full 9-point set (we DO want to
+          // align to a neighbour's centre / edge-midpoints).
+          const movingAnchors = bboxCornerAnchors(
+            movingNode.id,
+            movingLocalBBox.x + dxProposed,
+            movingLocalBBox.y + dzProposed,
+            movingLocalBBox.x + movingLocalBBox.width + dxProposed,
+            movingLocalBBox.y + movingLocalBBox.height + dzProposed,
+          )
+          // Local-frame resolve (anchors come from the building-local
+          // SVG `getBBox()`). Guides land in the editor-local alignment
+          // store, which the 2D FloorplanAlignmentGuideLayer renders
+          // inside the rotated scene <g>. The 3D pipeline uses a
+          // separate store, so frames stay isolated per surface.
+          const result = resolveAlignmentForFloorplanView({
+            moving: movingAnchors,
+            candidates: candidateAnchors,
+            threshold: ALIGNMENT_THRESHOLD_M,
+          })
+          if (result.snap && isMagneticSnapActive()) {
+            finalX += result.snap.dx
+            finalZ += result.snap.dz
+          }
+          useAlignmentGuides.getState().set(result.guides)
+        } else {
+          useAlignmentGuides.getState().set([])
+        }
       }
 
       const transform = rigidPlanSvgTransform({
@@ -948,12 +996,15 @@ export function FloorplanRegistryMoveOverlay() {
         swallowNextClick()
         return
       }
+      const liveTargetNode = useScene.getState().nodes[movingNode.id] ?? movingNode
+      const planBindingPatch = buildIntentPlanCommitPatch(liveTargetNode, lastPlanSnap)
       if (isFreshPlacement) {
         const committedId = commitFreshPlacementSubtree(
           movingNode.id as AnyNodeId,
           {
             position,
             ...rotationPatch,
+            ...planBindingPatch,
             metadata: stripPlacementMetadataFlags((movingNode as { metadata?: unknown }).metadata),
             visible: true,
           } as Partial<AnyNode>,
@@ -970,6 +1021,7 @@ export function FloorplanRegistryMoveOverlay() {
           {
             position,
             ...rotationPatch,
+            ...planBindingPatch,
           } as Partial<AnyNode>,
         )
       }

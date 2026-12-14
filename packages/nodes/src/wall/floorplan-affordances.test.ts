@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { type AnyNodeId, useLiveNodeOverrides, useScene, WallNode } from '@pascal-app/core'
+import {
+  type AnyNodeId,
+  LevelNode,
+  useLiveNodeOverrides,
+  useScene,
+  WallNode,
+} from '@pascal-app/core'
 import {
   wallCurveAffordance,
   wallMoveEndpointAffordance,
@@ -72,7 +78,12 @@ describe('wall center curve handle release', () => {
       end: [0, 0],
     })
     useScene.setState({
-      nodes: { [wall.id]: wall, [right.id]: right, [left.id]: left } as never,
+      nodes: {
+        level_curve: LevelNode.parse({ id: 'level_curve' }),
+        [wall.id]: wall,
+        [right.id]: right,
+        [left.id]: left,
+      } as never,
     })
 
     const session = wallCurveAffordance.start({

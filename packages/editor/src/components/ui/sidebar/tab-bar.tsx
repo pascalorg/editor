@@ -1,8 +1,8 @@
 'use client'
 
 import { usePascalI18n } from '@pascal-app/core'
-import { PanelLeftClose, PanelLeftOpen } from 'lucide-react'
-import { type ReactNode, useId } from 'react'
+import { ChevronDown, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
+import { type ReactNode, useId, useState } from 'react'
 import { triggerSFX } from './../../../lib/sfx-bus'
 import { cn } from './../../../lib/utils'
 
@@ -37,6 +37,18 @@ export type SidebarTab = {
    * lit while its panel is open.
    */
   menuParent?: string
+  /**
+   * For an entry others name as their `menuParent`: what the nested entry that
+   * opens this one's own panel is called, e.g. "Browse plugins".
+   */
+  menuOwnLabel?: string
+  /** Small controls at the right edge of the entry's row in the v2 side menu, e.g. New chat. */
+  menuActions?: ReactNode
+  /**
+   * The host's own list under the entry, hung off the same guide line as nested
+   * entries, e.g. the project's chats. The row gets a chevron that shows or hides it.
+   */
+  menuNested?: ReactNode
 }
 
 interface TabBarProps {
@@ -53,7 +65,7 @@ export function TabBar({ tabs, activeTab, onTabChange }: TabBarProps) {
         return (
           <button
             className={cn(
-              'relative h-7 rounded-md px-3 font-medium text-sm transition-colors',
+              'relative h-7 rounded-[7px] px-3 font-medium text-[13px] transition-colors',
               isActive
                 ? 'bg-sidebar-accent text-foreground'
                 : 'text-muted-foreground hover:bg-sidebar-accent/50 hover:text-foreground',
@@ -107,7 +119,6 @@ export function SideMenu({
   const toggleLabel = menuHidden
     ? i18n._({ id: 'editor.sidebar.sideMenu.showLabel', message: 'Show menu' })
     : i18n._({ id: 'editor.sidebar.sideMenu.hide', message: 'Hide menu' })
-  const litTab = tabs.find((t) => t.id === activeTab)?.menuParent ?? activeTab
   const groups: { section?: string; tabs: SidebarTab[] }[] = []
   for (const tab of tabs) {
     if (tab.menuParent) continue
@@ -120,8 +131,8 @@ export function SideMenu({
   return (
     <nav
       className={cn(
-        'flex h-full shrink-0 flex-col border-border/50 border-r',
-        menuHidden ? 'w-12' : 'w-44',
+        'flex h-full shrink-0 flex-col',
+        menuHidden ? 'w-12' : 'w-[188px]',
       )}
       data-surface="icon-rail"
     >
@@ -130,7 +141,10 @@ export function SideMenu({
           aria-controls={contentId}
           aria-expanded={!menuHidden}
           aria-label={toggleLabel}
-          className="flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-sidebar-accent/50 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+          className={cn(
+            'flex size-7 items-center justify-center rounded-[7px] text-muted-foreground transition-colors hover:bg-sidebar-accent/60 hover:text-foreground',
+            FOCUS_RING,
+          )}
           onClick={onToggle}
           title={toggleLabel}
           type="button"
@@ -144,49 +158,220 @@ export function SideMenu({
       </div>
       <div
         className={cn(
-          'min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2 pb-2',
+          'min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2',
           menuHidden ? 'hidden' : 'flex',
         )}
         id={contentId}
       >
         {groups.map((group) => (
-          <div className="flex flex-col gap-0.5" key={group.section ?? ''}>
+          <div className="flex min-h-0 flex-col gap-0.5" key={group.section ?? ''}>
             {group.section ? (
-              <p className="px-2 pt-1 pb-1 font-medium text-[11px] text-muted-foreground/70">
-                {group.section}
-              </p>
+              <p className="px-2 pt-1 pb-1 text-muted-foreground text-xs">{group.section}</p>
             ) : null}
-            {group.tabs.map((tab) => {
-              const showActive = litTab === tab.id && (!collapsed || tab.noPanel === true)
-              return (
-                <button
-                  aria-label={tab.label}
-                  aria-pressed={showActive}
-                  className={cn(
-                    'group flex h-9 w-full shrink-0 items-center gap-2 rounded-xl px-1.5 transition-colors duration-200 [&_img]:transition-[opacity,filter] [&_img]:duration-200',
-                    showActive
-                      ? 'bg-sidebar-accent text-foreground shadow-sm [&_img]:opacity-100 [&_img]:grayscale-0'
-                      : 'text-muted-foreground hover:bg-sidebar-accent/50 hover:text-foreground [&_img]:opacity-60 [&_img]:grayscale hover:[&_img]:opacity-100 hover:[&_img]:grayscale-0',
-                  )}
-                  key={tab.id}
-                  onClick={() => {
-                    triggerSFX('sfx:menu-click')
-                    onTabClick(tab.id)
-                  }}
-                  onMouseEnter={() => triggerSFX('sfx:menu-hover')}
-                  type="button"
-                >
-                  <span className="flex size-7 shrink-0 items-center justify-center [&_img]:max-h-7 [&_img]:max-w-7">
-                    {tab.icon ?? tab.label.charAt(0)}
-                  </span>
-                  <span className="truncate font-medium text-sm">{tab.label}</span>
-                </button>
-              )
-            })}
+            {group.tabs.map((tab) => (
+              <SideMenuEntry
+                activeTab={activeTab}
+                collapsed={collapsed}
+                key={tab.id}
+                nestedTabs={tabs.filter((other) => other.menuParent === tab.id)}
+                onTabClick={onTabClick}
+                tab={tab}
+              />
+            ))}
           </div>
         ))}
         {footer}
       </div>
     </nav>
+  )
+}
+
+// One ring for every control in the rail, for the keyboard only: 2px inside the edge.
+const FOCUS_RING =
+  'outline-hidden focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-foreground/50'
+const ROW =
+  `group flex h-9 min-w-0 flex-1 items-center gap-2.5 rounded-[14px] px-2 text-left font-medium text-[13px] transition-colors duration-200 ${FOCUS_RING} [&_img]:transition-[opacity,filter] [&_img]:duration-200`
+const ROW_LIT = 'text-foreground [&_img]:opacity-100 [&_img]:grayscale-0'
+const ROW_IDLE =
+  'text-muted-foreground hover:text-foreground [&_img]:opacity-60 [&_img]:grayscale hover:[&_img]:opacity-100 hover:[&_img]:grayscale-0'
+const NESTED_ROW =
+  `relative ml-[30px] flex h-8 shrink-0 items-center gap-1.5 rounded-xl pr-2 pl-3 text-left text-[13px] transition-colors duration-200 ${FOCUS_RING}`
+// The open entry is marked on the guide line itself, in brighter type: no second filled pill
+// under its parent's row.
+const NESTED_LIT =
+  "font-medium text-foreground before:absolute before:top-2 before:-left-[10px] before:h-4 before:w-px before:rounded-full before:bg-foreground before:content-['']"
+const NESTED_IDLE = 'text-muted-foreground hover:bg-sidebar-accent/50 hover:text-foreground'
+const ROW_BUTTON =
+  `flex h-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors duration-200 hover:bg-sidebar-accent hover:text-foreground ${FOCUS_RING}`
+
+/** The line nested entries hang off, under their parent's icon. */
+function NestedGuide() {
+  return <span aria-hidden className="absolute top-0 bottom-1 left-5 w-px bg-foreground/8" />
+}
+
+/**
+ * One entry of the side menu. An entry other panels name as their parent (Plugins) lists them
+ * under itself, each lit while open, and its row shows or hides the list. An entry with the
+ * host's own list (Chat and its chats) keeps its row for its panel and gets a chevron beside it.
+ */
+function SideMenuEntry({
+  activeTab,
+  collapsed,
+  nestedTabs,
+  onTabClick,
+  tab,
+}: {
+  activeTab: string
+  collapsed: boolean
+  nestedTabs: SidebarTab[]
+  onTabClick: (id: string) => void
+  tab: SidebarTab
+}) {
+  const i18n = usePascalI18n()
+  const [open, setOpen] = useState(true)
+  const listId = useId()
+  const isParent = nestedTabs.length > 0
+  // A host's list given as `cond && <List />` is no list when the condition is false.
+  const hasOwnList = tab.menuNested != null && tab.menuNested !== false
+  const hasList = isParent || hasOwnList
+  const ownOpen = activeTab === tab.id
+  const shown = !collapsed || tab.noPanel === true
+  // The panel behind this entry is on screen. A parent (Plugins) only shows or hides its list:
+  // it is never the current entry, and the open panel's own row in the list carries the mark.
+  const current = shown && ownOpen && !isParent
+  // A parent whose list is hidden while its own panel or one of its entries is open carries the
+  // mark that row would have shown.
+  const holdsCurrent =
+    shown && isParent && !open && (ownOpen || nestedTabs.some((child) => child.id === activeTab))
+  // With its list open, the open entry in the list carries the mark and the row only reads
+  // brighter; the row is filled when nothing under it can show where you are.
+  const lit = (current && !(hasList && open)) || holdsCurrent
+  const pick = (id: string) => {
+    triggerSFX('sfx:menu-click')
+    onTabClick(id)
+  }
+  const chevron = (
+    <ChevronDown
+      aria-hidden
+      className={cn('size-3 transition-transform duration-200', open ? 'rotate-180' : '')}
+    />
+  )
+  const icon = (
+    <span className="flex size-6 shrink-0 items-center justify-center [&_img]:max-h-6 [&_img]:max-w-6">
+      {tab.icon ?? tab.label.charAt(0)}
+    </span>
+  )
+
+  return (
+    <div
+      className="group/entry flex min-h-0 flex-col"
+      data-current={current || holdsCurrent}
+      data-list-open={hasList && open}
+    >
+      <div
+        className={cn(
+          'flex h-9 shrink-0 items-center rounded-[14px] transition-colors duration-200',
+          lit ? 'bg-sidebar-accent' : 'hover:bg-sidebar-accent/50',
+          hasList && !isParent && 'pr-0.5',
+        )}
+      >
+        {isParent ? (
+          <button
+            aria-controls={listId}
+            aria-expanded={open}
+            className={cn(ROW, holdsCurrent ? ROW_LIT : ROW_IDLE)}
+            onClick={() => {
+              triggerSFX('sfx:menu-click')
+              setOpen(!open)
+            }}
+            onMouseEnter={() => triggerSFX('sfx:menu-hover')}
+            type="button"
+          >
+            {icon}
+            <span className="min-w-0 flex-1 truncate">{tab.label}</span>
+            <span className="flex text-muted-foreground">{chevron}</span>
+          </button>
+        ) : (
+          <button
+            aria-label={tab.label}
+            aria-pressed={current}
+            className={cn(ROW, current ? ROW_LIT : ROW_IDLE)}
+            onClick={() => pick(tab.id)}
+            onMouseEnter={() => triggerSFX('sfx:menu-hover')}
+            type="button"
+          >
+            {icon}
+            <span className="min-w-0 flex-1 truncate">{tab.label}</span>
+          </button>
+        )}
+        {tab.menuActions}
+        {hasOwnList ? (
+          <button
+            aria-controls={listId}
+            aria-expanded={open}
+            aria-label={i18n._({
+              id: 'editor.sidebar.sideMenu.toggleNested',
+              message: 'Show or hide {label}',
+              values: { label: tab.label },
+            })}
+            className={cn(ROW_BUTTON, 'w-6')}
+            onClick={() => setOpen(!open)}
+            type="button"
+          >
+            {chevron}
+          </button>
+        ) : null}
+      </div>
+      {isParent ? (
+        // biome-ignore lint/a11y/useSemanticElements: a group of menu entries, not a form
+        <div
+          aria-label={tab.label}
+          className={cn('relative flex-col', open ? 'flex' : 'hidden')}
+          id={listId}
+          role="group"
+        >
+          <NestedGuide />
+          {nestedTabs.map((nested) => {
+            const nestedLit = shown && activeTab === nested.id
+            return (
+              <button
+                aria-current={nestedLit ? 'page' : undefined}
+                className={cn(
+                  NESTED_ROW,
+                  nestedLit ? NESTED_LIT : NESTED_IDLE,
+                )}
+                key={nested.id}
+                onClick={() => pick(nested.id)}
+                onMouseEnter={() => triggerSFX('sfx:menu-hover')}
+                type="button"
+              >
+                <span className="truncate">{nested.label}</span>
+              </button>
+            )
+          })}
+          <button
+            aria-current={shown && ownOpen ? 'page' : undefined}
+            className={cn(
+              NESTED_ROW,
+              shown && ownOpen ? NESTED_LIT : NESTED_IDLE,
+            )}
+            onClick={() => pick(tab.id)}
+            onMouseEnter={() => triggerSFX('sfx:menu-hover')}
+            type="button"
+          >
+            <span className="truncate">{tab.menuOwnLabel ?? tab.label}</span>
+          </button>
+        </div>
+      ) : hasOwnList ? (
+        // The host's list stays mounted while hidden: it keeps its place and what it loaded.
+        <div
+          className={cn('relative min-h-0 flex-col overflow-y-auto', open ? 'flex' : 'hidden')}
+          id={listId}
+        >
+          <NestedGuide />
+          {tab.menuNested}
+        </div>
+      ) : null}
+    </div>
   )
 }

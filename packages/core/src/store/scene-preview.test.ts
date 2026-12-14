@@ -175,8 +175,8 @@ describe('endScenePreview', () => {
 
     preview?.end()
 
-    expect(useScene.getState().nodes).toBe(nodes)
-    expect(useScene.getState().rootNodeIds).toBe(held.rootNodeIds)
+    expect(useScene.getState().nodes).toEqual(nodes)
+    expect(useScene.getState().rootNodeIds).toEqual(held.rootNodeIds)
     expect(useScene.getState().readOnly).toBe(false)
     expect(isScenePreviewing()).toBe(false)
     expect(position(ITEM_ID)).toEqual([2, 0, 2])

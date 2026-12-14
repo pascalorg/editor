@@ -379,13 +379,21 @@ test('sidelights and transom share the full cutout and casing but stay outside t
     expect(bounds.max.y).toBeCloseTo(1.45)
     const fixed = f.door.getObjectByName('door-fixed-lights')!
     expect(fixed.parent).toBe(f.door)
-    let glass = 0
+    let glassMeshes = 0
+    let glassTriangles = 0
     fixed.traverse((part) => {
-      if (part.userData.slotId === 'glass') glass++
+      if (part instanceof THREE.Mesh && part.userData.slotId === 'glass') {
+        glassMeshes++
+        glassTriangles +=
+          (part.geometry.index?.count ?? part.geometry.getAttribute('position').count) / 3
+      }
     })
-    expect(glass).toBe(5)
+    // 5 rectangular glass panes (2 left sidelight + 2 right sidelight + 1 transom) merged into 1 mesh
+    expect(glassMeshes).toBe(1)
+    expect(glassTriangles).toBe(5 * 12)
     const casing = f.door.children.filter((part) => part.name === OPENING_CASING_MESH_NAME)
-    expect(casing).toHaveLength(6)
+    // One merged casing mesh per cased face (casing-a and casing-b)
+    expect(casing).toHaveLength(2)
     const boxes = casing.map((part) => {
       const geometry = (part as THREE.Mesh).geometry
       geometry.computeBoundingBox()

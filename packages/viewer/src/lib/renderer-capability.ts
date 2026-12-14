@@ -25,8 +25,25 @@ export type RendererBackendParameters = {
 }
 
 type InitializableRenderer = {
-  dispose?: () => void
+  dispose?: () => unknown
   init: () => Promise<unknown>
+}
+
+function resolveActualBackend(
+  renderer: InitializableRenderer,
+  requested: 'webgpu' | 'webgl',
+): 'webgpu' | 'webgl' {
+  const backend = (
+    renderer as {
+      backend?: {
+        isWebGLBackend?: boolean
+        isWebGPUBackend?: boolean
+      }
+    }
+  ).backend
+  if (backend?.isWebGLBackend === true) return 'webgl'
+  if (backend?.isWebGPUBackend === true) return 'webgpu'
+  return requested
 }
 
 export type RendererInitializationResult<Renderer> =
@@ -120,6 +137,7 @@ export async function detectRendererCapability({
 }
 
 export async function initializeGpuRenderer<Renderer extends InitializableRenderer>({
+  allowWebGLFallback = true,
   createRenderer,
   forceWebGL = false,
   gpu,
@@ -127,6 +145,7 @@ export async function initializeGpuRenderer<Renderer extends InitializableRender
   probeCanvas = browserCanvas(),
   webgpuTimeoutMs = WEBGPU_INITIALIZATION_TIMEOUT_MS,
 }: {
+  allowWebGLFallback?: boolean
   createRenderer: (parameters: RendererBackendParameters) => Renderer
   forceWebGL?: boolean
   gpu?: RendererGpu | null
@@ -143,24 +162,68 @@ export async function initializeGpuRenderer<Renderer extends InitializableRender
   if (capability.status === 'unsupported') return capability
 
   let renderer: Renderer | undefined
+  let initPromise: Promise<unknown> | undefined
+  let initSettled = false
   try {
     renderer = createRenderer(
       capability.backend === 'webgpu' ? { device: capability.device } : { forceWebGL: true },
     )
-    const initPromise = renderer.init()
+    initPromise = renderer.init()
+    const trackedInit = initPromise.then(
+      (value) => {
+        initSettled = true
+        return value
+      },
+      (err) => {
+        initSettled = true
+        throw err
+      },
+    )
     await (capability.backend === 'webgpu'
-      ? withTimeout(initPromise, webgpuTimeoutMs, 'WebGPU renderer initialization')
-      : initPromise)
-    return { backend: capability.backend, renderer, status: 'ready' }
+      ? withTimeout(trackedInit, webgpuTimeoutMs, 'WebGPU renderer initialization')
+      : trackedInit)
+    const actualBackend = resolveActualBackend(renderer, capability.backend)
+    if (capability.backend === 'webgpu' && actualBackend !== 'webgpu') {
+      // Three's WebGPURenderer can internally fall back to WebGLBackend inside
+      // init() while still resolving. Release our unused WebGPU device now and
+      // report the backend actually in use.
+      releaseDevice(capability.device)
+      if (!allowWebGLFallback) {
+        try {
+          await renderer.dispose?.()
+        } catch {}
+        return {
+          error: new Error(
+            'WebGPU backend was requested explicitly, but WebGPU initialization fell back to WebGL.',
+          ),
+          status: 'unsupported',
+        }
+      }
+    }
+    return { backend: actualBackend, renderer, status: 'ready' }
   } catch (error) {
-    try {
-      // r186 made dispose() async: let it finish before the device is released
-      // and the WebGL fallback starts on the same canvas.
-      await renderer?.dispose?.()
-    } catch {}
+    const failedRenderer = renderer
+    if (failedRenderer) {
+      if (initPromise && !initSettled) {
+        // Three's Renderer.dispose() awaits its own in-flight init(), so awaiting
+        // disposal after a WebGPU init timeout would hang fallback, device
+        // destruction, and caller teardown indefinitely. Kick off disposal
+        // without blocking so cleanup runs once the abandoned init settles.
+        try {
+          Promise.resolve(failedRenderer.dispose?.()).catch(() => {})
+        } catch {}
+      } else {
+        try {
+          // r186 made dispose() async: let it finish before the device is released
+          // and the WebGL fallback starts on the same canvas.
+          await failedRenderer.dispose?.()
+        } catch {}
+      }
+    }
     if (capability.backend !== 'webgpu') return { error, status: 'unsupported' }
 
     releaseDevice(capability.device)
+    if (!allowWebGLFallback) return { error, status: 'unsupported' }
 
     renderer = undefined
     try {

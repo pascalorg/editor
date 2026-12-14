@@ -37,18 +37,12 @@ List the available skills:
 npx skills add https://github.com/pascalorg/editor/tree/main/skills --list
 ```
 
-Install both skills:
+Install both public product skills:
 
 ```bash
 npx skills add https://github.com/pascalorg/editor/tree/main/skills \
   --skill pascal-3d \
-  --skill furniture-fit
-```
-
-Install just the furniture workflow:
-
-```bash
-npx skills add https://github.com/pascalorg/editor/tree/main/skills/furniture-fit
+  --skill architect
 ```
 
 Use `-g` for a user-wide installation or `-a claude-code -a codex` to choose hosts explicitly.
@@ -61,9 +55,9 @@ After publication under Pascal's ClawHub publisher, use the owner-qualified regi
 
 ```bash
 openclaw skills install @pascalorg/pascal-3d
-openclaw skills install @pascalorg/furniture-fit
+openclaw skills install @pascalorg/architect
 openclaw skills verify @pascalorg/pascal-3d
-openclaw skills verify @pascalorg/furniture-fit
+openclaw skills verify @pascalorg/architect
 ```
 
 The references above remain unavailable until an authorized Pascal publisher accepts ClawHub's MIT-0 publication terms and creates the releases. OpenClaw's `skills-sh:` resolver also requires the skill to be indexed by ClawHub, so the existing skills.sh listing is not a pre-publication workaround. Installing either skill provides instructions only; follow its setup reference to connect Pascal MCP.
@@ -90,9 +84,7 @@ Claude Code 2.1.258 loads both the user-scoped `pascal` server created by `pasca
 
 Plugin installation alone never creates an account, uploads a project, or authorizes paid work.
 
-The root [`plugin.json`](../plugin.json) is the portable Agent Plugins manifest used for OpenAI submission, and the root [`mcp.json`](../mcp.json) is the MCP configuration Codex reads: the local `pascal` server, because Pascal's hosted OAuth sign-in does not accept the Codex client. The ChatGPT directory package swaps in [`packaging/chatgpt/mcp.json`](../packaging/chatgpt/mcp.json), which declares only the hosted endpoint with OAuth and CIMD client registration under `extensions.com.openai.auth` and no headers, because OpenAI's With MCP route connects one remote server; `bun run plugin:chatgpt` builds that ZIP with only the plugin manifest, that `mcp.json`, `LICENSE`, the listing icons, and the `pascal-3d` skill; Claude, Cursor and ClawHub files, the `architect` skill, whose scope ChatGPT is not granted, and the `furniture-fit` skill stay out. Claude Code reads its local and hosted servers from [`.mcp.json`](.mcp.json) in its `skills/` plugin root, next to [`.claude-plugin/plugin.json`](.claude-plugin/plugin.json), and Cursor uses its pinned npm launcher from [`.cursor-plugin/mcp.json`](.cursor-plugin/mcp.json) inside the installed `skills/` directory. Claude discovers the hosted server's OAuth from the plain URL in `.mcp.json` and registers through CIMD, Cursor uses a managed public OAuth client, ChatGPT uses the OAuth declaration in its package's `mcp.json`, and Codex users register the hosted endpoint with `codex mcp add --bearer-token-env-var PASCAL_API_KEY`. The repository keeps `.codex-plugin/plugin.json` as a compatibility fallback and validates that both expose the same OpenAI listing metadata. Public-directory submission, review, and publication are separate external steps; a Git marketplace install does not make the plugin publicly listed in ChatGPT or Codex.
-
-`@pascal-app/cli` 1.0.0 on the npm `latest` tag carries the read-only `check_collisions.candidate` capability used by the current furniture workflow.
+The root [`plugin.json`](../plugin.json) is the portable Agent Plugins manifest used for OpenAI submission, and the root [`mcp.json`](../mcp.json) is the MCP configuration Codex reads: the local `pascal` server, because Pascal's hosted OAuth sign-in does not accept the Codex client. The ChatGPT directory package swaps in [`packaging/chatgpt/mcp.json`](../packaging/chatgpt/mcp.json), which declares only the hosted endpoint with OAuth and CIMD client registration under `extensions.com.openai.auth` and no headers, because OpenAI's With MCP route connects one remote server; `bun run plugin:chatgpt` builds that ZIP with only the plugin manifest, that `mcp.json`, `LICENSE`, the listing icons, and the `pascal-3d` skill; Claude, Cursor and ClawHub listing files and the `architect` skill, whose scope ChatGPT is not granted, stay out of that ZIP. Claude Code reads its local and hosted servers from [`.mcp.json`](.mcp.json) in its `skills/` plugin root, next to [`.claude-plugin/plugin.json`](.claude-plugin/plugin.json), and Cursor uses its pinned npm launcher from [`.cursor-plugin/mcp.json`](.cursor-plugin/mcp.json) inside the installed `skills/` directory. Claude discovers the hosted server's OAuth from the plain URL in `.mcp.json` and registers through CIMD, Cursor uses a managed public OAuth client, ChatGPT uses the OAuth declaration in its package's `mcp.json`, and Codex users register the hosted endpoint with `codex mcp add --bearer-token-env-var PASCAL_API_KEY`. The repository keeps `.codex-plugin/plugin.json` as a compatibility fallback and validates that both expose the same OpenAI listing metadata. Public-directory submission, review, and publication are separate external steps; a Git marketplace install does not make the plugin publicly listed in ChatGPT or Codex.
 
 Use one active agent client per local CLI service. Its standalone HTTP runtime shares active scene state; the hosted endpoint uses a separate session-isolated bridge.
 
@@ -119,7 +111,7 @@ Gemini CLI copies the extension on install; run `gemini extensions update pascal
 | Skill | Use it for |
 | --- | --- |
 | [`pascal-3d`](pascal-3d/SKILL.md) | Connect Pascal safely, inspect or edit a scene, validate it, save it, and return a verified handoff. |
-| [`furniture-fit`](furniture-fit/SKILL.md) | Assess a furniture footprint at stated poses and report collisions, door keep-outs, evidence gaps, and one bounded blocker-aware next action. |
+| [`architect`](architect/SKILL.md) | Run Architect on the hosted MCP endpoint to generate buildings, floor plans, and spatial designs from a brief. |
 
 Each skill is standalone. Its `references/`, `examples/`, and `evals/` folders travel with that skill when installed individually.
 
@@ -133,4 +125,4 @@ bun run skills:validate
 
 Run `claude plugin validate . --strict` manually as well. It stays out of the script and out of CI because it needs the Claude Code CLI, which is not installed on every runner.
 
-The repository validator checks the exact two-skill public discovery surface, keeps contributor-only workflows internal, and checks frontmatter, semantic skill versions, bundled links and their heading anchors, task and trigger fixtures, semantic furniture next-action decision cases, scoped ClawHub ignore policies without re-inclusion overrides, the exact Claude local and hosted MCP configuration, with the hosted server as a plain OAuth URL and no user-configuration option, the identical global CLI command for Claude and Codex and a version-pinned npm launcher for Cursor, with a self-contained Cursor manifest at the marketplace's `skills/` root, the Cursor hosted server with its exact managed OAuth client and ordinary scopes, without API-key headers or plugin secrets, a Gemini CLI manifest that runs the same command at the same version, Claude marketplace and plugin skills lists that equal the packaged bundles exactly, the publishing suite, the local-only portable `mcp.json` and the hosted ChatGPT package `mcp.json` with its OAuth declaration, the exact 106-tool OpenAI annotation and justification packet, portable and compatibility manifest consistency with one plugin version, description, and author across every plugin descriptor, OpenAI public-directory metadata limits including its documented interface fields, bundled branding assets, and accidental private-path or credential leakage.
+The repository validator checks the exact two-skill public discovery surface, keeps contributor-only workflows internal, and checks frontmatter, semantic skill versions, bundled links and their heading anchors, task and trigger fixtures, scoped ClawHub ignore policies without re-inclusion overrides, the exact Claude local and hosted MCP configuration, with the hosted server as a plain OAuth URL and no user-configuration option, the identical global CLI command for Claude and Codex and a version-pinned npm launcher for Cursor, with a self-contained Cursor manifest at the marketplace's `skills/` root, the Cursor hosted server with its exact managed OAuth client and ordinary scopes, without API-key headers or plugin secrets, a Gemini CLI manifest that runs the same command at the same version, Claude marketplace and plugin skills lists that equal the packaged bundles exactly, the publishing suite, the local-only portable `mcp.json` and the hosted ChatGPT package `mcp.json` with its OAuth declaration, the exact 106-tool OpenAI annotation and justification packet, portable and compatibility manifest consistency with one plugin version, description, and author across every plugin descriptor, OpenAI public-directory metadata limits including its documented interface fields, bundled branding assets, and accidental private-path or credential leakage.

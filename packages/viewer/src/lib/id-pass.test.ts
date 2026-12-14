@@ -1,6 +1,6 @@
 // @ts-expect-error — Bun types are not part of the viewer's production declaration build.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { type AnyNode, sceneRegistry, useScene } from '@pascal-app/core'
+import { type AnyNode, ElementNode, sceneRegistry, useScene } from '@pascal-app/core'
 import { buildIdResolver } from '@pascal-app/viewer'
 import * as THREE from 'three'
 
@@ -169,5 +169,67 @@ describe('id resolver ownership', () => {
         nodeId,
       })
     }
+  })
+})
+
+test('addressed batch containers and vacant capacity produce no spurious ID entries', () => {
+  const scene = new THREE.Scene()
+  const level = new THREE.Group()
+  const batch = mesh()
+  batch.name = 'item-batch'
+  batch.userData.nodeIds = { 7: 'element_boxes' }
+  batch.userData.subIds = { 7: 'element_boxes#seven' }
+  scene.add(level)
+  level.add(batch)
+  register('level_one', 'level', level)
+  const nodes = useScene.getState().nodes
+  useScene.setState({
+    nodes: {
+      ...nodes,
+      element_boxes: ElementNode.parse({
+        id: 'element_boxes',
+        parentId: 'level_one',
+        containedIn: 'level_one',
+        bimClass: 'building-element-proxy',
+        shapeSource: { kind: 'none' },
+      }),
+    },
+  })
+  restores.push(() => useScene.setState({ nodes }))
+  const resolver = buildIdResolver(scene)
+  expect(resolver.resolve(batch)).toBe(0)
+  for (let i = 0; i < 24; i++) resolver.resolve(batch, i)
+  expect(resolver.entries).toHaveLength(2)
+  expect(resolver.entries[1]).toMatchObject({
+    nodeId: 'element_boxes',
+    subId: 'element_boxes#seven',
+  })
+})
+
+test('separate transparent compiler pages resolve their scalar node and address', () => {
+  const scene = new THREE.Scene()
+  const glass = mesh(new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.35 }))
+  glass.userData = {
+    compilerPage: true,
+    compilerMerged: false,
+    nodeIds: ['element_transparent'],
+    subIds: ['element_transparent#one'],
+  }
+  scene.add(glass)
+  const previous = useScene.getState().nodes
+  const node = ElementNode.parse({
+    id: 'element_transparent',
+    containedIn: null,
+    bimClass: 'building-element-proxy',
+    shapeSource: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
+  })
+  useScene.setState({ nodes: { ...previous, [node.id]: node } })
+  restores.push(() => useScene.setState({ nodes: previous }))
+  const resolver = buildIdResolver(scene)
+  const index = resolver.resolve(glass)
+  expect(index).not.toBe(0)
+  expect(resolver.entries.find((entry) => entry.index === index)).toMatchObject({
+    nodeId: 'element_transparent',
+    subId: 'element_transparent#one',
   })
 })

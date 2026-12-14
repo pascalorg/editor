@@ -112,9 +112,18 @@ export class Follower {
     const oldest = this.pending[0]
     if (!oldest || blocked) return null
     if (now - this.last < FOLLOW_DWELL_S || now - oldest.at < FOLLOW_GATHER_S) return null
-    const nextFloor = this.pending.findIndex((want) => want.levelId !== oldest.levelId)
-    const count = nextFloor < 0 ? this.pending.length : nextFloor
-    const merged = mergeWants(this.pending.splice(0, count))
+    // A look without a floor (the whole house once a phase is over) keeps its place: what is on a
+    // floor merges only up to the next one, and a run of them merges only with itself.
+    const boundary = this.pending.findIndex((want) => !want.levelId !== !oldest.levelId)
+    const end = boundary < 0 ? this.pending.length : boundary
+    const batch: FollowWant[] = []
+    const remaining: FollowWant[] = []
+    for (const [index, want] of this.pending.entries()) {
+      if (index < end && want.levelId === oldest.levelId) batch.push(want)
+      else remaining.push(want)
+    }
+    this.pending = remaining
+    const merged = mergeWants(batch)
     this.last = now
     return merged
   }

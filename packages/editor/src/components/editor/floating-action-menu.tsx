@@ -3,7 +3,6 @@
 import {
   type AnyNode,
   type AnyNodeId,
-  type CeilingNode,
   createSceneApi,
   emitter,
   type FenceNode,
@@ -21,7 +20,6 @@ import {
   type NodeQuickAction,
   nodeRegistry,
   runAsSingleSceneHistoryStep,
-  type SlabNode,
   sceneRegistry,
   summarizeSystemFor,
   useLiveNodeOverrides,
@@ -41,6 +39,7 @@ import { getFloatingMenuScale } from '../../lib/floating-menu-scale'
 import { resolveFloatingActionMenuVisibility } from '../../lib/interaction/overlay-policy'
 import { curveReshapeScope, holeEditScope } from '../../lib/interaction/scope'
 import { registryMoveDisabled } from '../../lib/node-action-movement'
+import { subjectInSentence, useNodeSubject } from '../../lib/node-subject'
 import { playBlockedQuickActionFeedback } from '../../lib/quick-action-feedback'
 import { collectQuickActionNodeScope } from '../../lib/quick-action-nodes'
 import { deleteSelectedSeparator } from '../../lib/room-structure-commands'
@@ -350,6 +349,7 @@ export function FloatingActionMenu() {
   // Subscribe just to the selected node so unrelated scene updates do not
   // re-render this menu.
   const node = useScene((s) => (selectedId ? (s.nodes[selectedId as AnyNodeId] ?? null) : null))
+  const subject = useNodeSubject(selectedId as AnyNodeId | null)
   const quickActionNodes = useScene(useShallow((s) => collectQuickActionNodes(s.nodes, selectedId)))
   const quickActions = useMemo<NodeQuickAction[]>(
     () =>
@@ -540,39 +540,11 @@ export function FloatingActionMenu() {
       e.stopPropagation()
       if (!(node && selectedId && (node.type === 'slab' || node.type === 'ceiling'))) return
 
-      const polygon = (node as SlabNode | CeilingNode).polygon
-      let cx = 0
-      let cz = 0
-      for (const [x, z] of polygon) {
-        cx += x
-        cz += z
-      }
-      cx /= polygon.length
-      cz /= polygon.length
-
-      const holeSize = 0.5
-      const newHole: Array<[number, number]> = [
-        [cx - holeSize, cz - holeSize],
-        [cx + holeSize, cz - holeSize],
-        [cx + holeSize, cz + holeSize],
-        [cx - holeSize, cz + holeSize],
-      ]
-      const surfaceNode = node as SlabNode | CeilingNode
-      const currentHoles = surfaceNode.holes || []
-      const currentMetadata = currentHoles.map(
-        (_, index) => surfaceNode.holeMetadata?.[index] ?? { source: 'manual' as const },
-      )
-      updateNode(selectedId as AnyNodeId, {
-        holes: [...currentHoles, newHole],
-        holeMetadata: [...currentMetadata, { source: 'manual' }],
-      })
-      useInteractionScope
-        .getState()
-        .begin(holeEditScope({ nodeId: selectedId, holeIndex: currentHoles.length }))
+      useInteractionScope.getState().begin(holeEditScope({ nodeId: selectedId, holeIndex: -1 }))
       // Re-assert selection so the node stays selected
       setSelection({ selectedIds: [selectedId] })
     },
-    [node, selectedId, updateNode, setSelection],
+    [node, selectedId, setSelection],
   )
 
   const handleDelete = useCallback(
@@ -691,6 +663,7 @@ export function FloatingActionMenu() {
                 }
                 onPointerDown={(e) => e.stopPropagation()}
                 onPointerUp={(e) => e.stopPropagation()}
+                subject={subject ? subjectInSentence(subject, i18n) : undefined}
               />
             ) : null}
             {menuVisibility.actions && quickActions.length > 0 ? (

@@ -1,0 +1,112 @@
+<?xml version="1.0"?>
+<!--
+  A test description shaped like a catalog robot: a small wheeled rover whose visuals are mesh
+  files named the ways real URDFs name them (a path relative to this file, a path that climbs out
+  of its folder, a ROS package URI, a package no one maps, an absolute URL). The mesh files do not
+  exist: tests resolve their URLs only. Steering is Ackermann-like through a mimic joint; the
+  wheels are continuous joints. Written for this repository.
+-->
+<robot name="pascal_test_rover">
+  <link name="base_link">
+    <visual>
+      <origin xyz="0 0 0.08" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="meshes/chassis.stl" scale="0.001 0.001 0.001"/>
+      </geometry>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.08" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.5 0.3 0.12"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <joint name="steer_left" type="revolute">
+    <parent link="base_link"/>
+    <child link="steer_left_link"/>
+    <origin xyz="0.2 0.15 0" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-0.6" upper="0.6" effort="5" velocity="2"/>
+  </joint>
+  <link name="steer_left_link"/>
+
+  <joint name="wheel_left" type="continuous">
+    <parent link="steer_left_link"/>
+    <child link="wheel_left_link"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+  </joint>
+  <link name="wheel_left_link">
+    <visual>
+      <origin xyz="0 0 0" rpy="1.5707963267948966 0 0"/>
+      <geometry>
+        <mesh filename="package://rover_description/meshes/wheel.dae"/>
+      </geometry>
+    </visual>
+  </link>
+
+  <joint name="steer_right" type="revolute">
+    <parent link="base_link"/>
+    <child link="steer_right_link"/>
+    <origin xyz="0.2 -0.15 0" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-0.6" upper="0.6" effort="5" velocity="2"/>
+    <mimic joint="steer_left" multiplier="-1" offset="0.1"/>
+  </joint>
+  <link name="steer_right_link"/>
+
+  <joint name="wheel_right" type="continuous">
+    <parent link="steer_right_link"/>
+    <child link="wheel_right_link"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+  </joint>
+  <link name="wheel_right_link">
+    <visual>
+      <origin xyz="0 0 0" rpy="1.5707963267948966 0 0"/>
+      <geometry>
+        <mesh filename="package://rover_description/meshes/wheel.dae"/>
+      </geometry>
+    </visual>
+  </link>
+
+  <joint name="mast_mount" type="fixed">
+    <parent link="base_link"/>
+    <child link="mast"/>
+    <origin xyz="-0.1 0 0.14" rpy="0 0 0"/>
+  </joint>
+  <link name="mast">
+    <visual>
+      <geometry>
+        <mesh filename="../meshes/mast.obj"/>
+      </geometry>
+    </visual>
+  </link>
+
+  <joint name="lidar_mount" type="fixed">
+    <parent link="mast"/>
+    <child link="lidar"/>
+    <origin xyz="0 0 0.3" rpy="0 0 3.141592653589793"/>
+  </joint>
+  <link name="lidar">
+    <visual>
+      <geometry>
+        <mesh filename="https://assets.example.org/sensors/lidar.obj"/>
+      </geometry>
+    </visual>
+  </link>
+
+  <joint name="bumper_mount" type="fixed">
+    <parent link="base_link"/>
+    <child link="bumper"/>
+    <origin xyz="0.27 0 0.05" rpy="0 0 0"/>
+  </joint>
+  <link name="bumper">
+    <visual>
+      <geometry>
+        <mesh filename="package://other_vendor/meshes/bumper.stl"/>
+      </geometry>
+    </visual>
+  </link>
+</robot>

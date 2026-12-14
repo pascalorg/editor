@@ -1,4 +1,6 @@
 import { StairSegmentNode as StairSegmentNodeSchema, stairSegmentSlots } from '@pascal-app/core'
+import { stairSegmentFrame } from '@pascal-app/core/procedural-items'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { StairSegmentNode } from './schema'
 
@@ -7,8 +9,9 @@ export const stairSegmentRenderDefinition: NodeRenderDefinition<typeof StairSegm
 } = {
   kind: 'stair-segment',
   extensions: { 'pascal:viewer': { family: 'circulation' } },
-  schemaVersion: 2,
+  schemaVersion: FAMILY_VERSIONS['stair-segment'],
   schema: StairSegmentNode,
+  frame: stairSegmentFrame,
   category: 'structure',
   surfaceRole: 'joinery',
   defaults: () => {
@@ -20,6 +23,7 @@ export const stairSegmentRenderDefinition: NodeRenderDefinition<typeof StairSegm
     return rest
   },
   capabilities: {
+    batchable: { scope: 'level' },
     selectable: { hitVolume: 'bbox' },
     duplicable: false,
     deletable: true,

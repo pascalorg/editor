@@ -3,7 +3,7 @@ import {
   type DownspoutNode as DownspoutNodeType,
   type GutterNode,
   type GutterOutlet,
-  type HandleDescriptor,
+  type CanonicalHandleDescriptor as HandleDescriptor,
   useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
@@ -54,7 +54,7 @@ const SIDE_MOVE_Y = -0.12
  */
 function downspoutLengthHandle(): HandleDescriptor<DownspoutNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'max',
     shape: 'tracker',
@@ -105,7 +105,7 @@ function readOutletOffset(n: DownspoutNodeType): number {
 /**
  * Side-move arrow — one of a ±X pair that slides the downspout along the
  * eave. The position lives on the host gutter's outlet
- * (`gutter.outlets[].offset`), not on the downspout, so `overrideTarget`
+ * (`gutter.outlets[].offset`), not on the downspout, so `target`
  * redirects the drag's live override + commit to the gutter and `apply`
  * returns the gutter's patch. The arrows sit near the top of the pipe
  * and ride its group, which moves with the outlet — so they track the
@@ -114,12 +114,12 @@ function readOutletOffset(n: DownspoutNodeType): number {
 function downspoutMoveHandle(side: 'left' | 'right'): HandleDescriptor<DownspoutNodeType> {
   const sign = side === 'right' ? 1 : -1
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'x',
     anchor: 'min',
     cursor: 'ew-resize',
     gridSnap: true,
-    overrideTarget: (n) => (n.gutterId ? (n.gutterId as AnyNodeId) : undefined),
+    target: (n) => (n.gutterId ? (n.gutterId as AnyNodeId) : undefined),
     currentValue: (n) => readOutletOffset(n),
     apply: (n, newOffset, scene) => {
       const gutter = n.gutterId ? scene.get<GutterNode>(n.gutterId as AnyNodeId) : undefined
@@ -127,7 +127,7 @@ function downspoutMoveHandle(side: 'left' | 'right'): HandleDescriptor<Downspout
       const outlets = (gutter.outlets ?? []).map((o) =>
         o.id === n.outletId ? { ...o, offset: newOffset, generatedBy: undefined } : o,
       )
-      // Patch targets the GUTTER (overrideTarget), not the downspout.
+      // Patch targets the GUTTER (target), not the downspout.
       return { outlets } as unknown as Partial<DownspoutNodeType>
     },
     min: (n, scene) =>

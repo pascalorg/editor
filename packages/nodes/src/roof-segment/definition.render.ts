@@ -1,7 +1,9 @@
 import {
   RoofSegmentNode as RoofSegmentNodeSchema,
   type RoofSegmentNode as RoofSegmentNodeType,
+  storedPlacementFrame,
 } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildRoofSegmentFloorplan } from './floorplan'
 import { matchRoofSegmentMeasurementFeature, roofSegmentMeasurementFeatures } from './measurement'
@@ -13,8 +15,9 @@ export const roofSegmentRenderDefinition: NodeRenderDefinition<typeof RoofSegmen
 } = {
   kind: 'roof-segment',
   extensions: { 'pascal:viewer': { family: 'roofs' } },
-  schemaVersion: 7,
+  schemaVersion: FAMILY_VERSIONS['roof-segment'],
   schema: RoofSegmentNode,
+  frame: storedPlacementFrame,
   category: 'structure',
   surfaceRole: 'roof',
   defaults: () => {
@@ -26,6 +29,7 @@ export const roofSegmentRenderDefinition: NodeRenderDefinition<typeof RoofSegmen
     return rest
   },
   capabilities: {
+    batchable: { scope: 'level' },
     exterior: true,
     revealOnEdit: [
       'roofType',

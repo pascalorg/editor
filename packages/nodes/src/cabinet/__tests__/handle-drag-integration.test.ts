@@ -4,7 +4,7 @@ import {
   type AnyNodeId,
   type CabinetModuleNode,
   createSceneApi,
-  type LinearResizeHandle,
+  type ExtentHandle,
   nodeRegistry,
   registerNode,
   useLiveNodeOverrides,
@@ -77,13 +77,13 @@ describe('cabinet width handle drag path', () => {
       cabinetModuleDefinition.handles as (
         node: CabinetModuleNode,
         sceneApi: ReturnType<typeof createSceneApi>,
-      ) => LinearResizeHandle<CabinetModuleNode>[]
+      ) => ExtentHandle<CabinetModuleNode>[]
     )(top, sceneApi)
     const widthHandle = handles.find((handle) => handle.axis === 'x' && handle.anchor === 'min')
     expect(widthHandle).toBeDefined()
 
     const binding = createLinearResizeDragBinding({
-      descriptor: widthHandle as LinearResizeHandle<AnyNode>,
+      descriptor: widthHandle as ExtentHandle<AnyNode>,
       initialNode: top as AnyNode,
       nodeId: top.id as AnyNodeId,
       sceneApi,
@@ -102,7 +102,6 @@ describe('cabinet width handle drag path', () => {
     const commit = binding.commit ?? ((nextPatch) => sceneApi.update(binding.overrideId, nextPatch))
     commit(patch)
     useLiveNodeOverrides.getState().clear(binding.overrideId)
-    binding.clearPreview()
 
     const committedBottom = useScene.getState().nodes[bottom.id] as CabinetModuleNode
     const committedTop = useScene.getState().nodes[top.id] as CabinetModuleNode

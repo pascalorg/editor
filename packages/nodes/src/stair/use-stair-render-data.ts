@@ -3,10 +3,12 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  editRecord,
   resolveStairTotalRise,
   type StairNode,
   type StairSegmentNode,
   useLiveNodeOverrides,
+  useNodes,
   useScene,
 } from '@pascal-app/core'
 import { useMemo, useSyncExternalStore } from 'react'
@@ -25,7 +27,9 @@ function effectiveRiseNodes(nodes: Nodes, overrides: Overrides): Nodes {
   }
   const cached = cache.get(overrides)
   if (cached) return cached
-  const effective = { ...nodes }
+  // A copy-on-write view keeps the document's indexes and lets derived memos see which
+  // nodes the overrides touch (a live opening preview touches only its host wall).
+  const effective = editRecord(nodes) as Nodes
   for (const [id, override] of overrides) {
     const node = nodes[id as AnyNodeId]
     if (node) effective[id as AnyNodeId] = { ...node, ...override } as AnyNode
@@ -71,7 +75,7 @@ export function useStairTotalRise(stair: StairNode) {
 }
 
 export function useStairRenderData(stair: StairNode) {
-  const children = useScene(useShallow((state) => stair.children.map((id) => state.nodes[id])))
+  const children = useNodes(stair.children)
   const overrides = useLiveNodeOverrides(
     useShallow((state) => stair.children.map((id) => state.overrides.get(id))),
   )

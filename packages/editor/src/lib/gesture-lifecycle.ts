@@ -3,6 +3,7 @@ import { useViewer } from '@pascal-app/viewer'
 import { useEffect } from 'react'
 import useEditor, { isBrushMode } from '../store/use-editor'
 import useInteractionScope from '../store/use-interaction-scope'
+import { markGestureCancelled } from './input-marks'
 import type { ActiveInteractionScope, InteractionScope } from './interaction/scope'
 import { usePaintRegionMode } from './paint-region-mode'
 
@@ -257,6 +258,8 @@ export function beginGesture(spec: GestureSpec): GestureHandle {
       if (!active) return
       active = false
       leave()
+      // Telemetry must not time the release of a reverted gesture as an edit.
+      markGestureCancelled()
       try {
         spec.onCancel(reason)
       } finally {

@@ -118,20 +118,29 @@ describe('opening casing', () => {
 
   test('a window is framed on both wall faces, the boards outside the faces and the opening', () => {
     const unit = window()
-    const boxes = casingBounds(built(() => buildWindowPreviewMesh(unit)))
-    // Head, two legs and bottom on each face.
-    expect(boxes).toHaveLength(8)
+    const mesh = built(() => buildWindowPreviewMesh(unit))
+    const casing = mesh.children.filter((child) => child.name === OPENING_CASING_MESH_NAME)
+    const boxes = casingBounds(mesh)
+    // One merged casing mesh per wall face (head, two legs, and bottom).
+    expect(boxes).toHaveLength(2)
     for (const box of boxes) {
       const onA = box.min.z >= THICKNESS / 2 - 1e-6
       const onB = box.max.z <= -THICKNESS / 2 + 1e-6
       expect(onA || onB).toBe(true)
       expect(box.max.z - box.min.z).toBeCloseTo(OPENING_CASING_PROUD, 6)
-      const besideOpening =
-        box.min.x >= unit.width / 2 - 1e-6 || box.max.x <= -unit.width / 2 + 1e-6
-      const aboveOrBelow =
-        box.min.y >= unit.height / 2 - 1e-6 || box.max.y <= -unit.height / 2 + 1e-6
-      expect(besideOpening || aboveOrBelow).toBe(true)
     }
+    mesh.updateMatrixWorld(true)
+    const hits = (x: number, y: number) =>
+      new THREE.Raycaster(
+        mesh.localToWorld(new THREE.Vector3(x, y, 1)),
+        new THREE.Vector3(0, 0, -1),
+      ).intersectObjects(casing).length
+    // Head, bottom, and both legs hit on both faces; interior of opening stays clear.
+    expect(hits(0, unit.height / 2 + CASING / 2)).toBeGreaterThanOrEqual(2)
+    expect(hits(0, -unit.height / 2 - CASING / 2)).toBeGreaterThanOrEqual(2)
+    expect(hits(unit.width / 2 + CASING / 2, 0)).toBeGreaterThanOrEqual(2)
+    expect(hits(-unit.width / 2 - CASING / 2, 0)).toBeGreaterThanOrEqual(2)
+    expect(hits(0, 0)).toBe(0)
     const all = boxes.reduce((sum, box) => sum.union(box), new THREE.Box3())
     expect(all.min.x).toBeCloseTo(-unit.width / 2 - CASING, 6)
     expect(all.max.y).toBeCloseTo(unit.height / 2 + CASING, 6)
@@ -146,7 +155,7 @@ describe('opening casing', () => {
           buildWindowPreviewMesh(window({ casingFaceB: false, rotation: [0, rotationY, 0] })),
         ),
       )
-      expect(boxes).toHaveLength(4)
+      expect(boxes).toHaveLength(1)
       // Face a is the wall's +z; a unit turned half round sees it at its own -z.
       const sign = rotationY === 0 ? 1 : -1
       for (const box of boxes)
@@ -160,22 +169,55 @@ describe('opening casing', () => {
 
   test('a sill drops the bottom board under it on its own face only', () => {
     const unit = window({ sill: true, sillThickness: 0.03 })
-    const boxes = casingBounds(built(() => buildWindowPreviewMesh(unit)))
-    // The bottom boards span the opening; the legs carry on down to the one under the sill.
-    const bottoms = boxes.filter((box) => box.max.x - box.min.x > unit.width && box.max.y < 0)
-    const front = bottoms.find((box) => box.min.z > 0)
-    const back = bottoms.find((box) => box.max.z < 0)
-    expect(front?.max.y).toBeCloseTo(-unit.height / 2 - 0.03, 6)
-    expect(back?.max.y).toBeCloseTo(-unit.height / 2, 6)
-    const frontLegs = boxes.filter((box) => box.min.z > 0 && box.max.x - box.min.x < unit.width)
-    expect(Math.min(...frontLegs.map((box) => box.min.y))).toBeCloseTo(-unit.height / 2 - 0.03, 6)
+    const mesh = built(() => buildWindowPreviewMesh(unit))
+    const casing = mesh.children.filter(
+      (child): child is THREE.Mesh => child.name === OPENING_CASING_MESH_NAME,
+    )
+    const boxes = casingBounds(mesh)
+    const front = boxes.find((box) => box.min.z > 0)
+    const back = boxes.find((box) => box.max.z < 0)
+    expect(front?.min.y).toBeCloseTo(-unit.height / 2 - 0.03 - CASING, 6)
+    expect(back?.min.y).toBeCloseTo(-unit.height / 2 - CASING, 6)
+    // On the front face, the sill occupies [-h/2 - 0.03, -h/2], so the bottom apron sits below it;
+    // the legs still extend down to the top of that apron at -h/2 - 0.03.
+    const frontMesh = casing.find((m) => {
+      m.geometry.computeBoundingBox()
+      return m.geometry.boundingBox!.min.z > 0
+    })!
+    const backMesh = casing.find((m) => {
+      m.geometry.computeBoundingBox()
+      return m.geometry.boundingBox!.max.z < 0
+    })!
+    mesh.updateMatrixWorld(true)
+    const hitsMesh = (target: THREE.Mesh, x: number, y: number) =>
+      new THREE.Raycaster(
+        mesh.localToWorld(new THREE.Vector3(x, y, 1)),
+        new THREE.Vector3(0, 0, -1),
+      ).intersectObject(target).length
+    expect(hitsMesh(frontMesh, 0, -unit.height / 2 - 0.015)).toBe(0)
+    expect(hitsMesh(frontMesh, 0, -unit.height / 2 - 0.03 - CASING / 2)).toBeGreaterThan(0)
+    expect(
+      hitsMesh(frontMesh, unit.width / 2 + CASING / 2, -unit.height / 2 - 0.015),
+    ).toBeGreaterThan(0)
+    expect(hitsMesh(backMesh, 0, -unit.height / 2 - 0.015)).toBeGreaterThan(0)
   })
 
   test('a door is cased at its head and legs, never across the floor', () => {
     const unit = door()
-    const boxes = casingBounds(built(() => buildDoorPreviewMesh(unit)))
-    expect(boxes).toHaveLength(6)
+    const mesh = built(() => buildDoorPreviewMesh(unit))
+    const casing = mesh.children.filter((child) => child.name === OPENING_CASING_MESH_NAME)
+    const boxes = casingBounds(mesh)
+    expect(boxes).toHaveLength(2)
     for (const box of boxes) expect(box.min.y).toBeGreaterThanOrEqual(-unit.height / 2 - 1e-6)
+    mesh.updateMatrixWorld(true)
+    const hits = (x: number, y: number) =>
+      new THREE.Raycaster(
+        mesh.localToWorld(new THREE.Vector3(x, y, 1)),
+        new THREE.Vector3(0, 0, -1),
+      ).intersectObjects(casing).length
+    expect(hits(0, unit.height / 2 + CASING / 2)).toBeGreaterThanOrEqual(2)
+    expect(hits(unit.width / 2 + CASING / 2, 0)).toBeGreaterThanOrEqual(2)
+    expect(hits(0, -unit.height / 2 + 0.01)).toBe(0)
     const all = boxes.reduce((sum, box) => sum.union(box), new THREE.Box3())
     expect(all.max.y).toBeCloseTo(unit.height / 2 + CASING, 6)
     expect(all.max.x).toBeCloseTo(unit.width / 2 + CASING, 6)

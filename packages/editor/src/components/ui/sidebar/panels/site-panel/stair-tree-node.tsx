@@ -1,4 +1,4 @@
-import { type AnyNodeId, type StairNode, type StairSegmentNode, useScene, usePascalI18n} from '@pascal-app/core'
+import { type AnyNodeId, type StairNode, type StairSegmentNode, useSceneNodeSelector, usePascalI18n} from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { AnimatePresence } from 'motion/react'
 import Image from 'next/image'
@@ -24,19 +24,19 @@ export const StairTreeNode = memo(function StairTreeNode({
   const i18n = usePascalI18n()
   const [isEditing, setIsEditing] = useState(false)
   const [expanded, setExpanded] = useState(false)
-  const isVisible = useScene((s) => s.nodes[nodeId]?.visible !== false)
+  const isVisible = useSceneNodeSelector((nodes) => nodes[nodeId]?.visible !== false)
   const isSelected = useViewer((state) => state.selection.selectedIds.includes(nodeId))
   const isHovered = useViewer((state) => state.hoveredId === nodeId)
   const setSelection = useViewer((state) => state.setSelection)
   const setHoveredId = useViewer((state) => state.setHoveredId)
   const { drag, dropTarget } = useTreeNodeDrag()
 
-  const segments = useScene(
-    useShallow((s) => {
-      const n = s.nodes[nodeId] as StairNode | undefined
+  const segments = useSceneNodeSelector(
+    useShallow((nodes) => {
+      const n = nodes[nodeId] as StairNode | undefined
       if (!n) return [] as StairSegmentNode[]
       return (n.children ?? [])
-        .map((childId) => s.nodes[childId as AnyNodeId] as StairSegmentNode | undefined)
+        .map((childId) => nodes[childId as AnyNodeId] as StairSegmentNode | undefined)
         .filter((n): n is StairSegmentNode => n?.type === 'stair-segment')
     }),
   )

@@ -1,3 +1,7 @@
+export type {
+  AutoDownspoutPlacement,
+  AutomaticDownspoutInput,
+} from '../systems/roof/automatic-downspout'
 // Base
 
 export { ProceduralItemNode } from '../procedural-items/node'
@@ -16,6 +20,7 @@ export {
   ALLOWED_SCHEMES,
   type AllowedOriginIssue,
   AssetUrl,
+  allowedAssetUrl,
   allowedOriginsFrom,
   parseAllowedOrigins,
 } from './asset-url'
@@ -56,6 +61,18 @@ export {
 // Cut intents (F5b)
 export { CutIntent, CutShape } from './cut'
 export {
+  BimClass,
+  bimClassOf,
+  ELEMENT_CLASSES,
+  ELEMENT_ROOT_KINDS,
+  elementTypeFor,
+  FREE_ELEMENT_CLASSES,
+  type FreeElementClass,
+  HELD_ELEMENT_CLASSES,
+  HeldOrProxyClass,
+  isElementNode,
+} from './element-classes'
+export {
   GeometryArtifactMetadata,
   GeometryReuseFields,
   GeometrySourceMeta,
@@ -76,6 +93,7 @@ export {
   LightGlow,
   LightSpot,
 } from './geometry-source'
+export * from './intent'
 export type {
   MaterialMapProperties,
   MaterialMaps,
@@ -96,12 +114,6 @@ export {
   resolveMaterial,
   TextureWrapMode,
 } from './material'
-export {
-  type AutoDownspoutPlacement,
-  type AutomaticDownspoutInput,
-  planAutomaticDownspouts,
-  resolveAutomaticDownspoutLength,
-} from './nodes/automatic-downspout'
 export {
   BEAM_SIZE_PRESETS,
   BeamMaterial,
@@ -216,6 +228,26 @@ export {
 export { DuctFittingNode } from './nodes/duct-fitting'
 export { DuctSegmentNode } from './nodes/duct-segment'
 export { DuctTerminalNode } from './nodes/duct-terminal'
+export {
+  AssemblyPartSpec,
+  ClassElementNode,
+  ElementAddress,
+  ElementContracts,
+  type ElementLike,
+  ElementNode,
+  type ElementNodeId,
+  ElementShapeSource,
+  type ElementTypeId,
+  ElementTypeNode,
+  HostedByRef,
+  ParamSpec,
+  ParamValue,
+  PlacementGenerator,
+  PlacementRow,
+  PlacementTable,
+  Pose6,
+  SerializedPlainGeometry,
+} from './nodes/element'
 export {
   ElevatorDoorPanelStyle,
   ElevatorDoorStyle,
@@ -338,6 +370,7 @@ export {
   type RidgeVentLine,
   RidgeVentNode,
 } from './nodes/ridge-vent'
+export { RobotDescriptionRef, RobotNode } from './nodes/robot'
 export { ROCK_LIMITS, RockNode } from './nodes/rock'
 export type { RoofSupport, RoofSurfaceMaterialRole, RoofSurfaceMaterialSpec } from './nodes/roof'
 export { getEffectiveRoofSurfaceMaterial, RoofNode } from './nodes/roof'
@@ -582,7 +615,7 @@ export type {
   WallMountDatum,
 } from './types'
 // Union types
-export { AnyNode, nodeKindOf } from './types'
+export { ANY_NODE_KINDS, AnyNode, nodeKindsOf } from './types'
 export {
   CUSTOM_WALL_TYPE_PREFIX,
   newWallTypeId,

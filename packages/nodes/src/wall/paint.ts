@@ -18,6 +18,7 @@ import {
   type RailingWallSlotId,
   resolveWallFaceChain,
   resolveWallFinish,
+  type SceneMaterial,
   type SceneMaterialId,
   sceneRegistry,
   useScene,
@@ -172,7 +173,7 @@ export function resolveWallRole(args: {
 
 function zoneOf(
   zoneId: string,
-  nodes: Readonly<Record<string, AnyNode | undefined>> = useScene.getState().nodes,
+  nodes: Readonly<Record<string, AnyNode | undefined>>,
 ): ZoneNode | null {
   const node = nodes[zoneId]
   return node?.type === 'zone' ? node : null
@@ -182,7 +183,7 @@ function zoneOf(
 function currentRoleRef(
   wall: WallNode,
   role: ResolvedWallPaintRole,
-  nodes?: Readonly<Record<string, AnyNode | undefined>>,
+  nodes: Readonly<Record<string, AnyNode | undefined>>,
 ): string | undefined {
   if (role.kind === 'region') {
     return wall.faceRegions?.find((region) => region.id === role.regionId)?.finish
@@ -198,11 +199,14 @@ function currentRoleRef(
   return wall.slots?.[role.slotId]
 }
 
-function refToEffective(ref: string | undefined) {
+function refToEffective(
+  ref: string | undefined,
+  materials: Readonly<Record<SceneMaterialId, SceneMaterial>> | undefined,
+) {
   const parsed = parseMaterialRef(ref)
   if (parsed?.kind === 'library') return { material: undefined, materialPreset: ref }
   if (parsed?.kind === 'scene') {
-    const sceneMaterial = useScene.getState().materials[parsed.id as SceneMaterialId]
+    const sceneMaterial = materials?.[parsed.id as SceneMaterialId]
     if (sceneMaterial) return { material: sceneMaterial.material, materialPreset: undefined }
   }
   return null
@@ -219,8 +223,17 @@ function wallPaletteSlotIndex(wall: WallNode, slotId: string, mesh: Mesh): numbe
   if (isRailingWallRole(slotId)) return RAILING_WALL_SLOTS.indexOf(slotId)
   if (slotId !== 'foundation' || !wall.underpinning) return null
   const ref = wall.slots?.foundation ?? WALL_SURFACE_SLOT_DEFAULTS.foundation
-  const at = getWallFinishRefs(mesh.geometry).indexOf(ref)
-  return at < 0 ? null : 3 + at
+  const finish = getWallFinishData(mesh.geometry)
+  const refs = finish?.refs ?? getWallFinishRefs(mesh.geometry)
+  const at = refs.indexOf(ref)
+  if (at < 0) return null
+  const baseIndex = 3 + at
+  const underpinning = finish?.underpinning
+  if (underpinning && !underpinning.opaqueIndices.includes(baseIndex)) {
+    const sharedIdx = underpinning.sources.indexOf(baseIndex)
+    if (sharedIdx >= 0) return 3 + refs.length + sharedIdx
+  }
+  return baseIndex
 }
 
 /** Swap one palette entry of a copy of the wall's material array; cleanup restores it. */
@@ -327,6 +340,8 @@ export function regroupWallFaces(
   const index = geometry.getIndex()
   const vertex = (at: number) => (index ? index.getX(at) : at)
   const finish = getWallFinishData(geometry)
+  const baseCount = 3 + (finish?.refs.length ?? 0)
+  const underpinning = finish?.underpinning
   const a = new Vector3()
   const b = new Vector3()
   const c = new Vector3()
@@ -344,7 +359,8 @@ export function regroupWallFaces(
     const own = group.materialIndex ?? 0
     for (let at = group.start; at + 2 < group.start + group.count; at += 3) {
       let next = own
-      if (own !== 0) {
+      const isUnderpinningSlot = own >= baseCount
+      if (own !== 0 && (!isUnderpinningSlot || underpinning?.sources[own - baseCount] !== 0)) {
         a.fromBufferAttribute(position, vertex(at))
         b.fromBufferAttribute(position, vertex(at + 1))
         c.fromBufferAttribute(position, vertex(at + 2))
@@ -353,11 +369,23 @@ export function regroupWallFaces(
           (a.y + b.y + c.y) / 3,
           (a.z + b.z + c.z) / 3,
         ]
+        if (wall.underpinning && centre[1] < -wall.underpinning.rim + 1e-5) {
+          push(at, own)
+          continue
+        }
         const normal = ab.subVectors(b, a).cross(ac.subVectors(c, a)).normalize()
         const face = getWallFaceAtLocalPoint(wall, centre, [normal.x, normal.y, normal.z])
         if (face) {
           const v = centre[1] - getWallFaceBaseAt(finish, face, centre[0])
-          next = indexFor(face, centre[0], v) ?? own
+          const resolved = indexFor(face, centre[0], v)
+          if (resolved !== null) {
+            if (isUnderpinningSlot && resolved < baseCount && underpinning) {
+              const slotIdx = underpinning.sources.indexOf(resolved)
+              next = slotIdx >= 0 ? baseCount + slotIdx : resolved
+            } else {
+              next = resolved
+            }
+          }
         }
       }
       if (next !== own) changed = true
@@ -488,12 +516,6 @@ export const wallPaint: PaintCapability = {
     const parsed = parseWallPaintRole(args.role)
     if (!parsed) return null
     if (parsed.kind === 'slot') return base.getEffectiveMaterial?.(args) ?? null
-    return refToEffective(
-      currentRoleRef(
-        args.node as WallNode,
-        parsed,
-        args.nodes as Readonly<Record<string, AnyNode | undefined>> | undefined,
-      ),
-    )
+    return refToEffective(currentRoleRef(args.node as WallNode, parsed, args.nodes), args.materials)
   },
 }

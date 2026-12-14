@@ -158,17 +158,28 @@ test('room and separator edits dirty wall bodies on their level', async () => {
   const unsubscribe = initSpatialGridSync()
   try {
     const zone = zones[0]!
+    // walls[1] (x = 8) bounds only zones[1], not zones[0] (x in [0, 4]).
+    // Room edits dirty walls bounding or overlapping that room; explicit
+    // boundaryWallIds and separator edits still dirty their referenced/level walls.
+    const roomWalls = [walls[0]!, walls[2]!, walls[3]!]
+    const otherWall = walls[1]!
     for (const patch of [
       { floor: { elevation: -0.8 } },
       { hasFloor: false as const },
       { polygon: zone.polygon.map(([x, y]) => [x + 0.01, y] as [number, number]) },
-      { boundaryWallIds: walls.map((wall) => wall.id) },
       { boundarySeparatorIds: [boundary.id] },
     ]) {
       useScene.setState({ dirtyNodes: new Set() })
       useScene.setState({ nodes: { ...nodes, [zone.id]: { ...zone, ...patch } } })
-      for (const wall of walls) expect(useScene.getState().dirtyNodes.has(wall.id)).toBe(true)
+      for (const wall of roomWalls) expect(useScene.getState().dirtyNodes.has(wall.id)).toBe(true)
+      expect(useScene.getState().dirtyNodes.has(otherWall.id)).toBe(false)
     }
+    useScene.setState({ dirtyNodes: new Set() })
+    useScene.setState({
+      nodes: { ...nodes, [zone.id]: { ...zone, boundaryWallIds: walls.map((wall) => wall.id) } },
+    })
+    for (const wall of walls) expect(useScene.getState().dirtyNodes.has(wall.id)).toBe(true)
+    useScene.setState({ nodes })
     useScene.setState({ dirtyNodes: new Set() })
     useScene.setState({ nodes: { ...nodes, [boundary.id]: { ...boundary, end: [4, 3] } } })
     for (const wall of walls) expect(useScene.getState().dirtyNodes.has(wall.id)).toBe(true)

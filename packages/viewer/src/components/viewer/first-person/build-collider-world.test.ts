@@ -594,3 +594,61 @@ describe('a basement under the house', () => {
     })
   }
 })
+
+test('walkthrough colliders include lazy compiled geometry at its preview position', async () => {
+  const { ElementNode } = await import('@pascal-app/core')
+  const { RenderCompiler } = await import('../../../engine/compiler/render-compiler')
+  const { Matrix4 } = await import('three')
+  const node = ElementNode.parse({
+    id: 'element_collider',
+    containedIn: null,
+    bimClass: 'building-element-proxy',
+    shapeSource: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
+  })
+  registerColliderDefinition('element', ElementNode, 'structure')
+  useScene.setState({ nodes: { [node.id]: node }, rootNodeIds: [node.id] })
+  const compiler = new RenderCompiler(new Group())
+  const geometry = new BoxGeometry()
+  const material = new MeshBasicMaterial()
+  const revision = { epoch: 'collider', sequence: 1 }
+  compiler.connectRegistry(sceneRegistry)
+  compiler.expectRevision(revision)
+  try {
+    compiler.apply({
+      revision,
+      upsert: [
+        {
+          key: node.id,
+          address: node.id,
+          nodeId: node.id,
+          storeyId: '',
+          geometryHash: 'box',
+          material,
+          matrix: new Matrix4(),
+          part: {
+            partId: 'body',
+            materialSlot: 'body',
+            bounds: [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5],
+            positions: geometry.attributes.position!.array as Float32Array,
+            normals: geometry.attributes.normal!.array as Float32Array,
+            indices: geometry.index!.array as Uint16Array,
+          },
+        },
+      ],
+    })
+    expect(sceneRegistry.nodes.get(node.id)!.children).toHaveLength(0)
+    compiler.preview(node.id, new Matrix4().makeTranslation(4, 0, 0))
+    const world = buildFirstPersonColliderWorldFromRegistry()!
+    expect(world).not.toBeNull()
+    try {
+      const ray = new Raycaster(new Vector3(4, 0, 5), new Vector3(0, 0, -1))
+      expect(ray.intersectObject(world.mesh)[0]!.distance).toBeCloseTo(4.5)
+    } finally {
+      world.dispose()
+    }
+  } finally {
+    compiler.clear()
+    geometry.dispose()
+    material.dispose()
+  }
+})

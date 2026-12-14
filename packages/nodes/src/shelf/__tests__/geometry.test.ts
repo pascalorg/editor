@@ -49,9 +49,11 @@ describe('buildShelfGeometry — wall-shelf', () => {
     const industrialBracket = industrial.children.find(
       (c) => c.name === 'shelf-bracket-left',
     ) as Mesh
-    const minimalParams = (minimalBracket.geometry as any).parameters
-    const industrialParams = (industrialBracket.geometry as any).parameters
-    expect(industrialParams.width).toBeGreaterThan(minimalParams.width)
+    minimalBracket.geometry.computeBoundingBox()
+    industrialBracket.geometry.computeBoundingBox()
+    const width = (mesh: Mesh) =>
+      mesh.geometry.boundingBox!.max.x - mesh.geometry.boundingBox!.min.x
+    expect(width(industrialBracket)).toBeGreaterThan(width(minimalBracket))
   })
 })
 

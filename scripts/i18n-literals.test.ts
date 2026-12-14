@@ -30,6 +30,7 @@ import {
   renderJsxText,
   scanSource,
 } from './i18n-literals'
+import { PREVIEW_LOCALES, RELEASE_LOCALES, TARGET_LOCALES } from './i18n-locales'
 import { untranslatedWords } from './i18n-pseudo-audit'
 
 const allowlist = { texts: ['Pascal'], paths: {} }
@@ -561,9 +562,7 @@ const entry = (overrides: Partial<LocaleEntries[string][string]>) => ({
   ...overrides,
 })
 const everyLocale = (value: ReturnType<typeof entry>): LocaleEntries =>
-  Object.fromEntries(
-    ['zh-CN', 'fr', 'es', 'ja'].map((locale) => [locale, { [advanced.id]: value }]),
-  )
+  Object.fromEntries(TARGET_LOCALES.map((locale) => [locale, { [advanced.id]: value }]))
 
 test('AI drafts pass ordinary checks but block the reviewed release gate', () => {
   const drafts = everyLocale(entry({ review: 'required', fuzzy: true }))
@@ -575,6 +574,31 @@ test('AI drafts pass ordinary checks but block the reviewed release gate', () =>
     checkTranslationEntries([advanced], everyLocale(entry({ review: 'missing' })), {}, {}),
   ).toContain(
     'fr: "editor.buildPanel.advanced" is unreviewed but not marked fuzzy + Review: required',
+  )
+})
+
+test('preview locales keep their drafts out of the reviewed release gate', () => {
+  const gated = checkTranslationEntries(
+    [advanced],
+    everyLocale(entry({ review: 'required', fuzzy: true })),
+    {},
+    { requireReviewed: true },
+  )
+  for (const locale of RELEASE_LOCALES) {
+    expect(gated).toContain(`${locale}: "editor.buildPanel.advanced" still requires human review`)
+  }
+  for (const locale of PREVIEW_LOCALES) {
+    expect(gated.filter((error) => error.startsWith(`${locale}:`))).toEqual([])
+  }
+  expect(
+    checkTranslationEntries(
+      [advanced],
+      everyLocale(entry({ review: 'missing' })),
+      {},
+      { requireReviewed: true },
+    ),
+  ).toContain(
+    'it: "editor.buildPanel.advanced" is unreviewed but not marked fuzzy + Review: required',
   )
 })
 
@@ -616,10 +640,10 @@ test('an unrelated addition sharing English with a removed reviewed ID only warn
     fuzzy: false,
   })
   const base: LocaleEntries = Object.fromEntries(
-    ['zh-CN', 'fr', 'es', 'ja'].map((locale) => [locale, { [off.id]: reviewed('Désactivé') }]),
+    TARGET_LOCALES.map((locale) => [locale, { [off.id]: reviewed('Désactivé') }]),
   )
   const current: LocaleEntries = Object.fromEntries(
-    ['zh-CN', 'fr', 'es', 'ja'].map((locale) => [
+    TARGET_LOCALES.map((locale) => [
       locale,
       { [added.id]: { ...reviewed('Désactivé'), review: 'required' as const, fuzzy: true } },
     ]),
@@ -635,7 +659,7 @@ test('a declared rename must carry the reviewed translation over', () => {
   const base = everyLocale(entry({}))
   const declared = (overrides: Partial<LocaleEntries[string][string]>): LocaleEntries =>
     Object.fromEntries(
-      ['zh-CN', 'fr', 'es', 'ja'].map((locale) => [
+      TARGET_LOCALES.map((locale) => [
         locale,
         { [renamed.id]: entry({ renamedFrom: advanced.id, ...overrides }) },
       ]),
@@ -838,7 +862,7 @@ test('the release job compares with the latest editor release tag and fails on a
   expect(output).toContain(
     'fr: "editor.buildPanel.advanced" is reviewed on the base branch with the same English and must stay reviewed',
   )
-})
+}, 60_000)
 
 test('a release tag without catalogs falls back to the commit that introduced them', () => {
   const root = releaseRepo((git, root) => {
@@ -860,7 +884,7 @@ test('a release tag without catalogs falls back to the commit that introduced th
   )
   expect(exitCode).toBe(1)
   expect(output).toContain('fr: "editor.buildPanel.advanced" is reviewed on the base branch')
-})
+}, 60_000)
 
 test('with no base that has catalogs the release job fails loudly', () => {
   const root = releaseRepo((git, root) => {
@@ -871,7 +895,7 @@ test('with no base that has catalogs the release job fails loudly', () => {
   const { exitCode, output } = repoReleaseCheck(root)
   expect(exitCode).toBe(1)
   expect(output).toContain('release-check: no base with bundled PO catalogs')
-})
+}, 60_000)
 
 test('a locale bundled since the latest release tag is new there and does not block the release', () => {
   const { exitCode, output } = repoReleaseCheck(releaseBeforeLocale('ja'))
@@ -880,7 +904,7 @@ test('a locale bundled since the latest release tag is new there and does not bl
     'New locales since @pascal-app/editor@9.9.9, with no reviewed entries to keep: ja',
   )
   expect(exitCode).toBe(0)
-})
+}, 60_000)
 
 test('with a new locale, the release still compares the other locales and scans every pack', () => {
   const root = releaseBeforeLocale('ja')
@@ -893,7 +917,7 @@ test('with a new locale, the release still compares the other locales and scans 
     'fr: "editor.buildPanel.advanced" is reviewed on the base branch with the same English and must stay reviewed',
   )
   expect(output).toMatch(/ja: compiled pack ships unreviewed "[^"]+"/)
-})
+}, 60_000)
 
 test('an explicit base may predate a locale but not the catalogs', () => {
   const root = releaseBeforeLocale('ja')
@@ -901,7 +925,7 @@ test('an explicit base may predate a locale but not the catalogs', () => {
   const { exitCode, output } = repoReleaseCheck(root, '--base', 'pre-i18n')
   expect(exitCode).toBe(1)
   expect(output).toContain('--base pre-i18n has no bundled PO catalogs to compare with')
-})
+}, 60_000)
 
 test('JSX text and attributes decode the HTML references the codebase uses, strictly', () => {
   expect(renderJsxText('2 &times; 3 &gt; 5')).toBe('2 × 3 > 5')

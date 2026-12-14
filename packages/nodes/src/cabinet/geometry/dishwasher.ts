@@ -1,4 +1,5 @@
-import { BoxGeometry, CylinderGeometry, Group, Mesh } from 'three'
+import { BoxGeometry, CylinderGeometry, Group } from 'three'
+import { GeometryMesh as Mesh } from '../../shared/geometry-draft'
 import {
   APPLIANCE_CAVITY_WALL,
   addBox,

@@ -58,6 +58,7 @@ import {
   TempNode,
 } from 'three/webgpu'
 import { hasDrawableGeometry } from './drawable-geometry'
+import { enterGpuPass, leaveGpuPass } from './gpu-pass-timing'
 import { BATCHED_LAYER, SCENE_LAYER } from './layers'
 import { isSetAsideForRender } from './scene-matrices'
 
@@ -346,14 +347,31 @@ export class MergedOutlineNode extends TempNode {
       return
     }
 
-    const { renderer } = frame
-    const { camera, scene } = this
-
     // Update the producer before resetting renderer state, even if this outline
     // is the first consumer in the graph. NodeFrame deduplicates FRAME updates.
     if (hasAny && this._sceneDepthNode?.passNode) {
       frame.updateBeforeNode(this._sceneDepthNode.passNode)
     }
+
+    // The scene pass above may render here as this node's producer; only what follows is outline.
+    const previousPass = enterGpuPass('outline')
+    try {
+      this._renderOutline(frame, hasPrimary, hasSecondary, hasAny, needsCleanupA, needsCleanupB)
+    } finally {
+      leaveGpuPass(previousPass)
+    }
+  }
+
+  private _renderOutline(
+    frame: any,
+    hasPrimary: boolean,
+    hasSecondary: boolean,
+    hasAny: boolean,
+    needsCleanupA: boolean,
+    needsCleanupB: boolean,
+  ) {
+    const { renderer } = frame
+    const { camera, scene } = this
 
     _rendererState = RendererUtils.resetRendererAndSceneState(renderer, scene, _rendererState)
 

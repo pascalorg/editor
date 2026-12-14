@@ -26,14 +26,18 @@ import {
   decorateProceduralEmission,
   getPascalTextureRef,
   isViewerPresentationTextureBorrowed,
+  pendingCompiledFrameCount,
   poseDoorMovingParts,
   poseWindowMovingParts,
+  repairDeferredWallTJunctions,
   restoreWindowRollerShutter,
   SCENE_LAYER,
+  settleCompiledFrames,
   snapLevelsToTruePositions,
   type ViewerPresentationContribution,
   viewerPresentationRegistry,
 } from '@pascal-app/viewer'
+import { compiledSceneGeometry } from '@pascal-app/viewer/engine'
 import { nodeDisplayLabel } from '@pascal-app/viewer/ui'
 import type { Object3D } from 'three'
 import * as THREE from 'three'
@@ -248,6 +252,7 @@ export async function waitForExportGeometry(
   scope: ExportGeometryScope = {},
   timeoutMs = 10_000,
 ): Promise<void> {
+  await settleCompiledFrames()
   const deadline = Date.now() + timeoutMs
   await nextFramesOrTimeout(Math.min(500, timeoutMs))
   while (nodesAwaitingExportGeometry(nodes, scope).length > 0) {
@@ -363,6 +368,7 @@ export async function preparePortableSceneFromViewer(
   options: GlbExportOptions = {},
   format: 'glb' | 'usdz' = 'glb',
 ): Promise<GlbExport> {
+  await settleCompiledFrames()
   emitter.emit('thumbnail:before-capture', undefined)
   const restoreLevels = snapLevelsToTruePositions()
   let preparation: SceneExportPreparation
@@ -465,6 +471,7 @@ export async function prepareSceneForExportAsync(
   nodes: Record<string, AnyNode>,
   options: GlbExportOptions = {},
 ): Promise<GlbExport> {
+  await settleCompiledFrames()
   const preparation = startSceneExportPreparation(source, nodes, {
     ...options,
     purpose: options.purpose ?? 'portable',
@@ -477,6 +484,8 @@ function startSceneExportPreparation(
   inputNodes: Record<string, AnyNode>,
   options: GlbExportOptions,
 ): SceneExportPreparation {
+  if (pendingCompiledFrameCount() > 0)
+    throw new Error('Scene compilation must finish before exporting.')
   const nodes = structuredClone(inputNodes)
   const registryEntries = Array.from(sceneRegistry.nodes.entries())
   const excludedNodeTypes = new Set(options.excludedNodeTypes)
@@ -530,6 +539,16 @@ function startSceneExportPreparation(
 
   const cloneByOriginal = new Map<THREE.Object3D, THREE.Object3D>()
   const scene = cloneSceneForExport(source, excludedObjects, cloneByOriginal)
+  source.updateWorldMatrix(true, false)
+  for (const original of compiledSceneGeometry(source)) {
+    if (cloneByOriginal.has(original) || excludedObjects.has(original)) continue
+    const id = original.userData.nodeId
+    if (!nodes[id]) continue
+    const clone = cloneSceneForExport(original, excludedObjects, cloneByOriginal)
+    clone.matrix.copy(source.matrixWorld).invert().multiply(original.matrixWorld)
+    clone.matrix.decompose(clone.position, clone.quaternion, clone.scale)
+    scene.add(clone)
+  }
   cloneSkinnedSkeletons(cloneByOriginal)
   if (options.onlyVisible ?? true) {
     pruneHiddenSceneNodes(cloneByOriginal, nodes, registryEntries)
@@ -582,17 +601,39 @@ async function completeSceneExportPreparation(
         byReference && getPascalTextureRef(texture) !== null,
     }
     await decompressCanonicalNormalMaps(prepared.scene, decompressor.decompress, normalizeOptions)
-    prepared.warnings.push(
-      ...(options.purpose === 'viewer'
-        ? normalizeViewerArtifactMaterials(prepared.scene, normalizeOptions)
-        : normalizePortableScene(prepared.scene, normalizeOptions)),
-    )
+    if (options.purpose === 'viewer') {
+      prepared.warnings.push(...normalizeViewerArtifactMaterials(prepared.scene, normalizeOptions))
+    } else {
+      prepared.warnings.push(...normalizePortableScene(prepared.scene, normalizeOptions))
+      prepared.warnings.push(...dropFrozenMorphTracks(prepared))
+    }
     return prepared
   } catch (error) {
     disposeExportResources(preparation.scene)
     throw error
   } finally {
     await decompressor.dispose()
+  }
+}
+
+function repairDeferredWallMeshesInScene(scene: THREE.Object3D): void {
+  const deferredWallMeshes: THREE.Mesh[] = []
+  const geometryRefCounts = new Map<THREE.BufferGeometry, number>()
+  scene.traverse((object) => {
+    const mesh = object as THREE.Mesh
+    if (mesh.isMesh !== true || !mesh.geometry) return
+    geometryRefCounts.set(mesh.geometry, (geometryRefCounts.get(mesh.geometry) ?? 0) + 1)
+    if (mesh.geometry.userData.wallTJunctions === 'deferred') {
+      deferredWallMeshes.push(mesh)
+    }
+  })
+  for (const mesh of deferredWallMeshes) {
+    const sharedCount = geometryRefCounts.get(mesh.geometry) ?? 1
+    if (sharedCount > 1) {
+      geometryRefCounts.set(mesh.geometry, sharedCount - 1)
+      mesh.geometry = mesh.geometry.clone()
+    }
+    repairDeferredWallTJunctions(mesh)
   }
 }
 
@@ -605,6 +646,7 @@ function finishSceneExportPreparation(preparation: SceneExportPreparation): GlbE
   }
 
   const warnings = pruneNonRenderableMeshes(scene, identityNodes)
+  repairDeferredWallMeshesInScene(scene)
   sanitizeMaterialGroups(scene, identityNodes)
   convertMaterials(scene, options.textures ?? 'embed', options.purpose ?? 'viewer')
 
@@ -913,8 +955,11 @@ function cloneSceneForExport(
   // LOD.copy clones every level even when called through clone(false). Export
   // walks the children itself, and plugin LOD constructors may require inputs.
   const clone =
-    source instanceof THREE.LOD ? new THREE.Group().copy(source, false) : source.clone(false)
+    source instanceof THREE.LOD || source.userData.compilerStandIn
+      ? new THREE.Group().copy(source, false)
+      : source.clone(false)
   clone.userData = cloneExportUserData(source.userData)
+  if (source.userData.compilerProxy) clone.layers.set(SCENE_LAYER)
   const renderable = source as THREE.Mesh
   const renderableClone = clone as THREE.Mesh
   if (renderable.geometry) {
@@ -1458,6 +1503,50 @@ function createReferencePlaceholder(texture: THREE.Texture): THREE.Texture {
 
 // --- Animation clip baking ----------------------------------------------
 
+/**
+ * Portable normalization freezes morph deformation into plain vertices
+ * (`freezeDeformedMeshes`), so a clip track that drives morph weights has no
+ * weights left to drive, and GLTFExporter throws on it. Drop those tracks (a
+ * clip with none left goes too) and keep the stamped `clips` lists true to the file.
+ */
+function dropFrozenMorphTracks(prepared: GlbExport): string[] {
+  const droppedClips = new Set<string>()
+  const thinnedClips = new Set<string>()
+  prepared.animations = prepared.animations.flatMap((clip) => {
+    const tracks = clip.tracks.filter((track) => {
+      const { nodeName, propertyName } = THREE.PropertyBinding.parseTrackName(track.name)
+      if (propertyName !== 'morphTargetInfluences') return true
+      const target = THREE.PropertyBinding.findNode(prepared.scene, nodeName) as
+        | THREE.Mesh
+        | undefined
+      return Boolean(target?.morphTargetInfluences?.length)
+    })
+    if (tracks.length === clip.tracks.length) return [clip]
+    if (tracks.length === 0) {
+      droppedClips.add(clip.name)
+      return []
+    }
+    thinnedClips.add(clip.name)
+    return [new THREE.AnimationClip(clip.name, clip.duration, tracks, clip.blendMode)]
+  })
+  if (droppedClips.size > 0) {
+    prepared.scene.traverse((object) => {
+      const clips = object.userData.clips as string[] | undefined
+      if (!Array.isArray(clips) || !clips.some((name) => droppedClips.has(name))) return
+      const kept = clips.filter((name) => !droppedClips.has(name))
+      if (kept.length > 0) object.userData.clips = kept
+      else delete object.userData.clips
+      if (!kept.some((name) => name.endsWith(': open'))) delete object.userData.openable
+    })
+  }
+  const affected = [...droppedClips, ...thinnedClips]
+  return affected.length > 0
+    ? [
+        `Portable files freeze morph deformation, so these animations lost their morph motion: ${affected.join(', ')}.`,
+      ]
+    : []
+}
+
 function bakeAnimationClips(
   cloneByOriginal: Map<THREE.Object3D, THREE.Object3D>,
   nodes: Record<string, AnyNode>,
@@ -1859,7 +1948,9 @@ function stampIdentity(
           activeWindow?: [number, number]
         }
       | undefined
+    const surfaceNodeId = object.userData.surfaceNodeId
     const surfaceNodeIds = object.userData.surfaceNodeIds
+    const plainIfcRole = object.userData.ifcRole
     const ifcRole = object.userData.pascalIfcRole
     const ifcParts = object.userData.pascalIfcParts
     const slotId = object.userData.slotId
@@ -1870,6 +1961,9 @@ function stampIdentity(
       surfaceNodeIds.every((id) => typeof id === 'string' && nodes[id])
     )
       object.userData.surfaceNodeIds = surfaceNodeIds
+    if (typeof surfaceNodeId === 'string' && nodes[surfaceNodeId])
+      object.userData.surfaceNodeId = surfaceNodeId
+    if (typeof plainIfcRole === 'string') object.userData.ifcRole = plainIfcRole
     if (typeof ifcRole === 'string') object.userData.pascalIfcRole = ifcRole
     if (Array.isArray(ifcParts) && ifcParts.every(isIfcRolePart))
       object.userData.pascalIfcParts = ifcParts

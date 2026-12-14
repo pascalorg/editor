@@ -1,3 +1,5 @@
+import { storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildConstructionDimensionFloorplan } from './floorplan'
 import { ConstructionDimensionNode } from './schema'
@@ -8,8 +10,9 @@ export const constructionDimensionRenderDefinition: NodeRenderDefinition<
   kind: 'construction-dimension',
   extensions: { 'pascal:viewer': { family: null } },
   bake: 'strip',
-  schemaVersion: 7,
+  schemaVersion: FAMILY_VERSIONS['construction-dimension'],
   schema: ConstructionDimensionNode,
+  frame: storedPlacementFrame,
   category: 'analysis',
   defaults: () => ({
     object: 'node',

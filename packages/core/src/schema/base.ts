@@ -1,9 +1,7 @@
-import { customAlphabet } from 'nanoid'
 import { z } from 'zod'
+import { randomId } from '../lib/random-id'
 import { CameraSchema } from './camera'
 import { Provenance } from './provenance'
-
-const customId = customAlphabet('0123456789abcdefghijklmnopqrstuvwxyz', 16)
 
 /**
  * Material preset name reference
@@ -31,7 +29,7 @@ export function withIdAllocator<T>(ids: IdAllocator, run: () => T): T {
 
 export const generateId = <T extends string>(prefix: T): `${T}_${string}` => {
   const allocate = idAllocators.at(-1)
-  return (allocate ? allocate(prefix) : `${prefix}_${customId()}`) as `${T}_${string}`
+  return (allocate ? allocate(prefix) : `${prefix}_${randomId()}`) as `${T}_${string}`
 }
 export const objectId = <T extends string>(prefix: T) => {
   const schema = z.templateLiteral([`${prefix}_`, z.string()])

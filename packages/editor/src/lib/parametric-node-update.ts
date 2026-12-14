@@ -23,7 +23,7 @@ export function parametricNodeUpdates(
     const next = { ...node, ...patch } as AnyNode
     patch = {
       ...patch,
-      ...parametrics.derive(next, patch as Partial<AnyNode>, node),
+      ...parametrics.derive(next, patch as Partial<AnyNode>, node, nodes),
     }
   }
 
