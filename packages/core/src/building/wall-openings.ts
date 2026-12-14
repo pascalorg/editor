@@ -133,7 +133,7 @@ function centresUnderCeiling(
 }
 
 /** A curtain wall keeps its perimeter frame clear of openings. */
-const openingMargin = (wall: WallNode) =>
+export const wallOpeningMargin = (wall: WallNode) =>
   wall.wallType === 'curtain' ? getCurtainWallConfig(wall).perimeterWidth : 0
 
 /**
@@ -153,7 +153,7 @@ export function clampDoorToWall(
   nodes: Readonly<Record<AnyNodeId, AnyNode>> = {},
   keepTransom = false,
 ): { clampedX: number; clampedY: number; fits: boolean; transomHeight?: number } {
-  const margin = openingMargin(wall)
+  const margin = wallOpeningMargin(wall)
   const length = getWallCurveLength(wall)
   const size = getDoorOpeningSize({ ...door, width, height })
   // What the transom cannot give up: the leaves, and on the face what laps their head.
@@ -243,7 +243,7 @@ export function wallEnvelopeUnderTop(
   centre: number,
   bottom: number,
 ): { fits: boolean; height: number; wallHeight: number } {
-  const margin = openingMargin(wall)
+  const margin = wallOpeningMargin(wall)
   const tightest = parts
     .map((part) => ({
       height: bottom + part.top,
@@ -270,7 +270,7 @@ export function doorStandsUnderWallTop(
   const parts = doorWallEnvelope(door)
   const centre = door.position[0] - size.leafOffsetX * openingHostFacing(door)
   const reach = envelopeReach(parts)
-  const margin = openingMargin(wall)
+  const margin = wallOpeningMargin(wall)
   if (
     centre + reach.left < margin - TOUCHING ||
     centre + reach.right > getWallCurveLength(wall) - margin + TOUCHING
@@ -298,7 +298,7 @@ export function clampWindowToWall(
   height: number,
   nodes: Readonly<Record<AnyNodeId, AnyNode>>,
 ): { clampedX: number; clampedY: number; fits: boolean } {
-  const margin = openingMargin(wall)
+  const margin = wallOpeningMargin(wall)
   const length = getWallCurveLength(wall)
   const min = margin + width / 2
   const max = length - margin - width / 2
@@ -749,17 +749,19 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
       : undefined
   // A part on the wall face over the cutout (leaves lapping the head, rail, box) needs the wall.
   const headroom = (draft && contribution?.headroom?.(draft)) ?? size.height
-  // …and a face-mounted door runs its rail and parked leaves along it, past the cutout.
-  if (draft) {
-    const reach = envelopeReach(doorWallEnvelope(draft))
-    if (wallLength < reach.right - reach.left - TOUCHING)
+  // …and a face-mounted door runs its rail and parked leaves along it, past the cutout, between
+  // the wall's ends (and a curtain wall's frame).
+  const reach = draft && contribution?.faceBand ? envelopeReach(doorWallEnvelope(draft)) : undefined
+  const margin = wallOpeningMargin(wall)
+  if (reach) {
+    if (wallLength - 2 * margin < reach.right - reach.left - TOUCHING)
       refuse(
         'wall_too_short',
         `Wall ${wallId} is ${metres(wallLength)} long, too short for a ${metres(width)} door whose leaves park on the wall face, ${metres(reach.right - reach.left)} along it with its rail.`,
         { wallId, wallLength, width },
       )
   }
-  const { clampedX, clampedY, fits } = onFloor
+  const placed = onFloor
     ? draft
       ? (() => {
           const leafX = size.leafOffsetX * openingHostFacing(draft)
@@ -794,6 +796,13 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
         size.height,
         nodes as Record<AnyNodeId, AnyNode>,
       )
+  // A door on a sill is clamped as a window is, by its cutout: what it runs along the face past
+  // the cutout stays on the wall too.
+  const clampedX =
+    reach && !onFloor
+      ? Math.max(margin - reach.left, Math.min(wallLength - margin - reach.right, placed.clampedX))
+      : placed.clampedX
+  const { clampedY, fits } = placed
   // Only a sloped top is told it slopes; a flat one too low for the door is told so below.
   if (!fits && wallTopSlopes(wall, nodes))
     refuseOpeningAboveSlope(wall, nodes, kind, size.width, headroom)

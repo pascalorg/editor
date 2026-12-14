@@ -8,6 +8,7 @@ import {
   findWallChildCollision,
   refuseOpeningAboveSlope,
   wallEnvelopeUnderTop,
+  wallOpeningMargin,
   wallTopSlopes,
 } from '../building/wall-openings'
 import { getDoorOpeningSize } from '../lib/door-opening'
@@ -285,7 +286,7 @@ function planOpeningMove(
     const span =
       Math.max(cutout.width / 2, band.right - centre) -
       Math.min(-cutout.width / 2, band.left - centre)
-    if (length < span - 1e-6)
+    if (length - 2 * wallOpeningMargin(wall) < span - 1e-6)
       refuse(
         'wall_too_short',
         `Wall ${wall.id} is ${length.toFixed(2)} m long, too short for this ${node.type} with what it runs along the wall face, ${span.toFixed(2)} m in all.`,

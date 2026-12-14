@@ -16,7 +16,10 @@ import {
   clampDoorToWall,
   clampWindowToWall,
   doorStandsUnderWallTop,
+  doorWallEnvelope,
+  envelopeReach,
   planWallOpening,
+  wallOpeningMargin,
 } from './wall-openings'
 
 function scene(wall: Partial<WallNode>) {
@@ -657,6 +660,44 @@ describe('face-mounted parts stay on their wall, end to end', () => {
     // The panel's check tells a door whose rail runs off the end.
     expect(doorStandsUnderWallTop(wall, placedAt(2.4), nodes as never)).toBe(false)
     expect(doorStandsUnderWallTop(wall, placedAt(0.8), nodes as never)).toBe(true)
+  })
+
+  test('a door on a sill keeps its rail short of the wall end too', () => {
+    const request = {
+      kind: 'door',
+      wallId: 'wall_slope',
+      t: 0.95,
+      sillHeight: 0,
+      ...fields,
+    } as const
+    const planned = planWallOpening(scene({ end: [3, 0] }).nodes as never, request)
+    expect(onWall(planned.node.position[0])).toBe(true)
+  })
+
+  test('a curtain wall keeps the rail off its frame', () => {
+    const draft = { ...fields, frameThickness: NEW_DOOR_FRAME_THICKNESS }
+    const reach = envelopeReach(doorWallEnvelope(draft))
+    const span = reach.right - reach.left
+    const { wall } = scene({ wallType: 'curtain' })
+    const margin = wallOpeningMargin(wall)
+    expect(margin).toBeGreaterThan(0)
+    const length = span + margin
+    const refusal = (top: Partial<WallNode>) => {
+      try {
+        planWallOpening(scene({ end: [length, 0], ...top }).nodes as never, {
+          kind: 'door',
+          wallId: 'wall_slope',
+          t: 0.5,
+          ...fields,
+        })
+      } catch (error) {
+        if (!isAgentRefusal(error)) throw error
+        return error.code
+      }
+      return null
+    }
+    expect(refusal({})).toBeNull()
+    expect(refusal({ wallType: 'curtain' })).toBe('wall_too_short')
   })
 
   test('a wall too short for the rail refuses the door', () => {
