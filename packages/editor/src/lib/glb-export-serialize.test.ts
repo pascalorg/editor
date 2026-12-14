@@ -3,6 +3,7 @@ import {
   type AnyNode,
   type AnyNodeDefinition,
   DoorNode,
+  LevelNode,
   nodeRegistry,
   registerNode,
   sceneRegistry,
@@ -183,6 +184,66 @@ describe('withExportDeadline', () => {
 describe('exportSceneToGlb', () => {
   afterEach(() => {
     sceneRegistry.clear()
+  })
+
+  function metadataFixture(metadata: Record<string, unknown>) {
+    const level = LevelNode.parse({ id: 'level_export', metadata })
+    const object = new THREE.Group()
+    object.userData.metadata = { runtimeOnly: true }
+    object.userData.editorCache = true
+    object.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial()))
+    const root = new THREE.Group()
+    root.add(object)
+    sceneRegistry.nodes.set(level.id, object)
+    return { level, object, root, nodes: { [level.id]: level } }
+  }
+
+  function readGlbNodes(glb: ArrayBuffer): { name?: string; extras?: Record<string, unknown> }[] {
+    const header = new DataView(glb)
+    expect(header.getUint32(0, true)).toBe(GLB_MAGIC)
+    expect(header.getUint32(16, true)).toBe(0x4e4f534a)
+    const jsonChunk = new Uint8Array(glb, 20, header.getUint32(12, true))
+    return JSON.parse(new TextDecoder().decode(jsonChunk)).nodes
+  }
+
+  test('omits custom metadata by default and strips runtime userData', async () => {
+    installExporterDom({ reads: 0, failAt: Number.POSITIVE_INFINITY })
+    const { level, root, nodes } = metadataFixture({ myCustomField: 'some value' })
+    const glb = await exportSceneToGlb(root, nodes, { textureUtils: passthroughUtils() })
+    const extras = readGlbNodes(glb).find((node) => node.name === level.id)?.extras
+
+    expect(extras).toMatchObject({ pascalId: level.id, kind: 'level' })
+    expect(extras).not.toHaveProperty('metadata')
+    expect(extras).not.toHaveProperty('editorCache')
+  })
+
+  test('exports authored metadata under GLB node extras when explicitly enabled', async () => {
+    installExporterDom({ reads: 0, failAt: Number.POSITIVE_INFINITY })
+    const metadata = { myCustomField: { label: 'lobby', values: [0, false, null] }, kind: 'custom' }
+    const { level, object, root, nodes } = metadataFixture(metadata)
+    const glb = await exportSceneToGlb(root, nodes, {
+      includeNodeMetadata: true,
+      textureUtils: passthroughUtils(),
+    })
+    const extras = readGlbNodes(glb).find((node) => node.name === level.id)?.extras
+
+    expect(extras).toMatchObject({ pascalId: level.id, kind: 'level' })
+    expect(extras?.metadata).toEqual(metadata)
+    expect(extras).not.toHaveProperty('editorCache')
+    expect(object.userData.metadata).toEqual({ runtimeOnly: true })
+    expect(level.metadata).toEqual(metadata)
+  })
+
+  test('reports non-JSON metadata instead of silently dropping identity extras', async () => {
+    installExporterDom({ reads: 0, failAt: Number.POSITIVE_INFINITY })
+    const { level, root, nodes } = metadataFixture({ unsupportedValue: 1n })
+
+    await expect(
+      exportSceneToGlb(root, nodes, {
+        includeNodeMetadata: true,
+        textureUtils: passthroughUtils(),
+      }),
+    ).rejects.toThrow(`GLB export cannot encode metadata for node "${level.id}" as JSON.`)
   })
 
   test('rejects at the deadline when a FileReader inside GLTFExporter fails silently', async () => {

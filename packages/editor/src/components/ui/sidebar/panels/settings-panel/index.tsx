@@ -651,9 +651,12 @@ export function SettingsPanel({
   const floorplanMode = useFloorplanMode((state) => state.mode)
   const registryVersion = useRegistryVersion()
   const visibleOnlySwitchId = useId()
+  const includeMetadataSwitchId = useId()
+  const includeMetadataDescriptionId = useId()
   const includeNodeTypeIdPrefix = useId()
   const includePresentationIdPrefix = useId()
   const [exportOnlyVisible, setExportOnlyVisible] = useState(true)
+  const [includeNodeMetadata, setIncludeNodeMetadata] = useState(false)
   const [excludedNodeTypes, setExcludedNodeTypes] = useState<string[]>([])
   const [includedPresentationIds, setIncludedPresentationIds] = useState<string[]>([])
   const [activeModelExport, setActiveModelExport] = useState<ModelExportFormat | null>(null)
@@ -914,12 +917,14 @@ export function SettingsPanel({
     if (!modelExport || activeModelExport || useSendToApp.getState().step) return
 
     setActiveModelExport(format)
+    if (format === 'glb') setIncludeNodeMetadata(false)
     setModelExportError(null)
     setModelExportWarning(null)
     try {
       const artifact = await modelExport(format, {
         projectName,
         onlyVisible: exportOnlyVisible,
+        includeNodeMetadata: format === 'glb' && includeNodeMetadata,
         excludedNodeTypes,
         includedPresentationIds:
           format === 'glb' || format === 'usdz'
@@ -1220,6 +1225,30 @@ export function SettingsPanel({
                       checked={exportOnlyVisible}
                       id={visibleOnlySwitchId}
                       onCheckedChange={setExportOnlyVisible}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 rounded-md border p-3">
+                    <div className="min-w-0">
+                      <label className="font-medium text-sm" htmlFor={includeMetadataSwitchId}>
+                        {i18n._({
+                          id: 'editor.settings.export.includeNodeMetadata',
+                          message: 'Include node metadata in GLB',
+                        })}
+                      </label>
+                      <div className="text-muted-foreground text-xs" id={includeMetadataDescriptionId}>
+                        {i18n._({
+                          id: 'editor.settings.export.includeNodeMetadataHelp',
+                          message: 'Adds custom node data to the next GLB download. Review it before sharing the file.',
+                        })}
+                      </div>
+                    </div>
+                    <Switch
+                      aria-describedby={includeMetadataDescriptionId}
+                      checked={includeNodeMetadata}
+                      disabled={activeModelExport !== null}
+                      id={includeMetadataSwitchId}
+                      onCheckedChange={setIncludeNodeMetadata}
                     />
                   </div>
 

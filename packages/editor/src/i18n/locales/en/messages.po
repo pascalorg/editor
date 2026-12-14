@@ -6774,6 +6774,14 @@ msgid "editor.sceneUpgradeNotice.objectsKept"
 msgstr "Some objects could not be upgraded. They are hidden and kept in the file."
 
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.export.includeNodeMetadata"
+msgstr "Include node metadata in GLB"
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.export.includeNodeMetadataHelp"
+msgstr "Adds custom node data to the next GLB download. Review it before sharing the file."
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
 msgid "editor.settings.floors.description"
 msgstr "Add storeys and pick the active one."
 

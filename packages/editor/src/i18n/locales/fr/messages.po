@@ -16633,6 +16633,24 @@ msgstr "Le projet est encore en cours de chargement. La modification est suspend
 msgid "editor.sceneUpgradeNotice.objectsKept"
 msgstr "Certains objets n’ont pas pu être mis à jour. Ils sont masqués et conservés dans le fichier."
 
+# Source-Hash: b6e625780ac021d6
+# Review: required
+# AI-Provider: OpenAI
+# English: "Include node metadata in GLB"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.export.includeNodeMetadata"
+msgstr "Inclure les métadonnées des nœuds dans le GLB"
+
+# Source-Hash: d48cb605ab160ed9
+# Review: required
+# AI-Provider: OpenAI
+# English: "Adds custom node data to the next GLB download. Review it before sharing the file."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.export.includeNodeMetadataHelp"
+msgstr "Ajoute les données personnalisées des nœuds au prochain téléchargement GLB. Vérifiez-les avant de partager le fichier."
+
 # Source-Hash: de08a723510c9449
 # Review: required
 # AI-Provider: claude-code

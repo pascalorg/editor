@@ -12346,6 +12346,24 @@ msgstr "Проект ещё загружается. Редактирование
 msgid "editor.sceneUpgradeNotice.objectsKept"
 msgstr "Некоторые объекты не удалось обновить. Они скрыты и сохранены в файле."
 
+# Source-Hash: b6e625780ac021d6
+# Review: required
+# AI-Provider: OpenAI
+# English: "Include node metadata in GLB"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.export.includeNodeMetadata"
+msgstr "Добавить метаданные узлов в GLB"
+
+# Source-Hash: d48cb605ab160ed9
+# Review: required
+# AI-Provider: OpenAI
+# English: "Adds custom node data to the next GLB download. Review it before sharing the file."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.export.includeNodeMetadataHelp"
+msgstr "Добавляет пользовательские данные узлов в следующий скачиваемый файл GLB. Проверьте их перед тем, как поделиться файлом."
+
 # Source-Hash: de08a723510c9449
 # Review: required
 # AI-Provider: cursor-agent

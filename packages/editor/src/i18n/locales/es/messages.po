@@ -16633,6 +16633,24 @@ msgstr "Todavía se está cargando el proyecto. La edición está en pausa hasta
 msgid "editor.sceneUpgradeNotice.objectsKept"
 msgstr "Algunos objetos no se pudieron actualizar. Están ocultos y se conservan en el archivo."
 
+# Source-Hash: b6e625780ac021d6
+# Review: required
+# AI-Provider: OpenAI
+# English: "Include node metadata in GLB"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.export.includeNodeMetadata"
+msgstr "Incluir metadatos de los nodos en el GLB"
+
+# Source-Hash: d48cb605ab160ed9
+# Review: required
+# AI-Provider: OpenAI
+# English: "Adds custom node data to the next GLB download. Review it before sharing the file."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.export.includeNodeMetadataHelp"
+msgstr "Añade los datos personalizados de los nodos a la próxima descarga en GLB. Revísalos antes de compartir el archivo."
+
 # Source-Hash: de08a723510c9449
 # Review: required
 # AI-Provider: claude-code

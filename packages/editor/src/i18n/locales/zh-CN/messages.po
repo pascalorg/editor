@@ -16633,6 +16633,24 @@ msgstr "项目仍在加载中。加载完成前暂停编辑。"
 msgid "editor.sceneUpgradeNotice.objectsKept"
 msgstr "部分对象无法升级。它们已被隐藏并保留在文件中。"
 
+# Source-Hash: b6e625780ac021d6
+# Review: required
+# AI-Provider: OpenAI
+# English: "Include node metadata in GLB"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.export.includeNodeMetadata"
+msgstr "在 GLB 中包含节点元数据"
+
+# Source-Hash: d48cb605ab160ed9
+# Review: required
+# AI-Provider: OpenAI
+# English: "Adds custom node data to the next GLB download. Review it before sharing the file."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.export.includeNodeMetadataHelp"
+msgstr "将自定义节点数据写入下一次下载的 GLB 文件。分享文件前请检查这些数据。"
+
 # Source-Hash: de08a723510c9449
 # Review: required
 # AI-Provider: claude-code
