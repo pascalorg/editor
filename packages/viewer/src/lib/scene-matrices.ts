@@ -1,6 +1,7 @@
 import { type Light, type LightShadow, type Matrix4, Object3D } from 'three'
 import { getLayoutRevision, isLayoutObserved } from './layer-pass'
 import { BATCHED_LAYER, SHADOW_ONLY_LAYER } from './layers'
+import { advanceShadowFrame, markCachedShadows } from './shadow-cache'
 
 /**
  * The frame's one walk over the scene graph before it renders: matrices, recomputing only what
@@ -29,6 +30,10 @@ import { BATCHED_LAYER, SHADOW_ONLY_LAYER } from './layers'
  * Objects that override `updateMatrixWorld` (cameras, skinned meshes, audio, some helpers) are
  * handed to their own method, which brings their subtree up to date the way three would; they and
  * their subtrees always count as drawable.
+ *
+ * The walk also tells cached shadow maps (shadow-cache.ts) when a caster changed: it moved,
+ * swapped geometry, appeared or vanished, or something above it was shown or hidden. A frame
+ * that moves only the eye changes none of that, so it draws no shadow pass.
  */
 
 const BASE_UPDATE_MATRIX_WORLD = Object3D.prototype.updateMatrixWorld
@@ -51,6 +56,8 @@ const SHADOW = 2
 type Memo = {
   local: Float64Array
   parent: Object3D | null
+  visible: boolean
+  geometry: unknown
   holds: number
   idle: boolean
   drawn: boolean
@@ -61,6 +68,7 @@ type Memoized = Object3D & { [MEMO]?: Memo }
 const MEMO = Symbol('pascal:scene-matrices')
 
 type ShadowLight = Light & { shadow?: LightShadow }
+type Caster = Object3D & { isMesh?: boolean; geometry?: unknown }
 
 function memoOf(object: Memoized): Memo {
   let memo = object[MEMO]
@@ -68,6 +76,8 @@ function memoOf(object: Memoized): Memo {
     memo = {
       local: new Float64Array(MATRIX).fill(Number.NaN),
       parent: undefined as never,
+      visible: object.visible,
+      geometry: undefined,
       holds: 0,
       idle: false,
       drawn: isDrawn(object as Drawn),
@@ -166,11 +176,19 @@ type Walk = {
   skipIdle: boolean
   /** Shadow-casting lights met on the way. */
   shadowLights: ShadowLight[]
+  /** A shadow caster moved, swapped geometry or was shown or hidden. */
+  sceneChanged: boolean
+  /** Shadow casters walked. */
+  casters: number
 }
 
 function update(object: Object3D, force: boolean, walk: Walk): number {
+  const ancestorMoved = force
   const memo = memoOf(object)
+  const wasWalked = memo.parent !== undefined
   if (memo.custom) {
+    // A skinned caster animates inside its own update: its shadow cannot be cached.
+    if ((object as Caster).isMesh && object.castShadow) walk.sceneChanged = true
     object.updateMatrixWorld(force)
     memo.holds = COLOR | SHADOW
     return memo.holds
@@ -190,6 +208,13 @@ function update(object: Object3D, force: boolean, walk: Walk): number {
     }
   } else if (matrixChanged(object.matrix, memo.local)) {
     changed = true
+  }
+  // A shadow-neutral mesh stands in for geometry already in the shadow map at the same pose
+  // (a compiled slot's tint or paint preview): showing, hiding or adding it changes no shadow.
+  const neutral = object.userData.shadowNeutral === true
+  if (memo.visible !== object.visible) {
+    memo.visible = object.visible
+    if (!neutral) walk.sceneChanged = true
   }
   // A set-aside subtree that has not itself moved holds what it held; what is inside changes
   // drawability only through a mask or child event, which forces a full walk.
@@ -212,6 +237,15 @@ function update(object: Object3D, force: boolean, walk: Walk): number {
     const mask = object.layers.mask
     if (mask & COLOR_LAYERS) all |= COLOR
     if (mask & SHADOW_LAYERS) all |= SHADOW
+    const caster = object as Caster
+    if (caster.isMesh && caster.castShadow && !neutral) {
+      walk.casters++
+      if (changed || memo.geometry !== caster.geometry) walk.sceneChanged = true
+      memo.geometry = caster.geometry
+    } else if (caster.isMesh && caster.castShadow && (ancestorMoved || (changed && wasWalked))) {
+      // A shadow-neutral mesh still moves, both locally and with its ancestors.
+      walk.sceneChanged = true
+    }
     const light = object as ShadowLight
     if (light.isLight && light.castShadow && light.shadow) {
       walk.shadowLights.push(light)
@@ -259,16 +293,16 @@ export function setMatrixPosed(object: Object3D, on: boolean): void {
 
 let lastRevision = -1
 let framesSinceFull = 0
+/** Casters each scene's last full walk counted. */
+const fullCasters = new WeakMap<Object3D, number>()
 
 /**
  * Brings every matrix under `root` up to date, rebuilding only those whose inputs changed.
  * Returns what it found: the subtrees nothing of this frame draws, and the shadow casting lights.
  */
 function updateSceneMatrices(root: Object3D): Walk {
-  const skipIdle =
-    isLayoutObserved(root) &&
-    getLayoutRevision() === lastRevision &&
-    framesSinceFull < FULL_WALK_FRAMES
+  const relaidOut = getLayoutRevision() !== lastRevision
+  const skipIdle = isLayoutObserved(root) && !relaidOut && framesSinceFull < FULL_WALK_FRAMES
   framesSinceFull = skipIdle ? framesSinceFull + 1 : 0
   const walk: Walk = {
     colorIdle: [],
@@ -276,9 +310,18 @@ function updateSceneMatrices(root: Object3D): Walk {
     shadowPending: false,
     skipIdle,
     shadowLights: [],
+    sceneChanged: false,
+    casters: 0,
   }
   update(root, false, walk)
   lastRevision = getLayoutRevision()
+  if (!skipIdle) {
+    // Only a full walk counts every caster; one fewer than last time is a removed caster.
+    if (walk.casters !== fullCasters.get(root)) walk.sceneChanged = true
+    fullCasters.set(root, walk.casters)
+  }
+  if (markCachedShadows(walk.shadowLights, walk.sceneChanged || relaidOut))
+    walk.shadowPending = true
   if (walk.shadowPending && skipIdle) {
     // Shadow-only content skipped while color-idle must be current before a shadow pass draws it.
     framesSinceFull = FULL_WALK_FRAMES
@@ -302,7 +345,11 @@ export function isSetAsideForRender(object: Object3D): boolean {
  * and the subtrees no pass draws set aside, so every pass sees the same, already current, matrices
  * and walks only what it can draw.
  */
-export function renderWithSceneMatrices<T>(scene: Object3D, render: () => T): T {
+export function renderWithSceneMatrices<T>(
+  scene: Object3D,
+  render: (lights: readonly ShadowLight[]) => T,
+  shadowsEnabled = true,
+): T {
   const walk = updateSceneMatrices(scene)
   const idle = walk.shadowPending ? walk.shadowIdle : walk.colorIdle
   hidden.clear()
@@ -314,7 +361,7 @@ export function renderWithSceneMatrices<T>(scene: Object3D, render: () => T): T 
   const auto = scene.matrixWorldAutoUpdate
   scene.matrixWorldAutoUpdate = false
   try {
-    return render()
+    return render(shadowsEnabled ? walk.shadowLights : [])
   } finally {
     scene.matrixWorldAutoUpdate = auto
     for (const object of hidden) object.visible = true
@@ -327,5 +374,6 @@ export function renderWithSceneMatrices<T>(scene: Object3D, render: () => T): T 
       shadowMaps.set(light, map)
       if (map) light.shadow!.needsUpdate = true
     }
+    advanceShadowFrame(walk.shadowLights, shadowsEnabled)
   }
 }

@@ -1,9 +1,13 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { usePerfActionReceipts } from '../../lib/perf-actions'
-import { usePerfStats } from '../../lib/perf-panel-store'
+import { type PerfStats, readPerfStats, subscribePerfStats } from '../../lib/perf-panel-store'
+
+function usePerfStats(): PerfStats | null {
+  return useSyncExternalStore(subscribePerfStats, readPerfStats, () => null)
+}
 
 // Rendered OUTSIDE <Canvas> (drei <Html> wrappers carry a camera-driven
 // transform, which turns position:fixed into "fixed relative to the wrapper"

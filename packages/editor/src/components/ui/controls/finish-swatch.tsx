@@ -11,8 +11,10 @@ import {
   usePascalI18n,
   useScene,
 } from '@pascal-app/core'
+import { timeSpan } from '@pascal-app/viewer'
 import { useState } from 'react'
-import { materialSwatchStyle } from '../../../lib/material-swatch-style'
+import { beginPaintMark, endPaintMark } from '../../../lib/input-marks'
+import { MaterialSwatchFill } from './material-swatch-fill'
 import { Popover, PopoverContent, PopoverTrigger } from '@pascal-app/viewer/ui'
 import { MaterialPicker } from './material-picker'
 
@@ -60,8 +62,12 @@ export function paintSurface(node: AnyNode, role: string, materialPreset: string
   const paint = nodeRegistry.get(node.type)?.capabilities?.paint
   if (!paint) return
   const args = { node, role, material: undefined, materialPreset }
-  if (paint.commit) paint.commit(args)
-  else useScene.getState().updateNode(node.id, paint.buildPatch(args) as Partial<AnyNode>)
+  const mark = beginPaintMark(node.type)
+  timeSpan('store-commit', () => {
+    if (paint.commit) paint.commit(args)
+    else useScene.getState().updateNode(node.id, paint.buildPatch(args) as Partial<AnyNode>)
+  })
+  endPaintMark(mark)
 }
 
 /**
@@ -104,14 +110,15 @@ export function FinishSwatch({
             data-finish-swatch={label}
             type="button"
           >
-            <span
+            <MaterialSwatchFill
               aria-hidden
+              as="span"
               className="size-4 shrink-0 overflow-hidden rounded-full border border-border/50"
-              style={materialSwatchStyle({
+              swatch={{
                 color: swatch.color ?? 'transparent',
                 imageUrl: swatch.image,
                 tinted: swatch.tinted,
-              })}
+              }}
             />
             <span className="truncate">{swatch.label}</span>
           </button>

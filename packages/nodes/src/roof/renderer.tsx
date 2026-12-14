@@ -6,18 +6,18 @@ import {
   isIndependentRoofSegment,
   type RoofNode,
   roofFaceOf,
-  useLiveNodeOverrides,
+  useLiveNode,
   useRegistry,
   useRegistryVersion,
   useScene,
+  useSceneNodeSelector,
 } from '@pascal-app/core'
 import {
   getRoofMaterialArray,
   isRevealAssembling,
-  levelWallCladdingRef,
-  levelWallFaceRef,
   NodeRenderer,
   subscribeRevealAssembling,
+  useLevelWallRefs,
   useNodeEvents,
   useViewer,
 } from '@pascal-app/viewer'
@@ -29,11 +29,7 @@ import { getRoofDebugMaterials, getRoofMaterials } from './roof-materials'
 
 export const RoofRenderer = ({ node: rawNode }: { node: RoofNode }) => {
   const ref = useRef<THREE.Group>(null!)
-  const liveOverride = useLiveNodeOverrides((s) => s.overrides.get(rawNode.id))
-  const node = useMemo<RoofNode>(
-    () => (liveOverride ? ({ ...rawNode, ...liveOverride } as RoofNode) : rawNode),
-    [rawNode, liveOverride],
-  )
+  const node = useLiveNode(rawNode)
 
   useRegistry(node.id, 'roof', ref)
   useLayoutEffect(() => {
@@ -75,11 +71,11 @@ export const RoofRenderer = ({ node: rawNode }: { node: RoofNode }) => {
   // Collect roof element IDs (chimneys, skylights, etc.) hosted by any segment.
   // Rendered outside segments-wrapper (invisible during normal mode) so elements
   // stay visible at all times.
-  const roofElementIds = useScene(
-    useShallow((state) => {
+  const roofElementIds = useSceneNodeSelector(
+    useShallow((nodes) => {
       const ids: AnyNodeId[] = []
       for (const segmentId of node.children ?? []) {
-        const seg = state.nodes[segmentId as AnyNodeId]
+        const seg = nodes[segmentId as AnyNodeId]
         if (seg?.type !== 'roof-segment') continue
         for (const childId of seg.children ?? []) ids.push(childId as AnyNodeId)
       }
@@ -107,11 +103,11 @@ export const RoofRenderer = ({ node: rawNode }: { node: RoofNode }) => {
   // Two separate selectors: `useShallow` walks arrays element-wise but only
   // walks the *outer* keys of a returned object, so nested arrays inside an
   // object compare by reference and trigger an infinite re-render loop.
-  const paintedSegmentIds = useScene(
-    useShallow((state) => {
+  const paintedSegmentIds = useSceneNodeSelector(
+    useShallow((nodes) => {
       const ids: AnyNodeId[] = []
       for (const segmentId of node.children ?? []) {
-        const seg = state.nodes[segmentId as AnyNodeId]
+        const seg = nodes[segmentId as AnyNodeId]
         if (seg?.type !== 'roof-segment') continue
         if (hasSegmentMaterialOverride(seg) || isIndependentRoofSegment(seg))
           ids.push(segmentId as AnyNodeId)
@@ -119,11 +115,11 @@ export const RoofRenderer = ({ node: rawNode }: { node: RoofNode }) => {
       return ids
     }),
   )
-  const unpaintedSegmentIds = useScene(
-    useShallow((state) => {
+  const unpaintedSegmentIds = useSceneNodeSelector(
+    useShallow((nodes) => {
       const ids: AnyNodeId[] = []
       for (const segmentId of node.children ?? []) {
-        const seg = state.nodes[segmentId as AnyNodeId]
+        const seg = nodes[segmentId as AnyNodeId]
         if (seg?.type !== 'roof-segment') continue
         if (!hasSegmentMaterialOverride(seg) && !isIndependentRoofSegment(seg))
           ids.push(segmentId as AnyNodeId)
@@ -136,9 +132,7 @@ export const RoofRenderer = ({ node: rawNode }: { node: RoofNode }) => {
   const placeholderGeometry = useMemo(() => createPlaceholderGeometry(4), [])
 
   // The gable band is clad like the walls below it (their assemblies).
-  const wallCladdingRef = useScene((state) => levelWallCladdingRef(state.nodes, node))
-  // The heel band, under the eaves, is wall: it shows what the walls below show outside.
-  const wallFaceRef = useScene((state) => levelWallFaceRef(state.nodes, node))
+  const { cladding: wallCladdingRef, face: wallFaceRef } = useLevelWallRefs(node.parentId)
   const sceneMaterials = useScene((state) => state.materials)
   const customMaterial = useMemo(
     () =>

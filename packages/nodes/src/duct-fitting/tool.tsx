@@ -1,6 +1,13 @@
 'use client'
 
-import { DuctFittingNode, emitter, type GridEvent, usePascalI18n, useScene } from '@pascal-app/core'
+import {
+  DuctFittingNode,
+  emitter,
+  type GridEvent,
+  usePascalI18n,
+  useScene,
+  withPortPlacementLinks,
+} from '@pascal-app/core'
 import {
   CursorSphere,
   EDITOR_LAYER,
@@ -17,10 +24,10 @@ import {
   collectScenePorts,
   type ScenePort,
 } from '@pascal-app/editor/distribution'
-import { useViewer } from '@pascal-app/viewer'
+import { prepareTranslucentPreview, usePreviewObject3D, useViewer } from '@pascal-app/viewer'
 import { Html } from '@react-three/drei'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Euler, type Material, Mesh, Quaternion, Vector3 } from 'three'
+import { Euler, Quaternion, Vector3 } from 'three'
 import { accessoryCursor } from '../shared/accessory-cursor'
 import {
   accessoryMateQuaternion,
@@ -182,42 +189,17 @@ const DuctFittingTool = () => {
     [toolDefaults],
   )
   const displayNode = placement?.node ?? previewNode
-  const ghost = useMemo(() => {
+  const ghost = usePreviewObject3D(() => {
     const group = buildDuctFittingGeometry({
       ...displayNode,
       rotation: placement?.rotation ?? displayNode.rotation,
     })
-    group.traverse((child) => {
-      // Overlay layer keeps the placement ghost out of the ink / SSGI
-      // buffers and the thumbnail export, like every other tool preview.
-      child.layers.set(EDITOR_LAYER)
-      child.raycast = () => {}
-      if (child instanceof Mesh) {
-        const clone = (material: Material) => {
-          const copy = material.clone()
-          copy.transparent = true
-          copy.opacity = PREVIEW_OPACITY
-          return copy
-        }
-        child.material = Array.isArray(child.material)
-          ? child.material.map(clone)
-          : clone(child.material)
-      }
+    prepareTranslucentPreview(group, {
+      opacity: PREVIEW_OPACITY,
+      layer: EDITOR_LAYER,
     })
     return group
   }, [displayNode, placement?.rotation])
-
-  useEffect(
-    () => () => {
-      ghost.traverse((object) => {
-        if (!(object instanceof Mesh)) return
-        object.geometry.dispose()
-        for (const material of Array.isArray(object.material) ? object.material : [object.material])
-          material.dispose()
-      })
-    },
-    [ghost],
-  )
 
   useEffect(() => {
     if (!activeLevelId) return
@@ -286,7 +268,11 @@ const DuctFittingTool = () => {
         position: resolved.position,
         rotation: resolved.rotation,
       })
-      useScene.getState().createNode(fitting, activeLevelId)
+      useScene.getState().applyNodeChanges(
+        withPortPlacementLinks(useScene.getState().nodes, {
+          create: [{ node: fitting, parentId: activeLevelId }],
+        }),
+      )
       useViewer.getState().setSelection({ selectedIds: [fitting.id] })
       triggerSFX('sfx:item-place')
     }
@@ -331,7 +317,7 @@ const DuctFittingTool = () => {
     }
   }, [activeLevelId, previewNode, support])
 
-  if (!activeLevelId || !placement) return null
+  if (!activeLevelId || !placement || !ghost) return null
 
   return (
     <LevelOffsetGroup>

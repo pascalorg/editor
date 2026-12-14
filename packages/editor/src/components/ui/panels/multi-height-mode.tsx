@@ -33,6 +33,7 @@ function wallFollowsLevelPatch(wall: WallNode, nodes: Record<string, AnyNode>): 
     wall.parentId != null &&
     terrainSupportLift(nodes, wall.parentId, wall.start[0], wall.start[1]) != null
   return {
+    top: undefined,
     height: undefined,
     supportOffset: undefined,
     ...(wall.supportSlabId === GROUND_SUPPORT_ID && !terrainSupported

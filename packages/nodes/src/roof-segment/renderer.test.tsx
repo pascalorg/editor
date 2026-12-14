@@ -8,9 +8,9 @@ import {
   sceneRegistry,
   useScene,
 } from '@pascal-app/core'
-import { RoofSystem } from '@pascal-app/viewer'
+import { RoofSystem, useViewer } from '@pascal-app/viewer'
 import { act, create } from '@react-three/test-renderer'
-import type { Mesh } from 'three'
+import type { Mesh, MeshStandardMaterial } from 'three'
 import RoofSegmentRenderer from './renderer'
 
 globalThis.requestAnimationFrame ??= () => 0
@@ -54,6 +54,7 @@ test('a painted segment whose renderer mounts after the scene-load pass still bu
   // The roof system consumes the load-time dirty mark before the lazily
   // loaded segment renderer has registered its mesh.
   const renderer = await create(<RoofSystem />)
+  const oldTextures = useViewer.getState().textures
   try {
     await renderer.advanceFrames(2, 1 / 60)
     await act(async () => {
@@ -68,8 +69,15 @@ test('a painted segment whose renderer mounts after the scene-load pass still bu
     const mesh = sceneRegistry.nodes.get(segment.id) as Mesh
     expect(mesh.geometry.userData.placeholder).toBeUndefined()
     expect(mesh.geometry.getAttribute('position').count).toBeGreaterThan(3)
+    const geometry = mesh.geometry
+    await act(async () => {
+      useViewer.setState({ textures: false })
+    })
+    expect((mesh.material as MeshStandardMaterial[])[3]!.color.getHexString()).toBe('5d6164')
+    expect(mesh.geometry).toBe(geometry)
   } finally {
     await renderer.unmount()
+    useViewer.setState({ textures: oldTextures })
   }
 })
 

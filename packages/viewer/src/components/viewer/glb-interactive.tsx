@@ -28,6 +28,7 @@ import {
   Vector3,
 } from 'three'
 import { useShallow } from 'zustand/react/shallow'
+import { notifyLampFeeds } from '../../lib/daylight/room-scene'
 import { SCENE_LAYER } from '../../lib/layers'
 import {
   decorateProceduralEmission,
@@ -379,6 +380,8 @@ function regWeight(reg: GlbLightReg, selectedLevelId: string | null, levelMode: 
 }
 
 function GlbItemLights({ regs }: { regs: GlbLightReg[] }) {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new baked feed is a photometry event
+  useEffect(notifyLampFeeds, [regs])
   return (
     <PooledLights<GlbLightReg>
       getLights={() => regs}

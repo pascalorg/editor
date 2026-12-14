@@ -23,12 +23,14 @@ import {
   useLiveTransforms,
   useRegistry,
   useScene,
+  useSceneNodeSelector,
 } from '@pascal-app/core'
 import {
   type ColorPreset,
   createDefaultMaterial,
   createSurfaceRoleMaterial,
   materialCastsShadow,
+  notifyRoomMaterialsChanged,
   type RenderShading,
   resolveMaterialRef,
   resolveSlotDefaultMaterial,
@@ -1371,8 +1373,8 @@ export const ElevatorRenderer = ({
     () => (liveOverrides ? ({ ...node, ...liveOverrides } as ElevatorNode) : node),
     [liveOverrides, node],
   )
-  const levelContextNodes = useScene(
-    useShallow((state) => getElevatorLevelContextNodes(renderNode, state.nodes)),
+  const levelContextNodes = useSceneNodeSelector(
+    useShallow((nodes) => getElevatorLevelContextNodes(renderNode, nodes)),
   )
   const materials = useMemo(
     () =>
@@ -1391,6 +1393,10 @@ export const ElevatorRenderer = ({
     },
     [materials, textures],
   )
+  // biome-ignore lint/correctness/useExhaustiveDependencies: publish after React installs the replacement materials.
+  useLayoutEffect(() => {
+    if (ref.current) notifyRoomMaterialsChanged(ref.current)
+  }, [materials])
   const {
     CAB_MATERIAL,
     GLASS_MATERIAL,

@@ -1,7 +1,7 @@
 'use client'
 
 import { EDITOR_LAYER } from '@pascal-app/editor'
-import { buildDoorPreviewMesh } from '@pascal-app/viewer'
+import { buildDoorPreviewMesh, disposeObject3DResources } from '@pascal-app/viewer'
 import { useEffect, useMemo } from 'react'
 import { applyGhost } from '../shared/ghost-materials'
 import type { DoorNode } from './schema'
@@ -27,8 +27,10 @@ const DoorPreview = ({
 }) => {
   const mesh = useMemo(() => {
     const m = buildDoorPreviewMesh(node)
-    // The placement parent already applies the body offset; keep host context for depth.
-    m.position.z = node.position[2]
+    // The mesh builder poses the opening in its wall; the family preview group already
+    // supplies that whole frame, so the ghost itself stays at the node origin.
+    m.position.set(0, 0, 0)
+    m.rotation.set(0, 0, 0)
     m.layers.set(EDITOR_LAYER)
     return m
   }, [node])
@@ -37,17 +39,8 @@ const DoorPreview = ({
   // its cleanup only disposes the clones it made.
   useEffect(() => applyGhost(mesh, { invalid, valid }), [mesh, invalid, valid])
 
-  // Geometry is freshly built per `mesh` and owned here — dispose it only
-  // when the mesh itself is replaced/unmounted, never on an `invalid` toggle.
-  useEffect(
-    () => () => {
-      mesh.traverse((obj) => {
-        const m = obj as { geometry?: { dispose: () => void } }
-        m.geometry?.dispose()
-      })
-    },
-    [mesh],
-  )
+  // Release leased plain buffers and owned hitbox/cutout geometries when replaced/unmounted.
+  useEffect(() => () => disposeObject3DResources(mesh), [mesh])
 
   return <primitive object={mesh} />
 }

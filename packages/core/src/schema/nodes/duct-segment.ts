@@ -1,6 +1,7 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import { PortLinks } from '../port-link'
 import { HangerOverrides } from './hanger-overrides'
 
 /**
@@ -18,6 +19,7 @@ import { HangerOverrides } from './hanger-overrides'
  * builder converts to meters for the cylinder radius.
  */
 export const DuctSegmentNode = BaseNode.extend({
+  links: PortLinks,
   id: objectId('duct-segment'),
   type: nodeType('duct-segment'),
   // Polyline path in level-local meters. Minimum two points (start, end).

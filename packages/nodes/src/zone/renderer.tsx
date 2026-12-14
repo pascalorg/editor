@@ -6,7 +6,7 @@ import {
   polygonInteriorPoint,
   useLiveNodeOverrides,
   useRegistry,
-  useScene,
+  useSceneNodeSelector,
   type ZoneFloorScript,
   type ZoneNode,
 } from '@pascal-app/core'
@@ -89,7 +89,7 @@ export const ZoneRenderer = ({ node }: { node: ZoneNode }) => {
  * top. A room with no plate has no floor for it to stand on.
  */
 function FloorScriptModel({ node, script }: { node: ZoneNode; script: ZoneFloorScript }) {
-  const surface = useScene((state) => floorScriptSurface(state.nodes, node.id))
+  const surface = useSceneNodeSelector((nodes) => floorScriptSurface(nodes, node.id))
   if (surface === null) return null
   return (
     <group position-y={surface + FLOOR_SCRIPT_LIFT}>
@@ -110,7 +110,7 @@ function ZoneVisuals({ node }: { node: ZoneNode }) {
 
   // The selector returns the unit node itself, so only edits to that unit
   // or its membership re-render this zone.
-  const unit = useScene((s) => owningUnitForZone(node, (id) => s.nodes[id]))
+  const unit = useSceneNodeSelector((nodes) => owningUnitForZone(node, (id) => nodes[id]))
   const tintColor = unit?.color ?? node.color
 
   const floorShape = useMemo(

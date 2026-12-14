@@ -1,9 +1,26 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server'
-import { SlabNode, WallNode, ZoneNode } from '@pascal-app/core/schema'
+import {
+  type GeometryContext,
+  nodeRegistry,
+  registerNode,
+  resolveCeilingHeight,
+  worldPose,
+} from '@pascal-app/core'
+import {
+  type AnyNode,
+  CeilingNode,
+  LevelNode,
+  MeasurementNode,
+  SlabNode,
+  UnitNode,
+  WallNode,
+  ZoneNode,
+} from '@pascal-app/core/schema'
 import { SceneBridge } from '../bridge/scene-bridge'
 import { registerMeasure } from './measure'
+import { resolveNodeWorldPoint } from './node-world-point'
 
 describe('measure', () => {
   let client: Client
@@ -137,6 +154,91 @@ describe('measure', () => {
     })
     const parsed = JSON.parse((result.content as Array<{ type: string; text: string }>)[0]!.text)
     expect(parsed.areaSqMeters).toBeCloseTo(16, 5)
+  })
+
+  test('measures an empty unit at the root at the site origin', async () => {
+    const level = Object.values(bridge.getNodes()).find((n) => n.type === 'level')!
+    const wall = WallNode.parse({ start: [10, 0], end: [12, 0] })
+    bridge.createNode(wall, level.id)
+    const unit = UnitNode.parse({})
+    bridge.createNode(unit)
+    expect(bridge.getNodes()[unit.id]?.parentId).toBeNull()
+
+    const result = await client.callTool({
+      name: 'measure',
+      arguments: { fromId: unit.id, toId: wall.id },
+    })
+    expect(result.isError).toBeFalsy()
+    const parsed = JSON.parse((result.content as Array<{ type: string; text: string }>)[0]!.text)
+    expect(parsed.fromPoint).toEqual([0, 0, 0])
+    expect(parsed.distanceMeters).toBeCloseTo(11, 5)
+  })
+
+  test('a feature anchor reads the scene with its `children`-only links filled in', () => {
+    const restore = nodeRegistry._snapshot()
+    try {
+      // The ceiling's centre at its height, as the ceiling definition contributes it.
+      registerNode({
+        kind: 'ceiling',
+        schemaVersion: 1,
+        schema: CeilingNode,
+        capabilities: {},
+        measurement: {
+          features: (node: AnyNode, ctx: GeometryContext) => [
+            {
+              id: 'ceiling:center',
+              label: 'Ceiling center',
+              snapKind: 'center',
+              geometry: {
+                kind: 'point',
+                point: [2, resolveCeilingHeight(node as CeilingNode, ctx.sceneNodes ?? {}), 2],
+              },
+            },
+          ],
+        },
+      } as never)
+      // A 3 m storey on a base plate raised 1 m; the plate and the height-less ceiling over it
+      // are linked to the level only through `children`.
+      const square: [number, number][] = [
+        [0, 0],
+        [4, 0],
+        [4, 4],
+        [0, 4],
+      ]
+      const ceiling = CeilingNode.parse({ parentId: null, polygon: square })
+      const plate = SlabNode.parse({
+        parentId: null,
+        polygon: square,
+        plateRole: 'base',
+        elevation: 1,
+        floorHeight: 1,
+        thickness: 0.2,
+      })
+      const level = LevelNode.parse({
+        level: 0,
+        height: 3,
+        parentId: null,
+        children: [plate.id, ceiling.id],
+      })
+      const centre = {
+        kind: 'feature',
+        reference: { nodeId: ceiling.id, featureId: 'ceiling:center' },
+        fallback: [0, 0, 0],
+      }
+      const anchored = MeasurementNode.parse({
+        parentId: level.id,
+        measurement: { kind: 'distance', points: [centre, centre] },
+      })
+      const nodes = Object.fromEntries(
+        [level, plate, ceiling, anchored].map((node) => [node.id, node]),
+      ) as Record<string, AnyNode>
+      const resolved = resolveNodeWorldPoint(anchored.id, nodes)
+      expect(resolved?.approximate).toBeUndefined()
+      // The ceiling clamps over the raised plate: 3.94 m above the level, not the plate-less 2.99 m.
+      expect(resolved!.point[1] - worldPose(level.id, nodes)!.position[1]).toBeCloseTo(3.94, 6)
+    } finally {
+      restore()
+    }
   })
 
   test('errors on unknown id', async () => {

@@ -1,4 +1,4 @@
-import { type AnyNodeId, type SlabNode, usePascalI18n, useScene } from '@pascal-app/core'
+import { type AnyNodeId, type SlabNode, usePascalI18n, useSceneNodeSelector } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import Image from 'next/image'
 import { memo, useCallback, useState } from 'react'
@@ -22,8 +22,8 @@ export const SlabTreeNode = memo(function SlabTreeNode({
 }: SlabTreeNodeProps) {
   const i18n = usePascalI18n()
   const [isEditing, setIsEditing] = useState(false)
-  const isVisible = useScene((s) => s.nodes[nodeId]?.visible !== false)
-  const polygon = useScene((s) => (s.nodes[nodeId] as SlabNode | undefined)?.polygon ?? [])
+  const isVisible = useSceneNodeSelector((nodes) => nodes[nodeId]?.visible !== false)
+  const polygon = useSceneNodeSelector((nodes) => (nodes[nodeId] as SlabNode | undefined)?.polygon ?? [])
   const isSelected = useViewer((state) => state.selection.selectedIds.includes(nodeId))
   const isHovered = useViewer((state) => state.hoveredId === nodeId)
   const setSelection = useViewer((state) => state.setSelection)
@@ -31,10 +31,10 @@ export const SlabTreeNode = memo(function SlabTreeNode({
   const unit = useViewer((state) => state.unit)
   // A base plate is one footprint's "Floor & foundation": listed by the
   // footprint's name ("Shared floor", "Lanai floor"), opening that panel.
-  const footprint = useScene((s) => {
-    const node = s.nodes[nodeId]
+  const footprint = useSceneNodeSelector((nodes) => {
+    const node = nodes[nodeId]
     return node?.type === 'slab' && node.plateRole === 'base'
-      ? localizedFloorFootprintName(s.nodes, node, i18n)
+      ? localizedFloorFootprintName(nodes, node, i18n)
       : null
   })
 

@@ -1,4 +1,9 @@
-import { CABINET_METRIC_DEFAULTS, type CabinetModuleNode, type CabinetNode } from '@pascal-app/core'
+import {
+  CABINET_METRIC_DEFAULTS,
+  type CabinetModuleNode,
+  type CabinetNode,
+  randomId,
+} from '@pascal-app/core'
 
 type CabinetStackOwner = CabinetNode | CabinetModuleNode
 
@@ -52,7 +57,6 @@ export type CabinetDoorType = (typeof CABINET_DOOR_TYPES)[number]
 
 export type CabinetCompartment = NonNullable<CabinetStackOwner['stack']>[number]
 
-let compartmentIdCounter = 0
 const DEFAULT_SHELF_COUNT = 2
 const DEFAULT_MIN_COMPARTMENT_HEIGHT = 0.1
 
@@ -113,10 +117,7 @@ export function isCooktopCompartmentType(
 }
 
 function makeId() {
-  if (typeof crypto !== 'undefined' && crypto.randomUUID) {
-    return `cc_${crypto.randomUUID().slice(0, 8)}`
-  }
-  return `cc_${(compartmentIdCounter++).toString(36)}`
+  return `cc_${randomId(8)}`
 }
 
 export function defaultDoorType(width: number): CabinetDoorType {

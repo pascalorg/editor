@@ -1,4 +1,4 @@
-import { type AnyNodeId, emitter, useScene, usePascalI18n } from '@pascal-app/core'
+import { type AnyNodeId, emitter, useScene, useSceneNodeSelector, usePascalI18n } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { Camera, Eye, EyeOff, Trash2 } from 'lucide-react'
 import { memo, useState } from 'react'
@@ -17,8 +17,8 @@ export const TreeNodeActions = memo(function TreeNodeActions({ nodeId }: TreeNod
   const [open, setOpen] = useState(false)
   const updateNode = useScene((state) => state.updateNode)
   const updateNodes = useScene((state) => state.updateNodes)
-  const isVisible = useScene((s) => s.nodes[nodeId]?.visible !== false)
-  const hasCamera = useScene((s) => !!(s.nodes[nodeId] as any)?.camera)
+  const isVisible = useSceneNodeSelector((nodes) => nodes[nodeId]?.visible !== false)
+  const hasCamera = useSceneNodeSelector((nodes) => !!(nodes[nodeId] as any)?.camera)
 
   const toggleVisibility = (e: React.MouseEvent) => {
     e.stopPropagation()

@@ -43,6 +43,8 @@ type NodeActionMenuProps = {
    * registry cannot find.
    */
   children?: ReactNode
+  /** What the menu acts on, lower case ("column"): Move, Duplicate and Delete name it. */
+  subject?: string
   /** Tooltip / accessible name of the delete button. */
   deleteLabel?: string
   /** Shows the delete button greyed out, its tooltip saying why. */
@@ -66,6 +68,7 @@ export function NodeActionMenu({
   onPointerEnter,
   onPointerLeave,
   children,
+  subject,
   deleteLabel,
   deleteDisabledReason,
 }: NodeActionMenuProps) {
@@ -89,7 +92,15 @@ export function NodeActionMenu({
       )}
       {onMove && (
         <ActionMenuButton
-          label={i18n._({ id: 'editor.nodeActionMenu.move', message: 'Move' })}
+          label={
+            subject
+              ? i18n._({
+                  id: 'editor.nodeActionMenu.moveKind',
+                  message: 'Move {kind}',
+                  values: { kind: subject },
+                })
+              : i18n._({ id: 'editor.nodeActionMenu.move', message: 'Move' })
+          }
           onClick={onMove}
         >
           <Move className="h-4 w-4" />
@@ -152,7 +163,15 @@ export function NodeActionMenu({
       {children}
       {onDuplicate && (
         <ActionMenuButton
-          label={i18n._({ id: 'editor.nodeActionMenu.duplicate', message: 'Duplicate' })}
+          label={
+            subject
+              ? i18n._({
+                  id: 'editor.nodeActionMenu.duplicateKind',
+                  message: 'Duplicate {kind}',
+                  values: { kind: subject },
+                })
+              : i18n._({ id: 'editor.nodeActionMenu.duplicate', message: 'Duplicate' })
+          }
           onClick={onDuplicate}
         >
           <Copy className="h-4 w-4" />
@@ -172,7 +191,16 @@ export function NodeActionMenu({
           disabled={!!deleteDisabledReason}
           disabledReason={deleteDisabledReason}
           keys={['Delete / Backspace']}
-          label={deleteLabel ?? i18n._({ id: 'editor.nodeActionMenu.delete', message: 'Delete' })}
+          label={
+            deleteLabel ??
+            (subject
+              ? i18n._({
+                  id: 'editor.nodeActionMenu.deleteKind',
+                  message: 'Delete {kind}',
+                  values: { kind: subject },
+                })
+              : i18n._({ id: 'editor.nodeActionMenu.delete', message: 'Delete' }))
+          }
           onClick={onDelete}
         >
           <Trash2 className="h-4 w-4" />

@@ -23,10 +23,13 @@ import {
   plateDoorwayCuts,
   plateFinishKey,
   plateLevelContext,
+  plateSideRuns,
   roomFinishRole,
 } from './plate-surface'
 import { area, containsPoint, intersection, union } from './polygon-boolean'
 import { reconcileSceneStructure } from './structure-reconcile'
+import { encodeTerrainField } from './terrain-codec'
+import { createTerrainField, quantize } from './terrain-field'
 
 const WOOD = 'library:wood-woodplank48'
 const TILE = 'library:flooring-tiles3'
@@ -532,4 +535,317 @@ test('a plate edge a hair off the wall face leaves no sliver across the doorway'
   ])
   const top = computePlateSurfacePartition(band, context)!.cells.flatMap((cell) => cell.polygons)
   expect(area(intersection(top, doorway))).toBe(0)
+})
+
+test('fillToTerrain underpinning extends its clip to terrain even when the plate edge is 0.1 mm inside face tolerance', () => {
+  clearPlateSurfaceCaches()
+  const terrain = createTerrainField({ cols: 9, rows: 9, spacing: 1, origin: [-2, -2] })
+  terrain.heights.fill(quantize(terrain, -0.1))
+  const building = BuildingNode.parse({
+    id: 'building_stem_terrain',
+    parentId: 'site_stem_terrain',
+    children: ['level_stem_terrain'],
+  })
+  const level = LevelNode.parse({
+    id: 'level_stem_terrain',
+    parentId: building.id,
+    level: 0,
+    children: ['slab_stem_terrain', 'wall_stem_terrain'],
+  })
+  const site = SiteNode.parse({
+    id: 'site_stem_terrain',
+    children: [building.id],
+    terrain: encodeTerrainField(terrain),
+  })
+  const wallEdgeZ = -0.1
+  // Plate edge sits 0.1 mm inside the wall outer face (-0.1), within FACE_MATCH_TOL.
+  const plate = SlabNode.parse({
+    id: 'slab_stem_terrain',
+    parentId: level.id,
+    boundary: 'auto',
+    plateRole: 'base',
+    elevation: 0.2,
+    thickness: 0.1,
+    foundation: { type: 'solid' },
+    polygon: [
+      [0, wallEdgeZ + 1e-4],
+      [4, wallEdgeZ + 1e-4],
+      [4, 3],
+      [0, 3],
+    ],
+  })
+  const facade = {
+    ...wall('wall_stem_terrain', [1, 0], [3, 0]),
+    parentId: level.id,
+    underpinning: { rim: 0.02, stem: 0.14 },
+    fillToTerrain: true,
+  }
+  const nodes: Record<string, AnyNode> = {
+    [site.id]: site,
+    [building.id]: building,
+    [level.id]: level,
+    [plate.id]: plate,
+    [facade.id]: facade,
+  }
+  const partition = computePlateSurfacePartition(
+    plate,
+    plateLevelContext(level, (id) => nodes[id]),
+  )!
+  const underpinned = partition.sides.filter((side) => side.underpinning)
+  expect(underpinned.length).toBeGreaterThanOrEqual(1)
+  for (const side of underpinned) {
+    expect(side.underpinning?.top).toBeCloseTo(0.2, 6)
+    expect(side.underpinning?.bottom).toBeCloseTo(-0.1, 6)
+  }
+
+  // Sculpting terrain lower invalidates the memoised partition signature.
+  const lower = createTerrainField({ cols: 9, rows: 9, spacing: 1, origin: [-2, -2] })
+  lower.heights.fill(quantize(lower, -0.35))
+  const loweredNodes: Record<string, AnyNode> = {
+    ...nodes,
+    [site.id]: SiteNode.parse({ ...site, terrain: encodeTerrainField(lower) }),
+  }
+  const updated = computePlateSurfacePartition(
+    plate,
+    plateLevelContext(level, (id) => loweredNodes[id]),
+  )!
+  const updatedUnderpinned = updated.sides.filter((side) => side.underpinning)
+  expect(
+    updatedUnderpinned.some((side) => Math.abs((side.underpinning?.bottom ?? 0) + 0.35) < 1e-4),
+  ).toBe(true)
+})
+
+test('upper-storey plate context includes sibling levels so ground terrain does not extend upper-storey stems', () => {
+  clearPlateSurfaceCaches()
+  const field = createTerrainField({ cols: 9, rows: 9, spacing: 1, origin: [-2, -2] })
+  field.heights.fill(quantize(field, -0.5))
+  const ground = LevelNode.parse({ id: 'level_0', parentId: 'building_1', level: 0, height: 3 })
+  const upper = LevelNode.parse({ id: 'level_1', parentId: 'building_1', level: 1, height: 3 })
+  const building = BuildingNode.parse({
+    id: 'building_1',
+    parentId: 'site_1',
+    children: [ground.id, upper.id],
+  })
+  const site = SiteNode.parse({
+    id: 'site_1',
+    children: [building.id],
+    terrain: encodeTerrainField(field),
+  })
+  const wallEdgeZ = -0.1
+  const plate = SlabNode.parse({
+    id: 'slab_upper',
+    parentId: upper.id,
+    boundary: 'auto',
+    plateRole: 'base',
+    elevation: 0.2,
+    thickness: 0.1,
+    foundation: { type: 'solid' },
+    polygon: [
+      [0, wallEdgeZ + 1e-4],
+      [4, wallEdgeZ + 1e-4],
+      [4, 3],
+      [0, 3],
+    ],
+  })
+  const facade = {
+    ...WallNode.parse({
+      id: 'wall_upper_terrain',
+      parentId: upper.id,
+      start: [1, 0],
+      end: [3, 0],
+      thickness: 0.2,
+      height: 2.5,
+    }),
+    underpinning: { rim: 0.02, stem: 0.14 },
+    fillToTerrain: true,
+  }
+  upper.children = [plate.id, facade.id]
+  const nodes: Record<string, AnyNode> = {
+    [site.id]: site,
+    [building.id]: building,
+    [ground.id]: ground,
+    [upper.id]: upper,
+    [plate.id]: plate,
+    [facade.id]: facade,
+  }
+
+  const partition = computePlateSurfacePartition(
+    plate,
+    plateLevelContext(upper, (id) => nodes[id]),
+  )!
+  const underpinned = partition.sides.filter((side) => side.underpinning)
+  expect(underpinned.length).toBeGreaterThanOrEqual(1)
+  // Upper-storey fixed stem bottom is 0.2 - 0.02 - 0.14 = 0.04; ground terrain (-0.5) must NOT apply.
+  for (const side of underpinned) {
+    expect(side.underpinning?.top).toBeCloseTo(0.2, 6)
+    expect(side.underpinning?.bottom).toBeCloseTo(0.04, 6)
+  }
+})
+
+test('split plate intervals interpolate wall edge 0.25m terrain samples instead of re-sampling off-grid', () => {
+  clearPlateSurfaceCaches()
+  const field = createTerrainField({ cols: 9, rows: 9, spacing: 0.5, origin: [-2, -2] })
+  // Flat at -0.1 for x <= 1.0, drops to -0.5 for x >= 1.5 (break across [1.0, 1.5] spanning 0.25m steps).
+  for (let r = 0; r < field.rows; r += 1) {
+    for (let c = 0; c < field.cols; c += 1) {
+      const wx = field.origin[0] + c * field.spacing
+      field.heights[r * field.cols + c] = quantize(field, wx <= 1.0 + 1e-6 ? -0.1 : -0.5)
+    }
+  }
+  const level = LevelNode.parse({ id: 'level_1', parentId: 'building_1', level: 0 })
+  const building = BuildingNode.parse({
+    id: 'building_1',
+    parentId: 'site_1',
+    children: [level.id],
+  })
+  const site = SiteNode.parse({
+    id: 'site_1',
+    children: [building.id],
+    terrain: encodeTerrainField(field),
+  })
+  // Wall starts at x=0 and ends at x=2 -> wall edge samples at x = 0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0.
+  const facade = {
+    ...wall('wall_split_grid', [0, 0], [2, 0]),
+    underpinning: { rim: 0.02, stem: 0.14 },
+    fillToTerrain: true,
+  }
+  // Plate starts at x=1.1 (off the wall's 0.25m grid) inside [1.0, 1.25].
+  const plate = SlabNode.parse({
+    id: 'slab_split_grid',
+    parentId: level.id,
+    boundary: 'auto',
+    plateRole: 'base',
+    elevation: 0.2,
+    thickness: 0.1,
+    foundation: { type: 'solid' },
+    polygon: [
+      [1.1, -0.1 + 1e-4],
+      [2, -0.1 + 1e-4],
+      [2, 2],
+      [1.1, 2],
+    ],
+  })
+  level.children = [facade.id, plate.id]
+  const nodes: Record<string, AnyNode> = {
+    [site.id]: site,
+    [building.id]: building,
+    [level.id]: level,
+    [facade.id]: facade,
+    [plate.id]: plate,
+  }
+
+  const partition = computePlateSurfacePartition(
+    plate,
+    plateLevelContext(level, (id) => nodes[id]),
+  )!
+  const firstSplitPiece = partition.sides.find(
+    (side) => side.underpinning && Math.min(side.start[0], side.end[0]) <= 1.1001,
+  )
+  expect(firstSplitPiece).toBeDefined()
+  // Wall samples bottom at x=1.0 -> -0.18? (bilinear height at x=1.0 is -0.1, at x=1.25 is -0.3) -> linear at x=1.1 is -0.1 + 0.4*(-0.3 - -0.1) = -0.18!
+  const endAtSplit =
+    firstSplitPiece!.start[0] < firstSplitPiece!.end[0]
+      ? firstSplitPiece!.underpinning!.bottomStart!
+      : firstSplitPiece!.underpinning!.bottomEnd!
+  expect(endAtSplit).toBeCloseTo(-0.18, 2)
+  // Interval must align cleanly with the next wall station x = 1.25 rather than 1.1 + 0.25 = 1.35.
+  const otherX = Math.max(firstSplitPiece!.start[0], firstSplitPiece!.end[0])
+  expect(otherX).toBeCloseTo(1.25, 4)
+})
+
+test('sloped terrain-extended underpinning retains exposed plate side wedge below the higher slope endpoint', () => {
+  clearPlateSurfaceCaches()
+  const field = createTerrainField({ cols: 9, rows: 9, spacing: 1, origin: [-2, -2] })
+  // Sloped across x=1..2 from y=0.1 down to y=-0.3.
+  for (let r = 0; r < field.rows; r += 1) {
+    for (let c = 0; c < field.cols; c += 1) {
+      const wx = field.origin[0] + c * field.spacing
+      const h = wx <= 1 ? 0.1 : wx >= 2 ? -0.3 : 0.1 - 0.4 * (wx - 1)
+      field.heights[r * field.cols + c] = quantize(field, h)
+    }
+  }
+  const level = LevelNode.parse({ id: 'level_1', parentId: 'building_1', level: 0 })
+  const building = BuildingNode.parse({
+    id: 'building_1',
+    parentId: 'site_1',
+    children: [level.id],
+  })
+  const site = SiteNode.parse({
+    id: 'site_1',
+    children: [building.id],
+    terrain: encodeTerrainField(field),
+  })
+  const facade = {
+    ...wall('wall_slope_wedge', [1, 0], [2, 0]),
+    underpinning: { rim: 0.02, stem: 0.14 }, // fixed bottom = 0.04
+    fillToTerrain: true,
+  }
+  // Thick plate drops down to -0.2 (so between y=-0.2 and y=0.04 at the high x=1 end, plate side must stay exposed above -0.2 up to stem bottom).
+  const plate = SlabNode.parse({
+    id: 'slab_thick_wedge',
+    parentId: level.id,
+    boundary: 'auto',
+    plateRole: 'base',
+    elevation: 0.2,
+    thickness: 0.4,
+    foundation: { type: 'solid' },
+    polygon: [
+      [1, -0.1 + 1e-4],
+      [2, -0.1 + 1e-4],
+      [2, 2],
+      [1, 2],
+    ],
+  })
+  level.children = [facade.id, plate.id]
+  const nodes: Record<string, AnyNode> = {
+    [site.id]: site,
+    [building.id]: building,
+    [level.id]: level,
+    [facade.id]: facade,
+    [plate.id]: plate,
+  }
+
+  const partition = computePlateSurfacePartition(
+    plate,
+    plateLevelContext(level, (id) => nodes[id]),
+  )!
+  const wedgeSides = partition.sides.filter(
+    (side) => side.role === 'edge' && side.topStart !== undefined && side.topEnd !== undefined,
+  )
+  expect(wedgeSides.length).toBeGreaterThan(0)
+  // At x=1.0..1.25, stem bottom slopes from 0.04 down toward -0.06, strictly above slab bottom (-0.2), leaving topStart != topEnd!
+  expect(wedgeSides.some((s) => Math.abs((s.topStart ?? 0) - (s.topEnd ?? 0)) > 1e-3)).toBe(true)
+
+  // Thickness 0.35m (bottom = -0.15) crosses the sloping stem strictly between terrain stations x=1.5 (-0.10) and x=1.75 (-0.20) at x=1.625.
+  // Both halves of [1.5, 1.75] must retain underpinning metadata so clipPlateTerrainFill clips the covered [1.625, 1.75] skirt strip.
+  const crossPlate = SlabNode.parse({
+    ...plate,
+    id: 'slab_cross_mid',
+    thickness: 0.35,
+  })
+  level.children = [facade.id, crossPlate.id]
+  const crossNodes: Record<string, AnyNode> = {
+    [site.id]: site,
+    [building.id]: building,
+    [level.id]: level,
+    [facade.id]: facade,
+    [crossPlate.id]: crossPlate,
+  }
+  const crossPartition = computePlateSurfacePartition(
+    crossPlate,
+    plateLevelContext(level, (id) => crossNodes[id]),
+  )!
+  const runs = plateSideRuns(crossPartition, [1, -0.1 + 1e-4], [2, -0.1 + 1e-4])
+  const exposedRun = runs.find(
+    (run) => Math.abs(run.t0 - 0.5) < 1e-4 && Math.abs(run.t1 - 0.625) < 1e-4,
+  )
+  const coveredRun = runs.find(
+    (run) => Math.abs(run.t0 - 0.625) < 1e-4 && Math.abs(run.t1 - 0.75) < 1e-4,
+  )
+  expect(exposedRun?.role).toBe('edge')
+  expect(exposedRun?.underpinning).toBeDefined()
+  expect(coveredRun?.role).toBe('hidden')
+  expect(coveredRun?.underpinning).toBeDefined()
+  expect(coveredRun?.underpinning?.bottomStart).toBeCloseTo(-0.15, 3)
+  expect(coveredRun?.underpinning?.bottomEnd).toBeCloseTo(-0.2, 3)
 })

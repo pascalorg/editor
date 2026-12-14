@@ -1,8 +1,10 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  changedNodeKeys,
   isDerivedNode,
   type LevelNode,
+  nodeQueryOrder,
   nodeRegistry,
   type RevealConfig,
   type RevealPlanPoint,
@@ -118,6 +120,45 @@ function candidateOf(
   }
 }
 
+/** Preserve `targetNodes` iteration order for a small changed-id set without enumerating the scene. */
+function orderedChangedIds(
+  targetNodes: Record<AnyNodeId, AnyNode>,
+  ids: Iterable<string>,
+): Iterable<string> {
+  const present: string[] = []
+  let ordered = true
+  let prevOrder = -1
+  let allIndexed = true
+  for (const id of ids) {
+    if (!targetNodes[id as AnyNodeId]) continue
+    present.push(id)
+    if (allIndexed) {
+      const order = nodeQueryOrder(targetNodes, id)
+      if (order === undefined) {
+        allIndexed = false
+      } else {
+        if (order < prevOrder) ordered = false
+        prevOrder = order
+      }
+    }
+  }
+  if (present.length <= 1) return present
+  if (allIndexed) {
+    if (!ordered) {
+      present.sort(
+        (a, b) => (nodeQueryOrder(targetNodes, a) ?? 0) - (nodeQueryOrder(targetNodes, b) ?? 0),
+      )
+    }
+    return present
+  }
+  const wanted = new Set(present)
+  const fallback: string[] = []
+  for (const id in targetNodes) {
+    if (wanted.has(id)) fallback.push(id)
+  }
+  return fallback
+}
+
 /**
  * What `commit` stages at `at`: each node it creates whose kind declares a
  * reveal, and the new parts (children declaring none) of each one that
@@ -127,13 +168,17 @@ function candidateOf(
  * candidate carries its room and its place in it (`layoutRevealCandidates`).
  */
 export function commitRevealCandidates(
-  { before, current, author }: SceneCommit,
+  { before, current, author, changedNodeIds }: SceneCommit,
   at: ConstructionRevealLevel,
   firstSeq = 0,
 ): StagedCandidate[] {
   const candidates: StagedCandidate[] = []
   let seq = firstSeq
-  for (const id in current.nodes) {
+  const ids = orderedChangedIds(
+    current.nodes,
+    changedNodeIds ?? changedNodeKeys(before.nodes, current.nodes),
+  )
+  for (const id of ids) {
     if (before.nodes[id as AnyNodeId]) continue
     const node = current.nodes[id as AnyNodeId]
     const candidate =
@@ -170,7 +215,7 @@ export function commitRevealCandidates(
       })
     }
   }
-  layoutRevealCandidates(candidates, current.nodes)
+  if (candidates.length > 0) layoutRevealCandidates(candidates, current.nodes)
   return candidates
 }
 
@@ -459,13 +504,17 @@ function glidesFrom(
  * rooms and walls that hold them.
  */
 export function commitChangeCandidates(
-  { before, current, author }: SceneCommit,
+  { before, current, author, changedNodeIds }: SceneCommit,
   at: ConstructionRevealLevel,
   firstSeq = 0,
 ): ChangeCandidate[] {
   const candidates: ChangeCandidate[] = []
   let seq = firstSeq
-  for (const id in current.nodes) {
+  const ids = orderedChangedIds(
+    current.nodes,
+    changedNodeIds ?? changedNodeKeys(before.nodes, current.nodes),
+  )
+  for (const id of ids) {
     const was = before.nodes[id as AnyNodeId]
     const node = current.nodes[id as AnyNodeId]
     if (!(was && node) || was === node) continue
@@ -539,13 +588,17 @@ const sameValue = (was: unknown, now: unknown) =>
  * owns, the fields it wrote on a node): a wall moved does not make its room's floor rise again.
  */
 export function commitEditCandidates(
-  { before, current, author, derivedWrites }: SceneCommit,
+  { before, current, author, derivedWrites, changedNodeIds }: SceneCommit,
   at: ConstructionRevealLevel,
   firstSeq = 0,
 ): ChangeCandidate[] {
   const candidates: ChangeCandidate[] = []
   let seq = firstSeq
-  for (const id in current.nodes) {
+  const ids = orderedChangedIds(
+    current.nodes,
+    changedNodeIds ?? changedNodeKeys(before.nodes, current.nodes),
+  )
+  for (const id of ids) {
     const was = before.nodes[id as AnyNodeId]
     const node = current.nodes[id as AnyNodeId]
     const derived = derivedWrites?.get(id as AnyNodeId)
@@ -578,24 +631,31 @@ export function commitEditCandidates(
  * its host). Derived construction the reconciler retires is not a deletion the person or the agent made.
  */
 export function commitDeleteCandidates(
-  { before, current, author, derivedWrites }: SceneCommit,
+  { before, current, author, derivedWrites, changedNodeIds }: SceneCommit,
   at: ConstructionRevealLevel,
   firstSeq = 0,
 ): StagedCandidate[] {
   const candidates: StagedCandidate[] = []
   let seq = firstSeq
+  const ids = orderedChangedIds(
+    before.nodes,
+    changedNodeIds ?? changedNodeKeys(before.nodes, current.nodes),
+  )
   // A plate or a ceiling the reconciler owns goes with its room: it plays when the commit takes a
   // wall or a room off its level, and not when the reconciler merely derives it anew.
+  const deletedNodes: AnyNode[] = []
   const goingLevels = new Set<string>()
-  for (const id in before.nodes) {
-    const node = before.nodes[id as AnyNodeId]
-    if (current.nodes[id as AnyNodeId] || !node?.parentId) continue
-    if (nodeRegistry.get(node.type)?.capabilities?.revealLayout) goingLevels.add(node.parentId)
-  }
-  for (const id in before.nodes) {
+  for (const id of ids) {
     if (current.nodes[id as AnyNodeId]) continue
     const node = before.nodes[id as AnyNodeId]
     if (!node) continue
+    deletedNodes.push(node)
+    if (node.parentId && nodeRegistry.get(node.type)?.capabilities?.revealLayout) {
+      goingLevels.add(node.parentId)
+    }
+  }
+  for (const node of deletedNodes) {
+    const id = node.id
     if (isDerivedNode(node)) {
       if (!(node.parentId && goingLevels.has(node.parentId))) continue
     } else if (derivedWrites?.get(id as AnyNodeId) === 'all') continue

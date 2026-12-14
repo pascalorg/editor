@@ -1,6 +1,6 @@
 'use client'
 
-import { type AnyNodeId, emitter, type NodeEvent, sceneRegistry, useScene } from '@pascal-app/core'
+import { emitter, type NodeEvent, sceneRegistry, useNode, useScene } from '@pascal-app/core'
 import { useThree } from '@react-three/fiber'
 import { useEffect } from 'react'
 import { selectionClickAllowed } from '../../lib/pointer-gesture'
@@ -97,7 +97,7 @@ function ViewerOutlineSync() {
   const outliner = useViewer((s) => s.outliner)
   const geometryRevision = useViewer((s) => s.geometryRevision)
   const walkthrough = useViewer((s) => s.walkthroughMode)
-  const nodes = useScene((s) => s.nodes)
+  const hoveredNode = useNode(hoveredId)
 
   useEffect(() => {
     void geometryRevision
@@ -106,7 +106,7 @@ function ViewerOutlineSync() {
     if (walkthrough) {
       if (hoverHighlightMode !== 'point') return
       const highlighted = new Set<string>(pointedIds)
-      const hovered = hoveredId ? nodes[hoveredId as AnyNodeId] : undefined
+      const hovered = hoveredNode
       if (hovered && hovered.type !== 'zone') highlighted.add(hovered.id)
       for (const id of highlighted) {
         const object = sceneRegistry.nodes.get(id)
@@ -118,7 +118,7 @@ function ViewerOutlineSync() {
       const object = sceneRegistry.nodes.get(id)
       if (object) outliner.selectedObjects.push(object)
     }
-    const hovered = hoveredId ? nodes[hoveredId as AnyNodeId] : undefined
+    const hovered = hoveredNode
     if (hovered && hovered.type !== 'zone') {
       const object = sceneRegistry.nodes.get(hovered.id)
       if (object) outliner.hoveredObjects.push(object)
@@ -126,11 +126,10 @@ function ViewerOutlineSync() {
   }, [
     selectedIds,
     externalSelectedIds,
-    hoveredId,
     pointedIds,
     hoverHighlightMode,
     outliner,
-    nodes,
+    hoveredNode,
     geometryRevision,
     walkthrough,
   ])

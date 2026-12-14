@@ -45,7 +45,7 @@ describe('buildBlockGeometry', () => {
     expect(mesh.geometry.userData.blockFaces).toHaveLength(6)
   })
 
-  test('maps topology face slots to geometry groups and material-array entries', () => {
+  test('keeps each face identity on its independently batchable material slot', () => {
     const base = BlockNode.parse({
       name: 'Painted mesh',
       slots: {
@@ -64,23 +64,17 @@ describe('buildBlockGeometry', () => {
       },
     }
     const group = buildBlockGeometry(node)
-    const mesh = group.getObjectByName('block-body')
-
-    expect(mesh).toBeInstanceOf(Mesh)
-    if (!(mesh instanceof Mesh)) return
-    expect(Array.isArray(mesh.material)).toBe(true)
-    expect(mesh.material).toHaveLength(2)
-    expect(mesh.userData.slotIds).toEqual(['body', 'accent'])
-    // One draw group per slot, not per face.
-    expect(mesh.geometry.groups.map((group) => group.materialIndex)).toEqual([0, 1])
+    const meshes = group.children as Mesh[]
+    expect(meshes).toHaveLength(2)
     const slotOf = new Map(node.topology.faces.map((face) => [face.id, face.materialSlot]))
-    for (const range of mesh.geometry.userData.blockFaces as BlockFaceRange[]) {
-      const group = mesh.geometry.groups.find(
-        (candidate) =>
-          range.start >= candidate.start &&
-          range.start + range.count <= candidate.start + candidate.count,
-      )
-      expect(mesh.userData.slotIds[group!.materialIndex!]).toBe(slotOf.get(range.faceId))
+    for (const mesh of meshes) {
+      expect(Array.isArray(mesh.material)).toBe(false)
+      for (const range of mesh.geometry.userData.blockFaces as BlockFaceRange[]) {
+        expect(mesh.userData.slotId).toBe(slotOf.get(range.faceId))
+        expect(range.start + range.count).toBeLessThanOrEqual(
+          mesh.geometry.getAttribute('position').count,
+        )
+      }
     }
   })
 
@@ -224,7 +218,7 @@ describe('buildBlockGeometry', () => {
       expect(
         blockPaint.resolveRole({
           node,
-          hitObject: mesh,
+          hitObject: group.children.find((child) => child.userData.slotId === faceId)!,
           materialIndex: 0,
           ray: new Ray(new Vector3(...origin), new Vector3(...direction)),
         }),
@@ -258,7 +252,7 @@ describe('buildBlockGeometry', () => {
     expect(
       blockPaint.resolveRole({
         node,
-        hitObject: mesh,
+        hitObject: group.children.find((child) => child.userData.slotId === 'front')!,
         materialIndex: 0,
         ray: new Ray(origin, direction),
       }),
@@ -291,110 +285,40 @@ describe('buildBlockGeometry', () => {
     ).toBe(false)
   })
 
-  test('resolves and previews every face assigned to the hit slot', () => {
-    const base = BlockNode.parse({
-      name: 'Preview mesh',
-      slots: { accent: 'library:preset-softwhite' },
-    })
-    const node = {
-      ...base,
-      topology: {
-        ...base.topology,
-        faces: base.topology.faces.map((face, index) => ({
-          ...face,
-          materialSlot: index === 1 || index === 2 ? 'accent' : 'body',
-        })),
-      },
-    }
-    const group = buildBlockGeometry(node)
-    const mesh = group.getObjectByName('block-body')
-
-    expect(mesh).toBeInstanceOf(Mesh)
-    if (!(mesh instanceof Mesh)) return
-    mesh.userData.__fromGeometry = true
-    const role = blockPaint.resolveRole({
-      node,
-      hitObject: mesh,
-      materialIndex: 1,
-      ray: new Ray(new Vector3(0, 10, 0), new Vector3(0, -1, 0)),
-    })
-    expect(role).toBe('accent')
-    expect(Array.isArray(mesh.material)).toBe(true)
-    if (!Array.isArray(mesh.material)) return
-    const previous = mesh.material
-    const previousGroupIndices = mesh.geometry.groups.map((group) => group.materialIndex)
-    const restore = blockPaint.applyPreview({
-      node,
-      role: role!,
-      material: {
-        preset: 'custom',
-        properties: { color: '#c2410c' },
-      },
-      materialPreset: undefined,
-      root: group,
-    })
-
-    expect(restore).toBeFunction()
-    expect(Array.isArray(mesh.material)).toBe(true)
-    if (!Array.isArray(mesh.material)) return
-    expect(mesh.material.slice(0, previous.length)).toEqual(previous)
-    expect(mesh.material).toHaveLength(previous.length + 1)
-    expect(mesh.geometry.groups).toHaveLength(2)
-    expect(mesh.geometry.groups[0]?.materialIndex).toBe(previousGroupIndices[0])
-    expect(mesh.geometry.groups[1]?.materialIndex).toBe(previous.length)
-    restore?.()
-    expect(mesh.material).toBe(previous)
-    expect(mesh.geometry.groups.map((group) => group.materialIndex)).toEqual(previousGroupIndices)
-  })
-
-  test('previews a face slot when textures-off rendering supplies one material', () => {
-    const base = BlockNode.parse({
-      name: 'Textures-off preview mesh',
-      slots: { accent: 'library:preset-softwhite' },
-    })
-    const node = {
-      ...base,
-      topology: {
-        ...base.topology,
-        faces: base.topology.faces.map((face, index) => ({
-          ...face,
-          materialSlot: index === 1 ? 'accent' : 'body',
-        })),
-      },
-    }
-    const group = buildBlockGeometry(node)
-    const mesh = group.getObjectByName('block-body')
-
-    expect(mesh).toBeInstanceOf(Mesh)
-    if (!(mesh instanceof Mesh) || !Array.isArray(mesh.material)) return
-    mesh.userData.__fromGeometry = true
-    const previous = mesh.material[0]!
-    mesh.material = previous
-    const previousGroupIndices = mesh.geometry.groups.map((group) => group.materialIndex)
-
-    const restore = blockPaint.applyPreview({
-      node,
-      role: 'accent',
-      material: {
-        preset: 'custom',
-        properties: { color: '#c2410c' },
-      },
-      materialPreset: undefined,
-      root: group,
-    })
-
-    expect(restore).toBeFunction()
-    expect(Array.isArray(mesh.material)).toBe(true)
-    if (!Array.isArray(mesh.material)) return
-    expect(mesh.material).toHaveLength(3)
-    expect(mesh.material[0]).toBe(previous)
-    expect(mesh.material[1]).toBe(previous)
-    expect(mesh.material[2]).not.toBe(previous)
-    expect(mesh.geometry.groups[1]?.materialIndex).toBe(2)
-    restore?.()
-    expect(mesh.material).toBe(previous)
-    expect(mesh.geometry.groups.map((group) => group.materialIndex)).toEqual(previousGroupIndices)
-  })
+  test.each([true, false])(
+    'previews every face of a slot, other slots untouched (textures %p)',
+    (textures) => {
+      const base = BlockNode.parse({ slots: { accent: '#f5f5f5' } })
+      const faces = base.topology.faces.map((face, i) => ({
+        ...face,
+        materialSlot: i === 1 || i === 2 ? 'accent' : 'body',
+      }))
+      const node = { ...base, topology: { ...base.topology, faces } }
+      const group = buildBlockGeometry(node, undefined, 'rendered', textures)
+      group.traverse((object) => Object.assign(object.userData, { __fromGeometry: true }))
+      const [accent, body] = ['accent', 'body'].map(
+        (slot) => group.children.find((child) => child.userData.slotId === slot) as Mesh,
+      )
+      const ray = new Ray(new Vector3(0, 10, 0), new Vector3(0, -1, 0))
+      expect(blockPaint.resolveRole({ node, hitObject: accent!, materialIndex: 0, ray })).toBe(
+        'accent',
+      )
+      const [previous, other] = [accent!.material, body!.material]
+      const ranges = structuredClone(accent!.geometry.userData.blockFaces)
+      const material = { preset: 'custom' as const, properties: { color: '#c2410c' } }
+      const restore = blockPaint.applyPreview({
+        node,
+        role: 'accent',
+        material,
+        materialPreset: undefined,
+        root: group,
+      })!
+      expect([accent!.material !== previous, body!.material === other]).toEqual([true, true])
+      expect(accent!.geometry.userData.blockFaces).toEqual(ranges)
+      restore()
+      expect(accent!.material).toBe(previous)
+    },
+  )
 
   test('rebuilds the extruded topology into additional face triangles', () => {
     const node = BlockNode.parse({ name: 'Box' })

@@ -1,7 +1,9 @@
 import type { AnyNode, AnyNodeId } from '../schema'
 import { DERIVED_WRITER_TOKEN, type DerivedWriteOptions } from '../store/derived-node-guard'
 import { omitUndefined } from '../utils/omit-undefined'
-import type { NodePatch, SceneNodes } from './structure-kernel'
+import type { FloorPlatePreviewCache } from './floor-plates'
+import type { ExtractedRoom } from './room-graph'
+import type { LevelStructureMetrics, NodePatch, SceneNodes } from './structure-kernel'
 import { reconcileSceneStructure, type StructureIdFactory } from './structure-reconcile'
 
 type StructureStoreLike = {
@@ -38,15 +40,27 @@ export function applyStructureReconciliation(
     levelIds?: string[]
     previousNodes?: SceneNodes
     mintId: StructureIdFactory
+    examinedWallIdsByLevel?: ReadonlyMap<string, ReadonlySet<string>>
+    miterChangedWallIdsByLevel?: ReadonlyMap<string, ReadonlySet<string>>
+    extractedRoomsByLevel?: ReadonlyMap<string, ExtractedRoom[]>
+    floorPreviewCacheByLevel?: Map<string, FloorPlatePreviewCache>
+    onLevelMetrics?: (metrics: LevelStructureMetrics) => void
   },
 ): NodePatch[] {
   const capability: DerivedWriteOptions = { derivedWriter: DERIVED_WRITER_TOKEN }
-  const { patches } = reconcileSceneStructure({
+  const { patches, levelMetrics } = reconcileSceneStructure({
     levelIds: options.levelIds,
     nodes: sceneStore.getState().nodes,
     previousNodes: options.previousNodes,
     mintId: options.mintId,
+    examinedWallIdsByLevel: options.examinedWallIdsByLevel,
+    miterChangedWallIdsByLevel: options.miterChangedWallIdsByLevel,
+    extractedRoomsByLevel: options.extractedRoomsByLevel,
+    floorPreviewCacheByLevel: options.floorPreviewCacheByLevel,
   })
+  if (options.onLevelMetrics && levelMetrics) {
+    for (const metrics of levelMetrics) options.onLevelMetrics(metrics)
+  }
   const state = sceneStore.getState()
   const creates = patches.flatMap((patch) =>
     patch.op === 'create'
@@ -72,7 +86,10 @@ export function applyStructureReconciliation(
   if (deletes.length) {
     // Retiring a derived ceiling must not cascade into the children the kernel
     // just re-parented off it.
-    const hosts = deletes.filter((id) => sceneStore.getState().nodes[id]?.type === 'ceiling')
+    const hosts = deletes.filter((id) => {
+      const node = sceneStore.getState().nodes[id]
+      return node?.type === 'ceiling' && node.children.length > 0
+    })
     if (hosts.length)
       state.updateNodes(
         hosts.map((id) => ({ id, data: { children: [] } as Partial<AnyNode> })),

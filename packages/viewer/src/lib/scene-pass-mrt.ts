@@ -15,6 +15,12 @@ export function sceneLightingMask() {
     importedUnlitMaterial(material) ? 0 : 1,
   )
   const bloomWeight = uniform(1).onObjectUpdate(({ material }) => (isHighlight(material) ? 0 : 1))
+  ;(
+    weight as unknown as { isPascalMaterialInvariantUniform?: boolean }
+  ).isPascalMaterialInvariantUniform = true
+  ;(
+    bloomWeight as unknown as { isPascalMaterialInvariantUniform?: boolean }
+  ).isPascalMaterialInvariantUniform = true
   return vec4(weight, bloomWeight, 0, diffuseColor.a)
 }
 

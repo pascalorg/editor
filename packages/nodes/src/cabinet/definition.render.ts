@@ -11,13 +11,14 @@ import type {
   GroupMoveSnapResult,
   SceneApi,
 } from '@pascal-app/core'
-
 import {
   CABINET_METRIC_DEFAULTS,
   cabinetSlots,
   findLevelAncestorId,
   selectionProxyIdFromMetadata,
 } from '@pascal-app/core'
+import { itemFrame } from '@pascal-app/core/procedural-items'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { findWallOpeningConflicts } from '../shared/wall-opening-clearance'
 import { bakeCabinetAnimationClip } from './animation'
@@ -625,8 +626,9 @@ export const cabinetRenderDefinition: NodeRenderDefinition<typeof CabinetNode> &
 } = {
   kind: 'cabinet',
   extensions: { 'pascal:viewer': { family: 'items' } },
-  schemaVersion: 8,
+  schemaVersion: FAMILY_VERSIONS['cabinet'],
   schema: CabinetNode,
+  frame: itemFrame,
   category: 'furnish',
   surfaceRole: 'joinery',
   defaults: () => ({
@@ -799,8 +801,9 @@ export const cabinetModuleRenderDefinition: NodeRenderDefinition<typeof CabinetM
 } = {
   kind: 'cabinet-module',
   extensions: { 'pascal:viewer': { family: 'items' } },
-  schemaVersion: 5,
+  schemaVersion: FAMILY_VERSIONS['cabinet-module'],
   schema: CabinetModuleNode,
+  frame: itemFrame,
   category: 'furnish',
   surfaceRole: 'joinery',
   defaults: () => ({

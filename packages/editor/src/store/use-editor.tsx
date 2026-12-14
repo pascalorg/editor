@@ -17,9 +17,11 @@ import {
   type Space,
   type StairSurfaceMaterialRole,
   type TerrainVerb,
+  toLibraryMaterialRef,
   useScene,
   type WallSurfaceSide,
 } from '@pascal-app/core'
+import { selectSceneRoot } from '@pascal-app/core/site-placement'
 import { useViewer } from '@pascal-app/viewer'
 import {
   cameraPoseStore,
@@ -42,6 +44,7 @@ import {
 import { hydrationGatedStorage } from '../lib/hydration-gated-storage'
 import {
   type ActivePaintMaterial,
+  hasActivePaintMaterial,
   type PaintableMaterialTarget,
   resolveActivePaintMaterialFromSelection,
   resolvePaintTargetFromSelection,
@@ -75,6 +78,7 @@ import {
   snappingModesFor,
 } from '../lib/snapping-mode'
 import useInteractionScope from './use-interaction-scope'
+import { usePointAsk } from './use-point-ask'
 import {
   clampViewPaneRatio,
   DEFAULT_VIEW_LAYOUT,
@@ -542,6 +546,10 @@ type EditorState = {
   setShowCeilings: (show: boolean) => void
   showRoofCeilings: boolean
   setShowRoofCeilings: (show: boolean) => void
+  // The 3D view draws every frame so ambient motion (wind, fans) keeps playing.
+  // Off, it draws only while something changes. Persisted.
+  keepMotion: boolean
+  setKeepMotion: (keep: boolean) => void
   // Development-only camera debug flag for inspecting underside geometry
   allowUndergroundCamera: boolean
   setAllowUndergroundCamera: (enabled: boolean) => void
@@ -628,6 +636,7 @@ type PersistedEditorLayoutState = Pick<
   | 'showWallsAbove'
   | 'showCeilings'
   | 'showRoofCeilings'
+  | 'keepMotion'
 >
 type PersistedEditorState = PersistedEditorUiState & PersistedEditorLayoutState
 
@@ -668,6 +677,7 @@ export const DEFAULT_PERSISTED_EDITOR_LAYOUT_STATE: PersistedEditorLayoutState =
   showWallsAbove: false,
   showCeilings: false,
   showRoofCeilings: true,
+  keepMotion: false,
 }
 
 const GRID_SNAP_STEPS: GridSnapStep[] = [0.5, 0.25, 0.1, 0.05]
@@ -932,6 +942,7 @@ export function normalizePersistedEditorLayoutState(
     showWallsAbove: state?.showWallsAbove === true,
     showCeilings: state?.showCeilings === true,
     showRoofCeilings: state?.showRoofCeilings !== false,
+    keepMotion: state?.keepMotion === true,
   }
 }
 
@@ -997,10 +1008,10 @@ export function selectDefaultBuildingAndLevel(options: SelectDefaultBuildingAndL
 
   // If no building selected, find the first one from site's children
   if (!buildingNode) {
-    const siteNode = scene.rootNodeIds[0] ? scene.nodes[scene.rootNodeIds[0]] : null
+    const siteNode = selectSceneRoot(useScene.document.byKind('site'), scene.rootNodeIds)
     if (siteNode?.type === 'site') {
       buildingNode =
-        siteNode.children
+        (siteNode.children ?? [])
           .map((childId) => scene.nodes[childId as AnyNodeId])
           .find((node): node is BuildingNode => node?.type === 'building') ?? null
     }
@@ -1079,6 +1090,9 @@ export function takePreviewCameraRestore(): CameraPose | null {
  * (via `noEditing`), so the sculpt tool that would otherwise release the scope
  * on unmount is gone, and a leaked scope is unrecoverable without a reload.
  */
+/** The first material the paint picker shows (Colors → White). */
+const DEFAULT_PAINT_MATERIAL_ID = 'preset-white'
+
 function syncBrushModeScope(mode: Mode): void {
   const scope = useInteractionScope.getState()
   if (mode === 'material-paint') scope.begin({ kind: 'painting' })
@@ -1086,11 +1100,21 @@ function syncBrushModeScope(mode: Mode): void {
   // `isBrushMode` is the same set as the two branches above — kept as one
   // predicate so an added brush mode cannot be handled here and missed there.
   else {
-    scope.endIf((s) => s.kind === 'painting' || s.kind === 'sculpting')
+    scope.endIf((s) => s.kind === 'painting' || s.kind === 'sculpting' || s.kind === 'pointing')
     if (useEditor.getState().terrainSampling) useEditor.getState().setTerrainSampling(false)
   }
+  if (usePointAsk.getState().active) usePointAsk.getState().setActive(false)
   // Erasing and a refused-gesture notice end with the paint session, whatever left it.
   if (mode !== 'material-paint') endPaintSession()
+  // Paint never starts empty-handed: with nothing chosen, the brush holds the
+  // picker's first material, so the first click or drawn region shows paint.
+  else if (!hasActivePaintMaterial(useEditor.getState().activePaintMaterial)) {
+    const editor = useEditor.getState()
+    editor.setActivePaintMaterial({
+      materialPreset: toLibraryMaterialRef(DEFAULT_PAINT_MATERIAL_ID),
+      sourceTarget: editor.activePaintTarget,
+    })
+  }
 }
 
 /**
@@ -1608,6 +1632,8 @@ const useEditor = create<EditorState>()(
       setShowCeilings: (show) => set({ showCeilings: show }),
       showRoofCeilings: DEFAULT_PERSISTED_EDITOR_LAYOUT_STATE.showRoofCeilings,
       setShowRoofCeilings: (show) => set({ showRoofCeilings: show }),
+      keepMotion: DEFAULT_PERSISTED_EDITOR_LAYOUT_STATE.keepMotion,
+      setKeepMotion: (keep) => set({ keepMotion: keep }),
       allowUndergroundCamera: false,
       setAllowUndergroundCamera: (enabled) => set({ allowUndergroundCamera: enabled }),
       show2dVoronoi: false,
@@ -1719,6 +1745,7 @@ const useEditor = create<EditorState>()(
         showWallsAbove: state.showWallsAbove,
         showCeilings: state.showCeilings,
         showRoofCeilings: state.showRoofCeilings,
+        keepMotion: state.keepMotion,
       }),
       skipHydration: true,
     },

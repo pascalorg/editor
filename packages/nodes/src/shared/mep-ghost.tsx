@@ -7,8 +7,7 @@ import type {
   PipeSegmentNode,
 } from '@pascal-app/core'
 import { EDITOR_LAYER } from '@pascal-app/editor'
-import { disposeObject3DResources } from '@pascal-app/viewer'
-import { useEffect, useMemo } from 'react'
+import { usePreviewObject3D } from '@pascal-app/viewer'
 import { type Material, Mesh, MeshBasicMaterial } from 'three'
 import { buildDuctFittingGeometry } from '../duct-fitting/geometry'
 import { buildDuctSegmentGeometry } from '../duct-segment/geometry'
@@ -66,15 +65,14 @@ function ghostify(group: { traverse: (cb: (child: object) => void) => void }, ti
  * renderer normally bakes that in).
  */
 export function FittingGhost({ fitting, tint }: { fitting: DuctFittingNode; tint?: GhostTint }) {
-  const ghost = useMemo(() => {
+  const ghost = usePreviewObject3D(() => {
     const group = buildDuctFittingGeometry(fitting)
     group.position.set(...fitting.position)
     group.rotation.set(fitting.rotation[0], fitting.rotation[1], fitting.rotation[2])
     ghostify(group, tint)
     return group
   }, [fitting, tint])
-  useEffect(() => () => disposeObject3DResources(ghost), [ghost])
-  return <primitive object={ghost} />
+  return ghost ? <primitive object={ghost} /> : null
 }
 
 /**
@@ -83,13 +81,12 @@ export function FittingGhost({ fitting, tint }: { fitting: DuctFittingNode; tint
  * — the same frame the fitting ghosts use.
  */
 export function DuctSegmentGhost({ duct, tint }: { duct: DuctSegmentNode; tint?: GhostTint }) {
-  const ghost = useMemo(() => {
+  const ghost = usePreviewObject3D(() => {
     const group = buildDuctSegmentGeometry(duct)
     ghostify(group, tint)
     return group
   }, [duct, tint])
-  useEffect(() => () => disposeObject3DResources(ghost), [ghost])
-  return <primitive object={ghost} />
+  return ghost ? <primitive object={ghost} /> : null
 }
 
 export function PipeFittingGhost({
@@ -99,23 +96,21 @@ export function PipeFittingGhost({
   fitting: PipeFittingNode
   tint?: GhostTint
 }) {
-  const ghost = useMemo(() => {
+  const ghost = usePreviewObject3D(() => {
     const group = buildPipeFittingGeometry(fitting)
     group.position.set(...fitting.position)
     group.rotation.set(fitting.rotation[0], fitting.rotation[1], fitting.rotation[2])
     ghostify(group, tint)
     return group
   }, [fitting, tint])
-  useEffect(() => () => disposeObject3DResources(ghost), [ghost])
-  return <primitive object={ghost} />
+  return ghost ? <primitive object={ghost} /> : null
 }
 
 export function PipeSegmentGhost({ pipe, tint }: { pipe: PipeSegmentNode; tint?: GhostTint }) {
-  const ghost = useMemo(() => {
+  const ghost = usePreviewObject3D(() => {
     const group = buildPipeSegmentGeometry(pipe)
     ghostify(group, tint)
     return group
   }, [pipe, tint])
-  useEffect(() => () => disposeObject3DResources(ghost), [ghost])
-  return <primitive object={ghost} />
+  return ghost ? <primitive object={ghost} /> : null
 }

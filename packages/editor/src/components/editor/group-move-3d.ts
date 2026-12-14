@@ -16,6 +16,7 @@ import { isTypingTarget, useViewer } from '@pascal-app/viewer'
 import { type Camera, Plane, type Raycaster, Vector2, Vector3 } from 'three'
 import { GROUP_MOVE_DRAG_LABEL } from '../../lib/contextual-help'
 import { isHistoryShortcut } from '../../lib/history'
+import { markGestureCancelled } from '../../lib/input-marks'
 import type { WallGroupPush } from '../../lib/room-handle-drag'
 import { sfxEmitter } from '../../lib/sfx-bus'
 import useAlignmentGuides from '../../store/use-alignment-guides'
@@ -388,6 +389,7 @@ export function armGroupMove3d(args: {
   }
 
   const cancel = () => {
+    markGestureCancelled()
     if (session) {
       clearLivePreviews(session)
       resumeSceneHistory(useScene)

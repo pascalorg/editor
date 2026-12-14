@@ -50,6 +50,12 @@ test('batched ceiling lamps stay eligible; all sixteen point lights remain visib
     [id]: { id, type: 'item', visible: true, parentId: 'ceiling' },
   } as unknown as Record<AnyNodeId, AnyNode>
   useScene.setState({ nodes })
+  // The document owns frozen copies of nodes; visibility changes go through the store.
+  const setVisible = (nodeId: string, visible: boolean) => {
+    const current = useScene.getState().nodes
+    const node = current[nodeId as AnyNodeId]!
+    useScene.setState({ nodes: { ...current, [nodeId]: { ...node, visible } } })
+  }
   useViewer.setState({
     levelMode: 'stacked',
     selection: { ...useViewer.getState().selection, levelId: null },
@@ -85,17 +91,17 @@ test('batched ceiling lamps stay eligible; all sixteen point lights remain visib
     await renderer.advanceFrames(5, 1 / 30)
     expect(lights.some((light) => light.intensity > 0)).toBe(true)
 
-    nodes.level!.visible = false
+    setVisible('level', false)
     await renderer.advanceFrames(30, 1 / 30)
     expect(lights.every((light) => light.intensity === 0)).toBe(true)
-    nodes.level!.visible = true
+    setVisible('level', true)
     await renderer.advanceFrames(5, 1 / 30)
     expect(lights.some((light) => light.intensity > 0)).toBe(true)
 
-    nodes[id]!.visible = false
+    setVisible(id, false)
     await renderer.advanceFrames(30, 1 / 30)
     expect(lights.every((light) => light.intensity === 0)).toBe(true)
-    nodes[id]!.visible = true
+    setVisible(id, true)
     item.layers.set(5)
     await renderer.advanceFrames(30, 1 / 30)
     expect(lights.every((light) => light.intensity === 0)).toBe(true)

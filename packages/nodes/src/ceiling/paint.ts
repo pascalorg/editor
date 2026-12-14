@@ -105,10 +105,12 @@ function commitCeilingRegion(
   useScene.getState().markDirty(ceiling.id as AnyNodeId)
 }
 
-function regionFinish(ceiling: CeilingNode, regionId: string) {
-  return ceilingPaintRegions(ceiling, useScene.getState().nodes).find(
-    (region) => region.id === regionId,
-  )?.finish
+function regionFinish(
+  ceiling: CeilingNode,
+  regionId: string,
+  nodes: Readonly<Record<string, AnyNode | undefined>>,
+) {
+  return ceilingPaintRegions(ceiling, nodes).find((region) => region.id === regionId)?.finish
 }
 
 const base = createSlotPaintCapability({
@@ -139,14 +141,14 @@ export const ceilingPaint: PaintCapability = {
   getEffectiveMaterial: (args) => {
     const regionId = parseCeilingRegionRole(args.role)
     if (!regionId) return base.getEffectiveMaterial?.(args) ?? null
-    const finish = regionFinish(args.node as CeilingNode, regionId)
+    const finish = regionFinish(args.node as CeilingNode, regionId, args.nodes)
     if (finish === undefined) return null
     if (typeof finish !== 'string')
       return { material: finish as MaterialSchema, materialPreset: undefined }
     const parsed = parseMaterialRef(finish)
     if (parsed?.kind === 'library') return { material: undefined, materialPreset: finish }
     if (parsed?.kind === 'scene') {
-      const sceneMaterial = useScene.getState().materials[parsed.id as SceneMaterialId]
+      const sceneMaterial = args.materials?.[parsed.id as SceneMaterialId]
       if (sceneMaterial) return { material: sceneMaterial.material, materialPreset: undefined }
     }
     return null

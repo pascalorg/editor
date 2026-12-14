@@ -39,27 +39,43 @@ function hitboxDepth(mesh: THREE.Mesh): number {
 }
 
 /**
- * The deepest extent of the door's frame posts, in the door's own frame. The casing shares the
- * frame's paint but is trim on the wall faces, so it is left out.
+ * The deepest extent of the door's frame perimeter (posts and head, excluding
+ * the proud interior jamb stops and wall-face casings), in the door's own frame.
  */
-function frameExtent(mesh: THREE.Mesh): { min: number; max: number } {
+function frameExtent(
+  mesh: THREE.Mesh,
+  width = 0.9,
+  height = 2.1,
+  frameThickness = 0.05,
+): {
+  min: number
+  max: number
+} {
   mesh.updateWorldMatrix(true, true)
   const toDoor = mesh.matrixWorld.clone().invert()
   const extent = { min: Number.POSITIVE_INFINITY, max: Number.NEGATIVE_INFINITY }
+  const halfInnerX = width / 2 - frameThickness + 1e-4
+  const innerTopY = height / 2 - frameThickness + 1e-4
+  const point = new THREE.Vector3()
   mesh.traverse((object) => {
     const part = object as THREE.Mesh
     if (
       !part.isMesh ||
       part === mesh ||
       part.name === 'cutout' ||
-      part.name === 'door-jamb-stop' ||
       part.name === OPENING_CASING_MESH_NAME ||
       part.userData.slotId !== 'frame'
     )
       return
-    const box = new THREE.Box3().setFromObject(part).applyMatrix4(toDoor)
-    extent.min = Math.min(extent.min, box.min.z)
-    extent.max = Math.max(extent.max, box.max.z)
+    const positions = part.geometry.getAttribute('position')
+    if (!positions) return
+    for (let i = 0; i < positions.count; i++) {
+      point.fromBufferAttribute(positions, i).applyMatrix4(part.matrixWorld).applyMatrix4(toDoor)
+      if (Math.abs(point.x) >= halfInnerX || point.y >= innerTopY) {
+        extent.min = Math.min(extent.min, point.z)
+        extent.max = Math.max(extent.max, point.z)
+      }
+    }
   })
   return extent
 }

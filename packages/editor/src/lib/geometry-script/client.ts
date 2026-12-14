@@ -1,4 +1,4 @@
-import type { GeometryScriptParamValue } from '@pascal-app/core'
+import { type GeometryScriptParamValue, sha256Hex } from '@pascal-app/core'
 import { sdfChecksOn } from '@pascal-app/core/usage-field'
 import type { GeometryScriptCompileOutput } from '@pascal-app/geometry-script'
 import type { GeometryScriptWorkerRequest, GeometryScriptWorkerResponse } from './protocol'
@@ -14,12 +14,26 @@ const FRAME_CSP =
   "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:"
 const FRAME_HTML = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${FRAME_CSP}"><script>
 let worker
+const PART_BUFFER_KEYS = ['positions', 'normals', 'colors', 'uvs', 'uvs2', 'indices', 'localMatrix', 'instanceMatrices', 'instanceColors']
+const transferablesFor = (output) => {
+  if (!output) return []
+  const buffers = new Set()
+  if (output.glb instanceof ArrayBuffer) buffers.add(output.glb)
+  else if (output.glb && output.glb.buffer instanceof ArrayBuffer) buffers.add(output.glb.buffer)
+  for (const part of (output.geometry && output.geometry.parts) || []) {
+    for (const key of PART_BUFFER_KEYS) {
+      const view = part[key]
+      if (view && view.buffer instanceof ArrayBuffer) buffers.add(view.buffer)
+    }
+  }
+  return [...buffers]
+}
 addEventListener('message', (event) => {
   if (event.source !== parent) return
   const data = event.data
   if (data && data.type === 'start') {
     worker = new Worker(URL.createObjectURL(new Blob([data.source], { type: 'text/javascript' })))
-    worker.onmessage = (e) => parent.postMessage(e.data, '*', e.data && e.data.output ? [e.data.output.glb] : [])
+    worker.onmessage = (e) => parent.postMessage(e.data, '*', transferablesFor(e.data && e.data.output))
     worker.onerror = (e) => parent.postMessage({ crashed: e.message || 'The compile worker crashed' }, '*')
     return
   }
@@ -76,19 +90,14 @@ if (typeof window !== 'undefined') {
   })
 }
 
-async function sha256(bytes: ArrayBuffer | Uint8Array): Promise<string> {
-  const hash = await crypto.subtle.digest('SHA-256', bytes as BufferSource)
-  return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('')
-}
-
 /** The artifact and script hashes and the language, set here: nothing the sandboxed code reports about itself is trusted. */
 async function withOwnHashes(
   output: GeometryScriptCompileOutput,
   code: string,
 ): Promise<GeometryScriptCompileOutput> {
   const [artifact, script] = await Promise.all([
-    sha256(output.glb),
-    sha256(new TextEncoder().encode(code)),
+    sha256Hex(output.glb),
+    sha256Hex(new TextEncoder().encode(code)),
   ])
   return { ...output, sha256: artifact, script, language: 'three' }
 }

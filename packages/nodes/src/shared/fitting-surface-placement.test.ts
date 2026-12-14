@@ -1,10 +1,28 @@
 import { expect, test } from 'bun:test'
 import { DuctFittingNode, PipeFittingNode } from '@pascal-app/core'
+import { disposeObject3DResources } from '@pascal-app/viewer'
 import { Box3, Euler, Mesh, Quaternion, Vector3 } from 'three'
 import { buildDuctFittingGeometry } from '../duct-fitting/geometry'
 import { resolvePlacement as placeDuct } from '../duct-fitting/tool'
 import { buildPipeFittingGeometry } from '../pipe-fitting/geometry'
 import { resolvePlacement as placePipe } from '../pipe-fitting/tool'
+import { createFittingSurfaceSupport } from './fitting-surface-support'
+
+test('surface support placement releases leases without disposing live shared geometry buffers', () => {
+  const node = PipeFittingNode.parse({ fittingType: 'elbow' })
+  const placed = buildPipeFittingGeometry(node)
+  let disposed = 0
+  placed.traverse((obj) => {
+    if (obj instanceof Mesh) obj.geometry.addEventListener('dispose', () => disposed++)
+  })
+  try {
+    const support = createFittingSurfaceSupport()
+    support(node, [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 1, 0])
+    expect(disposed).toBe(0)
+  } finally {
+    disposeObject3DResources(placed)
+  }
+})
 
 test('a balancing damper rests above the floor instead of sinking through the grid', () => {
   const node = DuctFittingNode.parse({ fittingType: 'damper' })
@@ -75,8 +93,8 @@ for (const family of ['duct', 'pipe'] as const) {
                 point.sub(new Vector3(...raw)).dot(new Vector3(...normal)),
               )
             }
-            object.geometry.dispose()
           })
+          disposeObject3DResources(geometry)
           expect(minimum).toBeCloseTo(0.001, 5)
         }
       }

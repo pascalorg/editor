@@ -53,7 +53,7 @@ export function initializeStairOpeningSync() {
     writePreview(() => previewController.apply(updates))
 
   const applyOpeningChanges = (skipExistingSurfaces = false, ownerIds?: ReadonlySet<string>) => {
-    const changes = planOwnedFloorOpenings(useScene.getState().nodes, {
+    const changes = planOwnedFloorOpenings(useScene.document.retainedView().nodes, {
       skipExistingSurfaces,
       ownerIds,
     })
@@ -61,7 +61,7 @@ export function initializeStairOpeningSync() {
     syncingAutoOpenings = true
     pauseSceneHistory(useScene)
     try {
-      const before = useScene.getState().nodes
+      const before = useScene.document.retainedView().nodes
       useScene.getState().applyNodeChanges(structureChangeBatch(changes))
       reconcileOwnedFloorOpeningChanges(useScene, before, changes)
     } finally {
@@ -78,7 +78,7 @@ export function initializeStairOpeningSync() {
   const refreshLivePreview = () => {
     if (syncingPreviewOpenings) return
 
-    const nodes = useScene.getState().nodes
+    const nodes = useScene.document.retainedView().nodes
     const liveTransforms = useLiveTransforms.getState().transforms
     const liveOverrides = useLiveNodeOverrides.getState().overrides
     const previewSurfaceIds = previewController.previewSurfaceIds
@@ -97,7 +97,7 @@ export function initializeStairOpeningSync() {
 
   const runAutoSync = (preserveSlabs: boolean, before: Record<string, AnyNode>) => {
     if (preserveSlabs) {
-      applyUpdates(ensureSceneOpenings(useScene.getState().nodes).updates)
+      applyUpdates(ensureSceneOpenings(useScene.document.retainedView().nodes).updates)
       applyOpeningChanges(true)
       return
     }
@@ -105,14 +105,20 @@ export function initializeStairOpeningSync() {
     // resolved rise (level height or deck elevation), and the opening pass
     // reads those segment heights — so it must run against the post-rise
     // nodes.
-    applyUpdates(syncStairRises(useScene.getState().nodes))
-    applyOpeningChanges(false, changedStairOpeningOwners(before, useScene.getState().nodes))
+    applyUpdates(syncStairRises(useScene.document.retainedView().nodes))
+    applyOpeningChanges(
+      false,
+      changedStairOpeningOwners(before, useScene.document.retainedView().nodes),
+    )
   }
 
   let disposed = false
   let syncGeneration = 0
   let pendingBefore: Record<string, AnyNode> | undefined
-  const scheduleAutoSync = (preserveSlabs = false, before = useScene.getState().nodes) => {
+  const scheduleAutoSync = (
+    preserveSlabs = false,
+    before = useScene.document.retainedView().nodes,
+  ) => {
     pendingBefore ??= before
     const generation = ++syncGeneration
     // One microtask later so every other scene-store listener for the
@@ -132,12 +138,15 @@ export function initializeStairOpeningSync() {
 
   scheduleAutoSync(true)
 
-  const unsubscribeScene = useScene.subscribe((state, prevState) => {
+  const unsubscribeScene = useScene.subscribeChanges((state, prevState, changedIds) => {
     if (syncingAutoOpenings || isSettlingDocument(useScene)) return
     // A level's child list is bookkeeping (furniture re-parenting under it): what joined or left
     // is an input of its own, as the document reconcile reads it.
     if (
-      !changedInputs(prevState.nodes, state.nodes, isStairOpeningInput, { ignoreChildLists: true })
+      !changedInputs(prevState.nodes, state.nodes, isStairOpeningInput, {
+        ignoreChildLists: true,
+        changedIds,
+      })
     )
       return
     scheduleAutoSync(

@@ -1,4 +1,9 @@
+import { GLASS_OPACITY_THRESHOLD } from './material-shadow'
+
+export { materialCastsShadow } from './material-shadow'
+
 import {
+  type AnyNodeId,
   getMaterialPresetByRef,
   type MaterialMapProperties,
   type MaterialPresetPayload,
@@ -11,15 +16,18 @@ import {
   type SceneMaterial,
   type SceneMaterialId,
   type SurfaceRole,
+  useScene,
 } from '@pascal-app/core'
-import { addAfterEffect, invalidate } from '@react-three/fiber'
 import * as THREE from 'three'
 import { float, mix, normalView, positionViewDirection } from 'three/tsl'
 import { MeshLambertNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'
-
 import { resolveCdnUrl } from './asset-url'
+import { afterNextViewerFrame, requestViewerFrame } from './frame-demand'
+import { SOLAR_PANEL_DEFAULT_REF } from './geometry-material-refs'
 import { isKtx2Url, ktx2Loader, whenKtx2Ready } from './ktx2-loader'
+import { pendingPerfWork } from './perf-pending-work'
 import { getSceneTheme } from './scene-themes'
+import { requestShadowUpdate } from './shadow-cache'
 import { stampPascalTextureRef } from './texture-reference'
 
 export type RenderShading = 'solid' | 'rendered'
@@ -114,6 +122,16 @@ const surfaceRoleMaterialCache = new Map<string, THREE.Material>()
 const textureCache = new Map<string, THREE.Texture>()
 const textureLoadPromises = new Map<string, Promise<THREE.Texture | null>>()
 const pendingTextures = new Set<string>()
+const perfTextureLoads = new Set<ReturnType<typeof pendingPerfWork>>()
+function beginMaterialTextureLoad() {
+  const pending = pendingPerfWork('material-textures')
+  pending.set(true)
+  perfTextureLoads.add(pending)
+  return () => {
+    pending.set(false)
+    perfTextureLoads.delete(pending)
+  }
+}
 const failedTextures = new Set<string>()
 const textureLoader = new THREE.TextureLoader()
 let materialTextureVersion = 0
@@ -123,27 +141,59 @@ export function getMaterialTextureVersion(): number {
   return materialTextureVersion
 }
 
+/** Cold map loads still in flight for each material, until each lands or fails. */
+const materialPendingMaps = new WeakMap<THREE.Material, number>()
+
+/**
+ * Whether every map queued for this material has settled: assigned, or failed
+ * (a failed map never arrives). Unlike `materialTextureLoadState`, other
+ * materials' loads do not count.
+ */
+export function materialMapsSettled(material: THREE.Material): boolean {
+  return (materialPendingMaps.get(material) ?? 0) === 0
+}
+
 /** Conservative capture readiness across the current material cache. */
 export function materialTextureLoadState(): { pending: number; failed: number } {
   return { pending: pendingTextures.size + textureLoadPromises.size, failed: failedTextures.size }
 }
 
-function loadTexture(url: string, key: string): THREE.Texture {
+function slotAffectsShadow(slot: TextureSlot, material?: CommonMaterial): boolean {
+  if (slot === 'alphaMap' || slot === 'displacementMap') return true
+  if (slot !== 'map') return false
+  if (!material) return true
+  return (
+    material.transparent ||
+    material.alphaTest > 0 ||
+    (material as { alphaHash?: boolean }).alphaHash === true
+  )
+}
+
+function loadTexture(url: string, key: string, affectsShadow: boolean): THREE.Texture {
+  const finish = beginMaterialTextureLoad()
   pendingTextures.add(key)
   try {
-    return pickTextureLoader(url).load(
+    const texture = pickTextureLoader(url).load(
       url,
-      () => {
+      (loaded) => {
+        loaded.userData.pendingLoad = false
+        if (affectsShadow) requestShadowUpdate()
+        requestViewerFrame('material-texture')
+        finish()
         pendingTextures.delete(key)
         failedTextures.delete(key)
       },
       undefined,
       () => {
+        finish()
         pendingTextures.delete(key)
         failedTextures.add(key)
       },
     )
+    texture.userData.pendingLoad = pendingTextures.has(key)
+    return texture
   } catch (error) {
+    finish()
     pendingTextures.delete(key)
     failedTextures.add(key)
     throw error
@@ -267,7 +317,7 @@ function getTexture(
   if (cached) return cached
 
   const resolvedUrl = /^(?:asset|blob|data):/.test(url) ? url : (resolveCdnUrl(url) ?? url)
-  const texture = loadTexture(resolvedUrl, cacheKey)
+  const texture = loadTexture(resolvedUrl, cacheKey, slotAffectsShadow(slot))
   texture.wrapS = THREE.RepeatWrapping
   texture.wrapT = THREE.RepeatWrapping
 
@@ -340,7 +390,7 @@ function getPresetTexture(
   const cached = textureCache.get(cacheKey)
   if (cached) return cached
 
-  const texture = loadTexture(resolvedPath, cacheKey)
+  const texture = loadTexture(resolvedPath, cacheKey, slotAffectsShadow(slot ?? 'map'))
   applyTextureProperties(texture, props, slot)
   stampPascalTextureRef(texture, {
     kind: 'material',
@@ -404,6 +454,7 @@ async function loadPresetTexture(
       ? loadFrom(resolvedPath).catch(() => loadFrom(path))
       : loadFrom(resolvedPath)
 
+  const finish = beginMaterialTextureLoad()
   const promise = load
     .then((texture) => {
       applyTextureProperties(texture, props, slot)
@@ -425,6 +476,7 @@ async function loadPresetTexture(
       return null
     })
 
+  void promise.finally(finish)
   textureLoadPromises.set(cacheKey, promise)
   return promise
 }
@@ -475,12 +527,29 @@ function queueTextureAssignment(
     materialTextureVersion++
   }
 
-  loadPresetTexture(path, props, slot).then((texture) => {
-    if (!texture) return
-    textureMaterial[slot] = createAssignedTexture(texture, props, slot)
-    material.needsUpdate = true
-    materialTextureVersion++
-  })
+  // A material disposed while its map was in flight (a preview swapped to
+  // another material) takes nothing: the late clone would never be freed.
+  let disposed = false
+  const onDispose = () => {
+    disposed = true
+  }
+  material.addEventListener('dispose', onDispose)
+  materialPendingMaps.set(material, (materialPendingMaps.get(material) ?? 0) + 1)
+  material.userData.pendingTextures = (material.userData.pendingTextures ?? 0) + 1
+  // Settles either way, so the material's pending counts always come down.
+  loadPresetTexture(path, props, slot)
+    .catch(() => null)
+    .then((texture) => {
+      material.removeEventListener('dispose', onDispose)
+      materialPendingMaps.set(material, (materialPendingMaps.get(material) ?? 1) - 1)
+      material.userData.pendingTextures--
+      if (!texture || disposed) return
+      textureMaterial[slot] = createAssignedTexture(texture, props, slot)
+      material.needsUpdate = true
+      materialTextureVersion++
+      if (slotAffectsShadow(slot, material)) requestShadowUpdate()
+      requestViewerFrame('material-texture')
+    })
 }
 
 function applyMaterialMapProperties(
@@ -516,20 +585,6 @@ function applyMaterialMapProperties(
   material.needsUpdate = true
 }
 
-// Glass-like transparency threshold: any standard material authored as
-// `transparent` with opacity below this gets the fresnel treatment.
-const GLASS_OPACITY_THRESHOLD = 0.6
-
-/** Glass lets light through; shadow maps would otherwise treat it as a solid panel. */
-export function materialCastsShadow(material: THREE.Material | THREE.Material[]): boolean {
-  const materials = Array.isArray(material) ? material : [material]
-  return !materials.some(
-    (entry) =>
-      (entry as THREE.MeshPhysicalMaterial).transmission > 0 ||
-      (entry.transparent && entry.opacity < GLASS_OPACITY_THRESHOLD),
-  )
-}
-
 /**
  * Fresnel-driven opacity for glass: nearly the authored opacity head-on,
  * increasingly opaque (showing the environment reflection) at grazing angles.
@@ -544,7 +599,12 @@ function applyGlassFresnel(material: MeshStandardNodeMaterial) {
   material.envMapIntensity = 1.4
 }
 
-function maybeApplyGlassFresnel(material: THREE.Material) {
+/**
+ * Glass (a transparent material below the glass opacity) gets its fresnel
+ * edges, as every scene material does once its preset is applied. Exported for
+ * a material built outside the shared cache (the material preview's own).
+ */
+export function maybeApplyGlassFresnel(material: THREE.Material) {
   if (
     material instanceof MeshStandardNodeMaterial &&
     material.transparent &&
@@ -733,12 +793,114 @@ export function resolveSlotDefaultRef(slotDefault: string): string {
   return slotDefaultOverrides?.[slotDefault] ?? slotDefault
 }
 
+export { SOLAR_PANEL_DEFAULT_REF } from './geometry-material-refs'
+
+export function createSolarPanelTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null
+
+  const size = 256
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return null
+
+  ctx.fillStyle = '#dde3ec'
+  ctx.fillRect(0, 0, size, size)
+
+  const pad = size * 0.04
+  const x = pad
+  const y = pad
+  const cellW = size - pad * 2
+  const cellH = size - pad * 2
+  const chamfer = cellW * 0.16
+
+  ctx.beginPath()
+  ctx.moveTo(x + chamfer, y)
+  ctx.lineTo(x + cellW - chamfer, y)
+  ctx.lineTo(x + cellW, y + chamfer)
+  ctx.lineTo(x + cellW, y + cellH - chamfer)
+  ctx.lineTo(x + cellW - chamfer, y + cellH)
+  ctx.lineTo(x + chamfer, y + cellH)
+  ctx.lineTo(x, y + cellH - chamfer)
+  ctx.lineTo(x, y + chamfer)
+  ctx.closePath()
+
+  const grad = ctx.createLinearGradient(x, y, x + cellW, y + cellH)
+  grad.addColorStop(0, '#0f1b3a')
+  grad.addColorStop(1, '#162546')
+  ctx.fillStyle = grad
+  ctx.fill()
+
+  ctx.save()
+  ctx.clip()
+  ctx.strokeStyle = 'rgba(120, 150, 200, 0.10)'
+  ctx.lineWidth = 0.5
+  const fingers = 16
+  for (let f = 1; f < fingers; f++) {
+    const fx = x + (cellW * f) / fingers
+    ctx.beginPath()
+    ctx.moveTo(fx, y)
+    ctx.lineTo(fx, y + cellH)
+    ctx.stroke()
+  }
+
+  ctx.strokeStyle = 'rgba(200, 210, 225, 0.35)'
+  ctx.lineWidth = Math.max(1, cellH * 0.008)
+  for (let b = 1; b <= 2; b++) {
+    const by = y + (cellH * b) / 3
+    ctx.beginPath()
+    ctx.moveTo(x, by)
+    ctx.lineTo(x + cellW, by)
+    ctx.stroke()
+  }
+  ctx.restore()
+
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.wrapS = THREE.RepeatWrapping
+  tex.wrapT = THREE.RepeatWrapping
+  tex.anisotropy = 8
+  tex.needsUpdate = true
+  return tex
+}
+
+export function getSolarPanelDefaultMaterial(shading: RenderShading = 'rendered'): THREE.Material {
+  const cacheKey = `solar-panel-cells-${shading}`
+  const cached = defaultMaterialCache.get(cacheKey)
+  if (cached) return cached
+
+  let map = textureCache.get(SOLAR_PANEL_DEFAULT_REF) ?? null
+  if (!map) {
+    map = createSolarPanelTexture()
+    if (map) textureCache.set(SOLAR_PANEL_DEFAULT_REF, map)
+  }
+
+  const color = new THREE.Color(map ? 0xffffff : 0x0c0c1f)
+  const material =
+    shading === 'solid'
+      ? new MeshLambertNodeMaterial({ color, side: THREE.FrontSide })
+      : new MeshStandardNodeMaterial({
+          color,
+          roughness: 0.22,
+          metalness: 0.35,
+          side: THREE.FrontSide,
+        })
+  if (map) material.map = map
+  material.userData.__pascalCachedMaterial = true
+  defaultMaterialCache.set(cacheKey, material)
+  return material
+}
+
 export function resolveSlotDefaultMaterial(
   slotDefault: string,
   shading: RenderShading = 'rendered',
   roughness = 0.9,
 ): THREE.Material {
   slotDefault = resolveSlotDefaultRef(slotDefault)
+  if (slotDefault === SOLAR_PANEL_DEFAULT_REF) {
+    return getSolarPanelDefaultMaterial(shading)
+  }
   if (parseMaterialRef(slotDefault)?.kind === 'library') {
     return (
       createMaterialFromPresetRef(slotDefault, shading) ??
@@ -891,16 +1053,29 @@ export function disposeMaterial(material: THREE.Material): void {
 }
 
 type MaterialCacheCleanup = (() => void) | (() => () => void)
-const materialCacheCleanups = new Set<MaterialCacheCleanup>()
+type MaterialCacheCleanupOptions = {
+  /** The node kind whose built geometry holds this cache's materials: all its nodes rebuild. */
+  rebuild?: string
+}
+const materialCacheCleanups = new Map<MaterialCacheCleanup, MaterialCacheCleanupOptions>()
 
-export function registerMaterialCacheCleanup(cleanup: MaterialCacheCleanup): () => void {
-  materialCacheCleanups.add(cleanup)
+export function registerMaterialCacheCleanup(
+  cleanup: MaterialCacheCleanup,
+  options: MaterialCacheCleanupOptions = {},
+): () => void {
+  materialCacheCleanups.set(cleanup, options)
   return () => {
     materialCacheCleanups.delete(cleanup)
   }
 }
 
+export function clearMaterialTexturePendingWork(): void {
+  for (const pending of perfTextureLoads) pending.set(false)
+  perfTextureLoads.clear()
+}
+
 export function clearMaterialCache(): void {
+  clearMaterialTexturePendingWork()
   const previous = [
     ...materialCache.values(),
     ...defaultMaterialCache.values(),
@@ -915,15 +1090,18 @@ export function clearMaterialCache(): void {
   pendingTextures.clear()
   failedTextures.clear()
   const disposals: Array<() => void> = []
-  for (const cleanup of materialCacheCleanups) {
+  for (const [cleanup, { rebuild }] of materialCacheCleanups) {
     const dispose = cleanup()
     if (dispose) disposals.push(dispose)
+    if (rebuild) {
+      const scene = useScene.getState()
+      for (const node of Object.values(scene.nodes))
+        if (node.type === rebuild) scene.markDirty(node.id as AnyNodeId)
+    }
   }
   // Consumers must rebuild sources and release batches before the old caches die.
-  const unsubscribe = addAfterEffect(() => {
-    unsubscribe()
+  afterNextViewerFrame(() => {
     for (const resource of previous) resource.dispose()
     for (const dispose of disposals) dispose()
-  })
-  invalidate()
+  }, 'materials')
 }

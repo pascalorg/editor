@@ -12,8 +12,10 @@ import {
   type TerrainField,
   type TerrainStroke,
   useLiveTerrain,
+  useNodesOfKind,
   useScene,
 } from '@pascal-app/core'
+import { selectSceneRoot } from '@pascal-app/core/site-placement'
 import { useViewer } from '@pascal-app/viewer'
 import { useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
@@ -59,15 +61,14 @@ import { TerrainSculptGrid } from './terrain-sculpt-grid'
 export const TerrainSculptTool: React.FC = () => {
   const { camera, gl } = useThree()
   const brushFocusRef = useRef<TerrainBrushFocus | null>(null)
-  const nodes = useScene((state) => state.nodes)
-  const rootNodeIds = useScene((state) => state.rootNodeIds)
+  const sites = useNodesOfKind('site')
+  const rootNodeIds = useScene((state) => (sites.length > 1 ? state.rootNodeIds : null))
   const verb = useEditor((state) => state.terrainVerb)
   const brush = useEditor((state) => state.terrainBrush)
   const flattenTarget = useEditor((state) => state.terrainFlattenTarget)
   const sampling = useEditor((state) => state.terrainSampling)
 
-  const siteNode = rootNodeIds[0] ? nodes[rootNodeIds[0]] : null
-  const site = siteNode?.type === 'site' ? (siteNode as SiteNode) : null
+  const site = selectSceneRoot(sites, rootNodeIds)
 
   // Everything the pointer handlers need, mirrored into refs so the listener
   // effect depends only on the canvas and camera. Re-attaching listeners because

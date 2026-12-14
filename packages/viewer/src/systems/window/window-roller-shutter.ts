@@ -69,7 +69,7 @@ export function restoreWindowRollerShutter(node: WindowNode, mesh: Object3D): vo
   )
   curtain.parent.add(restored)
   curtain.traverse((part) => {
-    if (part instanceof Mesh) part.geometry.dispose()
+    if (part instanceof Mesh && !part.geometry.userData?.shared) part.geometry.dispose()
   })
   curtain.removeFromParent()
 }

@@ -74,7 +74,7 @@ describe('cascadeDirty', () => {
     registerNode(makeDef('wall', { hosts: ['door', 'window'] }))
     registerNode(makeDef('door'))
     registerNode(makeDef('window'))
-    registerNode(makeDef('lamp'))
+    registerNode(makeDef('test-lamp'))
 
     const wall = makeNode('wall', 'w1', {
       children: [id('d1'), id('w2'), id('l1')],
@@ -83,7 +83,7 @@ describe('cascadeDirty', () => {
       w1: wall,
       d1: makeNode('door', 'd1', { parentId: id('w1') }),
       w2: makeNode('window', 'w2', { parentId: id('w1') }),
-      l1: makeNode('lamp', 'l1', { parentId: id('w1') }), // not in hosts list
+      l1: makeNode('test-lamp', 'l1', { parentId: id('w1') }), // not in hosts list
     })
 
     const dirty = cascadeDirty(id('w1'), { scene })

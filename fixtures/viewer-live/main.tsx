@@ -25,8 +25,8 @@ import {
   WalkthroughHud,
 } from '@pascal-app/viewer/ui'
 import { OrbitControls } from '@react-three/drei'
-import { useFrame, useThree } from '@react-three/fiber'
-import { useState } from 'react'
+import { addAfterEffect, useFrame, useThree } from '@react-three/fiber'
+import { useEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import type { Mesh } from 'three'
@@ -70,6 +70,16 @@ function GeometryProbe() {
   const gl = useThree((state) => state.gl) as unknown as WebGPURenderer
   const root = useThree((state) => state.scene)
   const camera = useThree((state) => state.camera)
+  // useFrame runs in the engine's update phase, before the frame's only draw; R3F's after
+  // effects run in its post phase, so the draw count is read there, from the frame just drawn.
+  useEffect(
+    () =>
+      addAfterEffect(() => {
+        const probe = (window as { viewerFixture?: { drawCalls: number } }).viewerFixture
+        if (probe) probe.drawCalls = gl.info.render.drawCalls
+      }),
+    [gl],
+  )
   useFrame(() => {
     const geometry: Record<string, number> = {}
     for (const id of Object.keys(scene.nodes)) {
@@ -97,11 +107,10 @@ function GeometryProbe() {
         pending: pendingSceneBuildCount(),
         overlay,
         itemFailures: useViewer.getState().itemLoadFailures,
-        drawCalls: gl.info.render.drawCalls,
+        drawCalls: 0,
       },
     })
-    // After the viewer's render (priority 1), so the counts describe the frame just drawn.
-  }, 2)
+  })
   return null
 }
 

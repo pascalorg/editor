@@ -1,7 +1,7 @@
 /*
- * The outer-ring path of mapbox/earcut 3.0.2, the copy three.js r187 ships in
+ * The mapbox/earcut 3.0.2 algorithm, the copy three.js r187 ships in
  * src/extras/lib/earcut.js and ShapeUtils.triangulateShape calls, ported to
- * TypeScript without the hole handling. Kept line for line so a plan polygon
+ * TypeScript including native hole elimination. Kept line for line so a plan polygon
  * gets the very diagonals the viewer drew it with before core triangulated it.
  * https://github.com/mapbox/earcut/tree/v3.0.2
  *
@@ -38,13 +38,19 @@ type EarNode = {
   steiner: boolean
 }
 
-/** Earcut's triangles for one ring of flat [x0, y0, x1, y1, …] coordinates, as vertex index triples. */
-function earcut(data: readonly number[], dim = 2): number[] {
-  const outerLen = data.length
-  const outerNode = linkedList(data, 0, outerLen, dim, true)
+/** Flat triangle indices; holeIndices are the starting vertex offsets of interior rings. */
+export function earcut(
+  data: readonly number[],
+  dim = 2,
+  holeIndices: readonly number[] = [],
+): number[] {
+  const outerLen = holeIndices.length ? holeIndices[0]! * dim : data.length
+  let outerNode = linkedList(data, 0, outerLen, dim, true)
   const triangles: number[] = []
 
   if (!outerNode || outerNode.next === outerNode.prev) return triangles
+
+  if (holeIndices.length) outerNode = eliminateHoles(data, holeIndices, outerNode, dim)
 
   let minX = 0
   let minY = 0
@@ -340,6 +346,142 @@ function splitEarcut(
     }
     a = a.next
   } while (a !== start)
+}
+
+// link every hole into the outer loop, producing a single-ring polygon without holes
+function eliminateHoles(
+  data: readonly number[],
+  holeIndices: readonly number[],
+  outerNode: EarNode,
+  dim: number,
+): EarNode {
+  const queue: EarNode[] = []
+
+  for (let i = 0, len = holeIndices.length; i < len; i++) {
+    const start = holeIndices[i]! * dim
+    const end = i < len - 1 ? holeIndices[i + 1]! * dim : data.length
+    const list = linkedList(data, start, end, dim, false)!
+    if (list === list.next) list.steiner = true
+    queue.push(getLeftmost(list))
+  }
+
+  queue.sort(compareXYSlope)
+
+  // process holes from left to right
+  for (let i = 0; i < queue.length; i++) {
+    outerNode = eliminateHole(queue[i]!, outerNode)
+  }
+
+  return outerNode
+}
+
+function compareXYSlope(a: EarNode, b: EarNode) {
+  let result = a.x - b.x
+  // when the left-most point of 2 holes meet at a vertex, sort the holes counterclockwise so that when we find
+  // the bridge to the outer shell is always the point that they meet at.
+  if (result === 0) {
+    result = a.y - b.y
+    if (result === 0) {
+      const aSlope = (a.next.y - a.y) / (a.next.x - a.x)
+      const bSlope = (b.next.y - b.y) / (b.next.x - b.x)
+      result = aSlope - bSlope
+    }
+  }
+  return result
+}
+
+// find a bridge between vertices that connects hole with an outer ring and link it
+function eliminateHole(hole: EarNode, outerNode: EarNode) {
+  const bridge = findHoleBridge(hole, outerNode)
+  if (!bridge) {
+    return outerNode
+  }
+
+  const bridgeReverse = splitPolygon(bridge, hole)
+
+  // filter collinear points around the cuts
+  filterPoints(bridgeReverse, bridgeReverse.next)
+  return filterPoints(bridge, bridge.next)
+}
+
+// David Eberly's algorithm for finding a bridge between hole and outer polygon
+function findHoleBridge(hole: EarNode, outerNode: EarNode) {
+  let p = outerNode
+  const hx = hole.x
+  const hy = hole.y
+  let qx = -Infinity
+  let m: EarNode | undefined
+
+  // find a segment intersected by a ray from the hole's leftmost point to the left;
+  // segment's endpoint with lesser x will be potential connection point
+  // unless they intersect at a vertex, then choose the vertex
+  if (equals(hole, p)) return p
+  do {
+    if (equals(hole, p.next)) return p.next
+    else if (hy <= p.y && hy >= p.next.y && p.next.y !== p.y) {
+      const x = p.x + ((hy - p.y) * (p.next.x - p.x)) / (p.next.y - p.y)
+      if (x <= hx && x > qx) {
+        qx = x
+        m = p.x < p.next.x ? p : p.next
+        if (x === hx) return m // hole touches outer segment; pick leftmost endpoint
+      }
+    }
+    p = p.next
+  } while (p !== outerNode)
+
+  if (!m) return null
+
+  // look for points inside the triangle of hole point, segment intersection and endpoint;
+  // if there are no points found, we have a valid connection;
+  // otherwise choose the point of the minimum angle with the ray as connection point
+
+  const stop = m
+  const mx = m.x
+  const my = m.y
+  let tanMin = Infinity
+
+  p = m
+
+  do {
+    if (
+      hx >= p.x &&
+      p.x >= mx &&
+      hx !== p.x &&
+      pointInTriangle(hy < my ? hx : qx, hy, mx, my, hy < my ? qx : hx, hy, p.x, p.y)
+    ) {
+      const tan = Math.abs(hy - p.y) / (hx - p.x) // tangential
+
+      if (
+        locallyInside(p, hole) &&
+        (tan < tanMin ||
+          (tan === tanMin && (p.x > m.x || (p.x === m.x && sectorContainsSector(m, p)))))
+      ) {
+        m = p
+        tanMin = tan
+      }
+    }
+
+    p = p.next
+  } while (p !== stop)
+
+  return m
+}
+
+// whether sector in vertex m contains sector in vertex p in the same coordinates
+function sectorContainsSector(m: EarNode, p: EarNode) {
+  return area(m.prev, m, p.prev) < 0 && area(p.next, m, m.next) < 0
+}
+
+// find the leftmost node of a polygon ring
+function getLeftmost(start: EarNode) {
+  let p = start,
+    leftmost = start
+  do {
+    if (p.x < leftmost.x || (p.x === leftmost.x && p.y < leftmost.y)) leftmost = p
+    p = p.next
+  } while (p !== start)
+
+  return leftmost
 }
 
 // interlink polygon nodes in z-order

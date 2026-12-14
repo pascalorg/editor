@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { isPortNode } from '../services/ports'
 import useScene from '../store/use-scene'
 import { authoredNodeSchemas, NODE_KINDS, NODE_REQUIRED_FIELDS } from './__fixtures__/node-fixtures'
 import baseline from './__fixtures__/pre-host-children.json'
@@ -8,6 +9,7 @@ import {
   enableCompiledNodeParsers,
   parseNode,
 } from './compiled-node-parsers'
+import { isElementNode } from './element-classes'
 import { ColumnNode } from './nodes/column'
 import { AnyNode } from './types'
 
@@ -38,6 +40,8 @@ test('frozen pre-slice corpus covers every kind predating separators', () => {
   expect(baseline.map((n) => n.type).sort()).toEqual(
     NODE_KINDS.filter(
       (kind) =>
+        !isElementNode({ type: kind }) &&
+        kind !== 'element-type' &&
         kind !== 'separator' &&
         kind !== 'floor-opening' &&
         kind !== 'fence-gate' &&
@@ -47,14 +51,19 @@ test('frozen pre-slice corpus covers every kind predating separators', () => {
         kind !== 'planting' &&
         kind !== 'tree' &&
         kind !== 'lawn' &&
-        kind !== 'rock',
+        kind !== 'rock' &&
+        kind !== 'robot',
     ).sort(),
   )
 })
 test.each(baseline)(
   'pre-slice $type parses, saves and loads without changing existing fields',
   (saved) => {
-    const expected = saved.type === 'column' ? { ...saved, children: [] } : saved
+    const expected = isPortNode(saved)
+      ? { ...saved, links: [] }
+      : saved.type === 'column'
+        ? { ...saved, children: [] }
+        : saved
     const parsedExpected =
       saved.type === 'zone'
         ? { ...expected, boundarySeparatorIds: [], holes: [] }

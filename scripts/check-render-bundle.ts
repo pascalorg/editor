@@ -36,11 +36,13 @@ const boundary: Plugin = {
   },
 }
 
-// Loads the resolver hook cannot see: a computed import()/require(), import.meta.glob, and
-// workers (their entry is a URL, not an import). Pascal-owned code must not use them, so
-// every module reaches the render graph through an inspected literal import.
+// Worker URL edges need a separate browser bundle inspection; computed loads remain forbidden.
 const pascalSource = /(?:^|\/)packages\/(?:core|viewer|nodes|geometry-script)\//
-function rejectUninspectedLoads(path: string, contents: string) {
+function rejectUninspectedLoads(
+  path: string,
+  contents: string,
+  inspectWorker?: (entry: string) => void,
+) {
   const file = ts.createSourceFile(path, contents, ts.ScriptTarget.Latest, true)
   const literal = (node: ts.Node | undefined) =>
     !!node && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))
@@ -64,8 +66,29 @@ function rejectUninspectedLoads(path: string, contents: string) {
       ts.isNewExpression(node) &&
       ts.isIdentifier(node.expression) &&
       (node.expression.text === 'Worker' || node.expression.text === 'SharedWorker')
-    )
-      throw new Error(`Uninspected render load: ${node.expression.text} in ${path}`)
+    ) {
+      const url = node.arguments?.[0]
+      const source = url && ts.isNewExpression(url) ? url.arguments?.[0] : undefined
+      const base = url && ts.isNewExpression(url) ? url.arguments?.[1] : undefined
+      if (
+        !inspectWorker ||
+        !url ||
+        !ts.isNewExpression(url) ||
+        !ts.isIdentifier(url.expression) ||
+        url.expression.text !== 'URL' ||
+        !source ||
+        !ts.isStringLiteral(source) ||
+        !/^\.\.?\//.test(source.text) ||
+        !base ||
+        !ts.isPropertyAccessExpression(base) ||
+        base.name.text !== 'url' ||
+        !ts.isMetaProperty(base.expression)
+      )
+        throw new Error(`Uninspected render load: ${node.expression.text} in ${path}`)
+      const entry = resolve(root, dirname(path), source.text)
+      rejectForbidden(entry)
+      inspectWorker(entry)
+    }
     ts.forEachChild(node, visit)
   }
   visit(file)
@@ -78,6 +101,8 @@ for (const source of [
   "const dep = '@pascal-app/editor'; export const load = () => require(dep)",
   "export const modules = import.meta.glob('../editor/src/**/*.ts')",
   "export const worker = new Worker(new URL('../editor/src/worker.ts', import.meta.url))",
+  'export const worker = new Worker(new URL(globalThis.path, import.meta.url))',
+  "export const worker = new Worker(new URL('https://example.com/worker.js', import.meta.url))",
 ]) {
   let rejected = false
   try {
@@ -87,6 +112,28 @@ for (const source of [
     rejected = true
   }
   if (!rejected) throw new Error(`Boundary self-test accepted ${source}`)
+}
+
+const workerProbe: string[] = []
+rejectUninspectedLoads(
+  'packages/viewer/dist/probe.js',
+  "new Worker(new URL('./worker.js', import.meta.url))",
+  (entry) => workerProbe.push(entry),
+)
+if (workerProbe[0] !== resolve(root, 'packages/viewer/dist/worker.js'))
+  throw new Error('Boundary self-test did not inspect the worker URL edge')
+for (const source of [
+  "new Worker(new URL('../../editor/src/worker.js', import.meta.url))",
+  'new Worker(new URL(globalThis.path, import.meta.url))',
+  "new Worker(new URL('https://example.com/worker.js', import.meta.url))",
+]) {
+  let rejected = false
+  try {
+    rejectUninspectedLoads('packages/viewer/dist/probe.js', source, () => {})
+  } catch {
+    rejected = true
+  }
+  if (!rejected) throw new Error(`Worker boundary self-test accepted ${source}`)
 }
 
 function virtualModule(name: string, contents: string): Plugin {
@@ -184,12 +231,38 @@ for (const cameraModule of [
 if (!inputs.some((path) => path.endsWith('packages/nodes/dist/render.js')))
   throw new Error('Render entry must resolve through the built package export to dist/render.js')
 let scannedPascalModules = 0
-for (const path of inputs) {
+const workerEntries = new Set<string>()
+const inspectedModules = new Set<string>()
+function inspectInput(path: string) {
+  if (inspectedModules.has(path)) return
+  inspectedModules.add(path)
   rejectForbidden(path)
   if (pascalSource.test(path.replaceAll('\\', '/'))) {
-    rejectUninspectedLoads(path, readFileSync(resolve(root, path), 'utf8'))
+    rejectUninspectedLoads(path, readFileSync(resolve(root, path), 'utf8'), (entry) =>
+      workerEntries.add(entry),
+    )
     scannedPascalModules++
   }
+}
+for (const path of inputs) {
+  inspectInput(path)
+}
+let workerBytes = 0
+for (const entry of workerEntries) {
+  const worker = await build({
+    absWorkingDir: root,
+    entryPoints: [entry],
+    bundle: true,
+    platform: 'browser',
+    format: 'esm',
+    metafile: true,
+    minify: true,
+    write: false,
+    logLevel: 'silent',
+    plugins: [boundary],
+  })
+  for (const path of Object.keys(worker.metafile.inputs)) inspectInput(path)
+  workerBytes += worker.outputFiles.reduce((sum, file) => sum + file.contents.byteLength, 0)
 }
 if (scannedPascalModules === 0) throw new Error('No Pascal-owned render modules were scanned')
 for (const [path, output] of Object.entries(result.metafile.outputs)) {
@@ -225,6 +298,7 @@ console.log(
   'Render bundle boundary self-test: passed (static, lazy, computed, glob and worker loads)',
 )
 console.log(`Pascal-owned render modules scanned for uninspected loads: ${scannedPascalModules}`)
+console.log(`Worker browser graphs inspected: ${workerEntries.size} (${workerBytes} bytes)`)
 console.log(`Render entry: ${entry.contents.byteLength} bytes (shared chunks emitted separately)`)
 console.log(
   `Render graph including shared/lazy chunks: ${renderBytes} bytes across ${reachable.size} chunks`,

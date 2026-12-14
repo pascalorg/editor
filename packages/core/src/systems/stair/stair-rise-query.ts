@@ -17,7 +17,7 @@ function stairSourceLevel(stair: StairNode, nodes: Record<string, AnyNode>): Lev
   if (requested?.type === 'level') return requested
   const parent = stair.parentId ? nodes[stair.parentId] : undefined
   if (parent?.type === 'level') return parent
-  return Object.values(nodes).find(
+  return queryNodes(nodes, { type: 'level' }).find(
     (node): node is LevelNode => node.type === 'level' && (node.children ?? []).includes(stair.id),
   )
 }
@@ -72,7 +72,7 @@ export function resolveStairTotalRise(
     : [stair.position[0], stair.position[2]]
   const covers = (polygon: [number, number][], holes: [number, number][][]) =>
     containsPoint([{ outer: polygon, holes }], point)
-  const room = Object.values(nodes).find(
+  const room = queryNodes(nodes, { type: 'zone', parentId: destinationId }).find(
     (node) =>
       node.type === 'zone' &&
       node.parentId === destinationId &&
@@ -83,7 +83,7 @@ export function resolveStairTotalRise(
       node.floor?.elevation !== undefined &&
       covers(node.polygon, node.holes ?? []),
   )
-  const plate = Object.values(nodes).find(
+  const plate = queryNodes(nodes, { type: 'slab', parentId: destinationId }).find(
     (node) =>
       node.type === 'slab' &&
       node.parentId === destinationId &&

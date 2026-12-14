@@ -1,3 +1,4 @@
+import type { SnapDatum } from '@pascal-app/core'
 import { create } from 'zustand'
 
 export type ElevationGuide3D = {
@@ -7,6 +8,10 @@ export type ElevationGuide3D = {
   direction: readonly [number, number]
   elevation: number
   label: string
+  /** True when snapping commits a top/base binding; renders a filled marker instead of outline. */
+  binding?: boolean
+  datum?: SnapDatum
+  willUnbind?: boolean
 }
 
 type ElevationGuidesState = {
@@ -25,6 +30,10 @@ const useElevationGuides = create<ElevationGuidesState>((set) => ({
         current.levelId === guide.levelId &&
         current.elevation === guide.elevation &&
         current.label === guide.label &&
+        current.binding === guide.binding &&
+        current.willUnbind === guide.willUnbind &&
+        current.datum?.target === guide.datum?.target &&
+        current.datum?.feature === guide.datum?.feature &&
         current.center[0] === guide.center[0] &&
         current.center[1] === guide.center[1] &&
         current.direction[0] === guide.direction[0] &&

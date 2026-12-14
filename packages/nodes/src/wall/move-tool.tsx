@@ -52,6 +52,7 @@ import {
   type LinkedWallSnapshot,
   stripWallIsNewMetadata,
 } from './move-shared'
+import { createStructurePreviewFrame } from './structure-preview-frame'
 
 /**
  * Phase 5 Stage D — wall whole-move tool (kind-owned).
@@ -66,7 +67,7 @@ import {
  *  - **Bridge wall ghost previews** — when a corner separates, a
  *    translucent ghost shows the new wall that would be inserted.
  *  - **Auto-slab live preview** — the structure kernel previews the level's
- *    rooms every tick, so room slabs adapt to the new wall layout live.
+ *    affected rooms once per frame, so room slabs adapt to the new wall layout live.
  *  - **One undo step** — the drag writes no history; the drop writes walls,
  *    supports and the sync's derived rooms as one step, through a pause
  *    session shared with the 2D move overlay (`commitStep`).
@@ -279,6 +280,11 @@ export const MoveWallTool: React.FC<{ node: WallNode }> = ({ node }) => {
     const publishLiveSurfaceOverrides = (walls: WallNode[]) => {
       if (!(levelId && previewStructure)) return
 
+      if (useScene.getState().nodes !== linkedNodes) {
+        const preview = previewRef.current
+        if (preview) applyPreview(preview.start, preview.end, true)
+        return
+      }
       const levelWalls = walls.filter((wall) => (wall.parentId ?? null) === levelId)
       const sceneState = useScene.getState()
 
@@ -306,7 +312,13 @@ export const MoveWallTool: React.FC<{ node: WallNode }> = ({ node }) => {
       }
     }
 
+    const surfaceFrame = createStructurePreviewFrame(
+      { start: originalStart, end: originalEnd },
+      publishLiveSurfaceOverrides,
+    )
+
     const clearSurfaceOverrides = () => {
+      surfaceFrame.cancel()
       const overrides = useLiveNodeOverrides.getState()
       const sceneState = useScene.getState()
       for (const id of touchedStructureIds) {
@@ -409,9 +421,14 @@ export const MoveWallTool: React.FC<{ node: WallNode }> = ({ node }) => {
       ]
     }
 
-    const applyPreview = (nextStart: [number, number], nextEnd: [number, number]) => {
+    const applyPreview = (
+      nextStart: [number, number],
+      nextEnd: [number, number],
+      force = false,
+    ) => {
       const previous = previewRef.current ?? { start: originalStart, end: originalEnd }
       if (
+        !force &&
         useScene.getState().nodes === linkedNodes &&
         nextStart[0] === previous.start[0] &&
         nextStart[1] === previous.start[1] &&
@@ -424,6 +441,7 @@ export const MoveWallTool: React.FC<{ node: WallNode }> = ({ node }) => {
       const centerX = (nextStart[0] + nextEnd[0]) / 2
       const centerZ = (nextStart[1] + nextEnd[1]) / 2
       setCursorLocalPos([centerX, 0, centerZ])
+      force ||= useScene.getState().nodes !== linkedNodes
       refreshLinkedWalls()
       const previewPlan = getMovePlan(nextStart, nextEnd)
       const previewUpdates = [
@@ -452,10 +470,12 @@ export const MoveWallTool: React.FC<{ node: WallNode }> = ({ node }) => {
       const nextGhostWalls = bridgePreviews.map((preview) => preview.ghost)
       setGhostWallPreviews(nextGhostWalls)
       applyNodePreview(previewUpdates)
-      publishLiveSurfaceOverrides([
-        ...previewSceneWalls,
-        ...bridgePreviews.map((preview) => preview.wall),
-      ])
+      surfaceFrame.schedule(
+        { start: nextStart, end: nextEnd },
+        [...previewSceneWalls, ...bridgePreviews.map((preview) => preview.wall)],
+        altHeld ? 0 : getSegmentGridStep(),
+        force,
+      )
     }
 
     const restoreOriginal = () => {
@@ -550,6 +570,7 @@ export const MoveWallTool: React.FC<{ node: WallNode }> = ({ node }) => {
     }
 
     const commitPreview = () => {
+      surfaceFrame.cancel()
       const preview = previewRef.current ?? { start: originalStart, end: originalEnd }
 
       shouldRestoreOnCleanup = false
@@ -728,7 +749,7 @@ export const MoveWallTool: React.FC<{ node: WallNode }> = ({ node }) => {
       ]
       const nextWall = buildWallFromCenter(currentCenter)
       moveAxisRef.current = getPerpendicularWallMoveAxis(nextWall.start, nextWall.end)
-      applyPreview(nextWall.start, nextWall.end)
+      applyPreview(nextWall.start, nextWall.end, true)
     }
 
     const onCancel = () => {
@@ -751,6 +772,7 @@ export const MoveWallTool: React.FC<{ node: WallNode }> = ({ node }) => {
     window.addEventListener('keydown', onKeyDown)
 
     return () => {
+      surfaceFrame.cancel()
       if (lastLineUp) publishWallParallelGuide(null)
       if (shouldRestoreOnCleanup) {
         // `shouldRestoreOnCleanup` is only true if neither `onPointerUp`

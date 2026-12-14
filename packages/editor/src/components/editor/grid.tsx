@@ -1,6 +1,6 @@
 'use client'
 
-import { type AnyNodeId, emitter, type GridEvent, sceneRegistry } from '@pascal-app/core'
+import { emitter, FLAT_GROUND_Y, type GridEvent, sceneRegistry, useScene } from '@pascal-app/core'
 import {
   GRID_LAYER,
   getSceneTheme,
@@ -9,22 +9,22 @@ import {
 } from '@pascal-app/viewer'
 import { useFrame } from '@react-three/fiber'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { DoubleSide, type Mesh, PlaneGeometry, Quaternion, Vector2, Vector3 } from 'three'
+import { DoubleSide, Matrix4, type Mesh, PlaneGeometry, Quaternion, Vector2, Vector3 } from 'three'
 import { color, float, fract, fwidth, mix, positionLocal, uniform } from 'three/tsl'
 import { MeshBasicNodeMaterial } from 'three/webgpu'
 import { useCeilingEvents } from '../../hooks/use-ceiling-events'
 import { useGridEvents } from '../../hooks/use-grid-events'
 import { getPlacementSurface, usesOrientedPlacementPlane } from '../../lib/active-placement-surface'
 import { gridLocalNormal, gridLocalPoint, layHorizontalGrid } from '../../lib/grid-frame'
+import { resolvePlacementGridSurface } from '../../lib/placement-grid-surface'
+import { placesOnSiteGround } from '../../lib/site-ground-tools'
 import { getActiveGridPose } from '../../lib/world-grid-snap'
 import useEditor, { getActiveSnapContext, isGridSnapActive } from '../../store/use-editor'
-import { getMovingNode } from '../../store/use-interaction-scope'
+import useInteractionScope, { getMovingNode } from '../../store/use-interaction-scope'
 
 export const EDITOR_GRID_INPUT_NAME = 'pascal-editor-grid-input'
 
-// Reveal radius (m) of the cursor-local grid patch shown while placing/moving in
-// grid-snap mode — much tighter than the idle reveal so only the area you're
-// about to snap into lights up.
+// Reveal radius (m) of the cursor-local grid patch shown while placing/moving.
 const PLACEMENT_REVEAL_RADIUS = 12
 
 const UP = new Vector3(0, 1, 0)
@@ -71,7 +71,16 @@ export const Grid = ({
   const wallNormalRef = useRef(new Vector3())
   const localSurfaceRef = useRef(new Vector3())
   const localNormalRef = useRef(new Vector3())
+  const localAnchorRef = useRef(new Vector3())
   const localCursorRef = useRef(new Vector3())
+  const wallTangentURef = useRef(new Vector3())
+  const wallTangentVRef = useRef(new Vector3())
+  const localTangentURef = useRef(new Vector3())
+  const localTangentVRef = useRef(new Vector3())
+  const basisXRef = useRef(new Vector3())
+  const basisYRef = useRef(new Vector3())
+  const basisZRef = useRef(new Vector3())
+  const basisMatrixRef = useRef(new Matrix4())
   // Last Y pushed to `gridY` state, so the per-frame surface follow only triggers
   // a React re-render when the height actually changes (not every frame).
   const lastGridYRef = useRef<number | null>(null)
@@ -189,14 +198,23 @@ export const Grid = ({
   // hit — the reveal stays put wherever the mesh origin sits and however it
   // is turned.
   const lastWorldCursorRef = useRef<Vector3 | null>(null)
+  const lostTargetRef = useRef(false)
   useEffect(() => {
     const onGridMove = (event: GridEvent) => {
+      if (useViewer.getState().cameraDragging) return
+      lostTargetRef.current = false
       lastWorldCursorRef.current ??= new Vector3()
       lastWorldCursorRef.current.set(...event.position)
     }
 
+    const leave = () => {
+      lostTargetRef.current = true
+      lastWorldCursorRef.current = null
+    }
+    emitter.on('grid:leave', leave)
     emitter.on('grid:move', onGridMove)
     return () => {
+      emitter.off('grid:leave', leave)
       emitter.off('grid:move', onGridMove)
     }
   }, [])
@@ -207,7 +225,7 @@ export const Grid = ({
     if (levelId) {
       const levelMesh = sceneRegistry.nodes.get(levelId)
       if (levelMesh) {
-        levelMesh.getWorldPosition(worldPosRef.current)
+        worldPosRef.current.setFromMatrixPosition(levelMesh.matrixWorld)
         levelY = gridLocalPoint(
           gridRef.current.parent,
           worldPosRef.current,
@@ -224,25 +242,23 @@ export const Grid = ({
     const movingForGrid = getMovingNode()
     let surfacePoint: Vector3 | null = null
     let surfaceNormal = UP
+    let surfaceAnchor: Vector3 | undefined
+    let surfaceTangentU: Vector3 | undefined
+    let surfaceTangentV: Vector3 | undefined
     if (published) {
       surfacePoint = published.point
       surfaceNormal = published.normal
+      surfaceAnchor = published.anchor
+      surfaceTangentU = published.tangentU
+      surfaceTangentV = published.tangentV
     } else if (movingForGrid) {
-      const ghostMesh = sceneRegistry.nodes.get(movingForGrid.id as AnyNodeId)
-      if (ghostMesh) {
-        surfacePoint = ghostMesh.getWorldPosition(worldPosRef.current)
-        // A wall-hosted item read off its mesh gets its host's orientation
-        // immediately: its local +Z faces out of the wall (same convention the
-        // placement coordinator publishes). Without this the grid flashes
-        // horizontal on move-start until the first pointer move publishes a
-        // wall surface.
-        const attachTo = movingForGrid.type === 'item' ? movingForGrid.asset?.attachTo : undefined
-        if (attachTo === 'wall' || attachTo === 'wall-side') {
-          ghostMesh.getWorldQuaternion(invQuatRef.current)
-          const fwd = wallNormalRef.current.set(0, 0, 1).applyQuaternion(invQuatRef.current)
-          fwd.y = 0
-          if (fwd.lengthSq() > 1e-6) surfaceNormal = fwd.normalize()
-        }
+      const resolved = resolvePlacementGridSurface(movingForGrid, useScene.getState().nodes)
+      if (resolved) {
+        surfacePoint = worldPosRef.current.set(...resolved.point)
+        surfaceNormal = wallNormalRef.current.set(...resolved.normal)
+        if (resolved.anchor) surfaceAnchor = localAnchorRef.current.set(...resolved.anchor)
+        if (resolved.tangentU) surfaceTangentU = wallTangentURef.current.set(...resolved.tangentU)
+        if (resolved.tangentV) surfaceTangentV = wallTangentVRef.current.set(...resolved.tangentV)
       }
     }
 
@@ -250,21 +266,66 @@ export const Grid = ({
     if (surfacePoint) {
       surfacePoint = gridLocalPoint(gridMesh.parent, surfacePoint, localSurfaceRef.current)
       surfaceNormal = gridLocalNormal(gridMesh.parent, surfaceNormal, localNormalRef.current)
+      if (surfaceAnchor)
+        surfaceAnchor = gridLocalPoint(gridMesh.parent, surfaceAnchor, localAnchorRef.current)
+      if (surfaceTangentU)
+        surfaceTangentU = gridLocalNormal(
+          gridMesh.parent,
+          surfaceTangentU,
+          localTangentURef.current,
+        )
+      if (surfaceTangentV)
+        surfaceTangentV = gridLocalNormal(
+          gridMesh.parent,
+          surfaceTangentV,
+          localTangentVRef.current,
+        )
     }
     const onOrientedPlane = surfacePoint != null && usesOrientedPlacementPlane(surfaceNormal)
-    if (onOrientedPlane && surfacePoint) {
+    const hasPublishedChart =
+      surfacePoint != null && (surfaceTangentU != null || surfaceTangentV != null)
+    if ((onOrientedPlane || hasPublishedChart) && surfacePoint) {
       // Surface-anchored lattice: orient the plane into the host and pin the mesh to
-      // the plane's FOOT (the point on the wall plane closest to the world origin)
-      // — never the moving ghost. Sliding the opening along the wall then only
-      // moves the reveal patch (the cursor uniform); the snap lattice stays put.
-      // (Copying `surfacePoint` here made the grid follow the item — useless.)
-      gridMesh.quaternion.setFromUnitVectors(PLANE_LOCAL_NORMAL, surfaceNormal)
+      // the published chart anchor (or the plane's foot) — never the moving ghost.
+      // Sliding along the host then only moves the reveal patch (the cursor uniform);
+      // the snap lattice stays put. Applies to oriented planes (walls, sloped roofs)
+      // and horizontal surfaces that publish chart tangents (flat roofs, slab/item tops).
+      if (surfaceTangentU || surfaceTangentV) {
+        const zAxis = basisZRef.current.copy(surfaceNormal).normalize()
+        const xAxis = basisXRef.current
+        const yAxis = basisYRef.current
+        let built = false
+        if (surfaceTangentU) {
+          xAxis.copy(surfaceTangentU).addScaledVector(zAxis, -surfaceTangentU.dot(zAxis))
+          if (xAxis.lengthSq() > 1e-10) {
+            xAxis.normalize()
+            yAxis.crossVectors(zAxis, xAxis).normalize()
+            built = true
+          }
+        }
+        if (!built && surfaceTangentV) {
+          yAxis.copy(surfaceTangentV).addScaledVector(zAxis, -surfaceTangentV.dot(zAxis))
+          if (yAxis.lengthSq() > 1e-10) {
+            yAxis.normalize()
+            xAxis.crossVectors(yAxis, zAxis).normalize()
+            built = true
+          }
+        }
+        if (built) {
+          basisMatrixRef.current.makeBasis(xAxis, yAxis, zAxis)
+          gridMesh.quaternion.setFromRotationMatrix(basisMatrixRef.current)
+        } else {
+          gridMesh.quaternion.setFromUnitVectors(PLANE_LOCAL_NORMAL, surfaceNormal)
+        }
+      } else {
+        gridMesh.quaternion.setFromUnitVectors(PLANE_LOCAL_NORMAL, surfaceNormal)
+      }
       const planeOffset = surfacePoint.dot(surfaceNormal)
-      const latticeAnchor = published?.anchor ?? surfacePoint
+      const latticeAnchor = surfaceAnchor ?? surfacePoint
       gridMesh.position.copy(latticeAnchor)
       gridMesh.position.addScaledVector(
         surfaceNormal,
-        -latticeAnchor.dot(surfaceNormal) + planeOffset,
+        -latticeAnchor.dot(surfaceNormal) + planeOffset + (onOrientedPlane ? 0 : 0.001),
       )
       // Cursor → plane-local XY: rotate (ghost − anchor) by the inverse plane
       // orientation. Both lie in the plane, so the resulting local Z is ~0.
@@ -274,9 +335,14 @@ export const Grid = ({
         .sub(gridMesh.position)
         .applyQuaternion(invQuatRef.current)
       cursorPositionRef.current.set(wallCursorRef.current.x, wallCursorRef.current.y)
-      if (lastGridYRef.current !== surfacePoint.y) {
-        lastGridYRef.current = surfacePoint.y
-        setGridY(surfacePoint.y)
+      const nextGridY = placesOnSiteGround(useEditor.getState().tool)
+        ? FLAT_GROUND_Y
+        : onOrientedPlane
+          ? levelY
+          : surfacePoint.y
+      if (lastGridYRef.current !== nextGridY) {
+        lastGridYRef.current = nextGridY
+        setGridY(nextGridY)
       }
     } else {
       // Horizontal: lay the lattice on the frame the tools snap in — the
@@ -286,14 +352,30 @@ export const Grid = ({
       // the grid visibly drift up to a new floor height.
       const targetY = surfacePoint ? surfacePoint.y : levelY
       // Visual mesh rides 1mm above the surface: at exactly the surface Y the
-      // lattice is coplanar with the slab top and z-fights it. The event plane
-      // (`gridY` → useGridEvents) stays at the true surface height.
+      // lattice is coplanar with the slab top and z-fights it. Only Site terrain
+      // queries retain a stable input datum while the lattice follows the hit.
       layHorizontalGrid(
         getActiveGridPose(),
         targetY + 0.001,
         gridMesh.position,
         gridMesh.quaternion,
       )
+      if (surfacePoint && placesOnSiteGround(useEditor.getState().tool)) {
+        // Translate by whole sections AND cells so the finite patch follows distant
+        // landings without sliding either lattice underneath the cursor.
+        const step = useEditor.getState().gridSnapStep
+        const units = Math.round(sectionSize * 1e6)
+        const cells = Math.round(step * 1e6)
+        const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a)
+        const period = (units * cells) / gcd(units, cells) / 1e6
+        invQuatRef.current.copy(gridMesh.quaternion).invert()
+        const local = wallCursorRef.current
+          .copy(surfacePoint)
+          .sub(gridMesh.position)
+          .applyQuaternion(invQuatRef.current)
+        local.set(Math.round(local.x / period) * period, Math.round(local.y / period) * period, 0)
+        gridMesh.position.add(local.applyQuaternion(gridMesh.quaternion))
+      }
       // Cursor uniform → plane-local XY, as for the wall plane above.
       const world = lastWorldCursorRef.current
       if (world) {
@@ -303,9 +385,10 @@ export const Grid = ({
           .applyQuaternion(invQuatRef.current)
         cursorPositionRef.current.set(local.x, local.y)
       }
-      if (lastGridYRef.current !== targetY) {
-        lastGridYRef.current = targetY
-        setGridY(targetY)
+      const inputY = placesOnSiteGround(useEditor.getState().tool) ? FLAT_GROUND_Y : targetY
+      if (lastGridYRef.current !== inputY) {
+        lastGridYRef.current = inputY
+        setGridY(inputY)
       }
     }
 
@@ -317,20 +400,22 @@ export const Grid = ({
       material.needsUpdate = true
     }
 
-    // The grid is a placement aid: a tight cursor patch (no always-on baseline)
-    // shown whenever the active context is in grid-snap mode — ANY armed
-    // draft/build tool (wall / slab / fence / ceiling / zone / column / MEP / …),
-    // a node move, or a reshape — and hidden in select/idle, paint, and non-grid
-    // (lines/off) modes. `isGridSnapActive()` already derives the snap context
-    // from the interaction scope OR the armed build tool and is true only when
-    // that context resolves to grid, so it IS the gate. (Previously this also
-    // required a ghost in flight, so a merely-armed draft tool showed nothing.)
-    const snapPatchVisible = isGridSnapActive() || (immersive && getActiveSnapContext() !== null)
+    // Placement and drawing always show their working plane, independently of
+    // snapping. Build tools are armed before their interaction scope begins;
+    // catalog placement and moves can instead run without an armed build tool.
+    const editorState = useEditor.getState()
+    const scope = useInteractionScope.getState().scope
+    const placementActive =
+      (editorState.mode === 'build' && editorState.tool !== null) ||
+      movingForGrid !== null ||
+      scope.kind === 'drafting'
+    const snapPatchVisible =
+      isGridSnapActive() || placementActive || (immersive && getActiveSnapContext() !== null)
     revealRadiusUniform.value = PLACEMENT_REVEAL_RADIUS
     baseAlphaUniform.value = 0
-    cellSizeUniform.value = useEditor.getState().gridSnapStep
+    cellSizeUniform.value = editorState.gridSnapStep
     patchAlphaUniform.value = 1.5
-    gridRef.current.visible = snapPatchVisible
+    gridRef.current.visible = snapPatchVisible && !lostTargetRef.current
   })
 
   // Pass the geometry as a prop instead of a JSX child so the mesh

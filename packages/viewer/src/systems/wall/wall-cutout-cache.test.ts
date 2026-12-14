@@ -680,7 +680,9 @@ describe('WallCutoutCache', () => {
     const painted = WallNode.parse({ ...node, material: { properties: { color: '#ff0000' } } })
     useScene.setState({ nodes: { [node.id]: painted } })
     cache.update(camera, 1.02)
-    expect(cache.walls.get(node.id)?.node).toBe(painted)
+    // The document stores its own frozen copy, so compare against the stored node.
+    expect(cache.walls.get(node.id)?.node).toBe(useScene.getState().nodes[node.id])
+    expect(cache.walls.get(node.id)?.node).toEqual(painted)
   })
 
   test('scene palette edits and late library registration replace cached materials immediately', () => {
@@ -875,6 +877,8 @@ test('hysteresis holds both sides near zero and switches beyond the band', () =>
 test('legacy wall extensions preserve the viewer-to-nodes dependency boundary', async () => {
   const root = new URL('../../', import.meta.url).pathname
   for (const file of new Bun.Glob('**/*.{ts,tsx}').scanSync(root)) {
+    // Integration tests may drive a built-in tool through the public nodes export.
+    if (/\.test\.tsx?$/.test(file)) continue
     const source = await Bun.file(`${root}${file}`).text()
     expect(source).not.toMatch(/(?:from|import\s*\()\s*['"]@pascal-app\/nodes/)
   }
@@ -890,10 +894,20 @@ describe('walls for a capture', () => {
   // cutout with: a capture that drew it with the plain wall palette turned its glass opaque.
   const glass = new MeshBasicMaterial({ transparent: true, opacity: 0.3 })
   const curtainAware: WallMaterialsResolver = (wall, ...rest) =>
-    getMaterialsForWall(wall, rest[0], rest[1], rest[2], rest[3], rest[4], rest[5], {
-      hash: 'curtain',
-      create: () => ({ visible: [glass, glass, glass] }),
-    })
+    getMaterialsForWall(
+      wall,
+      rest[0],
+      rest[1],
+      rest[2],
+      rest[3],
+      rest[4],
+      rest[5],
+      {
+        hash: 'curtain',
+        create: () => ({ visible: [glass, glass, glass] }),
+      },
+      rest[6],
+    )
 
   test("draws every wall whole with the renderer's own palette, then puts the view back", () => {
     viewerStore.setState({ textures: true })

@@ -1,5 +1,6 @@
-// Writes tiny IFC4 files for importer regression tests: one storey at z = 0,
-// metres, elements placed in IFC plan coordinates (x east, y north).
+// Writes tiny IFC4 files for importer regression tests: one storey (at z = 0
+// unless an elevation is given), metres, elements placed in IFC plan
+// coordinates (x east, y north).
 
 type Vec2 = [number, number]
 type Vec3 = [number, number, number]
@@ -20,10 +21,50 @@ export class IfcBuilder {
 
   /** Placement of the storey: at its own elevation, as authoring tools write it. */
   private readonly storeyAxis: number
+  private readonly units: number[]
+  /** The single storey's express id. */
+  readonly storey = 33
 
-  constructor(options: { elevation?: number } = {}) {
+  /** `units` are the project's unit entities (default: metres). */
+  constructor(options: { elevation?: number; units?: string[] } = {}) {
     this.elevation = options.elevation ?? 0
     this.storeyAxis = this.add(`IFCAXIS2PLACEMENT3D(#${this.point([0, 0, this.elevation])},$,$)`)
+    this.units = (options.units ?? ['IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)']).map((unit) =>
+      this.add(unit),
+    )
+  }
+
+  /** Any entity, written as given; returns its express id. */
+  entity(text: string) {
+    return this.add(text)
+  }
+
+  /** An IfcPropertySet of single values; each value is STEP text such as `IFCLABEL('x')`. */
+  propertySet(name: string, properties: Array<[string, string, number?]>) {
+    const ids = properties.map(([propName, value, unit]) =>
+      this.add(`IFCPROPERTYSINGLEVALUE('${propName}',$,${value},${unit ? `#${unit}` : '$'})`),
+    )
+    return this.add(
+      `IFCPROPERTYSET(${this.guid()},$,'${name}',$,(${ids.map((id) => `#${id}`).join(',')}))`,
+    )
+  }
+
+  /** An IfcElementQuantity; each entry is [entity, name, value, unit?]. */
+  quantitySet(name: string, quantities: Array<[string, string, number, number?]>) {
+    const ids = quantities.map(([entity, qName, value, unit]) =>
+      this.add(`${entity}('${qName}',$,${unit ? `#${unit}` : '$'},${num(value)},$)`),
+    )
+    return this.add(
+      `IFCELEMENTQUANTITY(${this.guid()},$,'${name}',$,$,(${ids.map((id) => `#${id}`).join(',')}))`,
+    )
+  }
+
+  /** Relates `definition` (a set definition or set-valued STEP text) to `owners`. */
+  defines(owners: number[], definition: number | string) {
+    const relating = typeof definition === 'number' ? `#${definition}` : definition
+    this.add(
+      `IFCRELDEFINESBYPROPERTIES(${this.guid()},$,$,$,(${owners.map((id) => `#${id}`).join(',')}),${relating})`,
+    )
   }
 
   private add(entity: string): number {
@@ -177,6 +218,7 @@ export class IfcBuilder {
     this.contained.push(wall)
     return { wall, placement }
   }
+
 
   /**
    * A stair with one decomposed IfcStairFlight. `withBody: false` authors the
@@ -357,8 +399,7 @@ export class IfcBuilder {
       '#4=IFCDIRECTION((1.,0.,0.));',
       '#6=IFCAXIS2PLACEMENT3D(#2,#3,#4);',
       "#8=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,0.00001,#6,$);",
-      '#9=IFCUNITASSIGNMENT((#10));',
-      '#10=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      `#9=IFCUNITASSIGNMENT((${refs(this.units)}));`,
       '#13=IFCLOCALPLACEMENT($,#6);',
       "#14=IFCSITE('0000000000000000000002',$,'Site',$,$,#13,$,$,.ELEMENT.,$,$,$,$,$);",
       "#15=IFCRELAGGREGATES('0000000000000000000003',$,$,$,#1,(#14));",

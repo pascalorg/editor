@@ -1,3 +1,4 @@
+import { queryNodes } from '../runtime/node-queries'
 /**
  * Terrain as the level base — the third and last place flat ground was assumed.
  *
@@ -76,7 +77,7 @@ function siteOf(nodes: Record<string, AnyNode>): SiteNode | null {
   const cached = siteCache.get(nodes)
   if (cached !== undefined) return cached
   let site: SiteNode | null = null
-  for (const node of Object.values(nodes)) {
+  for (const node of queryNodes(nodes, { type: 'site' })) {
     if (node?.type === 'site') {
       site = node as SiteNode
       break

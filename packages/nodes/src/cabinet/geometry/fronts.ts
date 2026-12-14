@@ -1,24 +1,25 @@
 import {
-  Brush,
+  type Brush,
+  createGeometryBrush,
   csgEvaluator,
   csgGeometry,
   prepareBrushForCSG,
   SUBTRACTION,
-} from '@pascal-app/viewer'
+} from '@pascal-app/viewer/geometry'
 import {
   BoxGeometry,
   type BufferGeometry,
   CylinderGeometry,
   ExtrudeGeometry,
   Group,
-  type Material,
-  Mesh,
-  MeshBasicMaterial,
-  type MeshStandardMaterial,
   type Object3D,
   Shape,
   SphereGeometry,
 } from 'three'
+import {
+  type GeometryMaterial as Material,
+  GeometryMesh as Mesh,
+} from '../../shared/geometry-draft'
 import {
   addBox,
   type CabinetGeometryNode,
@@ -41,7 +42,6 @@ const SHAKER_RECESS_MIN = 0.004
 const RAISED_ARCH_FRAME_MIN = 0.048
 const RAISED_ARCH_FRAME_MAX = 0.09
 const RAISED_ARCH_RECESS_MIN = 0.004
-const holeDummyMaterial = new MeshBasicMaterial()
 
 function resolveShakerFrameSize(width: number, height: number): number {
   return Math.min(
@@ -71,12 +71,12 @@ function subtractFrontCutters(
   prepareCsgGeometry(base)
   for (const cutter of cutters) prepareCsgGeometry(cutter)
 
-  const baseBrush = new Brush(base, holeDummyMaterial as unknown as MeshStandardMaterial)
+  const baseBrush = createGeometryBrush(base)
   baseBrush.updateMatrixWorld()
   prepareBrushForCSG(baseBrush)
 
   const cutterBrushes = cutters.map((geometry) => {
-    const brush = new Brush(geometry, holeDummyMaterial as unknown as MeshStandardMaterial)
+    const brush = createGeometryBrush(geometry)
     brush.updateMatrixWorld()
     prepareBrushForCSG(brush)
     return brush

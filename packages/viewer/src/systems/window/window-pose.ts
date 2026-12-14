@@ -31,22 +31,23 @@ export function poseWindowShutters(
   mesh: Object3D | undefined,
   value: number,
 ): boolean {
+  if (!mesh) return false
+  const left = mesh.getObjectByName(WINDOW_LEFT_SHUTTER_NAME)
+  const right = mesh.getObjectByName(WINDOW_RIGHT_SHUTTER_NAME)
+  if (!(left || right)) return false
   const exterior = windowExteriorSign(node, mesh)
-  let found = false
-  for (const [name, side] of [
-    [WINDOW_LEFT_SHUTTER_NAME, -1],
-    [WINDOW_RIGHT_SHUTTER_NAME, 1],
+  for (const [leaf, side] of [
+    [left, -1],
+    [right, 1],
   ] as const) {
-    const leaf = mesh?.getObjectByName(name)
     if (!leaf) continue
     // Export clones can decompose a half-turn into nonzero X/Z Euler angles.
     const outer = leaf.getObjectByName(WINDOW_SHUTTER_OUTER_NAME)
     const swing = value * (outer ? Math.PI / 2 : Math.PI)
     leaf.rotation.set(0, -side * exterior * (Math.PI - swing), 0)
     if (outer) outer.rotation.set(0, -side * exterior * 2 * swing, 0)
-    found = true
   }
-  return found
+  return true
 }
 
 /**
@@ -111,10 +112,11 @@ export function poseWindowMovingParts(
     return true
   }
 
-  const exterior = windowExteriorSign(node, mesh)
+  if (!mesh) return false
   if (node.windowType === 'tilt-turn') {
-    const sash = mesh?.getObjectByName(TILT_TURN_WINDOW_SASH_NAME)
+    const sash = mesh.getObjectByName(TILT_TURN_WINDOW_SASH_NAME)
     if (!sash) return false
+    const exterior = windowExteriorSign(node, mesh)
     sash.rotation.set(0, 0, 0)
     if (node.tiltTurnMode === 'turn') {
       sash.rotation.y = ((node.hingesSide === 'right' ? -1 : 1) * exterior * value * Math.PI) / 2
@@ -123,37 +125,37 @@ export function poseWindowMovingParts(
     }
     return true
   }
-  const direction =
+  const getDirection = () =>
     node.openingDirection === undefined
       ? 1
-      : exterior * (node.openingDirection === 'inward' ? -1 : 1)
+      : windowExteriorSign(node, mesh) * (node.openingDirection === 'inward' ? -1 : 1)
   if (node.windowType === 'casement') {
     if ((node.casementStyle ?? 'single') === 'french') {
-      const leftSash = mesh?.getObjectByName(FRENCH_CASEMENT_LEFT_SASH_NAME)
-      const rightSash = mesh?.getObjectByName(FRENCH_CASEMENT_RIGHT_SASH_NAME)
+      const leftSash = mesh.getObjectByName(FRENCH_CASEMENT_LEFT_SASH_NAME)
+      const rightSash = mesh.getObjectByName(FRENCH_CASEMENT_RIGHT_SASH_NAME)
       if (!(leftSash && rightSash)) return false
-
+      const direction = getDirection()
       leftSash.rotation.y = -direction * value * (Math.PI / 2)
       rightSash.rotation.y = direction * value * (Math.PI / 2)
       return true
     }
 
-    const sash = mesh?.getObjectByName(CASEMENT_WINDOW_SASH_NAME)
+    const sash = mesh.getObjectByName(CASEMENT_WINDOW_SASH_NAME)
     if (!sash) return false
-
+    const direction = getDirection()
     const hingeSign = (node.hingesSide ?? 'left') === 'left' ? -1 : 1
     sash.rotation.y = direction * hingeSign * value * (Math.PI / 2)
     return true
   }
 
   if (node.windowType === 'awning') {
-    const sash = mesh?.getObjectByName(AWNING_WINDOW_SASH_NAME)
+    const sash = mesh.getObjectByName(AWNING_WINDOW_SASH_NAME)
     if (!sash) return false
 
     sash.rotation.x =
       (node.openingDirection === undefined
         ? -1
-        : (node.awningDirection === 'down' ? 1 : -1) * direction) *
+        : (node.awningDirection === 'down' ? 1 : -1) * getDirection()) *
       value *
       (Math.PI / 3)
     return true
@@ -161,11 +163,10 @@ export function poseWindowMovingParts(
 
   if (node.windowType === 'hopper') {
     const sash =
-      mesh?.getObjectByName(AWNING_WINDOW_SASH_NAME) ??
-      mesh?.getObjectByName(HOPPER_WINDOW_SASH_NAME)
+      mesh.getObjectByName(AWNING_WINDOW_SASH_NAME) ?? mesh.getObjectByName(HOPPER_WINDOW_SASH_NAME)
     if (!sash) return false
 
-    sash.rotation.x = -exterior * value * (Math.PI / 3)
+    sash.rotation.x = -windowExteriorSign(node, mesh) * value * (Math.PI / 3)
     return true
   }
 

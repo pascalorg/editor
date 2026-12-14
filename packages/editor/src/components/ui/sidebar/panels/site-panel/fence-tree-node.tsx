@@ -1,4 +1,4 @@
-import { type AnyNodeId, type FenceNode, useScene, usePascalI18n } from '@pascal-app/core'
+import { type AnyNodeId, type FenceNode, useSceneNodeSelector, usePascalI18n } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import Image from 'next/image'
 import { memo, useEffect, useState } from 'react'
@@ -19,7 +19,7 @@ export const FenceTreeNode = memo(function FenceTreeNode({
   isLast,
 }: FenceTreeNodeProps) {
   const i18n = usePascalI18n()
-  const node = useScene((state) => state.nodes[nodeId]) as FenceNode | undefined
+  const node = useSceneNodeSelector((nodes) => nodes[nodeId]) as FenceNode | undefined
   const [isEditing, setIsEditing] = useState(false)
   const [expanded, setExpanded] = useState(true)
   const selectedIds = useViewer((state) => state.selection.selectedIds)

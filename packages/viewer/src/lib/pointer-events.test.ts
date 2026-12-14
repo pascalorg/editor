@@ -1460,3 +1460,21 @@ test('a section removes near hits before object deduplication so the far face re
     await act(async () => f.root.render(null))
   }
 })
+
+test('addressed batch hover leaves each slot and removes the stored key after metadata mutation', async () => {
+  const f = await fixture(createPascalPointerEvents)
+  const mesh = f.mesh('addressed-batch')
+  let slot = 3
+  mesh.userData.subIds = { 3: 'element_set#three', 7: 'element_set#seven' }
+  mesh.raycast = (_ray, hits) => {
+    hits.push({ object: mesh, distance: 1, point: new THREE.Vector3(), batchId: slot })
+  }
+  f.send('onPointerMove')
+  expect(f.store.getState().internal.hovered.size).toBe(1)
+  slot = 7
+  f.send('onPointerMove', 51)
+  expect(f.store.getState().internal.hovered.size).toBe(1)
+  delete mesh.userData.subIds[7]
+  f.send('onPointerLeave')
+  expect(f.store.getState().internal.hovered.size).toBe(0)
+})

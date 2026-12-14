@@ -22,6 +22,7 @@ export type CapturedCrop = {
   height: number
   idPass?: EnrichedIdPass
   cropRect?: Rect
+  screenRect?: Rect
 }
 
 /** The target's box padded by `pad` of its size on every side, and kept inside the canvas. */
@@ -80,7 +81,12 @@ const BUSY_RETRY_MS = 1_500
  */
 export async function captureViewCrop(
   screenRect: Rect,
-  options: { pad?: number; idPass?: boolean; signal?: AbortSignal } = {},
+  options: {
+    pad?: number
+    idPass?: boolean
+    signal?: AbortSignal
+    resolveRect?: () => Rect
+  } = {},
 ): Promise<CapturedCrop> {
   if (options.signal?.aborted) throw new Error('Capture cancelled')
   try {
@@ -99,15 +105,23 @@ export async function captureViewCrop(
       }, BUSY_RETRY_MS)
       options.signal?.addEventListener('abort', onAbort, { once: true })
     })
-    return captureOnce(screenRect, options)
+    const nextRect = options.resolveRect ? options.resolveRect() : screenRect
+    return captureOnce(nextRect, options)
   }
 }
 
 function captureOnce(
   screenRect: Rect,
-  options: { pad?: number; idPass?: boolean; signal?: AbortSignal },
+  options: {
+    pad?: number
+    idPass?: boolean
+    signal?: AbortSignal
+    resolveRect?: () => Rect
+  },
 ): Promise<CapturedCrop> {
   if (options.signal?.aborted) return Promise.reject(new Error('Capture cancelled'))
+  if (typeof document !== 'undefined' && document.hidden)
+    return Promise.reject(new Error('The 3D view is in a background tab'))
   const rect = canvasRect('3d')
   const projectId = useViewer.getState().projectId
   if (!rect || !projectId) return Promise.reject(new Error('The 3D view is not ready'))
@@ -160,7 +174,9 @@ function captureOnce(
       cropRegion,
     })
   })
-  if (!idPass) return picture
+  if (!idPass) {
+    return options.resolveRect ? picture.then((crop) => ({ ...crop, screenRect })) : picture
+  }
   return picture.then(
     async (crop) => {
       if (options.signal?.aborted) {
@@ -172,7 +188,12 @@ function captureOnce(
       try {
         const resolvedIdPass = await idPass.catch(() => undefined)
         if (options.signal?.aborted) throw new Error('Capture cancelled')
-        return { ...crop, ...(resolvedIdPass ? { idPass: resolvedIdPass } : {}), cropRect }
+        return {
+          ...crop,
+          ...(resolvedIdPass ? { idPass: resolvedIdPass } : {}),
+          cropRect,
+          screenRect,
+        }
       } finally {
         options.signal?.removeEventListener('abort', onAbort)
       }

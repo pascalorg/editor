@@ -5,11 +5,13 @@ import {
   DoubleSide,
   Float32BufferAttribute,
   Group,
-  type Material,
-  Mesh,
   type Object3D,
   TorusGeometry,
 } from 'three'
+import {
+  type GeometryMaterial as Material,
+  GeometryMesh as Mesh,
+} from '../../shared/geometry-draft'
 import {
   APPLIANCE_CAVITY_WALL,
   addApplianceHandle,

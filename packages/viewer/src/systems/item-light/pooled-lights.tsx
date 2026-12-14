@@ -268,12 +268,11 @@ function drivePool<T extends PooledLight>(
     for (const light of members) {
       if (light !== active || !source) {
         fade(light, 0, dt)
-        if (light.castShadow) light.shadow.autoUpdate = light.intensity > 0
         continue
       }
+      // Its shadow map is cached (shadow-cache.ts): redrawn when it moves or a caster changes.
       place(light, source)
       fade(light, intensity(source), dt)
-      if (light.castShadow) light.shadow.autoUpdate = true
     }
   })
 }
@@ -568,6 +567,7 @@ function PooledLightPool<T extends PooledLight>(props: Props<T>) {
               ref={(el) => {
                 shadowRefs.current[i]![0] = el
               }}
+              shadow-autoUpdate={false}
               shadow-bias={-0.0005}
               shadow-camera-far={20}
               shadow-camera-near={0.05}
@@ -580,6 +580,7 @@ function PooledLightPool<T extends PooledLight>(props: Props<T>) {
               ref={(el) => {
                 shadowRefs.current[i]![1] = el
               }}
+              shadow-autoUpdate={false}
               shadow-bias={-0.0005}
               shadow-camera-far={20}
               shadow-camera-near={0.05}

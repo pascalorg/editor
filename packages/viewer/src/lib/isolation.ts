@@ -1,7 +1,7 @@
 'use client'
 
 import type { AnyNodeId } from '@pascal-app/core'
-import { sceneRegistry } from '@pascal-app/core'
+import { sceneRegistry, useScene } from '@pascal-app/core'
 import type { Object3D, Scene } from 'three'
 import { hideFromScene, showInScene } from './scene-visibility'
 
@@ -23,6 +23,18 @@ export function collectIsolationSubtree(ids: ReadonlyArray<string>): Set<Object3
     root?.traverse((child) => {
       keep.add(child)
     })
+  }
+  // Compiled frames need not share the island's physical parent tree.
+  for (const [id, object] of sceneRegistry.nodes) {
+    if (!object.userData.compilerStandIn) continue
+    let node = useScene.document.get(id as AnyNodeId)
+    while (node) {
+      if (ids.includes(node.id)) {
+        object.traverse((child) => keep.add(child))
+        break
+      }
+      node = node.parentId ? useScene.document.get(node.parentId as AnyNodeId) : undefined
+    }
   }
   return keep
 }
@@ -55,6 +67,7 @@ export function refreshIsolation(scene?: Object3D): () => void {
   const visited = new Set<Object3D>()
   const hidden = new Set<Object3D>()
   const visit = (object: Object3D) => {
+    if (object.userData.compilerPage || object.userData.compilerProxy) return
     if (visited.has(object)) return
     visited.add(object)
     const flags = object as Object3D & { isLight?: boolean; isCamera?: boolean }

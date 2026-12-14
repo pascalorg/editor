@@ -37,6 +37,7 @@ function semanticWallAnchor(
       (nodeId) => nodes[nodeId],
       point,
       maxDistance,
+      nodes,
     )
     return match ? [{ match, node }] : []
   })
@@ -57,9 +58,9 @@ function semanticWallAnchor(
 }
 
 export const measurementMoveVertexAffordance: FloorplanAffordance<MeasurementNodeType> = {
-  start({ node, nodes, payload }): FloorplanAffordanceSession {
+  start({ node, nodes, payload, sceneApi }): FloorplanAffordanceSession {
     const vertexIndex = (payload as { vertexIndex?: unknown }).vertexIndex
-    const resolved = resolveMeasurementNode(node, (id) => nodes[id])
+    const resolved = resolveMeasurementNode(node, (id) => nodes[id], nodes)
     const original = refreshMeasurementAnchorFallbacks(node.measurement, resolved.payload)
     const levelId = resolveLevelId(node, nodes)
     let latest: MeasurementNodeType['measurement'] | null = null
@@ -93,11 +94,12 @@ export const measurementMoveVertexAffordance: FloorplanAffordance<MeasurementNod
           vertexIndex as number,
           snapped.point,
         )
+        // A wall face's height is read as the scene stands now, not as it stood at pointer-down.
         const associated = point
           ? semanticWallAnchor(
               point,
               snapped.wallIds,
-              nodes,
+              sceneApi?.nodes() ?? nodes,
               modifiers.altKey ? SEMANTIC_FEATURE_BYPASS_DISTANCE : SEMANTIC_FEATURE_SNAP_DISTANCE,
             )
           : null

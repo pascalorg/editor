@@ -41,11 +41,9 @@ export function SelectionAffordanceManager() {
       replaceLatest: (expectedDepth, replace) => {
         if (useScene.temporal.getState().pastStates.length !== expectedDepth) return false
         let replaced = false
-        runAsSingleSceneHistoryStep(useScene, () => {
-          useScene.temporal.getState().undo()
-          replaced = replace()
-          if (!replaced) useScene.temporal.getState().redo()
-        })
+        useScene.temporal.getState().undo()
+        replaced = runAsSingleSceneHistoryStep(useScene, replace)
+        if (!replaced) useScene.temporal.getState().redo()
         return replaced
       },
     }),

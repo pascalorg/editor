@@ -1,8 +1,9 @@
-import { type LevelNode, useLocale, usePascalI18n, useScene } from '@pascal-app/core'
-import { markPerfAction, useViewer } from '@pascal-app/viewer'
+import { type LevelNode, useLocale, usePascalI18n, useSceneNodeSelector } from '@pascal-app/core'
+import { useViewer } from '@pascal-app/viewer'
 import { Layers } from 'lucide-react'
 import { memo, useCallback, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
+import { markLevelSwitch } from '../../../../../lib/input-marks'
 import { InlineRenameInput } from './inline-rename-input'
 import { focusTreeNode, TreeNode, TreeNodeWrapper } from './tree-node'
 import { TreeNodeActions } from './tree-node-actions'
@@ -23,18 +24,18 @@ export const LevelTreeNode = memo(function LevelTreeNode({
   const locale = useLocale()
   const [expanded, setExpanded] = useState(true)
   const [isEditing, setIsEditing] = useState(false)
-  const isVisible = useScene((s) => s.nodes[nodeId]?.visible !== false)
-  const children = useScene(
-    useShallow((s) => (s.nodes[nodeId] as LevelNode | undefined)?.children ?? []),
+  const isVisible = useSceneNodeSelector((nodes) => nodes[nodeId]?.visible !== false)
+  const children = useSceneNodeSelector(
+    useShallow((nodes) => (nodes[nodeId] as LevelNode | undefined)?.children ?? []),
   )
-  const level = useScene((s) => (s.nodes[nodeId] as LevelNode | undefined)?.level ?? 0)
-  const levelName = useScene((s) => (s.nodes[nodeId] as LevelNode | undefined)?.name)
+  const level = useSceneNodeSelector((nodes) => (nodes[nodeId] as LevelNode | undefined)?.level ?? 0)
+  const levelName = useSceneNodeSelector((nodes) => (nodes[nodeId] as LevelNode | undefined)?.name)
   const isSelected = useViewer((state) => state.selection.levelId === nodeId)
   const isHovered = useViewer((state) => state.hoveredId === nodeId)
   const setSelection = useViewer((state) => state.setSelection)
 
   const handleClick = useCallback(() => {
-    if (!isSelected) markPerfAction('level-switch', nodeId)
+    if (!isSelected) markLevelSwitch(nodeId)
     setSelection({ levelId: nodeId })
   }, [isSelected, nodeId, setSelection])
   const handleDoubleClick = useCallback(() => focusTreeNode(nodeId), [nodeId])

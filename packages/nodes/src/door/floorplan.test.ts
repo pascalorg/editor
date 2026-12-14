@@ -4,7 +4,6 @@ import {
   type FloorplanGeometry,
   type GeometryContext,
   getDoorOpeningSize,
-  getEffectiveNode,
   LevelNode,
   openingHostFacing,
   registerNode,
@@ -13,10 +12,9 @@ import {
   useScene,
   WallNode,
 } from '@pascal-app/core'
-import { getActiveSnappingMode, useEditor } from '@pascal-app/editor'
+import { createPlacementFamilyGesture, getActiveSnappingMode, useEditor } from '@pascal-app/editor'
 import { doorDefinition } from './definition'
 import { buildDoorFloorplan } from './floorplan'
-import { doorFloorplanMoveTarget } from './floorplan-move'
 import { hingesSidePatch, placementSwing, swapDoorHingePatch, swapDoorSwingPatch } from './swing'
 
 const wall = WallNode.parse({
@@ -234,23 +232,28 @@ for (const mode of ['off', 'grid', 'lines'] as const) {
         dirtyNodes: new Set(),
       })
       expect(getActiveSnappingMode()).toBe(mode)
-      const session = doorFloorplanMoveTarget({ node: entry, nodes: useScene.getState().nodes })
-      session.apply({
-        planPoint: [0.65, 0],
-        modifiers: { shiftKey: false, altKey: false, ctrlKey: false, metaKey: false },
+      const controller = createPlacementFamilyGesture({
+        node: entry,
+        definition: doorDefinition.placement!,
+        moving: true,
       })
-      expect(session.canCommit()).toBe(true)
-      const transform = useLiveTransforms.getState().transforms.get(entry.id)
-      const before = {
-        ...getEffectiveNode(entry),
-        position: transform?.position ?? entry.position,
-        rotation: [0, transform?.rotation ?? entry.rotation[1], 0] as DoorNode['rotation'],
+      const session = controller.start()
+      const input = {
+        point: [0.65, 0, 0] as [number, number, number],
+        parentId: level.id,
+        host,
+        side: 'front' as const,
+        view: '2d' as const,
+        gridStep: mode === 'grid' ? useEditor.getState().gridSnapStep : 0,
       }
+      session.preview(input)
+      expect(controller.proposal()?.valid).toBe(true)
+      const before = controller.proposal()!.node as DoorNode
       const centre =
         before.position[0] - getDoorOpeningSize(before).leafOffsetX * openingHostFacing(before)
-      session.flipSide?.()
-      expect(session.canCommit()).toBe(true)
-      session.commit?.()
+      session.preview({ ...input, side: 'back' })
+      expect(controller.proposal()?.valid).toBe(true)
+      session.commit()
       const saved = useScene.getState().nodes[entry.id] as DoorNode
       const savedCentre =
         saved.position[0] - getDoorOpeningSize(saved).leafOffsetX * openingHostFacing(saved)

@@ -27,11 +27,11 @@ export function clampWallEndHeightOffset(
 }
 
 export function wallFollowsStorey(
-  wall: Pick<WallNode, 'height' | 'supportSlabId' | 'wallType'>,
+  wall: Pick<WallNode, 'height' | 'supportSlabId' | 'wallType' | 'top'>,
   authoredStoreyHeight: number | null,
 ): boolean {
   // A railing is a guard as tall as itself, never the storey (36 in when it says nothing).
-  if (wall.wallType === 'railing') return false
+  if (wall.top !== undefined || wall.wallType === 'railing') return false
   return (
     wall.height == null ||
     (authoredStoreyHeight !== null &&
@@ -54,16 +54,19 @@ export function wallFollowsStorey(
  * ($t = 0$ is the start, $t = 1$ the end); a sloped top differs along the wall.
  */
 export function resolveWallTop(
-  wall: Pick<WallNode, 'height' | 'supportSlabId' | 'wallType' | 'endHeightOffset'>,
+  wall: Pick<WallNode, 'height' | 'supportSlabId' | 'wallType' | 'top' | 'endHeightOffset'>,
   storeyHeight: number,
   electedBase: number,
   authoredStoreyHeight: number | null = storeyHeight,
   t = 0,
+  coveringTop = Number.POSITIVE_INFINITY,
 ): number {
   // Only a railing reaches the fallback with no height of its own.
-  const top = wallFollowsStorey(wall, authoredStoreyHeight)
-    ? storeyHeight
-    : electedBase + (wall.height ?? RAILING_GUARD_HEIGHT)
+  const top = wall.top
+    ? Math.min(wall.top.value ?? electedBase + (wall.height ?? 0), coveringTop)
+    : wallFollowsStorey(wall, authoredStoreyHeight)
+      ? storeyHeight
+      : electedBase + (wall.height ?? RAILING_GUARD_HEIGHT)
   if (!wall.endHeightOffset) return top
   return top + clampWallEndHeightOffset(wall.endHeightOffset, top - electedBase) * t
 }
@@ -83,11 +86,15 @@ export function resolveWallTop(
  * policy.
  */
 export function resolveWallEffectiveHeight(
-  wall: Pick<WallNode, 'height' | 'supportSlabId' | 'wallType' | 'endHeightOffset'>,
+  wall: Pick<WallNode, 'height' | 'supportSlabId' | 'wallType' | 'top' | 'endHeightOffset'>,
   storeyHeight: number,
   electedBase: number,
   authoredStoreyHeight: number | null = storeyHeight,
   t = 0,
+  coveringTop = Number.POSITIVE_INFINITY,
 ): number {
-  return resolveWallTop(wall, storeyHeight, electedBase, authoredStoreyHeight, t) - electedBase
+  return (
+    resolveWallTop(wall, storeyHeight, electedBase, authoredStoreyHeight, t, coveringTop) -
+    electedBase
+  )
 }

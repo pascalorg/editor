@@ -547,3 +547,49 @@ describe('family presentation', () => {
     }
   })
 })
+
+test('sub-targets are additive to node IDs and clear when selection or hover changes', () => {
+  const original = useViewer.getState()
+  try {
+    const address = 'element_set#pl_i_7'
+    useViewer.getState().setSelection({ selectedIds: ['element_set'], selectedSubId: address })
+    expect(useViewer.getState().selectedSubId).toBe(address)
+    expect(useViewer.getState().selection.selectedIds).toEqual(['element_set'])
+    expect(useViewer.getState().selection).not.toHaveProperty('selectedSubId')
+    useViewer.getState().setSelection({ selectedIds: ['wall_a'] })
+    expect(useViewer.getState().selectedSubId).toBeNull()
+    useViewer.getState().setSelectedSubId(address)
+    expect(useViewer.getState().selectedSubId).toBeNull()
+    useViewer.getState().setHoveredId('element_set', address)
+    expect(useViewer.getState().hoveredSubId).toBe(address)
+    useViewer.getState().setHoveredId('wall_a')
+    expect(useViewer.getState().hoveredSubId).toBeNull()
+    useViewer.getState().resetSelection()
+    expect(useViewer.getState().selectedSubId).toBeNull()
+  } finally {
+    useViewer.setState(original, true)
+  }
+})
+
+test('hover owner normalization preserves same-owner addresses without notifications', () => {
+  const state = useViewer.getState()
+  const address = 'element_set#pl_i_7'
+  state.setHoveredId('element_set', address)
+  let notifications = 0
+  const off = useViewer.subscribe(() => notifications++)
+  state.setHoveredId('element_set')
+  expect(useViewer.getState().hoveredSubId).toBe(address)
+  expect(notifications).toBe(0)
+  state.setHoveredId('level_one', address)
+  expect(useViewer.getState().hoveredSubId).toBeNull()
+  state.setHoveredId('element_set', address)
+  useViewer.setState({ hoveredId: null })
+  expect(useViewer.getState().hoveredSubId).toBeNull()
+  state.setHoveredId(null, address)
+  state.setSelectedSubId(null)
+  notifications = 0
+  state.setHoveredId(null, address)
+  state.setSelectedSubId(null)
+  expect(notifications).toBe(0)
+  off()
+})

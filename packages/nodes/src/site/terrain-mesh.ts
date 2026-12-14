@@ -1,5 +1,5 @@
 import type { HeightPatch, Ring, TerrainField } from '@pascal-app/core'
-import { BufferAttribute, BufferGeometry, DynamicDrawUsage, Sphere } from 'three'
+import { BufferAttribute, BufferGeometry, Sphere } from 'three'
 import {
   buildTerrainMesh,
   buildTerrainSkirt,
@@ -31,7 +31,7 @@ import {
  *
  * Why patch instead of rebuild: a 129² field is 16 641 vertices, so a full
  * re-upload is ~400 KB per dab. There is no render-on-demand to hide behind —
- * `FrameLimiter` runs a perpetual rAF at 50 FPS — so a brush dragged across a
+ * the viewer engine draws every frame at 50 FPS while it moves — so a brush dragged across a
  * slope would re-upload the whole field dozens of times a second.
  */
 
@@ -59,14 +59,10 @@ export function createTerrainGeometry(
   const buffers = buildTerrainMesh(field)
   const holeBoundary = cutTerrainHoles(buffers, holes)
   const geometry = new BufferGeometry()
-  geometry.setAttribute(
-    'position',
-    new BufferAttribute(buffers.positions, 3).setUsage(DynamicDrawUsage),
-  )
-  geometry.setAttribute(
-    'normal',
-    new BufferAttribute(buffers.normals, 3).setUsage(DynamicDrawUsage),
-  )
+  // DynamicDrawUsage uploads on every WebGPU render, even without a new version.
+  // Brush patches explicitly mark their changed ranges; unchanged terrain stays on the GPU.
+  geometry.setAttribute('position', new BufferAttribute(buffers.positions, 3))
+  geometry.setAttribute('normal', new BufferAttribute(buffers.normals, 3))
   geometry.setAttribute('uv', new BufferAttribute(buffers.uvs, 2))
   geometry.setIndex(new BufferAttribute(buffers.indices, 1))
   const span = heightSpan(field)
@@ -77,14 +73,8 @@ export function createTerrainGeometry(
   // to it would break that indexing for a saving of one draw call.
   const skirtBuffers = buildTerrainSkirt(field, ring)
   const skirtGeometry = new BufferGeometry()
-  skirtGeometry.setAttribute(
-    'position',
-    new BufferAttribute(skirtBuffers.positions, 3).setUsage(DynamicDrawUsage),
-  )
-  skirtGeometry.setAttribute(
-    'normal',
-    new BufferAttribute(skirtBuffers.normals, 3).setUsage(DynamicDrawUsage),
-  )
+  skirtGeometry.setAttribute('position', new BufferAttribute(skirtBuffers.positions, 3))
+  skirtGeometry.setAttribute('normal', new BufferAttribute(skirtBuffers.normals, 3))
   skirtGeometry.setIndex(new BufferAttribute(skirtBuffers.indices, 1))
   if (skirtBuffers.ring) skirtGeometry.userData.ring = skirtBuffers.ring
   setSkirtBounds(skirtGeometry, field, span)

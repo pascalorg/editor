@@ -1,4 +1,7 @@
+import { storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildHvacEquipmentFloorplan } from './floorplan'
 import { buildHvacEquipmentGeometry } from './geometry'
 import { getHvacEquipmentPorts } from './ports'
@@ -9,11 +12,13 @@ export const hvacEquipmentRenderDefinition: NodeRenderDefinition<typeof HvacEqui
 } = {
   kind: 'hvac-equipment',
   extensions: { 'pascal:viewer': { family: 'hvac' } },
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['hvac-equipment'],
   schema: HvacEquipmentNode,
+  frame: storedPlacementFrame,
   category: 'utility',
   distributionRole: 'equipment',
   defaults: () => ({
+    links: [],
     object: 'node',
     parentId: null,
     visible: true,
@@ -34,6 +39,7 @@ export const hvacEquipmentRenderDefinition: NodeRenderDefinition<typeof HvacEqui
     returnHeight: 8,
   }),
   capabilities: {
+    batchable: staticBatchable,
     selectable: { hitVolume: 'bbox' },
     movable: { axes: ['x', 'z'], gridSnap: true },
     rotatable: { axes: ['y'], snapAngles: [Math.PI / 4] },

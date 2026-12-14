@@ -145,6 +145,37 @@ describe('lawn render adapter', () => {
     disposeLawnGeometry(mounted)
   })
 
+  test('a frame without a lawn does not walk the scene or touch the camera', () => {
+    const scene = new Group()
+    for (let index = 0; index < 50; index++) scene.add(new Mesh())
+    const camera = cameraAt(1)
+    const refuse = () => {
+      throw new Error('walked')
+    }
+    scene.traverse = scene.traverseVisible = scene.updateWorldMatrix = refuse
+    camera.updateWorldMatrix = refuse
+    expect(updateLawnLOD(scene, camera, 1000)).toEqual({ near: 0, mid: 0, flowers: 0 })
+  })
+
+  test('a frame with a lawn updates only the lawn and its ancestors, and skips hidden or far lawns', () => {
+    const { lawn, context } = fixture()
+    const scene = new Group()
+    const others = Array.from({ length: 50 }, () => new Mesh().translateX(3))
+    const built = buildLawnGeometry(lawn, context)
+    scene.add(...others, built)
+    scene.traverse = scene.traverseVisible = () => {
+      throw new Error('walked')
+    }
+    expect(updateLawnLOD(scene, cameraAt(1), 1000).near).toBeGreaterThan(0)
+    expect(others.every((other) => other.matrixWorld.elements[12] === 0)).toBe(true)
+    built.visible = false
+    expect(updateLawnLOD(scene, cameraAt(1), 1000).near).toBe(0)
+    built.visible = true
+    built.position.set(0, 0, 5000)
+    expect(updateLawnLOD(scene, cameraAt(1), 1000).near).toBe(0)
+    disposeLawnGeometry(built)
+  })
+
   test('two lawns share view budgets rather than resetting caps for each node', () => {
     const scene = new Group()
     for (const id of ['lawn_one', 'lawn_two']) {

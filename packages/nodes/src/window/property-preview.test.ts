@@ -26,7 +26,7 @@ test('window dimensions and curved-frame parameters preview without document mut
   useScene.setState({ nodes: { [wall.id]: wall, [window.id]: window }, dirtyNodes: new Set() })
   const preview = createOpeningPropertyPreview<WindowNode>(window.id, openingPropertyPreviewHost)
   preview.preview({ width: 0.4, cornerRadius: 0.2 })
-  expect(useScene.getState().nodes[window.id]).toBe(window)
+  expect(useScene.getState().nodes[window.id]).toEqual(window)
   expect(window.cornerRadius).toBe(0.3)
   preview.preview({ width: 1.8, cornerRadius: 0.3 })
   preview.commit()

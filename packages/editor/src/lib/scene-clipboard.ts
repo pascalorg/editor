@@ -1,17 +1,22 @@
 import {
   AnyNode,
   type AnyNodeId,
+  ancestorOfKind,
   collectionIdsOf,
   generateId,
   generateSceneMaterialId,
   getArtifactStore,
   isDerivedNode,
+  isElementNode,
   isNodeDuplicable,
   isStoreyContent,
   type LevelNode,
   nodeRegistry,
   type ParsedBuildJson,
+  remapCopiedBindings,
+  remapElementReferences,
   remapMeasurementReferences,
+  remapPortLinks,
   runAsSingleSceneHistoryStep,
   SceneMaterial,
   type SceneMaterialId,
@@ -288,7 +293,9 @@ function remapNodeReferences(
   delete metadata.isTransient
   ;(clone as Record<string, unknown>).metadata = metadata
 
-  return AnyNode.parse(clone)
+  remapElementReferences(clone, idMap)
+  if (isElementNode(clone)) clone.containedIn = targetLevel.id
+  return AnyNode.parse(remapPortLinks(clone, idMap))
 }
 
 function buildClipboardPayload(ids: AnyNodeId[]): ClipboardPayload | null {
@@ -666,6 +673,10 @@ function applyClipboardPayloadToLevel(
     }
   }
 
+  const copiedNodes = new Map(pastedNodes.map((node) => [node.id, node]))
+  const get = (id: string) => copiedNodes.get(id) ?? scene.nodes[id]
+  const destinationBuilding = ancestorOfKind(get, targetLevel, 'building') ?? null
+  for (const node of pastedNodes) remapCopiedBindings(node, idMap, destinationBuilding, get)
   fitOpeningsToPastedWalls(pastedNodes, scene.nodes)
 
   if (pastedNodes.length === 0) {

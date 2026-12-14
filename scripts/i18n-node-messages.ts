@@ -16,6 +16,7 @@ import {
   inspectorFieldDescriptor,
   inspectorGroupDescriptor,
   inspectorOptionDescriptor,
+  nodeClassDescriptor,
   nodeDescriptionDescriptor,
   nodeLabelDescriptor,
   toolHintChipDescriptor,
@@ -26,7 +27,7 @@ import {
 /**
  * Generates `packages/nodes/src/i18n/definition-messages.ts`: one Lingui
  * descriptor per display string the built-in node definitions carry
- * (presentation label/description, tool and affordance hint labels, gesture
+ * (presentation label/description and class names, tool and affordance hint labels, gesture
  * keys, chip labels and tooltips, plus the shared key names). The definitions
  * stay English; the editor looks these IDs up at display time, so this file
  * exists for extraction.
@@ -44,14 +45,30 @@ type Hint = {
   chip?: { labels?: Record<string, string>; tooltip?: string }
 }
 
+type DefinitionField = {
+  key?: string
+  kind?: string
+  options?: string[]
+  presets?: readonly { label?: string | MessageDescriptor }[]
+}
+
 type Definition = {
   kind?: string
   type?: string
-  presentation?: { label?: string; description?: string }
+  presentation?: {
+    label?: string
+    description?: string
+    classes?: { labels?: Record<string, string> }
+  }
+  placement?: { choices?: readonly { labels?: readonly string[] }[] }
   toolHints?: Hint[]
   affordanceHints?: Record<string, Hint[]>
   parametrics?: {
-    groups?: { label?: string; fields?: { key?: string; kind?: string; options?: string[] }[] }[]
+    groups?: { label?: string; fields?: DefinitionField[] }[]
+    extractionGroups?: {
+      label?: string
+      fields?: DefinitionField[]
+    }[]
     actions?: { label?: string }[]
   }
 }
@@ -115,16 +132,27 @@ function descriptorsOf(definitions: Definition[]): MessageDescriptor[] {
     const { label, description } = definition.presentation ?? {}
     if (label) add(nodeLabelDescriptor(kind, label))
     if (description) add(nodeDescriptionDescriptor(kind, description))
+    for (const [key, english] of Object.entries(definition.presentation?.classes?.labels ?? {})) {
+      add(nodeClassDescriptor(kind, key, english))
+    }
     for (const hint of definition.toolHints ?? []) addHint(hint)
+    for (const choice of definition.placement?.choices ?? [])
+      for (const label of choice.labels ?? []) add(toolHintDescriptor(label))
     for (const hints of Object.values(definition.affordanceHints ?? {})) {
       for (const hint of hints) addHint(hint)
     }
-    for (const group of definition.parametrics?.groups ?? []) {
+    for (const group of [
+      ...(definition.parametrics?.groups ?? []),
+      ...(definition.parametrics?.extractionGroups ?? []),
+    ]) {
       if (group.label) add(inspectorGroupDescriptor(group.label))
       for (const field of group.fields ?? []) {
         if (field.kind === 'custom' || !field.key) continue
         add(inspectorFieldDescriptor(field.key))
         for (const option of field.options ?? []) add(inspectorOptionDescriptor(option))
+        for (const preset of field.presets ?? []) {
+          if (typeof preset.label === 'string') add(inspectorOptionDescriptor(preset.label))
+        }
       }
     }
     for (const action of definition.parametrics?.actions ?? []) {

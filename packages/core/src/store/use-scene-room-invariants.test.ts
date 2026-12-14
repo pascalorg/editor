@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { existsSync, readFileSync } from 'node:fs'
 import {
+  changedStructureLevelIds,
   initSpaceDetectionSync,
   pauseSpaceDetection,
   resumeSpaceDetection,
   type Space,
+  structureLevelsForChange,
 } from '../lib/space-detection'
 import {
   type AnyNode,
@@ -722,4 +725,72 @@ test('zone floor intent creates platforms in one commit while retaining the base
   }
   moveRightWall(9)
   expect(useScene.getState().nodes[plate.id]).toMatchObject({ elevation: 0.05 })
+})
+
+const housePath = new URL(
+  '../../../../../bench/fixtures/next-house/scene.full-native.json',
+  import.meta.url,
+)
+const paint = { preset: 'brick' }
+const edits: Record<string, (old: any) => object> = {
+  material: () => ({ material: paint }),
+  slots: (old) => ({ slots: { ...old.slots, body: paint } }),
+  faceRegions: () => ({ faceRegions: { front: [{ id: 'paint', material: paint }] } }),
+  swingAngle: () => ({ swingAngle: 0.7 }),
+  wallMaterial: () => ({ wallMaterial: 'brick' }),
+  floor: (old) => ({ floor: { ...old.floor, finish: 'wood' } }),
+  foundation: (old) => ({ foundation: { ...old.foundation, material: 'brick' } }),
+}
+test.each([
+  ['slab', 'material'],
+  ['slab', 'foundation'],
+  ['wall', 'slots'],
+  ['wall', 'faceRegions'],
+  ['door', 'slots'],
+  ['window', 'slots'],
+  ['door', 'swingAngle'],
+  ['zone', 'wallMaterial'],
+  ['zone', 'floor'],
+] as const)('%s %s edits change only their authored node in a loaded house', (kind, field) => {
+  if (existsSync(housePath)) {
+    const scene = JSON.parse(readFileSync(housePath, 'utf8'))
+    useScene.getState().setScene(scene.nodes, scene.rootNodeIds, scene)
+  } else {
+    // Without the bench fixture, rebuild its shape: openings and ceilings above the storey height.
+    closeRoom()
+    stopDetection()
+    const wall = Object.values(useScene.getState().nodes).find((node) => node.type === 'wall')!
+    for (const type of ['door', 'window'])
+      useScene.getState().createNode({ id: `${type}_paint`, type, parentId: wall.id } as never)
+    // A drawn slab: a room's generated plate takes its material from the room's floor finish.
+    useScene.getState().createNode({
+      id: 'slab_paint',
+      type: 'slab',
+      parentId: wall.parentId,
+      polygon: [
+        [20, 20],
+        [22, 20],
+        [22, 22],
+        [20, 22],
+      ],
+    } as never)
+    for (const ceiling of surfaces().filter((node) => node.type === 'ceiling'))
+      useScene.getState().updateNode(ceiling.id, { height: 3.9624 } as never)
+  }
+  startDetection()
+  const before = useScene.getState().nodes
+  const commits: SceneCommit[] = []
+  stopCommits = subscribeSceneCommits((commit) => commits.push(commit))
+  const node =
+    before[`${kind}_paint` as AnyNodeId] ??
+    Object.values(before).find((candidate) => candidate.type === kind)!
+  useScene.getState().updateNode(node.id, edits[field]!(node) as never)
+  const after = useScene.getState().nodes
+  const changed = Object.keys({ ...before, ...after }).filter(
+    (id) => JSON.stringify(before[id as AnyNodeId]) !== JSON.stringify(after[id as AnyNodeId]),
+  )
+  expect(changed).toEqual([node.id])
+  expect(commits).toHaveLength(1)
+  expect(structureLevelsForChange(before, after)).toEqual([])
+  expect(changedStructureLevelIds(before, after)).toEqual([])
 })

@@ -1,6 +1,7 @@
 'use client'
 
-import { type SiteNode, type TerrainVerb, useScene } from '@pascal-app/core'
+import { type TerrainVerb, useNodesOfKind, useScene } from '@pascal-app/core'
+import { selectSceneRoot } from '@pascal-app/core/site-placement'
 import useEditor from '../store/use-editor'
 import type { PanelRow } from './panel-rows'
 import { brushRadiusRange, flattenSite, resetSiteTerrain } from './terrain-sculpt'
@@ -16,11 +17,9 @@ export function useTerrainPanelRows(): PanelRow[] {
   const setFlattenTarget = useEditor((state) => state.setTerrainFlattenTarget)
   const sampling = useEditor((state) => state.terrainSampling)
   const setSampling = useEditor((state) => state.setTerrainSampling)
-  const site = useScene((state) => {
-    const root = state.rootNodeIds[0]
-    const node = root ? state.nodes[root] : undefined
-    return node?.type === 'site' ? (node as SiteNode) : null
-  })
+  const sites = useNodesOfKind('site')
+  const rootNodeIds = useScene((state) => (sites.length > 1 ? state.rootNodeIds : null))
+  const site = selectSceneRoot(sites, rootNodeIds)
   const [minRadius, maxRadius] = brushRadiusRange(site)
   const verbIndex = TERRAIN_VERBS.indexOf(verb)
   const cycleVerb = (direction: -1 | 1) => {

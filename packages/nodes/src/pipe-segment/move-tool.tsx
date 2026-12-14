@@ -7,7 +7,6 @@ import {
   emitter,
   type GridEvent,
   PipeSegmentNode,
-  sceneRegistry,
   usePascalI18n,
   useScene,
 } from '@pascal-app/core'
@@ -34,6 +33,7 @@ import {
   resolveGhostAlignment,
 } from '../shared/ghost-alignment'
 import { INVALID_GHOST_COLOR, VALID_GHOST_COLOR } from '../shared/ghost-materials'
+import { hideNodeForPreview } from '../shared/node-batch/release'
 import { type RunMoveConnectivity, startRunMoveConnectivity } from '../shared/run-move-connectivity'
 import { translateWallRun } from '../shared/wall-run-move'
 import { pipeUpdatesPreserveGrades } from './grade-operation'
@@ -137,16 +137,15 @@ export const MovePipeSegmentTool: React.FC<{ node: AnyNode }> = ({ node }) => {
       useViewer.getState().selection.levelId ?? node.parentId,
     )
 
-    // Moving an existing run: hide its 3D MESH imperatively (NOT the store
-    // `visible` flag — the 2D floor plan skips `visible:false` nodes, so a
-    // store hide makes the run vanish in 2D / split view). The ghost stands
-    // in until commit; the real mesh is restored on cancel / unmount.
+    // Moving an existing run: release from the node batch and hide its 3D mesh
+    // imperatively (NOT the store `visible` flag — the 2D floor plan skips
+    // `visible:false` nodes). The ghost stands in until commit; restoring
+    // reveals the mesh and re-queues it so Esc never strands it unbatched.
     const existedAtStart = !isNew && !!useScene.getState().nodes[nodeId]
+    const restoreHidden = existedAtStart ? hideNodeForPreview(nodeId) : null
     const setMeshHidden = (hidden: boolean) => {
-      const obj = sceneRegistry.nodes.get(nodeId)
-      if (obj) obj.visible = !hidden
+      if (!hidden) restoreHidden?.()
     }
-    if (existedAtStart) setMeshHidden(true)
 
     // Carry connected fittings (+ their other runs) as the whole run slides.
     // Snapshot once at drag start; only existing runs are mated to anything.

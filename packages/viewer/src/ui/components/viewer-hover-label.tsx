@@ -1,6 +1,6 @@
 'use client'
 
-import { usePascalI18n, useScene } from '@pascal-app/core'
+import { useNode, usePascalI18n } from '@pascal-app/core'
 import useViewer from '../../store/use-viewer'
 import { nodeDisplayLabel } from '../lib/node-display-label'
 import type { DescriptorTranslator } from '../lib/room-name-messages'
@@ -25,11 +25,16 @@ export function viewerHoverLabel(
  */
 export function ViewerHoverLabel({ nodes: nodesProp }: { nodes?: ViewerNodes }) {
   const i18n = usePascalI18n()
-  const sceneNodes = useScene((s) => s.nodes)
-  const nodes = nodesProp ?? sceneNodes
-  const label = useViewer((s) =>
-    s.walkthroughMode ? null : viewerHoverLabel(s.hoveredId, nodes, i18n),
-  )
+  const hoveredId = useViewer((s) => s.hoveredId)
+  const walkthrough = useViewer((s) => s.walkthroughMode)
+  const sceneNode = useNode(nodesProp ? null : hoveredId)
+  const node = nodesProp ? (hoveredId ? nodesProp[hoveredId] : undefined) : sceneNode
+  const label =
+    walkthrough || !node
+      ? null
+      : node.type === 'zone'
+        ? zoneLabel(node, i18n)
+        : nodeDisplayLabel(node)
   if (!label) return null
   return (
     <div

@@ -87,17 +87,18 @@ export function diffSceneDocuments(base: SceneSnapshot, next: SceneSnapshot): Sc
   const nodeDeletes: SceneNodeStructuralPatch[] = []
   const nodeUpdates: SceneNodePatch[] = []
   for (const node of Object.values(next.nodes)) {
-    if (base.nodes[node.id]) continue
+    if (base.nodes[node.id]?.type === node.type) continue
     created.add(node.id)
     nodeCreates.push({ node, position: siblingPosition(next, node) })
   }
   for (const node of Object.values(base.nodes)) {
-    if (!next.nodes[node.id]) nodeDeletes.push({ node, position: siblingPosition(base, node) })
+    if (!next.nodes[node.id] || next.nodes[node.id]?.type !== node.type)
+      nodeDeletes.push({ node, position: siblingPosition(base, node) })
   }
   const reordered: AnyNodeId[] = []
   for (const node of Object.values(next.nodes)) {
     const before = base.nodes[node.id]
-    if (!before || before === node) continue
+    if (!before || before === node || created.has(node.id)) continue
     const { data, removeFields } = fieldChanges(
       before as Record<string, unknown>,
       node as Record<string, unknown>,

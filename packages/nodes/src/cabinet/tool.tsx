@@ -55,11 +55,11 @@ import {
   usePlacementPreview,
   usePlacementTyping,
 } from '@pascal-app/editor'
-import { useViewer } from '@pascal-app/viewer'
+import { prepareTranslucentPreview, usePreviewObject3D, useViewer } from '@pascal-app/viewer'
 import { Html } from '@react-three/drei'
 import { useFrame } from '@react-three/fiber'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { type Group, Mesh, Quaternion, Vector3 } from 'three'
+import { type Group, Quaternion, Vector3 } from 'three'
 import {
   FLOOR_PLACEMENT_ALIGNMENT_THRESHOLD_M,
   type FloorPlacementClickTriggerEvent,
@@ -521,19 +521,12 @@ const CabinetPlacementTool = () => {
   }, [islandMode, placementDimensions, previewNode])
   const placementSnapFootprintRef = useRef(placementSnapFootprint)
   placementSnapFootprintRef.current = placementSnapFootprint
-  const ghost = useMemo(() => {
+  const ghost = usePreviewObject3D(() => {
     const group = buildCabinetGeometry(previewNode)
-    group.traverse((child) => {
-      if (child instanceof Mesh) {
-        child.material = child.material.clone()
-        child.material.transparent = true
-        child.material.opacity = PREVIEW_OPACITY
-        child.raycast = () => {}
-      }
-    })
+    prepareTranslucentPreview(group, { opacity: PREVIEW_OPACITY })
     return group
   }, [previewNode])
-  const insertionGhost = useMemo(() => {
+  const insertionGhost = usePreviewObject3D(() => {
     const node = CabinetModuleNode.parse({
       ...previewNode,
       plinthHeight: 0,
@@ -542,35 +535,41 @@ const CabinetPlacementTool = () => {
       withCountertop: false,
     })
     const group = buildCabinetGeometry(node)
-    group.traverse((child) => {
-      child.layers.set(EDITOR_LAYER)
-      if (child instanceof Mesh) {
-        child.material = child.material.clone()
-        child.material.transparent = true
-        child.material.opacity = PREVIEW_OPACITY
-        child.raycast = () => {}
-      }
-    })
+    prepareTranslucentPreview(group, { opacity: PREVIEW_OPACITY, layer: EDITOR_LAYER })
     return group
   }, [previewNode])
   // The stretched span renders one ghost per module — the same Object3D can't
   // appear twice in the scene, so extra modules reuse pooled clones (geometry
   // and materials stay shared) instead of cloning on every pointer move.
-  const ghostPoolRef = useRef<Group[]>([])
+  const ghostPoolRef = useRef<{ source: Group | null; clones: Group[] }>({
+    source: null,
+    clones: [],
+  })
   const ghostForIndex = useCallback(
     (index: number): Group => {
+      if (!ghost) throw new Error('Cabinet preview ghost is not ready')
       if (index === 0) return ghost
-      const pool = ghostPoolRef.current
+      if (ghostPoolRef.current.source !== ghost) {
+        ghostPoolRef.current = { source: ghost, clones: [] }
+      }
+      const pool = ghostPoolRef.current.clones
       while (pool.length < index) pool.push(ghost.clone())
       return pool[index - 1] as Group
     },
     [ghost],
   )
-  const insertionGhostPoolRef = useRef<Group[]>([])
+  const insertionGhostPoolRef = useRef<{ source: Group | null; clones: Group[] }>({
+    source: null,
+    clones: [],
+  })
   const insertionGhostForIndex = useCallback(
     (index: number): Group => {
+      if (!insertionGhost) throw new Error('Cabinet insertion preview ghost is not ready')
       if (index === 0) return insertionGhost
-      const pool = insertionGhostPoolRef.current
+      if (insertionGhostPoolRef.current.source !== insertionGhost) {
+        insertionGhostPoolRef.current = { source: insertionGhost, clones: [] }
+      }
+      const pool = insertionGhostPoolRef.current.clones
       while (pool.length < index) pool.push(insertionGhost.clone())
       return pool[index - 1] as Group
     },
@@ -2197,7 +2196,7 @@ const CabinetPlacementTool = () => {
     wallCabinet,
   ])
 
-  if (!(activeLevelId && placement)) return null
+  if (!(activeLevelId && placement && ghost && insertionGhost)) return null
   const stretch = placement.stretch
   const draftModuleOffsets = draftSegments.map((segment, segmentIndex) =>
     draftSegments

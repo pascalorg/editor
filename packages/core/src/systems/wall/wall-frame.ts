@@ -1,28 +1,21 @@
 import type { SceneNodes } from '../../lib/structure-kernel'
+import type { ItemNode } from '../../schema/nodes/item'
 import type { WallNode } from '../../schema/nodes/wall'
+import type { AnyNode } from '../../schema/types'
 import { getWallArcData } from './wall-curve'
 import type { Point2D } from './wall-mitering'
 
-// Stored endpoints define the reference line: a is left, b is right.
-// Endpoint snapping and room topology use that line; faces, hosted objects
-// and body handles use its offsets. Justification moves the body, never the line.
-export type WallJustification = 'a' | 'b'
-export type WallFaceOffsets = { a: number; b: number }
+import { getWallBodyCenterOffset, getWallFaceOffsets, type WallJustification } from './wall-offsets'
+
+export {
+  getWallBodyCenterOffset,
+  getWallFaceOffsets,
+  type WallFaceOffsets,
+  type WallJustification,
+} from './wall-offsets'
 
 type WallFrame = Pick<WallNode, 'thickness' | 'justification'>
 type WallLine = WallFrame & Pick<WallNode, 'start' | 'end'>
-
-export function getWallFaceOffsets(wall: WallFrame): WallFaceOffsets {
-  const thickness = wall.thickness ?? 0.1
-  if (wall.justification === 'a') return { a: thickness, b: 0 }
-  if (wall.justification === 'b') return { a: 0, b: -thickness }
-  return { a: thickness / 2, b: -thickness / 2 }
-}
-
-export function getWallBodyCenterOffset(wall: WallFrame): number {
-  const { a, b } = getWallFaceOffsets(wall)
-  return (a + b) / 2
-}
 
 function offsetLine(wall: WallLine, offset: number): { start: Point2D; end: Point2D } {
   const start = { x: wall.start[0], y: wall.start[1] }
@@ -53,6 +46,28 @@ export function getWallFaceLine(
 export function getWallLocalFaceZ(wall: WallFrame, face: WallJustification): number {
   // The viewer rotates XZ by -atan2(dy, dx), mapping the left normal to +z.
   return getWallFaceOffsets(wall)[face]
+}
+
+/**
+ * The local z the viewer seats a wall-mounted item at in its host's frame, or null when the host
+ * leaves the stored `position[2]` alone. A wall item stands that far off the wall body's mid-plane;
+ * a wall-side item sits on the face it hangs from (`side`), of a wall or a roof segment's wall,
+ * whose face frame shares the wall's mid-plane convention.
+ */
+export function getWallMountedItemZ(
+  item: Pick<ItemNode, 'asset' | 'position' | 'side'>,
+  host: AnyNode | null | undefined,
+): number | null {
+  if (item.asset.attachTo === 'wall') {
+    return host?.type === 'wall' ? item.position[2] + getWallBodyCenterOffset(host) : null
+  }
+  if (item.asset.attachTo !== 'wall-side') return null
+  const face = item.side === 'front' ? 'a' : 'b'
+  if (host?.type === 'wall') return getWallLocalFaceZ(host, face)
+  if (host?.type === 'roof-segment') {
+    return getWallLocalFaceZ({ thickness: host.wallThickness }, face)
+  }
+  return null
 }
 
 /**

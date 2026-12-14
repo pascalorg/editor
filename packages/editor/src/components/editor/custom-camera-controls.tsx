@@ -24,6 +24,7 @@ import {
 import {
   type CameraPoseApplicationPlan,
   frameViewerCamera,
+  framingAnimates,
   normalizeCameraPose,
   planCameraPoseApplication,
   publishCameraPose,
@@ -69,6 +70,13 @@ import {
   overviewEyeY,
 } from '../../lib/orbit-floor-clearance'
 import { orbitNearPlane } from '../../lib/orbit-near-plane'
+import {
+  paintIsolationBounds,
+  paintIsolationRestoreZoom,
+  paintIsolationViewDirection,
+  paintIsolationYaw,
+  usePaintIsolation,
+} from '../../lib/paint-isolation'
 import { editorOwnsOneFingerDrag } from '../../lib/touch-gesture-priority'
 import useEditor, { takePreviewCameraRestore } from '../../store/use-editor'
 import {
@@ -87,6 +95,13 @@ import {
 } from './fit-scene-framing'
 import { FloorAwareCameraControls } from './floor-aware-camera-controls'
 import { FloorSurface } from './floor-surface'
+import {
+  applySavedCameraView,
+  captureSavedCameraView,
+  readSavedCameraView,
+  type SavedCameraView,
+  savedCameraMatchesInstance,
+} from './saved-camera-view'
 
 const currentTarget = new Vector3()
 const tempBox = new Box3()
@@ -96,19 +111,7 @@ const openingSphere = new Sphere()
 const openingObjectBox = new Box3()
 
 /** A view saved on a node (`node.camera`), when it is complete. */
-function savedView(
-  node: AnyNode,
-): { position: [number, number, number]; target: [number, number, number] } | null {
-  const position = node.camera?.position
-  const target = node.camera?.target
-  if (!(position && target) || position.length < 3 || target.length < 3) return null
-  const values = [...position.slice(0, 3), ...target.slice(0, 3)]
-  if (!values.every((v) => typeof v === 'number' && Number.isFinite(v))) return null
-  return {
-    position: [position[0], position[1], position[2]] as [number, number, number],
-    target: [target[0], target[1], target[2]] as [number, number, number],
-  }
-}
+const savedView = (node: AnyNode): SavedCameraView | null => readSavedCameraView(node.camera)
 
 /**
  * `Box3.expandByObject` without what is hidden: it walks invisible objects too,
@@ -530,8 +533,11 @@ export const CustomCameraControls = ({
       useViewer.setState({ diveAvailable: false })
     }
   }, [mayDive])
+  const paintIsolationTarget = usePaintIsolation((s) => s.targetId)
+  const paintIsolationViewRequest = usePaintIsolation((s) => s.viewRequest)
+  // Isolated painting looks square-on at a side, which a plan-style limit would tip.
   const maxPolarAngle =
-    allowUnderground || cameraMode === 'perspective'
+    allowUnderground || cameraMode === 'perspective' || paintIsolationTarget !== null
       ? MAX_ORBIT_POLAR_ANGLE
       : DEFAULT_MAX_POLAR_ANGLE
 
@@ -540,6 +546,7 @@ export const CustomCameraControls = ({
   const gl = useThree((state) => state.gl)
   const raycaster = useThree((state) => state.raycaster)
   const viewportSize = useThree((state) => state.size)
+  const invalidate = useThree((state) => state.invalidate)
   const cameraDraggingLifecycle = useMemo(
     () =>
       createCameraDraggingLifecycle({
@@ -563,14 +570,39 @@ export const CustomCameraControls = ({
     freezeCameraControlTransition(active.control)
   }, [])
 
+  const pendingSavedViewRef = useRef<{ view: SavedCameraView; enableTransition: boolean } | null>(
+    null,
+  )
+
   const cancelPoseApplication = useCallback(() => {
     pendingAppliedPose.current = null
+    pendingSavedViewRef.current = null
     try {
       freezeActivePoseInterpolation()
     } finally {
       suppressPoseEvents.current = false
     }
   }, [freezeActivePoseInterpolation])
+
+  const applyOrDeferSavedView = useCallback(
+    (view: SavedCameraView, enableTransition: boolean) => {
+      cancelPoseApplication()
+      const desiredMode = view.mode ?? useViewer.getState().cameraMode
+      if (useViewer.getState().cameraMode !== desiredMode) {
+        pendingSavedViewRef.current = { view, enableTransition: false }
+        useViewer.getState().setCameraMode(desiredMode)
+        return
+      }
+      const control = controls.current
+      if (!(control && savedCameraMatchesInstance(control.camera, desiredMode))) {
+        pendingSavedViewRef.current = { view, enableTransition: false }
+        return
+      }
+      applySavedCameraView(control, control.camera, view, enableTransition)
+      invalidate()
+    },
+    [cancelPoseApplication, invalidate],
+  )
 
   const beginLocalCameraInteraction = useCallback(
     ({ dragging = true }: { dragging?: boolean } = {}) => {
@@ -654,6 +686,7 @@ export const CustomCameraControls = ({
       const plan = planCameraPoseApplication(pose)
       if (!plan) return
 
+      pendingSavedViewRef.current = null
       pendingAppliedPose.current = plan
       suppressPoseEvents.current = true
 
@@ -726,13 +759,53 @@ export const CustomCameraControls = ({
   // `camera` too: drei builds a fresh controls instance (pivot at the origin)
   // when the default camera mounts or changes; it is rested on the floor too.
   useEffect(() => {
-    if (isPreviewMode || isFirstPersonMode || isRestoringFirstPersonPose()) return
+    if (isFirstPersonMode || isRestoringFirstPersonPose()) return
+    if (!controls.current) return
+    const pendingSaved = pendingSavedViewRef.current
+    // The projection changed again before the saved view's controls mounted: that view is
+    // stale, and the floor handling below runs on this change.
+    if (pendingSaved?.view.mode && pendingSaved.view.mode !== useViewer.getState().cameraMode) {
+      pendingSavedViewRef.current = null
+    } else if (pendingSaved) {
+      const desiredMode = pendingSaved.view.mode ?? useViewer.getState().cameraMode
+      firstLoad.current = false
+      previousLevelIdRef.current = currentLevelId
+      previousLevelModeRef.current = levelMode
+      previousCameraRef.current = camera
+      if (savedCameraMatchesInstance(controls.current.camera, desiredMode)) {
+        pendingSavedViewRef.current = null
+        applySavedCameraView(
+          controls.current,
+          controls.current.camera,
+          pendingSaved.view,
+          pendingSaved.enableTransition,
+        )
+        invalidate()
+      }
+      return
+    }
+    if (pendingAppliedPose.current || activePoseInterpolation.current) {
+      // A camera remount mid-pose keeps the pose; a floor or level mode picked meanwhile is a
+      // newer command, so it ends the pose and the camera follows it.
+      const floorPicked =
+        (previousLevelIdRef.current !== null && previousLevelIdRef.current !== currentLevelId) ||
+        previousLevelModeRef.current !== levelMode
+      if (!floorPicked) {
+        firstLoad.current = false
+        previousLevelIdRef.current = currentLevelId
+        previousLevelModeRef.current = levelMode
+        previousCameraRef.current = camera
+        return
+      }
+      cancelPoseApplication()
+    }
+    if (isPreviewMode) return
     // Analytic destination, not `sceneRegistry` mesh position: a level created
     // this frame still sits at y=0 (LevelSystem lerps it later), and a mode
     // switch leaves every level mid-lerp - the camera must pan to where the
     // level will settle, in the CURRENT presentation mode.
     const targetY = orbitGroundY(currentLevelId, levelMode)
-    if (!controls.current) return
+    const hadPreviousLevel = previousLevelIdRef.current !== null
     const levelChanged = previousLevelIdRef.current !== currentLevelId
     const modeChanged = previousLevelModeRef.current !== levelMode
     const plan = planLevelFollow({
@@ -749,7 +822,7 @@ export const CustomCameraControls = ({
     if (plan === 'none') return
     // A floor or level mode picked while the project opens ends the opening (below, once the
     // camera actually moves); fresh controls alone (drei swapping the camera) keep it.
-    const floorPicked = levelChanged || modeChanged
+    const floorPicked = (levelChanged && hadPreviousLevel) || modeChanged
     if (openingFrame.current === 'framing' && !floorPicked && reframeOpening.current?.()) return
     if (plan === 'default-pose') {
       controls.current.setLookAt(
@@ -791,7 +864,9 @@ export const CustomCameraControls = ({
     controls.current.moveTo(currentTarget.x, targetY, currentTarget.z, true)
   }, [
     camera,
+    cancelPoseApplication,
     currentLevelId,
+    invalidate,
     levelMode,
     isPreviewMode,
     isFirstPersonMode,
@@ -822,6 +897,7 @@ export const CustomCameraControls = ({
     openingFrame.current = 'framing'
     let framed: Box3 | null = null
     let framedView = false
+    let swappedProjection = false
     // True when the opening holds the camera: its saved view, or what it framed.
     const frame = (forced = false): boolean => {
       const control = controls.current
@@ -834,9 +910,30 @@ export const CustomCameraControls = ({
       const view = saved ? savedView(saved) : null
       if (view) {
         // The saved view is the opening: the follow leaves it, and a load fit puts it back.
+        const desiredMode = view.mode ?? useViewer.getState().cameraMode
+        if (useViewer.getState().cameraMode !== desiredMode) {
+          // Once the view has landed, a projection change is the person's: keep it, and put the
+          // remounted camera (forced) where the view stands rather than at the default pose.
+          if (framedView) {
+            if (forced) {
+              control.setLookAt(...view.position, ...view.target, false)
+              invalidate()
+            }
+            return true
+          }
+          cancelPoseApplication()
+          swappedProjection = true
+          useViewer.getState().setCameraMode(desiredMode)
+          return true
+        }
+        if (!savedCameraMatchesInstance(control.camera, desiredMode)) return true
         if (framedView && !forced) return true
         framedView = true
-        control.setLookAt(...view.position, ...view.target, true)
+        cancelPoseApplication()
+        const animate = !swappedProjection
+        swappedProjection = false
+        applySavedCameraView(control, control.camera, view, animate)
+        invalidate()
         return true
       }
       const bounds = openingBounds(nodes)
@@ -875,7 +972,14 @@ export const CustomCameraControls = ({
       if (isFirstPersonMode || isPreviewMode) settleOpening()
       else openingFrame.current = 'waiting'
     }
-  }, [sceneReady, isPreviewMode, isFirstPersonMode, settleOpening])
+  }, [
+    cancelPoseApplication,
+    invalidate,
+    sceneReady,
+    isPreviewMode,
+    isFirstPersonMode,
+    settleOpening,
+  ])
 
   useEffect(() => {
     if (isFirstPersonMode || !controls.current) return
@@ -1339,10 +1443,31 @@ export const CustomCameraControls = ({
     }
   }, [beginLocalCameraInteraction, cameraDraggingLifecycle, cameraMode, gl, isFirstPersonMode])
 
+  const paintIsolationRestore = useRef<{
+    position: Vector3
+    target: Vector3
+    zoom: number
+    /** Which projection `zoom` belongs to. */
+    orthographic: boolean
+  } | null>(null)
+  // The pose the camera is animating back to after isolation ends. Another
+  // object picked before it arrives keeps that pose as its bookmark, not the
+  // in-between one (the live zoom has no end value to read). It lasts only
+  // for that animation: the camera coming to rest, or the user taking over,
+  // drops it, so it can never stand in for a view left later. Cleared from the
+  // controls' own rest and start callbacks, which follow the live instance (a
+  // projection switch builds a new one). First person drops it too: it takes
+  // the camera off the orbit controls, whose events then never come.
+  const paintIsolationReturning = useRef<typeof paintIsolationRestore.current>(null)
+  // The pose to return to once isolation has ended while the controls were not
+  // mounted (a projection switch rebuilding them): applied from the frame loop
+  // once they are, instead of being dropped.
+  const paintIsolationReturnPending = useRef<typeof paintIsolationRestore.current>(null)
   // `controlstart` fires only for user pointer interactions. Pointerdowns
   // mapped to ACTION.NONE must not flag the camera as dragging because no
   // rest/sleep event follows to clear the flag.
   const handleControlStart = useCallback(() => {
+    paintIsolationReturning.current = null
     beginLocalCameraInteraction({
       dragging: controls.current
         ? controls.current.currentAction !== CameraControlsImpl.ACTION.NONE
@@ -1368,31 +1493,15 @@ export const CustomCameraControls = ({
     if (!node) return
 
     // Check if node has a saved camera
-    if (node.camera) {
-      const { position, target } = node.camera
-      if (
-        position &&
-        target &&
-        position.length >= 3 &&
-        target.length >= 3 &&
-        position.every((v) => v !== null && v !== undefined) &&
-        target.every((v) => v !== null && v !== undefined)
-      ) {
-        requestAnimationFrame(() => {
-          if (!controls.current) return
-          controls.current.setLookAt(
-            position[0],
-            position[1],
-            position[2],
-            target[0],
-            target[1],
-            target[2],
-            true,
-          )
-        })
-      }
-      return
+    const previewView = savedView(node)
+    if (previewView) {
+      const frame = requestAnimationFrame(() => {
+        if (isFirstPersonMode) return
+        applyOrDeferSavedView(previewView, true)
+      })
+      return () => cancelAnimationFrame(frame)
     }
+    if (node.camera) return
 
     if (!openingNodeId) return
 
@@ -1416,7 +1525,7 @@ export const CustomCameraControls = ({
       tempCenter.z,
       true,
     )
-  }, [isPreviewMode, isFirstPersonMode])
+  }, [applyOrDeferSavedView, isPreviewMode, isFirstPersonMode])
 
   // Preset capture auto-framing — when `setCaptureMode({ mode: 'preset',
   // isolated })` fires, fly the camera to a pose that fits the union
@@ -1529,41 +1638,192 @@ export const CustomCameraControls = ({
     }
   }, [captureMode, isFirstPersonMode])
 
+  // First person takes the camera off the orbit controls: no rest will come
+  // to end a return from isolation, so the bookmark of it goes now.
+  useEffect(() => {
+    if (!isFirstPersonMode) return
+    paintIsolationReturning.current = null
+    paintIsolationReturnPending.current = null
+  }, [isFirstPersonMode])
+  // Isolated painting: when an object is picked, remember where the camera was
+  // and return there when it is let go; in between, each view request looks
+  // square-on at one of the object's own sides, fitted to the viewport.
+  // Read at framing time, not a dependency: a resize must not undo the user's
+  // orbit around the isolated object, only a view request re-frames it.
+  const paintIsolationViewport = useRef(viewportSize)
+  paintIsolationViewport.current = viewportSize
+  // Looks square-on at the isolated object's side for the current view, fitted
+  // to the viewport; false while the object is not mounted or has no bounds yet.
+  const framePaintIsolation = (control: CameraControlsImpl, targetId: AnyNodeId): boolean => {
+    const object = sceneRegistry.nodes.get(targetId)
+    if (!object) return false
+    const yaw = paintIsolationYaw(object)
+    const bounds = paintIsolationBounds(object, yaw)
+    if (!bounds) return false
+    const { view } = usePaintIsolation.getState()
+    const { direction, width, height, depth } = paintIsolationViewDirection(view, yaw, bounds.size)
+    // Fit the facing side with a margin around it.
+    const margin = 1.25
+    const aspect = getCameraViewAspect(paintIsolationViewport.current)
+    const camera = control.camera
+    let distance: number
+    if (isPerspectiveCamera(camera)) {
+      const halfFov = (camera.getEffectiveFOV() * Math.PI) / 360
+      const fitHeight = Math.max(height, width / aspect) * margin
+      distance = fitHeight / 2 / Math.tan(halfFov) + depth / 2
+    } else {
+      distance = Math.max(width, height, depth) * 2 + 2
+      if (isOrthographicCamera(camera)) {
+        const viewHeight = camera.top - camera.bottom
+        const fitHeight = Math.max(height, width / aspect) * margin
+        control.zoomTo(clampCameraControlZoom(control, viewHeight / fitHeight), true)
+      }
+    }
+    distance = clampCameraControlDistance(control, distance)
+    const { center } = bounds
+    control.setLookAt(
+      center.x + direction.x * distance,
+      center.y + direction.y * distance,
+      center.z + direction.z * distance,
+      center.x,
+      center.y,
+      center.z,
+      true,
+    )
+    return true
+  }
+  // The pose to return to once isolation ends, taken before the first framing
+  // moves the camera: from the effect, or from the frame loop when the
+  // controls were still mounting then.
+  const keepPaintIsolationRestore = (control: CameraControlsImpl) => {
+    if (!paintIsolationRestore.current) {
+      const returning = paintIsolationReturning.current ?? paintIsolationReturnPending.current
+      if (returning) {
+        paintIsolationRestore.current = returning
+      } else {
+        // One moment for all three: the live pose and the live zoom.
+        const position = new Vector3()
+        const target = new Vector3()
+        control.getPosition(position, false)
+        control.getTarget(target, false)
+        paintIsolationRestore.current = {
+          position,
+          target,
+          zoom: control.camera.zoom,
+          orthographic: isOrthographicCamera(control.camera),
+        }
+      }
+    }
+    paintIsolationReturning.current = null
+    paintIsolationReturnPending.current = null
+  }
+  // Animates back to the pose kept before isolation, and remembers it as the
+  // pose being returned to until the camera arrives.
+  const returnFromPaintIsolation = (
+    control: CameraControlsImpl,
+    restore: NonNullable<typeof paintIsolationRestore.current>,
+  ) => {
+    // The isolation fit zooms an orthographic camera: put the zoom back too,
+    // unless the projection changed meanwhile and the zoom is not its own.
+    const zoom = paintIsolationRestoreZoom(restore, control.camera)
+    if (zoom !== null) control.zoomTo(zoom, true)
+    control.setLookAt(
+      restore.position.x,
+      restore.position.y,
+      restore.position.z,
+      restore.target.x,
+      restore.target.y,
+      restore.target.z,
+      true,
+    )
+    paintIsolationReturning.current = restore
+  }
+  // The isolated object the framing still waits for, retried each frame.
+  const paintIsolationFramePending = useRef<AnyNodeId | null>(null)
+  useFrame(() => {
+    // Only with nothing isolated: another object picked meanwhile takes the
+    // pending pose as its own bookmark (`keepPaintIsolationRestore`), so it is
+    // left for that, not dropped.
+    const pendingReturn = paintIsolationReturnPending.current
+    if (
+      pendingReturn &&
+      controls.current &&
+      !isFirstPersonMode &&
+      usePaintIsolation.getState().targetId === null
+    ) {
+      paintIsolationReturnPending.current = null
+      returnFromPaintIsolation(controls.current, pendingReturn)
+    }
+    const targetId = paintIsolationFramePending.current
+    if (!targetId) return
+    const control = controls.current
+    if (!control) return
+    if (isFirstPersonMode || usePaintIsolation.getState().targetId !== targetId) {
+      paintIsolationFramePending.current = null
+      return
+    }
+    keepPaintIsolationRestore(control)
+    if (framePaintIsolation(control, targetId)) paintIsolationFramePending.current = null
+  })
+  // A projection switch mounts a new camera, at its default pose, and a new
+  // controls instance: an isolated object is framed again on it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each view request re-frames, even for the same view; a new camera re-frames too
+  useEffect(() => {
+    const control = controls.current
+    paintIsolationFramePending.current = null
+    if (paintIsolationTarget === null) {
+      // The pose kept at isolation, one still waiting for controls, or one the
+      // camera was still animating back to when a projection switch rebuilt
+      // the camera at its default pose.
+      const restore =
+        paintIsolationRestore.current ??
+        paintIsolationReturnPending.current ??
+        paintIsolationReturning.current
+      paintIsolationRestore.current = null
+      paintIsolationReturnPending.current = null
+      // Let go of the saved pose while walking: kept, it would land on the
+      // camera later, when first person ends.
+      if (!restore || isFirstPersonMode) return
+      // Controls still mounting: the frame loop returns once they are in.
+      if (!control) {
+        paintIsolationReturnPending.current = restore
+        return
+      }
+      returnFromPaintIsolation(control, restore)
+      return
+    }
+    if (isFirstPersonMode) return
+    if (!control) {
+      // Controls still mounting: the frame loop frames once they are in.
+      paintIsolationFramePending.current = paintIsolationTarget
+      return
+    }
+    keepPaintIsolationRestore(control)
+    // Not there yet (still mounting, or a model still loading its meshes):
+    // framed from the frame loop once it is.
+    paintIsolationFramePending.current = framePaintIsolation(control, paintIsolationTarget)
+      ? null
+      : paintIsolationTarget
+  }, [paintIsolationTarget, paintIsolationViewRequest, isFirstPersonMode, camera])
+
   useEffect(() => {
     const handleNodeCapture = ({ nodeId }: CameraControlEvent) => {
       if (isFirstPersonMode || !controls.current) return
-
-      const position = new Vector3()
-      const target = new Vector3()
-      controls.current.getPosition(position)
-      controls.current.getTarget(target)
-
       const state = useScene.getState()
-
       state.updateNode(nodeId, {
-        camera: {
-          position: [position.x, position.y, position.z],
-          target: [target.x, target.y, target.z],
-          mode: useViewer.getState().cameraMode,
-        },
+        camera: captureSavedCameraView(
+          controls.current,
+          controls.current.camera,
+          useViewer.getState().cameraMode,
+        ),
       })
     }
     const handleNodeView = ({ nodeId }: CameraControlEvent) => {
-      if (isFirstPersonMode || !controls.current) return
-
+      if (isFirstPersonMode) return
       const node = useScene.getState().nodes[nodeId]
-      if (!node?.camera) return
-      const { position, target } = node.camera
-
-      controls.current.setLookAt(
-        position[0],
-        position[1],
-        position[2],
-        target[0],
-        target[1],
-        target[2],
-        true,
-      )
+      const view = node ? savedView(node) : null
+      if (!view) return
+      applyOrDeferSavedView(view, true)
     }
 
     const handleTopView = () => {
@@ -1607,9 +1867,15 @@ export const CustomCameraControls = ({
     }
 
     const handleFrame = (event: CameraControlFrameEvent) => {
-      if (isFirstPersonMode || !controls.current) return
+      if (isFirstPersonMode) return
+      const view = event.pose ? readSavedCameraView(event.pose) : null
+      if (view) {
+        applyOrDeferSavedView(view, framingAnimates())
+        return
+      }
+      if (!controls.current) return
       cancelPoseApplication()
-      frameViewerCamera(controls.current, camera, event)
+      frameViewerCamera(controls.current, controls.current.camera, event)
     }
 
     const handleFitScene = ({ bounds }: CameraControlFitSceneEvent) => {
@@ -1671,7 +1937,7 @@ export const CustomCameraControls = ({
       emitter.off('camera-controls:fit-scene', handleFitScene)
     }
   }, [
-    camera,
+    applyOrDeferSavedView,
     cancelPoseApplication,
     flushPendingFitScene,
     focusNode,
@@ -1693,6 +1959,8 @@ export const CustomCameraControls = ({
   }, [cameraDraggingLifecycle])
 
   const onRest = useCallback(() => {
+    // The camera came to rest: a return from isolation, if any, has arrived.
+    paintIsolationReturning.current = null
     cameraDraggingLifecycle.end()
   }, [cameraDraggingLifecycle])
 
@@ -1715,7 +1983,7 @@ export const CustomCameraControls = ({
   // or through a doorway rather than stopping short of the orbit's pivot.
   // Preset capture frames a single small subtree and orbits it closer still.
   const isPresetCapture = captureMode.mode === 'preset'
-  const minDistance = isPresetCapture ? 0.25 : 0.5
+  const minDistance = isPresetCapture || paintIsolationTarget !== null ? 0.25 : 0.5
   // Over modeled or mapped surroundings (a neighbourhood instead of the
   // horizon disc) the camera may pull back far enough to take it all in.
   const groundReplaced = useSceneGroundReplacement()

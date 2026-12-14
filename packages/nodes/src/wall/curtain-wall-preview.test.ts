@@ -52,7 +52,7 @@ test('selected curtain glass previews and cancels without changing the document 
     .set(wall.id, { curtainWall: CurtainWallConfig.parse({ glassOpacity: 0.8 }) })
   cache.update(camera, 2)
   expect(opacity()).toBe(0.8)
-  expect(useScene.getState().nodes[wall.id]).toBe(wall)
+  expect(useScene.getState().nodes[wall.id]).toEqual(wall)
   expect(otherMesh.material).toBe(otherMaterial)
   useLiveNodeOverrides.getState().clear(wall.id)
   cache.update(camera, 3)

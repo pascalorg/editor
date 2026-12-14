@@ -56,7 +56,7 @@ test('curtain window width previews rebuild a clear opening and cancel without d
     expect(hit(1.5, 0.975)[0]?.face?.materialIndex).toBe(0)
     expect(hit(1.5, 2.025)[0]?.face?.materialIndex).toBe(0)
     expect(hit(0.85, 2.4)[0]?.face?.materialIndex).toBe(1)
-    expect(useScene.getState().nodes[window.id]).toBe(window)
+    expect(useScene.getState().nodes[window.id]).toEqual(window)
     for (const openingShape of ['rounded', 'arch', 'rectangle'] as const) {
       useLiveNodeOverrides
         .getState()
@@ -65,13 +65,13 @@ test('curtain window width previews rebuild a clear opening and cancel without d
       runWallBuildFrame(curtainWallGeometryAdapter)
       expect(hit(1.5, 1.5)).toHaveLength(0)
       expect(hit(1.5, 2.025)[0]?.face?.materialIndex).toBe(0)
-      expect(useScene.getState().nodes[window.id]).toBe(window)
+      expect(useScene.getState().nodes[window.id]).toEqual(window)
     }
     useLiveNodeOverrides.getState().clear(window.id)
     useScene.getState().markDirty(wall.id)
     runWallBuildFrame(curtainWallGeometryAdapter)
     expect(hit(0.85, 1.4).length).toBeGreaterThan(0)
-    expect(useScene.getState().nodes[window.id]).toBe(window)
+    expect(useScene.getState().nodes[window.id]).toEqual(window)
   } finally {
     mesh.geometry.dispose()
     material.dispose()

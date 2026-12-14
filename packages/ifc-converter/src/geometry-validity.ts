@@ -29,6 +29,19 @@ export interface IfcConversionReport {
    * native converter claimed them and their own mesh had no triangle to keep.
    */
   unconverted: { ifcType: string; expressID: number }[]
+  /**
+   * Property sets and quantities carried into node metadata for the writer to
+   * re-emit. `orphanedSets` counts sets whose owner element did not survive
+   * (a merged wall fragment, a deduplicated window), so a loss is visible here
+   * instead of silent.
+   */
+  properties?: {
+    psets: number
+    quantities: number
+    elements: number
+    skippedProperties: number
+    orphanedSets: number
+  }
 }
 
 export function emptyConversionReport(): IfcConversionReport {

@@ -8,27 +8,11 @@ import { openWallEndsSummary } from '../../lib/floorplan/open-wall-ends'
 
 // The viewer area holds the floor plan and the 3D view side by side, so its
 // top centre clears both views' corner controls in 2D, 3D and split alike.
-const viewerArea = () => document.querySelector('[data-pascal-viewer-3d]')?.parentElement ?? null
-
-// The views slide in and out without resizing, so the anchor's box is read
-// per frame while the hint is up, like the Join pill's anchor.
-function useViewerAreaTopCenter(): { left: number; top: number } | null {
-  const [anchor, setAnchor] = useState<{ left: number; top: number } | null>(null)
-  useEffect(() => {
-    let raf = 0
-    const tick = () => {
-      raf = requestAnimationFrame(tick)
-      const rect = viewerArea()?.getBoundingClientRect()
-      const next =
-        rect && rect.width > 0 ? { left: rect.left + rect.width / 2, top: rect.top } : null
-      setAnchor((current) =>
-        current && next && current.left === next.left && current.top === next.top ? current : next,
-      )
-    }
-    tick()
-    return () => cancelAnimationFrame(raf)
-  }, [])
-  return anchor
+function viewerArea(): HTMLElement | null {
+  const viewer = document.querySelector('[data-pascal-viewer-3d]')
+  // The stage shares the viewer's bounds but sits outside the isolated canvas,
+  // so the hint can clear the toolbar and overlay band without measuring them.
+  return viewer?.closest<HTMLElement>('[data-pascal-editor-stage]') ?? viewer?.parentElement ?? null
 }
 
 /**
@@ -45,11 +29,23 @@ export function OpenWallEndsHint({
   ends: readonly OpenWallEnd[]
   onShow: (end: OpenWallEnd) => void
 }) {
-  const anchor = useViewerAreaTopCenter()
+  const [host, setHost] = useState<HTMLElement | null>(null)
+  useEffect(() => {
+    let current: HTMLElement | null = null
+    const syncHost = () => {
+      if (current?.isConnected) return
+      current = viewerArea()
+      setHost(current)
+    }
+    const observer = new MutationObserver(syncHost)
+    observer.observe(document.body, { childList: true, subtree: true })
+    syncHost()
+    return () => observer.disconnect()
+  }, [])
   const [cursor, setCursor] = useState(0)
   const joinable = ends.filter((end) => end.candidate)
   const summary = openWallEndsSummary(joinable.length)
-  if (!(anchor && summary)) return null
+  if (!(host && summary)) return null
 
   const showNext = () => {
     const target = joinable[cursor % joinable.length]
@@ -61,11 +57,10 @@ export function OpenWallEndsHint({
 
   return createPortal(
     <div
-      className="pointer-events-auto fixed z-30 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full border border-border bg-background/95 py-1 pr-1 pl-3 text-xs shadow-lg backdrop-blur-md"
+      className="pointer-events-auto absolute top-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full border border-border bg-background/95 py-1 pr-1 pl-3 text-xs shadow-lg backdrop-blur-md"
       data-open-wall-end=""
       onPointerDown={(event) => event.stopPropagation()}
       onPointerUp={(event) => event.stopPropagation()}
-      style={{ left: anchor.left, top: anchor.top + 16 }}
     >
       <span
         aria-hidden
@@ -84,6 +79,6 @@ export function OpenWallEndsHint({
         Show
       </button>
     </div>,
-    document.body,
+    host,
   )
 }

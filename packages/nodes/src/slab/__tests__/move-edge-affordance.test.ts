@@ -1,136 +1,58 @@
-import { describe, expect, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 import {
-  type AnyNode,
-  type AnyNodeId,
+  BuildingNode,
+  createSceneApi,
+  LevelNode,
   SlabNode,
-  type SlabNode as SlabNodeType,
   useScene,
   WallNode,
 } from '@pascal-app/core'
-import { slabMoveEdgeAffordance } from '../floorplan-affordances'
+import { slabDefinition } from '../definition'
 
-type RafFn = (cb: (t: number) => void) => number
-;(globalThis as unknown as { requestAnimationFrame?: RafFn }).requestAnimationFrame ??= ((
-  cb: (t: number) => void,
-) => {
-  cb(0)
-  return 0
-}) as RafFn
-;(globalThis as unknown as { cancelAnimationFrame?: (id: number) => void }).cancelAnimationFrame ??=
-  () => {}
-
-const MODIFIERS = { shiftKey: false, altKey: false, ctrlKey: false, metaKey: false }
-
-/**
- * Level + one wall (centerline z=0, t=0.1) + one manual slab whose bottom
- * edge starts 0.5m away from the wall.
- */
-function seedScene(autoFromWalls = false) {
-  const levelId = 'level_slab-move-edge' as AnyNodeId
-  const wall = WallNode.parse({
-    start: [0, 0],
-    end: [4, 0],
-    thickness: 0.1,
-    parentId: levelId,
-  })
+test('shared point-list edge follows the normal, snaps the edge to a wall band, and detaches a derived outline', () => {
+  const building = BuildingNode.parse({})
+  const level = LevelNode.parse({ parentId: building.id })
+  const wall = WallNode.parse({ parentId: level.id, start: [0, 0], end: [4, 0], thickness: 0.1 })
   const slab = SlabNode.parse({
+    parentId: level.id,
     polygon: [
       [0, 0.5],
       [4, 0.5],
       [4, 3],
       [0, 3],
     ],
-    autoFromWalls,
-    parentId: levelId,
+    autoFromWalls: true,
   })
-  const level = {
-    id: levelId,
-    type: 'level',
-    object: 'node',
-    visible: true,
-    name: '',
-    metadata: {},
-    position: [0, 0, 0],
-    rotation: 0,
-    level: 0,
-    parentId: null,
-    children: [wall.id, slab.id],
-  } as unknown as AnyNode
-
-  useScene.setState({
-    nodes: { [levelId]: level, [wall.id]: wall, [slab.id]: slab } as never,
+  useScene
+    .getState()
+    .setScene(Object.fromEntries([building, level, wall, slab].map((n) => [n.id, n])), [
+      building.id,
+    ])
+  const scene = createSceneApi(useScene)
+  const handles =
+    typeof slabDefinition.handles === 'function'
+      ? slabDefinition.handles(slab, scene)
+      : slabDefinition.handles!
+  const edge = handles[1]!
+  if (edge.kind !== 'point') throw new Error('Expected an edge point')
+  const snapped = edge.apply(slab, [3, 0.05, 0.04], scene, { altKey: false })
+  expect(snapped).toMatchObject({
+    polygon: [
+      [0, 0],
+      [4, 0],
+      [4, 3],
+      [0, 3],
+    ],
+    autoFromWalls: false,
   })
-  return { slab }
-}
-
-describe('slabMoveEdgeAffordance', () => {
-  test('commits the edge exactly on the wall centerline despite a grab offset', () => {
-    const { slab } = seedScene()
-    const nodes = useScene.getState().nodes
-
-    const session = slabMoveEdgeAffordance.start({
-      node: nodes[slab.id] as SlabNodeType,
-      payload: { edgeIndex: 0 },
-      nodes,
-      // Grabbed 0.15m off the stored edge line — inside the wide screen-px
-      // hit area. The old cursor-based snap baked this offset into the
-      // commit, leaving the edge short of the wall by exactly 0.15.
-      initialPlanPoint: [2, 0.65],
-      gridSnapStep: 0.1,
-    } as never)
-
-    // Drop the candidate edge just next to the centerline (z≈0.04 before
-    // any grid quantization) — inside the band / connect stick in every
-    // snapping mode.
-    session.apply({ planPoint: [2, 0.19], modifiers: MODIFIERS })
-
-    const updated = useScene.getState().nodes[slab.id] as SlabNodeType
-    expect(updated.polygon[0]![1]).toBeCloseTo(0, 5)
-    expect(updated.polygon[1]![1]).toBeCloseTo(0, 5)
-    // Tangential coordinates are untouched by the perpendicular edge drag.
-    expect(updated.polygon[0]![0]).toBeCloseTo(0, 5)
-    expect(updated.polygon[1]![0]).toBeCloseTo(4, 5)
-    // The far edge never moves.
-    expect(updated.polygon[2]![1]).toBeCloseTo(3, 5)
-    expect(session.canCommit()).toBe(true)
-  })
-
-  test('a drag far from any wall keeps pure delta semantics', () => {
-    const { slab } = seedScene()
-    const nodes = useScene.getState().nodes
-
-    const session = slabMoveEdgeAffordance.start({
-      node: nodes[slab.id] as SlabNodeType,
-      payload: { edgeIndex: 0 },
-      nodes,
-      initialPlanPoint: [2, 0.5],
-      gridSnapStep: 0.1,
-    } as never)
-
-    // Move up 1m — nowhere near the wall band; the edge follows the
-    // pointer delta (possibly grid-quantized, which 1.0 is invariant to).
-    session.apply({ planPoint: [2, 1.5], modifiers: MODIFIERS })
-
-    const updated = useScene.getState().nodes[slab.id] as SlabNodeType
-    expect(updated.polygon[0]![1]).toBeCloseTo(1.5, 5)
-    expect(updated.polygon[1]![1]).toBeCloseTo(1.5, 5)
-  })
-
-  test('editing an auto-generated outer boundary makes the slab manual', () => {
-    const { slab } = seedScene(true)
-    const nodes = useScene.getState().nodes
-
-    const session = slabMoveEdgeAffordance.start({
-      node: nodes[slab.id] as SlabNodeType,
-      payload: { edgeIndex: 0 },
-      nodes,
-      initialPlanPoint: [2, 0.5],
-      gridSnapStep: 0.1,
-    } as never)
-
-    session.apply({ planPoint: [2, 1.5], modifiers: MODIFIERS })
-
-    const updated = useScene.getState().nodes[slab.id] as SlabNodeType
-    expect(updated.autoFromWalls).toBe(false)
-  })
+  const free = edge.apply(slab, [3, 0.05, 0.04], scene, { altKey: true })
+  expect(free.polygon?.[0]?.[1]).toBeCloseTo(0.04)
+  expect(free.polygon?.[0]?.[0]).toBe(0)
+  const far = edge.apply(slab, [3, 0.05, 1.5], scene, { altKey: false })
+  expect(far.polygon).toEqual([
+    [0, 1.5],
+    [4, 1.5],
+    [4, 3],
+    [0, 3],
+  ])
 })

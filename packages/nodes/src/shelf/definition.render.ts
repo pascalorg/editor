@@ -1,4 +1,6 @@
 import { shelfSlots } from '@pascal-app/core'
+import { itemFrame } from '@pascal-app/core/procedural-items'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
 import { sanitizeShelfDimensions } from './dimensions'
@@ -9,8 +11,9 @@ import { ShelfNode } from './schema'
 export const shelfRenderDefinition: NodeRenderDefinition<typeof ShelfNode> & { kind: 'shelf' } = {
   kind: 'shelf',
   extensions: { 'pascal:viewer': { family: 'items' } },
-  schemaVersion: 2,
+  schemaVersion: FAMILY_VERSIONS['shelf'],
   schema: ShelfNode,
+  frame: itemFrame,
   category: 'furnish',
   surfaceRole: 'joinery',
   defaults: () => ({

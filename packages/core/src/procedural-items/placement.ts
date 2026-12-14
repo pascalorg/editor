@@ -1,7 +1,8 @@
 import type { CeilingNode } from '../schema/nodes/ceiling'
 import type { WallNode } from '../schema/nodes/wall'
 import type { ProceduralItemNode } from './node'
-import { proceduralLocalPose, type QueryNodes, validateProceduralRelations } from './query'
+import { proceduralLocalPose } from './node-frames'
+import { type QueryNodes, validateProceduralRelations } from './query'
 import { evaluateRecipe } from './recipe'
 import { boundsOf, boxCorners, frame, transformPoint } from './spatial'
 

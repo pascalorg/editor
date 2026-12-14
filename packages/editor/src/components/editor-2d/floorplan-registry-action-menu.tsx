@@ -3,7 +3,6 @@
 import {
   type AnyNode,
   type AnyNodeId,
-  type CeilingNode,
   collectionIdsOf,
   createSceneApi,
   getWallMidpointHandlePoint,
@@ -11,8 +10,8 @@ import {
   type NodeQuickAction,
   nodeRegistry,
   runAsSingleSceneHistoryStep,
-  type SlabNode,
   useLiveNodeOverrides,
+  usePascalI18n,
   useScene,
   type WallNode,
 } from '@pascal-app/core'
@@ -28,8 +27,9 @@ import {
   duplicatesAsFreshSubtree,
   prepareFreshPlacementRootDuplicate,
 } from '../../lib/fresh-planar-placement'
-import { curveReshapeScope } from '../../lib/interaction/scope'
+import { curveReshapeScope, holeEditScope } from '../../lib/interaction/scope'
 import { duplicateWithoutMove, registryMoveDisabled } from '../../lib/node-action-movement'
+import { subjectInSentence, useNodeSubject } from '../../lib/node-subject'
 import { playBlockedQuickActionFeedback } from '../../lib/quick-action-feedback'
 import { collectQuickActionNodeScope } from '../../lib/quick-action-nodes'
 import { sfxEmitter } from '../../lib/sfx-bus'
@@ -118,9 +118,7 @@ function collectQuickActionNodes(
  *    handles emitted from `def.floorplan`, not via a menu button.
  *  - Curve (wall only): enters curve reshape mode. The selected wall's
  *    midpoint curve handle remains visible so it can be dragged in plan.
- *  - Add hole (slab + ceiling only): inserts a small default-square
- *    hole at the polygon centroid via `updateNode`. Mirrors the legacy
- *    `handleAddHole` in `floating-action-menu.tsx`.
+ *  - Add hole (slab + ceiling only): starts the shared hole drawing interaction.
  *  - Duplicate: creates a fresh subtree when the kind opts in, otherwise a
  *    root-only copy, then hands that real draft to the placement cursor.
  *  - Delete: calls `deleteNode(id)`. Cascade is handled by the registry's
@@ -135,6 +133,8 @@ export function FloorplanRegistryActionMenu() {
   const selectedId = useViewer((s) =>
     s.selection.selectedIds.length === 1 ? s.selection.selectedIds[0] : undefined,
   ) as AnyNodeId | undefined
+  const i18n = usePascalI18n()
+  const subject = useNodeSubject(selectedId)
   const movingNode = useMovingNode()
   const isCurveReshape = useIsCurveReshape()
   const setMovingNode = useEditor((s) => s.setMovingNode)
@@ -283,38 +283,7 @@ export function FloorplanRegistryActionMenu() {
 
   const handleAddHole = () => {
     if (!canAddHole) return
-    const surfaceNode = node as SlabNode | CeilingNode
-    const polygon = surfaceNode.polygon
-    if (!polygon || polygon.length < 3) return
-
-    let cx = 0
-    let cz = 0
-    for (const [x, z] of polygon) {
-      cx += x
-      cz += z
-    }
-    cx /= polygon.length
-    cz /= polygon.length
-
-    const holeSize = 0.5
-    const newHole: Array<[number, number]> = [
-      [cx - holeSize, cz - holeSize],
-      [cx + holeSize, cz - holeSize],
-      [cx + holeSize, cz + holeSize],
-      [cx - holeSize, cz + holeSize],
-    ]
-    const currentHoles = surfaceNode.holes ?? []
-    const currentMetadata = currentHoles.map(
-      (_, index) => surfaceNode.holeMetadata?.[index] ?? { source: 'manual' as const },
-    )
-    sfxEmitter.emit('sfx:structure-build')
-    useScene.getState().updateNode(
-      selectedId as AnyNodeId,
-      {
-        holes: [...currentHoles, newHole],
-        holeMetadata: [...currentMetadata, { source: 'manual' as const }],
-      } as Partial<AnyNode>,
-    )
+    useInteractionScope.getState().begin(holeEditScope({ nodeId: selectedId, holeIndex: -1 }))
   }
 
   const handleCurve = () => {
@@ -408,6 +377,7 @@ export function FloorplanRegistryActionMenu() {
         onMove={canMove ? handleMove : undefined}
         onPointerDown={(event) => event.stopPropagation()}
         onPointerUp={(event) => event.stopPropagation()}
+        subject={subject ? subjectInSentence(subject, i18n) : undefined}
       />
       {quickActions.length > 0 ? (
         <div

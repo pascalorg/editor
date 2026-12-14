@@ -1,4 +1,5 @@
-import { Group, Mesh } from 'three'
+import { Group } from 'three'
+import { GeometryMesh as Mesh } from '../../shared/geometry-draft'
 import {
   type CabinetCompartment,
   compartmentPullOutPantryRackStyle,

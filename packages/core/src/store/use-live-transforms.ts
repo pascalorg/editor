@@ -2,7 +2,7 @@
 // This decouples 2D (floorplan) and 3D (viewer) so neither needs to peek
 // into the other's scene graph during drag operations.
 
-import { create } from 'zustand'
+import { createTransientFacade } from './transient-facade'
 
 export type LiveTransform = {
   position: [number, number, number]
@@ -15,6 +15,13 @@ export type LiveTransform = {
    * for 2D floorplan drags (no camera ray) — election stays uncapped.
    */
   supportElevationCap?: number
+  /**
+   * `position` is in the node's own parent frame, exactly like its `position`
+   * field (the gesture runner's rigid previews). Renderers apply it in place
+   * and the plan keeps the node's host. Unset: a mover publishing in the level
+   * frame.
+   */
+  hostLocal?: true
 }
 
 type LiveTransformState = {
@@ -25,22 +32,26 @@ type LiveTransformState = {
   clearAll(): void
 }
 
-const useLiveTransforms = create<LiveTransformState>((set, get) => ({
-  transforms: new Map(),
-  set: (nodeId, transform) =>
-    set((state) => {
-      const next = new Map(state.transforms)
-      next.set(nodeId, transform)
-      return { transforms: next }
-    }),
-  get: (nodeId) => get().transforms.get(nodeId),
-  clear: (nodeId) =>
-    set((state) => {
-      const next = new Map(state.transforms)
-      next.delete(nodeId)
-      return { transforms: next }
-    }),
-  clearAll: () => set({ transforms: new Map() }),
-}))
+const useLiveTransforms = createTransientFacade<LiveTransformState>(
+  'use-live-transforms',
+  { transforms: 'transforms' },
+  (set, get) => ({
+    transforms: new Map(),
+    set: (nodeId, transform) =>
+      set((state) => {
+        const next = new Map(state.transforms)
+        next.set(nodeId, transform)
+        return { transforms: next }
+      }),
+    get: (nodeId) => get().transforms.get(nodeId),
+    clear: (nodeId) =>
+      set((state) => {
+        const next = new Map(state.transforms)
+        next.delete(nodeId)
+        return { transforms: next }
+      }),
+    clearAll: () => set({ transforms: new Map() }),
+  }),
+)
 
 export default useLiveTransforms

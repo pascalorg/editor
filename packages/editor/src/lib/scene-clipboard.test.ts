@@ -13,12 +13,18 @@ import {
   getArtifactStore,
   ItemNode,
   LevelNode,
+  linksOf,
   MeasurementNode,
+  nodeRegistry,
+  PipeSegmentNode,
   RoofNode,
   RoofSegmentNode,
+  registerNode,
   SceneMaterial,
   type SceneMaterialId,
   SlabNode,
+  StructuralGridNode,
+  setPortLink,
   useScene,
   WallNode,
   WindowNode,
@@ -558,6 +564,57 @@ describe('scene clipboard', () => {
     expect(alone?.corner).toBeUndefined()
   })
 
+  test('pasting into another building level drops foreign grid display ids and freezes column bindings', () => {
+    const restore = nodeRegistry._snapshot()
+    try {
+      nodeRegistry._register({
+        kind: 'structural-grid',
+        schemaVersion: 2,
+        schema: StructuralGridNode,
+        defaults: () => ({}),
+        category: 'structure',
+        capabilities: { duplicable: true },
+        floorplanScope: 'building',
+      })
+      const source = BuildingNode.parse({ id: 'building_copy_source' })
+      const target = BuildingNode.parse({ id: 'building_copy_target' })
+      const sourceLevel = LevelNode.parse({ id: sourceLevelId, parentId: source.id })
+      const targetLevel = LevelNode.parse({ id: targetLevelId, parentId: target.id })
+      const axis = StructuralGridNode.parse({
+        id: 'structural-grid_copy',
+        parentId: source.id,
+        start: [0, 3],
+        end: [10, 3],
+        showOnLevels: [sourceLevel.id],
+      })
+      const col = ColumnNode.parse({
+        id: 'column_copy',
+        parentId: sourceLevel.id,
+        position: [2, 0, 3],
+        planBinding: { primary: { target: axis.id, offset: 0 }, along: 2 },
+      })
+      useScene.setState({
+        nodes: Object.fromEntries(
+          [source, target, sourceLevel, targetLevel, axis, col].map((node) => [node.id, node]),
+        ),
+        rootNodeIds: [source.id, target.id],
+      })
+      expect(copySelectedNodesToEditorClipboard([axis.id])).toBe(true)
+      const pastedGridId = pasteEditorClipboardToLevel(targetLevel.id)!.pastedIds[0]!
+      const pastedGrid = useScene.getState().nodes[pastedGridId] as StructuralGridNode
+      expect(pastedGrid.parentId).toBe(target.id)
+      expect(pastedGrid.showOnLevels).toBeUndefined()
+      expect(copySelectedNodesToEditorClipboard([col.id])).toBe(true)
+      const pastedColumnId = pasteEditorClipboardToLevel(targetLevel.id)!.pastedIds[0]!
+      const pastedColumn = useScene.getState().nodes[pastedColumnId] as ColumnNode
+      expect(pastedColumn.parentId).toBe(targetLevel.id)
+      expect(pastedColumn.planBinding).toBeUndefined()
+      expect(pastedColumn.position).toEqual(col.position)
+    } finally {
+      restore()
+    }
+  })
+
   test('a paste keeps collection membership on both sides in one undo step, or drops collections the scene lacks', () => {
     const collectionId = 'collection_clipboard-lighting' as CollectionId
     const lamp = ItemNode.parse({
@@ -953,3 +1010,57 @@ describe('scene clipboard', () => {
     }
   })
 })
+
+test.each([false, true])(
+  'cross-building paste remaps an internal pair or strips an external target (pair=%s)',
+  (pair) => {
+    const restore = nodeRegistry._snapshot()
+    registerNode({
+      kind: 'pipe-segment',
+      schemaVersion: 1,
+      category: 'utility',
+      schema: PipeSegmentNode,
+      capabilities: { duplicable: true },
+      defaults: () => ({}),
+    } as never)
+    try {
+      const source = BuildingNode.parse({}),
+        target = BuildingNode.parse({ position: [20, 0, 0] })
+      const aLevel = LevelNode.parse({ parentId: source.id }),
+        bLevel = LevelNode.parse({ parentId: target.id })
+      const a = PipeSegmentNode.parse({
+          parentId: aLevel.id,
+          path: [
+            [0, 0, 0],
+            [1, 0, 0],
+          ],
+        }),
+        b = PipeSegmentNode.parse({
+          parentId: aLevel.id,
+          path: [
+            [1, 0, 0],
+            [2, 0, 0],
+          ],
+        })
+      source.children = [aLevel.id]
+      target.children = [bLevel.id]
+      aLevel.children = [a.id, b.id]
+      const nodes: Record<string, AnyNode> = Object.fromEntries(
+        [source, target, aLevel, bLevel, a, b].map((n) => [n.id, n]),
+      )
+      for (const update of setPortLink((id) => nodes[id], a.id, 'end', b.id, 'start', 'linked'))
+        Object.assign(nodes[update.id]!, update.data)
+      useScene.setState({ nodes, rootNodeIds: [source.id, target.id] } as never)
+      expect(copySelectedNodesToEditorClipboard(pair ? [a.id, b.id] : [a.id])).toBe(true)
+      const result = pasteEditorClipboardToLevel(bLevel.id)!
+      expect(result.pastedIds).toHaveLength(pair ? 2 : 1)
+      for (const id of result.pastedIds) {
+        const copy = useScene.getState().nodes[id]!
+        expect(linksOf(copy)).toHaveLength(pair ? 1 : 0)
+        if (pair) expect(result.pastedIds).toContain(linksOf(copy)[0]!.target)
+      }
+    } finally {
+      restore()
+    }
+  },
+)

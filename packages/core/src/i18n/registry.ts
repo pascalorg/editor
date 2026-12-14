@@ -87,6 +87,19 @@ function mergedMessages(requestedLocale: string): Messages {
   return messages
 }
 
+function hasPluralSelection(message: unknown): boolean {
+  if (!Array.isArray(message)) return false
+  return message.some(
+    (token) =>
+      Array.isArray(token) &&
+      (token[1] === 'plural' ||
+        token[1] === 'selectordinal' ||
+        (token[2] !== null &&
+          typeof token[2] === 'object' &&
+          Object.values(token[2] as Record<string, unknown>).some(hasPluralSelection))),
+  )
+}
+
 function warnMissing(key: string, requestedLocale: string): void {
   if (!isDevelopment() || requestedLocale === 'en') return
   const warningId = `${requestedLocale}:${key}`
@@ -105,16 +118,25 @@ function warnMissing(key: string, requestedLocale: string): void {
 export class PascalI18n {
   readonly i18n: LinguiI18n
   private readonly englishI18n: LinguiI18n
+  private readonly runtimePool = new Map<string, LinguiI18n>()
+  private fallbackRuntimes: Array<{ locale: string; i18n: LinguiI18n }> = []
   private readonly listeners = new Set<() => void>()
   private readonly localeListeners = new Set<(locale: string) => void>()
   private retentionCount = 0
   private locale: string
   private version = 0
 
+  private readonly activeTranslate: LinguiI18n['_']
+
   constructor(initialLocale = 'en') {
     this.locale = canonicalLocale(initialLocale)
     this.i18n = setupI18n()
     this.englishI18n = setupI18n()
+    // `i18n` is public, so its own `_`/`t` must resolve the same runtime as `scope._()`.
+    this.activeTranslate = this.i18n._.bind(this.i18n)
+    const translate = this._.bind(this) as LinguiI18n['_']
+    this.i18n._ = translate
+    this.i18n.t = translate
     this.refresh(false)
   }
 
@@ -173,18 +195,38 @@ export class PascalI18n {
     scopes.delete(this)
     this.listeners.clear()
     this.localeListeners.clear()
+    this.runtimePool.clear()
+    this.fallbackRuntimes = []
   }
 
   _(descriptor: MessageDescriptor): string
   _(id: string, values?: Values, options?: MessageOptions): string
   _(idOrDescriptor: string | MessageDescriptor, values?: Values, options?: MessageOptions): string {
-    const id = typeof idOrDescriptor === 'string' ? idOrDescriptor : idOrDescriptor.id
-    const translated = this.locale === 'en' || Object.hasOwn(this.i18n.messages, id)
-    const runtime = translated ? this.i18n : this.englishI18n
-    if (!translated) warnMissing(id, this.locale)
+    const id = (typeof idOrDescriptor === 'string' ? idOrDescriptor : idOrDescriptor.id) ?? ''
+    let translate: LinguiI18n['_'] | undefined
+    if (this.locale === 'en') {
+      translate = this.englishI18n._.bind(this.englishI18n)
+    } else {
+      for (const candidate of this.fallbackRuntimes) {
+        const message = candidate.i18n.messages[id]
+        if (message === undefined || !Object.hasOwn(candidate.i18n.messages, id)) continue
+        // Lingui takes one locale for both plural rules and number/date formatting.
+        // Only a message that pluralizes needs its catalog's rules; any other keeps
+        // the active locale's formatting (the merged runtime holds the same message).
+        translate =
+          candidate.locale === this.locale || !hasPluralSelection(message)
+            ? this.activeTranslate
+            : candidate.i18n._.bind(candidate.i18n)
+        break
+      }
+    }
+    if (!translate) {
+      warnMissing(id, this.locale)
+      translate = this.englishI18n._.bind(this.englishI18n)
+    }
     return typeof idOrDescriptor === 'string'
-      ? runtime._(idOrDescriptor, values, options)
-      : runtime._(idOrDescriptor)
+      ? translate(idOrDescriptor, values, options)
+      : translate(idOrDescriptor)
   }
 
   refresh(notify = true): void {
@@ -196,6 +238,28 @@ export class PascalI18n {
       locale: 'en',
       messages: mergedMessages('en'),
     })
+    const runtimes: Array<{ locale: string; i18n: LinguiI18n }> = []
+    if (this.locale !== 'en') {
+      for (const candidate of localeFallbacks(this.locale)) {
+        if (candidate === 'en') {
+          runtimes.push({ locale: 'en', i18n: this.englishI18n })
+          continue
+        }
+        const catalog = catalogs.get(candidate)
+        if (!catalog) continue
+        let candidateI18n = this.runtimePool.get(candidate)
+        if (!candidateI18n) {
+          candidateI18n = setupI18n()
+          this.runtimePool.set(candidate, candidateI18n)
+        }
+        candidateI18n.loadAndActivate({
+          locale: candidate,
+          messages: Object.assign(emptyMessages(), catalog),
+        })
+        runtimes.push({ locale: candidate, i18n: candidateI18n })
+      }
+    }
+    this.fallbackRuntimes = runtimes
     if (!notify) return
     this.version += 1
     for (const listener of [...this.listeners]) listener()

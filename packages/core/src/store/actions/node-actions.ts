@@ -6,7 +6,9 @@ import { wouldCreateHierarchyCycle } from '../../lib/hierarchy'
 import { isSpaceDetectionPaused } from '../../lib/space-detection'
 import { deletedSurfaceSupportPatch } from '../../lib/surface-support-references'
 import { nodeRegistry } from '../../registry/registry'
-import { validateNodeRelations } from '../../registry/validate-relations'
+import { assertElementWriteShape, validateNodeRelations } from '../../registry/validate-relations'
+import { queryNodes } from '../../runtime/node-queries'
+import { changedNodeKeys, editRecord } from '../../runtime/record-edits'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -27,13 +29,16 @@ import {
   isDefaultGutterNode,
   isDefaultRidgeVentNode,
   parseNode,
-  planAutomaticDownspouts,
   type RoofSegmentNode,
-  resolveAutomaticDownspoutLength,
   type WallNode,
 } from '../../schema'
 import type { Collection, CollectionId } from '../../schema/collections'
 import { Provenance } from '../../schema/provenance'
+import { pruneChangedPortLinks, removeDeletedPortLinks } from '../../services/port-links'
+import {
+  planAutomaticDownspouts,
+  resolveAutomaticDownspoutLength,
+} from '../../systems/roof/automatic-downspout'
 import { constrainWallCurveOffsetToAvoidIntersections } from '../../systems/wall/wall-curve'
 import {
   areWallStylesCompatible,
@@ -621,7 +626,10 @@ function parseStrict(schema: { parse: (value: unknown) => unknown }, candidate: 
 }
 
 function parseCreatedNode(node: AnyNode, parentId: AnyNodeId | null): AnyNode {
-  const candidate = { ...node, parentId }
+  assertElementWriteShape(node)
+  if (node.type === 'element-type' && parentId !== null)
+    throw new Error('Element types cannot be parented')
+  const candidate = node.type === 'element-type' ? node : { ...node, parentId }
   assertProvenanceWrite(candidate.id, (candidate as { provenance?: unknown }).provenance)
   const registered = nodeRegistry.get(candidate.type)?.schema
   // Generated definitions must reject invalid geometry instead of retaining a failed parse.
@@ -659,6 +667,7 @@ function parseUpdatedNode(currentNode: AnyNode, data: Partial<AnyNode>): AnyNode
   if (Object.hasOwn(data, 'provenance'))
     assertProvenanceWrite(currentNode.id, (data as { provenance?: unknown }).provenance)
   const candidate = mergeNodeUpdate(currentNode, data)
+  assertElementWriteShape(candidate)
   // Graph links survive schemas that omit children; only an explicit patch may change them.
   const preserveChildren = (updated: AnyNode): AnyNode =>
     !Object.hasOwn(data, 'children') &&
@@ -1123,12 +1132,16 @@ function buildWallMergePlans(
 
   for (const deletedWall of deletedWalls) {
     const junctions: Array<[number, number]> = [deletedWall.start, deletedWall.end]
+    const levelWalls =
+      deletedWall.parentId !== null
+        ? (queryNodes(nodes, { type: 'wall', parentId: deletedWall.parentId }) as WallNode[])
+        : (queryNodes(nodes, { type: 'wall' }) as WallNode[]).filter(
+            (node) => (node.parentId ?? null) === null,
+          )
 
     for (const junction of junctions) {
-      const candidates = Object.values(nodes).filter((node): node is WallNode => {
-        if (node?.type !== 'wall') return false
+      const candidates = levelWalls.filter((node) => {
         if (skippedWallIds.has(node.id) || usedWallIds.has(node.id)) return false
-        if ((node.parentId ?? null) !== (deletedWall.parentId ?? null)) return false
         return getWallEndpointAtPoint(node, junction) !== null
       })
 
@@ -1209,9 +1222,9 @@ const createNodesActionImpl = (
   const extraNodesToMarkDirty = new Set<AnyNodeId>()
   const extraNodesToClearDirty = new Set<AnyNodeId>()
   set((state) => {
-    const nextNodes = { ...state.nodes }
+    const nextNodes = editRecord(state.nodes)
     const nextRootIds = [...state.rootNodeIds]
-    const nextCollections = { ...state.collections }
+    const nextCollections = editRecord(state.collections)
 
     for (const { node, parentId, collectionIds } of ops) {
       const effectiveParentId = parentId ?? (node.parentId as AnyNodeId | null) ?? null
@@ -1372,8 +1385,8 @@ const applyNodeChangesActionImpl = (
   const parentsToMarkDirty = new Set<AnyNodeId>()
 
   set((state) => {
-    const nextNodes = { ...state.nodes }
-    const nextCollections = { ...state.collections }
+    const nextNodes = editRecord(state.nodes)
+    const nextCollections = editRecord(state.collections)
     const nextRootIds = [...state.rootNodeIds]
     let resolvedRootIds = nextRootIds
     const roofsToRefresh = new Set<AnyNodeId>()
@@ -1406,7 +1419,9 @@ const applyNodeChangesActionImpl = (
           const newParent = nextNodes[newParentId] as AnyContainerNode
           nextNodes[newParent.id] = {
             ...newParent,
-            children: Array.from(new Set([...newParent.children, id])),
+            children: Array.from(
+              new Set([...(Array.isArray(newParent.children) ? newParent.children : []), id]),
+            ),
           } as AnyNode
           parentsToMarkDirty.add(newParent.id)
         }
@@ -1509,6 +1524,14 @@ const applyNodeChangesActionImpl = (
       nodesToClearDirty.add(id)
     }
 
+    for (const id of removeDeletedPortLinks(nextNodes, allIdsToDelete))
+      nodesToMarkDirty.add(id as AnyNodeId)
+    for (const id of pruneChangedPortLinks(
+      nextNodes,
+      state.nodes,
+      updateOps.map((u) => u.id),
+    ))
+      nodesToMarkDirty.add(id as AnyNodeId)
     refreshDefaultGuttersForRoofIds(nextNodes, roofsToRefresh, nodesToMarkDirty, nodesToClearDirty)
 
     addActiveSceneCommitNodeIds([
@@ -1531,12 +1554,6 @@ const applyNodeChangesActionImpl = (
   }
   for (const id of parentsToMarkDirty) {
     if (get().nodes[id]) get().markDirty(id)
-    const parent = get().nodes[id]
-    if (parent && 'children' in parent && Array.isArray(parent.children)) {
-      for (const childId of parent.children) {
-        get().markDirty(childId as AnyNodeId)
-      }
-    }
   }
 }
 
@@ -1563,7 +1580,7 @@ const updateNodesActionImpl = (
   const roofsToRefresh = new Set<AnyNodeId>()
 
   set((state) => {
-    const nextNodes = { ...state.nodes }
+    const nextNodes = editRecord(state.nodes)
 
     for (const { id, data } of updates) {
       const currentNode = nextNodes[id]
@@ -1578,10 +1595,10 @@ const updateNodesActionImpl = (
               curveOffset: constrainWallCurveOffsetToAvoidIntersections(
                 currentNode,
                 curveOffset,
-                Object.values(nextNodes).filter(
-                  (node): node is WallNode =>
-                    node.type === 'wall' && node.parentId === currentNode.parentId,
-                ),
+                queryNodes<WallNode>(nextNodes, {
+                  type: 'wall',
+                  parentId: currentNode.parentId,
+                }),
               ),
             }
           : data
@@ -1649,6 +1666,12 @@ const updateNodesActionImpl = (
       extraNodesToDelete,
     )
 
+    for (const id of pruneChangedPortLinks(
+      nextNodes,
+      state.nodes,
+      updates.map((u) => u.id),
+    ))
+      extraNodesToUpdate.add(id as AnyNodeId)
     addActiveSceneCommitNodeIds([
       ...updates.map(({ id }) => id),
       ...parentsToUpdate,
@@ -1769,8 +1792,8 @@ export function planNodeDeletion(
     return id
   }
 
-  const nextNodes = { ...scene.nodes }
-  const nextCollections = { ...scene.collections }
+  const nextNodes = editRecord(scene.nodes)
+  const nextCollections = editRecord(scene.collections)
   let nextRootIds = [...scene.rootNodeIds]
 
   // Collect all ids to delete (the requested ids + all their descendants) before
@@ -1895,21 +1918,22 @@ export function planNodeDeletion(
     if (nextNodes[id]?.type === 'slab') deletedSlabIds.add(id)
   }
   if (deletedSlabIds.size > 0) {
-    for (const [nodeId, node] of Object.entries(nextNodes)) {
-      if (allIds.has(nodeId as AnyNodeId)) continue
+    for (const node of queryNodes(nextNodes, {})) {
+      const nodeId = node.id
+      if (allIds.has(nodeId)) continue
       const patch: { supportSlabId?: undefined; deckSlabId?: undefined } = {}
       const hostId = (node as { supportSlabId?: string }).supportSlabId
       if (hostId && deletedSlabIds.has(hostId)) patch.supportSlabId = undefined
       const deckId = (node as { deckSlabId?: string }).deckSlabId
       if (deckId && deletedSlabIds.has(deckId)) patch.deckSlabId = undefined
       if (Object.keys(patch).length > 0) {
-        nextNodes[nodeId as AnyNodeId] = { ...node, ...patch } as AnyNode
-        nodesToMarkDirty.add(nodeId as AnyNodeId)
+        nextNodes[nodeId] = { ...node, ...patch } as AnyNode
+        nodesToMarkDirty.add(nodeId)
       }
     }
   }
 
-  for (const node of Object.values(nextNodes)) {
+  for (const node of queryNodes(nextNodes, { type: ['fence', 'stair'] })) {
     if (allIds.has(node.id)) continue
     const patch = deletedSurfaceSupportPatch(node, allIds)
     if (!patch) continue
@@ -1919,7 +1943,7 @@ export function planNodeDeletion(
 
   // A deleted door takes its step paint with it, in the same undo step; every
   // other doorway keeps its own.
-  for (const node of Object.values(nextNodes)) {
+  for (const node of queryNodes(nextNodes, { type: 'zone' })) {
     if (node.type !== 'zone' || allIds.has(node.id)) continue
     const pruned = withoutFloorStepOverrideKeys(node, allIds as ReadonlySet<string>)
     if (!pruned) continue
@@ -1932,7 +1956,7 @@ export function planNodeDeletion(
     if (nextNodes[id]?.type === 'zone') deletedZoneIds.add(id)
   }
   if (deletedZoneIds.size > 0) {
-    for (const node of Object.values(nextNodes)) {
+    for (const node of queryNodes(nextNodes, { type: 'unit' })) {
       if (node.type !== 'unit' || allIds.has(node.id)) continue
       const members = node.members.filter((id) => !deletedZoneIds.has(id))
       if (members.length === node.members.length) continue
@@ -1941,16 +1965,27 @@ export function planNodeDeletion(
     }
   }
 
+  let orphanParentById: Map<AnyNodeId, AnyNodeId> | undefined
   for (const id of allIds) {
     const node = nextNodes[id]
     if (!node) continue
 
     // Legacy graphs can link children without a reciprocal parentId.
-    const parentId = (node.parentId ??
-      Object.values(nextNodes).find(
-        (candidate) =>
-          'children' in candidate && candidate.children?.some((childId) => childId === id),
-      )?.id) as AnyNodeId | undefined
+    let parentId = node.parentId as AnyNodeId | undefined
+    if (!parentId) {
+      if (!orphanParentById) {
+        orphanParentById = new Map()
+        for (const candidate of queryNodes(nextNodes, {})) {
+          if (!('children' in candidate) || !Array.isArray(candidate.children)) continue
+          for (const childId of candidate.children) {
+            if (allIds.has(childId as AnyNodeId) && !orphanParentById.has(childId as AnyNodeId)) {
+              orphanParentById.set(childId as AnyNodeId, candidate.id)
+            }
+          }
+        }
+      }
+      parentId = orphanParentById.get(id)
+    }
     if (parentId && nextNodes[parentId] && !allIds.has(parentId)) {
       const parent = nextNodes[parentId] as AnyContainerNode
       if (parent.children) {
@@ -1987,6 +2022,7 @@ export function planNodeDeletion(
     collectRefreshedDefaults(nextNodes, affectedRoofIds, unsettledIds, regeneratedHostIds)
   }
 
+  for (const id of removeDeletedPortLinks(nextNodes, allIds)) nodesToMarkDirty.add(id as AnyNodeId)
   return {
     nodes: nextNodes,
     rootNodeIds: nextRootIds,
@@ -2027,9 +2063,15 @@ function collectRefreshedDefaults(
     }
   }
   for (const id of gutterIds) out.add(id)
-  for (const node of Object.values(nodes)) {
-    if (node?.type === 'downspout' && node.gutterId && gutterIds.has(node.gutterId as AnyNodeId)) {
-      out.add(node.id as AnyNodeId)
+  if (gutterIds.size > 0) {
+    for (const node of queryNodes(nodes, { type: 'downspout' })) {
+      if (
+        node?.type === 'downspout' &&
+        node.gutterId &&
+        gutterIds.has(node.gutterId as AnyNodeId)
+      ) {
+        out.add(node.id as AnyNodeId)
+      }
     }
   }
 }
@@ -2064,17 +2106,8 @@ const deleteNodesActionImpl = (
   // the set (and defeat the consumers' empty-set early exit) forever.
   for (const id of deletedIds) get().clearDirty(id)
 
-  // Mark affected nodes dirty: parents of deleted nodes and their remaining children
-  // (e.g. deleting a slab affects sibling walls via level elevation changes)
-  parentsToMarkDirty.forEach((parentId) => {
-    get().markDirty(parentId)
-    const parent = get().nodes[parentId]
-    if (parent && 'children' in parent && Array.isArray(parent.children)) {
-      for (const childId of parent.children) {
-        get().markDirty(childId as AnyNodeId)
-      }
-    }
-  })
+  // Only touched parents and dependent nodes need rebuilding; siblings are unchanged.
+  for (const parentId of parentsToMarkDirty) get().markDirty(parentId)
   nodesToMarkDirty.forEach((id) => {
     get().markDirty(id)
   })
@@ -2114,10 +2147,12 @@ export function planSceneNodeChanges(
   if (changes.delete?.length)
     deleteNodesActionImpl(set, () => state, changes.delete, undefined, changes.wallDeletionPlan)
   return {
-    nodes: state.nodes,
+    nodes: state.nodes === snapshot.nodes ? state.nodes : { ...state.nodes },
     rootNodeIds: state.rootNodeIds,
-    collections: state.collections,
+    collections:
+      state.collections === snapshot.collections ? state.collections : { ...state.collections },
     dirtyIds: [...dirtyIds],
+    changedIds: [...changedNodeKeys(snapshot.nodes, state.nodes)],
   }
 }
 

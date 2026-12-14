@@ -6,6 +6,7 @@ import type {
   GeometryScriptParamSpec,
   GeometryScriptParamValue,
 } from '@pascal-app/core'
+import type { PlainGeometryResult } from '@pascal-app/core/geometry'
 import { type Ring, union } from '@pascal-app/core/polygon-boolean'
 import {
   GEOMETRY_MANIFEST_MAX_BYTES,
@@ -23,6 +24,7 @@ import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUti
 import { ADDITION, Brush, DIFFERENCE, Evaluator, INTERSECTION, SUBTRACTION } from 'three-bvh-csg'
 import { type Coverage, measureCoverage } from './coverage'
 import { cutToRegion, hostRegion } from './cut'
+import { scriptPlainGeometry } from './plain-geometry'
 import { type ModuleTable, transformModule } from './transform'
 import { readUsageShape } from './usage-shape'
 
@@ -44,12 +46,25 @@ export type GeometryScriptCompileInput = {
   usageShape?: boolean
 }
 
-export type GeometryScriptCompileOutput = CompiledGeometryScript & { glb: ArrayBuffer }
+export type GeometryScriptCompileOutput = CompiledGeometryScript & {
+  glb: ArrayBuffer
+  geometry?: PlainGeometryResult
+}
 
+/**
+ * Bounds against a runaway script, not against big objects: a stadium roof or a
+ * 200 m facade is a legitimate build. The host stops a script that runs too long
+ * (it compiles in a worker it can kill); these bound what a finished build may
+ * hold in memory and ask the GPU to draw.
+ */
 export const GEOMETRY_SCRIPT_LIMITS = {
+  /** Triangles stored: an InstancedMesh's geometry counts once, however many copies it draws. */
   triangles: 300_000,
+  /** Copies drawn by InstancedMeshes, over the whole build. */
+  instances: 200_000,
+  /** Triangles drawn: every copy of an InstancedMesh counts. */
+  drawnTriangles: 10_000_000,
   materials: 32,
-  extent: 60,
 } as const
 
 const csg = { ADDITION, Brush, DIFFERENCE, Evaluator, INTERSECTION, SUBTRACTION }
@@ -223,10 +238,10 @@ function unmeasurable(root: THREE.Object3D): Error {
 }
 
 /**
- * Every InstancedMesh as a group of plain meshes, one per drawn instance: the bounds, the cut to a
- * host's floor or face, the coverage, the triangle count and the merge read each mesh's own
- * geometry and matrixWorld, so an instanced mesh would count as one copy at its own origin. The
- * group takes its place with its uuid, name, transform, userData and children, so part names and
+ * Every InstancedMesh as a group of plain meshes, one per drawn instance, for the steps that read
+ * each copy's own geometry and matrixWorld: the cut to a host's floor or face (which clips each copy
+ * on its own), and the plan and surface readings, which run on an expanded copy of the build so the
+ * exported build keeps its instancing. The group takes its place with its uuid, name, transform, userData and children, so part names and
  * clip targets hold; `instanceColor` becomes a vertex colour, on a vertex-coloured copy of the
  * material (times the geometry's own vertex colours when the material already drew them).
  */
@@ -298,11 +313,31 @@ function visibleBounds(root: THREE.Object3D): THREE.Box3 {
   const meshBox = new THREE.Box3()
   root.updateWorldMatrix(true, true)
   for (const mesh of visibleMeshes(root)) {
-    mesh.geometry.computeBoundingBox()
-    meshBox.copy(mesh.geometry.boundingBox!).applyMatrix4(mesh.matrixWorld)
-    box.union(meshBox)
+    const instanced = mesh as THREE.InstancedMesh
+    if (instanced.isInstancedMesh) {
+      if (instanced.count === 0) continue
+      instanced.computeBoundingBox()
+      meshBox.copy(instanced.boundingBox!)
+    } else {
+      mesh.geometry.computeBoundingBox()
+      meshBox.copy(mesh.geometry.boundingBox!)
+    }
+    box.union(meshBox.applyMatrix4(mesh.matrixWorld))
   }
   return box
+}
+
+/** The build with every InstancedMesh expanded, for readings that need each copy; shares geometry. */
+function expandedCopy(root: THREE.Object3D): THREE.Object3D {
+  let instanced = false
+  root.traverse((object) => {
+    instanced ||= (object as THREE.InstancedMesh).isInstancedMesh === true
+  })
+  if (!instanced) return root
+  const copy = root.clone()
+  expandInstances(copy)
+  copy.updateWorldMatrix(true, true)
+  return copy
 }
 
 function originFor(box: THREE.Box3, mount: GeometryScriptMount): THREE.Vector3 {
@@ -365,6 +400,8 @@ function readConventions(root: THREE.Object3D) {
   let cutout = false
   let collider = false
   let triangles = 0
+  let drawnTriangles = 0
+  let instances = 0
   const world = new THREE.Vector3()
 
   root.updateWorldMatrix(true, true)
@@ -441,7 +478,13 @@ function readConventions(root: THREE.Object3D) {
     if (!mesh.isMesh) return
     assertFinite(mesh.geometry, mesh.name || 'A mesh')
     if (isHelper(mesh)) return
-    triangles += triangleCount(mesh.geometry)
+    const own = triangleCount(mesh.geometry)
+    const copies = (mesh as THREE.InstancedMesh).isInstancedMesh
+      ? (mesh as THREE.InstancedMesh).count
+      : 1
+    if ((mesh as THREE.InstancedMesh).isInstancedMesh) instances += copies
+    triangles += own
+    drawnTriangles += own * copies
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
     for (const material of materials) {
       if (materialSlot.has(material)) continue
@@ -488,6 +531,8 @@ function readConventions(root: THREE.Object3D) {
     cutout,
     collider,
     triangles,
+    drawnTriangles,
+    instances,
     materialCount: materialSlot.size,
   }
 }
@@ -744,6 +789,8 @@ function mergeByPartAndMaterial(root: THREE.Object3D, animated: Set<THREE.Object
   root.traverse((object) => {
     const mesh = object as THREE.Mesh
     if (!mesh.isMesh || isHelper(mesh) || Array.isArray(mesh.material)) return
+    // Repeats stay one geometry drawn many times.
+    if ((mesh as THREE.InstancedMesh).isInstancedMesh) return
     const group = owner(mesh)
     // A mesh that moves on its own (or under a moving group) keeps its node.
     for (let p: THREE.Object3D | null = mesh; p && p !== group; p = p.parent) {
@@ -1038,7 +1085,9 @@ export async function finishBuild({
   const root = new THREE.Group()
   root.name = 'pascal_script_root'
   root.add(built)
-  expandInstances(root)
+  const region = inputs && hostRegion(inputs)
+  // A build cut to a host is clipped copy by copy; any other keeps its instancing.
+  if (region) expandInstances(root)
   // A build that is itself an InstancedMesh has given its place to its group.
   const model = root.children[0]!
   const box = visibleBounds(root)
@@ -1046,19 +1095,12 @@ export async function finishBuild({
   if (![box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z].every(Number.isFinite)) {
     throw unmeasurable(root)
   }
-  const size = box.getSize(new THREE.Vector3())
-  if (Math.max(size.x, size.y, size.z) > GEOMETRY_SCRIPT_LIMITS.extent) {
-    throw new Error(
-      `The object is ${vec(size).join(' × ')} m; the limit is ${GEOMETRY_SCRIPT_LIMITS.extent} m per side. Units are metres.`,
-    )
-  }
   if (!inputs) model.position.sub(originFor(box, mount))
   root.updateWorldMatrix(true, true)
 
   const read = readAnimations(model, root)
   const clips = sampleTransformClips(root, read.clips)
   const animated = read.animated
-  const region = inputs && hostRegion(inputs)
   let coverage: Coverage | null = null
   if (region) {
     cutToRegion(visibleMeshes(root), region, box)
@@ -1073,7 +1115,17 @@ export async function finishBuild({
   const conventions = readConventions(root)
   if (conventions.triangles > GEOMETRY_SCRIPT_LIMITS.triangles) {
     throw new Error(
-      `${conventions.triangles} triangles exceeds the ${GEOMETRY_SCRIPT_LIMITS.triangles} limit`,
+      `${conventions.triangles} triangles exceeds the ${GEOMETRY_SCRIPT_LIMITS.triangles} limit (an InstancedMesh's geometry counts once)`,
+    )
+  }
+  if (conventions.instances > GEOMETRY_SCRIPT_LIMITS.instances) {
+    throw new Error(
+      `${conventions.instances} instanced copies exceeds the ${GEOMETRY_SCRIPT_LIMITS.instances} limit`,
+    )
+  }
+  if (conventions.drawnTriangles > GEOMETRY_SCRIPT_LIMITS.drawnTriangles) {
+    throw new Error(
+      `${conventions.drawnTriangles} triangles drawn exceeds the ${GEOMETRY_SCRIPT_LIMITS.drawnTriangles} limit (every instanced copy counts)`,
     )
   }
   if (conventions.materialCount > GEOMETRY_SCRIPT_LIMITS.materials) {
@@ -1082,14 +1134,17 @@ export async function finishBuild({
     )
   }
 
-  const { surfaces, undersides } = analyseGeometry(root, conventions.parts)
-  const shape = usageShape ? readUsageShape(visibleMeshes(root)) : null
+  const flat = expandedCopy(root)
+  const { surfaces, undersides } = analyseGeometry(flat, conventions.parts)
+  const shape = usageShape ? readUsageShape(visibleMeshes(flat)) : null
+  const cutters = readCutters(flat, mount)
   mergeByPartAndMaterial(root, animated)
   weldVertices(root)
   const bounds = visibleBounds(root)
   const glb = await exportGlb(root, clips)
   return {
     glb,
+    geometry: scriptPlainGeometry(root),
     sha256: await digest(glb),
     script: await digest(new TextEncoder().encode(code)),
     language,
@@ -1108,10 +1163,10 @@ export async function finishBuild({
         name: clip.name,
         duration: Math.round(clip.duration * 1000) / 1000,
       })),
-      cutters: readCutters(root, mount),
+      cutters,
       cutout: conventions.cutout,
       collider: conventions.collider,
-      triangles: conventions.triangles,
+      triangles: conventions.drawnTriangles,
       ...(shape ? { shape } : {}),
       ...coverage,
     }),

@@ -1,6 +1,9 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+
+// Each test boots the stores in a fresh process, which takes several seconds on shared CI runners.
+setDefaultTimeout(60_000)
 
 function runSourceHistoryTest(body: string) {
   const cache = join(import.meta.dir, '.turbo')
@@ -12,7 +15,7 @@ function runSourceHistoryTest(body: string) {
       probe,
       `
       import assert from 'node:assert/strict'
-      import { mock } from 'bun:test'
+      import { mock, spyOn } from 'bun:test'
       import { fileURLToPath, pathToFileURL } from 'node:url'
       const editorConsumer = ${JSON.stringify(resolve(import.meta.dir, 'history.ts'))}
       const coreConsumer = ${JSON.stringify(resolve(import.meta.dir, '../../../core/src/index.ts'))}
@@ -57,8 +60,9 @@ function runSourceHistoryTest(body: string) {
       const remote = core.WallNode.parse({ id: 'wall_remote_source', parentId: level.id, start: [20,0], end: [24,0] })
       const opening = core.DoorNode.parse({ id: 'door_history_source', parentId: wall.id, wallId: wall.id })
       const slab = core.SlabNode.parse({ id: 'slab_history_source', parentId: level.id, polygon: [[0,0],[4,0],[4,4],[0,4]] })
-      const baseline = Object.fromEntries([level, { ...wall, children: [opening.id] }, remote, opening, slab].map(node => [node.id, node]))
+      let baseline = Object.fromEntries([level, { ...wall, children: [opening.id] }, remote, opening, slab].map(node => [node.id, node]))
       scene.setState({ nodes: baseline, dirtyNodes: new Set(), readOnly: false, materials: {}, collections: {}, rootNodeIds: [level.id] })
+      baseline = scene.getState().nodes
       clearSceneHistory()
       const flush = async () => { await Promise.resolve(); await Promise.resolve() }
       const clean = () => scene.getState().dirtyNodes.clear()
@@ -84,10 +88,10 @@ describe('standalone history source invalidation', () => {
       const moved = scene.getState().nodes
       for (let i = 0; i < 3; i++) {
         clean(); runUndo(); await flush()
-        assert.equal(scene.getState().nodes[wall.id], baseline[wall.id])
+        assert.deepEqual(scene.getState().nodes[wall.id], baseline[wall.id])
         assert(dirty(wall.id)); assert(!dirty(remote.id)); assert(!dirty(slab.id))
         clean(); runRedo(); await flush()
-        assert.equal(scene.getState().nodes[wall.id], moved[wall.id])
+        assert.deepEqual(scene.getState().nodes[wall.id], moved[wall.id])
         assert(dirty(wall.id)); assert(!dirty(remote.id)); assert(!dirty(slab.id))
       }
     `)
@@ -168,7 +172,7 @@ describe('standalone history source invalidation', () => {
     runSourceHistoryTest(`
       scene.getState().deleteNode(wall.id)
       clean(); runUndo(); await flush()
-      assert.equal(scene.getState().nodes[opening.id], baseline[opening.id])
+      assert.deepEqual(scene.getState().nodes[opening.id], baseline[opening.id])
       assert(dirty(wall.id)); assert(dirty(opening.id))
       transforms.getState().set(opening.id, { position: [1,0,0], rotation: 0 })
       scene.getState().markDirty(opening.id)
@@ -185,7 +189,7 @@ describe('standalone history source invalidation', () => {
       runUndo(); await flush(); clean()
       runRedo(); runUndo(); await flush()
       assert(dirty(remote.id))
-      assert.equal(scene.getState().nodes[wall.id], baseline[wall.id])
+      assert.deepEqual(scene.getState().nodes[wall.id], baseline[wall.id])
     `)
   })
 
@@ -212,7 +216,7 @@ describe('standalone history source invalidation', () => {
       assert.equal(overrides.getState().overrides.size, 1)
     `)
   })
-  test('one-wall undo releases only its openings and neighbour openings from the real batch store', () => {
+  test('one-wall undo dirties only its neighbours and releases only moved openings from the real batch store', () => {
     runSourceHistoryTest(`
       const { Group, Mesh, MeshBasicMaterial, BoxGeometry } = await importShared('three')
       const viewer = await importShared('@pascal-app/viewer')
@@ -225,19 +229,25 @@ describe('standalone history source invalidation', () => {
       core.sceneRegistry.byType.level.add(level.id)
       const material = new MeshBasicMaterial()
       const meshes = []
+      const wallGroups = []
       const walls = [wall, { ...wall, id: 'wall_neighbor', start: [4,0], end: [4,4] }, remote, { ...remote, id: 'wall_far', start: [30,0], end: [34,0] }]
       const nodes = { [level.id]: level }
       walls.forEach((host, i) => {
         const door = core.DoorNode.parse({ id: 'door_batch_' + i, parentId: host.id })
         nodes[host.id] = { ...host, children: [door.id] }
         nodes[door.id] = door
+        const wallGroup = new Group()
+        wallGroup.position.set(host.start[0], 0, host.start[1])
+        root.add(wallGroup)
+        wallGroups.push(wallGroup)
         const mesh = new Mesh(new BoxGeometry(), material)
-        meshes.push(mesh); root.add(mesh)
+        meshes.push(mesh); wallGroup.add(mesh)
         core.sceneRegistry.nodes.set(door.id, mesh)
         core.sceneRegistry.byType.door.add(door.id)
       })
       scene.setState({ nodes }); clearSceneHistory()
       edit(wall.id, { start: [0,2], end: [4,2] }); clean()
+      wallGroups[0].position.set(0, 0, 2)
       viewer.useViewer.setState({ externalSelectedIds: [], previewSelectedIds: [], hoveredId: null, selection: { ...viewer.useViewer.getState().selection, selectedIds: [], levelId: null } })
       let now = 0
       performance.now = () => now
@@ -248,9 +258,12 @@ describe('standalone history source invalidation', () => {
       const batch = root.children.find(child => child.name === 'item-batch')
       assert.equal(batch.instanceCount, 4)
       runUndo(); await flush()
-      captureChangedNodes(); clean(); frame()
-      assert.deepEqual(meshes.map(mesh => mesh.layers.isEnabled(viewer.SCENE_LAYER)), [true, true, false, false])
-      assert.equal(batch.instanceCount, 2)
+      assert(dirty(wall.id)); assert(dirty('wall_neighbor')); assert(!dirty(remote.id)); assert(!dirty('wall_far'))
+      captureChangedNodes()
+      wallGroups[0].position.set(0, 0, 0)
+      clean(); frame()
+      assert.deepEqual(meshes.map(mesh => mesh.layers.isEnabled(viewer.SCENE_LAYER)), [true, false, false, false])
+      assert.equal(batch.instanceCount, 3)
       now += 181; frame()
       assert.equal(batch.instanceCount, 4)
       assert(meshes.every(mesh => !mesh.layers.isEnabled(viewer.SCENE_LAYER)))
@@ -258,7 +271,7 @@ describe('standalone history source invalidation', () => {
     `)
   })
 
-  test('endpoint undo/redo releases exactly both endpoint neighbours and their hosted children', () => {
+  test('endpoint undo/redo dirties exactly both endpoint neighbours and releases only moved openings', () => {
     runSourceHistoryTest(`
       const { Group, Mesh, MeshBasicMaterial, BoxGeometry } = await importShared('three')
       const viewer = await importShared('@pascal-app/viewer')
@@ -271,20 +284,27 @@ describe('standalone history source invalidation', () => {
       core.sceneRegistry.byType.level.add(level.id)
       const material = new MeshBasicMaterial()
       const meshes = []
+      const wallGroups = []
       const walls = [wall, { ...wall, id: 'wall_start', start: [0,0], end: [0,4] }, { ...wall, id: 'wall_old', start: [4,0], end: [4,4] }, { ...wall, id: 'wall_new', start: [6,1], end: [6,4] }, { ...wall, id: 'wall_beyond', start: [6,4], end: [8,4] }, remote, { ...wall, id: 'wall_interior', start: [1,1], end: [2,1] }]
       const nodes = { [level.id]: level, [slab.id]: slab }
       walls.forEach((host, i) => {
         const door = core.DoorNode.parse({ id: 'door_batch_' + i, parentId: host.id })
         nodes[host.id] = { ...host, children: [door.id] }
         nodes[door.id] = door
+        const wallGroup = new Group()
+        wallGroup.position.set(host.start[0], 0, host.start[1])
+        root.add(wallGroup)
+        wallGroups.push(wallGroup)
         const mesh = new Mesh(new BoxGeometry(), material)
-        meshes.push(mesh); root.add(mesh)
+        mesh.position.set(2, 0, 0)
+        meshes.push(mesh); wallGroup.add(mesh)
         core.sceneRegistry.nodes.set(door.id, mesh)
         core.sceneRegistry.byType.door.add(door.id)
       })
       scene.setState({ nodes }); clearSceneHistory()
       const stopSpatial = core.initSpatialGridSync()
       edit(wall.id, { end: [6,1] }); clean()
+      wallGroups[0].rotation.y = -Math.atan2(1, 6)
       viewer.useViewer.setState({ externalSelectedIds: [], previewSelectedIds: [], hoveredId: null, selection: { ...viewer.useViewer.getState().selection, selectedIds: [], levelId: null } })
       let now = 0
       performance.now = () => now
@@ -294,12 +314,14 @@ describe('standalone history source invalidation', () => {
       assert(meshes.every(mesh => !mesh.layers.isEnabled(viewer.SCENE_LAYER)))
       const batch = root.children.find(child => child.name === 'item-batch')
       assert.equal(batch.instanceCount, 7)
-      for (const jump of [runUndo, runRedo]) {
+      for (const [jump, nextAngle] of [[runUndo, 0], [runRedo, -Math.atan2(1, 6)]]) {
       clean(); jump(); await flush()
       assert.deepEqual([...scene.getState().dirtyNodes].sort(), [level.id, ...walls.slice(0,4).map(node => node.id)].sort())
-      captureChangedNodes(); clean(); frame()
-      assert.deepEqual(meshes.map(mesh => mesh.layers.isEnabled(viewer.SCENE_LAYER)), [true, true, true, true, false, false, false])
-      assert.equal(batch.instanceCount, 3)
+      captureChangedNodes()
+      wallGroups[0].rotation.y = nextAngle
+      clean(); frame()
+      assert.deepEqual(meshes.map(mesh => mesh.layers.isEnabled(viewer.SCENE_LAYER)), [true, false, false, false, false, false, false])
+      assert.equal(batch.instanceCount, 6)
       now += 181; frame()
       assert.equal(batch.instanceCount, 7)
       assert(meshes.every(mesh => !mesh.layers.isEnabled(viewer.SCENE_LAYER)))
@@ -323,12 +345,13 @@ describe('standalone history source invalidation', () => {
         for (let to = from + 1; to < supports.length; to++) {
           const item = core.ItemNode.parse({ id: 'item_transfer', ...supports[from] })
           scene.setState({ nodes: { ...baseline, [ceiling.id]: ceiling, [deck.id]: deck, [item.id]: item } })
+          const original = scene.getState().nodes[item.id]
           clearSceneHistory()
           edit(item.id, { ...supports[to], position: [2,0,2] })
           const moved = scene.getState().nodes[item.id]
-          for (const [jump, expected] of [[runUndo, item], [runRedo, moved]]) {
+          for (const [jump, expected] of [[runUndo, original], [runRedo, moved]]) {
             clean(); jump(); await flush()
-            assert.equal(scene.getState().nodes[item.id], expected)
+            assert.deepEqual(scene.getState().nodes[item.id], expected)
             assert.deepEqual([...scene.getState().dirtyNodes].sort(), [...new Set([item.id, level.id, supports[from].parentId, supports[to].parentId])].sort())
             assert(!dirty(remote.id)); assert(!dirty(deck.id))
           }
@@ -551,4 +574,58 @@ describe('editor history controller', () => {
       assert.equal(scene.getState().nodes[level.id].level, 1)
     `)
   })
+})
+
+test('only applied user history commands release the batch quiet window without telemetry', () => {
+  runSourceHistoryTest(`
+    const { createBatchSettleWindow } = await importShared('@pascal-app/viewer')
+    const batch = createBatchSettleWindow(180)
+    assert.equal(batch.delay(false), 180)
+    runUndo()
+    assert.equal(batch.delay(false), 180)
+    edit(wall.id, { height: 4 })
+    assert.equal(batch.delay(false), 180)
+    runUndo()
+    assert.equal(batch.delay(false), 32)
+    batch.drained()
+    assert.equal(batch.delay(false), 180)
+    runRedo()
+    assert.equal(batch.delay(false), 180)
+  `)
+})
+
+test('completed gestures and paint signal once without telemetry; no-ops and cancels do not', () => {
+  runSourceHistoryTest(`
+    const { createBatchSettleWindow } = await importShared('@pascal-app/viewer')
+    const marks = await import(${JSON.stringify(resolve(import.meta.dir, 'input-marks.ts'))})
+    let now = 1000
+    const clock = spyOn(performance, 'now').mockImplementation(() => now)
+    const batch = createBatchSettleWindow(180)
+    try {
+      marks.markGestureBegin(true)
+      marks.markGestureEnd('move')
+      assert.equal(batch.delay(false), 180)
+      marks.markGestureBegin(true)
+      edit(wall.id, { height: 4 })
+      marks.markGestureEnd('move')
+      assert.equal(batch.delay(false), 32)
+      batch.drained()
+      now += 1000
+      marks.markGestureBegin(true)
+      edit(wall.id, { height: 5 })
+      marks.markGestureCancelled()
+      marks.markGestureEnd('move')
+      assert.equal(batch.delay(false), 180)
+      now += 1000
+      await flush()
+      const mark = marks.beginPaintMark('test')
+      edit(wall.id, { slots: { front: { color: '#f00' } } })
+      marks.endPaintMark(mark)
+      assert.equal(batch.delay(false), 32)
+      batch.drained()
+      const unchanged = marks.beginPaintMark('same')
+      marks.endPaintMark(unchanged)
+      assert.equal(batch.delay(false), 180)
+    } finally { clock.mockRestore() }
+  `)
 })

@@ -21,7 +21,9 @@ describe('material references', () => {
 
 describe('siding', () => {
   test('shares complete metre-scale lap and batten profiles across the 18 painted finishes', () => {
-    const siding = getMaterialsForCategory('siding')
+    const siding = getMaterialsForCategory('siding').filter((item) =>
+      /^siding-(lap|batten|vinyl)-/.test(item.id),
+    )
     expect(siding).toHaveLength(18)
     for (const item of siding) {
       const profile = item.id.includes('batten') || item.id.includes('vertical') ? 'batten' : 'lap'
@@ -76,15 +78,19 @@ describe('siding', () => {
     })
   })
 
-  test('a white-tinted thumbnail shows as is, and a flat colour stays a colour', () => {
+  test('a white-tinted thumbnail shows as is, and a flat colour shows its own render untinted', () => {
     const wood = getCatalogMaterialById('wood-finewood27')!
     expect(getMaterialSwatch(wood)).toEqual({
       color: wood.previewColor!,
       imageUrl: wood.previewThumbnailUrl!,
       tinted: false,
     })
-    const white = getMaterialSwatch(getCatalogMaterialById('preset-white')!)
-    expect(white.imageUrl).toBeNull()
+    const navy = getCatalogMaterialById('preset-navy')!
+    expect(getMaterialSwatch(navy)).toEqual({
+      color: navy.previewColor!,
+      imageUrl: navy.previewThumbnailUrl!,
+      tinted: false,
+    })
   })
 })
 

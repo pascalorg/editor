@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -10,6 +10,7 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { ProceduralItemNode, parseRecipe, type Recipe } from '@pascal-app/core/procedural-items'
+import * as viewer from '@pascal-app/viewer'
 import { useViewer } from '@pascal-app/viewer'
 import { act, create } from '@react-three/test-renderer'
 import { Mesh, type Object3D, Raycaster, Vector3 } from 'three'
@@ -77,6 +78,7 @@ test('an idle joint tree draws and raycasts only its merged rest pose; playing s
 })
 
 test('painting library glass suppresses shadows on both rest and moving slot meshes', async () => {
+  const materialsChanged = spyOn(viewer, 'notifyRoomMaterialsChanged')
   const oldViewer = useViewer.getState()
   useViewer.setState({ textures: true, shading: 'rendered' })
   const node = {
@@ -98,10 +100,13 @@ test('painting library glass suppresses shadows on both rest and moving slot mes
     ).toBe(true)
 
     const opaque = { ...node, slots: { front: '#5f7d8c' } }
+    materialsChanged.mockClear()
     await act(async () => {
       useScene.setState({ nodes: { ...useScene.getState().nodes, [node.id]: opaque } })
       await renderer.update(<ProceduralRenderer node={opaque} />)
     })
+    expect(materialsChanged).toHaveBeenCalledTimes(1)
+    expect(materialsChanged.mock.calls[0]![0]).toBe(sceneRegistry.nodes.get(node.id)!)
     const repainted: Mesh[] = []
     sceneRegistry.nodes.get(node.id)!.traverse((child) => {
       if (child instanceof Mesh && child.userData.slotId === 'front') repainted.push(child)
@@ -112,6 +117,7 @@ test('painting library glass suppresses shadows on both rest and moving slot mes
     await renderer.unmount()
     useInteractive.getState().removeProcedural(node.id)
     useViewer.setState(oldViewer, true)
+    materialsChanged.mockRestore()
   }
 })
 

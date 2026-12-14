@@ -1,12 +1,6 @@
 import type { AnyNode, AnyNodeId, GeometryContext } from '@pascal-app/core'
-import {
-  BufferGeometry,
-  ExtrudeGeometry,
-  Float32BufferAttribute,
-  type Group,
-  Mesh,
-  Shape,
-} from 'three'
+import { BufferGeometry, ExtrudeGeometry, Float32BufferAttribute, type Group, Shape } from 'three'
+import { GeometryMesh as Mesh } from '../../shared/geometry-draft'
 import {
   type CabinetHoodCompartmentType,
   DEFAULT_CEILING_HEIGHT,

@@ -16,6 +16,7 @@ import { downspoutRenderDefinition } from './downspout/definition.render'
 import { ductFittingRenderDefinition } from './duct-fitting/definition.render'
 import { ductSegmentRenderDefinition } from './duct-segment/definition.render'
 import { ductTerminalRenderDefinition } from './duct-terminal/definition.render'
+import { elementRenderDefinition, elementTypeRenderDefinition } from './element/definition.render'
 import { elevatorRenderDefinition } from './elevator/definition.render'
 import { eyebrowVentRenderDefinition } from './eyebrow-vent/definition.render'
 import { fenceRenderDefinition } from './fence/definition.render'
@@ -42,6 +43,7 @@ import { pipeTrapRenderDefinition } from './pipe-trap/definition.render'
 import { plantingRenderDefinition } from './planting/definition.render'
 import { proceduralItemRenderDefinition } from './procedural-item/definition.render'
 import { ridgeVentRenderDefinition } from './ridge-vent/definition.render'
+import { robotRenderDefinition } from './robot/definition.render'
 import { rockRenderDefinition } from './rock/definition.render'
 import { roofRenderDefinition } from './roof/definition.render'
 import { roofSegmentRenderDefinition } from './roof-segment/definition.render'
@@ -63,7 +65,74 @@ import { wallRenderDefinition } from './wall/definition.render'
 import { windowRenderDefinition } from './window/definition.render'
 import { zoneRenderDefinition } from './zone/definition.render'
 
-export const builtinRenderDefinitions = [
+export const builtinRenderDefinitions: readonly [
+  typeof elementRenderDefinition,
+  typeof elementTypeRenderDefinition,
+  typeof shelfRenderDefinition,
+  typeof blockRenderDefinition,
+  typeof spawnRenderDefinition,
+  typeof wallRenderDefinition,
+  typeof separatorRenderDefinition,
+  typeof floorOpeningRenderDefinition,
+  typeof leanToExtensionRenderDefinition,
+  typeof fenceRenderDefinition,
+  typeof fenceGateRenderDefinition,
+  typeof fenceOpeningRenderDefinition,
+  typeof slabRenderDefinition,
+  typeof ceilingRenderDefinition,
+  typeof doorRenderDefinition,
+  typeof windowRenderDefinition,
+  typeof cabinetRenderDefinition,
+  typeof cabinetModuleRenderDefinition,
+  typeof itemRenderDefinition,
+  typeof proceduralItemRenderDefinition,
+  typeof importedMeshRenderDefinition,
+  typeof columnRenderDefinition,
+  typeof beamRenderDefinition,
+  typeof elevatorRenderDefinition,
+  typeof unitRenderDefinition,
+  typeof roofRenderDefinition,
+  typeof roofSegmentRenderDefinition,
+  typeof stairRenderDefinition,
+  typeof stairSegmentRenderDefinition,
+  typeof zoneRenderDefinition,
+  typeof siteRenderDefinition,
+  typeof rockRenderDefinition,
+  typeof hedgeRenderDefinition,
+  typeof plantingRenderDefinition,
+  typeof treeRenderDefinition,
+  typeof lawnRenderDefinition,
+  typeof buildingRenderDefinition,
+  typeof levelRenderDefinition,
+  typeof guideRenderDefinition,
+  typeof scanRenderDefinition,
+  typeof measurementRenderDefinition,
+  typeof constructionDimensionRenderDefinition,
+  typeof structuralGridRenderDefinition,
+  typeof boxVentRenderDefinition,
+  typeof ridgeVentRenderDefinition,
+  typeof turbineVentRenderDefinition,
+  typeof cupolaRenderDefinition,
+  typeof eyebrowVentRenderDefinition,
+  typeof chimneyRenderDefinition,
+  typeof solarPanelRenderDefinition,
+  typeof skylightRenderDefinition,
+  typeof dormerRenderDefinition,
+  typeof gutterRenderDefinition,
+  typeof downspoutRenderDefinition,
+  typeof ductSegmentRenderDefinition,
+  typeof ductFittingRenderDefinition,
+  typeof ductTerminalRenderDefinition,
+  typeof hvacEquipmentRenderDefinition,
+  typeof linesetRenderDefinition,
+  typeof liquidLineRenderDefinition,
+  typeof pipeSegmentRenderDefinition,
+  typeof pipeFittingRenderDefinition,
+  typeof pipeTrapRenderDefinition,
+  typeof robotRenderDefinition,
+] = [
+  elementRenderDefinition,
+  elementTypeRenderDefinition,
   shelfRenderDefinition,
   blockRenderDefinition,
   spawnRenderDefinition,
@@ -125,6 +194,7 @@ export const builtinRenderDefinitions = [
   pipeSegmentRenderDefinition,
   pipeFittingRenderDefinition,
   pipeTrapRenderDefinition,
+  robotRenderDefinition,
 ] as const
 
 export type BuiltinKind = (typeof builtinRenderDefinitions)[number]['kind']

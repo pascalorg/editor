@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { DuctSegmentNode, HvacEquipmentNode, useScene } from '@pascal-app/core'
+import { DuctSegmentNode, HvacEquipmentNode, LevelNode, useScene } from '@pascal-app/core'
 import { getHvacEquipmentPorts } from '../hvac-equipment/ports'
 import { ductSurfaceClearanceM, planDuctDraw } from './tool'
 
@@ -102,7 +102,7 @@ test('cross without joining leaves the trunk intact while connect inserts a cros
     ],
   })
   const previous = useScene.getState().nodes
-  const nodes = { [trunk.id]: trunk }
+  const nodes = { level_test: LevelNode.parse({ id: 'level_test' }), [trunk.id]: trunk }
   useScene.setState({ nodes })
   const surface = {
     kind: 'surface' as const,

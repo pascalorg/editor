@@ -1,4 +1,5 @@
-import { TreeNode } from '@pascal-app/core'
+import { storedPlacementFrame, TreeNode } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildTreeFloorplan } from './floorplan'
 import { buildTreeGeometry } from './geometry'
@@ -7,8 +8,9 @@ import { isTreePositionAllowed } from './movement'
 export const treeRenderDefinition: NodeRenderDefinition<typeof TreeNode> & { kind: 'tree' } = {
   kind: 'tree',
   extensions: { 'pascal:viewer': { family: 'site' } },
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['tree'],
   schema: TreeNode,
+  frame: storedPlacementFrame,
   category: 'site',
   defaults: () => {
     const { id: _id, type: _type, ...defaults } = TreeNode.parse({ id: 'tree_default' })

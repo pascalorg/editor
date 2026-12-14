@@ -8,6 +8,8 @@ import {
   useScene,
 } from '@pascal-app/core'
 
+import { invalidateRoomGeometry } from '../geometry/geometry-rebuild-notifications'
+
 /** Geometry remains derived; only dirty marks cross into the scene store. */
 export function initializeObjectCutInvalidation() {
   let previous = new Map<string, string>()
@@ -50,7 +52,11 @@ export function initializeObjectCutInvalidation() {
       (id) => previous.get(id) !== next.get(id),
     )
     previous = next
-    for (const id of changed) if (nodes[id]) state.markDirty(id as AnyNodeId)
+    for (const id of changed)
+      if (nodes[id]) {
+        invalidateRoomGeometry(id)
+        state.markDirty(id as AnyNodeId)
+      }
   }
   collect(useScene.getState().nodes)
   refresh()

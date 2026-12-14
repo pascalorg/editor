@@ -77,7 +77,7 @@ function geometryContext(node: AnyNode, nodes: Record<AnyNodeId, AnyNode>): Geom
             (sibling): sibling is AnyNode => sibling !== undefined && sibling.type === node.type,
           )
       : []
-  return { resolve, children, parent, siblings }
+  return { resolve, children, parent, siblings, sceneNodes: nodes }
 }
 
 function associatePoint(

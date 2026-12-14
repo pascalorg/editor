@@ -5,7 +5,7 @@ import {
   csgGeometry,
   prepareBrushForCSG,
   SUBTRACTION,
-} from '@pascal-app/viewer'
+} from '@pascal-app/viewer/geometry'
 import * as THREE from 'three'
 
 const visibleDummyMat = new THREE.MeshBasicMaterial()

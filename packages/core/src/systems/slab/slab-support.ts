@@ -5,8 +5,12 @@ import {
   getRenderableSlabPolygon,
   prepareSlabPolygonContext,
   scopeSlabPolygonContext,
+  slabPolygonContextChanges,
 } from '../../lib/slab-polygon'
 import { levelBaseElevationAt } from '../../lib/terrain-support-query'
+import { isImmutableNodeRecord, queryNodes } from '../../runtime/node-queries'
+import { untracked } from '../../runtime/reader'
+import { hasImmutableNodeBase } from '../../runtime/record-edits'
 import type { AnyNode, SeparatorNode, SlabNode, WallNode, ZoneNode } from '../../schema'
 import { getWallCurveFrameAt, isCurvedWall } from '../wall/wall-curve'
 import { DEFAULT_WALL_HEIGHT, DEFAULT_WALL_THICKNESS } from '../wall/wall-footprint'
@@ -114,35 +118,24 @@ export function getSlabElevationUpperBound(
  * Point-in-polygon test using ray casting algorithm.
  */
 export function pointInPolygon(px: number, pz: number, polygon: Array<[number, number]>): boolean {
-  let inside = false
   const n = polygon.length
-  for (let i = 0, j = n - 1; i < n; j = i++) {
-    const xi = polygon[i]![0],
-      zi = polygon[i]![1]
-    const xj = polygon[j]![0],
-      zj = polygon[j]![1]
+  if (n < 3) return false
+  let inside = false
+  let prev = polygon[n - 1]!
+  let xj = prev[0]
+  let zj = prev[1]
+  for (let i = 0; i < n; i++) {
+    const curr = polygon[i]!
+    const xi = curr[0]
+    const zi = curr[1]
 
     if (zi > pz !== zj > pz && px < ((xj - xi) * (pz - zi)) / (zj - zi) + xi) {
       inside = !inside
     }
+    xj = xi
+    zj = zi
   }
   return inside
-}
-
-function pointSegmentDistance(
-  px: number,
-  pz: number,
-  ax: number,
-  az: number,
-  bx: number,
-  bz: number,
-): number {
-  const dx = bx - ax
-  const dz = bz - az
-  const lengthSquared = dx * dx + dz * dz
-  if (lengthSquared < 1e-18) return Math.hypot(px - ax, pz - az)
-  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / lengthSquared))
-  return Math.hypot(px - (ax + dx * t), pz - (az + dz * t))
 }
 
 // Ray-cast pointInPolygon is unreliable for points exactly on the polygon
@@ -152,6 +145,7 @@ function pointSegmentDistance(
 // edge (the common case — auto-slab polygons derive from wall centerlines)
 // classify identically on every side of the slab.
 const ON_BOUNDARY_EPSILON = 1e-4
+const ON_BOUNDARY_EPSILON_SQ = ON_BOUNDARY_EPSILON * ON_BOUNDARY_EPSILON
 
 export function pointOnPolygonBoundary(
   px: number,
@@ -159,10 +153,41 @@ export function pointOnPolygonBoundary(
   polygon: Array<[number, number]>,
 ): boolean {
   const n = polygon.length
+  if (n === 0) return false
+  let prev = polygon[n - 1]!
+  let ax = prev[0]
+  let az = prev[1]
   for (let i = 0; i < n; i++) {
-    const [ax, az] = polygon[i]!
-    const [bx, bz] = polygon[(i + 1) % n]!
-    if (pointSegmentDistance(px, pz, ax, az, bx, bz) <= ON_BOUNDARY_EPSILON) return true
+    const curr = polygon[i]!
+    const bx = curr[0]
+    const bz = curr[1]
+    const minX = ax < bx ? ax : bx
+    const maxX = ax > bx ? ax : bx
+    if (px >= minX - ON_BOUNDARY_EPSILON && px <= maxX + ON_BOUNDARY_EPSILON) {
+      const minZ = az < bz ? az : bz
+      const maxZ = az > bz ? az : bz
+      if (pz >= minZ - ON_BOUNDARY_EPSILON && pz <= maxZ + ON_BOUNDARY_EPSILON) {
+        const dx = bx - ax
+        const dz = bz - az
+        const lenSq = dx * dx + dz * dz
+        let distSq: number
+        if (lenSq < 1e-18) {
+          const ex = px - ax
+          const ez = pz - az
+          distSq = ex * ex + ez * ez
+        } else {
+          let t = ((px - ax) * dx + (pz - az) * dz) / lenSq
+          if (t < 0) t = 0
+          else if (t > 1) t = 1
+          const ex = px - (ax + dx * t)
+          const ez = pz - (az + dz * t)
+          distSq = ex * ex + ez * ez
+        }
+        if (distSq <= ON_BOUNDARY_EPSILON_SQ) return true
+      }
+    }
+    ax = bx
+    az = bz
   }
   return false
 }
@@ -219,6 +244,23 @@ function subtractIntervals(base: LengthInterval[], cut: LengthInterval[]): Lengt
  * each sub-interval is classified by its midpoint, so no test point ever
  * sits on a crossing.
  */
+function ringBounds(polygon: Array<[number, number]>): SupportBounds {
+  let minX = Number.POSITIVE_INFINITY
+  let minZ = Number.POSITIVE_INFINITY
+  let maxX = Number.NEGATIVE_INFINITY
+  let maxZ = Number.NEGATIVE_INFINITY
+  for (let i = 0; i < polygon.length; i++) {
+    const p = polygon[i]!
+    const x = p[0]
+    const z = p[1]
+    if (x < minX) minX = x
+    if (x > maxX) maxX = x
+    if (z < minZ) minZ = z
+    if (z > maxZ) maxZ = z
+  }
+  return { minX, minZ, maxX, maxZ }
+}
+
 function segmentInsideIntervals(
   ax: number,
   az: number,
@@ -226,26 +268,59 @@ function segmentInsideIntervals(
   bz: number,
   polygon: Array<[number, number]>,
   includeBoundary: boolean,
+  bounds?: SupportBounds,
 ): LengthInterval[] {
   const dx = bx - ax
   const dz = bz - az
-  const length = Math.hypot(dx, dz)
-  if (length < 1e-9) return []
+  if (dx * dx + dz * dz < 1e-18) return []
+
+  const segMinX = (ax < bx ? ax : bx) - ON_BOUNDARY_EPSILON
+  const segMaxX = (ax > bx ? ax : bx) + ON_BOUNDARY_EPSILON
+  const segMinZ = (az < bz ? az : bz) - ON_BOUNDARY_EPSILON
+  const segMaxZ = (az > bz ? az : bz) + ON_BOUNDARY_EPSILON
+  if (
+    bounds &&
+    (segMaxX < bounds.minX ||
+      segMinX > bounds.maxX ||
+      segMaxZ < bounds.minZ ||
+      segMinZ > bounds.maxZ)
+  ) {
+    return []
+  }
 
   const ts = [0, 1]
   const n = polygon.length
+  if (n < 3) return []
+  let prev = polygon[n - 1]!
+  let px = prev[0]
+  let pz = prev[1]
   for (let i = 0; i < n; i++) {
-    const [px, pz] = polygon[i]!
-    const [qx, qz] = polygon[(i + 1) % n]!
-    const ex = qx - px
-    const ez = qz - pz
-    const denom = dx * ez - dz * ex
-    if (Math.abs(denom) < 1e-12) continue // parallel/collinear — nothing to split at
-    const t = ((px - ax) * ez - (pz - az) * ex) / denom
-    const s = ((px - ax) * dz - (pz - az) * dx) / denom
-    if (t > 0 && t < 1 && s >= -1e-9 && s <= 1 + 1e-9) ts.push(t)
+    const curr = polygon[i]!
+    const qx = curr[0]
+    const qz = curr[1]
+    if (
+      !(
+        (px < segMinX && qx < segMinX) ||
+        (px > segMaxX && qx > segMaxX) ||
+        (pz < segMinZ && qz < segMinZ) ||
+        (pz > segMaxZ && qz > segMaxZ)
+      )
+    ) {
+      const ex = qx - px
+      const ez = qz - pz
+      const denom = dx * ez - dz * ex
+      if (Math.abs(denom) >= 1e-12) {
+        const t = ((px - ax) * ez - (pz - az) * ex) / denom
+        if (t > 0 && t < 1) {
+          const s = ((px - ax) * dz - (pz - az) * dx) / denom
+          if (s >= -1e-9 && s <= 1 + 1e-9) ts.push(t)
+        }
+      }
+    }
+    px = qx
+    pz = qz
   }
-  ts.sort((a, b) => a - b)
+  if (ts.length > 2) ts.sort((a, b) => a - b)
 
   const inside: LengthInterval[] = []
   for (let i = 1; i < ts.length; i++) {
@@ -283,7 +358,9 @@ function polylineInsideIntervals(
   points: Array<{ x: number; y: number }>,
   polygon: Array<[number, number]>,
   includeBoundary = true,
+  cachedBounds?: SupportBounds,
 ): LengthInterval[] {
+  const bounds = cachedBounds ?? (polygon.length >= 3 ? ringBounds(polygon) : undefined)
   const intervals: LengthInterval[] = []
   let offset = 0
   for (let i = 1; i < points.length; i++) {
@@ -291,7 +368,15 @@ function polylineInsideIntervals(
     const b = points[i]!
     const segmentLength = Math.hypot(b.x - a.x, b.y - a.y)
     if (segmentLength < 1e-9) continue
-    for (const [t0, t1] of segmentInsideIntervals(a.x, a.y, b.x, b.y, polygon, includeBoundary)) {
+    for (const [t0, t1] of segmentInsideIntervals(
+      a.x,
+      a.y,
+      b.x,
+      b.y,
+      polygon,
+      includeBoundary,
+      bounds,
+    )) {
       intervals.push([offset + t0 * segmentLength, offset + t1 * segmentLength])
     }
     offset += segmentLength
@@ -571,32 +656,173 @@ export type WallSlabSupportSegment = {
 // (and each rebuild scans all of `levelWalls`). Keyed on array identity: the
 // caller derives those arrays once and only rebuilds them when the scene or a
 // live preview changes, so a hit means the inputs are the same objects.
+type PolygonState = {
+  polygons: Map<string, MultiPolygon>
+  slabs: SlabNode[]
+  partsBySlabId: Map<string, SlabNode[]>
+  prepared: ReturnType<typeof prepareSlabPolygonContext>
+}
+
 let polygonMemoSlabs: readonly SlabNode[] | null = null
 let polygonMemoWalls: readonly WallNode[] | null = null
 let polygonMemoNodes: Readonly<Record<string, AnyNode>> | undefined
-const polygonSets = new Map<
-  string,
-  {
-    polygons: Map<string, MultiPolygon>
-    slabs: SlabNode[]
-    prepared: ReturnType<typeof prepareSlabPolygonContext>
-  }
->()
+const polygonSets = new Map<string, PolygonState>()
+const lastPolygonStateByLevel = new Map<string, PolygonState>()
 let polygonMemo = new Map<string, MultiPolygon>()
 let supportSlabs: SlabNode[] = []
+let currentPartsBySlabId = new Map<string, SlabNode[]>()
 let preparedPolygons: ReturnType<typeof prepareSlabPolygonContext>
 
-function renderedSlabPolygon(
-  slab: SlabNode,
+const basePlatePolygonCache = new WeakMap<SlabNode, MultiPolygon>()
+const autoSlabPartsCache = new WeakMap<
+  SlabNode,
+  { zoneRefs: readonly ZoneNode[]; parts: SlabNode[] }
+>()
+const immutableObjIds = new WeakMap<object, number>()
+let nextImmutableObjId = 0
+
+function immutableObjId(obj: object): number {
+  let id = immutableObjIds.get(obj)
+  if (id === undefined) {
+    id = ++nextImmutableObjId
+    immutableObjIds.set(obj, id)
+  }
+  return id
+}
+
+function isDeeplyFrozenRing(ring: ReadonlyArray<readonly [number, number]>): boolean {
+  if (!Object.isFrozen(ring)) return false
+  for (let i = 0; i < ring.length; i++) {
+    if (!Object.isFrozen(ring[i])) return false
+  }
+  return true
+}
+
+function isDeeplyFrozenZoneGeometry(zone: ZoneNode): boolean {
+  if (!Object.isFrozen(zone) || !isDeeplyFrozenRing(zone.polygon)) return false
+  if (zone.holes) {
+    if (!Object.isFrozen(zone.holes)) return false
+    for (let h = 0; h < zone.holes.length; h++) {
+      if (!isDeeplyFrozenRing(zone.holes[h]!)) return false
+    }
+  }
+  return true
+}
+
+function areSupportSlabsFrozen(
+  slabs: readonly SlabNode[],
+  nodes?: Readonly<Record<string, AnyNode>>,
+): boolean {
+  const immutableRecord =
+    nodes !== undefined && (isImmutableNodeRecord(nodes) || hasImmutableNodeBase(nodes))
+  for (let i = 0; i < slabs.length; i++) {
+    const slab = slabs[i]!
+    if (!Object.isFrozen(slab)) return false
+    if (!immutableRecord) {
+      if (!isDeeplyFrozenSlabGeometry(slab)) return false
+      if (slab.zoneIds && !Object.isFrozen(slab.zoneIds)) return false
+    }
+  }
+  if (nodes) {
+    for (let i = 0; i < slabs.length; i++) {
+      const slab = slabs[i]!
+      if (slab.boundary === 'auto' && !slab.plateRole && slab.zoneIds?.length) {
+        for (let j = 0; j < slab.zoneIds.length; j++) {
+          const zone = nodes[slab.zoneIds[j]!]
+          if (zone?.type === 'zone') {
+            if (!Object.isFrozen(zone)) return false
+            if (!immutableRecord && !isDeeplyFrozenZoneGeometry(zone)) return false
+          }
+        }
+      }
+    }
+  }
+  return true
+}
+
+function areAllNodesFrozen(
+  slabs: readonly SlabNode[],
+  levelWalls: readonly WallNode[],
+  nodes?: Readonly<Record<string, AnyNode>>,
+): boolean {
+  if (!areSupportSlabsFrozen(slabs, nodes)) return false
+  const immutableRecord =
+    nodes !== undefined && (isImmutableNodeRecord(nodes) || hasImmutableNodeBase(nodes))
+  for (let i = 0; i < levelWalls.length; i++) {
+    const wall = levelWalls[i]!
+    if (!Object.isFrozen(wall)) return false
+    if (!immutableRecord && (!Object.isFrozen(wall.start) || !Object.isFrozen(wall.end)))
+      return false
+  }
+  return true
+}
+
+function sameRefs<T>(a: readonly T[], b: readonly T[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
+}
+
+function isDeeplyFrozenSlabGeometry(slab: SlabNode): boolean {
+  if (!Object.isFrozen(slab) || !Object.isFrozen(slab.polygon)) return false
+  for (let i = 0; i < slab.polygon.length; i++) {
+    if (!Object.isFrozen(slab.polygon[i])) return false
+  }
+  if (slab.holes) {
+    if (!Object.isFrozen(slab.holes)) return false
+    for (let h = 0; h < slab.holes.length; h++) {
+      const hole = slab.holes[h]!
+      if (!Object.isFrozen(hole)) return false
+      for (let i = 0; i < hole.length; i++) {
+        if (!Object.isFrozen(hole[i])) return false
+      }
+    }
+  }
+  return true
+}
+
+function ensurePolygonState(
   slabs: readonly SlabNode[],
   levelWalls: WallNode[],
   nodes?: Readonly<Record<string, AnyNode>>,
-): MultiPolygon {
-  if (polygonMemoSlabs !== slabs || polygonMemoWalls !== levelWalls || polygonMemoNodes !== nodes) {
-    polygonMemoSlabs = slabs
-    polygonMemoWalls = levelWalls
-    polygonMemoNodes = nodes
-    const signature = JSON.stringify([
+): void {
+  if (polygonMemoSlabs === slabs && polygonMemoWalls === levelWalls && polygonMemoNodes === nodes)
+    return
+  polygonMemoSlabs = slabs
+  polygonMemoWalls = levelWalls
+  polygonMemoNodes = nodes
+
+  const allFrozen = areAllNodesFrozen(slabs, levelWalls, nodes)
+  let signature: string
+  if (allFrozen) {
+    let s = 'F:'
+    for (let i = 0; i < slabs.length; i++) {
+      if (i > 0) s += ','
+      s += immutableObjId(slabs[i]!)
+    }
+    s += '|'
+    for (let i = 0; i < levelWalls.length; i++) {
+      if (i > 0) s += ','
+      s += immutableObjId(levelWalls[i]!)
+    }
+    s += '|'
+    for (let i = 0; i < slabs.length; i++) {
+      const slab = slabs[i]!
+      if (slab.boundary === 'auto' && !slab.plateRole && slab.zoneIds?.length) {
+        s += `${immutableObjId(slab)}:`
+        for (let j = 0; j < slab.zoneIds.length; j++) {
+          const id = slab.zoneIds[j]!
+          const zone = nodes?.[id]
+          s += zone?.type === 'zone' ? `${immutableObjId(zone)},` : `${id},`
+        }
+        s += ';'
+      }
+    }
+    signature = s
+  } else {
+    signature = JSON.stringify([
       slabs,
       levelWalls.map((wall) => [
         wall.id,
@@ -615,66 +841,144 @@ function renderedSlabPolygon(
           : [],
       ),
     ])
-    const hit = polygonSets.get(signature)
-    if (hit) {
-      polygonMemo = hit.polygons
-      supportSlabs = hit.slabs
-      preparedPolygons = hit.prepared
-    } else {
-      polygonMemo = new Map()
-      supportSlabs = slabs.flatMap((source) => {
-        if (
-          source.support === 'open' ||
-          source.plateRole === 'platform' ||
-          source.plateRole === 'sunken'
-        )
-          return []
-        if (source.plateRole === 'base') return [source]
-        const zones =
-          source.boundary === 'auto'
-            ? (source.zoneIds ?? []).flatMap((id) => {
-                const zone = nodes?.[id]
-                return zone?.type === 'zone'
-                  ? [{ outer: zone.polygon, holes: zone.holes ?? [] }]
-                  : []
-              })
-            : []
-        if (!zones.length) return [source]
-        return intersection({ outer: source.polygon, holes: source.holes ?? [] }, union(zones)).map(
-          (part) => ({
+  }
+
+  const hit = polygonSets.get(signature)
+  if (hit) {
+    polygonMemo = hit.polygons
+    supportSlabs = hit.slabs
+    currentPartsBySlabId = hit.partsBySlabId
+    preparedPolygons = hit.prepared
+    return
+  }
+
+  // Unwrap tracked reader proxies after computing `signature` so module-level
+  // `polygonSets` never retains scene-scoped proxies across environment disposal.
+  const rawSlabs = allFrozen ? slabs : slabs.map(untracked)
+  const rawWalls = allFrozen ? levelWalls : levelWalls.map(untracked)
+
+  const nextSupportSlabs: SlabNode[] = []
+  const partsBySlabId = new Map<string, SlabNode[]>()
+  for (let i = 0; i < rawSlabs.length; i++) {
+    const source = rawSlabs[i]!
+    if (
+      source.support === 'open' ||
+      source.plateRole === 'platform' ||
+      source.plateRole === 'sunken'
+    )
+      continue
+    let parts: SlabNode[]
+    if (source.plateRole === 'base') {
+      parts = [source]
+    } else if (source.boundary === 'auto' && source.zoneIds?.length) {
+      const zoneNodes: ZoneNode[] = []
+      for (let j = 0; j < source.zoneIds.length; j++) {
+        const zone = untracked(nodes?.[source.zoneIds[j]!])
+        if (zone?.type === 'zone') zoneNodes.push(zone)
+      }
+      if (!zoneNodes.length) {
+        parts = [source]
+      } else {
+        const cachedParts = allFrozen ? autoSlabPartsCache.get(source) : undefined
+        if (cachedParts && sameRefs(cachedParts.zoneRefs, zoneNodes)) {
+          parts = cachedParts.parts
+        } else {
+          const zones = zoneNodes.map((zone) => ({
+            outer: zone.polygon,
+            holes: zone.holes ?? [],
+          }))
+          parts = intersection(
+            { outer: source.polygon, holes: source.holes ?? [] },
+            union(zones),
+          ).map((part) => ({
             ...source,
             boundary: undefined,
             polygon: part.outer,
             holes: part.holes,
-          }),
-        )
-      })
-      preparedPolygons = prepareSlabPolygonContext({
-        walls: levelWalls,
-        siblingSlabs: supportSlabs,
-      })
-      if (polygonSets.size >= 64) polygonSets.delete(polygonSets.keys().next().value!)
-      polygonSets.set(signature, {
-        polygons: polygonMemo,
-        slabs: supportSlabs,
-        prepared: preparedPolygons,
-      })
+          }))
+          if (allFrozen) autoSlabPartsCache.set(source, { zoneRefs: zoneNodes, parts })
+        }
+      }
+    } else {
+      parts = [source]
+    }
+    const existing = partsBySlabId.get(source.id)
+    if (existing) {
+      for (let p = 0; p < parts.length; p++) existing.push(parts[p]!)
+    } else {
+      partsBySlabId.set(source.id, [...parts])
+    }
+    for (let p = 0; p < parts.length; p++) nextSupportSlabs.push(parts[p]!)
+  }
+
+  const levelKey = allFrozen ? (rawWalls[0]?.parentId ?? rawSlabs[0]?.parentId ?? null) : null
+  const prevState = levelKey ? lastPolygonStateByLevel.get(levelKey) : undefined
+
+  const nextPrepared = prepareSlabPolygonContext(
+    { walls: rawWalls, siblingSlabs: nextSupportSlabs },
+    prevState?.prepared,
+  )
+  const nextPolygons = new Map<string, MultiPolygon>()
+  if (prevState) {
+    const isAffected = slabPolygonContextChanges(prevState.prepared, nextPrepared)
+    for (const [slabId, prevPoly] of prevState.polygons) {
+      const prevParts = prevState.partsBySlabId.get(slabId)
+      const nextParts = partsBySlabId.get(slabId)
+      if (!prevParts || !nextParts || !sameRefs(prevParts, nextParts)) continue
+      let affected = false
+      for (let p = 0; p < nextParts.length; p++) {
+        if (isAffected(nextParts[p]!)) {
+          affected = true
+          break
+        }
+      }
+      if (!affected) nextPolygons.set(slabId, prevPoly)
     }
   }
+
+  const state: PolygonState = {
+    polygons: nextPolygons,
+    slabs: nextSupportSlabs,
+    partsBySlabId,
+    prepared: nextPrepared,
+  }
+  polygonMemo = nextPolygons
+  supportSlabs = nextSupportSlabs
+  currentPartsBySlabId = partsBySlabId
+  preparedPolygons = nextPrepared
+
+  if (polygonSets.size >= 64) polygonSets.delete(polygonSets.keys().next().value!)
+  polygonSets.set(signature, state)
+  if (levelKey) {
+    lastPolygonStateByLevel.set(levelKey, state)
+    if (lastPolygonStateByLevel.size > 64) {
+      lastPolygonStateByLevel.delete(lastPolygonStateByLevel.keys().next().value!)
+    }
+  }
+}
+
+function renderedSlabPolygon(
+  slab: SlabNode,
+  slabs: readonly SlabNode[],
+  levelWalls: WallNode[],
+  nodes?: Readonly<Record<string, AnyNode>>,
+): MultiPolygon {
+  if (slab.plateRole === 'base') {
+    const cachedBase = basePlatePolygonCache.get(slab)
+    if (cachedBase) return cachedBase
+    const result: MultiPolygon = [{ outer: slab.polygon, holes: slab.holes ?? [] }]
+    if (isDeeplyFrozenSlabGeometry(slab)) basePlatePolygonCache.set(slab, result)
+    return result
+  }
+  ensurePolygonState(slabs, levelWalls, nodes)
   const cached = polygonMemo.get(slab.id)
   if (cached) return cached
-  if (slab.plateRole === 'base') {
-    const polygon = [{ outer: slab.polygon, holes: slab.holes ?? [] }]
-    polygonMemo.set(slab.id, polygon)
-    return polygon
-  }
   // Keep the pre-plate face/seam election. Full wall coverage belongs to rendering.
-  const polygons = supportSlabs
-    .filter((source) => source.id === slab.id)
-    .map((source) => ({
-      outer: getRenderableSlabPolygon(source, scopeSlabPolygonContext(source, preparedPolygons)),
-      holes: source.holes ?? [],
-    }))
+  const parts = currentPartsBySlabId.get(slab.id) ?? []
+  const polygons = parts.map((source) => ({
+    outer: getRenderableSlabPolygon(source, scopeSlabPolygonContext(source, preparedPolygons)),
+    holes: source.holes ?? [],
+  }))
   polygonMemo.set(slab.id, polygons)
   return polygons
 }
@@ -697,15 +1001,104 @@ function appendBaseSegment(
 
 type RoomFaceBases = Record<'a' | 'b', Array<WallSlabSupportSegment & { thickness: number }>>
 
+type MemoSlabEntry = {
+  slab: SlabNode
+  renderedPolygon: MultiPolygon
+  bounds: SupportBounds
+  partBounds: PartBounds[]
+  elevation: number
+  thickness: number
+}
+
+type RawWallSlabSupport = {
+  band: SupportBounds
+  wallLength: number
+  elevation: number
+  electedSlabId: string | null
+  baseElevation: number
+  baseSegments: WallSlabSupportSegment[]
+  rawFaceDatumA: WallSlabSupportSegment[]
+  rawFaceDatumB: WallSlabSupportSegment[]
+}
+
+type PrevLevelSupportCache = {
+  hasBasePlate: boolean
+  levelHeight: number | undefined
+  slabById: Map<string, MemoSlabEntry>
+  rawByKey: Map<string, RawWallSlabSupport>
+}
+
+const slabSupportMetrics = {
+  carriedRawCount: 0,
+  recomputedRawCount: 0,
+}
+
+export function getSlabSupportMetrics() {
+  return { ...slabSupportMetrics }
+}
+
+export function resetSlabSupportMetrics() {
+  slabSupportMetrics.carriedRawCount = 0
+  slabSupportMetrics.recomputedRawCount = 0
+}
+
+const prevLevelSupport = new Map<string, PrevLevelSupportCache>()
+
 type SupportMemo = {
   slabs: readonly SlabNode[]
   nodes: Readonly<Record<string, AnyNode>> | undefined
+  hasBasePlate: boolean
+  carrySafe: boolean
+  levelId: string | null
+  levelHeight: number | undefined
   results: Map<string, WallSlabSupport>
   terrainResults?: { revision: object; results: Map<string, WallSlabSupport> }
   baseAt?: (x: number, z: number) => number
   roomBases?: Map<string, RoomFaceBases>
+  wallByEndpoints?: Map<string, WallNode[]>
+  slabEntries?: MemoSlabEntry[]
+  carrySource?: {
+    rawByKey: Map<string, RawWallSlabSupport>
+    changedSlabBounds: SupportBounds[]
+  }
+  rawByKey?: Map<string, RawWallSlabSupport>
 }
 const supportMemo = new WeakMap<WallNode[], SupportMemo>()
+
+function wallEndpointKey(start: [number, number], end: [number, number]): string {
+  return `${start[0]},${start[1]},${end[0]},${end[1]}`
+}
+
+function findWallByEndpoints(
+  memo: SupportMemo,
+  levelWalls: readonly WallNode[],
+  start: [number, number],
+  end: [number, number],
+  matchCurveAndJustification?: {
+    curveOffset: number
+    justification: WallJustification | undefined
+  },
+): WallNode | undefined {
+  let index = memo.wallByEndpoints
+  if (!index) {
+    index = new Map()
+    for (const wall of levelWalls) {
+      const k = wallEndpointKey(wall.start, wall.end)
+      const list = index.get(k)
+      if (list) list.push(wall)
+      else index.set(k, [wall])
+    }
+    memo.wallByEndpoints = index
+  }
+  const matches = index.get(wallEndpointKey(start, end))
+  if (!matches) return undefined
+  if (!matchCurveAndJustification) return matches[0]
+  return matches.find(
+    (candidate) =>
+      (candidate.curveOffset ?? 0) === matchCurveAndJustification.curveOffset &&
+      candidate.justification === matchCurveAndJustification.justification,
+  )
+}
 
 function roomFaceBases(
   slabs: readonly SlabNode[],
@@ -717,8 +1110,33 @@ function roomFaceBases(
   const result = new Map<string, RoomFaceBases>()
   memo.roomBases = result
   if (!nodes || !walls.length) return result
+  const autoPlateByZoneId = new Map<string, SlabNode>()
+  const basePlateByZoneId = new Map<string, SlabNode>()
+  for (let i = 0; i < slabs.length; i++) {
+    const slab = slabs[i]!
+    const zoneIds = slab.zoneIds
+    if (!zoneIds || zoneIds.length === 0) continue
+    if (slab.boundary === 'auto' && slab.plateRole !== 'base') {
+      for (let j = 0; j < zoneIds.length; j++) {
+        const zId = zoneIds[j]!
+        if (!autoPlateByZoneId.has(zId)) autoPlateByZoneId.set(zId, slab)
+      }
+    } else if (slab.plateRole === 'base') {
+      for (let j = 0; j < zoneIds.length; j++) {
+        const zId = zoneIds[j]!
+        if (!basePlateByZoneId.has(zId)) basePlateByZoneId.set(zId, slab)
+      }
+    }
+  }
+  if (autoPlateByZoneId.size === 0 && basePlateByZoneId.size === 0) return result
+
   const levels = new Set(walls.map((wall) => wall.parentId))
-  const zones = Object.values(nodes).filter(
+  const singleLevelId = levels.size === 1 ? walls[0]!.parentId : undefined
+  const rawZones =
+    singleLevelId !== undefined
+      ? queryNodes<ZoneNode>(nodes, { type: 'zone', parentId: singleLevelId })
+      : queryNodes<ZoneNode>(nodes, { type: 'zone' })
+  const zones = rawZones.filter(
     (node): node is ZoneNode =>
       node.type === 'zone' &&
       node.spaceRole === 'room' &&
@@ -726,25 +1144,38 @@ function roomFaceBases(
       levels.has(node.parentId),
   )
   if (!zones.length) return result
-  const separators = Object.values(nodes).filter(
+  const rawSeparators =
+    singleLevelId !== undefined
+      ? queryNodes<SeparatorNode>(nodes, { type: 'separator', parentId: singleLevelId })
+      : queryNodes<SeparatorNode>(nodes, { type: 'separator' })
+  const separators = rawSeparators.filter(
     (node): node is SeparatorNode => node.type === 'separator' && levels.has(node.parentId),
   )
+  const wallById = new Map<string, WallNode>()
+  for (const wall of walls) wallById.set(wall.id, wall)
   const exactZones = new Map(
     [...zones]
       .sort((a, b) => b.id.localeCompare(a.id))
       .map((zone) => [roomPolygonKey(zone.polygon, zone.holes), zone]),
   )
-  const zoneBounds = new Map(
-    zones.map((zone) => [zone.id, polygonBounds([{ outer: zone.polygon, holes: [] }])]),
-  )
+  let zoneBounds: Map<string, SupportBounds> | undefined
+  const getZoneBounds = () => {
+    if (!zoneBounds) {
+      zoneBounds = new Map(
+        zones.map((zone) => [zone.id, polygonBounds([{ outer: zone.polygon, holes: [] }])]),
+      )
+    }
+    return zoneBounds
+  }
   for (const room of floorRoomFaces([...walls, ...separators])) {
-    const polygon = { outer: room.referencePolygon, holes: room.holes }
-    const bounds = polygonBounds([polygon])
-    const zone =
-      exactZones.get(roomPolygonKey(room.referencePolygon, room.holes)) ??
-      zones
-        .filter((zone) => {
-          const other = zoneBounds.get(zone.id)!
+    let zone = exactZones.get(roomPolygonKey(room.referencePolygon, room.holes))
+    if (!zone) {
+      const polygon = { outer: room.referencePolygon, holes: room.holes }
+      const bounds = polygonBounds([polygon])
+      const boundsByZone = getZoneBounds()
+      zone = zones
+        .filter((candidate) => {
+          const other = boundsByZone.get(candidate.id)!
           return (
             bounds.minX < other.maxX &&
             other.minX < bounds.maxX &&
@@ -752,18 +1183,17 @@ function roomFaceBases(
             other.minZ < bounds.maxZ
           )
         })
-        .map((zone) => ({
-          zone,
-          overlap: area(intersection(polygon, { outer: zone.polygon, holes: zone.holes ?? [] })),
+        .map((candidate) => ({
+          zone: candidate,
+          overlap: area(
+            intersection(polygon, { outer: candidate.polygon, holes: candidate.holes ?? [] }),
+          ),
         }))
         .filter(({ overlap }) => overlap > 1e-6)
         .sort((a, b) => b.overlap - a.overlap || a.zone.id.localeCompare(b.zone.id))[0]?.zone
+    }
     if (!zone) continue
-    const plate =
-      slabs.find(
-        (slab) =>
-          slab.boundary === 'auto' && slab.plateRole !== 'base' && slab.zoneIds?.includes(zone.id),
-      ) ?? slabs.find((slab) => slab.plateRole === 'base' && slab.zoneIds?.includes(zone.id))
+    const plate = autoPlateByZoneId.get(zone.id) ?? basePlateByZoneId.get(zone.id)
     const elevation = plate
       ? plate.plateRole
         ? (zone.floor?.elevation ?? plate.elevation)
@@ -771,7 +1201,7 @@ function roomFaceBases(
       : undefined
     if (elevation === undefined || zone.hasFloor === false) continue
     for (const span of room.spans) {
-      const wall = walls.find((wall) => wall.id === span.boundaryId)
+      const wall = wallById.get(span.boundaryId)
       if (!wall) continue
       // Topology stations are chord parameters; support profiles use arc parameters.
       const station = (t: number) => {
@@ -819,21 +1249,25 @@ export function computeWallSlabSupport(
 ): WallSlabSupport {
   let memo = supportMemo.get(levelWalls)
   if (!memo || memo.slabs !== slabs || memo.nodes !== nodes || memo.baseAt !== baseAt) {
-    memo = { slabs, nodes, baseAt, results: new Map() }
+    const hasBasePlate = slabs.some((slab) => slab.plateRole === 'base')
+    const levelId = levelWalls[0]?.parentId ?? slabs[0]?.parentId ?? null
+    const wallLevelNode =
+      levelWalls[0]?.parentId && nodes ? nodes[levelWalls[0].parentId] : undefined
+    memo = {
+      slabs,
+      nodes,
+      hasBasePlate,
+      // Raw support stores slab geometry and numeric wall profiles, never wall records.
+      // Mutable gesture walls must invalidate projections, but not distant slab support.
+      carrySafe: areSupportSlabsFrozen(slabs, nodes),
+      levelId,
+      levelHeight: wallLevelNode?.type === 'level' ? wallLevelNode.height : undefined,
+      baseAt,
+      results: new Map(),
+    }
     supportMemo.set(levelWalls, memo)
   }
-  const key = JSON.stringify([
-    wallLike.start,
-    wallLike.end,
-    wallLike.curveOffset,
-    wallLike.thickness,
-    wallLike.justification,
-    wallLike.supportOffset,
-    wallLike.height,
-    preferredSlabId,
-    maxElevation,
-    levelBase,
-  ])
+  const key = `${wallLike.start[0]},${wallLike.start[1]},${wallLike.end[0]},${wallLike.end[1]},${wallLike.curveOffset ?? 0},${wallLike.thickness ?? DEFAULT_WALL_THICKNESS},${wallLike.justification ?? 'center'},${wallLike.supportOffset ?? 0},${wallLike.height ?? ''},${preferredSlabId ?? ''},${maxElevation ?? ''},${levelBase}`
   if (terrainRevision && memo.terrainResults?.revision !== terrainRevision)
     memo.terrainResults = { revision: terrainRevision, results: new Map() }
   const results = terrainRevision ? memo.terrainResults!.results : memo.results
@@ -850,14 +1284,8 @@ export function computeWallSlabSupport(
     nodes,
   )
   const groundWall =
-    preferredSlabId === 'ground' && nodes && slabs.some((slab) => slab.plateRole === 'base')
-      ? levelWalls.find(
-          (wall) =>
-            wall.start[0] === wallLike.start[0] &&
-            wall.start[1] === wallLike.start[1] &&
-            wall.end[0] === wallLike.end[0] &&
-            wall.end[1] === wallLike.end[1],
-        )
+    preferredSlabId === 'ground' && nodes && memo.hasBasePlate
+      ? findWallByEndpoints(memo, levelWalls, wallLike.start, wallLike.end)
       : undefined
   const offset =
     (wallLike.supportOffset ?? 0) + (groundWall ? floorConstructionLift(nodes!, groundWall) : 0)
@@ -872,15 +1300,9 @@ export function computeWallSlabSupport(
         ...(run.endElevation === undefined ? {} : { endElevation: run.endElevation + offset }),
       }))
     const baseSegments = ground ? [{ start: 0, end: 1, elevation }] : shift(raw.baseSegments)
-    const wall = levelWalls.find(
-      (wall) =>
-        wall.start[0] === wallLike.start[0] &&
-        wall.start[1] === wallLike.start[1] &&
-        wall.end[0] === wallLike.end[0] &&
-        wall.end[1] === wallLike.end[1],
-    )
+    const wall = findWallByEndpoints(memo, levelWalls, wallLike.start, wallLike.end)
     const rooms =
-      wall && slabs.some((slab) => slab.plateRole === 'base')
+      wall && memo.hasBasePlate
         ? roomFaceBases(slabs, levelWalls, nodes, memo).get(wall.id)
         : undefined
     const datum = (face: 'a' | 'b') =>
@@ -914,7 +1336,9 @@ export function computeWallSlabSupport(
 }
 
 type SupportBounds = { minX: number; minZ: number; maxX: number; maxZ: number }
+type PartBounds = { outer: SupportBounds; holes: SupportBounds[] }
 const supportBounds = new WeakMap<MultiPolygon, SupportBounds>()
+const multiPolygonPartBounds = new WeakMap<MultiPolygon, PartBounds[]>()
 function polygonBounds(polygon: MultiPolygon): SupportBounds {
   const cached = supportBounds.get(polygon)
   if (cached) return cached
@@ -928,6 +1352,16 @@ function polygonBounds(polygon: MultiPolygon): SupportBounds {
     }
   supportBounds.set(polygon, bounds)
   return bounds
+}
+function polygonPartBounds(polygon: MultiPolygon): PartBounds[] {
+  const cached = multiPolygonPartBounds.get(polygon)
+  if (cached) return cached
+  const parts = polygon.map(({ outer, holes }) => ({
+    outer: ringBounds(outer),
+    holes: holes.map((hole) => ringBounds(hole)),
+  }))
+  multiPolygonPartBounds.set(polygon, parts)
+  return parts
 }
 
 /** A cap may run this far past the wall's faces and ends and still be its cap. */
@@ -971,25 +1405,344 @@ function footprintOnWallBody(
  * legacy default (a level deriving its first height has no plane yet).
  */
 function resolveWallTopAbove(
+  memo: SupportMemo,
   base: number,
   wallLike: WallOverlapInput,
   levelWalls: readonly WallNode[],
   nodes?: Readonly<Record<string, AnyNode>>,
 ): number {
   const height =
-    wallLike.height ??
-    levelWalls.find(
-      (wall) =>
-        wall.start[0] === wallLike.start[0] &&
-        wall.start[1] === wallLike.start[1] &&
-        wall.end[0] === wallLike.end[0] &&
-        wall.end[1] === wallLike.end[1],
-    )?.height
+    wallLike.height ?? findWallByEndpoints(memo, levelWalls, wallLike.start, wallLike.end)?.height
   if (height !== undefined) return base + height
   const level = nodes?.[levelWalls[0]?.parentId ?? '']
   return level?.type === 'level' && level.height !== undefined
     ? level.height
     : base + DEFAULT_WALL_HEIGHT
+}
+
+function ringEdgesDelta(
+  ring: ReadonlyArray<readonly [number, number]>,
+  counts: Map<string, { ax: number; az: number; bx: number; bz: number; count: number }>,
+  delta: number,
+) {
+  const n = ring.length
+  if (n < 2) return
+  for (let i = 0; i < n; i++) {
+    const a = ring[i]!
+    const b = ring[(i + 1) % n]!
+    const key = `${a[0]},${a[1]}|${b[0]},${b[1]}`
+    const existing = counts.get(key)
+    if (existing) {
+      existing.count += delta
+    } else {
+      counts.set(key, { ax: a[0], az: a[1], bx: b[0], bz: b[1], count: delta })
+    }
+  }
+}
+
+function diffMultiPolygonBounds(a: MultiPolygon, b: MultiPolygon): SupportBounds | null {
+  if (a === b) return null
+  const counts = new Map<
+    string,
+    { ax: number; az: number; bx: number; bz: number; count: number }
+  >()
+  for (let i = 0; i < a.length; i++) {
+    const part = a[i]!
+    ringEdgesDelta(part.outer, counts, 1)
+    for (let h = 0; h < part.holes.length; h++) ringEdgesDelta(part.holes[h]!, counts, 1)
+  }
+  for (let i = 0; i < b.length; i++) {
+    const part = b[i]!
+    ringEdgesDelta(part.outer, counts, -1)
+    for (let h = 0; h < part.holes.length; h++) ringEdgesDelta(part.holes[h]!, counts, -1)
+  }
+  let minX = Infinity
+  let maxX = -Infinity
+  let minZ = Infinity
+  let maxZ = -Infinity
+  let any = false
+  for (const edge of counts.values()) {
+    if (edge.count === 0) continue
+    any = true
+    if (edge.ax < minX) minX = edge.ax
+    if (edge.ax > maxX) maxX = edge.ax
+    if (edge.bx < minX) minX = edge.bx
+    if (edge.bx > maxX) maxX = edge.bx
+    if (edge.az < minZ) minZ = edge.az
+    if (edge.az > maxZ) maxZ = edge.az
+    if (edge.bz < minZ) minZ = edge.bz
+    if (edge.bz > maxZ) maxZ = edge.bz
+  }
+  if (!any) return null
+  const pad = Math.max(ON_BOUNDARY_EPSILON, WALL_CAP_SLACK) + 1e-4
+  return {
+    minX: minX - pad,
+    maxX: maxX + pad,
+    minZ: minZ - pad,
+    maxZ: maxZ + pad,
+  }
+}
+
+function multiPolygonRingCount(poly: MultiPolygon): number {
+  let count = poly.length
+  for (let i = 0; i < poly.length; i++) count += poly[i]!.holes.length
+  return count
+}
+
+function ensureMemoSlabEntries(
+  memo: SupportMemo,
+  slabs: readonly SlabNode[],
+  levelWalls: WallNode[],
+  nodes?: Readonly<Record<string, AnyNode>>,
+): MemoSlabEntry[] {
+  if (memo.slabEntries) return memo.slabEntries
+  const entries: MemoSlabEntry[] = []
+  const slabById = memo.carrySafe ? new Map<string, MemoSlabEntry>() : null
+  for (let i = 0; i < slabs.length; i++) {
+    const slab = slabs[i]!
+    if (
+      slab.support === 'open' ||
+      slab.plateRole === 'platform' ||
+      slab.plateRole === 'sunken' ||
+      slab.polygon.length < 3
+    )
+      continue
+    const renderedPolygon = renderedSlabPolygon(slab, slabs, levelWalls, nodes)
+    if (renderedPolygon.length === 0) continue
+    const bounds = polygonBounds(renderedPolygon)
+    const partBounds = polygonPartBounds(renderedPolygon)
+    const elevation =
+      nodes && memo.hasBasePlate
+        ? liftedManualSlab(nodes, slab).elevation
+        : (slab.elevation ?? 0.05)
+    const entry: MemoSlabEntry = {
+      slab,
+      renderedPolygon,
+      bounds,
+      partBounds,
+      elevation,
+      thickness: slab.thickness,
+    }
+    entries.push(entry)
+    slabById?.set(slab.id, entry)
+  }
+  memo.slabEntries = entries
+
+  if (memo.carrySafe && memo.levelId && slabById) {
+    const prev = prevLevelSupport.get(memo.levelId)
+    const rawByKey = new Map<string, RawWallSlabSupport>()
+    memo.rawByKey = rawByKey
+    if (prev && prev.hasBasePlate === memo.hasBasePlate && prev.levelHeight === memo.levelHeight) {
+      const changedSlabBounds: SupportBounds[] = []
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i]!
+        const prevEntry = prev.slabById.get(entry.slab.id)
+        if (!prevEntry) {
+          changedSlabBounds.push(entry.bounds)
+        } else if (
+          prevEntry.elevation !== entry.elevation ||
+          prevEntry.thickness !== entry.thickness
+        ) {
+          changedSlabBounds.push(entry.bounds, prevEntry.bounds)
+        } else if (prevEntry.renderedPolygon !== entry.renderedPolygon) {
+          if (
+            prevEntry.slab.plateRole === 'base' &&
+            entry.slab.plateRole === 'base' &&
+            prevEntry.slab.polygon === entry.slab.polygon &&
+            prevEntry.slab.holes === entry.slab.holes
+          ) {
+            continue
+          }
+          // If parts or holes were added/removed without touching existing rings, a distant ring
+          // can flip footprintOnWallBody (cap vs terrace), so invalidate the full slab bounds.
+          if (
+            multiPolygonRingCount(prevEntry.renderedPolygon) !==
+            multiPolygonRingCount(entry.renderedPolygon)
+          ) {
+            changedSlabBounds.push(entry.bounds, prevEntry.bounds)
+          } else {
+            const diff = diffMultiPolygonBounds(prevEntry.renderedPolygon, entry.renderedPolygon)
+            if (diff) changedSlabBounds.push(diff)
+          }
+        }
+      }
+      for (const [slabId, prevEntry] of prev.slabById) {
+        if (!slabById.has(slabId)) changedSlabBounds.push(prevEntry.bounds)
+      }
+      memo.carrySource = { rawByKey: prev.rawByKey, changedSlabBounds }
+      // Preserve unaffected wall entries across partial probes (e.g. move-plan checks on 1-3 walls)
+      // so a subsequent full level query still carries over every untouched wall.
+      if (prev.rawByKey.size > 0) {
+        if (changedSlabBounds.length === 0) {
+          for (const [k, raw] of prev.rawByKey) rawByKey.set(k, raw)
+        } else {
+          for (const [k, raw] of prev.rawByKey) {
+            const band = raw.band
+            let hit = false
+            for (let i = 0; i < changedSlabBounds.length; i++) {
+              const b = changedSlabBounds[i]!
+              if (
+                b.minX <= band.maxX &&
+                b.maxX >= band.minX &&
+                b.minZ <= band.maxZ &&
+                b.maxZ >= band.minZ
+              ) {
+                hit = true
+                break
+              }
+            }
+            if (!hit) rawByKey.set(k, raw)
+          }
+        }
+      }
+    }
+    prevLevelSupport.set(memo.levelId, {
+      hasBasePlate: memo.hasBasePlate,
+      levelHeight: memo.levelHeight,
+      slabById,
+      rawByKey,
+    })
+    if (prevLevelSupport.size > 64) {
+      prevLevelSupport.delete(prevLevelSupport.keys().next().value!)
+    }
+  }
+  return entries
+}
+
+function wrapRawWallSlabSupport(
+  raw: RawWallSlabSupport,
+  memo: SupportMemo,
+  wallLike: WallOverlapInput,
+  slabs: readonly SlabNode[],
+  levelWalls: WallNode[],
+  levelBase: number,
+  nodes?: Readonly<Record<string, AnyNode>>,
+): WallSlabSupport {
+  const { start, end, curveOffset = 0 } = wallLike
+  const { wallLength, elevation, electedSlabId, baseElevation, baseSegments } = raw
+  const faceDatum: WallSlabSupport['faceDatum'] = {
+    a: raw.rawFaceDatumA,
+    b: raw.rawFaceDatumB,
+  }
+  let resolvedFaceDatum: WallSlabSupport['faceDatum'] | undefined
+  const resolveFaceDatum = () => {
+    const wall = findWallByEndpoints(memo, levelWalls, start, end, {
+      curveOffset,
+      justification: wallLike.justification,
+    })
+    const roomBases = wall ? roomFaceBases(slabs, levelWalls, nodes, memo).get(wall.id) : undefined
+    if (roomBases)
+      for (const face of ['a', 'b'] as const) {
+        const spans = roomBases[face]
+        const electedSegments = faceDatum[face]
+        // Fast path for flat single-room wall faces on levels with a base plate.
+        if (
+          memo.hasBasePlate &&
+          electedSegments.length === 1 &&
+          spans.length <= 1 &&
+          electedSegments[0]!.start === 0 &&
+          electedSegments[0]!.end === 1 &&
+          electedSegments[0]!.endElevation === undefined &&
+          (spans.length === 0 || (spans[0]!.start <= 1e-7 && spans[0]!.end >= 1 - 1e-7))
+        ) {
+          const elev = spans.length === 1 ? spans[0]!.elevation : electedSegments[0]!.elevation
+          if (elev === electedSegments[0]!.elevation) continue
+          faceDatum[face] = [{ start: 0, end: 1, elevation: elev }]
+          continue
+        }
+        const cuts = [
+          ...new Set([
+            0,
+            1,
+            ...faceDatum[face].flatMap((segment) => [segment.start, segment.end]),
+            ...spans.flatMap((segment) => [segment.start, segment.end]),
+            ...roomBases[face === 'a' ? 'b' : 'a'].flatMap((segment) => [
+              segment.start,
+              segment.end,
+            ]),
+          ]),
+        ].sort((a, b) => a - b)
+        const result: WallSlabSupportSegment[] = []
+        for (let i = 1; i < cuts.length; i++) {
+          const start = cuts[i - 1]!,
+            end = cuts[i]!,
+            mid = (start + end) / 2
+          const room = spans.find((span) => span.start <= mid && mid < span.end)
+          const elected = faceDatum[face].find((span) => span.start <= mid && mid < span.end)
+          if (!elected) continue
+          const opposite = roomBases[face === 'a' ? 'b' : 'a'].find(
+            (span) => span.start <= mid && mid < span.end,
+          )
+          const groundAt = (t: number) => {
+            const frame = getWallCurveFrameAt(wall!, t)
+            const offset = getWallFaceOffsets(wall!)[face]
+            const x = frame.point.x + frame.normal.x * offset
+            const z = frame.point.y + frame.normal.y * offset
+            if (memo.baseAt) return memo.baseAt(x, z)
+            return nodes && wall!.parentId && nodes[wall!.parentId]
+              ? levelBaseElevationAt(nodes, wall!.parentId, x, z)
+              : levelBase
+          }
+          // Raised and sunken rooms never carry their exterior face with them.
+          // A flush floor follows depressed terrain only when explicitly opted in.
+          const count = Math.max(1, Math.ceil(((end - start) * wallLength) / 0.25))
+          const ground =
+            !memo.hasBasePlate &&
+            !room &&
+            opposite &&
+            (opposite.elevation - opposite.thickness > 1e-4 || opposite.elevation < -1e-4)
+              ? Array.from({ length: count + 1 }, (_, i) =>
+                  groundAt(start + ((end - start) * i) / count),
+                )
+              : []
+          if (ground.length) {
+            for (let j = 0; j < count; j++) {
+              const from = start + ((end - start) * j) / count
+              const to = start + ((end - start) * (j + 1)) / count
+              const elevation = ground[j]!,
+                endElevation = ground[j + 1]!
+              if (Math.abs(elevation - endElevation) < 1e-6)
+                appendBaseSegment(result, from, to, elevation)
+              else {
+                const previous = result.at(-1)
+                if (
+                  previous?.endElevation !== undefined &&
+                  Math.abs(previous.endElevation - elevation) < 1e-6 &&
+                  Math.abs(
+                    (previous.endElevation - previous.elevation) / (previous.end - previous.start) -
+                      (endElevation - elevation) / (to - from),
+                  ) < 1e-6
+                ) {
+                  previous.end = to
+                  previous.endElevation = endElevation
+                } else result.push({ start: from, end: to, elevation, endElevation })
+              }
+            }
+          } else
+            appendBaseSegment(
+              result,
+              start,
+              end,
+              memo.hasBasePlate
+                ? (room?.elevation ?? elected.elevation)
+                : Math.min(room?.elevation ?? elected.elevation, elected.elevation),
+            )
+        }
+        faceDatum[face] = result
+      }
+    return faceDatum
+  }
+  let faceBottom: WallSlabSupport['faceBottom'] | undefined
+  const datum = () => (resolvedFaceDatum ??= resolveFaceDatum())
+  const bottom = (segments: WallSlabSupportSegment[]) =>
+    resolveWallFaceBottom(segments, baseSegments, elevation)
+  return Object.defineProperties(
+    { elevation, electedSlabId, baseElevation, baseSegments },
+    {
+      faceDatum: { get: datum },
+      faceBottom: { get: () => (faceBottom ??= { a: bottom(datum().a), b: bottom(datum().b) }) },
+    },
+  ) as WallSlabSupport
 }
 
 function computeWallSlabSupportUncached(
@@ -1002,6 +1755,39 @@ function computeWallSlabSupportUncached(
   levelBase = 0,
   nodes?: Readonly<Record<string, AnyNode>>,
 ): WallSlabSupport {
+  const slabEntries = ensureMemoSlabEntries(memo, slabs, levelWalls, nodes)
+
+  let rawKey: string | undefined
+  if (memo.rawByKey) {
+    const resolvedHeight =
+      wallLike.height ?? findWallByEndpoints(memo, levelWalls, wallLike.start, wallLike.end)?.height
+    rawKey = `${wallLike.start[0]},${wallLike.start[1]},${wallLike.end[0]},${wallLike.end[1]},${wallLike.curveOffset ?? 0},${wallLike.thickness ?? DEFAULT_WALL_THICKNESS},${wallLike.justification ?? 'center'},${resolvedHeight ?? ''},${preferredSlabId ?? ''},${maxElevation ?? ''},${levelBase}`
+    const prevRaw = memo.carrySource?.rawByKey.get(rawKey)
+    if (prevRaw) {
+      const changed = memo.carrySource!.changedSlabBounds
+      const band = prevRaw.band
+      let affected = false
+      for (let i = 0; i < changed.length; i++) {
+        const b = changed[i]!
+        if (
+          b.minX <= band.maxX &&
+          b.maxX >= band.minX &&
+          b.minZ <= band.maxZ &&
+          b.maxZ >= band.minZ
+        ) {
+          affected = true
+          break
+        }
+      }
+      if (!affected) {
+        slabSupportMetrics.carriedRawCount += 1
+        memo.rawByKey.set(rawKey, prevRaw)
+        return wrapRawWallSlabSupport(prevRaw, memo, wallLike, slabs, levelWalls, levelBase, nodes)
+      }
+    }
+  }
+  slabSupportMetrics.recomputedRawCount += 1
+
   const { start, end, curveOffset = 0 } = wallLike
   const polylines = wallTestPolylines(start, end, curveOffset, wallLike)
   const polylineLengths = polylines.map(polylineLength)
@@ -1017,12 +1803,25 @@ function computeWallSlabSupportUncached(
     }
   }
 
-  const points = polylines.flat()
+  let bandMinX = Infinity
+  let bandMaxX = -Infinity
+  let bandMinZ = Infinity
+  let bandMaxZ = -Infinity
+  for (let i = 0; i < polylines.length; i++) {
+    const line = polylines[i]!
+    for (let j = 0; j < line.length; j++) {
+      const pt = line[j]!
+      if (pt.x < bandMinX) bandMinX = pt.x
+      if (pt.x > bandMaxX) bandMaxX = pt.x
+      if (pt.y < bandMinZ) bandMinZ = pt.y
+      if (pt.y > bandMaxZ) bandMaxZ = pt.y
+    }
+  }
   const band = {
-    minX: Math.min(...points.map((point) => point.x)) - ON_BOUNDARY_EPSILON,
-    maxX: Math.max(...points.map((point) => point.x)) + ON_BOUNDARY_EPSILON,
-    minZ: Math.min(...points.map((point) => point.y)) - ON_BOUNDARY_EPSILON,
-    maxZ: Math.max(...points.map((point) => point.y)) + ON_BOUNDARY_EPSILON,
+    minX: bandMinX - ON_BOUNDARY_EPSILON,
+    maxX: bandMaxX + ON_BOUNDARY_EPSILON,
+    minZ: bandMinZ - ON_BOUNDARY_EPSILON,
+    maxZ: bandMaxZ + ON_BOUNDARY_EPSILON,
   }
   const minSupport = Math.max(1e-3, Math.min(WALL_SLAB_MIN_OVERLAP, wallLength * 0.5))
 
@@ -1042,16 +1841,9 @@ function computeWallSlabSupportUncached(
     polygon: MultiPolygon
   }
   const candidates: Candidate[] = []
-  for (const slab of slabs) {
-    if (
-      slab.support === 'open' ||
-      ((slab.plateRole === 'platform' || slab.plateRole === 'sunken') &&
-        slab.id !== preferredSlabId) ||
-      slab.polygon.length < 3
-    )
-      continue
-    const renderedPolygon = renderedSlabPolygon(slab, slabs, levelWalls, nodes)
-    const bounds = polygonBounds(renderedPolygon)
+  for (let s = 0; s < slabEntries.length; s++) {
+    const entry = slabEntries[s]!
+    const { slab, renderedPolygon, bounds, partBounds, elevation } = entry
     if (
       bounds.minX > band.maxX ||
       bounds.maxX < band.minX ||
@@ -1062,25 +1854,40 @@ function computeWallSlabSupportUncached(
 
     let supported = 0
     const perPolyline = polylines.map((line) => {
-      const intervals = mergeIntervals(
-        renderedPolygon.flatMap(({ outer, holes }) => {
-          let covered = polylineInsideIntervals(line, outer)
-          for (const hole of holes) {
-            if (hole.length >= 3)
-              covered = subtractIntervals(covered, polylineInsideIntervals(line, hole, false))
-          }
-          return covered
-        }),
-      )
+      const allCovered: LengthInterval[] = []
+      for (let p = 0; p < renderedPolygon.length; p++) {
+        const { outer, holes } = renderedPolygon[p]!
+        const pb = partBounds[p]!
+        if (
+          pb.outer.minX > band.maxX ||
+          pb.outer.maxX < band.minX ||
+          pb.outer.minZ > band.maxZ ||
+          pb.outer.maxZ < band.minZ
+        )
+          continue
+        let covered = polylineInsideIntervals(line, outer, true, pb.outer)
+        for (let h = 0; h < holes.length; h++) {
+          if (covered.length === 0) break
+          const hole = holes[h]!
+          if (hole.length < 3) continue
+          const hb = pb.holes[h]!
+          if (
+            hb.minX > band.maxX ||
+            hb.maxX < band.minX ||
+            hb.minZ > band.maxZ ||
+            hb.maxZ < band.minZ
+          )
+            continue
+          covered = subtractIntervals(covered, polylineInsideIntervals(line, hole, false, hb))
+        }
+        for (let c = 0; c < covered.length; c++) allCovered.push(covered[c]!)
+      }
+      const intervals = mergeIntervals(allCovered)
       supported = Math.max(supported, intervalsLength(intervals))
       return intervals
     })
     if (supported < minSupport) continue
 
-    const elevation =
-      nodes && slabs.some((slab) => slab.plateRole === 'base')
-        ? liftedManualSlab(nodes, slab).elevation
-        : (slab.elevation ?? 0.05)
     candidates.push({ slab, elevation, perPolyline, polygon: renderedPolygon })
   }
 
@@ -1090,7 +1897,7 @@ function computeWallSlabSupportUncached(
   // elected cannot decide it. A floor or terrace reaching past the wall keeps
   // carrying it however short the wall, and an explicit host is the user's choice.
   const floor = Math.min(levelBase, ...candidates.map((candidate) => candidate.elevation))
-  const wallTop = resolveWallTopAbove(floor, wallLike, levelWalls, nodes)
+  const wallTop = resolveWallTopAbove(memo, floor, wallLike, levelWalls, nodes)
   const offsets = getWallFaceOffsets({
     ...wallLike,
     thickness: Math.max(wallLike.thickness ?? DEFAULT_WALL_THICKNESS, 0),
@@ -1289,114 +2096,21 @@ function computeWallSlabSupportUncached(
 
   if (baseSegments.length === 0) baseSegments.push({ start: 0, end: 1, elevation })
   const baseElevation = Math.min(...baseSegments.map((segment) => segment.elevation))
-  let resolvedFaceDatum: WallSlabSupport['faceDatum'] | undefined
-  const resolveFaceDatum = () => {
-    const wall = levelWalls.find(
-      (candidate) =>
-        candidate.start[0] === start[0] &&
-        candidate.start[1] === start[1] &&
-        candidate.end[0] === end[0] &&
-        candidate.end[1] === end[1] &&
-        (candidate.curveOffset ?? 0) === curveOffset &&
-        candidate.justification === wallLike.justification,
-    )
-    const roomBases = wall ? roomFaceBases(slabs, levelWalls, nodes, memo).get(wall.id) : undefined
-    if (roomBases)
-      for (const face of ['a', 'b'] as const) {
-        const spans = roomBases[face]
-        const cuts = [
-          ...new Set([
-            0,
-            1,
-            ...faceDatum[face].flatMap((segment) => [segment.start, segment.end]),
-            ...spans.flatMap((segment) => [segment.start, segment.end]),
-            ...roomBases[face === 'a' ? 'b' : 'a'].flatMap((segment) => [
-              segment.start,
-              segment.end,
-            ]),
-          ]),
-        ].sort((a, b) => a - b)
-        const result: WallSlabSupportSegment[] = []
-        for (let i = 1; i < cuts.length; i++) {
-          const start = cuts[i - 1]!,
-            end = cuts[i]!,
-            mid = (start + end) / 2
-          const room = spans.find((span) => span.start <= mid && mid < span.end)
-          const elected = faceDatum[face].find((span) => span.start <= mid && mid < span.end)
-          if (!elected) continue
-          const opposite = roomBases[face === 'a' ? 'b' : 'a'].find(
-            (span) => span.start <= mid && mid < span.end,
-          )
-          const groundAt = (t: number) => {
-            const frame = getWallCurveFrameAt(wall!, t)
-            const offset = getWallFaceOffsets(wall!)[face]
-            const x = frame.point.x + frame.normal.x * offset
-            const z = frame.point.y + frame.normal.y * offset
-            if (memo.baseAt) return memo.baseAt(x, z)
-            return nodes && wall!.parentId && nodes[wall!.parentId]
-              ? levelBaseElevationAt(nodes, wall!.parentId, x, z)
-              : levelBase
-          }
-          // Raised and sunken rooms never carry their exterior face with them.
-          // A flush floor follows depressed terrain only when explicitly opted in.
-          const count = Math.max(1, Math.ceil(((end - start) * wallLength) / 0.25))
-          const ground =
-            !slabs.some((slab) => slab.plateRole === 'base') &&
-            !room &&
-            opposite &&
-            (opposite.elevation - opposite.thickness > 1e-4 || opposite.elevation < -1e-4)
-              ? Array.from({ length: count + 1 }, (_, i) =>
-                  groundAt(start + ((end - start) * i) / count),
-                )
-              : []
-          if (ground.length) {
-            for (let j = 0; j < count; j++) {
-              const from = start + ((end - start) * j) / count
-              const to = start + ((end - start) * (j + 1)) / count
-              const elevation = ground[j]!,
-                endElevation = ground[j + 1]!
-              if (Math.abs(elevation - endElevation) < 1e-6)
-                appendBaseSegment(result, from, to, elevation)
-              else {
-                const previous = result.at(-1)
-                if (
-                  previous?.endElevation !== undefined &&
-                  Math.abs(previous.endElevation - elevation) < 1e-6 &&
-                  Math.abs(
-                    (previous.endElevation - previous.elevation) / (previous.end - previous.start) -
-                      (endElevation - elevation) / (to - from),
-                  ) < 1e-6
-                ) {
-                  previous.end = to
-                  previous.endElevation = endElevation
-                } else result.push({ start: from, end: to, elevation, endElevation })
-              }
-            }
-          } else
-            appendBaseSegment(
-              result,
-              start,
-              end,
-              slabs.some((slab) => slab.plateRole === 'base')
-                ? (room?.elevation ?? elected.elevation)
-                : Math.min(room?.elevation ?? elected.elevation, elected.elevation),
-            )
-        }
-        faceDatum[face] = result
-      }
-    return faceDatum
+  const raw: RawWallSlabSupport = {
+    band,
+    wallLength,
+    elevation,
+    electedSlabId,
+    baseElevation,
+    baseSegments,
+    rawFaceDatumA: faceDatum.a,
+    rawFaceDatumB: faceDatum.b,
   }
-  let faceBottom: WallSlabSupport['faceBottom'] | undefined
-  const datum = () => (resolvedFaceDatum ??= resolveFaceDatum())
-  const bottom = (segments: WallSlabSupportSegment[]) =>
-    resolveWallFaceBottom(segments, baseSegments, elevation)
-  return Object.defineProperties(
-    { elevation, electedSlabId, baseElevation, baseSegments },
-    {
-      faceDatum: { get: datum },
-      faceBottom: { get: () => (faceBottom ??= { a: bottom(datum().a), b: bottom(datum().b) }) },
-    },
-  ) as WallSlabSupport
+  if (rawKey && memo.rawByKey) {
+    if (memo.rawByKey.size >= 1024) memo.rawByKey.clear()
+    memo.rawByKey.set(rawKey, raw)
+  }
+  return wrapRawWallSlabSupport(raw, memo, wallLike, slabs, levelWalls, levelBase, nodes)
 }
 
 export function computeWallSlabElevation(

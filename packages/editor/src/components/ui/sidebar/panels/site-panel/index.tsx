@@ -9,12 +9,16 @@ import {
   type LevelNode,
   type ScanNode,
   type SiteNode,
+  queryNodes,
+  useNodesOfKind,
   useScene,
+  useSceneNodeSelector,
   type ZoneNode,
   useLocale,
   usePascalI18n,
 } from '@pascal-app/core'
-import { markPerfAction, useViewer } from '@pascal-app/viewer'
+import { selectSceneRoot } from '@pascal-app/core/site-placement'
+import { useViewer } from '@pascal-app/viewer'
 import {
   Camera,
   ChevronDown,
@@ -34,7 +38,17 @@ import {
   X,
 } from 'lucide-react'
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react'
-import { type ComponentType, lazy, memo, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  type ComponentType,
+  lazy,
+  memo,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { nodeRegistry } from '@pascal-app/core'
 
 /** The site kind's inspector (`parametrics.customPanel`), mounted under the Site header. */
@@ -58,9 +72,10 @@ import {
   type LevelDuplicatePreset,
 } from '@pascal-app/core/building'
 import { addStoreyOnTop } from './../../../../../lib/add-storey'
+import { markLevelSwitch } from './../../../../../lib/input-marks'
 import { offerExteriorWallCopy } from './../../../../../components/ui/level-wall-copy-prompt'
 import { deleteLevelWithFallbackSelection } from './../../../../../lib/level-selection'
-import { formatAreaLabel, getAreaUnitLabel, getLinearUnitLabel, linearUnitToMeters, metersToLinearUnit, squareMetersToAreaUnit } from '@pascal-app/core'
+import { formatAreaLabel, getAreaUnitLabel, getLinearUnitLabel, metersToLinearUnit, squareMetersToAreaUnit } from '@pascal-app/core'
 import { createLocalGuideImage, createLocalScan } from './../../../../../lib/local-guide-image'
 import { editorHostTreeChildrenRegistry } from './../../../../../lib/host-tree-children'
 import { requestRoomDeletion } from './../../../../../lib/room-structure-commands'
@@ -72,7 +87,7 @@ import { createUnitInBuilding, toggleZoneMembership } from './../../../../../lib
 import { cn } from './../../../../../lib/utils'
 import useEditor from './../../../../../store/use-editor'
 import { useUploadStore } from '../../../../../store/use-upload'
-import { MetricControl } from '../../../controls/metric-control'
+import { SliderControl } from '../../../controls/slider-control'
 import { LevelDuplicateDialog } from '../../../level-duplicate-dialog'
 import { CollectionsSection } from './collection-tree-node'
 import { InlineRenameInput, RoomRenameInput } from './inline-rename-input'
@@ -114,15 +129,9 @@ function calculatePolygonArea(polygon: Array<[number, number]>): number {
 }
 
 function useSiteNode(): SiteNode | null {
-  const siteId = useScene((state) => {
-    for (const id of state.rootNodeIds) {
-      if (state.nodes[id]?.type === 'site') return id
-    }
-    return null
-  })
-  return useScene((state) =>
-    siteId ? ((state.nodes[siteId] as SiteNode | undefined) ?? null) : null,
-  )
+  const sites = useNodesOfKind('site')
+  const rootNodeIds = useScene((state) => (sites.length > 1 ? state.rootNodeIds : null))
+  return selectSceneRoot(sites, rootNodeIds)
 }
 
 const PropertyLineSection = memo(function PropertyLineSection() {
@@ -144,7 +153,6 @@ const PropertyLineSection = memo(function PropertyLineSection() {
   const isImperial = viewerUnit === 'imperial'
   const linearLabel = getLinearUnitLabel(viewerUnit)
   const toDisplayLinear = (meters: number) => metersToLinearUnit(meters, viewerUnit)
-  const toStoredLinear = (display: number) => linearUnitToMeters(display, viewerUnit)
   const displayArea = squareMetersToAreaUnit(area, viewerUnit)
   const displayPerimeter = toDisplayLinear(perimeter)
 
@@ -233,25 +241,23 @@ const PropertyLineSection = memo(function PropertyLineSection() {
             {points.map((point, index) => (
               <div className="flex items-center gap-1.5 text-xs" key={index}>
                 <span className="w-4 shrink-0 text-right text-muted-foreground">{index + 1}</span>
-                <label className="shrink-0 text-muted-foreground">X</label>
-                <input
-                  className="w-16 rounded border border-border/50 bg-accent/50 px-1.5 py-0.5 text-foreground text-xs focus:border-primary focus:outline-none"
-                  onChange={(e) =>
-                    handlePointChange(index, 0, toStoredLinear(Number.parseFloat(e.target.value) || 0))
-                  }
+                <SliderControl
+                  className="h-6 min-w-0 flex-1 px-1.5"
+                  label="X"
+                  onChange={(value) => handlePointChange(index, 0, value)}
+                  precision={2}
                   step={0.5}
-                  type="number"
-                  value={Number(toDisplayLinear(point[0]).toFixed(2))}
+                  unit="m"
+                  value={point[0]}
                 />
-                <label className="shrink-0 text-muted-foreground">Z</label>
-                <input
-                  className="w-16 rounded border border-border/50 bg-accent/50 px-1.5 py-0.5 text-foreground text-xs focus:border-primary focus:outline-none"
-                  onChange={(e) =>
-                    handlePointChange(index, 1, toStoredLinear(Number.parseFloat(e.target.value) || 0))
-                  }
+                <SliderControl
+                  className="h-6 min-w-0 flex-1 px-1.5"
+                  label="Z"
+                  onChange={(value) => handlePointChange(index, 1, value)}
+                  precision={2}
                   step={0.5}
-                  type="number"
-                  value={Number(toDisplayLinear(point[1]).toFixed(2))}
+                  unit="m"
+                  value={point[1]}
                 />
                 <button
                   className={cn(
@@ -269,7 +275,7 @@ const PropertyLineSection = memo(function PropertyLineSection() {
             ))}
           </div>
           <button
-            className="mt-1.5 flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-muted-foreground text-xs transition-colors hover:bg-accent/50 hover:text-foreground"
+            className="mt-1.5 flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-muted-foreground text-xs transition-colors hover:bg-raised hover:text-foreground"
             onClick={handleAddPoint}
           >
             <Plus className="h-3 w-3" />
@@ -409,8 +415,8 @@ const ReferenceItem = memo(function ReferenceItem({
     <div className="relative flex flex-col">
       <div
         className={cn(
-          'group/ref relative flex h-8 cursor-pointer select-none items-center border-border/50 border-b pr-2 text-xs transition-colors hover:bg-accent/30',
-          selectedReferenceId === refNode.id && 'bg-accent/50 text-foreground',
+          'group/ref relative flex h-7 cursor-pointer select-none items-center pr-2 text-xs transition-colors hover:bg-raised/60',
+          selectedReferenceId === refNode.id && 'bg-raised text-foreground',
           !isVisible && 'opacity-50',
         )}
         onClick={handleSelect}
@@ -447,7 +453,7 @@ const ReferenceItem = memo(function ReferenceItem({
 
         <div
           className={cn(
-            'flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 py-0 text-muted-foreground group-hover/ref:text-foreground',
+            'flex h-7 min-w-0 flex-1 cursor-pointer items-center gap-2 py-0 text-muted-foreground group-hover/ref:text-foreground',
             !isCapture && 'pl-[60px]',
           )}
         >
@@ -525,13 +531,17 @@ const LevelReferences = memo(function LevelReferences({
   const setSelection = useViewer((s) => s.setSelection)
   const setShowGuides = useViewer((s) => s.setShowGuides)
   const setShowScans = useViewer((s) => s.setShowScans)
-  const references = useScene(
-    useShallow((s) =>
-      Object.values(s.nodes).filter(
-        (node): node is ScanNode | GuideNode =>
-          (node.type === 'scan' || node.type === 'guide') && node.parentId === levelId,
-      ),
-    ),
+  const scans = useNodesOfKind('scan')
+  const guides = useNodesOfKind('guide')
+  // The kind subscriptions invalidate this indexed read while preserving mixed reference order.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: scans and guides are the query's immutable inputs
+  const references = useMemo(
+    () =>
+      queryNodes<ScanNode | GuideNode>(useScene.document.view().nodes, {
+        type: ['scan', 'guide'],
+        parentId: levelId,
+      }),
+    [scans, guides, levelId],
   )
   const setSelectedReferenceId = useEditor((s) => s.setSelectedReferenceId)
   const uploadState = useUploadStore((s) => s.uploads[levelId])
@@ -671,7 +681,7 @@ const LevelReferences = memo(function LevelReferences({
               />
 
               <button
-                className="flex h-8 w-full cursor-pointer select-none items-center gap-2 py-0 pr-2 pl-[60px] text-left text-muted-foreground text-xs transition-colors hover:bg-accent/30 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex h-7 w-full cursor-pointer select-none items-center gap-2 py-0 pr-2 pl-[60px] text-left text-muted-foreground text-xs transition-colors hover:bg-raised/60 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
                 disabled={uploading}
                 onClick={() => scanInputRef.current?.click()}
               >
@@ -712,7 +722,7 @@ const LevelReferences = memo(function LevelReferences({
       })}
 
       {uploadError && (
-        <div className="relative flex min-h-8 select-none items-center border-border/50 border-b bg-destructive/5 py-1 pr-2 pl-[60px] text-[10px] text-destructive">
+        <div className="relative flex min-h-7 select-none items-center bg-destructive/5 py-1 pr-2 pl-[60px] text-[10px] text-destructive">
           <div
             className="pointer-events-none absolute top-0 bottom-0 z-10 w-px bg-border/50"
             style={{ left: 45 }}
@@ -761,7 +771,7 @@ const LevelItem = memo(function LevelItem({
       : undefined
 
   const selectLevel = (levelId: LevelNode['id'], measure = true) => {
-    if (measure && selectedLevelId !== levelId) markPerfAction('level-switch', levelId)
+    if (measure && selectedLevelId !== levelId) markLevelSwitch(levelId)
     setSelection(buildingId ? { buildingId, levelId } : { levelId })
   }
 
@@ -800,10 +810,10 @@ const LevelItem = memo(function LevelItem({
     <div className="relative flex flex-col">
       <div
         className={cn(
-          'group/level relative flex h-8 cursor-pointer select-none items-center border-border/50 border-b pr-2 transition-all duration-200',
+          'group/level relative flex h-7 cursor-pointer select-none items-center pr-2 transition-all duration-200',
           isSelected
-            ? 'bg-accent/50 text-foreground'
-            : 'text-muted-foreground hover:bg-accent/30 hover:text-foreground',
+            ? 'bg-raised text-foreground'
+            : 'text-muted-foreground hover:bg-raised/60 hover:text-foreground',
         )}
         onClick={handleSelect}
         onDoubleClick={handleDoubleClick}
@@ -821,7 +831,7 @@ const LevelItem = memo(function LevelItem({
         <div
           className={cn(
             'pointer-events-none absolute top-[10px] left-[32px] z-10 h-[12px] w-4 transition-colors duration-200',
-            isSelected ? 'bg-accent/50' : 'bg-background group-hover/level:bg-accent/30',
+            isSelected ? 'bg-raised' : 'bg-background group-hover/level:bg-raised/60',
           )}
         />
         {/* Line down to children */}
@@ -829,7 +839,7 @@ const LevelItem = memo(function LevelItem({
           <div className="pointer-events-none absolute top-[16px] bottom-0 left-[45px] z-10 w-px bg-border/50" />
         )}
 
-        <div className="relative z-20 flex h-8 items-center pr-1 pl-[28px]">
+        <div className="relative z-20 flex h-7 items-center pr-1 pl-[28px]">
           <button
             aria-expanded={isExpanded}
             aria-label={
@@ -856,7 +866,7 @@ const LevelItem = memo(function LevelItem({
           </button>
         </div>
 
-        <div className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 py-0 pl-0.5 text-sm">
+        <div className="flex h-7 min-w-0 flex-1 cursor-pointer items-center gap-2 py-0 pl-0.5 text-sm">
           <img
             alt={i18n._({ id: 'editor.sidebar.panels.sitePanel.level', message: 'Level' })}
             className={cn(
@@ -1000,7 +1010,7 @@ const LevelItem = memo(function LevelItem({
           >
             <div className="relative border-border/50 border-b py-2 pr-3 pl-[60px]">
               <div className="pointer-events-none absolute top-0 bottom-0 left-[45px] z-10 w-px bg-border/50" />
-              <MetricControl
+              <SliderControl
                 label={i18n._({ id: 'editor.sidebar.panels.sitePanel.baseElevation', message: 'Base elevation' })}
                 onChange={(value) => updateNode(level.id, { baseElevation: value })}
                 precision={2}
@@ -1044,16 +1054,16 @@ const LevelsSection = memo(function LevelsSection({
   const selectedLevelId = useViewer((state) => state.selection.levelId)
   const setSelection = useViewer((state) => state.setSelection)
 
-  const building = useScene((s) =>
-    selectedBuildingId ? ((s.nodes[selectedBuildingId] as BuildingNode | undefined) ?? null) : null,
+  const building = useSceneNodeSelector((nodes) =>
+    selectedBuildingId ? ((nodes[selectedBuildingId] as BuildingNode | undefined) ?? null) : null,
   )
-  const levels = useScene(
-    useShallow((s) => {
+  const levels = useSceneNodeSelector(
+    useShallow((nodes) => {
       if (!selectedBuildingId) return []
-      const bldg = s.nodes[selectedBuildingId] as BuildingNode | undefined
+      const bldg = nodes[selectedBuildingId] as BuildingNode | undefined
       if (!bldg) return []
       return bldg.children
-        .map((id) => s.nodes[id])
+        .map((id) => nodes[id])
         .filter((node): node is LevelNode => node?.type === 'level')
     }),
   )
@@ -1071,7 +1081,7 @@ const LevelsSection = memo(function LevelsSection({
       {/* Level buttons */}
       <div className="flex min-h-0 flex-1 flex-col">
         <button
-          className="relative flex h-8 cursor-pointer select-none items-center gap-2 border-border/50 border-b py-0 pl-0 text-muted-foreground text-sm transition-all duration-200 hover:bg-accent/30 hover:text-foreground"
+          className="relative flex h-7 cursor-pointer select-none items-center gap-2 py-0 pl-0 text-muted-foreground text-[13px] transition-all duration-200 hover:bg-raised/60 hover:text-foreground"
           onClick={handleAddLevel}
         >
           {/* Vertical tree line */}
@@ -1085,7 +1095,7 @@ const LevelsSection = memo(function LevelsSection({
           <span className="truncate">{i18n._({ id: 'editor.sidebar.panels.sitePanel.addLevel', message: 'Add level' })}</span>
         </button>
         {levels.length === 0 && (
-          <div className="relative flex h-8 select-none items-center border-border/50 border-b py-0 pr-2 pl-[38px] text-muted-foreground text-xs">
+          <div className="relative flex h-7 select-none items-center py-0 pr-2 pl-[38px] text-muted-foreground text-xs">
             {/* Vertical tree line */}
             <div className="pointer-events-none absolute top-0 bottom-1/2 left-[21px] w-px bg-border/50" />
             {/* Horizontal branch line */}
@@ -1118,10 +1128,10 @@ const UnitsSection = memo(function UnitsSection({
   buildingId: BuildingNode['id']
 }) {
   const i18n = usePascalI18n()
-  const unitIds = useScene(
-    useShallow((s) => {
-      const building = s.nodes[buildingId] as BuildingNode | undefined
-      return (building?.children ?? []).filter((id) => s.nodes[id]?.type === 'unit')
+  const unitIds = useSceneNodeSelector(
+    useShallow((nodes) => {
+      const building = nodes[buildingId] as BuildingNode | undefined
+      return (building?.children ?? []).filter((id) => nodes[id]?.type === 'unit')
     }),
   )
   const hasUnits = unitIds.length > 0
@@ -1196,8 +1206,8 @@ const ZoneItem = memo(function ZoneItem({
   const deleteNode = useScene((state) => state.deleteNode)
   const updateNode = useScene((state) => state.updateNode)
   const focusedUnitId = useViewer((state) => state.focusedUnitId)
-  const focusedUnit = useScene((s) => {
-    const unit = focusedUnitId ? s.nodes[focusedUnitId] : undefined
+  const focusedUnit = useSceneNodeSelector((nodes) => {
+    const unit = focusedUnitId ? nodes[focusedUnitId] : undefined
     return unit?.type === 'unit' ? unit : null
   })
   const hoveredId = useViewer((state) => state.hoveredId)
@@ -1246,12 +1256,12 @@ const ZoneItem = memo(function ZoneItem({
   return (
     <div
       className={cn(
-        'group/row relative flex h-8 cursor-pointer select-none items-center border-border/50 border-b text-sm transition-all duration-200',
+        'group/row relative flex h-7 cursor-pointer select-none items-center text-[13px] transition-all duration-200',
         isSelected
-          ? 'bg-accent/50 text-foreground'
+          ? 'bg-raised text-foreground'
           : isHovered
-            ? 'bg-accent/30 text-foreground'
-            : 'text-muted-foreground hover:bg-accent/30 hover:text-foreground',
+            ? 'bg-raised/60 text-foreground'
+            : 'text-muted-foreground hover:bg-raised/60 hover:text-foreground',
       )}
       onClick={handleClick}
       onDoubleClick={handleDoubleClick}
@@ -1407,13 +1417,15 @@ const RoomsSection = memo(function RoomsSection() {
   const i18n = usePascalI18n()
   const selectedLevelId = useViewer((state) => state.selection.levelId)
   const armToolMode = useEditor((state) => state.armToolMode)
-  const levelZones = useScene(
-    useShallow((s) => {
-      if (!selectedLevelId) return []
-      return Object.values(s.nodes).filter(
-        (node): node is ZoneNode => node.type === 'zone' && node.parentId === selectedLevelId,
-      )
-    }),
+  const zones = useNodesOfKind('zone')
+  const levelZones = useMemo(
+    () =>
+      selectedLevelId
+        ? zones.filter(
+            (node): node is ZoneNode => node.type === 'zone' && node.parentId === selectedLevelId,
+          )
+        : [],
+    [zones, selectedLevelId],
   )
   const [expanded, setExpanded] = useState(true)
 
@@ -1489,14 +1501,14 @@ const RoomsSection = memo(function RoomsSection() {
 const SiteElementsSection = memo(function SiteElementsSection() {
   const i18n = usePascalI18n()
   const site = useSiteNode()
-  const elementChildren = useScene(
-    useShallow((s) => {
+  const elementChildren = useSceneNodeSelector(
+    useShallow((nodes) => {
       if (!site) return []
-      return resolveTreeChildIds(site.id, s.nodes).filter((childId) => {
-        const node = s.nodes[childId]
+      return resolveTreeChildIds(site.id, nodes).filter((childId) => {
+        const node = nodes[childId]
         return (
           node && node.type !== 'building' &&
-          !nodeRegistry.get(node.type)?.tree?.hidden?.(node, s.nodes)
+          !nodeRegistry.get(node.type)?.tree?.hidden?.(node, nodes)
         )
       })
     }),
@@ -1539,16 +1551,16 @@ const SiteElementsSection = memo(function SiteElementsSection() {
 const ContentSection = memo(function ContentSection() {
   const i18n = usePascalI18n()
   const selectedLevelId = useViewer((state) => state.selection.levelId)
-  const level = useScene((s) =>
-    selectedLevelId ? ((s.nodes[selectedLevelId] as LevelNode | undefined) ?? null) : null,
+  const level = useSceneNodeSelector((nodes) =>
+    selectedLevelId ? ((nodes[selectedLevelId] as LevelNode | undefined) ?? null) : null,
   )
-  const elementChildren = useScene(
-    useShallow((s) => {
+  const elementChildren = useSceneNodeSelector(
+    useShallow((nodes) => {
       if (!selectedLevelId) return []
-      const lvl = s.nodes[selectedLevelId] as LevelNode | undefined
+      const lvl = nodes[selectedLevelId] as LevelNode | undefined
       if (!lvl) return []
       return lvl.children.filter((childId) => {
-        const type = s.nodes[childId]?.type
+        const type = nodes[childId]?.type
         return type !== 'zone' && type !== 'scan'
       })
     }),
@@ -1647,8 +1659,8 @@ const BuildingItem = memo(function BuildingItem({
         className={cn(
           'group/building flex h-10 shrink-0 cursor-pointer items-center border-border/50 border-b pr-2 transition-all duration-200',
           isBuildingActive
-            ? 'bg-accent/50 text-foreground'
-            : 'text-muted-foreground hover:bg-accent/30 hover:text-foreground',
+            ? 'bg-raised text-foreground'
+            : 'text-muted-foreground hover:bg-raised/60 hover:text-foreground',
         )}
         onClick={handleSelect}
         onDoubleClick={handleDoubleClick}
@@ -1776,7 +1788,6 @@ export interface SitePanelProps {
 
 export function SitePanel({ projectId, onUploadAsset, onDeleteAsset }: SitePanelProps = {}) {
   const i18n = usePascalI18n()
-  const rootNodeIds = useScene((state) => state.rootNodeIds)
   const updateNode = useScene((state) => state.updateNode)
   const selectedBuildingId = useViewer((state) => state.selection.buildingId)
   const hasSelectedNodes = useViewer((state) => state.selection.selectedIds.length > 0)
@@ -1787,14 +1798,12 @@ export function SitePanel({ projectId, onUploadAsset, onDeleteAsset }: SitePanel
   const [siteCameraOpen, setSiteCameraOpen] = useState(false)
   const [buildingCameraOpen, setBuildingCameraOpen] = useState<string | null>(null)
 
-  const siteNode = useScene((s) =>
-    rootNodeIds[0] ? ((s.nodes[rootNodeIds[0]] as SiteNode | undefined) ?? null) : null,
-  )
-  const buildings = useScene(
-    useShallow((s) => {
+  const siteNode = useSiteNode()
+  const buildings = useSceneNodeSelector(
+    useShallow((nodes) => {
       if (!siteNode) return []
       return siteNode.children
-        .map((childId) => s.nodes[childId as AnyNodeId] as BuildingNode | undefined)
+        .map((childId) => nodes[childId as AnyNodeId] as BuildingNode | undefined)
         .filter((node): node is BuildingNode => node?.type === 'building')
     }),
   )
@@ -1808,8 +1817,8 @@ export function SitePanel({ projectId, onUploadAsset, onDeleteAsset }: SitePanel
             className={cn(
               'flex shrink-0 cursor-pointer items-center justify-between border-border/50 border-b px-3 py-3 transition-colors',
               phase === 'site'
-                ? 'bg-accent/50 text-foreground'
-                : 'text-muted-foreground hover:bg-accent/30 hover:text-foreground',
+                ? 'bg-raised text-foreground'
+                : 'text-muted-foreground hover:bg-raised/60 hover:text-foreground',
             )}
             layout="position"
             onClick={() => {

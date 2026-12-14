@@ -38,7 +38,7 @@ import {
 } from '../../../lib/floor-footprints'
 import { formatLinearMeasurement } from '@pascal-app/core'
 import { FinishSwatch } from '../controls/finish-swatch'
-import { MetricControl } from '../controls/metric-control'
+import { SliderControl } from '../controls/slider-control'
 import { SegmentedControl } from '../controls/segmented-control'
 import { Button } from '@pascal-app/viewer/ui'
 import { PanelWrapper } from './panel-wrapper'
@@ -478,7 +478,7 @@ export function FloorFoundationPanel({ node, onClose }: { node: SlabNode; onClos
           </h3>
           {upper ? (
             <div title={i18n._({ id: 'editor.panels.floorFoundationPanel.aThickerFloorGrowsUpwardThe', message: 'A thicker floor grows upward: the rooms below keep their height.' })}>
-              <MetricControl
+              <SliderControl
                 className="h-9 text-xs"
                 label={i18n._({ id: 'editor.panels.floorFoundationPanel.floorThickness', message: 'Floor thickness' })}
                 max={Math.max(MIN_SLAB_THICKNESS, maxHeight - underside)}
@@ -494,7 +494,7 @@ export function FloorFoundationPanel({ node, onClose }: { node: SlabNode; onClos
             </div>
           ) : (
             <div title={i18n._({ id: 'editor.panels.floorFoundationPanel.theSlabSitsOnTheFoundation', message: 'The slab sits on the foundation (or the ground): a thicker slab raises the floor top and everything on it.' })}>
-              <MetricControl
+              <SliderControl
                 className="h-9 text-xs"
                 label={i18n._({ id: 'editor.panels.floorFoundationPanel.slabThickness', message: 'Slab thickness' })}
                 max={1}
@@ -560,7 +560,7 @@ export function FloorFoundationPanel({ node, onClose }: { node: SlabNode; onClos
             {preset === 'raised' && (
               <>
                 <div title={i18n._({ id: 'editor.panels.floorFoundationPanel.theFoundationStandsOnTheGround', message: 'The foundation stands on the ground; the slab sits on it.' })}>
-                  <MetricControl
+                  <SliderControl
                     className="h-9 text-xs"
                     label={i18n._({ id: 'editor.panels.floorFoundationPanel.foundationHeight', message: 'Foundation height' })}
                     max={Math.max(0.05, maxHeight)}

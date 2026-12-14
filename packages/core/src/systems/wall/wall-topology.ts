@@ -3,8 +3,11 @@ import { getDoorOpeningSize } from '../../lib/door-opening'
 import { withFoundationConstruction } from '../../lib/foundation-wall'
 import { openingHostFacing } from '../../lib/opening-casing'
 import { wallSupportForNodes } from '../../lib/opening-floor-datum'
-import { detectOpenWallEnds, type OpenWallEnd, wallEndJoinCandidates } from '../../lib/room-graph'
+import { detectOpenWallEnds, type OpenWallEnd, wallEndJoinCandidate } from '../../lib/room-graph'
 import { terrainSupportLift } from '../../lib/terrain-support'
+import { matchesNodePredicate, type NodePredicate } from '../../runtime/dependencies'
+import { hasNodeQueries, queryNodes, registerNodeQueries } from '../../runtime/node-queries'
+import { editRecord, nodeRecordVersion, recordBase, recordEdits } from '../../runtime/record-edits'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -15,6 +18,7 @@ import {
   type WallNode,
   WallNode as WallSchema,
   type WindowNode,
+  type ZoneNode,
 } from '../../schema'
 import { getWallTop } from '../../services/storey'
 import {
@@ -229,8 +233,20 @@ function nearestWallProjection(
 ) {
   let best: { wall: WallNode | null; point: WallPlanPoint; wallT: number } | null = null
   let bestDistance = Number.POSITIVE_INFINITY
-  for (const wall of walls) {
+  const px = point[0]
+  const pz = point[1]
+  for (let i = 0; i < walls.length; i++) {
+    const wall = walls[i]!
     if (ignoreWallIds.has(wall.id)) continue
+    const curvePad = Math.abs(wall.curveOffset ?? 0) + radius + 1e-9
+    const minX = (wall.start[0] < wall.end[0] ? wall.start[0] : wall.end[0]) - curvePad
+    if (px < minX) continue
+    const maxX = (wall.start[0] > wall.end[0] ? wall.start[0] : wall.end[0]) + curvePad
+    if (px > maxX) continue
+    const minZ = (wall.start[1] < wall.end[1] ? wall.start[1] : wall.end[1]) - curvePad
+    if (pz < minZ) continue
+    const maxZ = (wall.start[1] > wall.end[1] ? wall.start[1] : wall.end[1]) + curvePad
+    if (pz > maxZ) continue
     const projection = projectPointOntoWallCenterline(point, wall)
     if (!projection) continue
     const candidateDistance = distanceSquared(point, projection.point)
@@ -258,9 +274,7 @@ export function planWallSplitAtPoint(
   },
 ): WallPointSplitResult {
   if (!args.levelId) return { ok: false, reason: 'no-host' }
-  const walls = Object.values(nodes).filter(
-    (node): node is WallNode => node.type === 'wall' && node.parentId === args.levelId,
-  )
+  const walls = queryNodes<WallNode>(nodes, { type: 'wall', parentId: args.levelId })
   const projection = nearestWallProjection(
     args.point,
     walls,
@@ -433,20 +447,81 @@ export function wallAttachmentSpan(
   return null
 }
 
+const wallIdAttachmentsMemo = new WeakMap<
+  object,
+  { version: number; byWallId: Map<string, AnyNode[]> }
+>()
+
+function baseWallIdAttachmentsIndex(
+  nodes: Record<AnyNodeId, AnyNode>,
+): Map<string, AnyNode[]> | null {
+  const version = nodeRecordVersion(nodes)
+  if (version === undefined) return null
+  let entry = wallIdAttachmentsMemo.get(nodes)
+  if (!entry || entry.version !== version) {
+    const byWallId = new Map<string, AnyNode[]>()
+    for (const node of queryNodes(nodes, { type: ['door', 'window', 'item'] })) {
+      if ('wallId' in node && typeof node.wallId === 'string') {
+        const list = byWallId.get(node.wallId)
+        if (list) list.push(node)
+        else byWallId.set(node.wallId, [node])
+      }
+    }
+    entry = { version, byWallId }
+    wallIdAttachmentsMemo.set(nodes, entry)
+  }
+  return entry.byWallId
+}
+
 function wallAttachments(wall: WallNode, nodes: Record<AnyNodeId, AnyNode>) {
   const ids = new Set<AnyNodeId>((wall.children ?? []) as AnyNodeId[])
-  for (const node of Object.values(nodes)) {
-    if (
-      node.parentId === wall.id ||
-      ('wallId' in node && typeof node.wallId === 'string' && node.wallId === wall.id)
-    ) {
-      ids.add(node.id)
+  for (const node of queryNodes(nodes, { parentId: wall.id })) {
+    ids.add(node.id)
+  }
+  let root: object = nodes
+  while (recordBase(root)) root = recordBase(root)!
+  const rootIndex = baseWallIdAttachmentsIndex(root as Record<AnyNodeId, AnyNode>)
+  if (rootIndex) {
+    const edits = root === nodes ? undefined : recordEdits(nodes, root)
+    for (const node of rootIndex.get(wall.id) ?? []) {
+      if (edits?.has(node.id)) {
+        const edited = edits.get(node.id) as AnyNode | undefined
+        if (
+          edited &&
+          (edited.parentId === wall.id ||
+            ('wallId' in edited && typeof edited.wallId === 'string' && edited.wallId === wall.id))
+        ) {
+          ids.add(edited.id)
+        }
+      } else {
+        ids.add(node.id)
+      }
+    }
+    if (edits) {
+      for (const value of edits.values()) {
+        const edited = value as AnyNode | undefined
+        if (
+          edited &&
+          (edited.parentId === wall.id ||
+            ('wallId' in edited && typeof edited.wallId === 'string' && edited.wallId === wall.id))
+        ) {
+          ids.add(edited.id)
+        }
+      }
+    }
+  } else {
+    for (const node of queryNodes(nodes, { type: ['door', 'window', 'item'] })) {
+      if ('wallId' in node && typeof node.wallId === 'string' && node.wallId === wall.id) {
+        ids.add(node.id)
+      }
     }
   }
-  return [...ids].flatMap((id) => {
+  const result: AnyNode[] = []
+  for (const id of ids) {
     const node = nodes[id]
-    return node ? [node] : []
-  })
+    if (node) result.push(node)
+  }
+  return result
 }
 
 function remapAttachment(
@@ -501,24 +576,24 @@ export function splitWall(
     1,
   ]
   const { id: _id, parentId: _parentId, children: _children, ...properties } = wall
-  const parsedSegments = parameters.slice(0, -1).map((startT, index) => {
+  const rawSegments = parameters.slice(0, -1).map((startT, index) => {
     const endT = parameters[index + 1]!
-    return WallSchema.parse({
+    return {
       ...properties,
       id: mintId?.(),
       start: wallPointAt(wall, startT),
       end: wallPointAt(wall, endT),
       curveOffset: segmentCurveOffset(wall, startT, endT),
       ...(wall.endHeightOffset ? slopedPieceTop(wall, nodes, startT, endT) : {}),
-      children: [],
-    })
+      children: [] as AnyNodeId[],
+    }
   })
   const originalElevation =
     wall.supportSlabId === GROUND_SUPPORT_ID && wall.parentId
       ? (terrainSupportLift(nodes, wall.parentId, wall.start[0], wall.start[1]) ?? 0) +
         (wall.supportOffset ?? 0)
       : null
-  const segments = parsedSegments.map((segment) => {
+  const segments = rawSegments.map((segment) => {
     if (originalElevation === null || !wall.parentId) return segment
     const terrainElevation =
       terrainSupportLift(nodes, wall.parentId, segment.start[0], segment.start[1]) ?? 0
@@ -530,7 +605,8 @@ export function splitWall(
   })
 
   const totalLength = wallLength(wall)
-  const segmentChildren = segments.map(() => [] as AnyNodeId[])
+  const parsedSegments = segments.map((segment) => WallSchema.parse(segment))
+  const segmentChildren = parsedSegments.map(() => [] as WallNode['children'])
   const updates: WallTopologyChanges['update'] = []
   for (const attachment of wallAttachments(wall, nodes)) {
     const span = wallAttachmentSpan(attachment)
@@ -540,21 +616,22 @@ export function splitWall(
       return span.min >= totalLength * startT - 1e-4 && span.max <= totalLength * endT + 1e-4
     })
     if (segmentIndex < 0) return null
-    const segment = segments[segmentIndex]!
+    const segment = parsedSegments[segmentIndex]!
     const update = remapAttachment(
       attachment,
       segment,
       span.center - totalLength * parameters[segmentIndex]!,
     )
     if (!update) return null
-    segmentChildren[segmentIndex]!.push(attachment.id)
+    segmentChildren[segmentIndex]!.push(attachment.id as WallNode['children'][number])
     updates.push({ id: attachment.id, data: update })
   }
 
   return {
-    create: segments.map((segment, index) =>
-      WallSchema.parse({ ...segment, children: segmentChildren[index] }),
-    ),
+    create: parsedSegments.map((segment, index) => ({
+      ...segment,
+      children: segmentChildren[index]!,
+    })),
     update: updates,
   }
 }
@@ -580,9 +657,7 @@ export function planWallInsertion(
      */
   },
 ): WallInsertionResult {
-  const walls = Object.values(nodes).filter(
-    (node): node is WallNode => node.type === 'wall' && node.parentId === args.levelId,
-  )
+  const walls = queryNodes<WallNode>(nodes, { type: 'wall', parentId: args.levelId })
   const endProjection = nearestWallProjection(args.end, walls, args.joinRadius)
   const startProjection = nearestWallProjection(args.start, walls, args.joinRadius)
   const resolvedStart = startProjection?.point ?? args.start
@@ -590,14 +665,30 @@ export function planWallInsertion(
   if (!args.replaceCovered && wallSegmentsCoverSegment(resolvedStart, resolvedEnd, walls)) {
     return { ok: false, reason: 'covered-existing-wall' }
   }
-  const crossings = walls
-    .flatMap((wall) =>
-      isCurvedWall(wall)
-        ? curvedSegmentIntersections(resolvedStart, resolvedEnd, wall)
-        : [straightSegmentIntersection(resolvedStart, resolvedEnd, wall)].filter(
-            (crossing): crossing is WallSegmentIntersection => crossing !== null,
-          ),
+  const segMinX = Math.min(resolvedStart[0], resolvedEnd[0]) - WALL_INTERSECTION_EPSILON
+  const segMaxX = Math.max(resolvedStart[0], resolvedEnd[0]) + WALL_INTERSECTION_EPSILON
+  const segMinZ = Math.min(resolvedStart[1], resolvedEnd[1]) - WALL_INTERSECTION_EPSILON
+  const segMaxZ = Math.max(resolvedStart[1], resolvedEnd[1]) + WALL_INTERSECTION_EPSILON
+  const rawCrossings: WallSegmentIntersection[] = []
+  for (let i = 0; i < walls.length; i++) {
+    const wall = walls[i]!
+    const pad = Math.abs(wall.curveOffset ?? 0)
+    if (
+      Math.max(wall.start[0], wall.end[0]) + pad < segMinX ||
+      Math.min(wall.start[0], wall.end[0]) - pad > segMaxX ||
+      Math.max(wall.start[1], wall.end[1]) + pad < segMinZ ||
+      Math.min(wall.start[1], wall.end[1]) - pad > segMaxZ
     )
+      continue
+    if (isCurvedWall(wall)) {
+      for (const c of curvedSegmentIntersections(resolvedStart, resolvedEnd, wall))
+        rawCrossings.push(c)
+    } else {
+      const c = straightSegmentIntersection(resolvedStart, resolvedEnd, wall)
+      if (c !== null) rawCrossings.push(c)
+    }
+  }
+  const crossings = rawCrossings
     .map((crossing) => joinCrossingAtNearbyWallEndpoint(crossing, walls))
     .filter(
       ({ draftT }) => draftT > WALL_INTERSECTION_EPSILON && draftT < 1 - WALL_INTERSECTION_EPSILON,
@@ -624,7 +715,7 @@ export function planWallInsertion(
   delete wallProperties.id
   delete wallProperties.parentId
   delete wallProperties.children
-  const existingWallCount = Object.values(nodes).filter((node) => node.type === 'wall').length
+  const existingWallCount = queryNodes(nodes, { type: 'wall' }).length
   const drawnWalls = vertices.slice(0, -1).map((start, index) =>
     WallSchema.parse({
       ...wallProperties,
@@ -674,20 +765,23 @@ export function planWallInsertion(
   const replacements = new Map(
     splitPlans.map(([wallId, split]) => [wallId, split.create.map((wall) => wall.id)] as const),
   )
-  const zoneUpdates = Object.values(nodes).flatMap((node) =>
-    node.type === 'zone' &&
-    node.parentId === args.levelId &&
-    node.boundaryWallIds.some((id) => replacements.has(id))
-      ? [
-          {
-            id: node.id,
-            data: {
-              boundaryWallIds: node.boundaryWallIds.flatMap((id) => replacements.get(id) ?? [id]),
-            },
-          },
-        ]
-      : [],
-  )
+  const zoneUpdates =
+    replacements.size > 0
+      ? queryNodes<ZoneNode>(nodes, { type: 'zone', parentId: args.levelId }).flatMap((node) =>
+          node.boundaryWallIds.some((id) => replacements.has(id))
+            ? [
+                {
+                  id: node.id,
+                  data: {
+                    boundaryWallIds: node.boundaryWallIds.flatMap(
+                      (id) => replacements.get(id) ?? [id],
+                    ),
+                  },
+                },
+              ]
+            : [],
+        )
+      : []
   const plan: WallInsertionPlan = {
     changes: {
       create: [...replacementWalls, ...insertedWalls].map((node) => ({
@@ -768,21 +862,35 @@ export function planSeparatorInsertion(
   resolvedStart: WallPlanPoint
   resolvedEnd: WallPlanPoint
 } | null {
-  const walls = Object.values(nodes).filter(
-    (node): node is WallNode => node.type === 'wall' && node.parentId === args.levelId,
-  )
+  const walls = queryNodes<WallNode>(nodes, { type: 'wall', parentId: args.levelId })
   const resolvedStart =
     nearestWallProjection(args.start, walls, args.joinRadius)?.point ?? args.start
   const resolvedEnd = nearestWallProjection(args.end, walls, args.joinRadius)?.point ?? args.end
   if (!isSegmentLongEnough(resolvedStart, resolvedEnd)) return null
-  const crossings = walls
-    .flatMap((wall) =>
-      isCurvedWall(wall)
-        ? curvedSegmentIntersections(resolvedStart, resolvedEnd, wall)
-        : [straightSegmentIntersection(resolvedStart, resolvedEnd, wall)].filter(
-            (crossing): crossing is WallSegmentIntersection => crossing !== null,
-          ),
+  const segMinX = Math.min(resolvedStart[0], resolvedEnd[0]) - WALL_INTERSECTION_EPSILON
+  const segMaxX = Math.max(resolvedStart[0], resolvedEnd[0]) + WALL_INTERSECTION_EPSILON
+  const segMinZ = Math.min(resolvedStart[1], resolvedEnd[1]) - WALL_INTERSECTION_EPSILON
+  const segMaxZ = Math.max(resolvedStart[1], resolvedEnd[1]) + WALL_INTERSECTION_EPSILON
+  const rawCrossings: WallSegmentIntersection[] = []
+  for (let i = 0; i < walls.length; i++) {
+    const wall = walls[i]!
+    const pad = Math.abs(wall.curveOffset ?? 0)
+    if (
+      Math.max(wall.start[0], wall.end[0]) + pad < segMinX ||
+      Math.min(wall.start[0], wall.end[0]) - pad > segMaxX ||
+      Math.max(wall.start[1], wall.end[1]) + pad < segMinZ ||
+      Math.min(wall.start[1], wall.end[1]) - pad > segMaxZ
     )
+      continue
+    if (isCurvedWall(wall)) {
+      for (const c of curvedSegmentIntersections(resolvedStart, resolvedEnd, wall))
+        rawCrossings.push(c)
+    } else {
+      const c = straightSegmentIntersection(resolvedStart, resolvedEnd, wall)
+      if (c !== null) rawCrossings.push(c)
+    }
+  }
+  const crossings = rawCrossings
     .map((crossing) => joinCrossingAtNearbyWallEndpoint(crossing, walls))
     .filter(
       ({ draftT }) => draftT > WALL_INTERSECTION_EPSILON && draftT < 1 - WALL_INTERSECTION_EPSILON,
@@ -793,9 +901,7 @@ export function planSeparatorInsertion(
     if (!vertices.some((vertex) => distanceSquared(vertex, point) <= 1e-12)) vertices.push(point)
   vertices.push(resolvedEnd)
   const lines = [
-    ...Object.values(nodes).filter(
-      (node): node is SeparatorNode => node.type === 'separator' && node.parentId === args.levelId,
-    ),
+    ...queryNodes<SeparatorNode>(nodes, { type: 'separator', parentId: args.levelId }),
     ...walls.filter((wall) => !isCurvedWall(wall)),
   ]
   const separators = vertices
@@ -869,12 +975,10 @@ function planWallEndJoin(
   if (candidate.kind === 'endpoint') {
     const endpoint = [target.start, target.end].some((end) => distanceSquared(end, point) <= 1e-12)
       ? point
-      : wallEndJoinCandidates(nodes, wall.parentId).find(
-          (end) =>
-            end.wallId === wall.id &&
-            end.end === openEnd.end &&
-            end.candidate?.wallId === target.id,
-        )?.candidate?.point
+      : (() => {
+          const found = wallEndJoinCandidate(nodes, wall.parentId, wall.id, openEnd.end)?.candidate
+          return found?.wallId === target.id ? found.point : undefined
+        })()
     const key = (['start', 'end'] as const).find(
       (end) => endpoint && distanceSquared(target[end], endpoint) <= 1e-12,
     )
@@ -882,12 +986,10 @@ function planWallEndJoin(
     point = target[key]
     const onOwnAxis = straight && distanceToLine(point, wall.start, wall.end) <= 1e-4
     if (!onOwnAxis && meet && near(meet.point, openEnd.point) && near(meet.point, point)) {
-      const shared = Object.values(nodes).some(
+      const shared = queryNodes<WallNode>(nodes, { type: 'wall', parentId: wall.parentId }).some(
         (node) =>
-          node.type === 'wall' &&
           node.id !== target.id &&
           node.id !== wall.id &&
-          node.parentId === wall.parentId &&
           (distanceSquared(node.start, point) <= 1e-12 ||
             distanceSquared(node.end, point) <= 1e-12),
       )
@@ -917,7 +1019,7 @@ function planWallEndJoin(
   )
     return { ok: false, reason: 'segment-too-short' }
   const nextLength = wallLength(nextWall)
-  const adjusted = { ...nodes } as Record<AnyNodeId, AnyNode>
+  const adjusted = editRecord(nodes) as Record<AnyNodeId, AnyNode>
   const attachmentUpdates: WallTopologyChanges['update'] = []
   const remapAttachments = (before: WallNode, after: WallNode) => {
     const length = wallLength(after)
@@ -966,8 +1068,8 @@ function planWallEndJoin(
     if (!split.ok) return { ok: false, reason: 'no-target' }
     const replacementIds = split.plan.changes.create.map(({ node }) => node.id as WallNode['id'])
     if (split.plan.changes.delete.includes(target.id))
-      for (const node of Object.values(nodes)) {
-        if (node.type === 'zone' && node.boundaryWallIds.includes(target.id))
+      for (const node of queryNodes<ZoneNode>(nodes, { type: 'zone' })) {
+        if (node.boundaryWallIds.includes(target.id))
           split.plan.changes.update.push({
             id: node.id,
             data: {
@@ -1019,8 +1121,8 @@ function planWallEndJoin(
   }
   const zoneUpdates: WallTopologyChanges['update'] =
     replacements.length > 1
-      ? Object.values(nodes).flatMap((node) =>
-          node.type === 'zone' && node.boundaryWallIds.includes(wall.id)
+      ? queryNodes<ZoneNode>(nodes, { type: 'zone' }).flatMap((node) =>
+          node.boundaryWallIds.includes(wall.id)
             ? [
                 {
                   id: node.id,
@@ -1186,6 +1288,86 @@ export function planJoinOpenWallEnd(
   return straight
 }
 
+function isFrozenRingTupleArray(ring: ReadonlyArray<readonly [number, number]>): boolean {
+  if (!Object.isFrozen(ring)) return false
+  for (let i = 0; i < ring.length; i += 1) {
+    if (!Object.isFrozen(ring[i])) return false
+  }
+  return true
+}
+
+function isFrozenIndexedNode(node: AnyNode): boolean {
+  if (!Object.isFrozen(node)) return false
+  if (node.type === 'wall' || node.type === 'separator') {
+    return Object.isFrozen(node.start) && Object.isFrozen(node.end)
+  }
+  if (node.type === 'slab' || node.type === 'zone' || node.type === 'ceiling') {
+    if (!isFrozenRingTupleArray(node.polygon)) return false
+    if (node.holes) {
+      if (!Object.isFrozen(node.holes)) return false
+      for (let i = 0; i < node.holes.length; i += 1) {
+        if (!isFrozenRingTupleArray(node.holes[i]!)) return false
+      }
+    }
+    if (node.type === 'slab' && node.zoneIds && !Object.isFrozen(node.zoneIds)) return false
+  }
+  return true
+}
+
+function indexReadonlyNodes(
+  nodes: Readonly<Record<string, AnyNode>>,
+): Readonly<Record<string, AnyNode>> {
+  if (hasNodeQueries(nodes)) return nodes
+  const indexed: Record<string, AnyNode> = {}
+  const all: AnyNode[] = []
+  const byType = new Map<string, AnyNode[]>()
+  const byParent = new Map<string | null, AnyNode[]>()
+  const byParentType = new Map<string, AnyNode[]>()
+  const order = new Map<string, number>()
+  let idx = 0
+  let allFrozen = true
+  for (const id in nodes) {
+    const node = nodes[id]
+    if (!node) continue
+    indexed[id] = node
+    all.push(node)
+    if (allFrozen && !isFrozenIndexedNode(node)) allFrozen = false
+    order.set(node.id, idx++)
+    const tList = byType.get(node.type)
+    if (tList) tList.push(node)
+    else byType.set(node.type, [node])
+    const parent = node.parentId ?? null
+    const pList = byParent.get(parent)
+    if (pList) pList.push(node)
+    else byParent.set(parent, [node])
+    const ptKey = `${parent ?? ''}\0${node.type}`
+    const ptList = byParentType.get(ptKey)
+    if (ptList) ptList.push(node)
+    else byParentType.set(ptKey, [node])
+  }
+  registerNodeQueries(
+    indexed,
+    (where: NodePredicate) => {
+      const { type, parentId } = where
+      if (parentId !== undefined && typeof type === 'string') {
+        return [...(byParentType.get(`${parentId ?? ''}\0${type}`) ?? [])]
+      }
+      if (parentId !== undefined && type === undefined) {
+        return [...(byParent.get(parentId) ?? [])]
+      }
+      if (parentId === undefined && typeof type === 'string') {
+        return [...(byType.get(type) ?? [])]
+      }
+      const kinds = Array.isArray(type) ? new Set<string>(type) : undefined
+      const source = parentId !== undefined ? (byParent.get(parentId) ?? []) : all
+      return source.filter((node) => matchesNodePredicate(node, where, kinds))
+    },
+    (id) => order.get(id),
+    allFrozen ? { immutable: true } : undefined,
+  )
+  return indexed
+}
+
 /**
  * The level's open wall ends, each candidate moved to where Join walls will put the end, so a
  * preview draws the join it makes. `nodes` must hold what the walls host: an opening can turn
@@ -1195,9 +1377,10 @@ export function findOpenWallEnds(
   nodes: Readonly<Record<string, AnyNode>>,
   levelId: string,
 ): OpenWallEnd[] {
-  return detectOpenWallEnds(nodes, levelId).map((end) => {
+  const indexed = indexReadonlyNodes(nodes)
+  return detectOpenWallEnds(indexed, levelId).map((end) => {
     if (!end.candidate) return end
-    const result = planJoinOpenWallEnd(nodes, end)
+    const result = planJoinOpenWallEnd(indexed, end)
     if (!result.ok) return end
     const point = end.end === 'start' ? result.plan.resolvedStart : result.plan.resolvedEnd
     return { ...end, candidate: { ...end.candidate, point } }
@@ -1211,7 +1394,7 @@ export function planWallEndRejoins(
   radius: number,
   changes: WallTopologyChanges,
 ): WallTopologyChanges {
-  const draft = { ...nodes } as Record<AnyNodeId, AnyNode>
+  const draft = editRecord(nodes) as Record<AnyNodeId, AnyNode>
   const creates = new Map<AnyNodeId, WallTopologyChanges['create'][number]>()
   const updates = new Map<AnyNodeId, Partial<AnyNode>>()
   const deletes = new Set<AnyNodeId>()
@@ -1244,9 +1427,7 @@ export function planWallEndRejoins(
       if (wall?.type !== 'wall' || !wall.parentId) continue
       // A linked wall's far end stays put; the drop only connects ends it moved.
       if (original?.type === 'wall' && distanceSquared(original[end], wall[end]) <= 1e-12) continue
-      const openEnd = wallEndJoinCandidates(draft, wall.parentId).find(
-        (entry) => entry.wallId === wallId && entry.end === end,
-      )
+      const openEnd = wallEndJoinCandidate(draft, wall.parentId, wallId, end)
       if (!openEnd?.candidate || openEnd.reason === 'parallel') continue
       const distance = distanceSquared(openEnd.point, openEnd.candidate.point)
       if (distance > radius ** 2 || (distance < 1e-12 && openEnd.candidate.kind === 'endpoint'))

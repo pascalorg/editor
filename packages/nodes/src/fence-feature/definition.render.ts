@@ -1,7 +1,9 @@
-import { FenceGateNode, FenceOpeningNode } from '@pascal-app/core'
+import { FenceGateNode, FenceOpeningNode, storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 
 import { AnimationClip, type Object3D, QuaternionKeyframeTrack } from 'three'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildFenceFeatureFloorplan } from './floorplan'
 import { buildFenceFeatureGeometry } from './geometry'
 
@@ -32,17 +34,20 @@ function bakeFenceGateClip(id: string, object: Object3D): AnimationClip | null {
 export const fenceGateRenderDefinition: NodeRenderDefinition<
   typeof FenceGateNode | typeof FenceOpeningNode
 > & { kind: 'fence-gate' } = {
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['fence-gate'],
   category: 'structure' as const,
   capabilities: {
+    movable: { axes: ['x', 'z'], gridSnap: true },
     exterior: true,
     selectable: { hitVolume: 'bbox' as const },
     deletable: true,
+    batchable: staticBatchable,
   },
   geometry: buildFenceFeatureGeometry,
   kind: 'fence-gate',
   extensions: { 'pascal:viewer': { family: 'site' } },
   schema: FenceGateNode,
+  frame: storedPlacementFrame,
   exportAnimation: ({ node, object }) =>
     node.type === 'fence-gate' ? bakeFenceGateClip(node.id, object) : null,
   defaults: () => {
@@ -62,17 +67,20 @@ export const fenceGateRenderDefinition: NodeRenderDefinition<
 export const fenceOpeningRenderDefinition: NodeRenderDefinition<
   typeof FenceGateNode | typeof FenceOpeningNode
 > & { kind: 'fence-opening' } = {
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['fence-opening'],
   category: 'structure' as const,
   capabilities: {
+    movable: { axes: ['x', 'z'], gridSnap: true },
     exterior: true,
     selectable: { hitVolume: 'bbox' as const },
     deletable: true,
+    batchable: staticBatchable,
   },
   geometry: buildFenceFeatureGeometry,
   kind: 'fence-opening',
   extensions: { 'pascal:viewer': { family: 'site' } },
   schema: FenceOpeningNode,
+  frame: storedPlacementFrame,
   defaults: () => {
     const { id, type, ...rest } = FenceOpeningNode.parse({})
     return rest

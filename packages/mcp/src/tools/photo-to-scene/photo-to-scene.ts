@@ -239,20 +239,20 @@ function buildSceneGraphFromVision(
   const siteId = site.id as AnyNodeId
   const buildingId = building.id as AnyNodeId
   const levelId = level.id as AnyNodeId
-  const linkedBuilding: AnyNodeT = {
-    ...(building as AnyNodeT),
+  const linkedBuilding: BuildingNode = {
+    ...building,
     parentId: siteId,
   }
-  const linkedLevel: AnyNodeT = {
-    ...(level as AnyNodeT),
+  const linkedLevel: LevelNode = {
+    ...level,
     parentId: buildingId,
   }
 
   // BuildingNode children stores level ids (string[]).
-  ;(linkedBuilding as BuildingNode).children = [levelId as BuildingNode['children'][number]]
+  linkedBuilding.children = [level.id]
 
   // Collect level children (ids of walls/zones we create below).
-  const levelChildren: string[] = []
+  const levelChildren: LevelNode['children'] = []
 
   const nodes: Record<AnyNodeId, AnyNodeT> = {}
 
@@ -283,7 +283,7 @@ function buildSceneGraphFromVision(
         ...(w.height !== undefined ? { height: w.height } : {}),
       })
       const linkedWall: AnyNodeT = {
-        ...(wall as AnyNodeT),
+        ...wall,
         parentId: levelId,
       }
       const validated = AnyNode.safeParse(linkedWall)
@@ -310,7 +310,7 @@ function buildSceneGraphFromVision(
         polygon: r.polygon,
       })
       const linkedZone: AnyNodeT = {
-        ...(zone as AnyNodeT),
+        ...zone,
         parentId: levelId,
       }
       const validated = AnyNode.safeParse(linkedZone)
@@ -327,7 +327,7 @@ function buildSceneGraphFromVision(
     }
   }
   // Finalise the level's children array now that walls/zones are in the dict.
-  ;(linkedLevel as LevelNode).children = levelChildren as LevelNode['children']
+  linkedLevel.children = levelChildren
   const levelValidated = AnyNode.safeParse(linkedLevel)
   if (!levelValidated.success) {
     warnings.push(`level node failed schema validation: ${levelValidated.error.message}`)

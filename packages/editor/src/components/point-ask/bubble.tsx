@@ -1,6 +1,6 @@
 'use client'
 
-import { usePascalI18n, useScene } from '@pascal-app/core'
+import { useHasPointAskSaveHandler, usePascalI18n, useScene } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
@@ -336,6 +336,7 @@ function BubbleView({
     return () => dictation.current?.stop()
   }, [])
 
+  const hasSaveHandler = useHasPointAskSaveHandler()
   const patch = usePointAsk((s) => s.patchBubble)
   const grow = useCallback(() => {
     const el = input.current
@@ -346,19 +347,26 @@ function BubbleView({
   // biome-ignore lint/correctness/useExhaustiveDependencies: the field grows whenever its text changes
   useLayoutEffect(grow, [bubble.draft, grow])
 
-  const send = useCallback((words?: string) => {
+  const submit = useCallback((mode: 'ask' | 'save', words?: string) => {
     const text = (words ?? input.current?.value ?? '').trim()
     if (!text) return
     lastAsk = text
     dictation.current?.stop()
     const rect = input.current?.getBoundingClientRect()
-    void sendBubble(text, {
-      x: rect?.left ?? 0,
-      y: rect?.top ?? 0,
-      width: rect?.width ?? 0,
-      height: rect?.height ?? 0,
-    })
+    void sendBubble(
+      text,
+      {
+        x: rect?.left ?? 0,
+        y: rect?.top ?? 0,
+        width: rect?.width ?? 0,
+        height: rect?.height ?? 0,
+      },
+      mode,
+    )
   }, [])
+
+  const send = useCallback((words?: string) => submit('ask', words), [submit])
+  const save = useCallback((words?: string) => submit('save', words), [submit])
 
   const toggleDictation = () => {
     if (dictation.current) {
@@ -500,7 +508,8 @@ function BubbleView({
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault()
-                send()
+                if ((event.metaKey || event.ctrlKey) && hasSaveHandler) save()
+                else send()
               } else if (
                 event.key === 'ArrowUp' &&
                 (input.current?.value ?? '') === '' &&

@@ -5,6 +5,8 @@ import type {
   ReferencePresetPolicy,
   ReferenceRole,
 } from '../registry/types'
+import { FREE_ELEMENT_CLASSES, isElementNode } from '../schema/element-classes'
+import { PORT_NODE_KINDS } from '../services/ports'
 
 /**
  * How today's code reads an inventoried reference: a plain `path`, a
@@ -138,7 +140,247 @@ const measurementAnchorRows = (
   }),
 ]
 
-export const EXISTING_REFERENCES: readonly ExistingReference[] = [
+const ELEMENT_CLONES: readonly ReferenceRemapSite[] = [...CLONES, 'clone-nodes-into']
+const ELEMENT_SHAPES = [
+  { kind: 'element', prefix: 'shapeSource' },
+  { kind: 'element-type', prefix: 'shapeSource' },
+  { kind: 'element-type', prefix: 'parts[].shape' },
+]
+const elementShapeReferences = ELEMENT_SHAPES.flatMap(({ kind, prefix }) => [
+  ...['pin.id', 'pin.hash', 'recipeId'].map((path) =>
+    row({ kind, path: `${prefix}.${path}`, ...policy('asset', 'content', 'freeze', 'keep') }),
+  ),
+  ...[
+    'source.images.thumbnail',
+    ...['url', 'normalMap', 'bumpMap'].map(
+      (key) => `plainGeometry.materialSlots[].material.texture.${key}`,
+    ),
+  ].map((path) =>
+    row({ kind, path: `${prefix}.${path}`, ...policy('asset', 'content', 'freeze', 'keep') }),
+  ),
+  row({
+    kind,
+    path: `${prefix}.plainGeometry.materialSlots[].material.id`,
+    ...policy('material', 'content', 'freeze', 'keep'),
+  }),
+])
+
+const baseReferences: readonly ExistingReference[] = [
+  ...PORT_NODE_KINDS.map((kind) =>
+    row({
+      kind,
+      path: 'links[].target',
+      ...policy('node', 'connection', 'drop', 'strip'),
+      targetKinds: [...PORT_NODE_KINDS],
+      remaps: [...CLONES, 'clone-nodes-into', 'delete-nodes', 'scene-clipboard'],
+    }),
+  ),
+  ...[
+    'procedural-item',
+    'element',
+    'shelf',
+    'spawn',
+    'robot',
+    'item',
+    'block',
+    'column',
+    'elevator',
+    'hvac-equipment',
+    'duct-terminal',
+    'pipe-trap',
+    'box-vent',
+    'eyebrow-vent',
+    'turbine-vent',
+    'ridge-vent',
+    'cupola',
+    'solar-panel',
+    'chimney',
+    'gutter',
+    'skylight',
+  ].map((kind) =>
+    row({
+      kind,
+      path: 'surfaceBinding.feature',
+      extractor: 'prefixed',
+      prefix: 'countertop:',
+      ...policy('node', 'control', 'freeze', 'materialize'),
+      targetKinds: ['cabinet-module'],
+      remaps: ELEMENT_CLONES,
+    }),
+  ),
+  ...[
+    'procedural-item',
+    'element',
+    'shelf',
+    'spawn',
+    'robot',
+    'item',
+    'block',
+    'column',
+    'elevator',
+    'hvac-equipment',
+    'duct-terminal',
+    'pipe-trap',
+    'box-vent',
+    'eyebrow-vent',
+    'turbine-vent',
+    'ridge-vent',
+    'cupola',
+    'solar-panel',
+    'chimney',
+    'gutter',
+    'skylight',
+  ].map((kind) =>
+    row({
+      kind,
+      path: 'surfaceBinding.target',
+      ...policy('node', 'control', 'freeze', 'materialize'),
+      targetKinds: [
+        'wall',
+        'slab',
+        'ceiling',
+        'roof-segment',
+        'shelf',
+        'item',
+        'procedural-item',
+        'cabinet',
+        'block',
+        'column',
+      ],
+      remaps: ELEMENT_CLONES,
+    }),
+  ),
+  row({
+    kind: 'wall',
+    path: 'top.target',
+    ...policy('node', 'control', 'freeze', 'materialize'),
+    targetKinds: ['level'],
+    remaps: ELEMENT_CLONES,
+  }),
+  ...['base', 'top', 'planBinding.primary', 'planBinding.secondary'].map((prefix) =>
+    row({
+      kind: 'element',
+      path: `${prefix}.target`,
+      ...policy('node', 'control', 'freeze', 'materialize'),
+      targetKinds: prefix.startsWith('planBinding') ? ['structural-grid'] : ['level'],
+      remaps: ELEMENT_CLONES,
+    }),
+  ),
+  ...['planBinding.primary', 'planBinding.secondary'].map((prefix) =>
+    row({
+      kind: 'column',
+      path: `${prefix}.target`,
+      ...policy('node', 'control', 'freeze', 'materialize'),
+      targetKinds: ['structural-grid'],
+      remaps: ELEMENT_CLONES,
+    }),
+  ),
+  ...['structural-grid', 'wall', 'element'].map((kind) =>
+    row({
+      kind,
+      path: 'showOnLevels[]',
+      ...policy('node', 'membership', 'drop', 'strip'),
+      targetKinds: ['level'],
+      remaps: ELEMENT_CLONES,
+    }),
+  ),
+  ...elementShapeReferences,
+  ...['element', 'element-type'].map((kind) =>
+    row({
+      kind,
+      path: 'contracts.hostsOpening[].surfaceId',
+      ...policy('surface', 'internal', 'freeze', 'keep'),
+    }),
+  ),
+  row({
+    kind: 'element',
+    path: 'containedIn',
+    ...policy('node', 'hierarchy', 'cascade', 'strip'),
+    targetKinds: ['level', 'building', 'site'],
+    remaps: ELEMENT_CLONES,
+  }),
+  row({
+    kind: 'element',
+    path: 'typeId',
+    ...policy('node', 'internal', 'freeze', 'keep'),
+    targetKinds: ['element-type'],
+    remaps: ELEMENT_CLONES,
+    note: 'Deleting an in-use type is rejected. Subtree clones preserve external shared types; whole scenes remap them.',
+  }),
+  row({
+    kind: 'element-type',
+    path: 'parts[].typeId',
+    ...policy('node', 'internal', 'freeze', 'keep'),
+    targetKinds: ['element-type'],
+    remaps: ELEMENT_CLONES,
+    note: 'Transaction validation rejects deleting a referenced type.',
+  }),
+  row({
+    kind: 'element',
+    path: 'partOf.assemblyId',
+    ...policy('node', 'hierarchy', 'cascade', 'strip'),
+    targetKinds: ['element', ...FREE_ELEMENT_CLASSES],
+    remaps: ELEMENT_CLONES,
+  }),
+  row({
+    kind: 'element',
+    path: 'partOf.partId',
+    ...policy('part', 'internal', 'freeze', 'keep'),
+    owner: 'partOf.assemblyId',
+  }),
+  row({
+    kind: 'element',
+    path: 'hostedBy.hostId',
+    ...policy('node', 'host', 'cascade', 'strip'),
+    targetKinds: ['element', ...FREE_ELEMENT_CLASSES],
+    remaps: ELEMENT_CLONES,
+  }),
+  row({
+    kind: 'element',
+    path: 'hostedBy.hostPlacementId',
+    ...policy('part', 'host', 'freeze', 'keep'),
+    owner: 'hostedBy.hostId',
+  }),
+  row({
+    kind: 'element',
+    path: 'hostedBy.surfaceId',
+    ...policy('surface', 'host', 'freeze', 'keep'),
+    owner: 'hostedBy.hostId',
+  }),
+  row({
+    kind: 'element',
+    path: 'hostedBy.partKey',
+    ...policy('part', 'host', 'freeze', 'keep'),
+    owner: 'hostedBy.hostId',
+  }),
+  row({
+    kind: 'element',
+    path: 'supportedBy.nodeId',
+    ...policy('node', 'host', 'freeze', 'strip'),
+    sentinels: ['ground'],
+    dependents: ['supportedBy.offset'],
+    remaps: ELEMENT_CLONES,
+    note: 'Deleting an in-use support is rejected until the link is removed.',
+  }),
+  row({
+    kind: 'element',
+    path: 'supportedBy.surfaceId',
+    ...policy('surface', 'host', 'freeze', 'keep'),
+    owner: 'supportedBy.nodeId',
+  }),
+  ...['placements.rows[]', 'placements.retainedOverrides.*'].flatMap((prefix) => [
+    row({
+      kind: 'element',
+      path: `${prefix}.slotOverrides.*`,
+      ...policy('material', 'content', 'freeze', 'keep'),
+    }),
+    row({
+      kind: 'element',
+      path: `${prefix}.partOverrides.*.slotOverrides.*`,
+      ...policy('material', 'content', 'freeze', 'keep'),
+    }),
+  ]),
+
   // ─── Hierarchy ────────────────────────────────────────────────────
   row({
     kind: '*',
@@ -248,14 +490,14 @@ export const EXISTING_REFERENCES: readonly ExistingReference[] = [
     kind: 'fence',
     path: 'supportSurfaceNodeId',
     ...policy('node', 'host', 'drop', 'strip'),
-    remaps: [...CLONES, 'clone-nodes-into', 'delete-nodes'],
+    remaps: [...CLONES, 'clone-nodes-into', 'delete-nodes', 'scene-clipboard'],
     note: 'A registered walking surface supporting a railing.',
   }),
   row({
     kind: 'stair',
     path: 'destinationSurfaceId',
     ...policy('node', 'host', 'drop', 'strip'),
-    remaps: [...CLONES, 'clone-nodes-into', 'delete-nodes'],
+    remaps: [...CLONES, 'clone-nodes-into', 'delete-nodes', 'scene-clipboard'],
     note: 'A registered top surface supporting a stair connection.',
   }),
   row({
@@ -647,6 +889,14 @@ export const EXISTING_REFERENCES: readonly ExistingReference[] = [
       note: 'Inline catalog asset (about 1 KB per item); F8 moves it to an asset reference.',
     }),
   ),
+  ...(['description.id', 'description.url', 'description.packages.*'] as const).map((path) =>
+    row({
+      kind: 'robot',
+      path,
+      ...policy('asset', 'content', 'freeze', 'keep'),
+      note: "The robot's catalog description: an entry, its URDF and its mesh roots, kept like an item's asset.",
+    }),
+  ),
   ...(['scan', 'guide'] as const).map((kind) =>
     row({ kind, path: 'url', ...policy('asset', 'content', 'freeze', 'keep') }),
   ),
@@ -724,7 +974,67 @@ export const EXISTING_REFERENCES: readonly ExistingReference[] = [
 ]
 
 /** Candidate paths that are not references, with the reason. `kind: '*'` matches every kind. */
-export const NON_REFERENCES: readonly { kind: string; path: string; reason: string }[] = [
+const baseNonReferences: readonly { kind: string; path: string; reason: string }[] = [
+  { kind: 'shelf', path: 'boardIds[]', reason: 'Host-local board identities, not graph links.' },
+  ...['element', 'element-type'].flatMap((kind) =>
+    ['params.@key', 'params.*'].map((path) => ({
+      kind,
+      path,
+      reason: 'Authored parameter name or scalar value, not a graph link.',
+    })),
+  ),
+  ...[
+    'paramSchema[].id',
+    'parts[].partId',
+    'parts[].paramBindings.@key',
+    'parts[].paramBindings.*',
+  ].map((path) => ({
+    kind: 'element-type',
+    path,
+    reason: 'Type-local part or parameter identity.',
+  })),
+  {
+    kind: 'element',
+    path: 'placements.retainedOverrides.@key',
+    reason: 'Generator slot key, retained without eviction.',
+  },
+  ...['placements.rows[]', 'placements.retainedOverrides.*'].flatMap((prefix) =>
+    [
+      'placementId',
+      'paramOverrides.@key',
+      'paramOverrides.*',
+      'slotOverrides.@key',
+      'partOverrides.@key',
+      'partOverrides.*.paramOverrides.@key',
+      'partOverrides.*.paramOverrides.*',
+      'partOverrides.*.slotOverrides.@key',
+    ].map((path) => ({
+      kind: 'element',
+      path: `${prefix}.${path}`,
+      reason: 'Owner-local placement, part, parameter or material-slot key; never a scene node id.',
+    })),
+  ),
+  ...ELEMENT_SHAPES.flatMap(({ kind, prefix }) =>
+    [
+      'payload',
+      'plainGeometry.materialSlots[].parameters.*',
+      'plainGeometry.materialSlots[].parameters.@key',
+      'plainGeometry.materialSlots[].slotId',
+      'plainGeometry.parts[].partId',
+      'source.manifest.anchors[].id',
+      'source.manifest.lights[].id',
+      'source.manifest.params[].id',
+      'source.manifest.parts[].id',
+      'source.manifest.slots[].id',
+      'source.params.*',
+      'source.params.@key',
+    ].map((path) => ({
+      kind,
+      path: `${prefix}.${path}`,
+      reason: 'Portable shape-local identity or scalar parameter, not a scene graph link.',
+    })),
+  ),
+
   { kind: '*', path: 'id', reason: "The node's own id: a definition, not a reference." },
   {
     kind: '*',
@@ -793,6 +1103,8 @@ export const NON_REFERENCES: readonly { kind: string; path: string; reason: stri
     reason: 'Inline versioned recipe (R7 stores recipes above 24 KiB by hash).',
   },
   { kind: 'procedural-item', path: 'parameters.@key', reason: 'Recipe parameter name.' },
+  { kind: 'robot', path: 'description.packages.@key', reason: 'ROS package name of a mesh root.' },
+  { kind: 'robot', path: 'jointValues.@key', reason: "URDF joint name in the robot's rest pose." },
   // Scripted nodes (an authored item, or a window or door built from code) share one `source`;
   // a room's floor script keeps the same record on its zone, a slab's surface script on its slab,
   // a wall face's script on its wall.
@@ -1115,6 +1427,10 @@ export const METADATA_NON_REFERENCES: readonly { path: string; reason: string }[
     'operationType',
     'ifcSimplification.mergedWallCount',
   ]),
+  ...described(
+    "The source IFC's property sets and element quantities, carried for the writer to re-emit: set and property names with scalar values, and quantities with their kind; none of it names a node.",
+    ['ifcPsets', 'ifcQuantities'],
+  ),
   ...described('MCP template descriptor metadata, not scene-node metadata.', ['id', 'description']),
   ...described(
     'A `holeMetadata` entry held in a local named `metadata`; inventoried as holeMetadata[].',
@@ -1125,6 +1441,20 @@ export const METADATA_NON_REFERENCES: readonly { path: string; reason: string }[
   ]),
   ...described('Print-export artifact metadata, not scene-node metadata.', ['status']),
   ...described('Script build provenance metadata, not scene-node metadata.', ['mount']),
+  ...described(
+    'Transient plain-geometry descriptors, not persisted scene-node metadata. Surface ownership is regenerated from the current node ids on every build.',
+    [
+      'batch',
+      'motionGroup',
+      'ranges',
+      'view',
+      'slotId',
+      'surfaceNodeId',
+      'pascalExport',
+      'pascalFenceGateLeaf',
+      'pascalFenceGateLeaf.openRotationY',
+    ],
+  ),
   ...described(
     'Architect run request metadata the CLI sends to and reads back from the Responses API (hosted project id, credit cap), not scene-node metadata.',
     ['pascal_max_credits', 'project_id'],
@@ -1183,3 +1513,13 @@ export function metadataKeyClassified(
     nonReferences.some((r) => bare(r.path) === key)
   )
 }
+
+function withClassViews<T extends { kind: string }>(entries: readonly T[]): T[] {
+  return entries.flatMap((entry) =>
+    isElementNode({ type: entry.kind })
+      ? [entry, ...FREE_ELEMENT_CLASSES.map((kind) => ({ ...entry, kind }))]
+      : [entry],
+  )
+}
+export const EXISTING_REFERENCES = withClassViews(baseReferences)
+export const NON_REFERENCES = withClassViews(baseNonReferences)

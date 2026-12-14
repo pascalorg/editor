@@ -2,8 +2,11 @@ import {
   type AnyNode,
   DormerNode as DormerNodeSchema,
   type DormerNode as DormerNodeType,
+  storedPlacementFrame,
 } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildDormerRoofCut } from './csg-geometry'
 import { buildDormerFloorplan } from './floorplan'
 import { DormerNode } from './schema'
@@ -12,8 +15,9 @@ export const dormerRenderDefinition: NodeRenderDefinition<typeof DormerNode> & {
   {
     kind: 'dormer',
     extensions: { 'pascal:viewer': { family: 'roofs' } },
-    schemaVersion: 4,
+    schemaVersion: FAMILY_VERSIONS['dormer'],
     schema: DormerNode,
+    frame: storedPlacementFrame,
     category: 'structure',
     surfaceRole: 'roof',
     defaults: () => {
@@ -39,6 +43,7 @@ export const dormerRenderDefinition: NodeRenderDefinition<typeof DormerNode> & {
         buildCut: (node: AnyNode, _hostSegment: AnyNode) =>
           buildDormerRoofCut(node as DormerNodeType),
       },
+      batchable: staticBatchable,
     },
     relations: {
       hosts: ['window'],

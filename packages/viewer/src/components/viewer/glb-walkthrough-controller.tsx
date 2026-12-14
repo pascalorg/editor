@@ -28,6 +28,7 @@ import {
   useWalkthroughJump,
 } from '../../hooks/use-walkthrough-input-lifecycle'
 import { turnFirstPersonLook } from '../../lib/drone-flight'
+import { holdViewerFrames } from '../../lib/frame-demand'
 import { BATCHED_LAYER, SCENE_LAYER } from '../../lib/layers'
 import { consumeWalkthroughFrame } from '../../lib/walkthrough-input'
 import {
@@ -286,6 +287,8 @@ export function GlbWalkthroughController({
   speeds,
   seeDistance = WALKTHROUGH_SEE_DISTANCE,
 }: GlbWalkthroughControllerProps) {
+  // Moves every frame on its own: an on-demand loop keeps drawing while it is mounted.
+  useEffect(() => holdViewerFrames('walkthrough'), [])
   useLayoutEffect(() => {
     bakedWalkthroughSettings.seeDistance = seeDistance
     return () => {

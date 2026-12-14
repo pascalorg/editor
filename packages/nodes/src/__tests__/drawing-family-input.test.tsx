@@ -1,0 +1,840 @@
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
+import {
+  BeamNode,
+  BuildingNode,
+  ColumnNode,
+  emitter,
+  HedgeNode,
+  ItemNode,
+  LevelNode,
+  nodeRegistry,
+  PipeSegmentNode,
+  registerNode,
+  SiteNode,
+  SlabNode,
+  sceneRegistry,
+  spatialGridManager,
+  useLiveNodeOverrides,
+  useLiveTransforms,
+  useScene,
+  WallNode,
+} from '@pascal-app/core'
+import {
+  DrawingFamilyMoveTool,
+  DrawingFamilyTool,
+  EDITOR_LAYER,
+  sceneLayout,
+  useDrawingFamilyPreview,
+  useEditor,
+  useInteractionScope,
+  useKeyboard,
+  usePlacementPreview,
+} from '@pascal-app/editor'
+import { useViewer } from '@pascal-app/viewer'
+import { CompilerStandIn, RenderCompiler } from '@pascal-app/viewer/engine'
+import { act, create } from '@react-three/test-renderer'
+import { Group } from 'three'
+import { GeometryPreview } from '../../../editor/src/components/tools/families/family-geometry-preview'
+import { continuationContextOf } from '../../../editor/src/lib/continuation'
+import { createDrawingFamilyController } from '../../../editor/src/lib/drawing-family'
+import useAlignmentGuides from '../../../editor/src/store/use-alignment-guides'
+import useWallSnapIndicator from '../../../editor/src/store/use-wall-snap-indicator'
+import { beamDefinition } from '../beam/definition'
+import { useBeamDraft } from '../beam/draft-settings'
+import BeamPreview from '../beam/preview'
+import { columnDefinition } from '../column/definition'
+import { hedgeDefinition } from '../hedge/definition'
+import { slabDefinition } from '../slab/definition'
+import { wallDefinition } from '../wall/definition'
+
+const building = BuildingNode.parse({ id: 'building_draw' })
+const level = LevelNode.parse({ id: 'level_draw', parentId: building.id, height: 3.2 })
+let restore: () => void
+let globals: PropertyDescriptorMap
+let previous: {
+  editor: ReturnType<typeof useEditor.getState>
+  viewer: ReturnType<typeof useViewer.getState>
+  scene: ReturnType<typeof useScene.getState>
+}
+beforeEach(() => {
+  previous = {
+    editor: useEditor.getState(),
+    viewer: useViewer.getState(),
+    scene: useScene.getState(),
+  }
+  globals = Object.fromEntries(
+    ['window', 'document', 'requestAnimationFrame', 'cancelAnimationFrame'].map((k) => [
+      k,
+      Object.getOwnPropertyDescriptor(globalThis, k),
+    ]),
+  )
+  globalThis.window = Object.assign(new EventTarget(), {
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame() {},
+  }) as unknown as Window & typeof globalThis
+  globalThis.document = { body: { style: {} } } as unknown as Document
+  globalThis.requestAnimationFrame = () => 0
+  globalThis.cancelAnimationFrame = () => {}
+  restore = nodeRegistry._snapshot()
+  nodeRegistry._reset()
+  registerNode(beamDefinition)
+  registerNode(slabDefinition)
+  registerNode(wallDefinition)
+  registerNode(columnDefinition)
+  useScene.getState().setScene({ [building.id]: building, [level.id]: level }, [building.id])
+  useScene.getState().invalidateHydration()
+  useScene.temporal.getState().clear()
+  useInteractionScope.getState().end()
+  useViewer.getState().setSelection({ buildingId: building.id, levelId: level.id, selectedIds: [] })
+  useViewer.setState({ unit: 'metric', metricNotation: 'meters' })
+  useEditor.setState({
+    mode: 'build',
+    tool: 'beam',
+    phase: 'structure',
+    workspaceMode: 'edit',
+    viewLayouts: { edit: sceneLayout('3d') },
+    continuationByContext: { ...previous.editor.continuationByContext, point: 'repeat' },
+    toolDefaults: {},
+  })
+})
+afterEach(() => {
+  restore()
+  useEditor.setState(previous.editor)
+  useViewer.setState(previous.viewer)
+  useScene.setState(previous.scene)
+  useInteractionScope.getState().end()
+  for (const [key, descriptor] of Object.entries(globals)) {
+    if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+    else Reflect.deleteProperty(globalThis, key)
+  }
+})
+function Keyboard() {
+  useKeyboard()
+  return null
+}
+const key = (value: string) =>
+  act(async () =>
+    window.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: value })),
+  )
+const grid = (x: number, z: number, extra = {}) =>
+  ({
+    position: [x, 0, z],
+    localPosition: [x, 0, z],
+    nativeEvent: { altKey: false, ...extra },
+  }) as never
+const click = (x: number, z: number, extra = {}) =>
+  act(async () => emitter.emit('grid:click', grid(x, z, extra)))
+const move = (x: number, z: number, extra = {}) =>
+  act(async () => emitter.emit('grid:move', grid(x, z, extra)))
+const mount = (view: '2d' | '3d') => {
+  useEditor.setState({ viewLayouts: { edit: sceneLayout(view) } })
+  return create(
+    <>
+      <Keyboard />
+      <DrawingFamilyTool headless={view === '2d'} />
+    </>,
+  )
+}
+
+for (const view of ['2d', '3d'] as const) {
+  for (const end of ['last', 'double', 'enter', 'escape'] as const) {
+    test(`${view} beam chain finishes by ${end}; each member is one undo step`, async () => {
+      useBeamDraft.setState({ preset: '(2)2x10', material: 'pressure-treated' })
+      const renderer = await mount(view)
+      try {
+        await click(0, 0)
+        await click(3, 0)
+        expect(useScene.document.byKind('beam')).toHaveLength(1)
+        expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+        await click(3, 4)
+        expect(useScene.document.byKind('beam')).toHaveLength(2)
+        await click(6, 4, { detail: 1 })
+        if (end === 'double') {
+          await click(6, 4, { detail: 2 })
+          await act(async () => emitter.emit('grid:double-click', grid(6, 4)))
+        }
+        if (end === 'last') await click(6, 4)
+        if (end === 'enter') await key('Enter')
+        if (end === 'escape') {
+          await move(9, 9)
+          await key('Escape')
+        }
+        const beams = useScene.document.byKind('beam') as BeamNode[]
+        expect(beams.map((n) => [n.start, n.end])).toEqual([
+          [
+            [0, 0],
+            [3, 0],
+          ],
+          [
+            [3, 0],
+            [3, 4],
+          ],
+          [
+            [3, 4],
+            [6, 4],
+          ],
+        ])
+        expect(beams[0]).toMatchObject({
+          parentId: level.id,
+          size: '2x10',
+          plies: 2,
+          material: 'pressure-treated',
+        })
+        expect(useScene.temporal.getState().pastStates).toHaveLength(3)
+        useScene.temporal.getState().undo()
+        expect(useScene.document.byKind('beam')).toHaveLength(2)
+      } finally {
+        await renderer.unmount()
+      }
+    })
+    if (end !== 'escape')
+      test(`${view} area finishes by ${end} with one undo step`, async () => {
+        useEditor.setState({ tool: 'slab' })
+        const renderer = await mount(view)
+        try {
+          await click(0, 0)
+          await click(4, 0)
+          await click(4, 3)
+          await click(0, 3, { detail: 1 })
+          if (end === 'double') {
+            await click(0, 3, { detail: 2 })
+            await act(async () => emitter.emit('grid:double-click', grid(0, 3)))
+          }
+          if (end === 'last') await click(0, 3)
+          if (end === 'enter') await key('Enter')
+          const slab = useScene.document.byKind('slab')[0] as SlabNode
+          expect(slab.elevation).toBe(0.05)
+          expect(slab.polygon).toEqual([
+            [0, 0],
+            [4, 0],
+            [4, 3],
+            [0, 3],
+          ])
+          expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+          useScene.temporal.getState().undo()
+          expect(useScene.document.byKind('slab')).toHaveLength(0)
+        } finally {
+          await renderer.unmount()
+        }
+      })
+  }
+  test(`${view} Backspace, ray cycling, typed length, free placement and two-stage Escape`, async () => {
+    const renderer = await mount(view)
+    try {
+      await click(0, 0)
+      await key('Backspace')
+      await click(0, 0)
+      expect(useDrawingFamilyPreview.getState().preview?.points).toEqual([[0, 0, 0]])
+      await move(2, 0, { altKey: false })
+      await key('Tab')
+      const cursor = useDrawingFamilyPreview.getState().preview!.cursor!
+      expect(Math.atan2(cursor[2], cursor[0])).toBeCloseTo(Math.PI / 12)
+      await key('3')
+      await key('m')
+      await key('Enter')
+      const end = useDrawingFamilyPreview.getState().preview!.points[0]!
+      expect(Math.hypot(end[0], end[2])).toBeCloseTo(3)
+      await key('Enter')
+      expect(useScene.document.byKind('beam')).toHaveLength(1)
+      await click(1.123, 2.234, { altKey: true })
+      await move(3.456, 4.567, { altKey: true })
+      expect(useDrawingFamilyPreview.getState().preview?.cursor).toEqual([3.456, 0, 4.567])
+      await key('Escape')
+      expect(useEditor.getState().tool).toBe('beam')
+      expect(useDrawingFamilyPreview.getState().preview).toBeNull()
+      await key('Escape')
+      expect(useEditor.getState().tool).toBeNull()
+    } finally {
+      await renderer.unmount()
+    }
+  })
+  test(`${view} holes draw like the outline and undo atomically`, async () => {
+    const slab = SlabNode.parse({
+      parentId: level.id,
+      polygon: [
+        [0, 0],
+        [6, 0],
+        [6, 6],
+        [0, 6],
+      ],
+    })
+    useScene.getState().createNode(slab, level.id)
+    useScene.temporal.getState().clear()
+    useEditor.setState({ mode: 'select', tool: null })
+    useViewer.getState().setSelection({ selectedIds: [slab.id] })
+    useInteractionScope
+      .getState()
+      .begin({ kind: 'reshaping', nodeId: slab.id, reshape: 'hole', holeIndex: -1, driver: 'tool' })
+    const renderer = await mount(view)
+    try {
+      await click(1, 1)
+      await click(3, 1)
+      await click(3, 3)
+      await click(1, 3)
+      expect((useScene.document.get(slab.id) as SlabNode).holes).toEqual([])
+      await key('Enter')
+      expect((useScene.document.get(slab.id) as SlabNode).holes).toEqual([
+        [
+          [1, 1],
+          [3, 1],
+          [3, 3],
+          [1, 3],
+        ],
+      ])
+      expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+      useScene.temporal.getState().undo()
+      expect((useScene.document.get(slab.id) as SlabNode).holes).toEqual([])
+    } finally {
+      await renderer.unmount()
+    }
+  })
+  for (const kind of ['beam', 'slab'] as const)
+    test(`${view} ${kind} drawing previews never write scene state or materialise a stand-in`, async () => {
+      useEditor.setState({ tool: kind })
+      const standIn = new CompilerStandIn(new RenderCompiler(new Group()), level.id, level.type)
+      sceneRegistry.nodes.set(level.id, standIn)
+      const materialize = spyOn(standIn, 'materialize')
+      const renderer = await mount(view)
+      let writes = 0
+      const unsubscribe = useScene.subscribe(() => writes++)
+      try {
+        await click(0, 0)
+        for (let i = 1; i < 15; i++) await move(i, i / 3)
+        expect(writes).toBe(0)
+        expect(materialize).not.toHaveBeenCalled()
+        expect(usePlacementPreview.getState().node).toBeDefined()
+      } finally {
+        unsubscribe()
+        await renderer.unmount()
+        materialize.mockRestore()
+        sceneRegistry.nodes.delete(level.id)
+      }
+    })
+}
+
+for (const view of ['2d', '3d'] as const) {
+  test(`${view} navigation is ignored, Backspace preserves selection, and once exits after finishing`, async () => {
+    const slab = SlabNode.parse({
+      parentId: level.id,
+      polygon: [
+        [10, 10],
+        [12, 10],
+        [12, 12],
+      ],
+    })
+    useScene.getState().createNode(slab, level.id)
+    useViewer.getState().setSelection({ selectedIds: [slab.id] })
+    useEditor.setState({
+      continuationByContext: { ...useEditor.getState().continuationByContext, point: 'once' },
+    })
+    const renderer = await mount(view)
+    try {
+      await click(1, 1, { ctrlKey: true })
+      await click(1, 1, { buttons: 4 })
+      expect(useDrawingFamilyPreview.getState().preview).toBeNull()
+      await click(0, 0)
+      await key('Backspace')
+      expect(useScene.document.get(slab.id)).toBeDefined()
+      await click(0, 0)
+      await click(2, 0)
+      await key('Enter')
+      expect(useScene.document.byKind('beam')).toHaveLength(1)
+      expect(useEditor.getState().tool).toBeNull()
+      expect(useEditor.getState().mode).toBe('select')
+    } finally {
+      await renderer.unmount()
+    }
+  })
+}
+
+test('split projections share one input owner and cannot create a duplicate', async () => {
+  useEditor.setState({ viewLayouts: { edit: sceneLayout('split') } })
+  const renderer = await create(
+    <>
+      <Keyboard />
+      <DrawingFamilyTool headless />
+      <DrawingFamilyTool />
+    </>,
+  )
+  try {
+    await click(0, 0)
+    await click(3, 0)
+    await key('Enter')
+    expect(useScene.document.byKind('beam')).toHaveLength(1)
+    expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+  } finally {
+    await renderer.unmount()
+  }
+})
+
+for (const view of ['2d', '3d'] as const)
+  test(`${view} the shared mover preserves geometry and commits once`, async () => {
+    const node = BeamNode.parse({ parentId: level.id, start: [1, 2], end: [4, 2] })
+    useScene.getState().createNode(node, level.id)
+    useScene.temporal.getState().clear()
+    useEditor.setState({ mode: 'select', tool: null, viewLayouts: { edit: sceneLayout(view) } })
+    useEditor.getState().setMovingNode(node)
+    useEditor.getState().setPlacementDragMode(true)
+    const renderer = await create(
+      <>
+        <Keyboard />
+        <DrawingFamilyMoveTool headless={view === '2d'} />
+      </>,
+    )
+    try {
+      await move(2, 2)
+      await move(4, 3)
+      expect(useScene.document.get(node.id)).toMatchObject({ start: [1, 2], end: [4, 2] })
+      expect(usePlacementPreview.getState().node).toMatchObject({ start: [3, 3], end: [6, 3] })
+      await act(async () =>
+        window.dispatchEvent(Object.assign(new Event('pointerup'), { button: 0 })),
+      )
+      expect(useScene.document.get(node.id)).toMatchObject({ start: [3, 3], end: [6, 3] })
+      expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+      useScene.temporal.getState().undo()
+      expect(useScene.document.get(node.id)).toMatchObject({ start: [1, 2], end: [4, 2] })
+    } finally {
+      await renderer.unmount()
+    }
+  })
+
+test('path options close a ring without duplicating its endpoint and constrain typed vertical length', () => {
+  const input = (x: number, y: number, z: number) => ({
+    point: [x, y, z] as [number, number, number],
+    gridStep: 0,
+    angleSnap: false,
+  })
+  const hedge = HedgeNode.parse({
+    parentId: level.id,
+    path: [
+      [0, 0],
+      [1, 0],
+    ],
+  })
+  const loop = createDrawingFamilyController({
+    node: hedge,
+    definition: {
+      family: 'draw-along-path',
+      options: { ends: 'free', vertical: false, closable: true, single: false },
+    },
+    onPreview() {},
+  })
+  loop.click(input(0, 0, 0))
+  loop.click(input(3, 0, 0))
+  loop.click(input(3, 0, 3))
+  loop.move(input(0, 0, 0))
+  expect(loop.preview()?.nodes[0]).toMatchObject({
+    path: [
+      [0, 0],
+      [3, 0],
+      [3, 3],
+    ],
+    closed: true,
+  })
+  loop.click(input(0, 0, 0))
+  expect(useScene.document.byKind('hedge')).toHaveLength(1)
+  expect(useScene.document.byKind('hedge')[0]).toMatchObject({
+    closed: true,
+    path: [
+      [0, 0],
+      [3, 0],
+      [3, 3],
+    ],
+  })
+  expect(loop.preview()).toBeNull()
+  loop.cancel()
+  const pipe = PipeSegmentNode.parse({
+    parentId: level.id,
+    path: [
+      [0, 0, 0],
+      [1, 0, 0],
+    ],
+  })
+  const riser = createDrawingFamilyController({
+    node: pipe,
+    definition: {
+      family: 'draw-along-path',
+      options: { ends: 'free', vertical: true, closable: false, single: false },
+    },
+    onPreview() {},
+  })
+  riser.click(input(2, 1, 3))
+  riser.toggleVertical()
+  riser.move({ ...input(5, 1, 7), length: 2 })
+  expect(riser.preview()?.nodes[0]).toMatchObject({
+    path: [
+      [2, 1, 3],
+      [2, 3, 3],
+    ],
+  })
+  riser.cancel()
+})
+
+for (const view of ['2d', '3d'] as const)
+  test(`${view} single paths finish on the second point and ceiling areas use the level height`, async () => {
+    registerNode({
+      ...beamDefinition,
+      placement: {
+        ...beamDefinition.placement!,
+        family: 'draw-along-path',
+        options: { ends: 'free', vertical: false, closable: false, single: true },
+      },
+    })
+    let renderer = await mount(view)
+    try {
+      await click(0, 0)
+      await click(3, 0)
+      expect(useScene.document.byKind('beam')).toHaveLength(1)
+    } finally {
+      await renderer.unmount()
+    }
+    registerNode({
+      ...slabDefinition,
+      placement: { family: 'draw-area', options: { holes: true, elevation: 'ceiling' } },
+    })
+    useEditor.getState().setTool('slab')
+    renderer = await mount(view)
+    try {
+      await click(0, 0)
+      await click(3, 0)
+      await click(3, 3)
+      await key('Enter')
+      expect(useScene.document.byKind('slab')[0]).toMatchObject({ elevation: level.height - 0.01 })
+    } finally {
+      await renderer.unmount()
+    }
+  })
+
+for (const view of ['2d', '3d'] as const) {
+  test(`${view} structural snaps work in default grid and refresh between repeated drawings`, async () => {
+    const wall = WallNode.parse({ parentId: level.id, start: [2.13, 1.17], end: [5.13, 1.17] })
+    useScene.getState().createNode(wall, level.id)
+    const renderer = await mount(view)
+    try {
+      await click(2.14, 1.18)
+      expect(useDrawingFamilyPreview.getState().preview?.points[0]).toEqual([2.13, 0, 1.17])
+      await click(8, 4)
+      await key('Enter')
+      const post = ColumnNode.parse({ parentId: level.id, position: [9.13, 3, 7.17] })
+      await act(async () => useScene.getState().createNode(post, level.id))
+      await click(9.14, 7.18)
+      expect(useDrawingFamilyPreview.getState().preview?.points[0]).toEqual([9.13, 0, 7.17])
+    } finally {
+      await renderer.unmount()
+    }
+  })
+  test(`${view} recessed placement retains depth and resets tool defaults on exit`, async () => {
+    useEditor.setState({
+      tool: 'slab',
+      toolDefaults: { slab: { recessed: true, elevation: -0.8 } },
+    })
+    const renderer = await mount(view)
+    try {
+      await click(0, 0)
+      await click(4, 0)
+      await click(4, 4)
+      await key('Enter')
+      expect(useScene.document.byKind('slab')[0]).toMatchObject({ elevation: -0.8, recessed: true })
+    } finally {
+      await renderer.unmount()
+    }
+    expect(useEditor.getState().toolDefaults.slab).toBeUndefined()
+  })
+  test(`${view} moving a duplicate previews a rigid transform and cancels without an orphan`, async () => {
+    const node = SlabNode.parse({
+      parentId: level.id,
+      polygon: [
+        [0, 0],
+        [4, 0],
+        [4, 4],
+      ],
+      metadata: { isNew: true },
+    })
+    useScene.getState().createNode(node, level.id)
+    useEditor.setState({ tool: null, mode: 'select', viewLayouts: { edit: sceneLayout(view) } })
+    useEditor.getState().setMovingNode(node)
+    const renderer = await create(
+      <>
+        <Keyboard />
+        <DrawingFamilyMoveTool headless={view === '2d'} />
+      </>,
+    )
+    try {
+      await move(0, 0)
+      await move(2, 1)
+      expect(useLiveTransforms.getState().get(node.id)).toBeDefined()
+      expect(useLiveNodeOverrides.getState().get(node.id)).toBeUndefined()
+      await key('Escape')
+      expect(useScene.document.get(node.id)).toBeUndefined()
+    } finally {
+      await renderer.unmount()
+    }
+  })
+}
+
+for (const view of ['2d', '3d'] as const) {
+  test(`${view} stacked slab adds its authored offset once while recessed drafts stay on the level`, async () => {
+    const support = spyOn(spatialGridManager, 'getPointedSupportSurface').mockReturnValue({
+      slabId: 'slab_support',
+      elevation: 1.2,
+    } as never)
+    useEditor.setState({ tool: 'slab' })
+    let renderer = await mount(view)
+    try {
+      await click(0, 0)
+      await click(4, 0)
+      await click(4, 4)
+      await key('Enter')
+      expect((useScene.document.byKind('slab')[0] as SlabNode).elevation).toBeCloseTo(1.25)
+    } finally {
+      await renderer.unmount()
+    }
+    useEditor.setState({
+      tool: 'slab',
+      toolDefaults: { slab: { recessed: true, elevation: -0.8 } },
+    })
+    renderer = await mount(view)
+    try {
+      await click(8, 8)
+      expect(useDrawingFamilyPreview.getState().preview?.points[0]?.[1]).toBe(0)
+    } finally {
+      await renderer.unmount()
+      support.mockRestore()
+    }
+  })
+  for (const mode of ['grid', 'lines', 'angles', 'off'] as const)
+    test(`${view} ${mode} preserves structural snaps and clears feedback on cancel`, async () => {
+      useEditor.setState({
+        snappingModeByContext: { ...useEditor.getState().snappingModeByContext, wall: mode },
+      })
+      useScene
+        .getState()
+        .createNode(
+          WallNode.parse({ parentId: level.id, start: [2.13, 1.17], end: [5.13, 1.17] }),
+          level.id,
+        )
+      const renderer = await mount(view)
+      try {
+        await click(0, 0)
+        await move(2.14, 1.18)
+        expect(useDrawingFamilyPreview.getState().preview?.cursor).toEqual([2.13, 0, 1.17])
+        expect(useWallSnapIndicator.getState().point).not.toBeNull()
+        await key('Escape')
+        expect(useWallSnapIndicator.getState().point).toBeNull()
+        expect(useAlignmentGuides.getState().guides).toHaveLength(0)
+      } finally {
+        await renderer.unmount()
+      }
+    })
+  test(`${view} typed Enter releases the length constraint before ray cycling`, async () => {
+    const renderer = await mount(view)
+    try {
+      await click(0, 0)
+      await move(2, 0)
+      await key('3')
+      await key('Enter')
+      await key('Tab')
+      const preview = useDrawingFamilyPreview.getState().preview!
+      expect(Math.hypot(preview.cursor![0] - 3, preview.cursor![2])).toBeCloseTo(1)
+    } finally {
+      await renderer.unmount()
+    }
+  })
+}
+test('drawing families participate in the continuation shortcut', () => {
+  expect(continuationContextOf('beam')).toBe('point')
+  expect(continuationContextOf('slab')).toBe('point')
+})
+
+for (const view of ['2d', '3d'] as const)
+  test(`${view} vertical drawing maps pointer screen Y into rise`, async () => {
+    registerNode({
+      kind: 'pipe-segment',
+      schemaVersion: 1,
+      schema: PipeSegmentNode,
+      category: 'structure',
+      defaults: () =>
+        PipeSegmentNode.parse({
+          path: [
+            [0, 0, 0],
+            [1, 0, 0],
+          ],
+        }),
+      capabilities: {},
+      snapProfile: 'structural',
+      placement: {
+        family: 'draw-along-path',
+        options: { ends: 'free', vertical: true, closable: false, single: false },
+      },
+    })
+    useEditor.setState({ tool: 'pipe-segment' })
+    const renderer = await mount(view)
+    try {
+      await click(2, 3, { clientY: 100 })
+      await key('v')
+      await move(2, 3, { clientY: 50 })
+      expect(useDrawingFamilyPreview.getState().preview?.cursor).toEqual([2, 0.5, 3])
+      await click(2, 3, { clientY: 50 })
+      await key('Enter')
+      expect(useScene.document.byKind('pipe-segment')[0]).toMatchObject({
+        path: [
+          [2, 0, 3],
+          [2, 0.5, 3],
+        ],
+      })
+    } finally {
+      await renderer.unmount()
+    }
+  })
+test('furniture does not masquerade as a structural point target', async () => {
+  useScene.getState().createNode(
+    ItemNode.parse({
+      parentId: level.id,
+      position: [2.13, 0, 1.17],
+      asset: {
+        id: 'chair',
+        name: 'Chair',
+        category: 'furniture',
+        thumbnail: '',
+        src: '/chair.glb',
+        dimensions: [1, 1, 1],
+      },
+    }),
+    level.id,
+  )
+  const renderer = await mount('2d')
+  try {
+    await move(2.14, 1.18)
+    expect(useDrawingFamilyPreview.getState().preview?.cursor).toEqual([2, 0, 1])
+    expect(useWallSnapIndicator.getState().point).toBeNull()
+  } finally {
+    await renderer.unmount()
+  }
+})
+test('3D preview geometry uses only the editor layer', async () => {
+  const beam = BeamNode.parse({ parentId: level.id, start: [0, 0], end: [3, 0] })
+  const slab = SlabNode.parse({
+    parentId: level.id,
+    polygon: [
+      [0, 0],
+      [4, 0],
+      [4, 4],
+    ],
+  })
+  const preview = await create(
+    <>
+      <BeamPreview node={beam} />
+      <GeometryPreview node={slab} />
+    </>,
+  )
+  try {
+    const masks: number[] = []
+    preview.scene.instance.traverse((o) => {
+      if ('isMesh' in o) masks.push(o.layers.mask)
+    })
+    expect(masks.length).toBeGreaterThan(1)
+    expect(masks.every((mask) => mask === 1 << EDITOR_LAYER)).toBe(true)
+  } finally {
+    await preview.unmount()
+  }
+})
+
+test('mounted 3D drawing outlines stay on the editor layer', async () => {
+  const renderer = await mount('3d')
+  try {
+    await click(0, 0)
+    await move(3, 0)
+    const masks: number[] = []
+    renderer.scene.instance.traverse((object) => {
+      if ('isMesh' in object) masks.push(object.layers.mask)
+    })
+    expect(masks.length).toBeGreaterThan(0)
+    expect(masks.every((mask) => mask === 1 << EDITOR_LAYER)).toBe(true)
+  } finally {
+    await renderer.unmount()
+  }
+})
+
+for (const kind of ['beam', 'slab'] as const)
+  test(`${kind} structural body snaps use the pointer before grid quantization`, async () => {
+    useScene
+      .getState()
+      .createNode(
+        WallNode.parse({ parentId: level.id, start: [0, 1.26], end: [10, 1.26], thickness: 0.3 }),
+        level.id,
+      )
+    useEditor.setState({ tool: kind })
+    const renderer = await mount('2d')
+    try {
+      await move(2.7, 1.27)
+      expect(useDrawingFamilyPreview.getState().preview?.cursor).toEqual([2.7, 0, 1.26])
+    } finally {
+      await renderer.unmount()
+    }
+  })
+
+for (const view of ['2d', '3d'] as const) {
+  test(`${view} a rejected path leg can retry from its original anchor`, async () => {
+    registerNode({
+      ...beamDefinition,
+      placement: {
+        ...beamDefinition.placement!,
+        validate: (node) =>
+          Math.hypot(node.end[0] - node.start[0], node.end[1] - node.start[1]) < 2
+            ? 'Too short'
+            : null,
+      },
+    })
+    const renderer = await mount(view)
+    try {
+      await click(0, 0)
+      await click(1, 0)
+      expect(useScene.document.byKind('beam')).toHaveLength(0)
+      await click(3, 0)
+      expect(useScene.document.byKind('beam')[0]).toMatchObject({ start: [0, 0], end: [3, 0] })
+      expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+      await key('Backspace')
+      await move(6, 0)
+      await key('Escape')
+      expect(useScene.document.byKind('beam')).toHaveLength(1)
+      expect(useDrawingFamilyPreview.getState().preview).toBeNull()
+    } finally {
+      await renderer.unmount()
+    }
+  })
+}
+
+for (const view of ['2d', '3d'] as const)
+  test(`${view} a curved hedge accumulates points, supports Backspace and commits once`, async () => {
+    registerNode(hedgeDefinition)
+    const site = SiteNode.parse({ id: 'site_hedge' })
+    useScene.getState().createNode(site)
+    useScene.getState().updateNode(building.id, { parentId: site.id })
+    useScene.temporal.getState().clear()
+    useEditor.setState({ tool: 'hedge', toolDefaults: { hedge: { curve: true } } })
+    const renderer = await mount(view)
+    try {
+      await click(0, 0)
+      await click(3, 0)
+      await click(3, 3)
+      expect(useScene.document.byKind('hedge')).toHaveLength(0)
+      await key('Backspace')
+      await click(4, 4)
+      await key('Enter')
+      expect(useScene.document.byKind('hedge')).toHaveLength(1)
+      expect(useScene.document.byKind('hedge')[0]).toMatchObject({
+        path: [
+          [0, 0],
+          [3, 0],
+          [4, 4],
+        ],
+        closed: false,
+        curve: true,
+      })
+      expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+      useScene.temporal.getState().undo()
+      expect(useScene.document.byKind('hedge')).toHaveLength(0)
+    } finally {
+      await renderer.unmount()
+    }
+  })

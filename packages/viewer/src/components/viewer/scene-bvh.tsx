@@ -1,6 +1,14 @@
 import { useThree } from '@react-three/fiber'
 import { forwardRef, type ReactNode, useEffect, useImperativeHandle, useRef } from 'react'
-import { type BufferGeometry, type Group, Mesh } from 'three'
+import {
+  Box3,
+  type BufferGeometry,
+  type Group,
+  type Intersection,
+  Mesh,
+  type Raycaster,
+  Sphere,
+} from 'three'
 import {
   acceleratedRaycast,
   computeBoundsTree,
@@ -8,6 +16,70 @@ import {
   SAH,
   type SplitStrategy,
 } from 'three-mesh-bvh'
+import { markPureRaycast } from '../../lib/pointer-events'
+
+const _box = new Box3()
+const _sphere = new Sphere()
+
+type BoundsTree = NonNullable<BufferGeometry['boundsTree']>
+/**
+ * Local bounding sphere per tree. A geometry edit is only seen by `acceleratedRaycast` once its
+ * tree is rebuilt, and a rebuilt tree is a new key here. Nothing in the editor calls
+ * `boundsTree.refit()`; code that starts refitting in place must drop the tree's entry.
+ */
+const localSpheres = new WeakMap<BoundsTree, Sphere>()
+
+function localSphereOf(tree: BoundsTree): Sphere {
+  let sphere = localSpheres.get(tree)
+  if (!sphere) {
+    sphere = tree.getBoundingBox(_box).getBoundingSphere(new Sphere())
+    localSpheres.set(tree, sphere)
+  }
+  return sphere
+}
+
+/**
+ * `acceleratedRaycast` inverts the world matrix and walks the tree for every mesh a ray visits;
+ * on architecture most visited meshes are misses, which three's own raycast rejects with a world
+ * bounding-sphere test first. Do the same, conservatively, from the tree's bounds, then hand
+ * every survivor to `acceleratedRaycast` unchanged.
+ */
+export const guardedAcceleratedRaycast = markPureRaycast(function guardedAcceleratedRaycast(
+  this: Mesh,
+  raycaster: Raycaster,
+  intersects: Intersection[],
+) {
+  const tree = this.geometry?.boundsTree
+  const e = this.matrixWorld.elements
+  // Only plain meshes: lines and points hit within a threshold outside their bounds, and
+  // per-instance or deformed positions are not inside the tree's bounds. Projective matrices
+  // and unnormalised rays break the sphere test. Leave all of those to the unguarded path.
+  const plain =
+    this.isMesh === true &&
+    (this as { isSkinnedMesh?: boolean }).isSkinnedMesh !== true &&
+    (this as { isInstancedMesh?: boolean }).isInstancedMesh !== true &&
+    (this as { isBatchedMesh?: boolean }).isBatchedMesh !== true &&
+    this.geometry.morphAttributes?.position === undefined &&
+    Math.abs(raycaster.ray.direction.lengthSq() - 1) < 1e-6
+  if (tree && plain && e[3] === 0 && e[7] === 0 && e[11] === 0 && e[15] === 1) {
+    const local = localSphereOf(tree)
+    // The Frobenius norm of the linear part bounds its largest stretch, shear included.
+    const norm2 =
+      e[0]! * e[0]! +
+      e[1]! * e[1]! +
+      e[2]! * e[2]! +
+      e[4]! * e[4]! +
+      e[5]! * e[5]! +
+      e[6]! * e[6]! +
+      e[8]! * e[8]! +
+      e[9]! * e[9]! +
+      e[10]! * e[10]!
+    _sphere.center.copy(local.center).applyMatrix4(this.matrixWorld)
+    _sphere.radius = local.radius * Math.sqrt(norm2)
+    if (Number.isFinite(_sphere.radius) && !raycaster.ray.intersectsSphere(_sphere)) return
+  }
+  acceleratedRaycast.call(this, raycaster, intersects)
+})
 
 type SceneBvhProps = {
   children?: ReactNode
@@ -78,11 +150,12 @@ export const SceneBvh = forwardRef<Group, SceneBvhProps>(
         if (isSceneBvhExcluded(child)) return
 
         if (child.raycast === Mesh.prototype.raycast) {
-          child.raycast = acceleratedRaycast
+          child.raycast = guardedAcceleratedRaycast
           acceleratedMeshes.add(child)
         }
 
-        if (child.raycast !== acceleratedRaycast) return
+        if (child.raycast !== guardedAcceleratedRaycast && child.raycast !== acceleratedRaycast)
+          return
 
         const geometry = child.geometry
         if (geometry.boundsTree || !hasBvhCompatibleGeometry(geometry)) return
@@ -117,7 +190,7 @@ export const SceneBvh = forwardRef<Group, SceneBvhProps>(
         }
 
         for (const mesh of acceleratedMeshes) {
-          if (mesh.raycast === acceleratedRaycast) {
+          if (mesh.raycast === guardedAcceleratedRaycast) {
             mesh.raycast = Mesh.prototype.raycast
           }
         }

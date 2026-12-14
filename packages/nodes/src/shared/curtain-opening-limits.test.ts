@@ -98,7 +98,7 @@ test('door drag writes no scene history until commit and undoes in one step', ()
   useScene.temporal.getState().clear()
   const preview = createOpeningPropertyPreview<DoorNode>(door.id, openingPropertyPreviewHost)
   for (const width of [1.2, 1.5, 3]) preview.preview({ width })
-  expect(useScene.getState().nodes[door.id]).toBe(door)
+  expect(useScene.getState().nodes[door.id]).toEqual(door)
   expect(getEffectiveNode(door).width).toBeCloseTo(2.04)
   expect(useScene.temporal.getState().pastStates).toHaveLength(0)
   preview.commit({ width: 3 })
@@ -152,7 +152,7 @@ test('cancel and a history-cleared preview cannot be committed by a stale releas
   preview.preview({ height: 2.4 })
   useLiveNodeOverrides.getState().clearAll()
   preview.commit({ height: 2.4 })
-  expect(useScene.getState().nodes[door.id]).toBe(door)
+  expect(useScene.getState().nodes[door.id]).toEqual(door)
 })
 
 test('entry fixed lights stay within the curtain perimeter during placement and resize', () => {

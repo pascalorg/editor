@@ -1,5 +1,5 @@
 import { PERF_OVERLAY_ENABLED } from './gpu-perf'
-import { recordPerfSample } from './perf-tracks'
+import { recordPerfLongTask, setPerfLongTaskObserver } from './perf-long-tasks'
 
 let initialized = false
 
@@ -8,11 +8,13 @@ export function initPerfObservers(): void {
   initialized = true
 
   try {
+    if (!PerformanceObserver.supportedEntryTypes.includes('longtask')) return
     const observer = new PerformanceObserver((list) => {
       for (const entry of list.getEntries()) {
-        recordPerfSample('long-task', entry.duration)
+        recordPerfLongTask(entry)
       }
     })
     observer.observe({ type: 'longtask', buffered: true })
+    setPerfLongTaskObserver(observer)
   } catch {}
 }

@@ -1,7 +1,7 @@
 'use client'
 
 import { type LevelNode, useRegistry } from '@pascal-app/core'
-import { NodeRenderer, useNodeEvents } from '@pascal-app/viewer'
+import { NodeChildren, useNodeEvents } from '@pascal-app/viewer'
 import { useRef } from 'react'
 import type { Group } from 'three'
 
@@ -13,9 +13,7 @@ export const LevelRenderer = ({ node }: { node: LevelNode }) => {
 
   return (
     <group ref={ref} visible={node.visible !== false} {...handlers}>
-      {node.children.map((childId) => (
-        <NodeRenderer key={childId} nodeId={childId} />
-      ))}
+      <NodeChildren ids={node.children ?? []} />
     </group>
   )
 }

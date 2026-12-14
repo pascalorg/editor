@@ -39,29 +39,36 @@ export const itemBatchable: BatchableConfig = {
   settled: (userData) => userData.itemModelSettled === true && userData.itemHasAnimations !== true,
 }
 
+// A robot draws once its description and every mesh read have ended, loaded or not (its renderer
+// publishes `robotSettled`): until then its dirty mark is held, so scene-ready waits for it.
+export const robotBatchable: BatchableConfig = {
+  scope: 'level',
+  settled: (userData) => userData.robotSettled === true,
+}
+
 // Mid-swing openings rebuild per tick off their animation record; the
 // completion dirty mark re-joins them at the settled pose. One built from a
 // script animates its own subtree (its leaves slide through a clip): under a
 // static batch instance the source meshes would move hidden.
 export const doorBatchable: BatchableConfig = {
-  scope: 'wall',
+  scope: 'level',
   excluded: (node) =>
     node.id in useInteractive.getState().doorAnimations || itemClipRegistry.has(node.id),
 }
 
 export const windowBatchable: BatchableConfig = {
-  scope: 'wall',
+  scope: 'level',
   excluded: (node) =>
     node.id in useInteractive.getState().windowAnimations || itemClipRegistry.has(node.id),
 }
 
-/** Imported meshes and blocks build their own geometry per node, rebuilt in place. */
-export const perNodeGeometryBatchable: BatchableConfig = {
-  scope: 'level',
-  batchKey: nodeMeshBatchKey,
-}
-
-/** Parametric furniture that changes only through edits (shelves): its meshes hold still between marks. */
+/** Static parts share immutable geometry across repeats and rebuild only on edits. */
 export const staticBatchable: BatchableConfig = {
   scope: 'level',
+}
+
+/** Turbine vents spin only when `spinSpeed` is non-zero; paused turbines batch statically. */
+export const turbineVentBatchable: BatchableConfig = {
+  scope: 'level',
+  excluded: (node) => Boolean((node as { spinSpeed?: number }).spinSpeed),
 }

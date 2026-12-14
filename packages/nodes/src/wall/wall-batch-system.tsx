@@ -1,20 +1,30 @@
 'use client'
 
 import {
+  type AnyNode,
   type AnyNodeId,
   emitter,
   getLibraryMaterialsVersion,
   sceneRegistry,
+  useLiveNodeOverrides,
+  useLiveTransforms,
   useScene,
   type WallNode,
 } from '@pascal-app/core'
 import {
+  createBatchSettleWindow,
   drainRebuiltWalls,
+  geometryShapeHash,
   getPendingWallRebuildCount,
+  hasActiveLegacyIntentFollowerPreview,
   isIsolationActive,
+  isLegacyIntentFollowerPreviewActive,
   isNodeRevealing,
+  pendingPerfWork,
   SCENE_LAYER,
+  subscribeLegacyIntentFollowerPreview,
   useViewer,
+  type WallMaterialsResolver,
   type WallMode,
   xrayActive,
 } from '@pascal-app/viewer'
@@ -22,6 +32,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import { type Material, Matrix4, Mesh, type Object3D } from 'three'
 import { isSlotPaintPreviewActive } from '../shared/slot-paint'
+import { getWallMaterialsResolver } from './materials-resolver'
 import {
   applyWallBatchGroups,
   buildWallBatch,
@@ -36,13 +47,23 @@ import {
 const MIN_BATCH_WALLS = 8
 // Quiet window after the last wall change before the merge runs.
 const BATCH_SETTLE_MS = 180
+const settleWindow = createBatchSettleWindow(BATCH_SETTLE_MS)
+
+type WallBatchSnapshot = {
+  shapeHash: string
+  matrix: Matrix4
+  materialMapKey: string
+}
 
 type BatchRecord = {
   levelId: string
+  materialKey: string
+  canonical: readonly Material[]
   mesh: Mesh
   batch: WallBatch
   hidden: Set<string>
   nodeIds: string[]
+  snapshots: Map<string, WallBatchSnapshot>
 }
 
 /**
@@ -50,12 +71,12 @@ type BatchRecord = {
  * node.
  *
  * A wall whose own definition changes is marked dirty and leaves its batch on
- * that signal. These four do not go through a node at all — they are viewer
- * toggles and the scene's material library — yet the cutaway pass rebuilds
- * every wall's material set from them, so a merged mesh holding the old set
- * would keep a whole floor looking the way it did before the switch. They
- * change only when someone deliberately flips a switch, so re-sewing the
- * scene on them is cheap.
+ * that signal. These do not go through a node at all — viewer toggles, the
+ * scene's material library and the host's wall materials resolver — yet the
+ * cutaway pass rebuilds every wall's material set from them, so a merged mesh
+ * holding the old set would keep a whole floor looking the way it did before
+ * the switch. They change only when someone deliberately flips a switch, so
+ * re-sewing the scene on them is cheap.
  */
 type AppearanceInputs = {
   shading: unknown
@@ -64,6 +85,7 @@ type AppearanceInputs = {
   sceneTheme: unknown
   materials: object | null
   libraryVersion: number
+  resolver: WallMaterialsResolver | null
 }
 
 const lastAppearance: AppearanceInputs = {
@@ -73,12 +95,14 @@ const lastAppearance: AppearanceInputs = {
   sceneTheme: undefined,
   materials: null,
   libraryVersion: -1,
+  resolver: null,
 }
 
 function appearanceChanged(): boolean {
   const viewer = useViewer.getState()
   const materials = useScene.getState().materials as object
   const libraryVersion = getLibraryMaterialsVersion()
+  const resolver = getWallMaterialsResolver()
 
   if (
     lastAppearance.shading === viewer.shading &&
@@ -86,7 +110,8 @@ function appearanceChanged(): boolean {
     lastAppearance.colorPreset === viewer.colorPreset &&
     lastAppearance.sceneTheme === viewer.sceneTheme &&
     lastAppearance.materials === materials &&
-    lastAppearance.libraryVersion === libraryVersion
+    lastAppearance.libraryVersion === libraryVersion &&
+    lastAppearance.resolver === resolver
   ) {
     return false
   }
@@ -97,6 +122,7 @@ function appearanceChanged(): boolean {
   lastAppearance.sceneTheme = viewer.sceneTheme
   lastAppearance.materials = materials
   lastAppearance.libraryVersion = libraryVersion
+  lastAppearance.resolver = resolver
   return true
 }
 
@@ -236,9 +262,20 @@ export function collectTintedWalls(wallIds: ReadonlySet<string>): Set<string> {
   const hovered = viewer.hoveredId
   if (hovered && wallIds.has(hovered)) tinted.add(hovered)
 
-  // A paint preview spreads past the hovered wall (a room's walls): each one it
-  // repaints has to draw itself, or the merged copy hides the preview.
-  for (const id of wallIds) if (isSlotPaintPreviewActive(id)) tinted.add(id)
+  // A paint preview or transient intent follower preview spreads past selection:
+  // each wall it tints must draw itself, or the merged copy hides the preview.
+  for (const id of wallIds) {
+    if (isSlotPaintPreviewActive(id) || isLegacyIntentFollowerPreviewActive(id)) tinted.add(id)
+  }
+
+  // Live moves and property overrides release the wall immediately so the merged
+  // mesh never shows stale geometry beside the live wall.
+  for (const id of useLiveTransforms.getState().transforms.keys()) {
+    if (wallIds.has(id)) tinted.add(id)
+  }
+  for (const id of useLiveNodeOverrides.getState().overrides.keys()) {
+    if (wallIds.has(id)) tinted.add(id)
+  }
 
   return tinted
 }
@@ -340,6 +377,52 @@ function unbatchedWallCount(
 
 const localMatrix = new Matrix4()
 const rootInverse = new Matrix4()
+const MATRIX_EPS = 1e-6
+
+function sameMatrix(a: Matrix4, b: Matrix4): boolean {
+  const ae = a.elements
+  const be = b.elements
+  for (let i = 0; i < 16; i++) {
+    if (Math.abs(ae[i]! - be[i]!) > MATRIX_EPS) return false
+  }
+  return true
+}
+
+function encodeMaterialMap(
+  materials: readonly Material[],
+  canonical: readonly Material[],
+): string | null {
+  let out = ''
+  for (let i = 0; i < materials.length; i++) {
+    const material = materials[i]!
+    if (material.transparent) return null
+    const index = canonical.indexOf(material)
+    if (i > 0) out += ','
+    out += index < 0 ? '_' : String(index)
+  }
+  return out
+}
+
+function wallMatchesBatch(record: BatchRecord, nodeId: string, node: AnyNode | undefined): boolean {
+  if (node?.type !== 'wall' || node.visible === false || node.wallType === 'curtain') return false
+  const snapshot = record.snapshots.get(nodeId)
+  if (!snapshot) return false
+  const mesh = sceneRegistry.nodes.get(nodeId) as Mesh | undefined
+  if (!mesh?.visible || mesh.userData.wallHidden === true) return false
+  if (!mesh.geometry?.getAttribute('position')) return false
+  const materials = mesh.material
+  if (!Array.isArray(materials) || materials.length === 0) return false
+  if (materialSetKey(canonicalWallMaterials(mesh, materials)) !== record.materialKey) return false
+  if (encodeMaterialMap(materials, record.canonical) !== snapshot.materialMapKey) return false
+  if (geometryShapeHash(mesh.geometry) !== snapshot.shapeHash) return false
+  const root = sceneRegistry.nodes.get(record.levelId) as Object3D | undefined
+  if (!root) return false
+  root.updateWorldMatrix(true, false)
+  mesh.updateWorldMatrix(true, false)
+  rootInverse.copy(root.matrixWorld).invert()
+  localMatrix.multiplyMatrices(rootInverse, mesh.matrixWorld)
+  return sameMatrix(localMatrix, snapshot.matrix)
+}
 
 function mergeLevel(levelId: string, excludedNodeIds: ReadonlySet<string> = EMPTY_IDS) {
   disposeLevelBatches(levelId)
@@ -352,16 +435,23 @@ function mergeLevel(levelId: string, excludedNodeIds: ReadonlySet<string> = EMPT
 
   const records: BatchRecord[] = []
 
-  for (const candidates of collectWallBatchCandidates(levelId, excludedNodeIds).values()) {
+  for (const [materialKey, candidates] of collectWallBatchCandidates(levelId, excludedNodeIds)) {
     if (candidates.length < MIN_BATCH_WALLS) continue
 
     const canonical = canonicalWallMaterials(candidates[0]!.mesh, candidates[0]!.materials)
+    const snapshots = new Map<string, WallBatchSnapshot>()
     const sources = candidates.map((candidate) => {
       candidate.mesh.updateWorldMatrix(true, false)
+      const matrix = localMatrix.multiplyMatrices(rootInverse, candidate.mesh.matrixWorld).clone()
+      snapshots.set(candidate.nodeId, {
+        shapeHash: geometryShapeHash(candidate.mesh.geometry),
+        matrix,
+        materialMapKey: encodeMaterialMap(candidate.materials, canonical) ?? '',
+      })
       return {
         nodeId: candidate.nodeId,
         geometry: candidate.mesh.geometry,
-        matrix: localMatrix.multiplyMatrices(rootInverse, candidate.mesh.matrixWorld).clone(),
+        matrix,
         materialIndexMap: candidate.materials.map((material) => {
           const index = canonical.indexOf(material)
           return index < 0 ? undefined : index
@@ -375,6 +465,7 @@ function mergeLevel(levelId: string, excludedNodeIds: ReadonlySet<string> = EMPT
     const mesh = new Mesh(batch.geometry, canonical)
     mesh.name = 'wall-batch'
     mesh.userData.pascalExport = 'strip'
+    mesh.userData.shadowBoundsSource = false
     mesh.castShadow = true
     mesh.receiveShadow = true
     mesh.matrixAutoUpdate = false
@@ -383,10 +474,13 @@ function mergeLevel(levelId: string, excludedNodeIds: ReadonlySet<string> = EMPT
 
     const record: BatchRecord = {
       levelId,
+      materialKey,
+      canonical,
       mesh,
       batch,
       hidden: new Set(),
       nodeIds: candidates.map((candidate) => candidate.nodeId),
+      snapshots,
     }
     records.push(record)
 
@@ -402,8 +496,30 @@ function mergeLevel(levelId: string, excludedNodeIds: ReadonlySet<string> = EMPT
 export const WallBatchSystem = () => {
   const invalidate = useThree((state) => state.invalidate)
   const wakeRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => pendingBatch.set(false), [])
 
   useFrame(() => runBatchFrame(invalidate, wakeRef), 5)
+  useEffect(
+    () =>
+      subscribeLegacyIntentFollowerPreview((nodeId, active) => {
+        const record = batchByNode.get(nodeId)
+        if (active) {
+          if (record) {
+            staleLevels.add(record.levelId)
+            releaseWall(nodeId)
+            invalidate()
+          }
+          return
+        }
+        const node = useScene.getState().nodes[nodeId as AnyNodeId]
+        const levelId = record?.levelId ?? (node?.type === 'wall' ? node.parentId : null)
+        if (levelId) {
+          staleLevels.add(levelId)
+          invalidate()
+        }
+      }),
+    [invalidate],
+  )
   useEffect(
     () =>
       useViewer.subscribe((state, previous) => {
@@ -460,6 +576,7 @@ export const WallBatchSystem = () => {
 
   useEffect(
     () => () => {
+      pendingBatch.set(false)
       if (wakeRef.current) clearTimeout(wakeRef.current)
       for (const levelId of [...batchesByLevel.keys()]) disposeLevelBatches(levelId)
       changedWalls.clear()
@@ -491,7 +608,29 @@ export const WallBatchSystem = () => {
  * "did this wall move" on its own, and the per-frame cost is the size of the
  * dirty set rather than the size of the floor.
  */
+const pendingBatch = pendingPerfWork('wall-batches')
+
 export function runBatchFrame(
+  invalidate: () => void,
+  wakeRef: { current: ReturnType<typeof setTimeout> | null },
+) {
+  let succeeded = false
+  try {
+    runBatchFrameImpl(invalidate, wakeRef)
+    succeeded = true
+  } finally {
+    const pending = succeeded && !batchingSuspended && staleLevels.size > 0
+    pendingBatch.set(pending)
+    if (!pending && getPendingWallRebuildCount() === 0 && useScene.getState().dirtyNodes.size === 0)
+      settleWindow.drained()
+    if (!pending && wakeRef.current) {
+      clearTimeout(wakeRef.current)
+      wakeRef.current = null
+    }
+  }
+}
+
+function runBatchFrameImpl(
   invalidate: () => void,
   wakeRef: { current: ReturnType<typeof setTimeout> | null },
 ) {
@@ -499,15 +638,36 @@ export function runBatchFrame(
   const nodes = useScene.getState().nodes
 
   // Walls the wall system rebuilt: it clears each mark as it goes, so by the
-  // time this runs the store no longer names them.
-  drainRebuiltWalls(changedWalls)
-  // Walls still marked: the wall system deferred them to a later frame (a
-  // progressive import) or their mesh had not mounted yet.
-  for (const nodeId of useScene.getState().dirtyNodes) {
-    if (wallIds.has(nodeId)) changedWalls.add(nodeId)
+  // time this runs the store no longer names them. Keep an already-batched wall
+  // in its batch when the rebuild produced the same geometry shape, transform,
+  // materials and visibility.
+  const rebuiltWalls = new Set<string>()
+  drainRebuiltWalls(rebuiltWalls)
+  for (const nodeId of rebuiltWalls) {
+    const record = batchByNode.get(nodeId)
+    if (record && wallMatchesBatch(record, nodeId, nodes[nodeId as AnyNodeId])) continue
+    changedWalls.add(nodeId)
   }
 
   let changed = changedWalls.size > 0
+
+  // Walls still marked: the wall system deferred them to a later frame (progressive
+  // rebuild) or their mesh has not mounted yet. Keep the settle window open while
+  // they drain, without releasing an already-batched wall whose mesh still matches
+  // its batch.
+  for (const nodeId of useScene.getState().dirtyNodes) {
+    if (!wallIds.has(nodeId)) continue
+    changed = true
+    const record = batchByNode.get(nodeId)
+    const node = nodes[nodeId as AnyNodeId]
+    if (!record) {
+      if (node?.type === 'wall' && node.parentId) staleLevels.add(node.parentId)
+      continue
+    }
+    if (!wallMatchesBatch(record, nodeId, node)) {
+      changedWalls.add(nodeId)
+    }
+  }
 
   for (const nodeId of changedWalls) {
     const record = batchByNode.get(nodeId)
@@ -621,8 +781,14 @@ export function runBatchFrame(
   // are deferred to the wall system's trailing-edge flush, and those rebuilds
   // land after the drag's last dirty mark. Waiting on its queue — not just on
   // a clock — is what keeps a re-sewn floor in step with the walls it copies.
+  const previewing =
+    viewer.inputDragging ||
+    useLiveNodeOverrides.getState().overrides.size > 0 ||
+    useLiveTransforms.getState().transforms.size > 0 ||
+    hasActiveLegacyIntentFollowerPreview()
+  const settleMs = settleWindow.delay(previewing)
   const settled =
-    !changed && getPendingWallRebuildCount() === 0 && now - lastWallChangeAtMs >= BATCH_SETTLE_MS
+    !changed && getPendingWallRebuildCount() === 0 && now - lastWallChangeAtMs >= settleMs
 
   if (!settled) {
     // The canvas renders on demand, so nothing would bring us back once the
@@ -631,7 +797,7 @@ export function runBatchFrame(
     wakeRef.current = setTimeout(() => {
       wakeRef.current = null
       invalidate()
-    }, BATCH_SETTLE_MS + 20)
+    }, settleMs + 20)
     return
   }
 
@@ -652,5 +818,5 @@ export function runBatchFrame(
   wakeRef.current = setTimeout(() => {
     wakeRef.current = null
     invalidate()
-  }, BATCH_SETTLE_MS + 20)
+  }, settleMs + 20)
 }

@@ -197,10 +197,23 @@ test('migration removes only explicit wall heights equal to footprint following'
     wall_lift0_0: { ...nodes.wall_lift0_0, height: 2.95 },
     wall_lift0_1: { ...nodes.wall_lift0_1, height: 1.7 },
   } as Record<string, AnyNode>
-  const first = reconcileStructureOnLoad(old).nodes
+  // Saved before base plates existed: the load creates the plate from legacy data.
+  const { [plate.id]: _plate, ...savedWithoutPlate } = old
+  const first = reconcileStructureOnLoad(old, savedWithoutPlate).nodes
   expect(first.wall_lift0_0).not.toHaveProperty('height')
   expect(first.wall_lift0_1).toHaveProperty('height', 1.7)
   expect(reconcileStructureOnLoad(first).nodes).toEqual(first)
+})
+
+test('a scene saved with its base plates keeps authored wall heights on load', () => {
+  const nodes = scene()
+  const plate = base(nodes)
+  const saved = {
+    ...nodes,
+    [plate.id]: { ...plate, floorHeight: 0.55 },
+    wall_lift0_0: { ...nodes.wall_lift0_0, height: 2.95 },
+  } as Record<string, AnyNode>
+  expect(reconcileStructureOnLoad(saved).nodes.wall_lift0_0).toHaveProperty('height', 2.95)
 })
 
 test('a rotated custom roof follows its segment footprint even when its origin is outside the house', () => {
@@ -536,4 +549,45 @@ test('a floor extended over an unraised shed raises its walls to meet it, not it
   )
   // With nothing above it, the shed keeps its own storey height.
   expect(getWallPlaneTop(shedWall, shedWall.parentId!, raised)).toBe(3)
+})
+
+test('floorConstructionLift does not serve stale base-slab memo after in-place mutation of an unversioned record', () => {
+  const level = LevelNode.parse({ id: 'level_mut_lift', level: 0, height: 3 })
+  const wallA = WallNode.parse({
+    id: 'wall_mut_a',
+    parentId: level.id,
+    start: [1, 1],
+    end: [3, 1],
+  })
+  const wallB = WallNode.parse({
+    id: 'wall_mut_b',
+    parentId: level.id,
+    start: [1, 2],
+    end: [3, 2],
+  })
+  const nodes: Record<string, AnyNode> = {
+    [level.id]: level,
+    [wallA.id]: wallA,
+    [wallB.id]: wallB,
+  }
+  expect(floorConstructionLift(nodes, wallA)).toBe(0)
+
+  const baseSlab = SlabNode.parse({
+    id: 'slab_mut_base',
+    parentId: level.id,
+    plateRole: 'base',
+    floorHeight: 1.05,
+    referenceFloorElevation: 0.05,
+    polygon: [
+      [0, 0],
+      [5, 0],
+      [5, 5],
+      [0, 5],
+    ],
+  })
+  nodes[baseSlab.id] = baseSlab
+
+  expect(floorConstructionLift(nodes, wallB)).toBeCloseTo(1)
+  expect(floorConstructionLift(nodes, wallA)).toBeCloseTo(1)
+  expect(floorConstructionLift({ ...nodes }, wallB)).toBeCloseTo(1)
 })

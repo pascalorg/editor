@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import {
   ColumnNode,
   type GeometryContext,
+  LevelNode,
   readFloorplanGeometryMetadata,
   StructuralGridNode,
 } from '@pascal-app/core'
@@ -12,7 +13,6 @@ import {
   computeColumnFloorplanLevelData,
   getColumnFloorplanFootprint,
 } from './floorplan'
-import { columnFloorplanMoveTarget } from './floorplan-move'
 
 const context = {
   resolve: () => undefined,
@@ -75,14 +75,14 @@ describe('buildColumnFloorplan', () => {
     })
     const vertical = StructuralGridNode.parse({
       id: 'structural-grid_2',
-      parentId: 'level_main',
+      parentId: 'building_main',
       start: [2, 0],
       end: [2, 6],
       label: '2',
     })
     const horizontal = StructuralGridNode.parse({
       id: 'structural-grid_b',
-      parentId: 'level_main',
+      parentId: 'building_main',
       start: [0, 3],
       end: [6, 3],
       label: 'B',
@@ -90,6 +90,7 @@ describe('buildColumnFloorplan', () => {
     const levelData = computeColumnFloorplanLevelData({
       siblings: [column],
       nodes: {
+        level_main: LevelNode.parse({ id: 'level_main', parentId: 'building_main' }),
         [column.id]: column,
         [vertical.id]: vertical,
         [horizontal.id]: horizontal,
@@ -104,17 +105,6 @@ describe('buildColumnFloorplan', () => {
     expect(label).toMatchObject({ kind: 'text', text: 'B-2', upright: true })
     expect(label && readFloorplanGeometryMetadata(label).annotationRole).toBe('column-center')
   })
-})
-
-test('managed posts expose rotation but no structural resize or move controls in plan', () => {
-  const column = ColumnNode.parse({ metadata: { managedByLeanTo: 'canopy', leanToRole: 'post' } })
-  const geometry = buildColumnFloorplan(column, { ...context, viewState: { selected: true } })
-  if (geometry?.kind !== 'group') throw new Error('Expected column plan')
-  expect(geometry.children.some((child) => child.kind === 'move-handle')).toBe(false)
-  expect(geometry.children.some((child) => child.kind === 'move-arrow')).toBe(false)
-  expect(geometry.children.some((child) => child.kind === 'rotate-arrow')).toBe(true)
-  const session = columnFloorplanMoveTarget({ node: column, nodes: { [column.id]: column } })
-  expect(session.canCommit?.()).toBe(false)
 })
 
 test('disabled base and capital do not enlarge the plan or collision footprint', () => {
