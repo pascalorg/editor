@@ -7,6 +7,7 @@ import {
   type ParametricDescriptor,
   useScene,
 } from '@pascal-app/core'
+import { HedgeBodyColorControl } from './body-color-control'
 import { HedgeLeafDensityControl } from './leaf-density-control'
 import { HedgeLeafDirectionControl } from './leaf-direction-control'
 import { HedgeSpeciesControl } from './species-control'
@@ -66,6 +67,7 @@ export const hedgeParametrics: ParametricDescriptor<HedgeNode> = {
           visibleIf: (n) => hedgePlantOf(n.species) !== 'default',
         },
         { key: 'leafColor', label: 'Leaf color', kind: 'color' },
+        { key: 'bodyColor', kind: 'custom', component: HedgeBodyColorControl },
         {
           key: 'colorVariation',
           label: 'Color variation',

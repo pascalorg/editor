@@ -29,6 +29,7 @@ import { hedgeDefinition } from './definition'
 import { buildHedgeFloorplan } from './floorplan'
 import { hedgeFloorplanMoveTarget } from './floorplan-move'
 import { buildHedgeGeometry } from './geometry'
+import { clearHedgeProbes, hedgeGeometryKey } from './ground-probe'
 import { buildHedge } from './hedge-mesh'
 import { HEDGE_LEAF_ATLAS_WEBP } from './leaf-atlas-data'
 import { hedgeCardMaterial, hedgeMaterial } from './material'
@@ -610,7 +611,7 @@ describe('the hedge definition', () => {
     expect(HedgeNode.parse({ id: 'hedge_x', ...hedgeDefinition.defaults() }).path).toHaveLength(2)
   })
 
-  test('its panel edits height, width, profile, clip, seed, species, colour variation, stilts and edging, and offers Randomise', () => {
+  test('its panel edits height, width, profile, clip, seed, species, body colour, colour variation, stilts and edging, and offers Randomise', () => {
     expect(hedgeParametrics.groups.flatMap((g) => g.fields.map((f) => f.key))).toEqual([
       'height',
       'width',
@@ -624,6 +625,7 @@ describe('the hedge definition', () => {
       'leafDensity',
       'leafTilt',
       'leafColor',
+      'bodyColor',
       'colorVariation',
       'stilts',
       'trunkHeight',
@@ -840,6 +842,55 @@ describe('the ground under a hedge', () => {
     expect(hedgesOnChangedGround(scene({ [otherSlab.id]: otherSlab }), first.parts).dirty).toEqual([
       other.id,
     ])
+  })
+
+  test('a Site edit that leaves the ground under a hedge alone keeps its meshes', () => {
+    const contextOf = (nodes: Record<string, AnyNode>) =>
+      ({
+        sceneNodes: nodes,
+        parent: nodes[site.id],
+        resolve: (id: AnyNodeId) => nodes[id],
+      }) as never
+    // As the geometry system builds: the key first, then the build under it.
+    const build = (nodes: Record<string, AnyNode>) => {
+      const key = hedgeGeometryKey(node, contextOf(nodes))
+      buildHedgeGeometry(node, contextOf(nodes))
+      return key
+    }
+    try {
+      clearHedgeProbes()
+      const first = build(scene())
+      expect(hedgeGeometryKey(node, contextOf(scene()))).toBe(first)
+      // A slab elsewhere on the Site, away from the hedge: the same key, nothing rebuilt.
+      const away = SlabNode.parse({
+        id: 'slab_away',
+        parentId: level.id,
+        polygon: [
+          [40, 40],
+          [44, 40],
+          [44, 44],
+          [40, 44],
+        ],
+        elevation: 0.4,
+      })
+      const withAway = scene({
+        [away.id]: away,
+        [level.id]: { ...level, children: [slab.id, away.id] } as AnyNode,
+      })
+      expect(hedgeGeometryKey(node, contextOf(withAway))).toBe(first)
+      // The slab the hedge crosses raised: a new key, kept by the build that follows.
+      const raised = scene({ [slab.id]: { ...slab, elevation: 1.2 } as AnyNode })
+      const second = build(raised)
+      expect(second).not.toBe(first)
+      expect(hedgeGeometryKey(node, contextOf(raised))).toBe(second)
+      // Its own fields changed: a new key, but its name alone does not.
+      expect(hedgeGeometryKey({ ...node, name: 'Front hedge' }, contextOf(raised))).toBe(second)
+      expect(hedgeGeometryKey({ ...node, height: node.height + 0.2 }, contextOf(raised))).not.toBe(
+        second,
+      )
+    } finally {
+      clearHedgeProbes()
+    }
   })
 
   test('a stored single-grid ground edit rebuilds only hedges on that Site', () => {

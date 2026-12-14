@@ -369,6 +369,11 @@ export const TREE_POINT_NOTATION_CASES: {
  */
 export const NOT_LENGTHS = new Set([
   'add_hedge.clip',
+  'add_hedge.colorVariation',
+  'add_hedge.leafDensity',
+  'add_hedge.leafTilt',
+  'add_hedge.leafLean',
+  'add_hedge.leafWander',
   'add_planting.plants[].share',
   'add_rock.weathering',
   'add_rock.moss',

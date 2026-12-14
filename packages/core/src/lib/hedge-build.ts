@@ -171,6 +171,7 @@ export function planHedge(node: HedgeNode, ground: GroundRead): HedgePlan {
     species,
     leafSize: node.leafSize,
     leafColor: node.leafColor,
+    bodyColor: node.bodyColor,
     colorVariation: node.colorVariation,
     leafDensity: node.leafDensity,
     ...hedgeLeafDirectionOf(species, node),

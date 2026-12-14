@@ -98,6 +98,14 @@ export const addHedgeTool = {
       .regex(/^#[0-9a-fA-F]{6}$/)
       .optional()
       .describe('Leaf colour as #rrggbb (default #4c8a32).'),
+    bodyColor: z
+      .string()
+      .regex(/^#[0-9a-fA-F]{6}$/)
+      .nullable()
+      .optional()
+      .describe(
+        'Colour of the body seen between the leaves, #rrggbb. Left out, a shade of the leaf colour that follows it; null goes back to that.',
+      ),
     colorVariation: z
       .number()
       .min(0)

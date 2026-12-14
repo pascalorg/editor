@@ -1344,9 +1344,10 @@ export type NodeDefinition<S extends ZodObject<any>> = {
    * this the boards needlessly remount and any pointer hover churns
    * (enter/leave) as the meshes are swapped. Must NOT be set for kinds with
    * neighbour-dependent geometry (e.g. wall/fence miters via `ctx`), whose
-   * inputs aren't captured by the node alone.
+   * inputs aren't captured by the node alone — unless the key itself reads
+   * them from `ctx`, the same context the build is handed.
    */
-  geometryKey?: (node: z.infer<S>) => string
+  geometryKey?: (node: z.infer<S>, ctx: GeometryContext) => string
   /** Child kinds whose live overrides affect this node’s generated geometry. */
   geometryChildTypes?: readonly string[]
   /**

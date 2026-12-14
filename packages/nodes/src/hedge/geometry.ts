@@ -1,12 +1,7 @@
-import {
-  type GeometryContext,
-  type HedgeMesh,
-  type HedgeNode,
-  resolveSiteGround,
-} from '@pascal-app/core'
+import type { GeometryContext, HedgeMesh, HedgeNode } from '@pascal-app/core'
 import { BufferAttribute, BufferGeometry, DoubleSide, Group, Mesh } from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
-import { siteContextNodes } from '../shared/site-context'
+import { hedgeGround, recordHedgeBuild, recordingGround } from './ground-probe'
 import { buildHedge } from './hedge-mesh'
 import { hedgeCardMaterial, hedgeMaterial, hedgePlainCardMaterial } from './material'
 
@@ -44,8 +39,9 @@ export function buildHedgeGeometry(
 ): Group {
   const group = new Group()
   group.name = 'hedge-geometry'
-  const ground = resolveSiteGround(hedge.parentId, siteContextNodes(hedge, ctx))
-  const { plan, meshes } = buildHedge(hedge, ground)
+  const ground = recordingGround(hedgeGround(hedge, ctx))
+  const { plan, meshes } = buildHedge(hedge, ground.read)
+  recordHedgeBuild(hedge, ground.probe)
   if (!textures)
     plain ??= new MeshStandardNodeMaterial({ color: '#b9c4ae', roughness: 0.95, side: DoubleSide })
   meshes.forEach((data, index) => {

@@ -273,9 +273,13 @@ export const GeometrySystem = () => {
       // a theme / shading change — which re-dirties every geometry node — is
       // never skipped. This kills the board remount + pointer enter/leave
       // churn when an item reparents onto a shelf.
+      const parentId = (node.parentId ?? null) as AnyNodeId | null
+      const key: BatchKey = `${node.type}::${parentId ?? ''}`
+      const levelData = levelDataByBatch.get(key)
+      const ctx = buildGeometryContext(effectiveNode, nodes, levelData, sceneMaterials)
       if (def.geometryKey) {
         const childLiveOverrideKey = liveChildOverrideKey(node)
-        const builtKey = `${shading}|${textures}|${colorPreset}|${sceneTheme}|${def.geometryKey(effectiveNode)}|${childLiveOverrideKey}`
+        const builtKey = `${shading}|${textures}|${colorPreset}|${sceneTheme}|${def.geometryKey(effectiveNode, ctx)}|${childLiveOverrideKey}`
         if (shouldReuseGeometryBuild(builtGeometryKeyRef.current, id, group, builtKey)) {
           liveBuildIds.current.delete(id as AnyNodeId)
           if (dirtyNodes.has(id)) clearDirty(id as AnyNodeId)
@@ -284,11 +288,6 @@ export const GeometrySystem = () => {
           continue
         }
       }
-
-      const parentId = (node.parentId ?? null) as AnyNodeId | null
-      const key: BatchKey = `${node.type}::${parentId ?? ''}`
-      const levelData = levelDataByBatch.get(key)
-      const ctx = buildGeometryContext(effectiveNode, nodes, levelData, sceneMaterials)
 
       // The builder is typed against the kind's specific node — at the
       // generic system level we lose that refinement, so the cast lands

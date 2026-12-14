@@ -202,7 +202,11 @@ function useHedgePointEditing(id: HedgeNode['id'], screenDistance: ScreenDistanc
         state.session?.clear()
         state.session = null
         state.generation++
-        if (state.mounted) invalidate()
+        snap.current.dragged = null
+        if (state.mounted) {
+          setTarget(null)
+          invalidate()
+        }
       },
       stale: () => useScene.getState().nodes[node.id]?.type !== 'hedge',
     })
@@ -288,6 +292,8 @@ type MidpointRenderProps = Parameters<NonNullable<PolygonEditorProps['renderMidp
 const NO_RAYCAST = () => null
 const POINT_RADIUS = 0.14
 const MIDPOINT_RADIUS = 0.09
+/** The dragged point and the one it rests on, while letting go would make them one. */
+const MERGE_COLOR = '#22c55e'
 /** How far past an end of an open hedge, on screen, its plus button floats. */
 const EXTEND_OFFSET_PX = 30
 const endOnScreen = new Vector3()
@@ -304,6 +310,7 @@ function HedgePointHandle({
   position: [x, y, z],
   radius,
   highlighted,
+  merging,
   secondary,
   passive,
 }: {
@@ -317,13 +324,15 @@ function HedgePointHandle({
   position: [number, number, number]
   radius: number
   highlighted: boolean
+  /** This point and another are about to become one: drawn green. */
+  merging?: boolean
   secondary?: boolean
   /** Shown while another point is dragged, as a place to aim for; it takes no pointer. */
   passive?: boolean
 }) {
   const stem = y + height / 2
   const top = lift + stem
-  const color = highlighted ? ARROW_HOVER_COLOR : ARROW_COLOR
+  const color = merging ? MERGE_COLOR : highlighted ? ARROW_HOVER_COLOR : ARROW_COLOR
   return (
     <group>
       <mesh position={[x, lift + stem / 2, z]} raycast={NO_RAYCAST} renderOrder={1009}>
@@ -470,6 +479,7 @@ function HedgePointEditor({ hedge }: { hedge: HedgeNode }) {
             height={props.height}
             highlighted={props.isHovered || props.isDragging || props.index === snapTarget}
             lift={liftAt(props.position[0], props.position[2])}
+            merging={snapTarget !== null && (props.isDragging || props.index === snapTarget)}
             passive={props.isPassive}
             position={props.position}
             radius={POINT_RADIUS}

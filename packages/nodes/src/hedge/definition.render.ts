@@ -3,6 +3,7 @@ import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildHedgeFloorplan } from './floorplan'
 import { buildHedgeGeometry } from './geometry'
+import { hedgeGeometryKey } from './ground-probe'
 
 /**
  * Hedge: a planted run along a line on the Site's ground. Its form is derived from its line, its
@@ -42,6 +43,8 @@ export const hedgeRenderDefinition: NodeRenderDefinition<typeof HedgeNode> & { k
     surfaces: { hosting: false },
   },
   geometry: buildHedgeGeometry,
+  // A Site edit dirties every hedge on it; one the edit leaves standing as it was keeps its meshes.
+  geometryKey: hedgeGeometryKey,
   geometryChildTypes: [],
   floorplan: buildHedgeFloorplan,
   floorplanScope: 'site',

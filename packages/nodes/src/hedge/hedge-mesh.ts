@@ -15,6 +15,7 @@ import {
   type HedgeMesh,
   type HedgeNode,
   type HedgePlan,
+  type HedgePlant,
   type HedgeProfile,
   hashSeed,
   hedgeBudgetOf,
@@ -460,6 +461,35 @@ function writeCard(
   writeTriangle(out, a, d, e)
 }
 
+/**
+ * The body's own colour, linear, when the hedge sets none: its leaf colour in shade, still
+ * shaded inside but not the near-black gaps of the first generator. A plant of dense sprays
+ * fills the shade between them toward its leaves.
+ */
+export function hedgeBodyShade(leafColor: string, species: HedgePlant): Rgb {
+  const [r, g, b] = linearColor(leafColor)
+  const shade: Rgb = [r * 0.34, g * 0.32, b * 0.4]
+  const foliage = HEDGE_FOLIAGE[species]
+  if (foliage.spray <= 1) return shade
+  return [
+    mix(shade[0], r * 0.5, foliage.velvet),
+    mix(shade[1], g * 0.5, foliage.velvet),
+    mix(shade[2], b * 0.5, foliage.velvet),
+  ]
+}
+
+/** A linear colour as `#rrggbb`, the inverse of `linearColor` near enough for a picker. */
+export function hexOfLinear([r, g, b]: Rgb): string {
+  const channel = (c: number) => {
+    const v = Math.min(1, Math.max(0, c))
+    const s = v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055
+    return Math.round(s * 255)
+      .toString(16)
+      .padStart(2, '0')
+  }
+  return `#${channel(r)}${channel(g)}${channel(b)}`
+}
+
 function buildRun(
   input: HedgeFormInput,
   run: HedgeFootRun,
@@ -475,9 +505,10 @@ function buildRun(
   const section = sectionOf(input, columns)
   const profileBatter = PROFILES[input.profile].batter
   const palette = foliagePalette(input.leafColor)
-  // Still shaded inside, but not the near-black gaps of the first generator.
-  palette.shade = [palette.mid[0] * 0.34, palette.mid[1] * 0.32, palette.mid[2] * 0.4]
-  // A plant spreads its leaf tones wider or narrower, and a dense one fills the shade between them.
+  palette.shade = input.bodyColor
+    ? linearColor(input.bodyColor)
+    : hedgeBodyShade(input.leafColor, input.species)
+  // A plant spreads its leaf tones wider or narrower.
   // Which way its leaves point is the hedge's own, where it sets it (`hedgeLeafDirectionOf`).
   const foliage: HedgeFoliage = {
     ...HEDGE_FOLIAGE[input.species],
@@ -494,11 +525,6 @@ function buildRun(
           (palette.mid[k] as number) +
             ((tone[k] as number) - (palette.mid[k] as number)) * foliage.contrast,
         )
-    palette.shade = [
-      mix(palette.shade[0], palette.mid[0] * 0.5, foliage.velvet),
-      mix(palette.shade[1], palette.mid[1] * 0.5, foliage.velvet),
-      mix(palette.shade[2], palette.mid[2] * 0.5, foliage.velvet),
-    ]
   }
   const fresh = linearColor(foliage.fresh)
   // A plant with cards shows its sprig's own colours, turned by however far its leaf colour has
@@ -816,12 +842,10 @@ function buildRun(
         const count = leafCount[i * (columns - 1) + j] as number
         if (!count) continue
         const random = randomStream(hashSeed(seed, runIndex, i, j))
-        const corners = [
-          (i * columns + j) * 3,
-          (i * columns + j + 1) * 3,
-          (next * columns + j + 1) * 3,
-          (next * columns + j) * 3,
-        ] as const
+        const c0 = (i * columns + j) * 3
+        const c1 = (i * columns + j + 1) * 3
+        const c2 = (next * columns + j + 1) * 3
+        const c3 = (next * columns + j) * 3
         // Plain foliage stands leaf by leaf; a plant's grows a shoot at a time, its leaves along it.
         // A card is a whole spray, counted as one leaf.
         const step = sprays && !cards ? foliage.spray : 1
@@ -831,16 +855,19 @@ function buildRun(
             random(),
             j === 0 ? 0.2 + 0.8 * random() : j === columns - 2 ? 0.8 * random() : random(),
           ]
-          const weights = [(1 - u) * (1 - v), (1 - u) * v, u * v, u * (1 - v)]
-          const point: Rgb = [0, 0, 0]
-          const normal: Rgb = [0, 0, 0]
-          corners.forEach((corner, c) => {
-            const weight = weights[c] as number
-            for (let axis = 0; axis < 3; axis++) {
-              point[axis] = (point[axis] as number) + (points[corner + axis] as number) * weight
-              normal[axis] = (normal[axis] as number) + (normals[corner + axis] as number) * weight
-            }
-          })
+          // The cell's four corners, weighted; summed in corner order from 0, as always.
+          const w0 = (1 - u) * (1 - v)
+          const w1 = (1 - u) * v
+          const w2 = u * v
+          const w3 = u * (1 - v)
+          const blend = (from: Float64Array, axis: number) =>
+            0 +
+            (from[c0 + axis] as number) * w0 +
+            (from[c1 + axis] as number) * w1 +
+            (from[c2 + axis] as number) * w2 +
+            (from[c3 + axis] as number) * w3
+          const point: Rgb = [blend(points, 0), blend(points, 1), blend(points, 2)]
+          const normal: Rgb = [blend(normals, 0), blend(normals, 1), blend(normals, 2)]
           const d =
             Math.sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]) || 1
           normal[0] /= d
