@@ -219,7 +219,6 @@ export class IfcBuilder {
     return { wall, placement }
   }
 
-
   /**
    * A stair with one decomposed IfcStairFlight. `withBody: false` authors the
    * flight with no representation, the way many exporters write the steps on
