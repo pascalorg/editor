@@ -10,7 +10,13 @@ import {
   type WindowStyle,
 } from '../building/opening-style-presets'
 import { wallOpeningOf } from '../building/wall-opening-of'
-import { doorFacing, doorWallEnvelope, wallEnvelopeUnderTop } from '../building/wall-openings'
+import {
+  doorFacing,
+  doorWallEnvelope,
+  envelopeReach,
+  wallEnvelopeUnderTop,
+  wallOpeningMargin,
+} from '../building/wall-openings'
 import {
   NEW_WINDOW_FRAME_THICKNESS,
   windowTakesStyle,
@@ -1141,21 +1147,43 @@ export function authorScene(
           )
           return
         }
-        // Parts on the wall face over the cutout (leaves lapping the head, their rail, an operator
-        // box) need the wall up to their top,
-        // over the rail it runs along.
-        if (o.kind === 'door') {
-          const top = wallEnvelopeUnderTop(
-            node,
-            draft,
-            compiled
-              ? [{ left: -size.width / 2, right: size.width / 2, bottom: 0, top: size.height }]
-              : doorWallEnvelope({ ...door, leafCount: o.leaves } as Parameters<
-                  typeof doorWallEnvelope
-                >[0]),
-            o.along,
-            o.sill,
+        // The leaf count a door is written with: its own, or the first its style allows.
+        const allowed = wallOpeningOf(o.kind)?.leafCounts?.({
+          doorType: o.type,
+          slidingStyle: o.slidingStyle,
+        })
+        const leaves =
+          allowed && !(o.leaves && allowed.counts.includes(o.leaves)) ? allowed.counts[0] : o.leaves
+        // What the opening takes on its wall: its cutout and, for a face-mounted door, the rail
+        // and parked leaves it runs along the face past it, which stay between the wall's ends.
+        const parts =
+          wallOpeningOf(o.kind)?.faceBand && !compiled
+            ? doorWallEnvelope({
+                ...door,
+                ...(leaves ? { leafCount: leaves } : {}),
+              } as Parameters<typeof doorWallEnvelope>[0])
+            : [{ left: -size.width / 2, right: size.width / 2, bottom: 0, top: size.height }]
+        const reach = envelopeReach(parts)
+        // A face band keeps off a curtain wall's frame, as add_door has it; a cutout alone keeps
+        // the check it had.
+        const band = parts.length > 1
+        const margin = band ? wallOpeningMargin(node) : 0
+        if (reach.right - reach.left > length - 2 * margin + 0.01) {
+          defect(
+            id,
+            'opening_wider_than_wall',
+            `${o.kind} ${width.toFixed(2)} m wide on a ${length.toFixed(2)} m wall, ${(reach.right - reach.left).toFixed(2)} m along it with the leaves it parks on the wall face.`,
           )
+          return
+        }
+        const centre = Math.min(
+          Math.max(o.along, margin - reach.left),
+          length - margin - reach.right,
+        )
+        // Parts on the wall face over the cutout (leaves lapping the head, their rail, an operator
+        // box) need the wall up to their top, over the rail they run along, where the door lands.
+        if (o.kind === 'door') {
+          const top = wallEnvelopeUnderTop(node, draft, parts, band ? centre : o.along, o.sill)
           if (!top.fits) {
             defect(
               id,
@@ -1178,7 +1206,6 @@ export function authorScene(
               `The ${metres(width)} ${o.kind} is flat on wall ${w.spec.id}, an arc of radius ${metres(radius)}: its ends stand ${metres(standoff)} off the curve, past the wall's faces. Set narrower ones side by side, at most ${metres(2 * Math.sqrt(radius ** 2 - (radius - half) ** 2))} wide.`,
             )
         }
-        const centre = Math.min(Math.max(o.along, size.width / 2), length - size.width / 2)
         const x = centre + size.leafOffsetX
         if (Math.abs(centre - o.along) > 0.01)
           say(
@@ -1227,20 +1254,12 @@ export function authorScene(
               'style_mismatch',
               `${style} is a window style; the door keeps its panel leaf.`,
             )
-          const allowed = wallOpeningOf(o.kind)?.leafCounts?.({
-            doorType: type,
-            slidingStyle: o.slidingStyle,
-          })
           if (allowed && o.leaves && !allowed.counts.includes(o.leaves))
             defect(
               id,
               'leaf_count_mismatch',
               `A ${allowed.label} has ${[...allowed.counts].sort((a, b) => a - b).join(' or ')} leaves; the door is written with ${allowed.counts[0]}.`,
             )
-          const leaves =
-            allowed && !(o.leaves && allowed.counts.includes(o.leaves))
-              ? allowed.counts[0]
-              : o.leaves
           const hingesSide = o.hinge === 'end' ? 'right' : 'left'
           const handleSide = hingesSide === 'right' ? 'left' : 'right'
           if (o.hinge) say(`door ${id}: handle set opposite the hinge (${handleSide})`)

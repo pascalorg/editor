@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { AuthorScenePayload } from '../agent-tools/author-scene'
 import { authorScenePayload } from '../agent-tools/author-scene'
+import { wallOpeningFaceBand } from '../building/wall-opening-of'
 import { getDoorOpeningSize, openingHostFacing } from '../index'
 import { floorScriptInputs } from '../lib/floor-script'
 import { reconcileSceneStructure } from '../lib/structure-reconcile'
@@ -3504,6 +3505,55 @@ test('author_scene refuses face-mounted leaves and rail above the wall, whatever
     expect(doors).toHaveLength(0)
     expect(outcome.result.defects).toContainEqual(expect.objectContaining({ code: 'wall_too_low' }))
   }
+})
+
+test('author_scene keeps a face-mounted rail and parked leaf between the wall ends', () => {
+  // A 1 m single leaf parking right, asked for at 1.5 m on a 3 m wall: its rail would run to
+  // 3.12 m. On a 1.8 m wall the cutout fits but its rail cannot.
+  const opening = {
+    kind: 'door' as const,
+    along: 2.5,
+    width: 1,
+    height: 2.1,
+    type: 'sliding' as const,
+    slidingStyle: 'single' as const,
+    slideDirection: 'right' as const,
+    mounting: 'face' as const,
+  }
+  const payload = (length: number, curtain = false) =>
+    authorScenePayload.parse({
+      levels: [
+        {
+          name: 'Entry',
+          walls: [
+            {
+              id: 'front',
+              start: [0, 0],
+              end: [length, 0],
+              height: 3,
+              thickness: 0.2,
+              ...(curtain ? { curtain: {} } : {}),
+              openings: [{ ...opening, along: Math.min(opening.along, length / 2) }],
+            },
+          ],
+        },
+      ],
+    })
+  const doorsOf = (outcome: ReturnType<typeof run>) =>
+    (outcome.changes?.create?.map(({ node }) => node).filter((node) => node.type === 'door') ??
+      []) as DoorNode[]
+  const [door] = doorsOf(run(payload(3), {}))
+  const band = wallOpeningFaceBand(door!)!
+  expect(band.left).toBeGreaterThanOrEqual(-1e-6)
+  expect(band.right).toBeLessThanOrEqual(3 + 1e-6)
+  // On a curtain wall it keeps off the 5 cm frame too, as add_door has it.
+  const [glazed] = doorsOf(run(payload(3, true), {}))
+  expect(wallOpeningFaceBand(glazed!)!.right).toBeLessThanOrEqual(3 - 0.05 + 1e-6)
+  const short = run(payload(1.8), {})
+  expect(doorsOf(short)).toHaveLength(0)
+  expect(short.result.defects).toContainEqual(
+    expect.objectContaining({ code: 'opening_wider_than_wall' }),
+  )
 })
 
 for (const sill of [0, 0.2]) {
