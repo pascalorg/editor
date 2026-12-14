@@ -1390,7 +1390,10 @@ export function SettingsPanel({
                   <DownloadCloud aria-hidden="true" className="size-4" />
                   {sendToBlenderStep && sendToBlenderAction === 'pull'
                     ? SEND_TO_BLENDER_STEP_LABEL[sendToBlenderStep]
-                    : 'Pull from Blender'}
+                    : i18n._({
+                        id: 'editor.settings.export.pullFromBlender',
+                        message: 'Pull from Blender',
+                      })}
                 </Button>
                 <p className="text-muted-foreground text-xs">
                   Needs the{' '}

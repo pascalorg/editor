@@ -16273,6 +16273,17 @@ msgstr "Todavía se está cargando el proyecto. La edición está en pausa hasta
 msgid "editor.sceneUpgradeNotice.objectsKept"
 msgstr "Algunos objetos no se pudieron actualizar. Están ocultos y se conservan en el archivo."
 
+# Source-Hash: 3d111a703ba6e594
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Pull from Blender"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.export.pullFromBlender"
+msgstr "Traer desde Blender"
+
 # Source-Hash: de08a723510c9449
 # Review: required
 # AI-Provider: claude-code

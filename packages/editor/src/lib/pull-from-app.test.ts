@@ -464,10 +464,15 @@ describe('applyPull', () => {
   })
 
   test('a read-only scene refuses the pull instead of reporting it', () => {
+    // `bun test` shares the scene store across files: put the flag back whatever happens.
     useScene.setState({ readOnly: true } as never)
-    const problems = refusal(() => applyPull(plan([move('item_sofa', [1, 0, 2], [1.5, 0, 2])])))
-    expect(problems).toEqual(['this scene is read-only'])
-    expect(node<ItemNode>('item_sofa').position).toEqual([1, 0, 2])
+    try {
+      const problems = refusal(() => applyPull(plan([move('item_sofa', [1, 0, 2], [1.5, 0, 2])])))
+      expect(problems).toEqual(['this scene is read-only'])
+      expect(node<ItemNode>('item_sofa').position).toEqual([1, 0, 2])
+    } finally {
+      useScene.setState({ readOnly: false } as never)
+    }
   })
 })
 
