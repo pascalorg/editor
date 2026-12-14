@@ -162,8 +162,11 @@ export function clampDoorToWall(
   // cutout, where a sloped top may be lower.
   const parts = doorWallEnvelope({ ...door, width, height }, keepTransom)
   const offset = size.leafOffsetX * openingHostFacing(door ?? {})
-  const min = margin + size.width / 2
-  const max = length - margin - size.width / 2
+  // The cutout stays on the wall, and so does what a face-mounted door runs past it (its rail and
+  // parked leaves): for any other door, the reach is the cutout.
+  const reach = envelopeReach(parts)
+  const min = margin - reach.left
+  const max = length - margin - reach.right
   const fit = parts.reduce<[number, number] | null>(
     (range, part) =>
       range &&
@@ -192,7 +195,8 @@ export function clampDoorToWall(
     // A door with nothing over its leaves keeps today's rule: only a sloped top refuses it here.
     fits:
       fit !== null &&
-      (overHead === height || wallEnvelopeUnderTop(wall, nodes, parts, centre, 0).fits),
+      (overHead === height ||
+        (min <= max + TOUCHING && wallEnvelopeUnderTop(wall, nodes, parts, centre, 0).fits)),
     ...(transomHeight === undefined ? {} : { transomHeight }),
   }
 }
@@ -219,6 +223,14 @@ export function doorWallEnvelope(
   return [{ left: -size.width / 2, right: size.width / 2, bottom: 0, top }, ...(band ? [band] : [])]
 }
 
+/** How far an envelope (`doorWallEnvelope`) reaches either side of the cutout's centre. */
+export function envelopeReach(parts: readonly WallRect[]): { left: number; right: number } {
+  return {
+    left: Math.min(...parts.map((part) => part.left)),
+    right: Math.max(...parts.map((part) => part.right)),
+  }
+}
+
 /**
  * The part of an envelope (`doorWallEnvelope`) at cutout centre `centre` and bottom `bottom` that
  * comes closest to the wall's top: how high it reaches and the wall's height over its span.
@@ -243,7 +255,8 @@ export function wallEnvelopeUnderTop(
 }
 
 /**
- * Whether a door stands under its wall's top where it is: its envelope, on its sill. A door with
+ * Whether a door stands under its wall's top where it is: its envelope, on its sill, and what it
+ * runs past its cutout on the wall face (rail, parked leaves) between the wall's ends. A door with
  * nothing over its leaves (no operator box, not face-mounted) keeps today's rule and is not held
  * to it here, like the clamp's `fits`.
  */
@@ -254,11 +267,20 @@ export function doorStandsUnderWallTop(
 ): boolean {
   if (door.source || getDoorHeadroom({ ...door, transomHeight: 0 }) === door.height) return true
   const size = getDoorOpeningSize(door)
+  const parts = doorWallEnvelope(door)
+  const centre = door.position[0] - size.leafOffsetX * openingHostFacing(door)
+  const reach = envelopeReach(parts)
+  const margin = openingMargin(wall)
+  if (
+    centre + reach.left < margin - TOUCHING ||
+    centre + reach.right > getWallCurveLength(wall) - margin + TOUCHING
+  )
+    return false
   return wallEnvelopeUnderTop(
     wall,
     nodes,
-    doorWallEnvelope(door),
-    door.position[0] - size.leafOffsetX * openingHostFacing(door),
+    parts,
+    centre,
     Math.max(0, door.position[1] - door.height / 2),
   ).fits
 }
@@ -727,6 +749,16 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
       : undefined
   // A part on the wall face over the cutout (leaves lapping the head, rail, box) needs the wall.
   const headroom = (draft && contribution?.headroom?.(draft)) ?? size.height
+  // …and a face-mounted door runs its rail and parked leaves along it, past the cutout.
+  if (draft) {
+    const reach = envelopeReach(doorWallEnvelope(draft))
+    if (wallLength < reach.right - reach.left - TOUCHING)
+      refuse(
+        'wall_too_short',
+        `Wall ${wallId} is ${metres(wallLength)} long, too short for a ${metres(width)} door whose leaves park on the wall face, ${metres(reach.right - reach.left)} along it with its rail.`,
+        { wallId, wallLength, width },
+      )
+  }
   const { clampedX, clampedY, fits } = onFloor
     ? draft
       ? (() => {

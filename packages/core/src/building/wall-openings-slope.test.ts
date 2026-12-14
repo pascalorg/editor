@@ -513,7 +513,7 @@ describe('add_door, move_node and planWallOpening agree on a door against the wa
                 ...(transomHeight === undefined ? {} : { transomHeight }),
               }
               const depth = frameDepth === undefined ? {} : { frameDepth }
-              const request = { kind: 'door', wallId: 'wall_slope', t: 1.1 / 6, ...fields } as const
+              const request = { kind: 'door', wallId: 'wall_slope', t: 2.5 / 6, ...fields } as const
               const planned = outcome(() => {
                 const plan = planWallOpening(wallOf(wall.top) as never, request)
                 return { x: plan.localX, clamped: plan.clamped }
@@ -526,7 +526,7 @@ describe('add_door, move_node and planWallOpening agree on a door against the wa
                 id: 'door_slope',
                 parentId: 'wall_slope',
                 wallId: 'wall_slope',
-                position: [1, 1.05, 0],
+                position: [2.4, 1.05, 0],
                 // As add_door writes it: the frame sets the rail a box on the face runs along.
                 frameThickness: NEW_DOOR_FRAME_THICKNESS,
                 ...fields,
@@ -546,7 +546,7 @@ describe('add_door, move_node and planWallOpening agree on a door against the wa
 
               for (const result of [planned, added, moved]) {
                 if (wall.expect === 'placed')
-                  expect(result).toEqual({ code: 'ok', x: expect.closeTo(1.1, 6), clamped: false })
+                  expect(result).toEqual({ code: 'ok', x: expect.closeTo(2.5, 6), clamped: false })
                 if (wall.expect === 'slid')
                   expect(result).toMatchObject({ code: 'ok', clamped: true })
                 if (wall.expect === 'too low')
@@ -609,4 +609,69 @@ describe('add_door, move_node and planWallOpening agree on a door against the wa
                 expect(moved.x).toBeCloseTo(planned.x, 6)
               }
             })
+})
+
+describe('face-mounted parts stay on their wall, end to end', () => {
+  // A 1 m single leaf parking right on the face of a 3 m wall: its rail runs about 1.1 m past the
+  // cutout on that side.
+  const fields = {
+    width: 1,
+    height: 2.1,
+    doorType: 'sliding',
+    slidingStyle: 'single',
+    slideDirection: 'right',
+    mounting: 'face',
+  } as const
+  const placedAt = (x: number) =>
+    DoorNode.parse({
+      id: 'door_slope',
+      parentId: 'wall_slope',
+      wallId: 'wall_slope',
+      position: [x, 1.05, 0],
+      frameThickness: NEW_DOOR_FRAME_THICKNESS,
+      ...fields,
+    })
+  const onWall = (x: number, length = 3) => {
+    const band = wallOpeningFaceBand(placedAt(x))!
+    expect(band.right).toBeGreaterThan(x + 1.5)
+    return band.left >= -1e-9 && band.right <= length + 1e-9
+  }
+
+  test('the clamp, add_door and move_node keep the rail short of the wall end', () => {
+    const { wall, nodes } = scene({ end: [3, 0] })
+    const clamped = clampDoorToWall(wall, 2.5, 1, 2.1, placedAt(2.5), nodes)
+    expect(clamped.fits).toBe(true)
+    expect(onWall(clamped.clampedX)).toBe(true)
+    const request = { kind: 'door', wallId: 'wall_slope', t: 2.5 / 3, ...fields } as const
+    expect(
+      onWall(planWallOpening(scene({ end: [3, 0] }).nodes as never, request).node.position[0]),
+    ).toBe(true)
+    const withDoor = {
+      ...scene({ end: [3, 0], children: ['door_slope'] }).nodes,
+      door_slope: placedAt(0.8),
+    }
+    const moved = moveNode(withDoor as never, { id: 'door_slope', by: [1, 0] } as never, {
+      activeLevelId: null,
+    })
+    expect(onWall(moved.result.position[0])).toBe(true)
+    // The panel's check tells a door whose rail runs off the end.
+    expect(doorStandsUnderWallTop(wall, placedAt(2.4), nodes as never)).toBe(false)
+    expect(doorStandsUnderWallTop(wall, placedAt(0.8), nodes as never)).toBe(true)
+  })
+
+  test('a wall too short for the rail refuses the door', () => {
+    let code = ''
+    try {
+      planWallOpening(scene({ end: [1.8, 0] }).nodes as never, {
+        kind: 'door',
+        wallId: 'wall_slope',
+        t: 0.5,
+        ...fields,
+      })
+    } catch (error) {
+      if (!isAgentRefusal(error)) throw error
+      code = error.code
+    }
+    expect(code).toBe('wall_too_short')
+  })
 })

@@ -278,6 +278,20 @@ function planOpeningMove(
       `Wall ${wall.id} is ${length.toFixed(2)} m long, too short for this ${cutout.width.toFixed(2)} m ${node.type}.`,
       { id: node.id, wallId: wall.id, wallLength: length, width: cutout.width },
     )
+  // …and so for what a face-mounted door runs along it past the cutout (rail, parked leaves).
+  const band = wallOpeningOf(node.type)?.faceBand?.(node)
+  if (band) {
+    const centre = node.position[0] - cutoutOffsetX
+    const span =
+      Math.max(cutout.width / 2, band.right - centre) -
+      Math.min(-cutout.width / 2, band.left - centre)
+    if (length < span - 1e-6)
+      refuse(
+        'wall_too_short',
+        `Wall ${wall.id} is ${length.toFixed(2)} m long, too short for this ${node.type} with what it runs along the wall face, ${span.toFixed(2)} m in all.`,
+        { id: node.id, wallId: wall.id, wallLength: length, width: span },
+      )
+  }
   const rawX = desiredLocalX(wall, node, target)
   const rawY =
     node.type === 'door'

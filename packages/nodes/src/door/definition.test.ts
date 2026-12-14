@@ -104,7 +104,7 @@ describe('door resize handles keep what laps the head under the wall top', () =>
       wallId: wall.id,
       width: 0.9,
       height: 2.1,
-      position: [1.6, 1.05, 0],
+      position: [3, 1.05, 0],
       doorType: 'sliding',
       slidingStyle: 'single',
       mounting: 'face',
@@ -135,7 +135,7 @@ describe('door resize handles keep what laps the head under the wall top', () =>
     // 3 m falling to 1 m along 6 m: the closed leaf's edge, lapping the jamb, nears the low end.
     const { wall, door, nodes, scene, handles } = sceneOf(
       { height: 3, endHeightOffset: -2 },
-      { position: [1.5, 1.05, 0] },
+      { position: [1.5, 1.05, 0], width: 0.6 },
     )
     expect(doorStandsUnderWallTop(wall, door, nodes as never)).toBe(true)
     // The right arrow grows the door toward the low end.

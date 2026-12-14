@@ -23,9 +23,9 @@ describe('R on a door', () => {
       id: 'door_flip',
       parentId: wall.id,
       wallId: wall.id,
-      width: 0.9,
+      width: 0.6,
       height: 2.1,
-      position: [1.2, 1.05, 0],
+      position: [1.5, 1.05, 0],
       ...fields,
     })
     wall.children = [door.id]
@@ -47,9 +47,7 @@ describe('R on a door', () => {
   })
 
   test('is done where the wall has room, and for any other door', () => {
-    expect(place({ ...automatic, position: [1.2, 1.05, 0], mountingOverlap: 0 }).rotation[1]).toBe(
-      Math.PI,
-    )
+    expect(place({ ...automatic, mountingOverlap: 0 }).rotation[1]).toBe(Math.PI)
     expect(place({ hingesSide: 'left' }).rotation[1]).toBe(Math.PI)
   })
 })
