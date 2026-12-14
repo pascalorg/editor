@@ -1,6 +1,7 @@
 import { getDoorOpeningSize } from '../../lib/door-opening'
 import {
   getDoorClearSpan,
+  getDoorDepth,
   getSlidingLeafStack,
   getSlidingLeaves,
   SLIDING_LEAF_DEPTH,
@@ -207,7 +208,7 @@ function doorPanels(
     box(left, right, -half, half),
     common,
   )
-  const depth = { frame: 2 * half, wall: wallThickness }
+  const depth = getDoorDepth(door, wallThickness)
   const stack = getSlidingLeafStack(door, depth)
   if (!stack) return
   for (const leaf of getSlidingLeaves(door)) {

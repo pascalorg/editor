@@ -325,6 +325,7 @@ export {
   doorSlidingLeafCount,
   doorWallFaces,
   getDoorClearSpan,
+  getDoorDepth,
   getDoorFloorGuides,
   getDoorHeadroom,
   getDoorOperatorBox,

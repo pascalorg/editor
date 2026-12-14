@@ -12,6 +12,7 @@ import {
 } from '../schema/nodes/door'
 import { OPENING_CASING_PROUD } from '../schema/nodes/opening-types'
 import { type DoorOpeningInput, getDoorOpeningSize } from './door-opening'
+import { resolveOpeningFrameDepth } from './opening-frame-depth'
 
 /** How far each outboard leaf laps the next one toward its parking side, and the jamb (m). */
 export const SLIDING_LEAF_LAP = 0.03
@@ -144,6 +145,14 @@ export function getSlidingLeaves(door: SlidingDoor): SlidingLeaf[] {
  * are read from the wall, not from the frame.
  */
 export type DoorDepth = { frame: number; wall: number }
+
+/**
+ * A door's depth in a wall `wallThickness` thick: its frame's resolved depth (the wall's, unless
+ * it has its own) and the wall's. The one source the 3D door, the plan and the usage field read.
+ */
+export function getDoorDepth(door: Pick<DoorNode, 'frameDepth'>, wallThickness: number): DoorDepth {
+  return { frame: resolveOpeningFrameDepth(door, wallThickness), wall: wallThickness }
+}
 
 /**
  * How far in front of a door's centre plane its host wall's faces stand, door-local z (m): `front`

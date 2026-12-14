@@ -6,15 +6,16 @@ import type {
   WallNode,
 } from '@pascal-app/core'
 import {
+  getDoorDepth,
   getDoorOpeningSize,
   getDoorOperatorBox,
   getSlidingLeaves,
   getWallBodyCenterOffset,
+  getWallThickness,
   isOutboardSlidingStyle,
   openingHostFacing,
   readFloorplanContext,
   readFloorplanGeometryMetadata,
-  resolveOpeningFrameDepth,
   SLIDING_LEAF_DEPTH,
   slidingTrackZ,
   withFloorplanGeometryMetadata,
@@ -437,7 +438,7 @@ export function buildDoorFloorplan(node: DoorNode, ctx: GeometryContext): Floorp
     const leaves = getSlidingLeaves(node)
     // The leaves follow the frame's real depth and the wall's faces, as the 3D door has them,
     // even where the symbol draws a centred frame as deep as the wall.
-    const sliding = { frame: resolveOpeningFrameDepth(node, wallDepth), wall: wallDepth }
+    const sliding = getDoorDepth(node, getWallThickness(wall))
     const at = (along: number, across: number): FloorplanPoint => [
       cx + dirX * along * facing + perpX * across * facing,
       cz + dirZ * along * facing + perpZ * across * facing,

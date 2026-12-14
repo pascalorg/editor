@@ -6,6 +6,7 @@ import {
   type DoorNode,
   DoorNode as DoorNodeSchema,
   doorHandleStyle,
+  getDoorDepth,
   getDoorFloorGuides,
   getDoorOpeningSize,
   getDoorOperatorBox,
@@ -2248,7 +2249,7 @@ function addOutboardSlidingDoor(
   },
 ) {
   const leaves = getSlidingLeaves(node)
-  const depth = { frame: node.frameDepth, wall: wallThickness }
+  const depth = getDoorDepth(node, wallThickness)
   const rail = getSlidingRail(node, depth)
   if (!rail) return
   const trackZ = (track: number) => slidingTrackZ(node, track, depth)
