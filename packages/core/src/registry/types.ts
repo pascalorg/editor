@@ -2305,6 +2305,12 @@ export type MechanismCapability = {
    * saves its open angle). The walkthrough and the viewer's callout still run the mechanism.
    */
   actionMenu?: false
+  /**
+   * `true`: the parts move through the node's own geometry and the kind emits
+   * `mechanism:settled` once they are at rest. The walkthrough's close sound waits for it,
+   * so the latch lands with the parts, as a built-in door's does.
+   */
+  settles?: true
 }
 
 export type NodeQuickActionIcon = 'add-left' | 'add-right' | 'add' | 'convert'

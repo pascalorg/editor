@@ -438,7 +438,7 @@ function resolveHudInteract(target: FirstPersonInteractableTarget | null): Walkt
 }
 
 /** E plays what the viewer's callout plays for the same door, window or switch. */
-function playTargetSound(target: FirstPersonInteractableTarget) {
+export function playTargetSound(target: FirstPersonInteractableTarget) {
   const verb = resolveHudInteract(target)?.verb
   if (!verb || verb === 'press') return
   const node = useScene.getState().nodes[target.id]
@@ -458,11 +458,14 @@ function playTargetSound(target: FirstPersonInteractableTarget) {
   else if (node?.type === 'door' && node.doorType?.startsWith('garage-')) sound = 'garage'
   else if (node?.type === 'window') sound = verb === 'open' ? 'window-open' : 'window-close'
   else sound = verb === 'open' ? 'door-open' : 'door-close'
-  // A built-in leaf or sash swings shut, then latches on the frame it lands.
+  // A built-in leaf or sash, or a mechanism that reports when its parts land (a gate's leaves),
+  // swings shut, then latches on the frame it lands.
   if (
     (sound === 'door-close' || sound === 'window-close') &&
-    (target.type === 'door' || target.type === 'window') &&
-    node
+    node &&
+    (target.type === 'door' ||
+      target.type === 'window' ||
+      (target.type === 'mechanism' && nodeMechanism(node)?.settles === true))
   ) {
     emitter.emit('interaction:sound', sound === 'door-close' ? 'door-swing' : 'window-swing')
     void openingSettled(node).then(() => emitter.emit('interaction:sound', sound))

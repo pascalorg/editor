@@ -22,8 +22,10 @@ import {
 import { type Object3D, Raycaster, Vector3 } from 'three'
 import { fenceGateDefinition } from './definition'
 import { buildFenceFeatureGeometry } from './geometry'
+import { toggleFenceGate } from './interaction'
 import {
   displayedFenceGateAngle,
+  isFenceGateOn,
   isFenceGateSwinging,
   MAX_GATE_SETTLE_FRAMES,
   resetFenceGatePoses,
@@ -204,6 +206,35 @@ describe('a fence gate in the walkthrough', () => {
       }
     }
     expect(settled).toEqual([closedGate.id])
+  })
+
+  test("the editor's button reads and toggles the gate as the walkthrough left it", () => {
+    // Saved partly open, then closed in the walkthrough: the button reads Open and opens it.
+    useScene.getState().updateNode(closedGate.id as AnyNodeId, { openAngle: 40 } as Partial<AnyNode>)
+    rebuildGate()
+    toggleNodeMechanism(gate())
+    runFrames(50)
+    expect(displayedFenceGateAngle(gate())).toBe(0)
+    expect(isFenceGateOn(gate(), useInteractive.getState())).toBe(false)
+
+    const frames: FrameRequestCallback[] = []
+    const host = globalThis as { window?: unknown }
+    const realWindow = host.window
+    host.window = {
+      performance: { now: () => 0 },
+      requestAnimationFrame: (callback: FrameRequestCallback) => frames.push(callback),
+      cancelAnimationFrame: () => {},
+    }
+    try {
+      toggleFenceGate(closedGate.id as AnyNodeId)
+      // The swing starts where the gate stands, not at its saved angle.
+      expect(useInteractive.getState().mechanisms[closedGate.id as AnyNodeId]).toBeUndefined()
+      for (let time = 16; frames.length > 0 && time < 5000; time += 16) frames.shift()?.(time)
+    } finally {
+      host.window = realWindow
+    }
+    expect(gate().openAngle).toBe(90)
+    expect(isFenceGateOn(gate(), useInteractive.getState())).toBe(true)
   })
 
   test('the editor action menu leaves its button to the gate', () => {

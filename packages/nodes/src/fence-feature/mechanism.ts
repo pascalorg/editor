@@ -12,6 +12,7 @@ export const fenceGateMechanism: MechanismCapability = {
   verb: 'open',
   icon: 'door',
   actionMenu: false,
+  settles: true,
   has: (node) => node.type === 'fence-gate',
   isOn: (node, state) => node.type === 'fence-gate' && isFenceGateOn(node, state),
   set: (node, on) => {
