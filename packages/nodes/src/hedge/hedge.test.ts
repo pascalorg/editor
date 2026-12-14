@@ -248,6 +248,17 @@ describe('a hedge’s meshes', () => {
     expect(bark.position.length / 3).toBe(4 * HEDGE_TRUNK_VERTICES)
     expect(bark.index.length).toBe(4 * HEDGE_TRUNK_TRIANGLES * 3)
     expect(bark.uv?.length).toBe((bark.position.length / 3) * 2)
+    // The bark repeats mirrored: round every trunk and limb it spans an even number of tiles, so
+    // the last side meets the first on the same edge of the picture, with no seam.
+    const uvs = bark.uv as Float32Array
+    const count = uvs.length / 2
+    for (let k = 1; k <= count; k++) {
+      // The vertex closing a ring: the next starts again at 0, or the mesh ends.
+      if (k < count && (uvs[k * 2] as number) !== 0) continue
+      const u = uvs[(k - 1) * 2] as number
+      expect(u).toBeGreaterThan(0)
+      expect(u % 2).toBe(0)
+    }
     for (const mesh of meshes) {
       if (mesh.bark) continue
       const p = mesh.position

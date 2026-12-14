@@ -133,7 +133,8 @@ function writeTrunk(
     centres.push([x + leanX * t * t + wx * t, y, z + leanZ * t * t + wz * t])
   }
   const base = out.vertices
-  const around = Math.max(1, Math.round((2 * Math.PI * radius) / BARK_TILE))
+  // The bark repeats mirrored, so it meets itself only after an even number of tiles round.
+  const around = 2 * Math.max(1, Math.round((Math.PI * radius) / BARK_TILE))
   let v = 0
   for (let ring = 0; ring < HEDGE_TRUNK_RINGS; ring++) {
     const t = ring / (HEDGE_TRUNK_RINGS - 1)
@@ -226,7 +227,7 @@ function writeTrunk(
         a,
         b,
         () => r,
-        1,
+        2,
         limbV,
         tone * mix(0.85, 1, u),
       )
