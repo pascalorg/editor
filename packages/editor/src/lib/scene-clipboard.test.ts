@@ -420,6 +420,62 @@ describe('scene clipboard', () => {
     expect(door.transomHeight).toBeCloseTo(0.25)
   })
 
+  for (const [name, top] of [
+    ['flat', { height: 2.2 }],
+    ['sloped', { height: 2.2, endHeightOffset: -0.6 }],
+  ] as const)
+    test(`a door the ${name} wall pasted with it is too low for is left out, as the panel refuses`, () => {
+      const wall = WallNode.parse({
+        id: 'wall_clipboard-too-low',
+        parentId: sourceLevelId,
+        start: [0, 0],
+        end: [6, 0],
+        ...top,
+      })
+      const door = (id: DoorNode['id'], x: number, fields: Partial<DoorNode>) =>
+        DoorNode.parse({
+          id,
+          parentId: wall.id,
+          wallId: wall.id,
+          position: [x, 1.05, 0],
+          width: 1,
+          height: 2.1,
+          ...fields,
+        })
+      const automatic = { doorType: 'sliding', slidingStyle: 'single', sidelightLeft: 1.1 } as const
+      // 2.1 m leaves under a 0.15 m box in the reveal need 2.25 m; nowhere is the wall that high.
+      const boxed = door('door_clipboard-boxed', 2, { ...automatic, operator: 'exposed' })
+      // 2.1 m leaves lapping the head by 0.15 m, their rail over them: 2.28 m on the face.
+      const lapping = door('door_clipboard-lapping', 4.5, {
+        ...automatic,
+        mounting: 'face',
+        mountingOverlap: 0.15,
+      })
+      // A plain door keeps today's paste.
+      const plain = door('door_clipboard-plain', 1, { width: 0.9 })
+      useScene.setState((state) => ({
+        nodes: {
+          ...state.nodes,
+          [sourceLevelId]: makeLevel(sourceLevelId, [wall.id]),
+          [wall.id]: { ...wall, children: [boxed.id, lapping.id, plain.id] },
+          [boxed.id]: boxed,
+          [lapping.id]: lapping,
+          [plain.id]: plain,
+        },
+      }))
+
+      expect(copySelectedNodesToEditorClipboard([wall.id])).toBe(true)
+      const result = pasteEditorClipboardToLevel(targetLevelId)!
+      const nodes = useScene.getState().nodes
+      const pasted = nodes[result.pastedIds[0]!] as WallNode
+      const doors = Object.values(nodes).filter(
+        (node) => node.type === 'door' && node.parentId === pasted.id,
+      )
+      expect(doors.map((node) => (node as DoorNode).doorType)).toEqual(['hinged'])
+      expect(pasted.children as string[]).toEqual([doors[0]!.id])
+      expect(result.skippedIds).toEqual([boxed.id, lapping.id])
+    })
+
   // A roof lives on the level above the walls that carry it: a paste puts it there, and walls
   // pasted on the roof level's row go to the storey it covers.
   function roofedRoomOn(levelId: LevelNode['id']) {
