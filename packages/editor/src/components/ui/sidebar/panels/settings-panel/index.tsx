@@ -678,6 +678,7 @@ export function SettingsPanel({
   const [saveLoadError, setSaveLoadError] = useState<string | null>(null)
   const [modelExportWarning, setModelExportWarning] = useState<string | null>(null)
   const sendToBlenderStep = useSendToApp((state) => state.step)
+  const sendToBlenderAction = useSendToApp((state) => state.action)
   const sendToBlenderMessage = useSendToApp((state) => state.message)
   const setSendToBlenderStep = useSendToApp((state) => state.setStep)
   const setSendToBlenderMessage = useSendToApp((state) => state.setMessage)
@@ -1008,14 +1009,14 @@ export function SettingsPanel({
     if (activeModelExport || useSendToApp.getState().step) return
 
     setSendToBlenderMessage(null)
-    setSendToBlenderStep('probing')
+    setSendToBlenderStep('probing', 'pull')
     try {
       const probe = await probeLocalApp()
       if (probe.status !== 'listening') {
         setSendToBlenderMessage({ tone: 'error', text: blenderProbeProblem(probe) })
         return
       }
-      setSendToBlenderStep('pulling')
+      setSendToBlenderStep('pulling', 'pull')
       const changes = await fetchLocalChanges(probe.base)
       const { nodes, rootNodeIds } = useScene.getState()
       const siteId = rootNodeIds.find((id) => nodes[id]?.type === 'site')
@@ -1366,7 +1367,7 @@ export function SettingsPanel({
 
               <div className="space-y-2">
                 <Button
-                  aria-busy={sendToBlenderStep !== null}
+                  aria-busy={sendToBlenderStep !== null && sendToBlenderAction === 'send'}
                   className="w-full justify-start gap-2"
                   disabled={
                     activeModelExport !== null || sendToBlenderStep !== null || !modelExport
@@ -1375,18 +1376,21 @@ export function SettingsPanel({
                   variant="outline"
                 >
                   <Send aria-hidden="true" className="size-4" />
-                  {sendToBlenderStep
+                  {sendToBlenderStep && sendToBlenderAction === 'send'
                     ? SEND_TO_BLENDER_STEP_LABEL[sendToBlenderStep]
                     : 'Send to Blender'}
                 </Button>
                 <Button
+                  aria-busy={sendToBlenderStep !== null && sendToBlenderAction === 'pull'}
                   className="w-full justify-start gap-2"
                   disabled={activeModelExport !== null || sendToBlenderStep !== null}
                   onClick={() => void handlePullFromBlender()}
                   variant="outline"
                 >
                   <DownloadCloud aria-hidden="true" className="size-4" />
-                  Pull from Blender
+                  {sendToBlenderStep && sendToBlenderAction === 'pull'
+                    ? SEND_TO_BLENDER_STEP_LABEL[sendToBlenderStep]
+                    : 'Pull from Blender'}
                 </Button>
                 <p className="text-muted-foreground text-xs">
                   Needs the{' '}

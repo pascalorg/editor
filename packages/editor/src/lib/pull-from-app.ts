@@ -113,6 +113,7 @@ export async function fetchLocalChanges(
 
 const POSITION_MATCH = 1e-3 // metres; the GLB stores float32
 const ROTATION_MATCH = (0.01 * Math.PI) / 180
+const SCALE_MATCH = 1e-4
 
 function toQuaternion([w, x, y, z]: Quat) {
   return new Quaternion(x, y, z, w).normalize()
@@ -160,23 +161,26 @@ function placementData(
     return `${patch.name} (${node.type}) is not where the export put it: changed in Pascal since, or a kind placed relative to its host; send the scene to Blender again`
   }
 
+  // Blender's float32 round trip leaves noise on axes nobody touched: only a change past the
+  // match tolerance counts, so an untouched axis keeps the node's exact value.
   const data: Record<string, unknown> = {}
   const to = patch.to
-  if (to.position.some((value, axis) => value !== patch.from.position[axis])) {
-    data.position = at.map((value, axis) =>
-      to.position[axis] === patch.from.position[axis] ? value : to.position[axis],
-    )
+  const movedAxis = (axis: number) =>
+    Math.abs(to.position[axis]! - patch.from.position[axis]!) > POSITION_MATCH
+  if ([0, 1, 2].some(movedAxis)) {
+    data.position = at.map((value, axis) => (movedAxis(axis) ? to.position[axis] : value))
   }
-  const raised = data.position && (data.position as Vec3)[1] !== at[1]
+  const raised = movedAxis(1)
   const vertical = stored as { base?: unknown; top?: unknown }
   if (raised && (vertical.base || vertical.top)) {
     return `${patch.name} (${node.type}) takes its height from a binding; change that in Pascal`
   }
   const turned = toQuaternion(to.quaternion)
-  if (turned.angleTo(fromRotation) > 0) {
+  if (turned.angleTo(fromRotation) > ROTATION_MATCH) {
     if (typeof stored.rotation === 'number') {
       const yaw = pureYaw(turned, stored.rotation)
-      if (yaw === null) return `${patch.name} (${node.type}) only turns about the vertical in Pascal`
+      if (yaw === null)
+        return `${patch.name} (${node.type}) only turns about the vertical in Pascal`
       data.rotation = round(yaw, 6)
     } else {
       const was = stored.rotation as Vec3
@@ -190,11 +194,14 @@ function placementData(
       )
     }
   }
-  if (to.scale.some((factor) => factor !== 1)) {
+  const scaledAxis = (axis: number) => Math.abs(to.scale[axis]! - 1) > SCALE_MATCH
+  if ([0, 1, 2].some(scaledAxis)) {
     if (!Array.isArray(stored.scale) || stored.scale.length !== 3) {
       return `${patch.name} (${node.type}) has no scale in Pascal`
     }
-    data.scale = (stored.scale as Vec3).map((value, axis) => round(value * to.scale[axis]!, 4))
+    data.scale = (stored.scale as Vec3).map((value, axis) =>
+      scaledAxis(axis) ? round(value * to.scale[axis]!, 4) : value,
+    )
   }
   return data as Partial<AnyNode>
 }
@@ -356,7 +363,10 @@ export function describePull(counts: PullCounts): string {
 
 /** One undoable change: the moves and lights, the copies (with what they host), the deletes. */
 export function applyPull(plan: PullPlan): void {
-  const { nodes } = useScene.getState()
+  const { nodes, readOnly } = useScene.getState()
+  // The scene store ignores writes to a read-only scene without a word: say so instead of
+  // reporting a pull that did not land (and marking its batch as pulled).
+  if (readOnly) throw new PullRefusedError(['this scene is read-only'])
   const create: ReturnType<typeof copyCreateOps> = []
   for (const { sourceId, data } of plan.copy) {
     const source = nodes[sourceId]
@@ -366,9 +376,11 @@ export function applyPull(plan: PullPlan): void {
       throw new PullRefusedError([`${sourceId} has no parent to copy into`])
     }
     // The editor's own Duplicate (`duplicateWithoutMove`), seated where Blender put the copy.
+    // Given the new root position, the clone shifts level-space and bound descendants with it.
+    const position = (data as { position?: Vec3 }).position
     const cloned = cloneNodesInto(
       [subtree.root, ...subtree.descendants],
-      { rootId: sourceId, parentId },
+      { rootId: sourceId, parentId, ...(position ? { position } : {}) },
       (id) => nodes[id],
     )
     const ops = copyCreateOps(cloned, parentId)

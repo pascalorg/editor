@@ -5,9 +5,12 @@ import {
   BuildingNode,
   ColumnNode,
   DoorNode,
+  ElementNode,
   ItemNode,
+  isElementNode,
   LevelNode,
   SiteNode,
+  StructuralGridNode,
   useScene,
   WallNode,
 } from '@pascal-app/core'
@@ -17,8 +20,8 @@ import {
   type BlenderPatch,
   describePull,
   fetchLocalChanges,
-  planPull,
   PullRefusedError,
+  planPull,
 } from './pull-from-app'
 import { LocalAppError } from './send-to-app'
 
@@ -77,6 +80,7 @@ function seed() {
     rootNodeIds: [SITE],
     collections: {},
     dirtyNodes: new Set(),
+    readOnly: false,
   } as never)
   useScene.temporal.getState().clear()
 }
@@ -152,6 +156,20 @@ describe('planPull', () => {
     expect(update[0]!.data).toEqual({ position: [-1, 0, 3] })
   })
 
+  test('float noise on an untouched axis keeps the stored value and is no raise', () => {
+    // Blender's float32 round trip: x really moved, y and z only picked up noise.
+    const { update } = plan([move('item_sofa', [1, 0, 2], [1.5, 0.0004, 2.0002])])
+    expect(update[0]!.data).toEqual({ position: [1.5, 0, 2] })
+  })
+
+  test('noise alone in position, rotation and scale writes nothing', () => {
+    const noise = yawQuaternion(1e-5)
+    const { update } = plan([
+      move('item_sofa', [1, 0, 2], [1.0003, 0.0002, 1.9998], noise, [1.00001, 0.99999, 1]),
+    ])
+    expect(update[0]!.data).toEqual({})
+  })
+
   test('a turn about the vertical stays a yaw, near the old one', () => {
     const { update } = plan([
       move('item_sofa', [1, 0, 2], [1, 0, 2], yawQuaternion(Math.PI / 2 + 2 * Math.PI)),
@@ -179,9 +197,19 @@ describe('planPull', () => {
     const result = plan([
       { ...move('item_sofa', [1, 0, 2], [3, 0, 2]), op: 'copy', name: 'Sofa.001' } as BlenderPatch,
       { op: 'delete', id: 'item_bed', kind: 'item', name: 'Bed' },
-      { op: 'light', id: 'item_lamp', kind: 'item', name: 'Lamp', power_ratio: 2.5, color: '#ffbc89', spot_deg: 60 },
+      {
+        op: 'light',
+        id: 'item_lamp',
+        kind: 'item',
+        name: 'Lamp',
+        power_ratio: 2.5,
+        color: '#ffbc89',
+        spot_deg: 60,
+      },
     ])
-    expect(result.copy).toEqual([{ sourceId: 'item_sofa' as AnyNodeId, data: { position: [3, 0, 2] } }])
+    expect(result.copy).toEqual([
+      { sourceId: 'item_sofa' as AnyNodeId, data: { position: [3, 0, 2] } },
+    ])
     expect(result.delete).toEqual(['item_bed' as AnyNodeId])
     const effect = (result.update[0]!.data as ItemNode).asset.interactive!.effects[0] as {
       color: string
@@ -210,7 +238,9 @@ describe('planPull', () => {
   })
 
   test('a wall, placed by its ends, is refused', () => {
-    const problems = refusal(() => plan([{ ...move('wall_pull', [0, 0, 0], [1, 0, 0]), kind: 'wall' }]))
+    const problems = refusal(() =>
+      plan([{ ...move('wall_pull', [0, 0, 0], [1, 0, 0]), kind: 'wall' }]),
+    )
     expect(problems[0]).toContain('does not place by a position and rotation')
   })
 
@@ -275,7 +305,10 @@ describe('planPull', () => {
     planPull(useScene.getState().nodes, once, { siteId: SITE })
     expect(
       refusal(() =>
-        planPull(useScene.getState().nodes, once, { siteId: SITE, pulledBatches: new Set([once.batch]) }),
+        planPull(useScene.getState().nodes, once, {
+          siteId: SITE,
+          pulledBatches: new Set([once.batch]),
+        }),
       )[0],
     ).toContain('already pulled')
   })
@@ -289,7 +322,11 @@ describe('applyPull', () => {
     applyPull(
       plan([
         move('item_sofa', [1, 0, 2], [1.5, 0, 2]),
-        { ...move('item_sofa', [1, 0, 2], [3, 0, 2]), op: 'copy', name: 'Sofa.001' } as BlenderPatch,
+        {
+          ...move('item_sofa', [1, 0, 2], [3, 0, 2]),
+          op: 'copy',
+          name: 'Sofa.001',
+        } as BlenderPatch,
         { op: 'delete', id: 'item_bed', kind: 'item', name: 'Bed' },
       ]),
     )
@@ -298,7 +335,9 @@ describe('applyPull', () => {
     const level = node<LevelNode>('level_pull')
     const copies = level.children
       .map((id) => node<ItemNode>(id))
-      .filter((child) => child.type === 'item' && child.id !== 'item_sofa' && child.id !== 'item_lamp')
+      .filter(
+        (child) => child.type === 'item' && child.id !== 'item_sofa' && child.id !== 'item_lamp',
+      )
     expect(copies.map((copy) => copy.position)).toEqual([[3, 0, 2]])
     expect(copies[0]!.parentId).toBe('level_pull')
 
@@ -306,6 +345,67 @@ describe('applyPull', () => {
     const after = useScene.getState().nodes
     expect(Object.keys(after).sort()).toEqual(Object.keys(before).sort())
     expect((after['item_sofa' as AnyNodeId] as ItemNode).position).toEqual([1, 0, 2])
+  })
+
+  test('a copy brings its grid-bound parts along', () => {
+    const axis = StructuralGridNode.parse({
+      id: 'structural-grid_pull',
+      parentId: 'level_pull',
+      start: [0, 0],
+      end: [10, 0],
+    })
+    const root = ElementNode.parse({
+      id: 'element_pull',
+      bimClass: 'building-element-proxy',
+      parentId: 'level_pull',
+      containedIn: 'level_pull',
+      position: [2, 0, 3],
+    })
+    // A part placed by a grid binding sits in level space in plan: a displaced copy must shift
+    // it with the root, or the copy splits from its part.
+    const part = ElementNode.parse({
+      id: 'element_pull_part',
+      bimClass: root.bimClass,
+      parentId: root.id,
+      containedIn: 'level_pull',
+      partOf: { assemblyId: root.id, partId: 'bound' },
+      position: [4, 2, 5],
+      planBinding: { primary: { target: axis.id, offset: 5 }, along: 4 },
+    })
+    root.children = [part.id] as never
+    const { nodes } = useScene.getState()
+    const level = nodes['level_pull' as AnyNodeId] as LevelNode
+    useScene.setState({
+      nodes: {
+        ...nodes,
+        [level.id]: { ...level, children: [...level.children, axis.id, root.id] },
+        [axis.id]: axis as AnyNode,
+        [root.id]: root as AnyNode,
+        [part.id]: part as AnyNode,
+      },
+    } as never)
+
+    applyPull(
+      plan([
+        { ...move(root.id, [2, 0, 3], [5, 0, 3]), op: 'copy', kind: 'element' } as BlenderPatch,
+      ]),
+    )
+
+    const copies = Object.values(useScene.getState().nodes).filter(
+      (n): n is ElementNode => isElementNode(n) && n.id !== root.id && n.id !== part.id,
+    )
+    const copyRoot = copies.find((n) => n.parentId === 'level_pull')!
+    const copyPart = copies.find((n) => n.parentId === copyRoot.id)!
+    expect(copyRoot.position).toEqual([5, 0, 3])
+    expect(copyPart.position).toEqual([7, 2, 5])
+    expect(node<ElementNode>(part.id).position).toEqual([4, 2, 5])
+  })
+
+  test('a read-only scene refuses the pull instead of reporting it', () => {
+    useScene.setState({ readOnly: true } as never)
+    const problems = refusal(() => applyPull(plan([move('item_sofa', [1, 0, 2], [1.5, 0, 2])])))
+    expect(problems).toEqual(['this scene is read-only'])
+    expect(node<ItemNode>('item_sofa').position).toEqual([1, 0, 2])
   })
 })
 
@@ -319,13 +419,13 @@ describe('fetchLocalChanges', () => {
   })
 
   test('says what to do when there is nothing, or the site is not allowed', async () => {
-    await expect(fetchLocalChanges('http://x', answer(404, { error: 'no_changes' }))).rejects.toThrow(
-      'Send changes to Pascal',
-    )
+    await expect(
+      fetchLocalChanges('http://x', answer(404, { error: 'no_changes' })),
+    ).rejects.toThrow('Send changes to Pascal')
     // An add-on before the read-back answers this route with its generic 404.
-    await expect(fetchLocalChanges('http://x', answer(404, { error: 'not_found' }))).rejects.toThrow(
-      'update the Pascal add-on',
-    )
+    await expect(
+      fetchLocalChanges('http://x', answer(404, { error: 'not_found' })),
+    ).rejects.toThrow('update the Pascal add-on')
     await expect(fetchLocalChanges('http://x', answer(403))).rejects.toBeInstanceOf(LocalAppError)
   })
 
