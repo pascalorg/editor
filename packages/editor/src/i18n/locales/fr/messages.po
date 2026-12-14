@@ -25468,7 +25468,7 @@ msgstr "Coulisser"
 #: packages/nodes/src/door/panel.tsx
 #, fuzzy
 msgid "node.door.panel.slidingBiParting"
-msgstr "Bi-parting"
+msgstr "Ouverture centrale"
 
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
