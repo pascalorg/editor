@@ -126,11 +126,19 @@ export function doorGlazingStyle(door: DoorNode, glazingAreaFraction: unknown): 
 
 /**
  * An automatic sliding door read back with Pset_DoorCommon.HasDrive gets the exposed operator the
- * door panel gives it: IFC says the door is powered, not how its operator is housed.
+ * door panel gives it: IFC says the door is powered, not how its operator is housed. Where its
+ * wall has no room for that box over the leaves (`hasRoom` false), it gets a hidden one, which
+ * adds nothing over them, rather than a door taller than its wall.
  */
-export function doorDriveStyle(door: DoorNode, hasDrive: unknown): DoorStyle {
+export function doorDriveStyle(
+  door: DoorNode,
+  hasDrive: unknown,
+  hasRoom: (door: DoorNode) => boolean = () => true,
+): DoorStyle {
   const powered = hasDrive === true || String(hasDrive).toUpperCase() === 'T'
-  return powered && door.doorType === 'sliding' && isOutboardSlidingStyle(door.slidingStyle)
+  if (!powered || door.doorType !== 'sliding' || !isOutboardSlidingStyle(door.slidingStyle))
+    return {}
+  return hasRoom({ ...door, operator: 'exposed' })
     ? { operator: 'exposed' }
-    : {}
+    : { operator: 'hidden' }
 }

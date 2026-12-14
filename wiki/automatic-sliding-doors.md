@@ -85,6 +85,6 @@ The `pascal-3d` skill carries the same rules for agents.
 - Face mounting does not reserve the wall beside the opening where the open leaves park, as for the existing sliding doors. Keep that run of wall clear of other openings and wall items yourself.
 - In the reveal the tracks stand in front of the frame's face, one leaf depth and gap apart, so the leaves never cross the jambs or side panels, whatever the frame depth. With an explicit frame shallower than the wall they run in the reveal; with the default frame (as deep as the wall) the stack stands proud of the wall face. On the face the tracks start from the host wall's face (or from a frame standing proud of it), not from the frame, so a shallow frame in a thick wall does not pull the leaves into the wall.
 - A face-mounted operator box sits right over the leaves, so it can hide the bottom of a transom on that face.
-- IFC keeps that a door is automatic, not how its operator is housed: flush and hidden operators come back exposed.
+- IFC keeps that a door is automatic, not how its operator is housed: flush and hidden operators come back exposed, or hidden where the wall has no room for the box's head.
 - An IFC round trip does not bring back the side panels or the transom, nor the mounting, operator height or floor guide. A re-imported automatic door in the reveal therefore has no side panel to park its leaves behind.
 - Not modelled: curved and revolving doors, automatic folding doors, airlocks, sensors, safety zones and the operator's mechanism.

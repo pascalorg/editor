@@ -573,6 +573,26 @@ describe('IFC export — automatic sliding doors', () => {
     expect(door!.operator).toBeUndefined()
   })
 
+  test('a powered door its wall has no room for an operator box over comes back hidden', async () => {
+    // 2.7 m leaves in the 2.8 m storey: the exposed box's 0.15 m head would reach 2.85 m.
+    const nodes = roomWithOpenings()
+    nodes.door_front = {
+      ...(nodes.door_front as DoorNode),
+      doorType: 'sliding',
+      slidingStyle: 'bi-parting',
+      leafCount: 2,
+      width: 1.1,
+      height: 2.7,
+      position: [1.5, 1.35, 0],
+      operator: 'hidden',
+    }
+    const { ifc } = buildIfcExport({ nodes, projectName: 'Low head', timestamp: EPOCH })
+    const reimported = await reimport(ifc)
+    const [door] = nodesOf<DoorNode>(reimported, 'door')
+    expect(door).toMatchObject({ slidingStyle: 'bi-parting', operator: 'hidden' })
+    expect(door!.height).toBeCloseTo(2.7, MM)
+  })
+
   test("an automatic door's leaf look comes back glazed or not, as IFC records it", async () => {
     // IFC carries the glazed share of the leaf (Pset_DoorCommon.GlazingAreaFraction), not its
     // segments or paint: a glazed look re-imports as a glazed leaf, an opaque one without glass.

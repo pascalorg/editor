@@ -24,7 +24,7 @@ import {
   ZoneNode,
   zoneColorForSeed,
 } from '@pascal-app/core'
-import { NEW_DOOR_FRAME_THICKNESS } from '@pascal-app/core/building'
+import { doorStandsUnderWallTop, NEW_DOOR_FRAME_THICKNESS } from '@pascal-app/core/building'
 import * as WebIFC from 'web-ifc'
 import { extractBeamGeometry } from './beam-geometry'
 import { type IfcConversionSimplificationOptions, simplifyConvertedSceneGraph } from './cleanup'
@@ -2792,7 +2792,18 @@ export async function convertIfcToPascalWithReport(
     if (node.type !== 'door') continue
     const common = meta(node).properties?.Pset_DoorCommon
     Object.assign(node, doorGlazingStyle(node, common?.GlazingAreaFraction))
-    Object.assign(node, doorDriveStyle(node, common?.HasDrive))
+    // Held to its wall's top as the door tools hold it.
+    const host = node.parentId ? nodes[node.parentId] : undefined
+    Object.assign(
+      node,
+      doorDriveStyle(
+        node,
+        common?.HasDrive,
+        (door) =>
+          host?.type !== 'wall' ||
+          doorStandsUnderWallTop(host, door, nodes as Parameters<typeof doorStandsUnderWallTop>[2]),
+      ),
+    )
   }
 
   // Materials via IFCRELASSOCIATESMATERIAL
