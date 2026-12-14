@@ -100,6 +100,81 @@ describe('apply_patch', () => {
     expect(swing).not.toHaveProperty('doorFacts')
   })
 
+  test('refuses a door write that takes what laps its head past the wall top', async () => {
+    const level = Object.values(bridge.getNodes()).find((n) => n.type === 'level')!
+    const wall = WallNode.parse({ start: [0, 0], end: [6, 0], thickness: 0.2, height: 2.4 })
+    // 2.35 m face-mounted leaves: lapping the head by 0.15 m under their rail they reach 2.53 m.
+    const door = DoorNode.parse({
+      parentId: wall.id,
+      wallId: wall.id,
+      position: [2, 1.175, 0],
+      width: 1,
+      height: 2.35,
+      doorType: 'sliding',
+      slidingStyle: 'single',
+      leafCount: 1,
+      mounting: 'face',
+      mountingOverlap: 0,
+      operator: 'hidden',
+    })
+    const plain = DoorNode.parse({
+      parentId: wall.id,
+      wallId: wall.id,
+      position: [4.5, 1.05, 0],
+      width: 0.9,
+      height: 2.1,
+    })
+    const call = (patches: unknown[]) =>
+      client.callTool({ name: 'apply_patch', arguments: { patches } })
+    const text = (result: Awaited<ReturnType<typeof call>>) =>
+      (result.content as Array<{ type: string; text: string }>)[0]!.text
+
+    expect(
+      (
+        await call([
+          { op: 'create', node: wall, parentId: level.id },
+          { op: 'create', node: door, parentId: wall.id },
+          { op: 'create', node: plain, parentId: wall.id },
+        ])
+      ).isError,
+    ).toBeFalsy()
+    // Lapping the head further, choosing the face for a door in the reveal or lowering the wall.
+    for (const patches of [
+      [{ op: 'update', id: door.id, data: { mountingOverlap: 0.15 } }],
+      [{ op: 'update', id: door.id, data: { height: 2.38 } }],
+      [{ op: 'update', id: wall.id, data: { height: 2.3 } }],
+      // A create naming its wall only as the op's parent, its fields left to the schema's defaults.
+      [
+        {
+          op: 'create',
+          node: {
+            object: 'node',
+            type: 'door',
+            id: 'door_new',
+            position: [4.5, 1.175, 0],
+            width: 1,
+            height: 2.35,
+            doorType: 'sliding',
+            slidingStyle: 'single',
+            mounting: 'face',
+            mountingOverlap: 0.15,
+          },
+          parentId: wall.id,
+        },
+      ],
+    ]) {
+      const refused = await call(patches)
+      expect(refused.isError).toBe(true)
+      expect(text(refused)).toContain('wall_too_low')
+    }
+    expect((bridge.getNodes()[door.id] as DoorNode).mountingOverlap).toBe(0)
+    expect((bridge.getNodes()[wall.id] as WallNode).height).toBe(2.4)
+    // A plain door keeps today's patches, taller than its wall or not.
+    expect(
+      (await call([{ op: 'update', id: plain.id, data: { height: 2.6 } }])).isError,
+    ).toBeFalsy()
+  })
+
   test('can replace site ground presentation without changing the site or its buildings', async () => {
     const before = structuredClone(bridge.getNodes())
     const site = Object.values(before).find((node) => node.type === 'site')!
