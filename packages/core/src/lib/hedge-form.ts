@@ -80,6 +80,11 @@ export type HedgeMesh = {
    * with the atlas.
    */
   uv?: Float32Array
+  /**
+   * A run's trunks and their limbs, under a hedge on stilts: drawn in bark, all of it body. Its `uv`
+   * is then where each vertex reads the bark, in tiles: round a trunk and up it, wrapping.
+   */
+  bark?: true
 }
 
 export type HedgeEstimate = {

@@ -1,6 +1,14 @@
-import { DoubleSide } from 'three'
+import {
+  DataTexture,
+  DoubleSide,
+  LinearFilter,
+  LinearMipmapLinearFilter,
+  MirroredRepeatWrapping,
+  SRGBColorSpace,
+} from 'three'
 import { texture } from 'three/tsl'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
+import { treeAtlas } from '../tree/sprig-atlas'
 import { hedgeLeafMaps } from './leaf-atlas'
 
 const DEFAULT_ROUGHNESS = 0.88
@@ -89,4 +97,36 @@ export function hedgePlainCardMaterial(color: string): MeshStandardNodeMaterial 
   plainCards.opacityNode = cutout.a
   plainCards.name = 'hedge-cards-plain'
   return plainCards
+}
+
+let bark: MeshStandardNodeMaterial | undefined
+
+/**
+ * The bark a hedge's trunks wear: the trees' own picture of it, lifted out of their atlas into a
+ * texture of its own that repeats mirrored, so a trunk's `uv` can run on round it and up it
+ * without a seam. Its colour times the vertex colour (darker at the foot). One for every hedge.
+ */
+export function hedgeBarkMaterial(): MeshStandardNodeMaterial {
+  if (bark) return bark
+  const atlas = treeAtlas()
+  const { data, width } = atlas.image as { data: Uint8Array; width: number }
+  // The bark is the atlas's tile in the third column of its fourth row.
+  const tile = width / 4
+  const bytes = new Uint8Array(tile * tile * 4)
+  for (let y = 0; y < tile; y++) {
+    const from = ((3 * tile + y) * width + 2 * tile) * 4
+    bytes.set(data.subarray(from, from + tile * 4), y * tile * 4)
+  }
+  const map = new DataTexture(bytes, tile, tile)
+  map.name = 'Hedge bark'
+  map.colorSpace = SRGBColorSpace
+  map.wrapS = MirroredRepeatWrapping
+  map.wrapT = MirroredRepeatWrapping
+  map.generateMipmaps = true
+  map.minFilter = LinearMipmapLinearFilter
+  map.magFilter = LinearFilter
+  map.needsUpdate = true
+  bark = new MeshStandardNodeMaterial({ vertexColors: true, map, roughness: 0.92, metalness: 0 })
+  bark.name = 'hedge-bark'
+  return bark
 }

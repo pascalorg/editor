@@ -24,7 +24,19 @@ export function resolveHedgeGeometryDependenciesForNodes(
   }
 }
 
-export function hedgeMaterialSlots(node: Pick<HedgeNode, 'leafColor'>): MaterialSlotDescriptor[] {
+export function hedgeMaterialSlots(
+  node: Pick<HedgeNode, 'leafColor' | 'stilts'>,
+): MaterialSlotDescriptor[] {
+  const bark: MaterialSlotDescriptor[] = node.stilts
+    ? [
+        {
+          slotId: 'bark',
+          surfaceRole: 'wood',
+          shader: 'standard',
+          default: { color: '#7a6855', roughness: 0.92, metalness: 0 },
+        },
+      ]
+    : []
   return [
     {
       slotId: 'foliage',
@@ -36,6 +48,7 @@ export function hedgeMaterialSlots(node: Pick<HedgeNode, 'leafColor'>): Material
         metalness: 0,
       },
     },
+    ...bark,
   ]
 }
 
@@ -83,10 +96,10 @@ export const buildPlainHedgeGeometry: PlainGeometryBuilder<HedgeNode, HedgeGeome
     const indices =
       data.index instanceof Uint32Array ? new Uint32Array(data.index) : new Uint16Array(data.index)
     const part: PlainMeshPart = {
-      partId: `hedge-body-${index}`,
-      name: `hedge-body-${index}`,
-      materialSlot: 'foliage',
-      surfaceRole: 'foliage',
+      partId: data.bark ? `hedge-trunks-${index}` : `hedge-body-${index}`,
+      name: data.bark ? `hedge-trunks-${index}` : `hedge-body-${index}`,
+      materialSlot: data.bark ? 'bark' : 'foliage',
+      surfaceRole: data.bark ? 'wood' : 'foliage',
       positions,
       normals,
       colors,
@@ -95,7 +108,7 @@ export const buildPlainHedgeGeometry: PlainGeometryBuilder<HedgeNode, HedgeGeome
       castShadow: true,
       receiveShadow: true,
       occluder: true,
-      side: 'double',
+      side: data.bark ? 'front' : 'double',
     }
     part.bufferHash = geometryBufferHash(part)
     shapeHashes.push(geometryBufferHash({ ...part, colors: undefined }))

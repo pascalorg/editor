@@ -468,11 +468,16 @@ export {
 } from './lib/ground-window'
 export {
   estimateHedge,
+  HEDGE_BRANCH_RINGS,
+  HEDGE_BRANCH_SIDES,
   HEDGE_CHUNK_ROWS,
   HEDGE_EDGING_ACROSS,
   HEDGE_EDGING_STEP,
+  HEDGE_TRUNK_BRANCHES,
   HEDGE_TRUNK_RINGS,
   HEDGE_TRUNK_SIDES,
+  HEDGE_TRUNK_TRIANGLES,
+  HEDGE_TRUNK_VERTICES,
   type HedgePlan,
   hedgeBudgetOf,
   hedgeColumnsOf,

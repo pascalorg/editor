@@ -25,10 +25,19 @@ const shootsOf = (run: HedgeFootRun, perM: number) =>
   cellRowsOf(run) > 0 ? Math.floor(perM * lengthOf(run)) : 0
 
 /** Sides round a trunk under a hedge on stilts, and its rings from the ground into the body. */
-export const HEDGE_TRUNK_SIDES = 6
-export const HEDGE_TRUNK_RINGS = 3
-const TRUNK_VERTICES = HEDGE_TRUNK_SIDES * HEDGE_TRUNK_RINGS
-const TRUNK_TRIANGLES = HEDGE_TRUNK_SIDES * 2 * (HEDGE_TRUNK_RINGS - 1)
+export const HEDGE_TRUNK_SIDES = 8
+export const HEDGE_TRUNK_RINGS = 9
+/** The limbs a trunk forks into on its way up into the body, and their sides and rings. */
+export const HEDGE_TRUNK_BRANCHES = 5
+export const HEDGE_BRANCH_SIDES = 5
+export const HEDGE_BRANCH_RINGS = 4
+/** One trunk and its limbs: each ring has a seam vertex twice, so the bark wraps round it. */
+export const HEDGE_TRUNK_VERTICES =
+  (HEDGE_TRUNK_SIDES + 1) * HEDGE_TRUNK_RINGS +
+  HEDGE_TRUNK_BRANCHES * (HEDGE_BRANCH_SIDES + 1) * HEDGE_BRANCH_RINGS
+export const HEDGE_TRUNK_TRIANGLES =
+  HEDGE_TRUNK_SIDES * 2 * (HEDGE_TRUNK_RINGS - 1) +
+  HEDGE_TRUNK_BRANCHES * HEDGE_BRANCH_SIDES * 2 * (HEDGE_BRANCH_RINGS - 1)
 
 /** How many trunks a run on stilts stands on: one a spacing, at least one. None without stilts. */
 export function hedgeTrunksOf(
@@ -95,7 +104,7 @@ export function hedgeBudgetOf(input: HedgeFormInput) {
     if (!run.ring && cellRowsOf(run) > 0) bodyTriangles += 2 * (columns - 2)
     // On stilts the underside shows: closed a row at a time, and trunks under it.
     if (input.stilts) bodyTriangles += Math.max(0, cellRowsOf(run)) * 2
-    bodyTriangles += hedgeTrunksOf(run, input) * TRUNK_TRIANGLES
+    bodyTriangles += hedgeTrunksOf(run, input) * HEDGE_TRUNK_TRIANGLES
     for (const pieces of hedgeEdgingLoops(run, input))
       bodyTriangles += hedgeEdgingCost(input.edging, pieces).triangles
     planted += lengthOf(run)
@@ -130,7 +139,13 @@ export function estimateHedge(input: HedgeFormInput): HedgeEstimate {
     if (cellRows <= 0) continue
     const chunks = Math.ceil(cellRows / HEDGE_CHUNK_ROWS)
     meshes += chunks
-    vertices += (cellRows + chunks) * columns + hedgeTrunksOf(run, input) * TRUNK_VERTICES
+    vertices += (cellRows + chunks) * columns
+    // A run's trunks are one mesh of their own, drawn in bark.
+    const trunks = hedgeTrunksOf(run, input)
+    if (trunks > 0) {
+      meshes++
+      vertices += trunks * HEDGE_TRUNK_VERTICES
+    }
     for (const pieces of hedgeEdgingLoops(run, input)) {
       meshes++
       vertices += hedgeEdgingCost(input.edging, pieces).vertices

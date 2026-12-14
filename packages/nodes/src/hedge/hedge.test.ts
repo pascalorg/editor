@@ -14,6 +14,9 @@ import {
   HEDGE_LIMITS,
   HEDGE_PLANTS,
   HEDGE_SPECIES,
+  HEDGE_TRUNK_SIDES,
+  HEDGE_TRUNK_TRIANGLES,
+  HEDGE_TRUNK_VERTICES,
   HedgeNode,
   hedgeCentreline,
   LevelNode,
@@ -234,16 +237,41 @@ describe('a hedge’s meshes', () => {
         expect(uz * vx - ux * vz).toBeLessThan(0)
       }
     }
-    // An 8 m hedge, a trunk every 2 m: four, each with six points round its foot under the ground.
-    expect(trunkFeet).toBe(4 * 6)
+    // An 8 m hedge, a trunk every 2 m: four, each with a ring round its foot under the ground, its
+    // seam point twice so the bark wraps round it.
+    expect(trunkFeet).toBe(4 * (HEDGE_TRUNK_SIDES + 1))
     expect(underside).toBeGreaterThan(20)
-    // The body stops at the underside: all of it below is trunk, two rings of six each.
-    let low = 0
+    // The trunks are a mesh of their own, in bark; the body stops at the underside.
+    const trunks = meshes.filter((mesh) => mesh.bark)
+    expect(trunks.length).toBe(1)
+    const bark = trunks[0] as (typeof meshes)[number]
+    expect(bark.position.length / 3).toBe(4 * HEDGE_TRUNK_VERTICES)
+    expect(bark.index.length).toBe(4 * HEDGE_TRUNK_TRIANGLES * 3)
+    expect(bark.uv?.length).toBe((bark.position.length / 3) * 2)
     for (const mesh of meshes) {
+      if (mesh.bark) continue
       const p = mesh.position
-      for (let v = 1; v < p.length; v += 3) if ((p[v] as number) < lift - 0.01) low++
+      for (let v = 1; v < p.length; v += 3) expect(p[v] as number).toBeGreaterThan(lift - 0.01)
     }
-    expect(low).toBe(4 * 6 * 2)
+    // Every trunk face looks out from its own trunk or limb: its normal leans away from the centre
+    // of the triangle's ring, so none of the bark is seen from inside.
+    const [p, n] = [bark.position, bark.normal]
+    for (let t = 0; t < bark.index.length; t += 3) {
+      const [a, b, c] = [bark.index[t], bark.index[t + 1], bark.index[t + 2]] as number[]
+      const e1 = [0, 1, 2].map(
+        (k) => (p[(b as number) * 3 + k] as number) - (p[(a as number) * 3 + k] as number),
+      )
+      const e2 = [0, 1, 2].map(
+        (k) => (p[(c as number) * 3 + k] as number) - (p[(a as number) * 3 + k] as number),
+      )
+      const face = [
+        (e1[1] as number) * (e2[2] as number) - (e1[2] as number) * (e2[1] as number),
+        (e1[2] as number) * (e2[0] as number) - (e1[0] as number) * (e2[2] as number),
+        (e1[0] as number) * (e2[1] as number) - (e1[1] as number) * (e2[0] as number),
+      ]
+      const normal = [0, 1, 2].map((k) => n[(a as number) * 3 + k] as number)
+      expect(face.reduce((sum, f, k) => sum + f * (normal[k] as number), 0)).toBeGreaterThan(0)
+    }
   })
 
   test('each edging rings the hedge in its band, faces out, and is counted in its triangles', () => {

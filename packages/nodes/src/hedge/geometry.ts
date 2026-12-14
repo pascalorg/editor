@@ -3,7 +3,12 @@ import { BufferAttribute, BufferGeometry, DoubleSide, Group, Mesh } from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 import { recordHedgeBuild } from './ground-probe'
 import { buildHedgeArrays, type HedgeArrays } from './hedge-arrays'
-import { hedgeCardMaterial, hedgeMaterial, hedgePlainCardMaterial } from './material'
+import {
+  hedgeBarkMaterial,
+  hedgeCardMaterial,
+  hedgeMaterial,
+  hedgePlainCardMaterial,
+} from './material'
 
 /**
  * A generator's arrays as a geometry: position, normal and colour, and where a plant's leaves are
@@ -15,8 +20,8 @@ export function hedgeBufferGeometry(data: HedgeMesh): BufferGeometry {
   geometry.setAttribute('normal', new BufferAttribute(data.normal, 3))
   geometry.setAttribute('color', new BufferAttribute(data.color, 3))
   geometry.setIndex(new BufferAttribute(data.index, 1))
-  if (data.uv) {
-    geometry.setAttribute('uv', new BufferAttribute(data.uv, 2))
+  if (data.uv) geometry.setAttribute('uv', new BufferAttribute(data.uv, 2))
+  if (data.uv && !data.bark) {
     geometry.addGroup(0, data.bodyIndexCount, 0)
     geometry.addGroup(data.bodyIndexCount, data.index.length - data.bodyIndexCount, 1)
   }
@@ -54,15 +59,19 @@ export function assembleHedgeGeometry(
   if (!textures)
     plain ??= new MeshStandardNodeMaterial({ color: '#b9c4ae', roughness: 0.95, side: DoubleSide })
   arrays.meshes.forEach((data, index) => {
-    const material = !textures
-      ? data.uv
-        ? [plain as MeshStandardNodeMaterial, hedgePlainCardMaterial('#b9c4ae')]
+    const material = data.bark
+      ? textures
+        ? hedgeBarkMaterial()
         : (plain as MeshStandardNodeMaterial)
-      : data.uv
-        ? [hedgeMaterial(), hedgeCardMaterial(data.roughness ?? 0.88)]
-        : hedgeMaterial(data.roughness)
+      : !textures
+        ? data.uv
+          ? [plain as MeshStandardNodeMaterial, hedgePlainCardMaterial('#b9c4ae')]
+          : (plain as MeshStandardNodeMaterial)
+        : data.uv
+          ? [hedgeMaterial(), hedgeCardMaterial(data.roughness ?? 0.88)]
+          : hedgeMaterial(data.roughness)
     const mesh = new Mesh(hedgeBufferGeometry(data), material)
-    mesh.name = `hedge-body-${index}`
+    mesh.name = data.bark ? `hedge-trunks-${index}` : `hedge-body-${index}`
     mesh.castShadow = true
     mesh.receiveShadow = true
     mesh.userData.hedgeBodyIndexCount = data.bodyIndexCount

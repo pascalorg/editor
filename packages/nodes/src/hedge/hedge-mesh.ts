@@ -6,8 +6,6 @@ import {
   HEDGE_FOLIAGE,
   HEDGE_PLANTS,
   HEDGE_SPECIES,
-  HEDGE_TRUNK_RINGS,
-  HEDGE_TRUNK_SIDES,
   type HedgeFoliage,
   type HedgeFootRun,
   type HedgeFootStation,
@@ -41,6 +39,7 @@ import {
   writeVertex,
 } from '../shared/foliage'
 import { buildEdging } from './edging'
+import { buildTrunks, type HedgeTrunkSite } from './trunk'
 
 /**
  * Finer foliage and a loose arch with growing tips above and beside the body.
@@ -146,83 +145,6 @@ function writeEndCap(out: MeshWriter, base: number, columns: number, first: bool
     const [d, e] = first ? [right, nextRight] : [nextRight, right]
     writeTriangle(out, left, d, e)
   }
-}
-
-/** The six directions round a trunk, without trigonometry. */
-const ROUND: readonly (readonly [number, number])[] = [
-  [1, 0],
-  [0.5, 0.8660254037844386],
-  [-0.5, 0.8660254037844386],
-  [-1, 0],
-  [-0.5, -0.8660254037844386],
-  [0.5, -0.8660254037844386],
-]
-const TRUNK_VERTICES = HEDGE_TRUNK_SIDES * HEDGE_TRUNK_RINGS
-const TRUNK_TRIANGLES = HEDGE_TRUNK_SIDES * 2 * (HEDGE_TRUNK_RINGS - 1)
-/** Bark, in linear RGB: a grey brown, darker at the foot. */
-const BARK: Rgb = [0.085, 0.066, 0.05]
-
-/**
- * One bare trunk of a hedge on stilts: from under the ground, flared at its foot, a little crooked
- * on the way up, into the leafy part above, where its top is hidden. `at` holds its x, the ground
- * under it, its z and the underside of the leafy part over it.
- */
-function writeTrunk(
-  out: MeshWriter,
-  at: Float64Array,
-  k: number,
-  radius: number,
-  height: number,
-  random: () => number,
-) {
-  const [x, ground, z, under] = [
-    at[k * 4] as number,
-    at[k * 4 + 1] as number,
-    at[k * 4 + 2] as number,
-    at[k * 4 + 3] as number,
-  ]
-  const tone = 0.85 + 0.3 * random()
-  const lean = radius * 0.8
-  const rings = [
-    { y: ground - HEDGE_EMBED, r: radius * 1.25, dx: 0, dz: 0, lit: 0.75 },
-    {
-      y: mix(ground, under, 0.55),
-      r: radius * 0.95,
-      dx: (random() - 0.5) * lean,
-      dz: (random() - 0.5) * lean,
-      lit: 1,
-    },
-    {
-      y: under + 0.3 * Math.min(height, 1.5),
-      r: radius * 0.75,
-      dx: (random() - 0.5) * 2 * lean,
-      dz: (random() - 0.5) * 2 * lean,
-      lit: 1,
-    },
-  ]
-  const base = out.vertices
-  for (const ring of rings)
-    for (const [cx, cz] of ROUND)
-      writeVertex(
-        out,
-        x + ring.dx + cx * ring.r,
-        ring.y,
-        z + ring.dz + cz * ring.r,
-        cx,
-        0,
-        cz,
-        BARK[0] * tone * ring.lit,
-        BARK[1] * tone * ring.lit,
-        BARK[2] * tone * ring.lit,
-      )
-  const sides = HEDGE_TRUNK_SIDES
-  for (let ring = 0; ring < HEDGE_TRUNK_RINGS - 1; ring++)
-    for (let side = 0; side < sides; side++) {
-      const a = base + ring * sides + side
-      const b = base + ring * sides + ((side + 1) % sides)
-      writeTriangle(out, a, b + sides, b)
-      writeTriangle(out, a, a + sides, b + sides)
-    }
 }
 
 const normalize = (v: Rgb, fallback: Rgb): Rgb => {
@@ -697,8 +619,7 @@ function buildRun(
 
   // 4b. On stilts, the trunks: evenly along the run, each in the row of stations it stands in.
   const trunkTotal = hedgeTrunksOf(run, input)
-  const trunkRow = new Int32Array(trunkTotal)
-  const trunkAt = new Float64Array(trunkTotal * 4)
+  const trunkSites: HedgeTrunkSite[] = []
   for (let k = 0; k < trunkTotal; k++) {
     const s = hedgeTrunkAt(run, trunkTotal, k)
     let i = 0
@@ -709,14 +630,18 @@ function buildRun(
     ]
     const span = b.s > a.s ? b.s - a.s : b.s + lengthOf(run) - a.s
     const t = span > 0 ? clamp01((s - a.s) / span) : 0
-    trunkRow[k] = i
-    trunkAt[k * 4] = mix(a.x, b.x, t)
     const foot = mix(a.yC, b.yC, t)
-    trunkAt[k * 4 + 1] = foot
-    trunkAt[k * 4 + 2] = mix(a.z, b.z, t)
-    // On a crest the evened underside can come down to the ground under the trunk: the trunk
-    // still rises from its foot, so it never folds back over itself.
-    trunkAt[k * 4 + 3] = Math.max(mix(a.yTop, b.yTop, t) + lift, foot + 0.1)
+    const along = Math.hypot(b.x - a.x, b.z - a.z) || 1
+    trunkSites.push({
+      x: mix(a.x, b.x, t),
+      z: mix(a.z, b.z, t),
+      ground: foot,
+      // On a crest the evened underside can come down to the ground under the trunk: the trunk
+      // still rises from its foot, so it never folds back over itself.
+      under: Math.max(mix(a.yTop, b.yTop, t) + lift, foot + 0.1),
+      tx: (b.x - a.x) / along,
+      tz: (b.z - a.z) / along,
+    })
   }
   const trunkRadius = Math.min(0.14, Math.max(0.035, 0.1 * width))
 
@@ -757,17 +682,11 @@ function buildRun(
     const caps: number[] = []
     if (!run.ring && first === 0) caps.push(0)
     if (!run.ring && first + chunkRows === cellRows) caps.push(chunkRows)
-    let trunks = 0
-    for (let k = 0; k < trunkTotal; k++) {
-      const row = trunkRow[k] as number
-      if (row >= first && row < first + chunkRows) trunks++
-    }
-    const vertices = (chunkRows + 1) * columns + trunks * TRUNK_VERTICES + leaves * 4
+    const vertices = (chunkRows + 1) * columns + leaves * 4
     const bodyIndexCount =
       chunkRows * (columns - 1) * 6 +
       caps.length * endCapIndices(columns) +
-      (input.stilts ? chunkRows * 6 : 0) +
-      trunks * TRUNK_TRIANGLES * 3
+      (input.stilts ? chunkRows * 6 : 0)
     const indices = bodyIndexCount + leaves * 6
     const uv = cards ? new Float32Array(vertices * 2) : undefined
     const out: MeshWriter = {
@@ -826,18 +745,6 @@ function buildRun(
         writeTriangle(out, a0, b0, aL)
         writeTriangle(out, b0, bL, aL)
       }
-    for (let k = 0; k < trunkTotal; k++) {
-      const row = trunkRow[k] as number
-      if (row < first || row >= first + chunkRows) continue
-      writeTrunk(
-        out,
-        trunkAt,
-        k,
-        trunkRadius,
-        height,
-        randomStream(hashSeed(seed, runIndex, -9, k)),
-      )
-    }
     for (let r = 0; r < chunkRows; r++) {
       const i = first + r
       const next = (i + 1) % rows
@@ -1013,6 +920,12 @@ function buildRun(
       ...(uv ? { uv } : {}),
     })
   }
+  const trunks = buildTrunks(
+    trunkSites,
+    { radius: trunkRadius, height, width, spacing: input.trunkSpacing },
+    (k) => randomStream(hashSeed(seed, runIndex, -9, k)),
+  )
+  if (trunks) meshes.push(trunks)
 }
 
 export function buildHedge(
