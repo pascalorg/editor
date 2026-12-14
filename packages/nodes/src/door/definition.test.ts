@@ -3,9 +3,11 @@ import {
   type AnyNode,
   type AnyNodeId,
   doorWallOpening,
+  LevelNode,
   WallNode,
   WindowNode,
 } from '@pascal-app/core'
+import { doorStandsUnderWallTop } from '@pascal-app/core/building'
 import { doorDefinition } from './definition'
 import { DoorNode } from './schema'
 
@@ -83,5 +85,66 @@ describe('door placement on a wall', () => {
 describe('door in its wall', () => {
   it("carries core's wall-opening contribution, so the editor and headless agents agree", () => {
     expect(doorDefinition.wallOpening).toBe(doorWallOpening)
+  })
+})
+
+describe('door resize handles keep what laps the head under the wall top', () => {
+  const sceneOf = (wallFields: Partial<WallNode>, doorFields: Partial<DoorNode>) => {
+    const wall = WallNode.parse({
+      id: 'wall_h',
+      parentId: 'level_h',
+      start: [0, 0],
+      end: [6, 0],
+      ...wallFields,
+    })
+    const level = LevelNode.parse({ id: 'level_h', children: [wall.id] })
+    const door = DoorNode.parse({
+      id: 'door_h',
+      parentId: wall.id,
+      wallId: wall.id,
+      width: 0.9,
+      height: 2.1,
+      position: [1.6, 1.05, 0],
+      doorType: 'sliding',
+      slidingStyle: 'single',
+      mounting: 'face',
+      mountingOverlap: 0.15,
+      ...doorFields,
+    })
+    wall.children = [door.id]
+    const nodes = { [level.id]: level, [wall.id]: wall, [door.id]: door } as Record<string, AnyNode>
+    const scene = { get: (id: string) => nodes[id], nodes: () => nodes }
+    const handles = doorDefinition.handles as (n: DoorNode, s: unknown) => any[]
+    return { wall, door, nodes, scene, handles: handles(door, scene) }
+  }
+
+  it('the height handle stops where the leaves, rail or box would pass a flat top', () => {
+    // 2.4 m wall: leaves lapping the head by 0.15 m under a 3 cm rail stop at 2.22 m.
+    for (const operator of ['hidden', 'flush', undefined] as const) {
+      const { door, scene, handles } = sceneOf({ height: 2.4 }, operator ? { operator } : {})
+      const height = handles.find((h) => h.axis === 'y' && h.kind === 'extent' && !h.shape)
+      expect(height.max(door, scene)).toBeCloseTo(2.4 - 0.15 - 0.03, 3)
+    }
+    // A plain door keeps its cutout's limit.
+    const plain = sceneOf({ height: 2.4 }, { doorType: 'hinged', mounting: undefined })
+    const handle = plain.handles.find((h) => h.axis === 'y' && h.kind === 'extent' && !h.shape)
+    expect(handle.max(plain.door, plain.scene)).toBeCloseTo(2.4, 6)
+  })
+
+  it('the width handle stops where the rail would pass a falling top', () => {
+    // 3 m falling to 1 m along 6 m: the closed leaf's edge, lapping the jamb, nears the low end.
+    const { wall, door, nodes, scene, handles } = sceneOf(
+      { height: 3, endHeightOffset: -2 },
+      { position: [1.5, 1.05, 0] },
+    )
+    expect(doorStandsUnderWallTop(wall, door, nodes as never)).toBe(true)
+    // The right arrow grows the door toward the low end.
+    for (const handle of handles.filter((h) => h.axis === 'x' && h.anchor === 'min' && !h.shape)) {
+      const max = handle.max(door, scene)
+      const at = (width: number) =>
+        DoorNode.parse({ ...door, ...handle.apply(door, width, scene) }) as never
+      expect(doorStandsUnderWallTop(wall, at(max), nodes as never)).toBe(true)
+      expect(doorStandsUnderWallTop(wall, at(max + 0.02), nodes as never)).toBe(false)
+    }
   })
 })
