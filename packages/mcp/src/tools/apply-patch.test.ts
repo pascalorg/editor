@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server'
+import { doorStandsUnderWallTop } from '@pascal-app/core/building'
 import {
   type AnyNode,
   DoorNode,
@@ -172,6 +173,55 @@ describe('apply_patch', () => {
     // A plain door keeps today's patches, taller than its wall or not.
     expect(
       (await call([{ op: 'update', id: plain.id, data: { height: 2.6 } }])).isError,
+    ).toBeFalsy()
+  })
+
+  test('reads the wall top as the panel does: a wall that follows its storey, on a slab', async () => {
+    const level = Object.values(bridge.getNodes()).find((n) => n.type === 'level')!
+    const wall = WallNode.parse({ start: [0, 0], end: [6, 0], thickness: 0.2 })
+    const slab = SlabNode.parse({
+      polygon: [
+        [-1, -3],
+        [7, -3],
+        [7, 3],
+        [-1, 3],
+      ],
+      elevation: 0.05,
+    })
+    const call = (patches: unknown[]) =>
+      client.callTool({ name: 'apply_patch', arguments: { patches } })
+    expect(
+      (
+        await call([
+          { op: 'create', node: wall, parentId: level.id },
+          { op: 'create', node: slab, parentId: level.id },
+        ])
+      ).isError,
+    ).toBeFalsy()
+    // The panel's verdict on the real scene: a face-mounted door whose rail stops half way into
+    // the slab's thickness above the wall top it reads.
+    const nodes = bridge.getNodes() as Record<string, AnyNode>
+    const host = nodes[wall.id] as WallNode
+    const door = (height: number) =>
+      DoorNode.parse({
+        parentId: wall.id,
+        wallId: wall.id,
+        position: [3, height / 2, 0],
+        width: 1,
+        height,
+        doorType: 'sliding',
+        slidingStyle: 'single',
+        mounting: 'face',
+        mountingOverlap: 0,
+      })
+    let height = 2
+    while (doorStandsUnderWallTop(host, door(height + 0.005), nodes as never)) height += 0.005
+    const over = door(height + 0.03)
+    expect(doorStandsUnderWallTop(host, over, nodes as never)).toBe(false)
+    const refused = await call([{ op: 'create', node: over, parentId: wall.id }])
+    expect(refused.isError).toBe(true)
+    expect(
+      (await call([{ op: 'create', node: door(height), parentId: wall.id }])).isError,
     ).toBeFalsy()
   })
 

@@ -1,3 +1,4 @@
+import { editRecord } from '@pascal-app/core'
 import { doorStandsUnderWallTop } from '@pascal-app/core/building'
 import { type AnyNode, type AnyNodeId, DoorNode, type WallNode } from '@pascal-app/core/schema'
 import type { Patch } from '../bridge/scene-bridge'
@@ -19,15 +20,13 @@ function stands(door: AnyNode | undefined, nodes: Nodes) {
  * refused where the patch leaves it above its wall's top, unless it already stood there. A door
  * the patch creates or updates is checked, with the defaults its schema fills in and the parent
  * the create names, and so is every door on a wall the patch updates, or on the walls of a level
- * whose height it changes. Other doors, with nothing over their leaves, keep today's patches. Only
- * those nodes are read.
+ * whose height it changes. Other doors, with nothing over their leaves, keep today's patches. The
+ * wall top is read off the scene as the patch leaves it, slabs and storeys included, and only
+ * when the patch touches a door.
  */
 function doorWallTops(patches: Patch[], scene: Nodes) {
-  const written = new Map<string, AnyNode | undefined>()
-  const read = (id: string) => (written.has(id) ? written.get(id) : scene[id as AnyNodeId])
-  const after = new Proxy({} as Nodes, {
-    get: (_, id) => (typeof id === 'string' ? read(id) : undefined),
-  })
+  const after = editRecord(scene as Record<string, AnyNode>)
+  const read = (id: string) => after[id]
   // The op each door is checked for: its own, else its wall's, else that wall's level's.
   const doors = new Map<string, { index: number; own: boolean }>()
   const check = (id: string, index: number, own: boolean) => {
@@ -39,14 +38,14 @@ function doorWallTops(patches: Patch[], scene: Nodes) {
   for (const [index, patch] of patches.entries()) {
     if (patch.op === 'create') {
       const node = { ...patch.node, parentId: patch.parentId ?? patch.node.parentId } as AnyNode
-      written.set(node.id, node)
+      after[node.id] = node
       if (node.type === 'door') check(node.id, index, true)
-    } else if (patch.op === 'delete') written.set(patch.id, undefined)
+    } else if (patch.op === 'delete') delete after[patch.id]
     else if (patch.op === 'update') {
       const current = read(patch.id)
       if (!current) continue
       const node = { ...current, ...patch.data } as AnyNode
-      written.set(patch.id, node)
+      after[patch.id] = node
       if (node.type === 'door') check(node.id, index, true)
       else if (node.type === 'wall') onWall(node, index)
       else if (node.type === 'level' && 'height' in patch.data)
