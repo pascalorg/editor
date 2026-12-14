@@ -320,8 +320,10 @@ export {
   SECTIONAL_GARAGE_RENDER_OPEN_SCALE,
 } from './lib/door-operation'
 export {
+  type DoorDepth,
   type DoorLocalBox,
   doorSlidingLeafCount,
+  doorWallFaces,
   getDoorClearSpan,
   getDoorFloorGuides,
   getDoorOperatorBox,

@@ -14,6 +14,7 @@ import {
   openingHostFacing,
   readFloorplanContext,
   readFloorplanGeometryMetadata,
+  resolveOpeningFrameDepth,
   SLIDING_LEAF_DEPTH,
   slidingTrackZ,
   withFloorplanGeometryMetadata,
@@ -434,6 +435,9 @@ export function buildDoorFloorplan(node: DoorNode, ctx: GeometryContext): Floorp
     // whatever the open state.
     const facing = openingHostFacing(node)
     const leaves = getSlidingLeaves(node)
+    // The leaves follow the frame's real depth and the wall's faces, as the 3D door has them,
+    // even where the symbol draws a centred frame as deep as the wall.
+    const sliding = { frame: resolveOpeningFrameDepth(node, wallDepth), wall: wallDepth }
     const at = (along: number, across: number): FloorplanPoint => [
       cx + dirX * along * facing + perpX * across * facing,
       cz + dirZ * along * facing + perpZ * across * facing,
@@ -446,7 +450,7 @@ export function buildDoorFloorplan(node: DoorNode, ctx: GeometryContext): Floorp
     ]
     let front = 0
     for (const leaf of leaves) {
-      const z = slidingTrackZ(node, leaf.track, depth)
+      const z = slidingTrackZ(node, leaf.track, sliding)
       front = Math.max(front, z + SLIDING_LEAF_DEPTH / 2)
       children.push({
         kind: 'polygon',
@@ -470,7 +474,7 @@ export function buildDoorFloorplan(node: DoorNode, ctx: GeometryContext): Floorp
     }
     // The operator overhead, dashed as above the plan cut: an exposed box's outline, or the line
     // of a flush operator's cover strip.
-    const operator = getDoorOperatorBox(node, depth)
+    const operator = getDoorOperatorBox(node, sliding)
     if (operator?.kind === 'exposed') {
       front = Math.max(front, operator.front)
       children.push({

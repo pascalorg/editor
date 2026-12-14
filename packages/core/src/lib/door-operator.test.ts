@@ -16,6 +16,9 @@ import {
 } from '../index'
 
 const FRAME_DEPTH = 0.2
+/** A frame as deep as its wall. */
+const through = (d: number) => ({ frame: d, wall: d })
+const DEPTH = through(FRAME_DEPTH)
 const automatic = (over: Partial<DoorNode> = {}) =>
   DoorNode.parse({
     doorType: 'sliding',
@@ -73,7 +76,7 @@ describe('operator head in the cutout', () => {
 describe('operator box', () => {
   test('in the reveal it fills the cutout head through the wall and covers the track stack', () => {
     const door = automatic({ transomHeight: 0.4 })
-    const box = getDoorOperatorBox(door, FRAME_DEPTH)!
+    const box = getDoorOperatorBox(door, DEPTH)!
     const size = getDoorOpeningSize(door)
     expect(box.kind).toBe('exposed')
     expect(box.left).toBeCloseTo(-size.leafOffsetX - size.width / 2, 9)
@@ -81,12 +84,12 @@ describe('operator box', () => {
     expect([box.bottom, box.top]).toEqual([2.1, 2.25])
     expect(box.back).toBe(-FRAME_DEPTH / 2)
     expect(box.front).toBeCloseTo(
-      slidingTrackZ(door, 1, FRAME_DEPTH) + SLIDING_LEAF_DEPTH / 2 + OPERATOR_BOX_CLEARANCE,
+      slidingTrackZ(door, 1, DEPTH) + SLIDING_LEAF_DEPTH / 2 + OPERATOR_BOX_CLEARANCE,
       9,
     )
     // However deep the frame, the box stands proud of the tracks in front of it.
-    expect(getDoorOperatorBox(door, 0.4)!.front).toBeCloseTo(
-      slidingTrackZ(door, 1, 0.4) + SLIDING_LEAF_DEPTH / 2 + OPERATOR_BOX_CLEARANCE,
+    expect(getDoorOperatorBox(door, through(0.4))!.front).toBeCloseTo(
+      slidingTrackZ(door, 1, through(0.4)) + SLIDING_LEAF_DEPTH / 2 + OPERATOR_BOX_CLEARANCE,
       9,
     )
     const deep = getDoorOperatorBox(
@@ -97,11 +100,11 @@ describe('operator box', () => {
         sidelightLeft: 0.5,
         sidelightRight: 0.5,
       }),
-      0.1,
+      through(0.1),
     )!
     // A 3 + 3 stack reaches 0.2 m: the box stands 4 cm proud of it.
     expect(deep.front).toBeCloseTo(
-      slidingTrackZ({}, 3, 0.1) + SLIDING_LEAF_DEPTH / 2 + OPERATOR_BOX_CLEARANCE,
+      slidingTrackZ({}, 3, through(0.1)) + SLIDING_LEAF_DEPTH / 2 + OPERATOR_BOX_CLEARANCE,
       9,
     )
   })
@@ -112,7 +115,7 @@ describe('operator box', () => {
       sidelightLeft: undefined,
       sidelightRight: undefined,
     })
-    const box = getDoorOperatorBox(door, FRAME_DEPTH)!
+    const box = getDoorOperatorBox(door, DEPTH)!
     const leaves = getSlidingLeaves(door)
     const edges = leaves.flatMap((l) =>
       [0, l.travel].flatMap((at) => [l.x + at - l.width / 2, l.x + at + l.width / 2]),
@@ -123,23 +126,23 @@ describe('operator box', () => {
     expect(box.top).toBeCloseTo(2.1 + 0.05 + 0.15, 9)
     expect(box.back).toBe(FRAME_DEPTH / 2)
     expect(box.front).toBeCloseTo(
-      slidingTrackZ(door, 1, FRAME_DEPTH) + SLIDING_LEAF_DEPTH / 2 + OPERATOR_BOX_CLEARANCE,
+      slidingTrackZ(door, 1, DEPTH) + SLIDING_LEAF_DEPTH / 2 + OPERATOR_BOX_CLEARANCE,
       9,
     )
   })
 
   test('a flush operator shows a cover strip over the leaf tops, in front of them', () => {
-    const box = getDoorOperatorBox(automatic({ operator: 'flush' }), FRAME_DEPTH)!
+    const box = getDoorOperatorBox(automatic({ operator: 'flush' }), DEPTH)!
     expect(box.kind).toBe('flush')
     expect(box.top).toBe(2.1)
     expect(box.bottom).toBeCloseTo(2.1 - OPERATOR_COVER_HEIGHT, 9)
-    expect(box.back).toBeCloseTo(slidingTrackZ({}, 1, FRAME_DEPTH) + SLIDING_LEAF_DEPTH / 2, 9)
+    expect(box.back).toBeCloseTo(slidingTrackZ({}, 1, DEPTH) + SLIDING_LEAF_DEPTH / 2, 9)
   })
 
   test('nothing shows for a hidden operator, a manual door or a patio door', () => {
-    expect(getDoorOperatorBox(automatic({ operator: 'hidden' }), FRAME_DEPTH)).toBeNull()
-    expect(getDoorOperatorBox(automatic({ operator: undefined }), FRAME_DEPTH)).toBeNull()
-    expect(getDoorOperatorBox(automatic({ slidingStyle: 'patio' }), FRAME_DEPTH)).toBeNull()
+    expect(getDoorOperatorBox(automatic({ operator: 'hidden' }), DEPTH)).toBeNull()
+    expect(getDoorOperatorBox(automatic({ operator: undefined }), DEPTH)).toBeNull()
+    expect(getDoorOperatorBox(automatic({ slidingStyle: 'patio' }), DEPTH)).toBeNull()
   })
 })
 
@@ -175,24 +178,24 @@ describe('face mounting', () => {
 
 describe('floor guides', () => {
   test('pins by default, one per moving side by the jamb, under every track', () => {
-    const pins = getDoorFloorGuides(automatic(), FRAME_DEPTH)
+    const pins = getDoorFloorGuides(automatic(), DEPTH)
     expect(pins).toHaveLength(2)
     expect(pins[0]!.right).toBeLessThan(-0.75)
     expect(pins[1]!.left).toBeGreaterThan(0.75)
     const one = getDoorFloorGuides(
       automatic({ slidingStyle: 'single', leafCount: 1, slideDirection: 'right' }),
-      FRAME_DEPTH,
+      DEPTH,
     )
     expect(one).toHaveLength(1)
     expect(one[0]!.left).toBeGreaterThan(0)
   })
 
   test('a floor track runs the whole rail; none draws nothing', () => {
-    const [track, ...rest] = getDoorFloorGuides(automatic({ floorGuide: 'track' }), FRAME_DEPTH)
+    const [track, ...rest] = getDoorFloorGuides(automatic({ floorGuide: 'track' }), DEPTH)
     expect(rest).toEqual([])
     expect(track!.right - track!.left).toBeGreaterThan(1.6)
-    expect(getDoorFloorGuides(automatic({ floorGuide: 'none' }), FRAME_DEPTH)).toEqual([])
-    expect(getDoorFloorGuides(automatic({ slidingStyle: 'patio' }), FRAME_DEPTH)).toEqual([])
+    expect(getDoorFloorGuides(automatic({ floorGuide: 'none' }), DEPTH)).toEqual([])
+    expect(getDoorFloorGuides(automatic({ slidingStyle: 'patio' }), DEPTH)).toEqual([])
   })
 })
 

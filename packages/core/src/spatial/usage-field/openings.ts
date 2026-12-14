@@ -155,7 +155,7 @@ function doorFrame(wall: WallNode, door: DoorNode, yc: number, out: Prism[]) {
       rect(pose, -(w - 2 * ft) / 2, (w - 2 * ft) / 2, -half, half),
       common,
     )
-  doorPanels(door, pose, half, bottom, common, out)
+  doorPanels(door, pose, half, getWallThickness(wall), bottom, common, out)
 }
 
 /**
@@ -169,6 +169,7 @@ function doorPanels(
   door: DoorNode,
   pose: Pose,
   half: number,
+  wallThickness: number,
   bottom: number,
   common: Common,
   out: Prism[],
@@ -206,11 +207,12 @@ function doorPanels(
     box(left, right, -half, half),
     common,
   )
-  const stack = getSlidingLeafStack(door, 2 * half)
+  const depth = { frame: 2 * half, wall: wallThickness }
+  const stack = getSlidingLeafStack(door, depth)
   if (!stack) return
   for (const leaf of getSlidingLeaves(door)) {
     const x = leaf.x + leaf.travel
-    const z = slidingTrackZ(door, leaf.track, 2 * half)
+    const z = slidingTrackZ(door, leaf.track, depth)
     push(
       out,
       `${door.id}#leaf.${leaf.side}.${leaf.track}`,

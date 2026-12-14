@@ -136,20 +136,44 @@ export function getSlidingLeaves(door: SlidingDoor): SlidingLeaf[] {
 }
 
 /**
+ * How deep a door stands in its host (m): its frame's resolved depth, and the wall's thickness.
+ * The frame may be shallower than the wall (or deeper, standing proud of it), so the wall's faces
+ * are read from the wall, not from the frame.
+ */
+export type DoorDepth = { frame: number; wall: number }
+
+/**
+ * How far in front of a door's centre plane its host wall's faces stand, door-local z (m): `front`
+ * on the door's front face, `back` behind it, each the farther of the wall face and the frame's
+ * face, so a frame standing proud of the wall is cleared too. A door set off the wall's centre
+ * plane (`position[2]`) has one face nearer than the other.
+ */
+export function doorWallFaces(
+  door: Partial<Pick<DoorNode, 'position' | 'rotation'>>,
+  depth: DoorDepth,
+): { front: number; back: number } {
+  const shift = (door.position?.[2] ?? 0) * Math.cos(door.rotation?.[1] ?? 0)
+  return {
+    front: Math.max(depth.frame / 2, depth.wall / 2 - shift),
+    back: Math.max(depth.frame / 2, depth.wall / 2 + shift),
+  }
+}
+
+/**
  * Door-local z of an outboard sliding track (m): track `i` stands `i` leaf depths and gaps toward
  * the door's front face, where the operator is. The jambs and fixed panels run the whole frame
  * depth, so in the reveal track 1 clears the frame's front face by one gap; a face-mounted door's
- * tracks also clear the wall face by `mountingOffset`.
+ * tracks also clear the wall's front face (or a frame standing proud of it) by `mountingOffset`.
  */
 export function slidingTrackZ(
-  door: Pick<DoorNode, 'mounting' | 'mountingOffset'>,
+  door: Partial<Pick<DoorNode, 'mounting' | 'mountingOffset' | 'position' | 'rotation'>>,
   track: number,
-  frameDepth: number,
+  depth: DoorDepth,
 ): number {
   const face =
     doorMounting(door) === 'face'
-      ? frameDepth / 2 + doorMountingOffset(door)
-      : frameDepth / 2 - SLIDING_LEAF_DEPTH / 2
+      ? doorWallFaces(door, depth).front + doorMountingOffset(door)
+      : depth.frame / 2 - SLIDING_LEAF_DEPTH / 2
   return face + track * (SLIDING_LEAF_DEPTH + SLIDING_TRACK_GAP)
 }
 
@@ -203,16 +227,16 @@ function railSpan(leaves: SlidingLeaf[]): { left: number; right: number } {
  * face-mounted leaf laps the head by `mountingOverlap`), and the front of the track stack.
  */
 export function getSlidingLeafStack(
-  door: SlidingDoor & Pick<DoorNode, 'height'>,
-  frameDepth: number,
+  door: SlidingDoor & Pick<DoorNode, 'height'> & Partial<Pick<DoorNode, 'position' | 'rotation'>>,
+  depth: DoorDepth,
 ): { top: number; front: number; back: number } | null {
   const leaves = getSlidingLeaves(door)
   if (!leaves.length) return null
   const tracks = Math.max(...leaves.map((leaf) => leaf.track))
   return {
     top: door.height + (doorMounting(door) === 'face' ? doorMountingOverlap(door) : 0),
-    front: slidingTrackZ(door, tracks, frameDepth) + SLIDING_LEAF_DEPTH / 2,
-    back: slidingTrackZ(door, 1, frameDepth) - SLIDING_LEAF_DEPTH / 2,
+    front: slidingTrackZ(door, tracks, depth) + SLIDING_LEAF_DEPTH / 2,
+    back: slidingTrackZ(door, 1, depth) - SLIDING_LEAF_DEPTH / 2,
   }
 }
 
@@ -227,31 +251,37 @@ export function getSlidingLeafStack(
 export function getDoorOperatorBox(
   door: SlidingDoor &
     Pick<DoorNode, 'height'> &
-    Partial<Pick<DoorNode, 'operator' | 'operatorHeight' | 'transomHeight' | 'source'>>,
-  frameDepth: number,
+    Partial<
+      Pick<
+        DoorNode,
+        'operator' | 'operatorHeight' | 'transomHeight' | 'source' | 'position' | 'rotation'
+      >
+    >,
+  depth: DoorDepth,
 ): (DoorLocalBox & { kind: 'exposed' | 'flush' }) | null {
   const operator = doorOperator(door)
-  const stack = getSlidingLeafStack(door, frameDepth)
+  const stack = getSlidingLeafStack(door, depth)
   if (door.source || !stack || (operator !== 'exposed' && operator !== 'flush')) return null
   const rail = railSpan(getSlidingLeaves(door))
-  const face = frameDepth / 2
   if (operator === 'flush')
     return {
       kind: 'flush',
       ...rail,
       bottom: stack.top - OPERATOR_COVER_HEIGHT,
       top: stack.top,
-      back: Math.max(face, stack.front),
-      front: Math.max(face, stack.front) + 0.01,
+      back: stack.front,
+      front: stack.front + 0.01,
     }
-  const front = Math.max(face, stack.front + OPERATOR_BOX_CLEARANCE)
+  // An exposed box reaches the wall's face: it sits on it, or fills the cutout's head through it.
+  const walls = doorWallFaces(door, depth)
+  const front = Math.max(walls.front, stack.front + OPERATOR_BOX_CLEARANCE)
   if (doorMounting(door) === 'face')
     return {
       kind: 'exposed',
       ...rail,
       bottom: stack.top,
       top: stack.top + doorOperatorHeight(door),
-      back: face,
+      back: walls.front,
       front,
     }
   const size = getDoorOpeningSize(door)
@@ -261,7 +291,7 @@ export function getDoorOperatorBox(
     right: -size.leafOffsetX + size.width / 2,
     bottom: door.height,
     top: door.height + size.headHeight,
-    back: -face,
+    back: -walls.back,
     front,
   }
 }
@@ -272,11 +302,13 @@ export function getDoorOperatorBox(
  * track. None for `floorGuide: 'none'` or any other door.
  */
 export function getDoorFloorGuides(
-  door: SlidingDoor & Pick<DoorNode, 'height'> & Partial<Pick<DoorNode, 'floorGuide'>>,
-  frameDepth: number,
+  door: SlidingDoor &
+    Pick<DoorNode, 'height'> &
+    Partial<Pick<DoorNode, 'floorGuide' | 'position' | 'rotation'>>,
+  depth: DoorDepth,
 ): DoorLocalBox[] {
   const layout = outboardSides(door)
-  const stack = getSlidingLeafStack(door, frameDepth)
+  const stack = getSlidingLeafStack(door, depth)
   if (!layout || !stack) return []
   const guide = doorFloorGuide(door)
   if (guide === 'none') return []

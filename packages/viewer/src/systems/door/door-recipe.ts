@@ -2241,18 +2241,21 @@ function addOutboardSlidingDoor(
     handleY,
     segments,
     contentPadding,
+    wallThickness,
   }: {
     leafHeight: number
     leafCenterY: number
     handleY: number
     segments: DoorNode['segments']
     contentPadding: DoorNode['contentPadding']
+    wallThickness: number
   },
 ) {
   const leaves = getSlidingLeaves(node)
-  const stack = getSlidingLeafStack(node, node.frameDepth)
+  const depth = { frame: node.frameDepth, wall: wallThickness }
+  const stack = getSlidingLeafStack(node, depth)
   if (!stack) return
-  const trackZ = (track: number) => slidingTrackZ(node, track, node.frameDepth)
+  const trackZ = (track: number) => slidingTrackZ(node, track, depth)
   const tracks = Math.max(...leaves.map((leaf) => leaf.track))
   const edges = leaves.flatMap((leaf) => [
     leaf.x - leaf.width / 2,
@@ -2278,7 +2281,7 @@ function addOutboardSlidingDoor(
     leafTop + 0.015,
     (stack.front + stack.back) / 2,
   )
-  const box = getDoorOperatorBox(node, node.frameDepth)
+  const box = getDoorOperatorBox(node, depth)
   if (box) {
     currentDoorSlot = 'operator'
     addBox(
@@ -2292,7 +2295,7 @@ function addOutboardSlidingDoor(
       (box.back + box.front) / 2,
     ).name = box.kind === 'exposed' ? 'door-operator-box' : 'door-operator-cover'
   }
-  for (const guide of getDoorFloorGuides(node, node.frameDepth)) {
+  for (const guide of getDoorFloorGuides(node, depth)) {
     currentDoorSlot = 'hardware'
     addBox(
       mesh,
@@ -3166,6 +3169,7 @@ export function buildDoorDraft(rawNode: DoorNode, deps: DoorGeometryDeps = {}): 
         handleY: handleHeight - height / 2,
         segments,
         contentPadding,
+        wallThickness,
       })
     } else if (doorType === 'sliding') {
       addSlidingDoor(root as unknown as THREE.Mesh, {

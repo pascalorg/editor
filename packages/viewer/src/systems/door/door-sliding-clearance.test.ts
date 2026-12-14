@@ -98,3 +98,73 @@ describe('automatic sliding leaves clear the frame', () => {
         expect([...new Set(crossings)]).toEqual([])
       })
 })
+
+/** Every part of a face-mounted door that stands on the wall face: leaves, operator, floor guides. */
+const faceParts = (root: THREE.Object3D) => {
+  const parts: THREE.Object3D[] = []
+  root.traverse((part) => {
+    if (
+      part.name.startsWith('door-sliding-leaf-') ||
+      part.name === 'door-operator-box' ||
+      part.name === 'door-operator-cover' ||
+      part.name === 'door-floor-guide'
+    )
+      parts.push(part)
+  })
+  return parts
+}
+
+describe('face-mounted leaves stand in front of the wall face', () => {
+  for (const [variant, over] of Object.entries(VARIANTS))
+    test(`${variant}: nothing on the face is inside the wall, whatever its frame depth`, () => {
+      const inside: string[] = []
+      for (const wallThickness of [0.1, 0.2, 0.3])
+        for (const frameDepth of [0.05, 0.07, 0.1, 0.2, 0.3, 0.4])
+          for (const mountingOffset of [0, 0.02])
+            for (const operator of ['exposed', 'flush', 'hidden'] as const) {
+              const door = DoorNode.parse({
+                doorType: 'sliding',
+                height: 2.1,
+                frameThickness: 0.05,
+                frameDepth,
+                mounting: 'face',
+                mountingOffset,
+                operator,
+                floorGuide: 'pins',
+                handle: false,
+                ...over,
+              })
+              const root = buildDoorDraft(door, { wallThickness })
+              // The wall's front face, or a frame standing proud of it.
+              const face = Math.max(wallThickness, frameDepth) / 2
+              for (const t of [0, 1]) {
+                poseDoorMovingParts(door, root, t)
+                for (const part of faceParts(root)) {
+                  const back = boxOf(part).min.z
+                  if (back < face - EPS)
+                    inside.push(
+                      `wall ${wallThickness}, frame ${frameDepth}, offset ${mountingOffset}, ${operator}, t ${t}: ${part.name} back at ${back.toFixed(3)} < ${face}`,
+                    )
+                }
+              }
+            }
+      expect(inside).toEqual([])
+    })
+
+  test('a 70 mm frame in a 300 mm wall: track 1 clears the face by the offset', () => {
+    const door = DoorNode.parse({
+      doorType: 'sliding',
+      height: 2.1,
+      frameThickness: 0.05,
+      frameDepth: 0.07,
+      mounting: 'face',
+      mountingOffset: 0.02,
+      handle: false,
+      ...VARIANTS.single,
+    })
+    const root = buildDoorDraft(door, { wallThickness: 0.3 })
+    const leaf = faceParts(root).find((part) => part.name.startsWith('door-sliding-leaf-'))!
+    // The leaf used to park at 85–125 mm, inside the wall whose face is at 150 mm.
+    expect(boxOf(leaf).min.z).toBeGreaterThanOrEqual(0.15 + 0.02 - EPS)
+  })
+})

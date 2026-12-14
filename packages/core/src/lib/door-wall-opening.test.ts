@@ -33,7 +33,7 @@ describe('headroom', () => {
 describe('faceBand', () => {
   test('a face-mounted exposed box runs the rail over the leaves, wall-local', () => {
     const door = automatic({ mounting: 'face' })
-    const box = getDoorOperatorBox(door, 0)!
+    const box = getDoorOperatorBox(door, { frame: 0, wall: 0 })!
     expect(doorWallOpening.faceBand!(door)).toEqual({
       left: 3 + box.left,
       right: 3 + box.right,

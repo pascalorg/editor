@@ -466,6 +466,23 @@ describe('automatic sliding door plan symbol', () => {
     for (const leaf of leaves(geometry, false)) expect(leaf.minZ).toBeGreaterThan(0.1)
   })
 
+  test('a shallow frame in the wall: leaves on the face clear the wall, in the reveal the frame', () => {
+    // A 70 mm frame in the 0.2 m wall, 2 cm off its face: the wall face is at 0.1 m, not 35 mm.
+    const face = buildDoor({
+      ...biParting,
+      operator: 'exposed',
+      mounting: 'face',
+      mountingOffset: 0.02,
+      frameDepth: 0.07,
+    })
+    const [box] = polygons(operatorOutline(face), true)
+    expect(box!.minZ).toBeCloseTo(0.1, 6)
+    for (const leaf of leaves(face, false)) expect(leaf.minZ).toBeGreaterThanOrEqual(0.12 - 1e-6)
+    // In the reveal the leaves stand 1 cm off the frame's face, as the 3D door has them.
+    const reveal = buildDoor({ ...biParting, frameDepth: 0.07 })
+    for (const leaf of leaves(reveal, false)) expect(leaf.minZ).toBeCloseTo(0.035 + 0.01, 6)
+  })
+
   test('a flush operator shows as a dashed cover line; hidden and manual doors as nothing', () => {
     const flush = buildDoor({ ...biParting, operator: 'flush' })
     expect(operatorLine(flush)).toHaveLength(1)

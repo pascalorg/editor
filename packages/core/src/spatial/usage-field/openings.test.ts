@@ -79,6 +79,33 @@ describe('door frames', () => {
   })
 })
 
+describe('parked automatic leaves', () => {
+  test('on the wall face they stand in front of the wall, not of a shallower frame', () => {
+    // A 70 mm frame in a 300 mm wall, 20 mm off its face: the face is at 0.15, not 0.035.
+    const thick = { ...wall(['door_1']), thickness: 0.3 }
+    const door = DoorNode.parse({
+      id: 'door_1',
+      parentId: 'wall_1',
+      wallId: 'wall_1',
+      position: [3, 1.05, 0],
+      doorType: 'sliding',
+      slidingStyle: 'single',
+      leafCount: 1,
+      width: 1,
+      height: 2.1,
+      sidelightLeft: 1.1,
+      mounting: 'face',
+      mountingOffset: 0.02,
+      frameDepth: 0.07,
+    })
+    const leaves = openingBodies(scene([thick, door]), 'level_1').filter((p) =>
+      p.id.includes('#leaf.'),
+    )
+    expect(leaves).toHaveLength(1)
+    expect(box(leaves[0]!).z0).toBeGreaterThanOrEqual(0.15 + 0.02 - 1e-9)
+  })
+})
+
 describe('doorway', () => {
   const along = (ring: [number, number][] | null) => {
     const xs = ring!.map(([x]) => x)

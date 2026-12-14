@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import {
   DoorNode,
   doorSlidingLeafCount,
+  doorWallFaces,
   getDoorClearSpan,
   getDoorHeadroom,
   getDoorOpeningSize,
@@ -16,6 +17,8 @@ import {
 const sliding = (over: Partial<DoorNode>) =>
   DoorNode.parse({ doorType: 'sliding', frameThickness: 0.05, ...over })
 
+/** A frame as deep as its wall. */
+const through = (d: number) => ({ frame: d, wall: d })
 const width = (span: { left: number; right: number }) => span.right - span.left
 
 describe('outboard leaf layout', () => {
@@ -171,23 +174,52 @@ describe('leaf count', () => {
 
 describe('track depth', () => {
   test('each track stands one leaf depth and gap further toward the front face', () => {
-    expect(slidingTrackZ({}, 1, 0.1)).toBeCloseTo(0.08, 9)
-    expect(slidingTrackZ({}, 3, 0.1)).toBeCloseTo(0.18, 9)
+    expect(slidingTrackZ({}, 1, through(0.1))).toBeCloseTo(0.08, 9)
+    expect(slidingTrackZ({}, 3, through(0.1))).toBeCloseTo(0.18, 9)
     // a 3+3 stack reaches 0.2 m from the frame plane, 0.15 m past a 0.1 m frame's face
-    expect(slidingTrackZ({}, 3, 0.1) + SLIDING_LEAF_DEPTH / 2).toBeCloseTo(0.2, 9)
+    expect(slidingTrackZ({}, 3, through(0.1)) + SLIDING_LEAF_DEPTH / 2).toBeCloseTo(0.2, 9)
   })
 
   test('in the reveal track 1 clears the frame face by one gap, however deep the frame', () => {
     for (const frameDepth of [0.05, 0.1, 0.2, 0.3])
-      expect(slidingTrackZ({}, 1, frameDepth) - SLIDING_LEAF_DEPTH / 2).toBeCloseTo(
+      expect(slidingTrackZ({}, 1, through(frameDepth)) - SLIDING_LEAF_DEPTH / 2).toBeCloseTo(
         frameDepth / 2 + SLIDING_TRACK_GAP,
         9,
       )
   })
 
   test('face-mounted tracks start from the wall face, past the mounting offset', () => {
-    expect(slidingTrackZ({ mounting: 'face' }, 1, 0.2)).toBeCloseTo(0.1 + 0.02 + 0.05, 9)
-    expect(slidingTrackZ({ mounting: 'face', mountingOffset: 0 }, 2, 0.2)).toBeCloseTo(0.2, 9)
+    expect(slidingTrackZ({ mounting: 'face' }, 1, through(0.2))).toBeCloseTo(0.1 + 0.02 + 0.05, 9)
+    expect(slidingTrackZ({ mounting: 'face', mountingOffset: 0 }, 2, through(0.2))).toBeCloseTo(
+      0.2,
+      9,
+    )
+  })
+
+  test('face-mounted tracks read the wall, not the frame, for the wall face', () => {
+    // A 70 mm frame in a 300 mm wall, 20 mm off it: the face is at 150 mm, not 35 mm.
+    const door = { mounting: 'face', mountingOffset: 0.02 } as const
+    const z = slidingTrackZ(door, 1, { frame: 0.07, wall: 0.3 })
+    expect(z - SLIDING_LEAF_DEPTH / 2).toBeGreaterThanOrEqual(0.15 + 0.02)
+    expect(z).toBeCloseTo(0.15 + 0.02 + 0.05, 9)
+    // A frame standing proud of the wall is cleared instead.
+    expect(slidingTrackZ(door, 1, { frame: 0.4, wall: 0.2 })).toBeCloseTo(0.2 + 0.02 + 0.05, 9)
+    // In the reveal the frame's face still sets the track.
+    expect(slidingTrackZ({}, 1, { frame: 0.07, wall: 0.3 })).toBeCloseTo(
+      slidingTrackZ({}, 1, through(0.07)),
+      9,
+    )
+  })
+
+  test('a door set off the wall centre measures from the nearer face', () => {
+    const depth = { frame: 0.07, wall: 0.3 }
+    const set = doorWallFaces({ position: [0, 0, 0.05], rotation: [0, 0, 0] }, depth)
+    expect(set.front).toBeCloseTo(0.1, 9)
+    expect(set.back).toBeCloseTo(0.2, 9)
+    // Turned round, its front is the wall's other face.
+    const turned = doorWallFaces({ position: [0, 0, 0.05], rotation: [0, Math.PI, 0] }, depth)
+    expect(turned.front).toBeCloseTo(0.2, 9)
+    expect(turned.back).toBeCloseTo(0.1, 9)
   })
 })
 

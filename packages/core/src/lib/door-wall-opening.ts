@@ -18,7 +18,7 @@ export const doorWallOpening: WallOpeningContribution<DoorNode> = {
   // say which face it is for.
   faceBand: (door) => {
     if (doorMounting(door) !== 'face') return null
-    const box = getDoorOperatorBox(door, 0)
+    const box = getDoorOperatorBox(door, { frame: 0, wall: 0 })
     if (box?.kind !== 'exposed') return null
     const facing = openingHostFacing(door)
     const bottom = door.position[1] - door.height / 2
