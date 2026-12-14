@@ -7,10 +7,15 @@ import {
   DoorNode,
   ElementNode,
   ItemNode,
+  initSpatialGridSync,
   isElementNode,
   LevelNode,
+  nodeRegistry,
+  registerNode,
   SiteNode,
+  SlabNode,
   StructuralGridNode,
+  spatialGridManager,
   useScene,
   WallNode,
 } from '@pascal-app/core'
@@ -160,6 +165,63 @@ describe('planPull', () => {
     // Blender's float32 round trip: x really moved, y and z only picked up noise.
     const { update } = plan([move('item_sofa', [1, 0, 2], [1.5, 0.0004, 2.0002])])
     expect(update[0]!.data).toEqual({ position: [1.5, 0, 2] })
+  })
+
+  test('an item on a slab matches its lifted export, and a raise adds only Blender’s change', () => {
+    // A room floor lifts the items on it when they render; the export carries that height.
+    const slab = SlabNode.parse({
+      id: 'slab_pull',
+      parentId: 'level_pull',
+      polygon: [
+        [-3, -3],
+        [3, -3],
+        [3, 3],
+        [-3, 3],
+      ],
+    })
+    const { nodes } = useScene.getState()
+    const level = nodes['level_pull' as AnyNodeId] as LevelNode
+    useScene.setState({
+      nodes: {
+        ...nodes,
+        [level.id]: { ...level, children: [...level.children, slab.id] },
+        [slab.id]: slab as AnyNode,
+      },
+    } as never)
+    // The editor keeps a live spatial index of slabs, and the item kind declares that it stands
+    // on them (`floorPlaced`, from the built-in plugin the app registers).
+    const restoreRegistry = nodeRegistry._snapshot()
+    nodeRegistry._reset()
+    registerNode({
+      kind: 'item',
+      schemaVersion: 1,
+      schema: ItemNode,
+      category: 'furnish',
+      defaults: () => ({}),
+      capabilities: {
+        // As the built-in item: its footprint is what the slab under it is elected by.
+        floorPlaced: {
+          footprint: (node) => ({
+            dimensions: [1, 1, 1],
+            rotation: (node as ItemNode).rotation,
+          }),
+        },
+      },
+    })
+    const stopSync = initSpatialGridSync()
+    try {
+      const lifted = slab.elevation
+      expect(plan([move('item_sofa', [1, lifted, 2], [1.5, lifted, 2])]).update[0]!.data).toEqual({
+        position: [1.5, 0, 2],
+      })
+      expect(
+        plan([move('item_sofa', [1, lifted, 2], [1, lifted + 0.3, 2])]).update[0]!.data,
+      ).toEqual({ position: [1, 0.3, 2] })
+    } finally {
+      stopSync()
+      spatialGridManager.clear()
+      restoreRegistry()
+    }
   })
 
   test('noise alone in position, rotation and scale writes nothing', () => {

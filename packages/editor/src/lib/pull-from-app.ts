@@ -18,6 +18,7 @@ import {
   type AnyNodeId,
   cloneNodesInto,
   collectSubtree,
+  getFloorPlacedElevation,
   runAsSingleSceneHistoryStep,
   useScene,
 } from '@pascal-app/core'
@@ -145,6 +146,7 @@ function pureYaw(q: Quaternion, near: number): number | null {
 function placementData(
   node: AnyNode,
   patch: Extract<BlenderPatch, { op: 'move' | 'copy' }>,
+  nodes: Readonly<Record<string, AnyNode>>,
 ): Partial<AnyNode> | string {
   const stored = node as { position?: unknown; rotation?: unknown; scale?: unknown }
   const position = stored.position
@@ -153,9 +155,18 @@ function placementData(
     return `${patch.name} is a ${node.type}, which Pascal does not place by a position and rotation; edit it in Pascal`
   }
   const at = position as Vec3
+  // A floor item renders on top of the slab under it (the viewer's floor elevation), and the
+  // export carries that rendered height, while the node keeps its height above the floor.
+  const lift = getFloorPlacedElevation({
+    node,
+    nodes: nodes as Record<string, AnyNode>,
+    position: at,
+    rotation: stored.rotation,
+  })
+  const exported: Vec3 = [at[0], at[1] + lift, at[2]]
   const fromRotation = toQuaternion(patch.from.quaternion)
   if (
-    at.some((value, axis) => Math.abs(value - patch.from.position[axis]!) > POSITION_MATCH) ||
+    exported.some((value, axis) => Math.abs(value - patch.from.position[axis]!) > POSITION_MATCH) ||
     rotation.angleTo(fromRotation) > ROTATION_MATCH
   ) {
     return `${patch.name} (${node.type}) is not where the export put it: changed in Pascal since, or a kind placed relative to its host; send the scene to Blender again`
@@ -168,7 +179,14 @@ function placementData(
   const movedAxis = (axis: number) =>
     Math.abs(to.position[axis]! - patch.from.position[axis]!) > POSITION_MATCH
   if ([0, 1, 2].some(movedAxis)) {
-    data.position = at.map((value, axis) => (movedAxis(axis) ? to.position[axis] : value))
+    // Height moves by Blender's change, so the floor lift is never written into the node.
+    data.position = at.map((value, axis) =>
+      !movedAxis(axis)
+        ? value
+        : axis === 1
+          ? round(value + to.position[1]! - patch.from.position[1]!, 6)
+          : to.position[axis],
+    )
   }
   const raised = movedAxis(1)
   const vertical = stored as { base?: unknown; top?: unknown }
@@ -328,7 +346,7 @@ export function planPull(
       problems.push(`${patch.name} (${node.type}) ${hosted}; move it in Pascal`)
       continue
     }
-    const data = patch.op === 'light' ? lightData(node, patch) : placementData(node, patch)
+    const data = patch.op === 'light' ? lightData(node, patch) : placementData(node, patch, nodes)
     if (typeof data === 'string') {
       problems.push(data)
       continue
