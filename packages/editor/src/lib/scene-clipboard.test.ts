@@ -420,6 +420,42 @@ describe('scene clipboard', () => {
     expect(door.transomHeight).toBeCloseTo(0.25)
   })
 
+  test('an ordinary door pasted with its wall keeps its transom and place, as before', () => {
+    // A hinged door 2.1 m high under a 0.5 m transom, its wall 2.4 m: only the door tools shrink it.
+    const wall = WallNode.parse({
+      id: 'wall_clipboard-plain',
+      parentId: sourceLevelId,
+      start: [0, 0],
+      end: [6, 0],
+      height: 2.4,
+    })
+    const plain = DoorNode.parse({
+      id: 'door_clipboard-transom',
+      parentId: wall.id,
+      wallId: wall.id,
+      position: [0.3, 1.05, 0],
+      width: 0.9,
+      height: 2.1,
+      sidelightLeft: 0.4,
+      transomHeight: 0.5,
+    })
+    useScene.setState((state) => ({
+      nodes: {
+        ...state.nodes,
+        [sourceLevelId]: makeLevel(sourceLevelId, [wall.id]),
+        [wall.id]: { ...wall, children: [plain.id] },
+        [plain.id]: plain,
+      },
+    }))
+
+    expect(copySelectedNodesToEditorClipboard([wall.id])).toBe(true)
+    const pastedWallId = pasteEditorClipboardToLevel(targetLevelId)!.pastedIds[0]!
+    const pasted = useScene.getState().nodes[pastedWallId] as WallNode
+    const door = useScene.getState().nodes[pasted.children[0] as AnyNodeId] as DoorNode
+    expect(door.transomHeight).toBe(0.5)
+    expect(door.position).toEqual([0.3, 1.05, 0])
+  })
+
   for (const [name, top] of [
     ['flat', { height: 2.2 }],
     ['sloped', { height: 2.2, endHeightOffset: -0.6 }],
