@@ -157,7 +157,10 @@ test('the geometry key of a face-mounted door follows its offset across the wall
     doorStaticSignature({ ...door, ...over } as DoorNode, 0.3, null, true)
   // The worker's cache and the in-place pose read this key: a stale one keeps the old leaves.
   expect(key({ position: [2, 1.05, 0.05] })).not.toBe(key({}))
-  // Moving along the wall or up keeps it, and so does any offset of a door in the reveal.
+  // An exposed box in the reveal fills the cutout's head through the wall: it follows it too.
+  const exposed = { mounting: 'reveal', operator: 'exposed' } as const
+  expect(key({ ...exposed, position: [2, 1.05, 0.05] })).not.toBe(key(exposed))
+  // Moving along the wall or up keeps it, and so does any offset of a reveal door without a box.
   expect(key({ position: [3, 1.2, 0] })).toBe(key({}))
   expect(key({ mounting: 'reveal', position: [2, 1.05, 0.05] })).toBe(key({ mounting: 'reveal' }))
 })
