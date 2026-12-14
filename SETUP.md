@@ -33,9 +33,11 @@ cp .env.example .env
 | `PORT` | No | Dev server port (default: 3002) |
 | `PASCAL_PUBLIC_URL` | No | The address people use to reach the editor. Read per request; set it when Pascal is hosted outside localhost (Mint sign-in and agent links use it). |
 | `PASCAL_ADMIN_PASSWORD` | On a network host | The one password that unlocks a self-hosted editor. See "Self-hosting". |
-| `PASCAL_AUTH` | No | `proxy` lets a reverse proxy that already authenticates every request replace the password. Ignored when `PASCAL_ADMIN_PASSWORD` is set. |
+| `PASCAL_AUTH` | No | `proxy` lets a reverse proxy that already authenticates every request replace the password. `loopback` declares that the server listens on a loopback address only (`bun dev` and the CLI set it); never set it on a server other machines can reach. Ignored when `PASCAL_ADMIN_PASSWORD` is set. |
 | `PASCAL_SCENE_API_TOKEN` | No | Bearer token for agents, scripts, or reverse-proxy deployments calling `/api/scenes`. |
 | `PASCAL_SCENE_API_ORIGINS` | No | Comma-separated allowed origins for cross-origin scene API requests. |
+| `PASCAL_SCENE_API_RATE_LIMIT` | No | Scene API requests per minute per budget (default: 120; `0` turns off scene API and public-read limits). See "Rate limits". |
+| `PASCAL_TRUSTED_PROXY_HOPS` | No | How many reverse proxies in front of Pascal append the client address to `X-Forwarded-For` (behind one proxy: `1`). Unset or `0` ignores the header. See "Rate limits". |
 | `PASCAL_ALLOWED_ASSET_ORIGINS` | No | Comma-separated origins. For scene asset URLs (`scan.url`, `guide.url`, `item.asset.src`, material textures/maps) the list narrows `https:` origins only; `http:` scene assets are accepted only on `localhost`/`127.0.0.1`, regardless of the list. The MCP server's `safeFetch` applies the list to both `http:` and `https:`, subject to its own SSRF checks. Unset or empty allows any `https:` origin; a value with no valid entry rejects every origin the list applies to. Matching is exact (scheme, hostname and port, no subdomains or paths); wildcards aren't supported and credentials in an entry are dropped. See `packages/mcp/README.md`, "Security notes". |
 | `PASCAL_DATA_DIR` | No | Directory holding `pascal.db` and artifacts (default: `~/.pascal/data`). |
 
@@ -50,7 +52,8 @@ somewhere else does nothing. In particular:
   there. The shipped `docker-compose.yml` forwards `PASCAL_ADMIN_PASSWORD`,
   `PASCAL_PUBLIC_URL` and `PASCAL_SCENE_API_TOKEN` this way. To configure
   additional server-side allowlists, add `PASCAL_ALLOWED_ASSET_ORIGINS` or
-  `PASCAL_SCENE_API_ORIGINS` to that same block. Keep the container's internal
+  `PASCAL_SCENE_API_ORIGINS` to that same block; the same goes for
+  `PASCAL_TRUSTED_PROXY_HOPS` and `PASCAL_SCENE_API_RATE_LIMIT`. Keep the container's internal
   port at 3000 and its data directory at `/data` (don't forward `PORT` or
   `PASCAL_DATA_DIR`) — the image fixes both, and the port mapping, the
   healthcheck, and the `pascal-data` volume all assume them; change the host
@@ -94,9 +97,12 @@ How it is protected, by `apps/editor/lib/self-host-auth.ts`:
   If you protect the scene API with `PASCAL_SCENE_API_TOKEN` behind a proxy, configure your
   reverse proxy to inject `Authorization: Bearer <token>` or `X-Pascal-Scene-Token: <token>`
   on forwarded requests to `/api/scenes`.
-- **Loopback stays open.** `bun dev`, the CLI's managed editor and `docker run` reached at
-  `localhost` need no password. Opening a dev server to another device on your LAN counts
-  as a network host: set `PASCAL_ADMIN_PASSWORD` in `.env.local` for that.
+- **Loopback stays open.** `bun dev` and the CLI's managed editor listen on `127.0.0.1` and
+  set `PASCAL_AUTH=loopback`, so they need no password. The `Host` header alone never opens
+  the editor, since any client can send `Host: localhost`; a container or `next start` bound
+  to every interface needs `PASCAL_ADMIN_PASSWORD` even when you reach it at `localhost`.
+  To open a dev server to another device on your LAN, set `PASCAL_ADMIN_PASSWORD` in
+  `.env.local` and run `bun run dev -H 0.0.0.0` in `apps/editor`.
 
 Nothing is fixed at build time: `PASCAL_PUBLIC_URL` and the port are read when a request
 comes in, so one image serves any domain. `/api/health` answers without a session.
@@ -109,6 +115,38 @@ panel's "Hide controls" switch) shows only the 3D view, without the header, the 
 or the 3D/2D switcher. Turning the link off makes that URL a 404 again. Besides the embed page itself,
 `/api/scenes/<id>/public` is the only unauthenticated read of scene data, and it answers
 only for shared projects; the files a shared scene references are served to it as well.
+
+**Rate limits.** Pascal throttles three things separately, each counted per process (several
+workers or replicas each keep their own counters):
+
+- **Sign-in.** Only wrong passwords count. After five, each further failure doubles the wait
+  before the next attempt (from 1 second up to 5 minutes), and the counter is forgotten after
+  15 quiet minutes. A correct password clears it. A browser that has signed in before keeps a
+  `pascal_login_device` cookie that gives it its own budget, so strangers' guesses cannot
+  lock it out.
+- **Scene API** (`/api/scenes`, `/api/artifacts`): `PASCAL_SCENE_API_RATE_LIMIT` requests per
+  minute (default 120) per kind of credential: all admin sessions share one budget, all
+  scene API token callers another, and unauthenticated callers a third. Artifact and
+  thumbnail reads are not counted.
+- **Public reads** (`/api/scenes/<id>/public`): their own budget of 240 a minute per client,
+  never shared with the scene API or sign-in.
+
+Which client sent a request is known only behind trusted proxies. Next.js passes a
+client-sent `X-Forwarded-For` through unchanged, so by default Pascal ignores it: sign-in
+failures from strangers then share one budget (browsers with the device cookie excepted),
+the scene API budgets are not split by client, and public reads share one instance-wide
+budget of 6,000 a minute. In particular, while someone is guessing passwords, a browser that
+has never signed in (no `pascal_login_device` cookie) can be told to wait, and a correct
+password does not skip the wait. Returning browsers are unaffected, and restarting the
+server clears the in-memory counters. Set `PASCAL_TRUSTED_PROXY_HOPS` to the number of reverse proxies
+in front of Pascal that append the client address to `X-Forwarded-For` (nginx with
+`proxy_add_x_forwarded_for`, Caddy, Traefik, a cloud load balancer): `1` behind one reverse
+proxy, `2` behind a CDN in front of that proxy, and so on. Pascal then reads the client
+address that many entries from the right of the header (dropping a `:port` some proxies
+append; IPv6 clients count per /64) and gives every client its own sign-in, scene API and
+public-read budget. Only set it when every request reaches Pascal
+through those proxies; if clients can also connect to Pascal directly, they can choose
+their own address and pick a fresh budget for each request.
 
 ## CLI-managed editor
 

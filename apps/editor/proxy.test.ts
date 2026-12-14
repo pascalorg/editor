@@ -129,11 +129,14 @@ test('the proxy exclusion list stays aligned with public/ and app/ folders', () 
   }
 })
 
-test('loopback and an upstream proxy are open', () => {
+test('a loopback-only server and an upstream proxy are open', () => {
   delete process.env.PASCAL_ADMIN_PASSWORD
+  delete process.env.PASCAL_AUTH
   const loopback = new Request('http://localhost:3002/', {
     headers: { host: 'localhost:3002' },
   })
+  expect(gateRequest(loopback)?.status).toBe(307)
+  process.env.PASCAL_AUTH = 'loopback'
   expect(gateRequest(loopback)).toBeNull()
   process.env.PASCAL_AUTH = 'proxy'
   expect(gateRequest(request('/'))).toBeNull()

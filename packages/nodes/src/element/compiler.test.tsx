@@ -44,22 +44,6 @@ import {
 } from '../__tests__/harness'
 import { elementRenderDefinition } from './definition.render'
 
-/**
- * Time budgets are set on the reference machine, where this loop takes about 5 ms. A slower or
- * contended host (shared CI runners) scales a budget by how much slower it runs the same work,
- * measured right after the timed section.
- */
-function budget(ms: number): number {
-  const runs: number[] = []
-  for (let r = 0; r < 5; r++) {
-    const values = new Float64Array(4096)
-    const started = performance.now()
-    for (let i = 0; i < 8_000_000; i++) values[i & 4095] = Math.sqrt(values[i & 4095]! + i)
-    runs.push(performance.now() - started)
-  }
-  return ms * Math.max(1, runs.sort((a, b) => a - b)[2]! / 5)
-}
-
 installMountedScene()
 
 test('compiled elements mount without source meshes, retain row picking and outlines, and undo exact geometry', async () => {
@@ -209,9 +193,36 @@ test('a 10k-row document edit builds one row, one page, and undoes without chang
     </ViewerIsland>,
   )
   try {
+    const buildStart = process.threadCpuUsage()
     await engine.documentCompiler!.settle(() => Promise.resolve())
+    const buildCpu = process.threadCpuUsage(buildStart)
+    const fullBuildMs = (buildCpu.user + buildCpu.system) / 1000
     expect(engine.compiler.pages.size).toBe(20)
     const untouched = [...engine.compiler.pages.values()].slice(1).map((page) => page.mesh)
+    // Work done is the regression signal: an edit that rebuilt every row would publish 10k rows
+    // and 20 pages. CPU time is only compared against the full build measured in this run.
+    const compiler = engine.compiler
+    type Patch = Parameters<typeof compiler.apply>[0]
+    const patches = new Map<Patch, { upserted: string[]; removed: string[] }>()
+    const record = (patch: Patch) => {
+      if (patches.has(patch)) return
+      patches.set(patch, {
+        upserted: patch.upsert.map((entry) => entry.address),
+        removed: (patch.remove ?? []).map(
+          (key) => compiler.identity.slots.get(key)!.primitive.address,
+        ),
+      })
+    }
+    const apply = compiler.apply.bind(compiler)
+    const applyAsync = compiler.applyAsync.bind(compiler)
+    const applySpy = spyOn(compiler, 'apply').mockImplementation((patch) => {
+      record(patch)
+      return apply(patch)
+    })
+    const applyAsyncSpy = spyOn(compiler, 'applyAsync').mockImplementation((patch, ...rest) => {
+      record(patch)
+      return applyAsync(patch, ...rest)
+    })
     const times: number[] = []
     for (let i = 0; i < 15; i++) {
       overridePlacement(
@@ -219,21 +230,29 @@ test('a 10k-row document edit builds one row, one page, and undoes without chang
         { nodeId: element.id, placementId: 'row_0' },
         { pose: [0.01 * i, 0, 0, 0, 0, 0] },
       )
+      patches.clear()
       const start = process.threadCpuUsage()
       await engine.documentCompiler!.settle(() => Promise.resolve())
       const cpu = process.threadCpuUsage(start)
       times.push((cpu.user + cpu.system) / 1000)
-      expect(engine.compiler.stats.rebuiltPages).toBeLessThanOrEqual(1)
+      const published = [...patches.values()]
+      expect(published).toHaveLength(1)
+      expect(new Set(published[0]!.upserted)).toEqual(new Set([`${element.id}#row_0`]))
+      expect(new Set(published[0]!.removed)).toEqual(new Set([`${element.id}#row_0`]))
+      expect(engine.compiler.stats.rebuiltPages).toBe(1)
     }
+    applySpy.mockRestore()
+    applyAsyncSpy.mockRestore()
     times.sort((a, b) => a - b)
     console.log(
       JSON.stringify({
         rows: 10_000,
-        documentCompilerEditP95CpuMs: times[13],
+        documentCompilerFullBuildCpuMs: fullBuildMs,
+        documentCompilerEditMedianCpuMs: times[7],
         pages: engine.compiler.pages.size,
       }),
     )
-    expect(times[13]!).toBeLessThan(budget(4))
+    expect(times[7]!).toBeLessThan(fullBuildMs / 10)
     expect(
       [...engine.compiler.pages.values()].filter((page) => untouched.includes(page.mesh)),
     ).toHaveLength(19)
