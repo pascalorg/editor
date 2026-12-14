@@ -1,4 +1,4 @@
-import { doorSlidingLeafCount, SLIDING_LEAF_LAP } from '../lib/door-sliding'
+import { SLIDING_LEAF_LAP } from '../lib/door-sliding'
 import type { DoorNode, DoorSegment } from '../schema'
 import { type DoorSlidingStyle, isOutboardSlidingStyle } from '../schema/nodes/door'
 import { type DoorType, defaultDoorSegments } from '../schema/nodes/opening-types'
@@ -176,7 +176,8 @@ function chosenStyle(door: DoorNode): DoorStyle | undefined {
  * The door panel's Type row: the type's fields and size, the door kept on the floor, and a style
  * the person chose kept (a modern door made sliding stays modern; a plain one made French takes
  * the French glazing). An automatic sliding door's side panels are sized for its parked leaves, so
- * they go with it; a door made sliding starts as a patio door, the layout its fields are for.
+ * they go with it; a door that had an automatic layout starts as a patio door when made sliding
+ * again, the layout its fields are for.
  */
 export function doorTypeChange(door: DoorNode, type: DoorType): Partial<DoorNode> {
   const { width, height } = DOOR_TYPE_SIZES[type]
@@ -189,7 +190,11 @@ export function doorTypeChange(door: DoorNode, type: DoorType): Partial<DoorNode
     position: [door.position[0], height / 2, door.position[2]],
     ...(kept ? doorStyleLook(kept) : {}),
     ...(outboard ? { sidelightLeft: undefined, sidelightRight: undefined, ...NO_OPERATOR } : {}),
-    ...(type === 'sliding' ? { slidingStyle: undefined } : {}),
+    // An automatic layout left on a door of another type does not come back with it; patio and
+    // bypass do, as before.
+    ...(type === 'sliding' && isOutboardSlidingStyle(door.slidingStyle)
+      ? { slidingStyle: undefined }
+      : {}),
   }
 }
 
@@ -242,7 +247,8 @@ function slidingStyleOwnLook(style: DoorSlidingStyle): DoorStyleLook {
 
 /**
  * The door panel's Layout row for a sliding door: the style's leaves, written both ways (a door
- * made patio again gets back a count `slidingPanels` draws), an outboard style's size and side
+ * made patio from an outboard style gets back a count `slidingPanels` draws; between patio and
+ * bypass only the style changes, as before), an outboard style's size and side
  * panels (patio and bypass have none), and its own look unless the person chose one (a style or
  * custom segments). A telescopic style takes the preset of `leafCount` when it has one, its first
  * otherwise. An outboard style writes an exposed operator unless the door already had one; a door
@@ -259,15 +265,17 @@ export function slidingStyleChange(
   const isOwn = sameDoorLook(current, own) || (!!chosen && doorStylesOf(own).includes(chosen))
   const look = isOwn ? slidingStyleOwnLook(style) : chosen ? doorStyleLook(chosen) : current
   if (style === 'patio' || style === 'bypass') {
-    const fromOutboard = isOutboardSlidingStyle(door.slidingStyle)
+    // Between patio and bypass only the style changes, as before.
+    if (!isOutboardSlidingStyle(door.slidingStyle)) return { slidingStyle: style }
     return {
       slidingStyle: style,
-      leafCount: fromOutboard ? 2 : doorSlidingLeafCount({ ...door, slidingStyle: style }),
+      leafCount: 2,
       sidelightLeft: undefined,
       sidelightRight: undefined,
-      ...(fromOutboard
-        ? { width: DOOR_TYPE_SIZES.sliding.width, handle: true, ...look, ...NO_OPERATOR }
-        : {}),
+      width: DOOR_TYPE_SIZES.sliding.width,
+      handle: true,
+      ...look,
+      ...NO_OPERATOR,
     }
   }
   const { sides, presets } = OUTBOARD_PRESETS[style]

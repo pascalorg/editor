@@ -37,6 +37,16 @@ describe("the door panel's Type row", () => {
     const garage = doorTypeChange(door(), 'garage-sectional')
     expect(garage.position).toEqual([1, 1.2, 0])
   })
+
+  test('a bypass door made hinged and sliding again is a bypass door, as before', () => {
+    const bypass = door({ ...doorTypeFields('sliding'), slidingStyle: 'bypass' })
+    const hinged = { ...bypass, ...doorTypeChange(bypass, 'hinged') } as DoorNode
+    const back = { ...hinged, ...doorTypeChange(hinged, 'sliding') } as DoorNode
+    expect(back.slidingStyle).toBe('bypass')
+    // An automatic layout left on a door made hinged does not come back with it.
+    const single = door({ doorType: 'hinged', slidingStyle: 'single' })
+    expect(doorTypeChange(single, 'sliding').slidingStyle).toBeUndefined()
+  })
 })
 
 test('saved doors resolve to lever without storing a handle style', () => {
@@ -63,6 +73,14 @@ describe("the sliding door panel's Layout row", () => {
     }
     expect(counts).toEqual([2, 6, 2, 1])
     expect(apply(sliding({ leafCount: 3 }), 'bypass').leafCount).toBe(3)
+  })
+
+  test('patio and bypass swap only the style, as before', () => {
+    const patio = sliding({ leafCount: 3, sidelightLeft: 0.4 })
+    expect(slidingStyleChange(patio, 'bypass')).toEqual({ slidingStyle: 'bypass' })
+    expect(slidingStyleChange({ ...patio, slidingStyle: 'bypass' }, 'patio')).toEqual({
+      slidingStyle: 'patio',
+    })
   })
 
   test('an outboard style sizes the door and its side panels, without a pull', () => {
