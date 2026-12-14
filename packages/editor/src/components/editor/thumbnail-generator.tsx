@@ -435,7 +435,9 @@ const CAPTURE_SETTLE_MS = 120_000
 
 /** How many times a frame is drawn with its new render pipelines built in the background. */
 const BACKGROUND_BUILD_TRIES = 2
-/** How long one of those tries waits for the pipelines before the frame is drawn again. */
+/** How many times a frame is drawn in all before the capture gives up on a complete one. */
+const COMPLETE_FRAME_TRIES = 4
+/** How long a frame waits for the pipelines it lacked before it is drawn again. */
 const BACKGROUND_BUILD_WAIT_MS = 30_000
 
 /** After a capture session puts the user's view back, the viewport resumes once the restored materials are in. */
@@ -1055,9 +1057,11 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
             // A frame of a kind not drawn before wants render pipelines of its own. Built as
             // it draws, they compile one after another on the browser's GPU thread, and every
             // tab of the browser stalls with it. So the frame is first drawn with them built in
-            // the background (warmRenderPipelines): one that lacked none is the picture, else
-            // it is drawn again once they are built. The last try builds whatever is still
-            // missing as it draws, as every frame did before, so a picture always comes.
+            // the background (warmRenderPipelines): one that left no object out is the picture,
+            // else it is drawn again once the pipelines it lacked are built. After the
+            // background tries a frame builds what it is first to ask for as it draws, as every
+            // frame did before (a cut interior keys its pipelines anew each time). A frame with
+            // an object left out is never the picture: the capture fails instead.
             const captureFrame = async <T,>(
               stage: (restore: (callback: () => void) => void) => void,
               draw: () => Promise<T>,
@@ -1068,22 +1072,32 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
                   stage(restore)
                   advanceNodeFrame()
                   let frame: Promise<T> | undefined
-                  const render = () => {
-                    frame = draw()
-                  }
-                  let building: Promise<void> | null = null
-                  if (attempt < BACKGROUND_BUILD_TRIES)
-                    building = warmRenderPipelines(gl, scene, render)
-                  else render()
+                  const building = warmRenderPipelines(
+                    gl,
+                    scene,
+                    () => {
+                      frame = draw()
+                    },
+                    { background: attempt < BACKGROUND_BUILD_TRIES },
+                  )
                   if (!building) afterDraw?.()
                   return { frame: frame as Promise<T>, building }
                 })
                 if (!building) return frame
                 // Objects were left out of this frame: its readback is not the picture. The
-                // next frame goes to the same target, once that readback has left it.
+                // next frame goes to the same target, so that readback leaves it first,
+                // however long the pipelines take.
+                building.catch(() => {})
+                await frame.catch(() => {})
+                if (attempt + 1 >= COMPLETE_FRAME_TRIES)
+                  throw new Error(
+                    'The picture could not be drawn complete: its render pipelines are still building. Try again.',
+                  )
+                // A build that failed rejects here and fails the capture. One that is only
+                // slow is asked about again by the next frame.
                 let timer: ReturnType<typeof setTimeout> | undefined
                 await Promise.race([
-                  Promise.all([building, frame.catch(() => {})]),
+                  building,
                   new Promise<void>((resolve) => {
                     timer = setTimeout(resolve, BACKGROUND_BUILD_WAIT_MS)
                   }),
