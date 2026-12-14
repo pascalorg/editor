@@ -110,7 +110,8 @@ export const doorDetailFields = {
   mountingOffset: measurement('length', 'm', {
     min: 0,
     max: 0.2,
-    description: 'Gap between the wall face and face-mounted leaves (default 0.02 m).',
+    description:
+      'Gap between the wall face and face-mounted leaves beyond a fixed 3 cm that clears a casing (default 0.02 m: the leaves stand 5 cm off the face).',
   }).optional(),
   floorGuide: z
     .enum(['track', 'pins', 'none'])

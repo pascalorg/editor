@@ -45,7 +45,7 @@ All of these are in the door panel's Slide section. Every field is optional: a d
 - **Operator height** (exposed only): 0.05 to 0.5 m, default 0.15 m.
 - **Mounting**: **In the reveal** (default) or **On the face**. A face-mounted door stands on the wall face the door faces.
 - **Overlap** (face only): how far the closed leaves lap past each jamb and the head, 0 to 0.3 m, default 0.05 m.
-- **Offset from wall** (face only): the gap between the wall face and the leaves, 0 to 0.2 m, default 0.02 m.
+- **Offset from wall** (face only): the gap between the wall face and the leaves beyond a fixed 3 cm that keeps them clear of a casing on that face, 0 to 0.2 m, default 0.02 m (the leaves stand 5 cm off the face).
 - **Floor guide**: **Pins** by the jambs (default), a floor **Track** under the whole run, or **None**.
 - **Open**: how far the leaves are open, the `operationState` that animates them.
 - **Clear width**: read-only, the passage fully open, whatever the Open slider shows. It is off-centre when a side panel is too narrow to hold its parked leaves.
