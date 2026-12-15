@@ -68,9 +68,11 @@ function requireCopyableRoot(nodes: SceneNodes, node: AnyNode) {
 }
 
 function isDescendantOf(nodes: SceneNodes, id: string, rootIds: ReadonlySet<string>): boolean {
+  const seen = new Set<string>()
   let parentId = nodes[id]?.parentId
-  while (parentId) {
+  while (parentId && !seen.has(parentId)) {
     if (rootIds.has(parentId)) return true
+    seen.add(parentId)
     parentId = nodes[parentId]?.parentId
   }
   return false
