@@ -8,8 +8,9 @@ import {
   type Plugin,
   type RendererSource,
   useInteractive,
+  useScene,
 } from '@pascal-app/core'
-import { type ComponentType, useEffect, useRef } from 'react'
+import type { ComponentType } from 'react'
 
 /**
  * Streetscape's lights (street, garden, wall, bollard…) each keep their switch on the node, as
@@ -18,7 +19,8 @@ import { type ComponentType, useEffect, useRef } from 'react'
  *
  * - `set` keeps a viewer's on/off in `useInteractive.lights`; the saved `lightOn` is never written;
  * - the kind's renderer is handed the node with that switch applied, so it draws it lit or dark;
- * - editing the saved `lightOn` drops the viewer's switch, so the edit shows.
+ * - editing the saved `lightOn`, or removing the light, drops the viewer's switch, so the edit
+ *   shows whether or not the light is on screen.
  *
  * Only the plugin's own kinds whose defaults carry a boolean `lightOn` are given it.
  */
@@ -47,15 +49,7 @@ function switchedRenderer(source: RendererSource<AnyNode>): RendererSource<AnyNo
     module: async () => {
       const { default: Renderer } = await source.module()
       function SwitchedLightRenderer({ node }: { node: AnyNode }) {
-        const id = node.id as AnyNodeId
-        const on = useInteractive((state) => state.lights[id])
-        const saved = (node as SwitchedNode).lightOn
-        const shown = useRef(saved)
-        useEffect(() => {
-          if (shown.current === saved) return
-          shown.current = saved
-          useInteractive.getState().removeLight(id)
-        }, [id, saved])
+        const on = useInteractive((state) => state.lights[node.id as AnyNodeId])
         return <Renderer node={withViewerLightSwitch(node as SwitchedNode, on)} />
       }
       return { default: SwitchedLightRenderer as ComponentType<{ node: AnyNode }> }
@@ -72,8 +66,38 @@ function hasOwnLightSwitch(definition: AnyNodeDefinition): boolean {
   }
 }
 
+/** The kinds given the switch here. */
+const switchedKinds = new Set<string>()
+
+/**
+ * Drops a light's viewer switch when its saved `lightOn` changes or the light goes away (an
+ * edit, undo, or another scene loading), so the saved state shows again.
+ */
+export function followSavedLights(
+  nodes: Record<string, AnyNode>,
+  previous: Record<string, AnyNode>,
+): void {
+  if (nodes === previous) return
+  const interactive = useInteractive.getState()
+  for (const id of Object.keys(interactive.lights) as AnyNodeId[]) {
+    const before = previous[id] as SwitchedNode | undefined
+    if (!before || !switchedKinds.has(before.type)) continue
+    const now = nodes[id] as SwitchedNode | undefined
+    if (now?.type !== before.type || now.lightOn !== before.lightOn) interactive.removeLight(id)
+  }
+}
+
+let stopFollowing: (() => void) | null = null
+
+function followSavedLightsOnce() {
+  stopFollowing ??= useScene.subscribe((state, previous) =>
+    followSavedLights(state.nodes, previous.nodes),
+  )
+}
+
 function withLighting(definition: AnyNodeDefinition): AnyNodeDefinition {
   if (definition.capabilities?.lighting || !hasOwnLightSwitch(definition)) return definition
+  switchedKinds.add(definition.kind)
   return {
     ...definition,
     capabilities: { ...definition.capabilities, lighting: streetscapeLighting },
@@ -85,5 +109,8 @@ function withLighting(definition: AnyNodeDefinition): AnyNodeDefinition {
 
 /** The streetscape plugin with its light kinds switchable by a viewer. */
 export function withStreetscapeLighting(plugin: Plugin): Plugin {
-  return plugin.nodes ? { ...plugin, nodes: plugin.nodes.map(withLighting) } : plugin
+  if (!plugin.nodes) return plugin
+  const nodes = plugin.nodes.map(withLighting)
+  if (switchedKinds.size > 0) followSavedLightsOnce()
+  return { ...plugin, nodes }
 }

@@ -6,6 +6,7 @@ import {
   type Plugin,
   type RendererSource,
   useInteractive,
+  useScene,
 } from '@pascal-app/core'
 import { streetscapePlugin } from '@pascal-app/plugin-streetscape'
 import { Window } from 'happy-dom'
@@ -32,10 +33,10 @@ test('only the plugin kinds with a light switch of their own declare lighting', 
   expect(lightKinds(streetscapePlugin)).toEqual([])
 })
 
-const gardenLight = (lightOn: boolean) =>
+const gardenLight = (lightOn: boolean, id = 'path-garden-light_test') =>
   ({
     object: 'node',
-    id: 'path-garden-light_test',
+    id,
     type: 'streetscape:path-garden-light',
     parentId: null,
     visible: true,
@@ -66,6 +67,30 @@ test('a viewer switches a light without writing it; back to its saved state clea
   const savedOn = gardenLight(true)
   set(savedOn, false)
   expect(isOn(savedOn, useInteractive.getState())).toBe(false)
+})
+
+test('a saved edit or removal drops the switch, whether or not the light is on screen', () => {
+  const { set } = lighting()
+  const edited = gardenLight(false, 'path-garden-light_edited')
+  const removed = gardenLight(false, 'path-garden-light_removed')
+  const untouched = gardenLight(false, 'path-garden-light_untouched')
+  const scene = (...nodes: AnyNode[]) =>
+    useScene.setState({
+      nodes: Object.fromEntries(nodes.map((n) => [n.id, n])) as Record<AnyNodeId, AnyNode>,
+    })
+  // A switch kept by some other kind is not this adapter's to drop, even when that node goes.
+  const other = { ...gardenLight(false, 'item_other'), type: 'item' } as AnyNode
+  scene(edited, removed, untouched, other)
+  useInteractive.getState().setLight(other.id as AnyNodeId, true)
+  for (const light of [edited, removed, untouched]) set(light, true)
+
+  // No renderer is mounted: the saved scene alone decides.
+  scene({ ...edited, lightOn: true } as AnyNode, { ...untouched, name: 'renamed' } as AnyNode)
+  expect(useInteractive.getState().lights).toEqual({
+    ['item_other' as AnyNodeId]: true,
+    [untouched.id as AnyNodeId]: true,
+  })
+  useScene.setState({ nodes: {} as Record<AnyNodeId, AnyNode> })
 })
 
 // The renderer wrapper, around a stand-in for the plugin's renderer that records what it draws.
@@ -114,7 +139,7 @@ async function switchedRenderer() {
   return { Renderer: Renderer as ComponentType<{ node: AnyNode }>, lighting: def.capabilities!.lighting! }
 }
 
-test('the renderer draws the viewer switch, and a saved edit takes over from it', async () => {
+test('the renderer draws the viewer switch over the saved one', async () => {
   const { Renderer, lighting } = await switchedRenderer()
   const node = gardenLight(false)
   await act(async () => root.render(<Renderer node={node} />))
@@ -123,9 +148,6 @@ test('the renderer draws the viewer switch, and a saved edit takes over from it'
   await act(async () => lighting.set(node, true))
   expect(drawn.at(-1)).toBe(true)
 
-  // Saving `lightOn` (the inspector, an undo, a collaborator) drops the viewer's switch.
-  await act(async () => root.render(<Renderer node={gardenLight(true)} />))
-  expect(useInteractive.getState().lights).toEqual({})
-  await act(async () => root.render(<Renderer node={gardenLight(false)} />))
+  await act(async () => lighting.set(node, false))
   expect(drawn.at(-1)).toBe(false)
 })

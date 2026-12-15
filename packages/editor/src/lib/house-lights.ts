@@ -1,7 +1,9 @@
 import {
   type AnyNode,
+  type AnyNodeId,
   type LightingCapability,
   nodeRegistry,
+  onRegistryChange,
   useInteractive,
   useScene,
 } from '@pascal-app/core'
@@ -28,9 +30,42 @@ export function areHouseLightsOn(): boolean {
   )
 }
 
+/**
+ * Plugin kinds register asynchronously, so a press can come before some kinds in the scene are
+ * known. Those nodes are kept here with the press, and follow it once their kind registers.
+ */
+let pending: { on: boolean; ids: Set<AnyNodeId> } | null = null
+let stopWatching: (() => void) | null = null
+
+function clearPending() {
+  stopWatching?.()
+  stopWatching = null
+  pending = null
+}
+
+function applyPending() {
+  if (!pending) return
+  const nodes = useScene.getState().nodes
+  for (const id of [...pending.ids]) {
+    const node = nodes[id]
+    if (node && !nodeRegistry.has(node.type)) continue
+    pending.ids.delete(id)
+    if (node) lightingOf(node)?.set(node, pending.on)
+  }
+  if (pending.ids.size === 0) clearPending()
+}
+
 /** Switches every light in the project on or off, for viewing. */
 export function setHouseLights(on: boolean) {
-  for (const node of Object.values(useScene.getState().nodes)) lightingOf(node)?.set(node, on)
+  clearPending()
+  const unknown = new Set<AnyNodeId>()
+  for (const node of Object.values(useScene.getState().nodes)) {
+    if (nodeRegistry.has(node.type)) lightingOf(node)?.set(node, on)
+    else unknown.add(node.id as AnyNodeId)
+  }
+  if (unknown.size === 0) return
+  pending = { on, ids: unknown }
+  stopWatching = onRegistryChange(applyPending)
 }
 
 /** Anything lit goes dark; otherwise everything comes on. Returns whether the lights are on. */

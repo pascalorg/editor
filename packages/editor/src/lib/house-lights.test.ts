@@ -93,6 +93,35 @@ test('a read-only scene can be switched too, as it is only viewing', () => {
   expect(shown()).toEqual([false, false])
 })
 
+test('lights of a kind that registers after a press follow the last press', () => {
+  // Plugin kinds register asynchronously: this one is not known yet when the switch is pressed.
+  const late = node('test-late_a', 'test-late', true)
+  const gone = node('test-late_b', 'test-late', true)
+  useScene.setState({
+    nodes: { ...useScene.getState().nodes, [late.id]: late, [gone.id]: gone } as Record<
+      AnyNodeId,
+      AnyNode
+    >,
+  })
+  setHouseLights(true)
+  setHouseLights(false)
+  expect(useInteractive.getState().lights[late.id as AnyNodeId]).toBeUndefined()
+  // A light removed before its kind arrives is left alone.
+  const { [gone.id as AnyNodeId]: _, ...rest } = useScene.getState().nodes
+  useScene.setState({ nodes: rest })
+
+  registerNode(kind('test-late', { lighting }))
+  const state = useInteractive.getState()
+  expect(lighting.isOn(late, state)).toBe(false)
+  expect(gone.id in state.lights).toBe(false)
+  expect(shown()).toEqual([false, false])
+
+  // Followed once: a later registration doesn't switch it again.
+  useInteractive.getState().setLight(late.id as AnyNodeId, true)
+  registerNode(kind('test-later', {}))
+  expect(useInteractive.getState().lights[late.id as AnyNodeId]).toBe(true)
+})
+
 test('L is the key: not in a field, not Ctrl/Cmd/Alt+L, not paused or mid-snapshot', () => {
   const free = { typing: false, suspended: false, capturing: false }
   const press = (overrides: Partial<KeyboardEvent> = {}) =>
