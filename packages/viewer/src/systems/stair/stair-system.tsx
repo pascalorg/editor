@@ -25,6 +25,16 @@ import {
 const pendingStairUpdates = new Set<AnyNodeId>()
 const MAX_STAIRS_PER_FRAME = 2
 const MAX_SEGMENTS_PER_FRAME = 4
+
+/**
+ * Stairs queued for their merged body. A stair's dirty mark clears when it is queued, and a frame
+ * takes only MAX_STAIRS_PER_FRAME of them, so a straight stair can still show its mount-time
+ * placeholder after its mark has cleared.
+ */
+export function getPendingStairMergeCount(): number {
+  return pendingStairUpdates.size
+}
+
 // ============================================================================
 // STAIR SYSTEM
 // ============================================================================
