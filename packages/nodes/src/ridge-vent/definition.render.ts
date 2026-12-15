@@ -1,7 +1,8 @@
-import { RidgeVentNode as RidgeVentNodeSchema, storedPlacementFrame } from '@pascal-app/core'
+import { RidgeVentNode as RidgeVentNodeSchema } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
+import { ridgeVentFrame } from '../shared/roof-hosted-frames'
 import { buildRidgeVentFloorplan } from './floorplan'
 import { RidgeVentNode } from './schema'
 
@@ -12,7 +13,7 @@ export const ridgeVentRenderDefinition: NodeRenderDefinition<typeof RidgeVentNod
   extensions: { 'pascal:viewer': { family: 'roof-services' } },
   schemaVersion: FAMILY_VERSIONS['ridge-vent'],
   schema: RidgeVentNode,
-  frame: storedPlacementFrame,
+  frame: ridgeVentFrame,
   category: 'structure',
   surfaceRole: 'roof',
   defaults: () => {
@@ -24,6 +25,15 @@ export const ridgeVentRenderDefinition: NodeRenderDefinition<typeof RidgeVentNod
     return rest
   },
   capabilities: {
+    movable: { axes: ['x', 'z'], gridSnap: true },
+    alignmentFootprint: (node) => {
+      const n = node as RidgeVentNode
+      return {
+        shape: 'box',
+        dimensions: [n.length, n.height, n.width],
+        rotation: [0, n.rotation, 0],
+      }
+    },
     exterior: true,
     selectable: { hitVolume: 'bbox' },
     duplicable: true,

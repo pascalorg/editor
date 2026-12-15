@@ -1,5 +1,9 @@
-import type { HandleDescriptor, TurbineVentNode as TurbineVentNodeType } from '@pascal-app/core'
+import type {
+  CanonicalHandleDescriptor as HandleDescriptor,
+  TurbineVentNode as TurbineVentNodeType,
+} from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
+import { roofBindingFields } from '../shared/roof-binding-fields'
 import { turbineVentPaint } from './paint'
 import { turbineVentParametrics } from './parametrics'
 import type { TurbineVentNode } from './schema'
@@ -21,7 +25,7 @@ function getBodyMidY(n: TurbineVentNodeType): number {
 // the centre — no left/right asymmetry to preserve.
 function turbineVentDiameterHandle(): HandleDescriptor<TurbineVentNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'x',
     anchor: 'center',
     min: MIN_DIM,
@@ -37,7 +41,7 @@ function turbineVentDiameterHandle(): HandleDescriptor<TurbineVentNodeType> {
 // slope at vent-local y=0 and the top follows the pointer.
 function turbineVentHeightHandle(): HandleDescriptor<TurbineVentNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     min: MIN_HEIGHT,
@@ -59,18 +63,16 @@ const turbineVentHandles: HandleDescriptor<TurbineVentNodeType>[] = [
 
 export const turbineVentEditContribution: NodeEditContribution<typeof TurbineVentNode> = {
   snapProfile: 'item',
+  placement: {
+    placedFields: roofBindingFields,
+    family: 'place-on-surface',
+    options: { surfaces: ['roof'], pose: 'normal', parent: 'host' },
+  },
+
   capabilities: {
     paint: turbineVentPaint,
   },
   parametrics: turbineVentParametrics,
   handles: turbineVentHandles,
   preview: () => import('./preview'),
-  tool: () => import('./tool'),
-  affordanceTools: {
-    move: () => import('./move-tool'),
-  },
-  toolHints: [
-    { key: 'Left click', label: 'Place turbine vent on roof' },
-    { key: 'Esc', label: 'Cancel' },
-  ],
 }

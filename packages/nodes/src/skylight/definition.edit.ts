@@ -1,5 +1,10 @@
-import type { AnyNode, HandleDescriptor, SkylightNode as SkylightNodeType } from '@pascal-app/core'
+import type {
+  AnyNode,
+  CanonicalHandleDescriptor as HandleDescriptor,
+  SkylightNode as SkylightNodeType,
+} from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
+import { roofBindingFields } from '../shared/roof-binding-fields'
 import {
   closeSkylightOpenState,
   isOperableSkylightNode,
@@ -13,21 +18,8 @@ import type { SkylightNode } from './schema'
 // own length (~13 cm at default scale) plus the frame's outward depth
 // before there's any visible gap. 0.35 m leaves ~15 cm of clear space
 // between the chevron's tail and the skylight frame for a typical
-// flat / opening skylight; rotate gizmo gets a matching cushion.
+// flat / opening skylight.
 const SIDE_HANDLE_OFFSET = 0.35
-
-const ROTATE_CORNER_OFFSET = 0.35
-
-// Small +X bump so the rotate gizmo reads as sitting *beside* the corner
-// instead of perched on its edge — visually separates it from the
-// width chevron that shares the +X side.
-const ROTATE_CORNER_X_OFFSET = 0.2
-
-// Lift the rotate gizmo a little off the surface so it floats above the
-// frame instead of sinking into the curb / shingles around the corner.
-const ROTATE_CORNER_Y_OFFSET = 0.18
-
-const ROTATE_RING_OFFSET = 0.06
 
 // Curb arrow sits a small distance above the current curb top so it stays
 // grabbable when the curb collapses to zero (flat / walk-on look) and
@@ -49,7 +41,7 @@ const MIN_FRAME_THICKNESS = 0.005
 function skylightWidthHandle(side: 'left' | 'right'): HandleDescriptor<SkylightNodeType> {
   const sign = side === 'right' ? 1 : -1
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'x',
     anchor: side === 'right' ? 'min' : 'max',
     min: MIN_SKYLIGHT_DIM,
@@ -86,7 +78,7 @@ function skylightWidthHandle(side: 'left' | 'right'): HandleDescriptor<SkylightN
 function skylightHeightHandle(side: 'top' | 'bottom'): HandleDescriptor<SkylightNodeType> {
   const sign = side === 'top' ? 1 : -1
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'z',
     anchor: side === 'top' ? 'min' : 'max',
     min: MIN_SKYLIGHT_DIM,
@@ -117,37 +109,6 @@ function skylightHeightHandle(side: 'top' | 'bottom'): HandleDescriptor<Skylight
   }
 }
 
-// Rotate gizmo at the +X+Z corner of the footprint, with a ring guide
-// traced around the corner-diagonal radius — same idiom as the roof-
-// segment / column / elevator rotate gizmos. Negate the cursor delta to
-// match three.js Y-rotation handedness.
-function skylightRotateHandle(): HandleDescriptor<SkylightNodeType> {
-  return {
-    kind: 'arc-resize',
-    axis: 'angular',
-    shape: 'rotate',
-    apply: (initial, delta) => ({ rotation: (initial.rotation ?? 0) - delta }),
-    placement: {
-      position: (n) => {
-        const halfX = n.width / 2
-        const halfZ = n.height / 2
-        return [
-          halfX + ROTATE_CORNER_X_OFFSET,
-          ROTATE_CORNER_Y_OFFSET,
-          halfZ + ROTATE_CORNER_OFFSET,
-        ]
-      },
-      rotationY: () => -Math.PI / 4,
-    },
-    decoration: {
-      kind: 'ring',
-      radius: (n) => Math.hypot(n.width / 2, n.height / 2) + ROTATE_RING_OFFSET,
-      y: () => 0,
-    },
-    portal: 'grandparent',
-  }
-}
-
 // Curb-height arrow — vertical chevron above the skylight, dragged up
 // to raise the curb. Auto-enables `curb: true` when the user grows from
 // zero so the geometry actually has a curb to show; preserves `curb`
@@ -156,7 +117,7 @@ function skylightRotateHandle(): HandleDescriptor<SkylightNodeType> {
 // tall lantern curbs.
 function skylightCurbHeightHandle(): HandleDescriptor<SkylightNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     min: 0,
@@ -185,7 +146,7 @@ function skylightCurbHeightHandle(): HandleDescriptor<SkylightNodeType> {
 // distance from the corner that the side chevrons sit from their edges.
 function skylightFrameThicknessHandle(): HandleDescriptor<SkylightNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'z',
     anchor: 'min',
     min: MIN_FRAME_THICKNESS,
@@ -206,35 +167,37 @@ const skylightHandles: HandleDescriptor<SkylightNodeType>[] = [
   skylightHeightHandle('bottom'),
   skylightCurbHeightHandle(),
   skylightFrameThicknessHandle(),
-  skylightRotateHandle(),
 ]
 
 export const skylightEditContribution: NodeEditContribution<typeof SkylightNode> = {
   snapProfile: 'item',
+  placement: {
+    placedFields: roofBindingFields,
+    family: 'hosted-opening',
+    options: { hosts: ['roof'], vertical: 'free' },
+  },
+
   parametrics: skylightParametrics,
   handles: skylightHandles,
   preview: () => import('./preview'),
-  tool: () => import('./tool'),
-  affordanceTools: {
-    move: () => import('./move-tool'),
-  },
-  toolHints: [
-    { key: 'Left click', label: 'Place skylight on roof' },
-    { key: 'Esc', label: 'Cancel' },
-  ],
   // R toggles open ↔ closed on operable types (opening / sliding); T
   // forces close. The animation runs through `useInteractive` and the
   // skylight system; see `./interaction.ts`.
   keyboardActions: {
+    // R is every skylight's verb, so a fixed one never turns on R/T or a
+    // rotate handle; there is simply nothing to open.
     r: {
-      appliesTo: (node: AnyNode) =>
-        node.type === 'skylight' && isOperableSkylightNode(node as SkylightNodeType),
-      run: (node: AnyNode) => toggleSkylightOpenState(node.id),
+      appliesTo: (node: AnyNode) => node.type === 'skylight',
+      run: (node: AnyNode) => {
+        if (isOperableSkylightNode(node as SkylightNodeType)) toggleSkylightOpenState(node.id)
+      },
+      verb: 'open',
     },
     t: {
       appliesTo: (node: AnyNode) =>
         node.type === 'skylight' && isOperableSkylightNode(node as SkylightNodeType),
       run: (node: AnyNode) => closeSkylightOpenState(node.id),
+      verb: 'open',
     },
   },
 }

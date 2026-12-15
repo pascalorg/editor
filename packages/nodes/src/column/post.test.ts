@@ -19,8 +19,6 @@ import {
   framingPostsUnderBeam,
   framingPostToolChoices,
   framingPostToolDefaults,
-  postSnapTargets,
-  snapPostPoint,
 } from './post-placement'
 import { framingPostFit, framingPostSizePatch } from './post-section'
 
@@ -95,27 +93,6 @@ describe('the Post tool', () => {
     expect(framingPostToolChoices(useEditor.getState().toolDefaults.column)).toEqual({
       size: '4x4',
       base: 'post-base',
-    })
-  })
-
-  test("snaps under a beam's end, along a beam, and onto another post", () => {
-    const post = createFramingPost({ position: [2, 3], levelId: 'level_g' })
-    const nodes = storey([post])
-    expect(
-      postSnapTargets(nodes, 'level_g')
-        .map((target) => target.id)
-        .sort(),
-    ).toEqual([HEADER.id, post.id].sort())
-    const at = (point: [number, number]) =>
-      snapPostPoint({ point, nodes, levelId: 'level_g' }).point
-    expect(at([4.83, 0.05])).toEqual([4.8768, 0])
-    const along = at([1.3, 0.08])
-    expect(along[0]).toBeCloseTo(1.3)
-    expect(along[1]).toBeCloseTo(0)
-    expect(at([2.04, 2.97])).toEqual([2, 3])
-    expect(snapPostPoint({ point: [1.3, 0.08], nodes, levelId: 'level_g', free: true })).toEqual({
-      point: [1.3, 0.08],
-      snap: null,
     })
   })
 

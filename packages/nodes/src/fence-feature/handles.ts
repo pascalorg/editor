@@ -7,8 +7,7 @@ import {
   fenceWithFeatures,
   getFenceCenterlineFrameAt,
   getFenceCenterlineLength,
-  type HandleDescriptor,
-  projectPointToFence,
+  type CanonicalHandleDescriptor as HandleDescriptor,
   type SceneApi,
 } from '@pascal-app/core'
 import { fenceBaseElevation } from '../fence/definition'
@@ -50,41 +49,31 @@ export function fenceFeatureHandles(
     const p = frame(n).point
     return fenceBaseElevation(host, scene, [p.x, p.y])
   }
-  const handles: HandleDescriptor<FenceFeatureNode>[] = [
-    {
-      kind: 'translate',
-      placement: {
-        position: (n) => {
-          const p = frame(n).point
-          return [p.x, base(n) + height(n) / 2, p.y]
-        },
-      },
-      apply: (n, point, api) =>
-        featurePatch(n, { center: projectPointToFence(host, [point[0], point[2]]).center }, api),
+  const handles: HandleDescriptor<FenceFeatureNode>[] = ([-1, 1] as const).map((sign) => ({
+    kind: 'extent',
+    axis: 'x',
+    dragAxis: (n) => {
+      const tangent = frame(n).tangent
+      return [tangent.x, 0, tangent.y]
     },
-    {
-      kind: 'linear-resize',
-      axis: 'x',
-      dragAxis: (n) => {
-        const tangent = frame(n).tangent
-        return [tangent.x, 0, tangent.y]
+    anchor: sign === 1 ? 'min' : 'max',
+    gridSnap: true,
+    min: 0.35,
+    currentValue: (n) => n.width,
+    apply: (n, width, api) =>
+      featurePatch(n, { width, center: n.center + (sign * (width - n.width)) / 2 }, api),
+    placement: {
+      position: (n) => {
+        const f = frame(n)
+        const d = sign * (n.width / 2 + 0.2)
+        return [f.point.x + f.tangent.x * d, base(n) + 0.5, f.point.y + f.tangent.y * d]
       },
-      anchor: 'center',
-      min: 0.35,
-      currentValue: (n) => n.width,
-      apply: (n, width, api) => featurePatch(n, { width }, api),
-      placement: {
-        position: (n) => {
-          const f = frame(n)
-          const d = n.width / 2 + 0.2
-          return [f.point.x + f.tangent.x * d, base(n) + 0.5, f.point.y + f.tangent.y * d]
-        },
-        rotationY: (n) => -Math.atan2(frame(n).tangent.y, frame(n).tangent.x),
-      },
+      rotationY: (n) =>
+        -Math.atan2(frame(n).tangent.y, frame(n).tangent.x) + (sign === -1 ? Math.PI : 0),
     },
-  ]
+  }))
   handles.push({
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     min: 0.3,
@@ -101,6 +90,17 @@ export function fenceFeatureHandles(
         return [p.x, base(n) + height(n) + dimensions(n).bottom + 0.35, p.y]
       },
     },
+  })
+  handles.push({
+    kind: 'point',
+    mover: true,
+    placement: {
+      position: (value) => {
+        const at = frame(value)
+        return [at.point.x, 0.02, at.point.y]
+      },
+    },
+    apply: () => ({}),
   })
   return handles
 }

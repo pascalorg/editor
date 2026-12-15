@@ -35,7 +35,6 @@ import {
   ActionGroup,
   duplicateNodeAndPickUp,
   getStairLevelOptions,
-  MetricControl,
   PanelSection,
   PanelWrapper,
   resolveStairDestinationLevel,
@@ -52,6 +51,7 @@ import { useViewer } from '@pascal-app/viewer'
 import { Copy, Move, Plus, Trash2 } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
+import { useNodesFieldPreview } from '../shared/live-preview'
 import { StairConstructionControls } from './construction-controls'
 import { getStairDestinationUpdates } from './destination'
 import { StairRailingControls } from './railing-controls'
@@ -178,6 +178,7 @@ export default function StairPanel() {
   const [division, setDivision] = useState<'equal-going' | 'equal-angle'>('equal-going')
   const [riseError, setRiseError] = useState<{ id: string; message: string } | null>(null)
   const installedPlugins = useScene((s) => s.installedPlugins)
+  const { preview, clear } = useNodesFieldPreview()
   useRegistryVersion()
 
   const node = useScene((s) =>
@@ -232,6 +233,36 @@ export default function StairPanel() {
       }
     },
     [selectedId, updateNode],
+  )
+
+  const handlePreview = useCallback(
+    (updates: Partial<StairNode>) => {
+      if (!selectedId) return
+      const scene = useScene.getState()
+      const current = scene.nodes[selectedId as AnyNodeId]
+      if (current?.type === 'stair' && typeof updates.totalRise === 'number') {
+        try {
+          const changes = planStairRiseEdit(current, updates.totalRise, scene.nodes)
+          changes[0]!.data = updates
+          preview(changes)
+          setRiseError(null)
+        } catch (error) {
+          if (!(error instanceof RangeError)) throw error
+          setRiseError({ id: current.id, message: error.message })
+        }
+      } else {
+        preview([{ id: selectedId as AnyNodeId, data: updates }])
+      }
+    },
+    [selectedId, preview],
+  )
+
+  const handleCommit = useCallback(
+    (updates: Partial<StairNode>) => {
+      clear()
+      handleUpdate(updates)
+    },
+    [clear, handleUpdate],
   )
 
   const handleClose = useCallback(() => {
@@ -503,7 +534,7 @@ export default function StairPanel() {
         />
         {turningStrategy === 'winder' && (
           <>
-            <MetricControl
+            <SliderControl
               label={i18n._({ id: 'node.stair.panel.innerGap', message: 'Inner gap' })}
               unit="m"
               min={0}
@@ -512,7 +543,7 @@ export default function StairPanel() {
               value={innerGap}
               onChange={setInnerGap}
             />
-            <MetricControl
+            <SliderControl
               label={i18n._({
                 id: 'node.stair.panel.walkingLineOffset',
                 message: 'Walking line offset',
@@ -662,18 +693,23 @@ export default function StairPanel() {
           <summary className="cursor-pointer px-1 py-2 text-xs text-muted-foreground">
             {i18n._({ id: 'node.stair.panel.designTargets', message: 'Design targets' })}
           </summary>
-          <MetricControl
+          <SliderControl
             label={i18n._({ id: 'node.stair.panel.targetMaxRiser', message: 'Target max riser' })}
             unit="m"
             precision={3}
             step={0.005}
             min={0.001}
             value={measurements.targets.maxRiserHeight}
+            onCancel={clear}
             onChange={(value) =>
-              handleUpdate({ designTargets: { ...measurements.targets, maxRiserHeight: value } })
+              handlePreview({ designTargets: { ...measurements.targets, maxRiserHeight: value } })
             }
+            onCommit={(value) =>
+              handleCommit({ designTargets: { ...measurements.targets, maxRiserHeight: value } })
+            }
+            restoreOnCommit={false}
           />
-          <MetricControl
+          <SliderControl
             label={i18n._({
               id: 'node.stair.panel.targetMinimumGoing',
               message: 'Target minimum going',
@@ -683,31 +719,46 @@ export default function StairPanel() {
             step={0.01}
             min={0.001}
             value={measurements.targets.minimumGoing}
+            onCancel={clear}
             onChange={(value) =>
-              handleUpdate({ designTargets: { ...measurements.targets, minimumGoing: value } })
+              handlePreview({ designTargets: { ...measurements.targets, minimumGoing: value } })
             }
+            onCommit={(value) =>
+              handleCommit({ designTargets: { ...measurements.targets, minimumGoing: value } })
+            }
+            restoreOnCommit={false}
           />
-          <MetricControl
+          <SliderControl
             label={i18n._({ id: 'node.stair.panel.targetGoing', message: 'Target going' })}
             unit="m"
             precision={3}
             step={0.01}
             min={0.001}
             value={measurements.targets.targetGoing}
+            onCancel={clear}
             onChange={(value) =>
-              handleUpdate({ designTargets: { ...measurements.targets, targetGoing: value } })
+              handlePreview({ designTargets: { ...measurements.targets, targetGoing: value } })
             }
+            onCommit={(value) =>
+              handleCommit({ designTargets: { ...measurements.targets, targetGoing: value } })
+            }
+            restoreOnCommit={false}
           />
-          <MetricControl
+          <SliderControl
             label={i18n._({ id: 'node.stair.panel.targetHeadroom', message: 'Target headroom' })}
             unit="m"
             precision={2}
             step={0.05}
             min={0.001}
             value={measurements.targets.minimumHeadroom}
+            onCancel={clear}
             onChange={(value) =>
-              handleUpdate({ designTargets: { ...measurements.targets, minimumHeadroom: value } })
+              handlePreview({ designTargets: { ...measurements.targets, minimumHeadroom: value } })
             }
+            onCommit={(value) =>
+              handleCommit({ designTargets: { ...measurements.targets, minimumHeadroom: value } })
+            }
+            restoreOnCommit={false}
           />
         </details>
         <ActionButton
@@ -852,11 +903,14 @@ export default function StairPanel() {
                 })}
               </div>
             ) : (
-              <MetricControl
+              <SliderControl
                 label={i18n._({ id: 'node.stair.panel.rise', message: 'Rise' })}
                 min={minimumRise}
-                onChange={(value) => handleUpdate({ totalRise: value })}
+                onCancel={clear}
+                onChange={(value) => handlePreview({ totalRise: value })}
+                onCommit={(value) => handleCommit({ totalRise: value })}
                 precision={2}
+                restoreOnCommit={false}
                 step={0.05}
                 unit="m"
                 value={resolvedRise}
@@ -882,14 +936,17 @@ export default function StairPanel() {
               />
 
               {(node.slabOpeningMode ?? 'none') === 'destination' ? (
-                <MetricControl
+                <SliderControl
                   label={i18n._({
                     id: 'node.stair.panel.openingOffset',
                     message: 'Opening Offset',
                   })}
                   min={0}
-                  onChange={(value) => handleUpdate({ openingOffset: value })}
+                  onCancel={clear}
+                  onChange={(value) => handlePreview({ openingOffset: value })}
+                  onCommit={(value) => handleCommit({ openingOffset: value })}
                   precision={2}
+                  restoreOnCommit={false}
                   step={0.01}
                   unit="m"
                   value={node.openingOffset ?? 0}
@@ -914,12 +971,15 @@ export default function StairPanel() {
                 />
               </div>
               {(node.topLandingMode ?? 'none') === 'integrated' && (
-                <MetricControl
+                <SliderControl
                   label={i18n._({ id: 'node.stair.panel.topLanding', message: 'Top Landing' })}
                   max={Math.PI * 2 * resolveStairArcDimensions(node, resolvedRise).walkingRadius}
                   min={0.001}
-                  onChange={(value) => handleUpdate({ topLandingDepth: value })}
+                  onCancel={clear}
+                  onChange={(value) => handlePreview({ topLandingDepth: value })}
+                  onCommit={(value) => handleCommit({ topLandingDepth: value })}
                   precision={2}
+                  restoreOnCommit={false}
                   step={0.05}
                   unit="m"
                   value={node.topLandingDepth ?? 0.9}
@@ -975,20 +1035,26 @@ export default function StairPanel() {
 
       {(node.stairType === 'curved' || node.stairType === 'spiral') && (
         <PanelSection title={i18n._({ id: 'node.stair.panel.geometry', message: 'Geometry' })}>
-          <MetricControl
+          <SliderControl
             label={i18n._({ id: 'node.stair.panel.width', message: 'Width' })}
             min={0.001}
-            onChange={(value) => handleUpdate({ width: value })}
+            onCancel={clear}
+            onChange={(value) => handlePreview({ width: value })}
+            onCommit={(value) => handleCommit({ width: value })}
             precision={2}
+            restoreOnCommit={false}
             step={0.05}
             unit="m"
             value={node.width ?? 1}
           />
-          <MetricControl
+          <SliderControl
             label={i18n._({ id: 'node.stair.panel.steps', message: 'Steps' })}
             min={2}
-            onChange={(value) => handleUpdate({ stepCount: Math.max(2, Math.round(value)) })}
+            onCancel={clear}
+            onChange={(value) => handlePreview({ stepCount: Math.max(2, Math.round(value)) })}
+            onCommit={(value) => handleCommit({ stepCount: Math.max(2, Math.round(value)) })}
             precision={0}
+            restoreOnCommit={false}
             step={1}
             unit=""
             value={Math.max(2, Math.round(node.stepCount ?? 10))}
@@ -1001,21 +1067,27 @@ export default function StairPanel() {
             />
           )}
           {(node.stairType === 'spiral' || !(node.fillToFloor ?? true)) && (
-            <MetricControl
+            <SliderControl
               label={i18n._({ id: 'node.stair.panel.thickness', message: 'Thickness' })}
               min={0.001}
-              onChange={(value) => handleUpdate({ thickness: value })}
+              onCancel={clear}
+              onChange={(value) => handlePreview({ thickness: value })}
+              onCommit={(value) => handleCommit({ thickness: value })}
               precision={2}
+              restoreOnCommit={false}
               step={0.01}
               unit="m"
               value={node.thickness ?? 0.25}
             />
           )}
-          <MetricControl
+          <SliderControl
             label={i18n._({ id: 'node.stair.panel.innerRadius', message: 'Inner Radius' })}
             min={0.001}
-            onChange={(value) => handleUpdate({ innerRadius: value })}
+            onCancel={clear}
+            onChange={(value) => handlePreview({ innerRadius: value })}
+            onCommit={(value) => handleCommit({ innerRadius: value })}
             precision={2}
+            restoreOnCommit={false}
             step={0.05}
             unit="m"
             value={node.innerRadius ?? 0.9}
@@ -1044,12 +1116,19 @@ export default function StairPanel() {
           <SliderControl
             label={i18n._({ id: 'node.stair.panel.sweep', message: 'Sweep' })}
             min={0.01}
+            onCancel={clear}
             onChange={(degrees) =>
-              handleUpdate({
+              handlePreview({
+                sweepAngle: (Math.sign(node.sweepAngle || 1) * (degrees * Math.PI)) / 180,
+              })
+            }
+            onCommit={(degrees) =>
+              handleCommit({
                 sweepAngle: (Math.sign(node.sweepAngle || 1) * (degrees * Math.PI)) / 180,
               })
             }
             precision={0}
+            restoreOnCommit={false}
             step={1}
             unit="°"
             value={Math.round((Math.abs(node.sweepAngle ?? Math.PI / 2) * 180) / Math.PI)}
@@ -1086,36 +1165,57 @@ export default function StairPanel() {
       <PanelSection title={i18n._({ id: 'node.stair.panel.position', message: 'Position' })}>
         <SliderControl
           label="X"
+          onCancel={clear}
           onChange={(v) => {
             const pos = [...node.position] as [number, number, number]
             pos[0] = v
-            handleUpdate({ position: pos })
+            handlePreview({ position: pos })
+          }}
+          onCommit={(v) => {
+            const pos = [...node.position] as [number, number, number]
+            pos[0] = v
+            handleCommit({ position: pos })
           }}
           precision={2}
+          restoreOnCommit={false}
           step={0.05}
           unit="m"
           value={node.position[0]}
         />
         <SliderControl
           label="Y"
+          onCancel={clear}
           onChange={(v) => {
             const pos = [...node.position] as [number, number, number]
             pos[1] = v
-            handleUpdate({ position: pos })
+            handlePreview({ position: pos })
+          }}
+          onCommit={(v) => {
+            const pos = [...node.position] as [number, number, number]
+            pos[1] = v
+            handleCommit({ position: pos })
           }}
           precision={2}
+          restoreOnCommit={false}
           step={0.05}
           unit="m"
           value={node.position[1]}
         />
         <SliderControl
           label="Z"
+          onCancel={clear}
           onChange={(v) => {
             const pos = [...node.position] as [number, number, number]
             pos[2] = v
-            handleUpdate({ position: pos })
+            handlePreview({ position: pos })
+          }}
+          onCommit={(v) => {
+            const pos = [...node.position] as [number, number, number]
+            pos[2] = v
+            handleCommit({ position: pos })
           }}
           precision={2}
+          restoreOnCommit={false}
           step={0.05}
           unit="m"
           value={node.position[2]}
@@ -1124,10 +1224,15 @@ export default function StairPanel() {
           label={i18n._({ id: 'node.stair.panel.rotation', message: 'Rotation' })}
           max={180}
           min={-180}
+          onCancel={clear}
           onChange={(degrees) => {
-            handleUpdate({ rotation: (degrees * Math.PI) / 180 })
+            handlePreview({ rotation: (degrees * Math.PI) / 180 })
+          }}
+          onCommit={(degrees) => {
+            handleCommit({ rotation: (degrees * Math.PI) / 180 })
           }}
           precision={0}
+          restoreOnCommit={false}
           step={1}
           unit="°"
           value={Math.round((node.rotation * 180) / Math.PI)}
@@ -1179,8 +1284,11 @@ export default function StairPanel() {
             <SliderControl
               label={i18n._({ id: 'node.stair.panel.height', message: 'Height' })}
               min={0.001}
-              onChange={(value) => handleUpdate({ railingHeight: value })}
+              onCancel={clear}
+              onChange={(value) => handlePreview({ railingHeight: value })}
+              onCommit={(value) => handleCommit({ railingHeight: value })}
               precision={2}
+              restoreOnCommit={false}
               step={0.02}
               unit="m"
               value={node.railingHeight ?? 0.92}

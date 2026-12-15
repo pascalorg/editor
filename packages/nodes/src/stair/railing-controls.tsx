@@ -1,6 +1,7 @@
 'use client'
 import { type AnyNodeId, type StairNode, usePascalI18n, useScene } from '@pascal-app/core'
-import { MetricControl, SegmentedControl, ToggleControl } from '@pascal-app/editor'
+import { SegmentedControl, SliderControl, ToggleControl } from '@pascal-app/editor'
+import { useNodesFieldPreview } from '../shared/live-preview'
 
 const MODES = [
   { label: /* i18n */ { id: 'node.stair.railingControls.none', message: 'None' }, value: 'none' },
@@ -19,7 +20,13 @@ export function StairRailingControls({
   onChange: (patch: Partial<StairNode>) => void
 }) {
   const i18n = usePascalI18n()
+  const { preview, clear } = useNodesFieldPreview()
   const config = node.handrail
+  const previewPatch = (patch: Partial<StairNode>) => preview([{ id: node.id, data: patch }])
+  const commitPatch = (patch: Partial<StairNode>) => {
+    clear()
+    onChange(patch)
+  }
   return (
     <div className="space-y-3">
       <SegmentedControl
@@ -75,7 +82,7 @@ export function StairRailingControls({
             }
           />
           {(['height', 'diameter', 'offset'] as const).map((key) => (
-            <MetricControl
+            <SliderControl
               key={key}
               label={
                 key === 'height'
@@ -98,7 +105,10 @@ export function StairRailingControls({
               step={0.005}
               precision={3}
               unit="m"
-              onChange={(value) => onChange({ handrail: { ...config, [key]: value } })}
+              onCancel={clear}
+              onChange={(value) => previewPatch({ handrail: { ...config, [key]: value } })}
+              onCommit={(value) => commitPatch({ handrail: { ...config, [key]: value } })}
+              restoreOnCommit={false}
             />
           ))}
           {(['bottom', 'top'] as const).map((end) => {
@@ -107,11 +117,13 @@ export function StairRailingControls({
               return: 'none' as const,
               returnLength: 0.1,
             }
-            const update = (patch: Partial<typeof detail>) =>
-              onChange({ handrail: { ...config, [end]: { ...detail, ...patch } } })
+            const buildEndPatch = (patch: Partial<typeof detail>): Partial<StairNode> => ({
+              handrail: { ...config, [end]: { ...detail, ...patch } },
+            })
+            const update = (patch: Partial<typeof detail>) => onChange(buildEndPatch(patch))
             return (
               <div key={end} className="space-y-2">
-                <MetricControl
+                <SliderControl
                   label={
                     end === 'bottom'
                       ? i18n._({
@@ -128,7 +140,10 @@ export function StairRailingControls({
                   step={0.05}
                   precision={3}
                   unit="m"
-                  onChange={(extension) => update({ extension })}
+                  onCancel={clear}
+                  onChange={(extension) => previewPatch(buildEndPatch({ extension }))}
+                  onCommit={(extension) => commitPatch(buildEndPatch({ extension }))}
+                  restoreOnCommit={false}
                 />
                 <SegmentedControl
                   value={detail.return}
@@ -163,7 +178,7 @@ export function StairRailingControls({
                 />
                 {detail.return === 'wall' || detail.return === 'post' ? (
                   <>
-                    <MetricControl
+                    <SliderControl
                       label={i18n._({
                         id: 'node.stair.railingControls.returnLength',
                         message: 'Return length',
@@ -173,7 +188,10 @@ export function StairRailingControls({
                       step={0.01}
                       precision={3}
                       unit="m"
-                      onChange={(returnLength) => update({ returnLength })}
+                      onCancel={clear}
+                      onChange={(returnLength) => previewPatch(buildEndPatch({ returnLength }))}
+                      onCommit={(returnLength) => commitPatch(buildEndPatch({ returnLength }))}
+                      restoreOnCommit={false}
                     />
                     <p className="text-xs text-muted-foreground">
                       {i18n._({

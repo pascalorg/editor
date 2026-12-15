@@ -19,8 +19,8 @@ export function buildDuctTerminalFloorplan(
   ctx: GeometryContext,
 ): FloorplanGeometry | null {
   const [cx, , cz] = node.position
-  const cos = Math.cos(node.rotation)
-  const sin = Math.sin(node.rotation)
+  const cos = Math.cos(node.rotation + (node.mount === 'wall' ? 0 : (node.surfaceRotation ?? 0)))
+  const sin = Math.sin(node.rotation + (node.mount === 'wall' ? 0 : (node.surfaceRotation ?? 0)))
   const hw = node.width / 2
   const hd = (node.mount === 'wall' ? 0.06 : node.depth) / 2
   const corner = (lx: number, lz: number): FloorplanPoint => [
@@ -64,10 +64,6 @@ export function buildDuctTerminalFloorplan(
       opacity: 0.9,
     },
   ]
-
-  if (showSelectedChrome) {
-    children.push({ kind: 'move-handle', point: [cx, cz] })
-  }
 
   return { kind: 'group', children }
 }

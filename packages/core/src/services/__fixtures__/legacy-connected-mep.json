@@ -1,0 +1,474 @@
+{
+  "nodes": {
+    "pipe-fitting_branch": {
+      "object": "node",
+      "id": "pipe-fitting_branch",
+      "type": "pipe-fitting",
+      "parentId": null,
+      "visible": true,
+      "metadata": {},
+      "position": [
+        0,
+        1,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "fittingType": "sanitary-tee",
+      "angle": 90,
+      "diameter": 2,
+      "diameter2": 2,
+      "cleanoutStyle": "end",
+      "pipeMaterial": "pvc",
+      "system": "waste"
+    },
+    "pipe-fitting_coupling": {
+      "object": "node",
+      "id": "pipe-fitting_coupling",
+      "type": "pipe-fitting",
+      "parentId": null,
+      "visible": true,
+      "metadata": {},
+      "position": [
+        3,
+        1,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "fittingType": "coupling",
+      "angle": 90,
+      "diameter": 2,
+      "diameter2": 2,
+      "cleanoutStyle": "end",
+      "pipeMaterial": "pvc",
+      "system": "waste"
+    },
+    "pipe-fitting_cap": {
+      "object": "node",
+      "id": "pipe-fitting_cap",
+      "type": "pipe-fitting",
+      "parentId": null,
+      "visible": true,
+      "metadata": {},
+      "position": [
+        6,
+        1,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "fittingType": "end-cap",
+      "angle": 90,
+      "diameter": 2,
+      "diameter2": 2,
+      "cleanoutStyle": "end",
+      "pipeMaterial": "pvc",
+      "system": "waste"
+    },
+    "pipe-segment_feed": {
+      "object": "node",
+      "id": "pipe-segment_feed",
+      "type": "pipe-segment",
+      "parentId": null,
+      "visible": true,
+      "metadata": {},
+      "path": [
+        [
+          -3,
+          1,
+          0
+        ],
+        [
+          -0.07,
+          1,
+          0
+        ]
+      ],
+      "diameter": 2,
+      "pipeMaterial": "pvc",
+      "system": "waste"
+    },
+    "pipe-segment_middle": {
+      "object": "node",
+      "id": "pipe-segment_middle",
+      "type": "pipe-segment",
+      "parentId": null,
+      "visible": true,
+      "metadata": {},
+      "path": [
+        [
+          0.07,
+          1,
+          0
+        ],
+        [
+          2.93,
+          1,
+          0
+        ]
+      ],
+      "diameter": 2,
+      "pipeMaterial": "pvc",
+      "system": "waste"
+    },
+    "pipe-segment_capped": {
+      "object": "node",
+      "id": "pipe-segment_capped",
+      "type": "pipe-segment",
+      "parentId": null,
+      "visible": true,
+      "metadata": {},
+      "path": [
+        [
+          3.07,
+          1,
+          0
+        ],
+        [
+          5.93,
+          1,
+          0
+        ]
+      ],
+      "diameter": 2,
+      "pipeMaterial": "pvc",
+      "system": "waste"
+    },
+    "pipe-segment_branch": {
+      "object": "node",
+      "id": "pipe-segment_branch",
+      "type": "pipe-segment",
+      "parentId": null,
+      "visible": true,
+      "metadata": {},
+      "path": [
+        [
+          0,
+          1,
+          0.07
+        ],
+        [
+          0,
+          1,
+          3
+        ]
+      ],
+      "diameter": 2,
+      "pipeMaterial": "pvc",
+      "system": "waste"
+    },
+    "pipe-segment_riser": {
+      "object": "node",
+      "id": "pipe-segment_riser",
+      "type": "pipe-segment",
+      "parentId": null,
+      "visible": true,
+      "metadata": {},
+      "path": [
+        [
+          0,
+          1,
+          3
+        ],
+        [
+          0,
+          4,
+          3
+        ]
+      ],
+      "diameter": 2,
+      "pipeMaterial": "pvc",
+      "system": "waste"
+    },
+    "pipe-segment_upper": {
+      "object": "node",
+      "id": "pipe-segment_upper",
+      "type": "pipe-segment",
+      "parentId": null,
+      "visible": true,
+      "metadata": {},
+      "path": [
+        [
+          0,
+          4,
+          3
+        ],
+        [
+          4,
+          4,
+          3
+        ]
+      ],
+      "diameter": 2,
+      "pipeMaterial": "pvc",
+      "system": "waste"
+    },
+    "pipe-fitting_loop0": {
+      "object": "node",
+      "id": "pipe-fitting_loop0",
+      "type": "pipe-fitting",
+      "parentId": null,
+      "visible": true,
+      "metadata": {},
+      "position": [
+        10,
+        1,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "fittingType": "elbow",
+      "angle": 90,
+      "diameter": 2,
+      "diameter2": 2,
+      "cleanoutStyle": "end",
+      "pipeMaterial": "pvc",
+      "system": "waste"
+    },
+    "pipe-fitting_loop1": {
+      "object": "node",
+      "id": "pipe-fitting_loop1",
+      "type": "pipe-fitting",
+      "parentId": null,
+      "visible": true,
+      "metadata": {},
+      "position": [
+        14,
+        1,
+        0
+      ],
+      "rotation": [
+        0,
+        -1.5707963267948966,
+        0
+      ],
+      "fittingType": "elbow",
+      "angle": 90,
+      "diameter": 2,
+      "diameter2": 2,
+      "cleanoutStyle": "end",
+      "pipeMaterial": "pvc",
+      "system": "waste"
+    },
+    "pipe-fitting_loop2": {
+      "object": "node",
+      "id": "pipe-fitting_loop2",
+      "type": "pipe-fitting",
+      "parentId": null,
+      "visible": true,
+      "metadata": {},
+      "position": [
+        14,
+        1,
+        4
+      ],
+      "rotation": [
+        0,
+        -3.141592653589793,
+        0
+      ],
+      "fittingType": "elbow",
+      "angle": 90,
+      "diameter": 2,
+      "diameter2": 2,
+      "cleanoutStyle": "end",
+      "pipeMaterial": "pvc",
+      "system": "waste"
+    },
+    "pipe-fitting_loop3": {
+      "object": "node",
+      "id": "pipe-fitting_loop3",
+      "type": "pipe-fitting",
+      "parentId": null,
+      "visible": true,
+      "metadata": {},
+      "position": [
+        10,
+        1,
+        4
+      ],
+      "rotation": [
+        0,
+        -4.71238898038469,
+        0
+      ],
+      "fittingType": "elbow",
+      "angle": 90,
+      "diameter": 2,
+      "diameter2": 2,
+      "cleanoutStyle": "end",
+      "pipeMaterial": "pvc",
+      "system": "waste"
+    },
+    "pipe-segment_loop0": {
+      "object": "node",
+      "id": "pipe-segment_loop0",
+      "type": "pipe-segment",
+      "parentId": null,
+      "visible": true,
+      "metadata": {},
+      "path": [
+        [
+          10,
+          1,
+          0.07
+        ],
+        [
+          14,
+          1,
+          -0.07
+        ]
+      ],
+      "diameter": 2,
+      "pipeMaterial": "pvc",
+      "system": "waste"
+    },
+    "pipe-segment_loop1": {
+      "object": "node",
+      "id": "pipe-segment_loop1",
+      "type": "pipe-segment",
+      "parentId": null,
+      "visible": true,
+      "metadata": {},
+      "path": [
+        [
+          13.93,
+          1,
+          8.572527594031473e-18
+        ],
+        [
+          14.07,
+          1,
+          4
+        ]
+      ],
+      "diameter": 2,
+      "pipeMaterial": "pvc",
+      "system": "waste"
+    },
+    "pipe-segment_loop2": {
+      "object": "node",
+      "id": "pipe-segment_loop2",
+      "type": "pipe-segment",
+      "parentId": null,
+      "visible": true,
+      "metadata": {},
+      "path": [
+        [
+          14,
+          1,
+          3.93
+        ],
+        [
+          10,
+          1,
+          4.07
+        ]
+      ],
+      "diameter": 2,
+      "pipeMaterial": "pvc",
+      "system": "waste"
+    },
+    "pipe-segment_loop3": {
+      "object": "node",
+      "id": "pipe-segment_loop3",
+      "type": "pipe-segment",
+      "parentId": null,
+      "visible": true,
+      "metadata": {},
+      "path": [
+        [
+          10.07,
+          1,
+          4
+        ],
+        [
+          9.93,
+          1,
+          0
+        ]
+      ],
+      "diameter": 2,
+      "pipeMaterial": "pvc",
+      "system": "waste"
+    },
+    "lineset_refrigerant": {
+      "object": "node",
+      "id": "lineset_refrigerant",
+      "type": "lineset",
+      "parentId": null,
+      "visible": true,
+      "metadata": {},
+      "path": [
+        [
+          20,
+          1,
+          0
+        ],
+        [
+          23,
+          1,
+          0
+        ]
+      ],
+      "suctionDiameter": 0.875,
+      "liquidDiameter": 0.375,
+      "insulated": true
+    },
+    "liquid-line_refrigerant": {
+      "object": "node",
+      "id": "liquid-line_refrigerant",
+      "type": "liquid-line",
+      "parentId": null,
+      "visible": true,
+      "metadata": {},
+      "path": [
+        [
+          23,
+          1,
+          0.02
+        ],
+        [
+          26,
+          1,
+          0.02
+        ]
+      ],
+      "diameter": 0.375
+    }
+  },
+  "rootNodeIds": [
+    "pipe-fitting_branch",
+    "pipe-fitting_coupling",
+    "pipe-fitting_cap",
+    "pipe-segment_feed",
+    "pipe-segment_middle",
+    "pipe-segment_capped",
+    "pipe-segment_branch",
+    "pipe-segment_riser",
+    "pipe-segment_upper",
+    "pipe-fitting_loop0",
+    "pipe-fitting_loop1",
+    "pipe-fitting_loop2",
+    "pipe-fitting_loop3",
+    "pipe-segment_loop0",
+    "pipe-segment_loop1",
+    "pipe-segment_loop2",
+    "pipe-segment_loop3",
+    "lineset_refrigerant",
+    "liquid-line_refrigerant"
+  ]
+}

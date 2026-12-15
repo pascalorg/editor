@@ -1,17 +1,8 @@
 import { afterEach, expect, test } from 'bun:test'
-import {
-  getWallBodyLine,
-  ItemNode,
-  LevelNode,
-  useScene,
-  type WallEvent,
-  WallNode,
-} from '@pascal-app/core'
-import { Mesh, Vector3 } from 'three'
+import { getWallBodyLine, ItemNode, LevelNode, useScene, WallNode } from '@pascal-app/core'
+import { placeOnSurface } from '../../lib/placement-family'
 import { wallPushHandles } from '../../lib/room-handle-drag'
 import { duplicateNodesToLevel } from '../../lib/scene-clipboard'
-import { wallStrategy } from '../tools/item/placement-strategies'
-import type { PlacementContext, SpatialValidators } from '../tools/item/placement-types'
 import {
   collectParticipants,
   rotateGroupPatches,
@@ -63,49 +54,31 @@ test('clipboard duplicate preserves justification and endpoint order', () => {
   expect(getWallBodyLine(duplicate)).toEqual(getWallBodyLine(w))
 })
 
-for (const attachTo of ['wall', 'wall-side'] as const)
-  for (const side of ['front', 'back'] as const)
-    test(`placement cursor follows ${attachTo} ${side} offset`, () => {
-      const w = wall()
-      const asset = {
+for (const feature of ['a', 'b'] as const)
+  test(`surface placement follows justified wall face ${feature}`, () => {
+    const w = wall()
+    const item = ItemNode.parse({
+      parentId: w.id,
+      asset: {
         id: 'test',
         name: 'test',
         category: 'test',
         thumbnail: '/test.png',
         src: '/test.glb',
-        dimensions: [0.5, 0.5, 0.2] as [number, number, number],
-        attachTo,
-      }
-      const item = ItemNode.parse({ asset, parentId: w.id })
-      const object = new Mesh()
-      const ctx: PlacementContext = {
-        asset,
-        draftItem: item,
-        levelId: 'level_test',
-        gridPosition: new Vector3(),
-        currentCursorRotationY: 0,
-        state: {
-          surface: 'wall',
-          wallId: w.id,
-          roofSegmentId: null,
-          ceilingId: null,
-          surfaceItemId: null,
-          shelfId: null,
-        },
-      }
-      const event = {
-        node: w,
-        object,
-        localPosition: [2, 1, 0],
-        normal: [0, 0, side === 'front' ? 1 : -1],
-      } as unknown as WallEvent
-      const validators = { canPlaceOnWall: () => ({ valid: true }) } as unknown as SpatialValidators
-      const result = wallStrategy.move(ctx, event, validators)!
-      const expected = attachTo === 'wall' ? 0.1 : side === 'front' ? 0.2 : 0
-      expect(result.cursorPosition[2]).toBeCloseTo(expected)
-      expect(result.gridPosition[2]).toBeCloseTo(attachTo === 'wall' ? 0 : expected)
-      object.geometry.dispose()
+        dimensions: [0.5, 0.5, 0.2],
+      },
     })
+    const result = placeOnSurface(
+      item,
+      {
+        family: 'place-on-surface',
+        options: { surfaces: ['wall'], pose: 'normal', parent: 'host' },
+      },
+      { host: w, feature, point: [1, 1, 0], parentId: null, gridStep: 0, view: '3d' },
+      { [w.id]: w },
+    )
+    expect((result.node as ItemNode).position[2]).toBeCloseTo(feature === 'a' ? 0.2 : 0)
+  })
 
 test('group linked endpoint crossing and snapshot reseeding keep stored orientation', () => {
   const level = LevelNode.parse({})

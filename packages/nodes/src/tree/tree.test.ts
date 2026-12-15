@@ -2,14 +2,12 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeId,
-  BuildingNode,
   clearSceneHistory,
   createSceneApi,
   createTerrainField,
   defaultTreeSpread,
   encodeTerrainField,
   type GeometryContext,
-  LevelNode,
   SITE_GROUND_DEPENDENCY_TYPES,
   SiteNode,
   SlabNode,
@@ -25,15 +23,8 @@ import {
   siteFloorplanDependencies,
   siteKindsOnChangedGround,
 } from '../shared/site-ground-invalidation'
-import { treeDefinition } from './definition'
 import { buildTreeFloorplan } from './floorplan'
-import {
-  clearTreeMovePreview,
-  createTreeMoveSession,
-  treeFloorplanMoveTarget,
-} from './floorplan-move'
 import { buildTreeFarGeometry, buildTreeGeometry } from './geometry'
-import { treeParametrics } from './parametrics'
 import { placeTree } from './placement'
 
 const treesOnChangedGround = (nodes: Record<string, AnyNode>, previous: Map<string, unknown[]>) =>
@@ -291,23 +282,6 @@ describe('tree editing', () => {
   })
   afterEach(() => restore())
 
-  test('the definition owns both view tools, custom moves and the compact inspector', async () => {
-    expect(treeDefinition.floorplanScope).toBe('site')
-    expect(treeDefinition.sitePlan).toBe(true)
-    expect(treeDefinition.capabilities.hostable?.parents).toEqual(['site'])
-    expect(treeDefinition.floorplanMoveTarget).toBe(treeFloorplanMoveTarget)
-    expect(typeof (await treeDefinition.tool?.())?.default).toBe('function')
-    expect(typeof (await treeDefinition.affordanceTools?.move?.())?.default).toBe('function')
-    const extension = treeDefinition.extensions?.['pascal:editor/floorplan'] as {
-      tool?: () => Promise<{ default: unknown }>
-    }
-    expect(typeof (await extension.tool?.())?.default).toBe('function')
-    expect(
-      treeParametrics.groups.flatMap((group) => group.fields.map((field) => field.key)),
-    ).toEqual(['form', 'heightM', 'spreadM', 'foliage', 'density'])
-    expect(treeParametrics.actions?.map((action) => action.label)).toEqual(['Randomise'])
-  })
-
   test('hand placement creates one Site child at Y=0 and selects it in one undo step', () => {
     const selected: AnyNodeId[] = []
     const id = placeTree(createSceneApi(useScene), [8, -4], (id) => selected.push(id), site.id)
@@ -321,108 +295,6 @@ describe('tree editing', () => {
     expect(useScene.temporal.getState().pastStates).toHaveLength(1)
     useScene.temporal.getState().undo()
     expect(useScene.getState().nodes[id]).toBeUndefined()
-  })
-
-  const modifiers = { altKey: true, shiftKey: false, ctrlKey: false, metaKey: false }
-  test('move preview and cancellation write no scene data; a valid commit writes once', () => {
-    const node = tree({ position: [8, 0, 7] })
-    useScene.setState({ nodes: nodesOf(site, node) })
-    clearSceneHistory()
-    const session = createTreeMoveSession({ node, nodes: useScene.getState().nodes })
-    session.apply({ planPoint: [0, 0], modifiers })
-    session.apply({ planPoint: [2, 3], modifiers })
-    expect(useScene.getState().nodes[node.id]).toEqual(node)
-    expect(useLiveNodeOverrides.getState().get(node.id)).toMatchObject({ position: [10, 0, 10] })
-    clearTreeMovePreview(node.id)
-    expect(useLiveNodeOverrides.getState().get(node.id)).toBeUndefined()
-    expect(useScene.temporal.getState().pastStates).toHaveLength(0)
-    session.apply({ planPoint: [3, 4], modifiers })
-    expect(session.canCommit()).toBe(true)
-    expect(session.canCommit()).toBe(true)
-    session.commit?.()
-    session.commit?.()
-    expect(useScene.getState().nodes[node.id]).toMatchObject({ position: [11, 0, 11] })
-    expect(useLiveNodeOverrides.getState().get(node.id)).toBeUndefined()
-    expect(useScene.temporal.getState().pastStates).toHaveLength(1)
-  })
-
-  test('both placement and a forced move refuse a trunk inside the real building footprint', () => {
-    const node = tree({ position: [8, 0, 8] })
-    const building = BuildingNode.parse({ parentId: site.id })
-    const level = LevelNode.parse({ parentId: building.id, level: 0 })
-    const slab = SlabNode.parse({
-      parentId: level.id,
-      polygon: [
-        [-2, -2],
-        [2, -2],
-        [2, 2],
-        [-2, 2],
-      ],
-    })
-    useScene.setState({ nodes: nodesOf(site, node, building, level, slab) })
-    const before = useScene.getState().nodes
-    const refusals: string[] = []
-    expect(
-      placeTree(
-        createSceneApi(useScene),
-        [0, 0],
-        () => {},
-        site.id,
-        (code) => refusals.push(code),
-      ),
-    ).toBeNull()
-    expect(refusals).toEqual(['tree_inside_building'])
-    expect(useScene.getState().nodes).toBe(before)
-    const session = createTreeMoveSession({ node, nodes: before })
-    session.apply({ planPoint: [8, 8], modifiers })
-    session.apply({ planPoint: [0, 0], modifiers })
-    expect(session.canCommit()).toBe(false)
-    session.commit?.()
-    expect(useScene.getState().nodes).toBe(before)
-    clearTreeMovePreview(node.id)
-  })
-
-  test('a building moving under the preview is rechecked before committing', () => {
-    const node = tree({ position: [8, 0, 8] })
-    const building = BuildingNode.parse({ parentId: site.id, position: [30, 0, 30] })
-    const level = LevelNode.parse({ parentId: building.id, level: 0 })
-    const slab = SlabNode.parse({
-      parentId: level.id,
-      polygon: [
-        [-2, -2],
-        [2, -2],
-        [2, 2],
-        [-2, 2],
-      ],
-    })
-    useScene.setState({ nodes: nodesOf(site, node, building, level, slab) })
-    const session = createTreeMoveSession({ node, nodes: useScene.getState().nodes })
-    session.apply({ planPoint: [8, 8], modifiers })
-    session.apply({ planPoint: [0, 0], modifiers })
-    expect(session.canCommit()).toBe(true)
-    useScene.getState().updateNode(building.id, { position: [0, 0, 0] })
-    const before = useScene.getState().nodes
-    session.commit?.()
-    expect(useScene.getState().nodes).toBe(before)
-    expect(useScene.getState().nodes[node.id]).toEqual(node)
-  })
-
-  test('plan movement converts a translated, rotated building cursor to Site metres', () => {
-    const node = tree({ position: [15, 0, 8] })
-    const building = BuildingNode.parse({
-      parentId: site.id,
-      position: [10, 0, 5],
-      rotation: [0, Math.PI / 2, 0],
-    })
-    const level = LevelNode.parse({ parentId: building.id, level: 0 })
-    useScene.setState({ nodes: nodesOf(site, node, building, level) })
-    useViewer.getState().setSelection({ levelId: level.id })
-    useDrawingView.setState({ drawingType: 'floor-plan' })
-    const session = treeFloorplanMoveTarget({ node, nodes: useScene.getState().nodes })
-    session.apply({ planPoint: [0, 0], modifiers })
-    session.apply({ planPoint: [2, 3], modifiers })
-    // A quarter turn maps a plan delta (2,3) to a Site delta (3,-2).
-    expect(useLiveNodeOverrides.getState().get(node.id)).toMatchObject({ position: [18, 0, 6] })
   })
 })
 

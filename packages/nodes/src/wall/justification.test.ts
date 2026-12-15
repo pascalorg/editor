@@ -51,7 +51,7 @@ const context = (wall: WallNode): GeometryContext => ({
   extensions: createFloorplanContextExtensions({ automaticDimensions: false, purpose: 'document' }),
 })
 
-test('door and window plan symbols and move handles sit on the body centre', () => {
+test('opening plan symbols sit on the body centre; openings use the shared gizmo', () => {
   const wall = makeWall()
   for (const geometry of [
     buildDoorFloorplan(DoorNode.parse({ position: [2, 1, 0] }), context(wall)),
@@ -63,9 +63,8 @@ test('door and window plan symbols and move handles sit on the body centre', () 
     if (polygon?.kind !== 'polygon') throw Error('Expected polygon')
     expect(Math.min(...polygon.points.map((p) => p[1]))).toBeCloseTo(0)
     expect(Math.max(...polygon.points.map((p) => p[1]))).toBeCloseTo(0.2)
-    expect(geometry.children.find((child) => child.kind === 'move-handle')).toMatchObject({
-      point: [2, 0.1],
-    })
+    const legacy = geometry.children.find((child) => child.kind === 'move-handle')
+    expect(legacy).toBeUndefined()
   }
 })
 

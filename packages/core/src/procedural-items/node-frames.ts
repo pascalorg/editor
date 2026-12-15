@@ -1,3 +1,4 @@
+import { BUILT_IN_FLOOR_PLACED } from '../hooks/spatial-grid/built-in-floor-placed'
 import { getFloorPlacedFootprints } from '../hooks/spatial-grid/floor-placed-footprints'
 import { createElementTransformResolver } from '../lib/element-transform'
 import { floorConstructionLift, liftedManualSlab } from '../lib/floor-construction-lift'
@@ -8,11 +9,13 @@ import { getRenderableSlabPolygon } from '../lib/slab-polygon'
 import { levelBaseElevationAt } from '../lib/terrain-support-query'
 import { nodeRegistry } from '../registry/registry'
 import type { FrameContext } from '../registry/types'
+import { queryNodes } from '../runtime/node-queries'
 import { getBlockFaceFrame } from '../schema/nodes/block'
 import type { CabinetModuleNode, CabinetNode } from '../schema/nodes/cabinet'
 import type { CeilingNode } from '../schema/nodes/ceiling'
 import type { ChimneyNode } from '../schema/nodes/chimney'
 import type { DoorNode } from '../schema/nodes/door'
+import { getDormerWallFaceFrame } from '../schema/nodes/dormer'
 import type { ElementLike } from '../schema/nodes/element'
 import type { ItemNode } from '../schema/nodes/item'
 import type { LevelNode } from '../schema/nodes/level'
@@ -115,7 +118,8 @@ export function proceduralFootprint(node: ProceduralItemNode) {
 }
 
 function levelSurfaces(nodes: FrameContext['nodes'], levelId: string) {
-  const siblings = Object.values(nodes).filter((n) => n.parentId === levelId)
+  // An indexed read: frames resolve per pose, never by enumerating the scene.
+  const siblings = queryNodes(nodes, { type: ['slab', 'wall'], parentId: levelId })
   return {
     slabs: siblings.filter((n): n is SlabNode => n.type === 'slab'),
     walls: siblings.filter((n): n is WallNode => n.type === 'wall'),
@@ -123,14 +127,16 @@ function levelSurfaces(nodes: FrameContext['nodes'], levelId: string) {
 }
 
 /** The height of the slab or ground under a node that stands directly on a level. */
-function floorLift(node: AnyNode, nodes: FrameContext['nodes']): number {
+function floorLift(node: AnyNode, nodes: FrameContext['nodes'], builtinOnly = false): number {
   if (!node.parentId || ownNode(nodes, node.parentId)?.type !== 'level' || !('position' in node))
     return 0
   const levelId = node.parentId
   const nodesRecord = nodes as Record<string, AnyNode>
   const position = node.position as Vec3
   const supportSlabId = (node as { supportSlabId?: string }).supportSlabId
-  const capability = nodeRegistry.get(node.type)?.capabilities.floorPlaced
+  const capability = builtinOnly
+    ? BUILT_IN_FLOOR_PLACED[node.type as keyof typeof BUILT_IN_FLOOR_PLACED]
+    : nodeRegistry.get(node.type)?.capabilities.floorPlaced
   const { slabs, walls } = levelSurfaces(nodes, levelId)
   const ground =
     levelBaseElevationAt(nodesRecord, levelId, position[0], position[2]) +
@@ -200,6 +206,7 @@ function onAttachmentSurface(node: AnyNode, { parent }: FrameContext, local: Fra
 
 /** Hosted elements store their pose in a surface chart, relative to one host placement. */
 export function elementFrame(node: ElementLike, ctx: FrameContext): Frame {
+  if (node.surfaceBinding) return frame(node.position, node.rotation)
   if (!node.hostedBy) return frame(node.position, node.rotation)
   const matrix = createElementTransformResolver({
     get: (id) => ctx.nodes[id],
@@ -229,9 +236,14 @@ export function storedPlacementFrame(node: AnyNode, ctx: FrameContext): Frame {
       ? ([0, transform.rotation, 0] as Vec3)
       : transform.rotation
   const position = [...(transform.position ?? [0, 0, 0])] as Vec3
-  const capability = nodeRegistry.get(node.type)?.capabilities.floorPlaced
-  if (!capability?.applies || capability.applies(node)) {
-    if (!planOnlyWalk) position[1] += floorLift(node, ctx.nodes)
+  const capability = ctx.builtinOnly
+    ? BUILT_IN_FLOOR_PLACED[node.type as keyof typeof BUILT_IN_FLOOR_PLACED]
+    : nodeRegistry.get(node.type)?.capabilities.floorPlaced
+  if (
+    !('surfaceBinding' in node && node.surfaceBinding) &&
+    (!capability?.applies || capability.applies(node))
+  ) {
+    if (!planOnlyWalk) position[1] += floorLift(node, ctx.nodes, ctx.builtinOnly)
   }
   return onAttachmentSurface(node, ctx, frame(position, rotation ?? [0, 0, 0]))
 }
@@ -294,10 +306,18 @@ export function slabFrame(): Frame {
 /**
  * A door or window in a wall stands where the wall cuts it (`getOpeningWallPlacement`): on the wall
  * body's mid-plane, on the arc of a curved wall, seated on the floor under it. On a roof segment's
- * wall or with no wall parent, the stored placement.
+ * wall or a dormer's wall, the face frame followed by the stored placement.
  */
 export function openingFrame(node: DoorNode | WindowNode, ctx: FrameContext): Frame {
   const { parent } = ctx
+  const face =
+    parent?.type === 'roof-segment' && node.roofFace
+      ? getRoofWallFaceFrame(parent, node.roofFace)
+      : parent?.type === 'dormer' && node.type === 'window'
+        ? getDormerWallFaceFrame(parent, node.dormerFace ?? 'front')
+        : null
+  if (face)
+    return composeFrames(frame(face.origin, [0, face.yaw, 0]), storedPlacementFrame(node, ctx))
   if (parent?.type !== 'wall' || node.roofSegmentId) return storedPlacementFrame(node, ctx)
   const placement = planOnlyWalk
     ? getOpeningWallPlanPlacement(parent, node)
@@ -318,6 +338,12 @@ export function itemFrame(
   node: ItemNode | ShelfNode | CabinetNode | CabinetModuleNode | ProceduralItemNode,
   ctx: FrameContext,
 ): Frame {
+  if (
+    'surfaceBinding' in node &&
+    node.surfaceBinding &&
+    !(isProceduralItem(node) && node.recipe.mounting)
+  )
+    return frame(node.position, node.rotation)
   const { nodes, parent } = ctx
   const pose = isProceduralItem(node)
     ? proceduralLocalPose(node, nodes)
@@ -327,28 +353,34 @@ export function itemFrame(
           typeof node.rotation === 'number' ? ([0, node.rotation, 0] as Vec3) : node.rotation,
       }
   if (!parent) return frame(pose.position, pose.rotation)
-  if (node.type === 'item') pose.position[2] = getWallMountedItemZ(node, parent) ?? pose.position[2]
-  if (node.type === 'item' && parent.type === 'roof-segment' && node.roofFace) {
-    const face = getRoofWallFaceFrame(parent, node.roofFace)
-    const local = frame(roofFacePointToSegment(parent, node.roofFace, pose.position), pose.rotation)
-    local.axes = composeFrames(
-      frame([0, 0, 0], [0, face.yaw, 0]),
-      frame([0, 0, 0], pose.rotation),
-    ).axes
-    return local
-  }
-  if (node.type === 'item' && parent.type === 'block' && node.blockFaceId) {
-    const face = getBlockFaceFrame(parent.topology, node.blockFaceId)
-    if (face) {
-      return composeFrames(
-        { position: face.origin, axes: [face.xAxis, face.yAxis, face.normal] },
-        frame(pose.position, pose.rotation),
+  if (node.type === 'item') {
+    pose.position[2] = getWallMountedItemZ(node, parent) ?? pose.position[2]
+    if (parent.type === 'roof-segment' && node.roofFace) {
+      const face = getRoofWallFaceFrame(parent, node.roofFace)
+      const local = frame(
+        roofFacePointToSegment(parent, node.roofFace, pose.position),
+        pose.rotation,
       )
+      local.axes = composeFrames(
+        frame([0, 0, 0], [0, face.yaw, 0]),
+        frame([0, 0, 0], pose.rotation),
+      ).axes
+      return local
     }
-    // A deleted blockFaceId on valid topology falls back to raw block-local pose (not a resolved
-    // face pose; clearance checks drop unresolved blockFaceId items via hasInvalidItemFaceRef).
+    if (parent.type === 'block' && node.blockFaceId) {
+      const face = getBlockFaceFrame(parent.topology, node.blockFaceId)
+      if (face) {
+        return composeFrames(
+          { position: face.origin, axes: [face.xAxis, face.yAxis, face.normal] },
+          frame(pose.position, pose.rotation),
+        )
+      }
+      // A deleted blockFaceId on valid topology falls back to raw block-local pose (not a resolved
+      // face pose; clearance checks drop unresolved blockFaceId items via hasInvalidItemFaceRef).
+    }
   }
-  if (parent.type === 'level' && !planOnlyWalk) pose.position[1] += floorLift(node, nodes)
+  if (parent.type === 'level' && !planOnlyWalk)
+    pose.position[1] += floorLift(node, nodes, ctx.builtinOnly)
   return onAttachmentSurface(node, ctx, frame(pose.position, pose.rotation))
 }
 

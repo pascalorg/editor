@@ -106,7 +106,13 @@ function own(nodes: QueryNodes, id: string): AnyNode | undefined {
 }
 
 /** The registered definition's frame, else core's for its kind, else the stored placement. */
-function frameOf(node: AnyNode, ctx: FrameContext): Frame | null {
+function frameOf(node: AnyNode, ctx: FrameContext, builtinOnly = false): Frame | null {
+  if (builtinOnly) {
+    if (isElementNode(node)) return elementFrame(node, ctx)
+    return (
+      (BUILTIN_FRAMES[node.type as BuiltInKind] as NodeFrame | undefined) ?? storedPlacementFrame
+    )(node, ctx)
+  }
   if (isElementNode(node)) return (nodeRegistry.get(node.type)?.frame ?? elementFrame)(node, ctx)
   const frameFor =
     nodeRegistry.get(node.type)?.frame ??
@@ -117,10 +123,11 @@ function frameOf(node: AnyNode, ctx: FrameContext): Frame | null {
 }
 
 /** The context a frame reads; its parent is looked up only when the frame asks for it. */
-function frameContext(parentId: string | null, nodes: Nodes): FrameContext {
+function frameContext(parentId: string | null, nodes: Nodes, builtinOnly = false): FrameContext {
   let parent: AnyNode | null | undefined
   return {
     nodes,
+    builtinOnly,
     get parent() {
       if (parent === undefined) parent = parentId ? (own(nodes, parentId) ?? null) : null
       return parent
@@ -138,13 +145,14 @@ function place(
   seen: Set<string>,
   levelLocal: boolean,
   placeParent: (parentId: string) => Frame,
+  builtinOnly = false,
 ): Placement {
   if (seen.has(id) || seen.size > 32) throw new Error('Cyclic or excessively deep hosting graph')
   const node = own(nodes, id)
   if (!node) throw new Error(`Missing node ${id}`)
   if (levelLocal && node.type === 'level') return { pose: IDENTITY_FRAME, host: IDENTITY_FRAME }
   seen.add(id)
-  const pose = frameOf(node, frameContext(node.parentId, nodes))
+  const pose = frameOf(node, frameContext(node.parentId, nodes, builtinOnly), builtinOnly)
   if (!node.parentId || (levelLocal && LEVEL_PLACED.has(node.type))) {
     return { pose, host: pose ?? IDENTITY_FRAME }
   }
@@ -237,8 +245,12 @@ export type WorldPoses = {
  * each host's frame resolved once, for as long as `nodes` does not change. `worldPose` is its
  * one-off form.
  */
-export function worldPoses(nodes: Nodes): WorldPoses {
-  const linked = withParentIds(nodes)
+export function worldPoses(
+  nodes: Nodes,
+  options?: { explicitParents?: boolean; builtinOnly?: boolean },
+): WorldPoses {
+  // Loaded documents already carry parent links; transient views must not enumerate the scene.
+  const linked = options?.explicitParents ? nodes : withParentIds(nodes)
   // Each placement keeps its chain's length to the root, so the depth limit holds on a cache hit.
   const placements = new Map<string, Placement & { depth: number }>()
   const resolve = (id: string, seen: Set<string>): Placement & { depth: number } => {
@@ -250,11 +262,18 @@ export function worldPoses(nodes: Nodes): WorldPoses {
       return cached
     }
     let depth = 1
-    const placement = place(id, linked, seen, false, (parentId) => {
-      const parent = resolve(parentId, seen)
-      depth = parent.depth + 1
-      return parent.host
-    })
+    const placement = place(
+      id,
+      linked,
+      seen,
+      false,
+      (parentId) => {
+        const parent = resolve(parentId, seen)
+        depth = parent.depth + 1
+        return parent.host
+      },
+      options?.builtinOnly,
+    )
     const entry = { ...placement, depth }
     placements.set(id, entry)
     return entry

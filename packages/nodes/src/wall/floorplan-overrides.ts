@@ -12,11 +12,13 @@ export function wallFloorplanSiblingOverrides(args: {
   let out: Record<AnyNodeId, AnyNode> | null = null
   const ids = new Set([...liveOverrides.keys(), ...(liveTransforms?.keys() ?? [])])
   for (const id of ids) {
-    const existing = nodes[id as AnyNodeId]
+    const override = liveOverrides.get(id)
+    const existing =
+      nodes[id as AnyNodeId] ??
+      (override?.id === id && typeof override.type === 'string' ? (override as AnyNode) : undefined)
     if (existing?.type !== 'wall' && existing?.type !== 'door' && existing?.type !== 'window') {
       continue
     }
-    const override = liveOverrides.get(id)
     const liveTransform = liveTransforms?.get(id)
     const livePosition =
       liveTransform && (existing.type === 'door' || existing.type === 'window')

@@ -4,7 +4,7 @@ import {
   type AnyNodeId,
   type GutterNode,
   type RoofSegmentNode,
-  useLiveNodeOverrides,
+  useLiveNode,
   useRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -43,10 +43,7 @@ const GutterRenderer = ({ node: storeNode }: { node: GutterNode }) => {
   const sceneTheme = useViewer((s) => s.sceneTheme)
   const sceneMaterials = useScene((s) => s.materials)
 
-  const overrides = useLiveNodeOverrides(
-    (s) => s.get(storeNode.id as AnyNodeId) as Partial<GutterNode> | undefined,
-  )
-  const node: GutterNode = overrides ? ({ ...storeNode, ...overrides } as GutterNode) : storeNode
+  const node: GutterNode = useLiveNode(storeNode)
 
   const segment = useScene((state) =>
     node.roofSegmentId
@@ -54,16 +51,7 @@ const GutterRenderer = ({ node: storeNode }: { node: GutterNode }) => {
       : undefined,
   )
 
-  const segmentOverrides = useLiveNodeOverrides((s) =>
-    node.roofSegmentId
-      ? (s.get(node.roofSegmentId as AnyNodeId) as Partial<RoofSegmentNode> | undefined)
-      : undefined,
-  )
-  const effectiveSegment: RoofSegmentNode | undefined = segment
-    ? segmentOverrides
-      ? ({ ...segment, ...segmentOverrides } as RoofSegmentNode)
-      : segment
-    : undefined
+  const effectiveSegment: RoofSegmentNode | undefined = useLiveNode(segment)
 
   const mitreNodes = useScene(
     useShallow((state) => {

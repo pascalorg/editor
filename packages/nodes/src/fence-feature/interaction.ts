@@ -46,3 +46,12 @@ export function toggleFenceGate(nodeId: AnyNodeId) {
   animations.set(nodeId, animation)
   animation.frame = window.requestAnimationFrame(step)
 }
+
+/** R on a gate: swing to the fence's other side, as a door flips. */
+export function flipFenceGate(nodeId: AnyNodeId) {
+  const node = useScene.getState().nodes[nodeId]
+  if (node?.type !== 'fence-gate') return
+  useScene.getState().updateNode(nodeId, {
+    swing: node.swing === 'outward' ? 'inward' : 'outward',
+  })
+}

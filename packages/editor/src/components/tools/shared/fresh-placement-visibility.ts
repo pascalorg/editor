@@ -1,7 +1,7 @@
 'use client'
 
-import { type AnyNode, type AnyNodeId, sceneRegistry, useScene } from '@pascal-app/core'
-import { useCallback, useRef, useState } from 'react'
+import { type AnyNode, sceneRegistry, useScene } from '@pascal-app/core'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { isFreshPlacementMetadata } from '../../../lib/placement-metadata'
 import useEditor from '../../../store/use-editor'
 
@@ -38,18 +38,24 @@ export function useFreshPlacementVisibility({
     [node.id],
   )
 
+  useEffect(
+    () => () => {
+      if (isFreshPlacement) useScene.document.transient.clear(`fresh-visibility:${node.id}`)
+    },
+    [isFreshPlacement, node.id],
+  )
+
   const revealFreshPlacement = useCallback(() => {
     if (!isFreshPlacement) return
     setPreviewVisibleForNode(true)
 
-    sceneRegistry.nodes.get(node.id)?.traverse((child) => {
-      child.visible = true
-    })
-
-    const liveNode = useScene.getState().nodes[node.id as AnyNodeId]
-    if (liveNode?.visible === false) {
-      useScene.getState().updateNode(node.id as AnyNodeId, { visible: true } as Partial<AnyNode>)
-    }
+    const object = sceneRegistry.nodes.get(node.id)
+    if (object) object.visible = true
+    useScene.document.transient.publish(
+      `fresh-visibility:${node.id}`,
+      { overrides: { [node.id]: { visible: true } } },
+      { transfer: true },
+    )
   }, [isFreshPlacement, node.id, setPreviewVisibleForNode])
 
   return {

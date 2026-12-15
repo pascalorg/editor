@@ -2,6 +2,7 @@ import type { AnyNodeId, SpawnNode } from '@pascal-app/core'
 import { createSceneApi, nodeRegistry, useScene } from '@pascal-app/core'
 import { Suspense, useMemo } from 'react'
 import { useMovingNode } from '../../../store/use-interaction-scope'
+import { DrawingFamilyMoveTool } from '../families/drawing-family-move-tool'
 import { MoveRegistryNodeTool } from '../registry/move-registry-node-tool'
 import { getRegistryAffordanceTool } from '../shared/affordance-dispatch'
 
@@ -39,6 +40,9 @@ export const MoveTool: React.FC<{
       </Suspense>
     )
   }
+
+  if (def?.capabilities?.movable && def.capabilities.floorplanLevelContainer)
+    return <DrawingFamilyMoveTool />
 
   if (def?.capabilities?.movable) {
     return <MoveRegistryNodeTool node={movingNode} />
