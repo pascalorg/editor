@@ -348,6 +348,59 @@ test('per-node x-ray/isolation and storey shadow-only compose and restore existi
   c.clear()
 })
 
+test('custom layer picking follows the visible node even when its page stays on layer zero', () => {
+  const c = compiler()
+  try {
+    const first = entry(0)
+    const second = { ...entry(1), geometryHash: 'other', nodeId: 'other' }
+    c.apply({ revision, upsert: [first, second] })
+    c.setVisibility('node', first.nodeId, { mask: 1 << 5 })
+    const ray = new Raycaster(new Vector3(0, 0, 5), new Vector3(0, 0, -1))
+    expect(c.pick(ray)).toHaveLength(0)
+    ray.layers.set(5)
+    expect(c.pick(ray)[0]?.object.userData.subId).toBe(first.address)
+    ray.ray.origin.x = 2
+    expect(c.pick(ray)).toHaveLength(0)
+    ray.layers.enable(0)
+    expect(c.pick(ray)[0]?.object.userData.subId).toBe(second.address)
+  } finally {
+    c.clear()
+  }
+})
+
+test('merged slots hide with no preview and restore their original indices through layer changes', () => {
+  const c = compiler()
+  try {
+    const first = entry(0)
+    const second = { ...entry(1), geometryHash: 'other', nodeId: 'other' }
+    c.apply({ revision, upsert: [first, second] })
+    const page = [...c.pages.values()][0]!
+    const index = page.mesh.geometry.index!
+    const original = index.array.slice()
+    const { start, count } = page.ranges!.get(second.key)!
+    const children = page.cell.group.children
+    c.setVisibility('node', second.nodeId, { visible: false })
+    expect(children).toHaveLength(1)
+    expect(index.array.slice(0, start)).toEqual(original.slice(0, start))
+    expect(index.array.slice(start, start + count).every((n) => n === 0)).toBe(true)
+    c.setVisibility('node', second.nodeId, { mask: 1 << 5 })
+    expect(children).toHaveLength(1)
+    c.setVisibility('node', second.nodeId, { visible: true })
+    expect(children).toHaveLength(2)
+    expect(children[1]!.layers.mask).toBe(1 << 5)
+    c.setVisibility('node', second.nodeId, { visible: false })
+    expect(children).toHaveLength(1)
+    c.setVisibility('node', second.nodeId, { visible: true, mask: 0 })
+    expect(children).toHaveLength(1)
+    expect(index.array.slice(start, start + count).every((n) => n === 0)).toBe(true)
+    c.setVisibility('node', second.nodeId, { mask: 1 })
+    expect(children).toHaveLength(1)
+    expect(index.array).toEqual(original)
+  } finally {
+    c.clear()
+  }
+})
+
 test('hidden merged parts stay hidden throughout pose and material previews', () => {
   const c = compiler()
   c.apply({ revision, upsert: [{ ...entry(0), part: { ...part, visible: false } }] })

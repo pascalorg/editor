@@ -19,6 +19,7 @@ import type { RenderCompiler } from '../../engine/compiler/render-compiler'
 import { traverseCompiled } from '../../engine/compiler/stand-in'
 import { advanceGeometryWait, GEOMETRY_WAIT_TIMEOUT } from '../../lib/daylight/geometry-wait'
 import { isDaylightAtmosphere } from '../../lib/daylight/look'
+import { supportsRoomProbes } from '../../lib/daylight/room-context'
 import { registerRoomShadowSpots } from '../../lib/daylight/room-shadow-lighting'
 import { daylightRooms, type RoomLamp } from '../../lib/daylight/rooms'
 import { contactShadowFilter, shadowNormalBias } from '../../lib/daylight/shadow-pcss'
@@ -269,7 +270,9 @@ function ActiveRoomShadowLamps({
 export function Lights() {
   const theme = useViewer((state) => state.sceneAppearance)
   const shadows = useViewer((state) => state.shadows)
-  const roomShadows = useViewer((state) => lightingQuality(state.renderQuality) === 'high')
+  const gl = useThree((state) => state.gl)
+  const roomShadows =
+    useViewer((state) => lightingQuality(state.renderQuality) === 'high') && supportsRoomProbes(gl)
   const veiled = useViewer(groundVeiled)
   // The eye's fill is mounted once, and stays: adding or taking away a light changes every lit
   // material's shader (a runtime compile that lagged the switch to a basement), so it is there
@@ -924,6 +927,10 @@ function batchSignature(mesh: THREE.Mesh) {
   return version
 }
 
+const instanceBounds = new WeakMap<
+  THREE.InstancedMesh,
+  { version: number; count: number; geometry: THREE.BufferGeometry }
+>()
 const _lampBox = new THREE.Box3()
 const _casterBox = new THREE.Box3()
 const _visCache = new Map<THREE.Object3D, boolean>()
@@ -950,7 +957,22 @@ function objectIntersectsLamp(object: THREE.Object3D, lampBox: THREE.Box3): bool
     computeBoundingBox?: () => void
     geometry?: THREE.BufferGeometry
   }
-  if ((object as THREE.InstancedMesh).isInstancedMesh || owned.boundingBox !== undefined) {
+  const instances = object as THREE.InstancedMesh
+  if (instances.isInstancedMesh) {
+    // Three does not invalidate the aggregate box when instance transforms change.
+    const cached = instanceBounds.get(instances)
+    const { instanceMatrix, count, geometry } = instances
+    if (
+      !instances.boundingBox ||
+      cached?.version !== instanceMatrix.version ||
+      cached.count !== count ||
+      cached.geometry !== geometry
+    ) {
+      instances.computeBoundingBox()
+      instanceBounds.set(instances, { version: instanceMatrix.version, count, geometry })
+    }
+  }
+  if (owned.boundingBox !== undefined) {
     if (!owned.boundingBox) owned.computeBoundingBox?.()
     if (!owned.boundingBox || owned.boundingBox.isEmpty()) return true
     _casterBox.copy(owned.boundingBox)

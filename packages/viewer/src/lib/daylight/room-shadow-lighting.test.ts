@@ -17,8 +17,15 @@ import {
 import NodeManager from 'three/src/renderers/common/nodes/NodeManager.js'
 // @ts-expect-error — internal Three module exported via package exports "./src/*" for RenderObject regression tests
 import RenderObject from 'three/src/renderers/common/RenderObject.js'
-import { context, lights } from 'three/tsl'
-import { Lighting, MRTNode, PassNode, RenderTarget, type WebGPURenderer } from 'three/webgpu'
+import { context, lights, vec3 } from 'three/tsl'
+import {
+  CubeRenderTarget,
+  Lighting,
+  MRTNode,
+  PassNode,
+  RenderTarget,
+  WebGPURenderer,
+} from 'three/webgpu'
 import { IndirectAOScenePass, indirectDiffuseAttachment } from './indirect-ao'
 import {
   createBeautyLightingPrewarmer,
@@ -1367,5 +1374,117 @@ test('mid-build dispose cancels NodeManager.getForRenderAsync without fallback N
     harness.beautyRT.dispose()
     geo.dispose()
     mat.dispose()
+  }
+})
+
+// Keep r187's actual projection, background insertion, compile queue and render-tree
+// mutations. Stub only GPU initialization, shader builds and resource uploads.
+test('r187 prewarm handles an unparented background, material visibility and failed render hooks', async () => {
+  const renderer = new WebGPURenderer({
+    canvas: { width: 16, height: 16, style: {} } as HTMLCanvasElement,
+  })
+  const r = renderer as any
+  r.backend.init = async () => {
+    r.backend.renderer = renderer
+  }
+  await renderer.init()
+  r._animation.setContext(null)
+  const compiled: string[] = []
+  r._textures.updateRenderTarget = () => {}
+  r._nodes.getForRenderAsync = async () => {}
+  r._nodes.updateBefore = r._nodes.updateForRender = r._nodes.updateAfter = () => {}
+  r._geometries.updateForRender = r._bindings.updateForRender = () => {}
+  r._pipelines.getForRender = ({ object }: { object: Mesh }) => compiled.push(object.name)
+
+  const scene = new Scene()
+  scene.backgroundNode = vec3(0.1, 0.2, 0.3)
+  const materials = [new MeshStandardMaterial(), new MeshStandardMaterial()]
+  for (const material of materials) material.visible = false
+  const mesh = new Mesh(new BoxGeometry(), materials)
+  mesh.name = 'receiver'
+  mesh.position.z = -3
+  scene.add(mesh)
+  const cube = new CubeRenderTarget(32)
+  const mrt = new MRTNode({})
+  renderer.setRenderTarget(cube, 4, 2)
+  renderer.setMRT(mrt)
+  const beauty = new RenderTarget(16, 16)
+  const lighting = new Lighting()
+  const prewarmer = createBeautyLightingPrewarmer({
+    renderer,
+    scene,
+    camera: new PerspectiveCamera(),
+    layers: new Layers(),
+    invalidate: () => {},
+    scenePass: {
+      renderTarget: beauty,
+      getMRT: () => null,
+      lighting,
+      hasDualRoomLighting: () => false,
+      getLightingProfile: () => lighting,
+      getPassContextNode: () => null,
+      getLiveRenderState: () => ({
+        rendered: true,
+        callDepth: 0,
+        toneMapping: null,
+        outputColorSpace: null,
+      }),
+    },
+  })
+  const renderState = () => [
+    r._compilationPromises,
+    r._handleObjectFunction,
+    r._currentRenderObjectFunction,
+    r._currentRenderContext,
+    r._callDepth,
+    r._precompilationState,
+    r._nodes.nodeFrame.renderId,
+    r._beginPreCompile,
+    r._finishPreCompile,
+    r._nodes.getForRenderAsync,
+    r._nodes._createNodeBuilder,
+    renderer.getRenderTarget(),
+    renderer.getActiveCubeFace(),
+    renderer.getActiveMipmapLevel(),
+    renderer.getMRT(),
+  ]
+  const original = renderState()
+  const checkRestored = () => {
+    for (const [i, value] of renderState().entries()) expect(value).toBe(original[i])
+    expect(mesh.frustumCulled).toBe(true)
+  }
+  try {
+    expect(await prewarmer.warmNow()).toBe(0)
+    expect(compiled).toEqual([])
+    materials[0]!.visible = true
+    expect(await prewarmer.warmNow()).toBe(1)
+    expect(compiled).toEqual(['Background.mesh', 'receiver'])
+    expect(await prewarmer.warmNow()).toBe(0)
+    checkRestored()
+
+    materials[1]!.visible = true
+    const beforeRender = mesh.onBeforeRender
+    let throws = 0
+    mesh.onBeforeRender = () => {
+      throws++
+      throw new Error('injected onBeforeRender failure')
+    }
+    expect(await prewarmer.warmNow()).toBe(0)
+    expect(throws).toBe(1)
+    checkRestored()
+    mesh.onBeforeRender = beforeRender
+    compiled.length = 0
+    expect(await prewarmer.warmNow()).toBe(1)
+    expect(compiled).toEqual(['Background.mesh', 'receiver', 'receiver'])
+    checkRestored()
+  } finally {
+    await prewarmer.dispose()
+    scene.backgroundNode.dispose()
+    mesh.geometry.dispose()
+    for (const material of materials) material.dispose()
+    cube.dispose()
+    beauty.dispose()
+    lighting.dispose()
+    await renderer.dispose()
   }
 })

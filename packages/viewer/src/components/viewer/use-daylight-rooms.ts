@@ -37,11 +37,13 @@ import {
   bakedLevelObjects,
   bakedRoomScene,
   feedLamps,
+  glazedFacade,
   lampFeeds,
   lampGeometryKey,
   liveDoorOpenness,
   liveLevelObjects,
   liveRoomScene,
+  presentFacadeGlass,
   restRoomLevels,
   restRoomOpening,
   subscribeLampFeeds,
@@ -434,9 +436,11 @@ export function useDaylightRooms(skyRevision?: RefObject<number>) {
   useEffect(() => {
     let cancel: (() => void) | null = null
     let active = true
+    let delayed = false
     let running = false
     const schedule = (delay = 0) => {
       if (!active || cancel) return
+      delayed = delay > 0
       cancel = scheduleDaylightTask(() => {
         cancel = null
         running = true
@@ -446,7 +450,9 @@ export function useDaylightRooms(skyRevision?: RefObject<number>) {
       }, delay)
     }
     wake.current = () => {
-      if (running) return
+      // Every producer frame can wake us. Reposting immediate work behind the next
+      // long render can indefinitely postpone the first slice on a busy scene.
+      if (running || (cancel && !delayed)) return
       // Preserve the retry while producers are busy. Only readiness can preempt it.
       const s = state.current
       if (
@@ -565,7 +571,12 @@ export function useDaylightRooms(skyRevision?: RefObject<number>) {
           for (const id of changedNodeKeys(previous.nodes, next.nodes)) {
             const node = next.nodes[id as keyof typeof next.nodes]
             const before = previous.nodes[id as keyof typeof previous.nodes]
-            if (!nodeRoomChanged(node, before, lamps.has(id))) continue
+            // Most finish edits are cosmetic. Changing facade transmission alters the portals.
+            if (
+              !nodeRoomChanged(node, before, lamps.has(id)) &&
+              glazedFacade(node) === glazedFacade(before)
+            )
+              continue
             changed.add(id)
             // The sliced snapshot compares old/new lamp inputs and actual geometry
             // footprints for these edits, including the opening's rebuilt host wall.
@@ -733,6 +744,8 @@ export function useDaylightRooms(skyRevision?: RefObject<number>) {
       if (s.emittersDirty) {
         // Assignments made by sync itself are already handled; don't schedule another scan.
         flagRoomGlass(scene)
+        // A material-only remount can replace panes without scheduling a new snapshot.
+        if (s.live && (!s.rebuild || s.job)) syncOpeningGlassMaterials()
         syncLampEmitters()
         s.emittersDirty = false
       }
@@ -769,8 +782,11 @@ export function useDaylightRooms(skyRevision?: RefObject<number>) {
         if (levelsMoved && s.rebuild) restartSnapshot()
       }
       if (s.job && s.moving) restartSnapshot()
-      const busy = s.rebuild && roomGeometryBusy(s.rebuild.rooms)
-      if (busy && performance.now() - s.rebuild!.startedAt < 2000) {
+      if (
+        s.rebuild &&
+        performance.now() - s.rebuild.startedAt < 2000 &&
+        roomGeometryBusy(s.rebuild.rooms)
+      ) {
         if (s.job) restartSnapshot(true)
         if (!frame) return 100
       }
@@ -784,7 +800,7 @@ export function useDaylightRooms(skyRevision?: RefObject<number>) {
         // once and reserve the pose cost again for restoring presentation before yielding.
         if (!s.job) s.lampKey = lampGeometryKey()
         const poseStartedAt = performance.now()
-        const restore = restRoomLevels(s.live, s.bakedRoot)
+        const restore = !s.job || s.job.needsLevelPose ? restRoomLevels(s.live, s.bakedRoot) : null
         const restoreBudget = performance.now() - poseStartedAt
         let ready = false
         try {
@@ -823,7 +839,7 @@ export function useDaylightRooms(skyRevision?: RefObject<number>) {
           // advance always executes at least one atomic step, even with a zero budget.
           if (remaining > 0 || !preparing) ready = s.job.advance(Math.max(0, remaining))
         } finally {
-          restore()
+          restore?.()
         }
         // A resting engine may render synchronously when requested. Never publish while
         // the live scene is still in the temporary assembled pose used by the snapshot.
@@ -1023,6 +1039,9 @@ export function useDaylightRooms(skyRevision?: RefObject<number>) {
       requestViewerFrame('daylight-probes')
     }
   }
+  // Wall cutaway assigns its palette at priority 0. Beauty renders at 1.
+  useFrame(presentFacadeGlass, 0.5)
+
   useFrame((_, delta) => {
     scheduledProbe.current?.()
     scheduledProbe.current = null

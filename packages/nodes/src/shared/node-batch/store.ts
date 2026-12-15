@@ -38,7 +38,10 @@ const MAX_INSTANCED_ATTRIBUTES = 6
 const INSTANCE_MATRIX_BYTES = 16 * 4
 
 type BatchMesh = Mesh & { instanceCount: number }
-type InstancedBatchMesh = InstancedMesh & { instanceCount: number }
+type InstancedBatchMesh = InstancedMesh & {
+  instanceCount: number
+  previousInstanceMatrix?: BufferAttribute
+}
 
 type MergedBatch = {
   kind: 'merged'
@@ -249,7 +252,6 @@ function canInstanceEntry(entry: BatchEntry): boolean {
   if (entry.allocationKey !== undefined || entry.subId !== undefined) return false
   if (entry.matrixInLevel.determinant() < 0) return false
   const { geometry } = entry
-  if (geometry.hasAttribute('tangent')) return false
   if (Object.keys(geometry.attributes).length > MAX_INSTANCED_ATTRIBUTES) return false
   const available = geometry.index?.count ?? geometry.getAttribute('position')!.count
   return (
@@ -317,6 +319,42 @@ function writeZeroScaleMatrix(array: Float32Array, slotIndex: number, source?: M
   array[offset + 15] = 1
 }
 
+// Three r187 keeps velocity history in a private WeakMap. Instance.js clones this
+// batch-owned attribute, then copies the live array into it after each draw.
+// Identify that first copy so an unrelated clone remains an independent snapshot.
+function trackInstanceHistory(mesh: InstancedBatchMesh) {
+  const current = mesh.instanceMatrix
+  const clone = current.clone
+  current.clone = function () {
+    const previous = clone.call(this)
+    const array = previous.array
+    const set = array.set
+    array.set = function (source, offset) {
+      set.call(this, source, offset)
+      Reflect.deleteProperty(array, 'set')
+      if (source !== current.array || mesh.previousInstanceMatrix) return
+      mesh.previousInstanceMatrix = previous
+      Reflect.deleteProperty(current, 'clone')
+    }
+    return previous
+  }
+}
+
+function markMatrixUpdate(mesh: InstancedBatchMesh, index: number) {
+  const start = index * 16
+  const current = mesh.instanceMatrix
+  current.addUpdateRange(start, 16)
+  current.needsUpdate = true
+  // Slot edits change membership, not motion. Keep the two buffers in lockstep,
+  // including holes, so the renderer's post-draw copy never needs a full upload.
+  const previous = mesh.previousInstanceMatrix
+  if (previous) {
+    previous.array.set(current.array.subarray(start, start + 16), start)
+    previous.addUpdateRange(start, 16)
+    previous.version = current.version
+  }
+}
+
 function showInstanced(slot: InstancedSlot, visible: boolean, recordRange = true) {
   if (slot.visible === visible) return
   slot.visible = visible
@@ -330,10 +368,7 @@ function showInstanced(slot: InstancedSlot, visible: boolean, recordRange = true
         if (gpuVisible[k] === 1) {
           writeZeroScaleMatrix(mesh.instanceMatrix.array as Float32Array, k, table[k]?.matrix)
           gpuVisible[k] = 0
-          if (recordRange) {
-            mesh.instanceMatrix.addUpdateRange(k * 16, 16)
-            mesh.instanceMatrix.needsUpdate = true
-          }
+          if (recordRange) markMatrixUpdate(mesh, k)
         }
       }
       mesh.count = idx + 1
@@ -344,10 +379,7 @@ function showInstanced(slot: InstancedSlot, visible: boolean, recordRange = true
     if (!unchangedOnGpu) {
       mesh.setMatrixAt(idx, slot.matrix)
       gpuVisible[idx] = 1
-      if (recordRange) {
-        mesh.instanceMatrix.addUpdateRange(idx * 16, 16)
-        mesh.instanceMatrix.needsUpdate = true
-      }
+      if (recordRange) markMatrixUpdate(mesh, idx)
     }
   } else {
     batch.visibleCount--
@@ -358,10 +390,7 @@ function showInstanced(slot: InstancedSlot, visible: boolean, recordRange = true
       writeZeroScaleMatrix(mesh.instanceMatrix.array as Float32Array, idx, slot.matrix)
       if (gpuVisible[idx] === 1) {
         gpuVisible[idx] = 0
-        if (recordRange) {
-          mesh.instanceMatrix.addUpdateRange(idx * 16, 16)
-          mesh.instanceMatrix.needsUpdate = true
-        }
+        if (recordRange) markMatrixUpdate(mesh, idx)
       }
     }
   }
@@ -490,6 +519,7 @@ function createInstancedMesh(
   options: Pick<BatchEntry, 'castShadow' | 'receiveShadow' | 'subId'>,
 ): InstancedBatchMesh {
   const mesh = initBatchObject(new InstancedMesh(geometry, material, capacity), options)
+  trackInstanceHistory(mesh)
   const arr = mesh.instanceMatrix.array as Float32Array
   arr.fill(0)
   for (let i = 0; i < capacity; i++) arr[i * 16 + 15] = 1
@@ -795,7 +825,7 @@ export class NodeBatchStore implements NodeBatchStoreApi {
       if (!live.length) break
 
       // Partition eligible repeated geometries into instanced containers,
-      // keeping singletons / mirrored / addressed / tangent / mutable sources merged.
+      // keeping singletons / mirrored / addressed / mutable sources merged.
       const instGroups = new Map<string, BatchEntry[]>()
       const mergedWaves = new Map<string, BatchEntry[]>()
       const addMerged = (key: string, entry: BatchEntry) => {
@@ -1009,40 +1039,6 @@ export class NodeBatchStore implements NodeBatchStoreApi {
           }
           const created = replacementMesh
           abortCleanups.push(() => created.dispose())
-        } else {
-          let needsVelocityReset = promote.some((spec) => spec.slice.visible)
-          if (!needsVelocityReset) {
-            const arr = existing.mesh.instanceMatrix.array as Float32Array
-            for (const plan of planned) {
-              if (!(this.visibility?.(plan.entry.nodeId) ?? true)) continue
-              if (!plan.previous) {
-                needsVelocityReset = true
-                break
-              }
-              const idx = plan.previous.slotIndex
-              if (
-                existing.gpuVisible[idx] === 0 ||
-                !sameMatrixElements(arr, idx * 16, plan.entry.matrixInLevel.elements)
-              ) {
-                needsVelocityReset = true
-                break
-              }
-            }
-          }
-          if (needsVelocityReset && currentBytes * 2 <= this.maxBatchBytes) {
-            try {
-              replacementMesh = createInstancedMesh(
-                existing.geometry,
-                existing.mesh.material as BatchEntry['material'],
-                existing.capacity,
-                first,
-              )
-              const created = replacementMesh
-              abortCleanups.push(() => created.dispose())
-            } catch (error) {
-              if (!(error instanceof RangeError)) throw error
-            }
-          }
         }
 
         stagedInstanced.push(() => {
@@ -1059,8 +1055,7 @@ export class NodeBatchStore implements NodeBatchStoreApi {
             }
             this.refreshGeometryBounds(first.geometry)
           }
-          const replaced = replacementMesh !== null
-          if (grew && replacementMesh) {
+          if (replacementMesh) {
             const oldMesh = existing.mesh
             for (const s of [...existing.slots]) {
               if (!s.joined) this.removeSlot(s)
@@ -1090,6 +1085,7 @@ export class NodeBatchStore implements NodeBatchStoreApi {
             }
             replacementMesh.count = existing.visibleCount > 0 ? highestVisible + 1 : 0
             replacementMesh.instanceCount = oldMesh.instanceCount
+            replacementMesh.layers.mask = oldMesh.layers.mask
             replacementMesh.visible = existing.visibleCount > 0
             replacementMesh.userData.visibleSlices = existing.visibleCount
             replacementMesh.userData.batchVersion = oldMesh.userData.batchVersion + 1
@@ -1100,8 +1096,6 @@ export class NodeBatchStore implements NodeBatchStoreApi {
             existing.capacity = nextCapacity
             this.counters.overflowRebuilds++
             recordPerfBatchRebuild()
-          } else if (replacementMesh) {
-            this.replaceInstancedMeshInPlace(existing, replacementMesh, root)
           } else if (stampChanged) {
             existing.mesh.userData.batchVersion++
           }
@@ -1109,17 +1103,17 @@ export class NodeBatchStore implements NodeBatchStoreApi {
             ? undefined
             : new Set(planned.map((p) => p.previous).filter((s): s is InstancedSlot => !!s))
           for (const spec of promote) {
-            this.promoteMergedSliceToInstanced(spec, existing, replaced, protectedSlots)
+            this.promoteMergedSliceToInstanced(spec, existing, grew, protectedSlots)
           }
           for (const plan of planned) {
-            if (plan.previous) this.insertInstancedSlot(existing, plan, !replaced, protectedSlots)
+            if (plan.previous) this.insertInstancedSlot(existing, plan, !grew, protectedSlots)
           }
           for (const plan of planned) {
-            if (!plan.previous) this.insertInstancedSlot(existing, plan, !replaced, protectedSlots)
+            if (!plan.previous) this.insertInstancedSlot(existing, plan, !grew, protectedSlots)
             this.members.add(plan.entry.nodeId)
             joined.push(plan.entry)
           }
-          if (replaced) existing.mesh.instanceMatrix.clearUpdateRanges()
+          if (grew) existing.mesh.instanceMatrix.clearUpdateRanges()
           existing.emptySince = null
           existing.mesh.instanceCount += slotsCount
           this.instances += planned.length
@@ -1133,7 +1127,7 @@ export class NodeBatchStore implements NodeBatchStoreApi {
         continue
       }
 
-      // Stage merged waves (for unique/singletons, mirrored, tangent, partial-range, or addressed).
+      // Stage merged waves (for unique/singletons, mirrored, partial-range, or addressed).
       for (const [key, entries] of mergedWaves) {
         const first = entries[0]!
         const existingContainer = this.batches.get(key)
@@ -1236,36 +1230,6 @@ export class NodeBatchStore implements NodeBatchStoreApi {
     }
   }
 
-  private replaceInstancedMeshInPlace(
-    batch: InstancedBatch,
-    replacementMesh: InstancedBatchMesh,
-    parent: Object3D,
-  ) {
-    const oldMesh = batch.mesh
-    batch.gpuVisible.fill(0)
-    batch.visibleCount = 0
-    let highestVisible = -1
-    for (const s of batch.slots) {
-      if (!s.visible) continue
-      replacementMesh.setMatrixAt(s.slotIndex, s.matrix)
-      batch.gpuVisible[s.slotIndex] = 1
-      batch.visibleCount++
-      if (s.slotIndex > highestVisible) highestVisible = s.slotIndex
-    }
-    replacementMesh.count = batch.visibleCount > 0 ? highestVisible + 1 : 0
-    replacementMesh.instanceCount = oldMesh.instanceCount
-    replacementMesh.visible = !batch.geometryDisposed && batch.visibleCount > 0
-    replacementMesh.userData.visibleSlices = batch.visibleCount
-    replacementMesh.userData.batchVersion = oldMesh.userData.batchVersion + 1
-    replacementMesh.layers.mask = oldMesh.layers.mask
-    oldMesh.removeFromParent()
-    parent.add(replacementMesh)
-    oldMesh.dispose()
-    batch.mesh = replacementMesh
-    replacementMesh.instanceMatrix.clearUpdateRanges()
-    updateInstancedBounds(batch)
-  }
-
   private allocateInstancedSlotIndex(
     batch: InstancedBatch,
     protectedSlots?: ReadonlySet<InstancedSlot>,
@@ -1325,10 +1289,7 @@ export class NodeBatchStore implements NodeBatchStoreApi {
         writeZeroScaleMatrix(mesh.instanceMatrix.array as Float32Array, slotIndex, slot.matrix)
         if (gpuVisible[slotIndex] === 1) {
           gpuVisible[slotIndex] = 0
-          if (!skipRange) {
-            mesh.instanceMatrix.addUpdateRange(slotIndex * 16, 16)
-            mesh.instanceMatrix.needsUpdate = true
-          }
+          if (!skipRange) markMatrixUpdate(mesh, slotIndex)
         }
       }
       mesh.userData.batchVersion++
@@ -1373,10 +1334,7 @@ export class NodeBatchStore implements NodeBatchStoreApi {
         writeZeroScaleMatrix(mesh.instanceMatrix.array as Float32Array, idx, slot.matrix)
         if (gpuVisible[idx] === 1) {
           gpuVisible[idx] = 0
-          if (recordRange) {
-            mesh.instanceMatrix.addUpdateRange(idx * 16, 16)
-            mesh.instanceMatrix.needsUpdate = true
-          }
+          if (recordRange) markMatrixUpdate(mesh, idx)
         }
       }
       mesh.userData.batchVersion++
@@ -1818,61 +1776,16 @@ export class NodeBatchStore implements NodeBatchStoreApi {
     if (!visible && !this.visibility) return
     this.visibility = visible
     const changed = new Set<BatchContainer>()
-    const instancedChanges = new Map<
-      InstancedBatch,
-      Array<{ slot: InstancedSlot; shown: boolean }>
-    >()
     for (const id of this.members) {
       const shown = visible?.(id) ?? true
       for (const slot of this.slicesByNode.get(id)!) {
         if (!slot.joined || shown === slot.visible) continue
-        if (slot.kind === 'merged') {
-          showMerged(slot, shown)
-          changed.add(slot.batch)
-        } else {
+        if (slot.kind === 'merged') showMerged(slot, shown)
+        else {
           if (slot.batch.geometryDisposed) continue
-          const list = instancedChanges.get(slot.batch)
-          if (list) list.push({ slot, shown })
-          else instancedChanges.set(slot.batch, [{ slot, shown }])
+          showInstanced(slot, shown)
         }
-      }
-    }
-    for (const [batch, updates] of instancedChanges) {
-      const arr = batch.mesh.instanceMatrix.array as Float32Array
-      const needsReset = updates.some(
-        ({ slot, shown }) =>
-          shown &&
-          (batch.gpuVisible[slot.slotIndex] === 0 ||
-            !sameMatrixElements(arr, slot.slotIndex * 16, slot.matrix.elements)),
-      )
-      const parent = batch.mesh.parent
-      let fresh: InstancedBatchMesh | null = null
-      if (
-        needsReset &&
-        parent &&
-        batch.capacity * INSTANCE_MATRIX_BYTES * 2 <= this.maxBatchBytes
-      ) {
-        try {
-          fresh = createInstancedMesh(
-            batch.geometry,
-            batch.mesh.material as BatchEntry['material'],
-            batch.capacity,
-            {
-              castShadow: batch.mesh.castShadow,
-              receiveShadow: batch.mesh.receiveShadow,
-              subId: batch.mesh.userData.subIds ? '' : undefined,
-            },
-          )
-        } catch (error) {
-          if (!(error instanceof RangeError)) throw error
-        }
-      }
-      if (fresh && parent) {
-        for (const { slot, shown } of updates) slot.visible = shown
-        this.replaceInstancedMeshInPlace(batch, fresh, parent)
-      } else {
-        for (const { slot, shown } of updates) showInstanced(slot, shown)
-        changed.add(batch)
+        changed.add(slot.batch)
       }
     }
     for (const batch of changed) updateBatchBounds(batch)

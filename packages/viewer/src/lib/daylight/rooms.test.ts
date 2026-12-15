@@ -1,16 +1,36 @@
 // @ts-expect-error — Bun types are not part of the viewer's production declaration build.
 import { describe, expect, test } from 'bun:test'
 import {
+  type AnyNode,
+  BuildingNode,
+  CeilingNode,
+  DoorNode,
+  LevelNode,
+  WallNode,
+  ZoneNode,
+} from '@pascal-app/core'
+// biome-ignore lint/style/noRestrictedImports: Exercise the host's built-in curtain geometry.
+import { builtinPlugin } from '@pascal-app/nodes'
+// biome-ignore lint/style/noRestrictedImports: Use the same public geometry builders as the viewer.
+import { createBuiltinGeometryBuilder } from '@pascal-app/nodes/geometry'
+import {
   Box3,
   BoxGeometry,
   Color,
+  DoubleSide,
   Group,
   Mesh,
   MeshBasicMaterial,
   PerspectiveCamera,
+  Scene,
   Vector3,
 } from 'three'
+import { WebGPURenderer } from 'three/webgpu'
+import { lightingQuality } from '../../store/use-viewer'
+import { parityScene } from './__tests__/parity'
 import { ROOM_HEADER_STRIDE, RoomLighting, type RoomSceneInput } from './rooms'
+import { createDaylightSky, WEATHER_COVER } from './sky'
+import { presetInstant, solarLight } from './solar'
 
 const material = new MeshBasicMaterial()
 
@@ -835,3 +855,186 @@ test.each(Object.keys(changes) as (keyof typeof changes)[])(
     full.dispose()
   },
 )
+
+function facadeScene(finish: Partial<WallNode>, withDoor = false) {
+  const building = BuildingNode.parse({
+    id: 'building_facade',
+    position: [10, 0, 7],
+    rotation: [0, 0.3, 0],
+    children: ['level_facade'],
+  })
+  const level = LevelNode.parse({ id: 'level_facade', parentId: building.id, height: 3 })
+  const polygon = rect(0, 0, 8, 6)
+  const walls = polygon.map((start, i) =>
+    WallNode.parse({
+      id: `wall_facade_${i}`,
+      parentId: level.id,
+      start,
+      end: polygon[(i + 1) % polygon.length],
+      height: 3,
+      frontSide: 'exterior',
+      backSide: 'interior',
+      ...(i === 0 ? finish : {}),
+    }),
+  )
+  const door = DoorNode.parse({
+    id: 'door_facade',
+    parentId: walls[0]!.id,
+    position: [4, 1.1, 0],
+    width: 1.6,
+    height: 2.2,
+  })
+  if (withDoor) walls[0]!.children.push(door.id)
+  const zone = ZoneNode.parse({ id: 'zone_facade', name: 'Room', parentId: level.id, polygon })
+  const ceiling = CeilingNode.parse({
+    id: 'ceiling_facade',
+    parentId: level.id,
+    polygon,
+    height: 3,
+  })
+  level.children = [...walls.map((wall) => wall.id), zone.id, ceiling.id]
+  const nodes = Object.fromEntries(
+    [building, level, ...walls, ...(withDoor ? [door] : []), zone, ceiling].map((node) => [
+      node.id,
+      node,
+    ]),
+  ) as Record<string, AnyNode>
+  const scene = parityScene(
+    nodes,
+    createBuiltinGeometryBuilder(nodes),
+    undefined,
+    builtinPlugin.nodes,
+  )
+  scene.document.virtualLampsOn = false
+  return scene
+}
+
+const glazedSlots = { a: 'library:preset-glass', b: 'library:preset-glass' }
+test.each(['curtain', 'standard'] as const)(
+  'exterior %s glazing admits noon sky and keeps the room eligible for GI at every quality',
+  (wallType) => {
+    const fixture = facadeScene({
+      wallType,
+      slots: wallType === 'standard' ? glazedSlots : undefined,
+    })
+    const renderer = new WebGPURenderer({
+      canvas: { width: 16, height: 16, style: {} } as HTMLCanvasElement,
+    })
+    const sky = createDaylightSky()
+    const noon = presetInstant(new Date('2026-06-21T12:00:00Z'), 48.85, 2.35, 'midday')
+    const sun = solarLight(noon, 48.85, 2.35, 0)
+    sky.update(sun, WEATHER_COVER.fair)
+    try {
+      for (const tier of ['low', 'medium', 'high', 'ultra'] as const) {
+        const lighting = new RoomLighting()
+        lighting.softRooms.value = lightingQuality(tier) === 'low' ? 0 : 1
+        lighting.build(fixture.document)
+        lighting.updateSky(sky.radianceCpu, sun.direction, sun.color, 3.4 * sun.strength)
+        const room = lighting.rooms[0]!
+        expect(room.enclosed).toBe(true)
+        expect(lighting.openings).toHaveLength(0)
+        expect(room.portals.map((p) => p.kind)).toEqual([0])
+        const pane = room.portals[0]!
+        expect(pane.normal.dot(room.centroid.clone().sub(pane.center))).toBeGreaterThan(0)
+        expect(room.skyVisibility).toBeGreaterThan(0)
+        expect(room.dayE).toBeGreaterThan(0)
+        expect(lighting.meter(0, 1)).toBeGreaterThan(lighting.meter(0, 0))
+        expect(lighting.isRoomDark(0)).toBe(false)
+        // The grid drains blind rooms before checking the GPU submission budget.
+        lighting.gi.tick(renderer, new Scene(), lighting.rooms, () => 0, 0, renderer.contextNode, {
+          canSubmit: false,
+        })
+        expect(lighting.gi.hasPendingWork(1)).toBe(true)
+        lighting.dispose()
+      }
+    } finally {
+      fixture.dispose()
+    }
+  },
+)
+
+test('a single glass finish or an interior partition cannot create a sky portal', () => {
+  for (const finish of [
+    { slots: { a: glazedSlots.a } },
+    { slots: glazedSlots, frontSide: 'interior' },
+  ] as const) {
+    const fixture = facadeScene(finish)
+    const lighting = new RoomLighting()
+    try {
+      lighting.build(fixture.document)
+      expect(lighting.portals).toHaveLength(0)
+      expect(lighting.rooms[0]!.skyVisibility).toBe(0)
+    } finally {
+      lighting.dispose()
+      fixture.dispose()
+    }
+  }
+})
+
+test('an exterior door toggled on Low admits the same sky after reopening and switching to High', () => {
+  const fixture = facadeScene({}, true)
+  const lighting = new RoomLighting()
+  const fresh = new RoomLighting()
+  try {
+    lighting.softRooms.value = 0
+    lighting.setDoorOpenness(() => 1)
+    const job = lighting.prepare(fixture.document, { sliced: true })
+    while (!job.advance()) {}
+    job.commit()
+    lighting.updateSky(...daySky)
+    fresh.build(fixture.document)
+    fresh.updateSky(...daySky)
+    const room = lighting.rooms[0]!
+    const exposure = () => [room.skyVisibility, room.dayE]
+    const high = [fresh.rooms[0]!.skyVisibility, fresh.rooms[0]!.dayE]
+    expect(room.portals.map((p) => p.doorId)).toEqual(['door_facade'])
+    expect(room.skyVisibility).toBeGreaterThan(0)
+    expect(room.dayE).toBeGreaterThan(0)
+    expect(exposure()).toEqual(high)
+    lighting.updateDoors(() => 0)
+    expect(exposure()).toEqual([0, 0])
+    lighting.updateDoors(() => 1)
+    expect(exposure()).toEqual(high)
+    lighting.softRooms.value = 1
+    lighting.refresh()
+    expect(exposure()).toEqual(high)
+  } finally {
+    lighting.dispose()
+    fresh.dispose()
+    fixture.dispose()
+  }
+})
+
+test('a high roof encloses its own building and invalidates cached rooms when moved or reassigned', () => {
+  const input = bare({
+    levels: [
+      { y: 0, building: 0 },
+      { y: 0, building: 1 },
+    ],
+    zones: [{ id: 'hall', levelIndex: 0, polygon: square(0, 0, 4) }],
+  })
+  const roof = { object: box(5, 0.2, 5, 2, 40, 2), kind: 'roof' as const, levelIndex: 0 }
+  roof.object.material = new MeshBasicMaterial({ side: DoubleSide })
+  input.covers = [roof, { object: box(5, 0.2, 5, 2, 80, 2), kind: 'slab', levelIndex: 1 }]
+  const lighting = new RoomLighting()
+  const update = () => {
+    const job = lighting.prepare(input)
+    while (!job.advance()) {}
+    job.commit()
+    return lighting.rooms[0]!
+  }
+  try {
+    const room = update()
+    expect(room.enclosed).toBe(true)
+    expect(room.ceilingY).toBeCloseTo(39.9)
+    expect(room.coverY).toBeCloseTo(40.1)
+    expect(room.coverIsRoof).toBe(true)
+    roof.object.position.y += 15
+    expect(update().coverY).toBeCloseTo(55.1)
+    roof.levelIndex = 1
+    expect(update().enclosed).toBe(false)
+  } finally {
+    roof.object.material.dispose()
+    lighting.dispose()
+  }
+})

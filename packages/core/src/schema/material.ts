@@ -15,7 +15,19 @@ export const MaterialPreset = z.enum([
 ])
 export type MaterialPreset = z.infer<typeof MaterialPreset>
 
+export const TextureWrapMode = z.enum(['Repeat', 'ClampToEdge', 'MirroredRepeat'])
+export type TextureWrapMode = z.infer<typeof TextureWrapMode>
+
+const sheenProperties = {
+  sheen: z.number().min(0).max(1).optional(),
+  sheenRoughness: z.number().min(0).max(1).optional(),
+  sheenColor: z.string().optional(),
+}
+
+const aoMapChannel = z.union([z.literal(0), z.literal(2)]).optional()
+
 export const MaterialProperties = z.object({
+  ...sheenProperties,
   color: z.string().default('#ffffff'),
   roughness: z.number().min(0).max(1).default(0.5),
   metalness: z.number().min(0).max(1).default(0),
@@ -37,8 +49,20 @@ export const MaterialSchema = z.object({
       scale: z.number().optional(),
       /** Shift of the pattern, in texture repeats, applied to every map below. */
       offset: z.tuple([z.number(), z.number()]).optional(),
+      rotation: z.number().optional(),
+      wrapS: TextureWrapMode.optional(),
+      wrapT: TextureWrapMode.optional(),
+      flipY: z.boolean().optional(),
+      roughnessMap: AssetUrl.optional(),
+      metalnessMap: AssetUrl.optional(),
+      aoMap: AssetUrl.optional(),
+      aoMapIntensity: z.number().optional(),
+      aoMapChannel,
+      displacementMap: AssetUrl.optional(),
+      displacementScale: z.number().optional(),
       normalMap: AssetUrl.optional(),
       normalScale: z.number().optional(),
+      normalScaleY: z.number().optional(),
       bumpMap: AssetUrl.optional(),
       bumpScale: z.number().optional(),
     })
@@ -73,9 +97,6 @@ export const MaterialTarget = z.enum([
 ])
 export type MaterialTarget = z.infer<typeof MaterialTarget>
 
-export const TextureWrapMode = z.enum(['Repeat', 'ClampToEdge', 'MirroredRepeat'])
-export type TextureWrapMode = z.infer<typeof TextureWrapMode>
-
 export const MaterialMapsSchema = z.object({
   albedoMap: AssetUrl.optional(),
   metalnessMap: AssetUrl.optional(),
@@ -91,6 +112,7 @@ export const MaterialMapsSchema = z.object({
 export type MaterialMaps = z.infer<typeof MaterialMapsSchema>
 
 export const MaterialMapPropertiesSchema = z.object({
+  ...sheenProperties,
   color: z.string().default('#ffffff'),
   roughness: z.number().min(0).max(1).default(0.5),
   metalness: z.number().min(0).max(1).default(0),
@@ -108,6 +130,7 @@ export const MaterialMapPropertiesSchema = z.object({
   bumpScale: z.number().default(1),
   emissiveColor: z.string().default('#000000'),
   aoMapIntensity: z.number().default(1),
+  aoMapChannel,
   side: z.number().default(0),
   opacity: z.number().min(0).max(1).default(1),
   lightMapIntensity: z.number().default(1),

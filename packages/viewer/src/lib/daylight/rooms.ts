@@ -44,6 +44,7 @@ import {
   vec3,
   vec4,
 } from 'three/tsl'
+import { MeshBVH } from 'three-mesh-bvh'
 import {
   type RoomSnapshotOptions,
   reuseRoomInputRevisions,
@@ -159,7 +160,7 @@ export type RoomSceneInput = {
   levels: MapLevel[]
   zones: RoomZone[]
   /** Ceilings, roofs and slabs (enclosure rays) with their kind. */
-  covers: { object: Object3D; kind: 'ceiling' | 'roof' | 'slab' }[]
+  covers: { object: Object3D; kind: 'ceiling' | 'roof' | 'slab'; levelIndex?: number }[]
   /**
    * Wall meshes only (openings and their parts excluded), each with its level: walkable-opening
    * rays test them, and their footprints keep rooms from reaching past a wall's far face.
@@ -167,6 +168,10 @@ export type RoomSceneInput = {
   walls: { object: Object3D; levelIndex: number }[]
   /** Graph-backed walls; baked artifacts retain the mesh inputs above. */
   documentWalls?: DocumentRoomWall[]
+  /** Glazing admits light but remains solid in the room map and doorway tests. */
+  glazedWalls?: (Pick<DocumentRoomWall, 'wall' | 'levelIndex' | 'frame' | 'bottom' | 'top'> & {
+    openings: { t0: number; t1: number }[]
+  })[]
   openings: RoomOpeningRoot[]
   lamps: RoomLamp[]
   /** Whether rooms without lamps of their own get their virtual ceiling lamp lit. */
@@ -488,6 +493,10 @@ export class RoomLighting {
     let status: 'running' | 'ready' | 'committed' | 'cancelled' = 'running'
     return {
       next,
+      // Once the last live root has been copied, every remaining step reads the private scene.
+      get needsLevelPose() {
+        return !snapshot && status === 'running'
+      },
       advance: (budget = 4) => {
         if (status !== 'running') return status === 'ready'
         const start = performance.now()
@@ -716,21 +725,18 @@ export class RoomLighting {
     // ---- rooms ---------------------------------------------------------------------------
     const raycaster = new Raycaster()
     input.configureRaycaster?.(raycaster)
-    const coverKind = new Map<Object3D, string>()
-    for (const c of input.covers) c.object.traverse((o) => coverKind.set(o, c.kind))
-    const kindOf = (o: Object3D) => {
-      for (let x: Object3D | null = o; x; x = x.parent) {
-        const k = coverKind.get(x)
-        if (k) return k
-      }
-      return ''
+    const surfaces = new Map<Object3D, RoomSceneInput['covers'][number]>()
+    for (const cover of input.covers) cover.object.traverse((o) => surfaces.set(o, cover))
+    const owner = (mesh: Object3D) => {
+      const index = surfaces.get(mesh)!.levelIndex
+      return index === undefined ? undefined : this.levels[index]?.building
     }
     const coverGrid = new MeshGrid()
     const changedCoverBoxes = yield* coverGrid.build(
       input.covers.map((c) => c.object),
       previous?.coverGridBoxes,
       this.coverGridBoxes,
-      kindOf,
+      (mesh) => `${surfaces.get(mesh)!.kind}:${owner(mesh)}`,
     )
     const canFastReuseRooms = !!previous && changedCoverBoxes.length <= 64
     // Level order inside each building (for the ceiling fallback) before the map is built.
@@ -745,12 +751,13 @@ export class RoomLighting {
     for (const zone of input.zones) {
       yield
       const levelIndex = MathUtils.clamp(zone.levelIndex, 0, this.levels.length - 1)
-      const floorY = this.levels[levelIndex]!.y
+      const { y: floorY, building } = this.levels[levelIndex]!
       const nextY = above[levelIndex]! >= 0 ? this.levels[above[levelIndex]!]!.y : undefined
       const cached = previous?.roomCache.get(zone.id)
       if (
         canFastReuseRooms &&
         cached &&
+        previous.levels[levelIndex]?.building === building &&
         cached.floorY === floorY &&
         cached.nextY === nextY &&
         sameZoneInput(cached.zone, zone)
@@ -759,17 +766,9 @@ export class RoomLighting {
         const cx = cached.centroidX
         const cz = cached.centroidZ
         const minY = floorY + 1.2
-        const maxY = floorY + 31.2
         for (let i = 0; i < changedCoverBoxes.length; i++) {
           const b = changedCoverBoxes[i]!
-          if (
-            b.min.x <= cx &&
-            b.max.x >= cx &&
-            b.min.z <= cz &&
-            b.max.z >= cz &&
-            b.max.y >= minY &&
-            b.min.y <= maxY
-          ) {
+          if (b.min.x <= cx && b.max.x >= cx && b.min.z <= cz && b.max.z >= cz && b.max.y >= minY) {
             coverChanged = true
             break
           }
@@ -791,14 +790,18 @@ export class RoomLighting {
       // Enclosed = a cover overhead (ceiling / roof / slab above) AND closed in on the sides.
       // Open terraces, and rooms left open on a side, get sky light under their cover, never a
       // sealed interior's virtual lamp — `open` carries the side state (core `isOpenAirRoom`).
-      raycaster.set(new Vector3(c.x, floorY + 1.2, c.y), new Vector3(0, 1, 0))
-      raycaster.far = 30
-      const covers = coverGrid.near(c.x, c.y, c.x, c.y, floorY + 1.2, floorY + 31.2)
+      const startY = floorY + 1.2
+      raycaster.set(new Vector3(c.x, startY, c.y), new Vector3(0, 1, 0))
+      raycaster.far = Math.max(0, coverGrid.top - startY + 0.01)
+      const covers = coverGrid.near(c.x, c.y, c.x, c.y, startY).filter((mesh) => {
+        const ownerBuilding = owner(mesh)
+        return ownerBuilding === undefined || ownerBuilding === building
+      })
       const key = JSON.stringify([
         zone,
         floorY,
         nextY,
-        covers.map((mesh) => [mesh.userData.roomRevision ?? mesh.uuid, kindOf(mesh)]),
+        covers.map((mesh) => [mesh.userData.roomRevision ?? mesh.uuid, surfaces.get(mesh)!.kind]),
       ])
       if (cached?.key === key) {
         this.rooms.push({ ...cached.room, zone, lamps: [], portals: [] })
@@ -806,16 +809,17 @@ export class RoomLighting {
         this.reusedRooms++
         continue
       }
-      const hits = yield* intersectGeometrySteps(raycaster, covers)
-      const hit = hits[0]
-      const top = hits[hits.length - 1]
-      const topKind = top ? kindOf(top.object) : ''
-      const ceilingY = hit ? hit.point.y : nextY !== undefined ? nextY : floorY + 2.7
+      const extent = covers.length
+        ? yield* coverExtentSteps(raycaster, covers, coverGrid)
+        : undefined
+      const top = extent?.top
+      const topKind = top && surfaces.get(top.object)?.kind
+      const ceilingY = extent?.ceilingY ?? nextY ?? floorY + 2.7
       const room: Room = {
         bounds: roomGridBounds(zone.polygon, floorY, ceilingY),
         zone,
         levelIndex,
-        enclosed: !!hit && !zone.open,
+        enclosed: !!extent && !zone.open,
         area,
         centroid: new Vector3(c.x, floorY, c.y),
         ceilingY,
@@ -919,6 +923,26 @@ export class RoomLighting {
       }
     }
 
+    // Signed one-based room index encodes the inward normal. Zero means no sky.
+    const probe = new Vector3()
+    const facingRoom = (center: Vector3, n: Vector3) => {
+      const a = this.roomAt(probe.copy(center).addScaledVector(n, 0.45))
+      const b = this.roomAt(probe.copy(center).addScaledVector(n, -0.45))
+      const insideA = this.rooms[a]?.enclosed
+      const insideB = this.rooms[b]?.enclosed
+      if (insideA && !insideB) return a + 1
+      if (insideB && !insideA) return -(b + 1)
+      return 0
+    }
+    const addGlass = (side: number, center: Vector3, n: Vector3, width: number, height: number) => {
+      if (!side || width * height < 0.08) return
+      const room = Math.abs(side) - 1
+      const normal = side > 0 ? n : n.clone().negate()
+      const p: Portal = { center, normal, width, height, room, kind: 0, neighbor: -1, gain: 1 }
+      this.rooms[room]!.portals.push(p)
+      this.portals.push(p)
+    }
+
     // ---- window portals (glass of windows and glazed doors) ---------------------------------
     for (const root of input.openings) {
       yield
@@ -972,31 +996,7 @@ export class RoomLighting {
       }
       if (!extracted) continue
       const { center, normal: n, width, height } = extracted
-      const a = this.roomAt(center.clone().addScaledVector(n, 0.45))
-      const bRoom = this.roomAt(center.clone().addScaledVector(n, -0.45))
-      const add = (room: number, normal: Vector3) => {
-        const r = this.rooms[room]
-        if (!r?.enclosed) return
-        const p: Portal = {
-          center: center.clone(),
-          normal,
-          width,
-          height,
-          room,
-          kind: 0,
-          neighbor: -1,
-          gain: 1,
-        }
-        r.portals.push(p)
-        this.portals.push(p)
-      }
-      if (a >= 0 && bRoom < 0) add(a, n.clone())
-      else if (bRoom >= 0 && a < 0) add(bRoom, n.clone().negate())
-      else if (a >= 0 && bRoom >= 0 && a !== bRoom) {
-        // Interior glazing: borrow light from an unenclosed neighbour only.
-        if (!this.rooms[bRoom]!.enclosed) add(a, n.clone())
-        else if (!this.rooms[a]!.enclosed) add(bRoom, n.clone().negate())
-      }
+      addGlass(facingRoom(center, n), center, n, width, height)
     }
 
     // ---- opening portals ---------------------------------------------------------------------
@@ -1044,6 +1044,39 @@ export class RoomLighting {
       else if (!B) addOpening(op.a, op.normal.clone().negate(), op, 2, -1)
     }
 
+    // Split a long facade at room boundaries. Hosted windows and doors already
+    // own their spans and must not be counted again as a full-height pane.
+    for (const wall of input.glazedWalls ?? []) {
+      yield
+      const [x, z, yaw] = wall.frame
+      const world = new Matrix4().makeRotationY(yaw).setPosition(x, 0, z)
+      const bottom = Math.max(wall.bottom, this.levels[wall.levelIndex]!.y)
+      const height = Math.min(...wall.top) - bottom
+      if (height <= 0) continue
+      const endpoint = ([u, v]: [number, number]) =>
+        new Vector3(u, 0, v).applyMatrix4(world).setY(bottom + height / 2)
+      const start = endpoint(wall.wall.start)
+      const end = endpoint(wall.wall.end)
+      const width = start.distanceTo(end)
+      const n = new Vector3(start.z - end.z, 0, end.x - start.x).normalize()
+      const count = Math.max(1, Math.ceil(width / (4 * CELL)))
+      const sample = new Vector3()
+      let run = 0
+      let side = 0
+      for (let i = 0; i <= count; i++) {
+        const t = (i + 0.5) / count
+        const cut = wall.openings.some(({ t0, t1 }) => t >= t0 && t <= t1)
+        const next = i === count || cut ? 0 : facingRoom(sample.lerpVectors(start, end, t), n)
+        if (next === side) continue
+        if (side) {
+          const center = start.clone().lerp(end, (run + i) / (2 * count))
+          addGlass(side, center, n, (width * (i - run)) / count, height)
+        }
+        run = i
+        side = next
+      }
+    }
+
     this.computeSkyVisibility()
     yield
     this.allocateData()
@@ -1057,7 +1090,6 @@ export class RoomLighting {
    * open-plan group. Completely blind enclosed rooms (0 exterior daylight portals) get exact 0.
    */
   private computeSkyVisibility() {
-    const soft = this.softRooms.value as number
     const groupExtArea = new Map<string, number>()
     const groupArea = new Map<string, number>()
     for (const r of this.rooms) {
@@ -1065,7 +1097,7 @@ export class RoomLighting {
       let extArea = 0
       for (const p of r.portals) {
         if (p.kind === 1) continue
-        extArea += p.width * p.height * (p.kind === 2 ? p.gain * soft : 1)
+        extArea += p.width * p.height * (p.kind === 2 ? p.gain : 1)
       }
       groupExtArea.set(key, (groupExtArea.get(key) ?? 0) + extArea)
       groupArea.set(key, (groupArea.get(key) ?? 0) + r.area)
@@ -1433,14 +1465,14 @@ export class RoomLighting {
     //   E_irc = Φ·ρ / (A_surfaces·(1 − ρ))
     const rho = 0.5
     const interiorTint = new Color(1.0, 0.93, 0.84) // white walls + wood/textile floors
-    const soft = this.softRooms.value as number
+    // Low skips soft portal shading, but exterior openings still admit daylight.
     // Window flux per room, then pooled across each open-plan group so both sides of an open
     // threshold share one daylight fill (no bounce/dayE seam), the same way the lamps are pooled.
     const roomFlux = this.rooms.map((r) => {
       const flux = new Color(0, 0, 0)
       for (const p of r.portals) {
         if (p.kind === 1) continue
-        const A = p.width * p.height * (p.kind === 2 ? p.gain * soft : 1)
+        const A = p.width * p.height * (p.kind === 2 ? p.gain : 1)
         const k = this.portals.indexOf(p)
         flux.add(portalL[k]!.clone().multiplyScalar(Math.PI * A))
         const cos = Math.max(0, -p.normal.dot(sunDir))
@@ -2649,21 +2681,77 @@ function* wallFootprints(
   return { footprints, rebuilt }
 }
 
+function intersectSnapshot(mesh: Mesh, ray: Raycaster, hits: Intersection[]) {
+  const geometry = mesh.geometry
+  // Only the private, immutable ray snapshot is indexed. Keep group and
+  // sparse range semantics on Three's own path and bound synchronous work.
+  const count = geometry.index?.count ?? geometry.attributes.position!.count
+  if (
+    count >= 768 &&
+    count <= 49152 &&
+    geometry.groups.length === 0 &&
+    !Array.isArray(mesh.material) &&
+    geometry.drawRange.start === 0 &&
+    geometry.drawRange.count >= count
+  ) {
+    geometry.boundsTree ??= new MeshBVH(geometry, { indirect: true })
+    geometry.boundsTree.raycastObject3D(mesh, ray, hits)
+  } else Mesh.prototype.raycast.call(mesh, ray, hits)
+}
+
 /**
- * Ray hits against the meshes' geometry itself, nearest first. Picking overrides (walls hidden
- * by the cutaway, ceiling caps, batched originals) mustn't open rooms to the sky or invent
- * doorways, so the meshes' own `raycast` is bypassed.
+ * A vertical enclosure probe needs the closest ceiling and the highest cover.
+ * Test the two extreme bounds first, then skip only boxes strictly inside two
+ * real hits. A hole in either end still lets the ray reach the next floor.
  */
-function* intersectGeometrySteps(
-  ray: Raycaster,
-  objects: Object3D[],
-): Generator<void, Intersection[]> {
-  const hits: Intersection[] = []
-  for (const object of objects) {
-    if ((object as Mesh).isMesh) Mesh.prototype.raycast.call(object as Mesh, ray, hits)
-    yield
+function* coverExtentSteps(ray: Raycaster, meshes: Mesh[], grid: MeshGrid) {
+  let low = 0
+  let high = 0
+  let bottom = Infinity
+  let upper = -Infinity
+  for (let i = 0; i < meshes.length; i++) {
+    const box = grid.boundsOf(meshes[i]!)
+    if (box.min.y < bottom) {
+      bottom = box.min.y
+      low = i
+    }
+    if (box.max.y > upper) {
+      upper = box.max.y
+      high = i
+    }
   }
-  return hits.sort((a, b) => a.distance - b.distance)
+  const hits: Intersection[] = []
+  let ceilingY = Infinity
+  let top: Intersection | undefined
+  let topIndex = -1
+  const probe = (index: number) => {
+    const mesh = meshes[index]!
+    const box = grid.boundsOf(mesh)
+    if (top && box.min.y > ceilingY + 1e-6 && box.max.y < top.point.y - 1e-6) return false
+    hits.length = 0
+    // Bypass live picking overrides, including cutaway and batched originals.
+    intersectSnapshot(mesh, ray, hits)
+    for (const hit of hits) {
+      ceilingY = Math.min(ceilingY, hit.point.y)
+      // Preserve the last equal-distance hit in the original stable ray order.
+      if (
+        !top ||
+        hit.distance > top.distance ||
+        (hit.distance === top.distance && index >= topIndex)
+      ) {
+        top = hit
+        topIndex = index
+      }
+    }
+    return true
+  }
+  probe(low)
+  yield
+  if (high !== low && probe(high)) yield
+  for (let i = 0; i < meshes.length; i++) {
+    if (i !== low && i !== high && probe(i)) yield
+  }
+  return top && { ceilingY, top }
 }
 
 /** Occlusion is a yes/no query: stop at the first solid face, without sorting all hits. */
@@ -2671,7 +2759,7 @@ function blocksOpening(ray: Raycaster, objects: Mesh[], doorHoles: Box3[]) {
   const hits: Intersection[] = []
   for (const mesh of objects) {
     hits.length = 0
-    Mesh.prototype.raycast.call(mesh, ray, hits)
+    intersectSnapshot(mesh, ray, hits)
     if (hits.some((hit) => !doorHoles.some((hole) => hole.containsPoint(hit.point)))) return true
   }
   return false
@@ -2685,7 +2773,8 @@ class MeshGrid {
   private static readonly SIZE = 2
   private readonly cells = new Map<number, Mesh[]>()
   private readonly seen = new Set<Mesh>()
-  private readonly bounds = new Map<Mesh, Box3>();
+  private readonly bounds = new Map<Mesh, Box3>()
+  top = -Infinity;
 
   *build(
     roots: Object3D[],
@@ -2742,6 +2831,7 @@ class MeshGrid {
         if (previousBoxes && !worldBox.isEmpty()) changedBoxes.push(worldBox)
       }
       this.bounds.set(mesh, worldBox)
+      this.top = Math.max(this.top, worldBox.max.y)
       if (worldBox.isEmpty()) continue
       const size = MeshGrid.SIZE
       for (
@@ -2768,6 +2858,10 @@ class MeshGrid {
       }
     }
     return changedBoxes
+  }
+
+  boundsOf(mesh: Mesh) {
+    return this.bounds.get(mesh)!
   }
 
   /** Meshes whose bounds may reach the XZ rect. */

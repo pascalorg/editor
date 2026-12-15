@@ -1,14 +1,41 @@
 // @ts-expect-error — bun:test is provided by the Bun runtime; viewer does not
 // depend on @types/bun so the import type is unresolved at compile time.
 import { describe, expect, test } from 'bun:test'
+import { type AnyNode, SiteNode, TreeNode, useLiveNodeOverrides } from '@pascal-app/core'
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial } from 'three'
 import { resolveMaterialRef } from '../../lib/materials'
 import {
+  buildGeometryContext,
   disposeGeometryChildren,
   type GeometryBuildCacheEntry,
   markGeometryBuildOutput,
   shouldReuseGeometryBuild,
 } from './geometry-system'
+
+test('geometry contexts resolve same-kind siblings once, on demand, with live overrides', () => {
+  const site = SiteNode.parse({ id: 'site_lazy' })
+  const tree = TreeNode.parse({ id: 'tree_self', parentId: site.id, heightM: 8 })
+  const peer = TreeNode.parse({ id: 'tree_peer', parentId: site.id, heightM: 5 })
+  let reads = 0
+  const nodes: Record<string, AnyNode> = {
+    [site.id]: { ...site, children: [tree.id, peer.id] },
+    [tree.id]: tree,
+    get [peer.id]() {
+      reads++
+      return peer
+    },
+  }
+  const ctx = buildGeometryContext(tree, nodes, undefined, {})
+  expect(reads).toBe(0)
+  useLiveNodeOverrides.getState().set(peer.id, { heightM: 12 })
+  try {
+    expect(ctx.siblings).toMatchObject([{ id: peer.id, heightM: 12 }])
+    expect(ctx.siblings).toBe(ctx.siblings)
+    expect(reads).toBe(1)
+  } finally {
+    useLiveNodeOverrides.getState().clear(peer.id)
+  }
+})
 
 describe('markGeometryBuildOutput', () => {
   test('glass slots in a geometry build stop casting without changing receiving', () => {

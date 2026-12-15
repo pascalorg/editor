@@ -782,12 +782,10 @@ const PostProcessingPasses = ({
         ? sample((uv) => unpackRGBToNormal(normalNode.sample(uv)))
         : null
 
-      if (daylight)
-        scenePass.contextNode = daylightRoomContext(
-          renderQuality === 'high' && supportsRoomProbes(renderer),
-        )
-      if (daylight && renderQuality === 'high') {
-        scenePass.enableRetainedRoomLighting()
+      if (daylight) {
+        const probesEnabled = renderQuality === 'high' && supportsRoomProbes(renderer)
+        scenePass.contextNode = daylightRoomContext(probesEnabled)
+        if (probesEnabled) scenePass.enableRetainedRoomLighting()
       }
       if (
         !PERF_DRAW_DISABLED &&
@@ -1032,7 +1030,7 @@ const PostProcessingPasses = ({
           1,
         )
       }
-      let finalOutput: ReturnType<typeof premultiplyAlpha> | ReturnType<typeof vec4> = vec4(
+      let finalOutput: RenderPipeline['outputNode'] = vec4(
         mix(
           displayScene.rgb,
           toDisplay(daylight ? overlayColor.rgb.mul(exposureInverse) : overlayColor.rgb).rgb,
@@ -1070,7 +1068,12 @@ const PostProcessingPasses = ({
       }
 
       // Low tier: FXAA on the display image (no temporal AA, no MSAA).
-      if (fxaaEnabled && diagnosticAov === null) finalOutput = fxaa(finalOutput) as any
+      if (fxaaEnabled && diagnosticAov === null) {
+        const antialias = fxaa(finalOutput)
+        // FXAANode does not dispose the RTTNode it creates for its input.
+        resources.effects.push(antialias.textureNode, antialias)
+        finalOutput = antialias
+      }
 
       if (diagnosticAov !== null && scenePassNormal && scenePassLighting) {
         finalOutput = vec4(
@@ -1093,7 +1096,6 @@ const PostProcessingPasses = ({
       // Every branch above ends in display space.
       renderPipeline.outputColorTransform = false
       renderPipeline.outputNode = finalOutput
-      retryCountRef.current = 0
     } catch (error) {
       hasPipelineErrorRef.current = true
       console.error(
@@ -1276,6 +1278,7 @@ const PostProcessingPasses = ({
       ;(renderer as any).setClearAlpha(0)
       advanceTemporalTail(!transparentBackground && renderQuality !== 'low' ? 32 : 0)
       pipeline.render()
+      retryCountRef.current = 0
     } catch (error) {
       hasPipelineErrorRef.current = true
       // A failed MRT pass may leave its target bound; clear it before the fallback render.

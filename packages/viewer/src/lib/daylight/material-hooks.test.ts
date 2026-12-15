@@ -136,6 +136,43 @@ describe('daylight opening glass isolation (Invariant 3)', () => {
     expect(paneA.userData.isOpeningGlass).toBeUndefined()
   })
 
+  test('emissive frit uses a clear daylight clone without changing the source or a shared tinted pane', () => {
+    const source = new MeshStandardNodeMaterial({
+      color: '#536064',
+      opacity: 0.87,
+      roughness: 0.3,
+      metalness: 0.18,
+      transparent: true,
+      emissive: new Color(0.5025, 0.5988, 0.6245),
+    })
+    const frit = new Mesh(undefined, source)
+    frit.userData.slotId = 'slot_pearl_frit'
+    const tinted = new Mesh(undefined, source)
+    tinted.userData.slotId = 'glass'
+    const named = new Mesh(undefined, source.clone())
+    named.material.name = 'slot_pearl_frit'
+    const window = new Group().add(frit, tinted, named)
+    const input = [{ id: 'window_frit', kind: 'window' as const, object: window }]
+    syncOpeningGlassMaterials(input)
+    const clone = frit.material
+    syncOpeningGlassMaterials(input)
+    expect(frit.material).toBe(clone)
+    for (const pane of [clone, named.material]) {
+      expect(classifyDaylightGlass(pane)).toBe('opening')
+      expect(pane.emissive.getHex()).toBe(0)
+      expect(hasCustomGlassStyle(pane)).toBe(false)
+      expect(daylightMaterialProgramKey(pane)).not.toBe(daylightMaterialProgramKey(tinted.material))
+    }
+    expect(tinted.material.emissive.toArray()).toEqual([0.5025, 0.5988, 0.6245])
+    expect(hasCustomGlassStyle(tinted.material)).toBe(true)
+    restoreOpeningGlassMaterials()
+    expect(frit.material).toBe(source)
+    expect(source.emissive.toArray()).toEqual([0.5025, 0.5988, 0.6245])
+    expect(source.roughness).toBe(0.3)
+    named.material.dispose()
+    source.dispose()
+  })
+
   test('multi-material opening meshes classify transparent trim as non-opening and prune replaced clones', () => {
     const glassMat = new MeshStandardNodeMaterial({
       name: 'glass',

@@ -54,7 +54,7 @@ const local = new Matrix4()
 type Shape = { geometry: BufferGeometry; users: number; bvh: boolean }
 type Cell = { group: Group; bounds: Box3; pages: Set<number> }
 type Page = {
-  ranges?: Map<string, MergedRange>
+  ranges?: Map<string, MergedRange & { savedIndices?: Uint16Array | Uint32Array }>
   id: number
   bucket: string
   cell: Cell
@@ -159,10 +159,7 @@ export class RenderCompiler {
   private readonly unusedShapes = new Set<string>()
   private readonly shapes = new Map<string, Shape>()
   private readonly buckets = new Map<string, Set<number>>()
-  private readonly previewMeshes = new Map<
-    string,
-    { mesh: InstancedMesh; pageId: number; indices?: Uint16Array | Uint32Array; start?: number }
-  >()
+  private readonly previewMeshes = new Map<string, { mesh: InstancedMesh; pageId: number }>()
   private readonly previews = new Map<string, Matrix4>()
   private readonly pickingSuppressions = new Map<string, number>()
   private revision: Revision = { epoch: '', sequence: 0 }
@@ -890,24 +887,35 @@ export class RenderCompiler {
     const material = this.resolveSlotMaterial(key, entry.material)
     const mask = this.mask(entry)
     const visible =
-      entry.part.visible !== false && this.nodeVisibility.get(entry.nodeId)?.visible !== false
-    const split = !!(
-      (page.ranges && this.previews.has(key)) ||
-      material !== entry.material ||
-      mask !== page.mesh.layers.mask ||
-      !visible
-    )
-    let preview = this.previewMeshes.get(key)
-    if (!split && preview) {
-      if (preview.indices && preview.start !== undefined) {
+      mask !== 0 &&
+      entry.part.visible !== false &&
+      this.nodeVisibility.get(entry.nodeId)?.visible !== false
+    const split =
+      visible &&
+      ((!!page.ranges && this.previews.has(key)) ||
+        material !== entry.material ||
+        mask !== page.mesh.layers.mask)
+    // Merged triangles must be suppressed for both hidden and separately drawn slots.
+    // Keep their original indices on this page across hide / preview / restore transitions.
+    const range = page.ranges?.get(key)
+    if (range && entry.part.visible !== false) {
+      const suppress = !visible || split
+      if (suppress !== !!range.savedIndices) {
         const index = page.mesh.geometry.index!
-        index.array.set(preview.indices, preview.start)
-        index.addUpdateRange(preview.start, preview.indices.length)
+        const { start, count } = range
+        if (range.savedIndices) {
+          index.array.set(range.savedIndices, start)
+          range.savedIndices = undefined
+        } else {
+          range.savedIndices = index.array.slice(start, start + count) as Uint16Array | Uint32Array
+          index.array.fill(0, start, start + count)
+        }
+        index.addUpdateRange(start, count)
         index.needsUpdate = true
       }
-      this.removePreviewMesh(key)
-      preview = undefined
     }
+    let preview = this.previewMeshes.get(key)
+    if (!split && preview) this.removePreviewMesh(key)
     if (split) {
       if (!preview) {
         const mesh = new InstancedMesh(this.shape(entry).geometry, material, 1)
@@ -921,21 +929,9 @@ export class RenderCompiler {
         }
         page.cell.group.add(mesh)
         preview = { mesh, pageId: page.id }
-        if (page.ranges) {
-          const range = page.ranges.get(key)!
-          const index = page.mesh.geometry.index!
-          preview.indices = index.array.slice(range.start, range.start + range.count) as
-            | Uint16Array
-            | Uint32Array
-          preview.start = range.start
-          index.array.fill(0, range.start, range.start + range.count)
-          index.addUpdateRange(range.start, range.count)
-          index.needsUpdate = true
-        }
         this.previewMeshes.set(key, preview)
       }
       preview.mesh.material = material
-      preview.mesh.visible = visible
       preview.mesh.layers.mask = mask
       preview.mesh.castShadow = (entry.part.castShadow ?? false) && materialCastsShadow(material)
       // Slot edits report shadow changes explicitly, including changes between two overrides.
@@ -1226,7 +1222,9 @@ export class RenderCompiler {
         continue
       for (const pageId of cell.pages) {
         const page = this.pages.get(pageId)!
-        if (!page.mesh.layers.test(raycaster.layers)) continue
+        // Only a storey on the scene layer can admit node masks outside its own mask.
+        if (!page.mesh.layers.isEnabled(SCENE_LAYER) && !page.mesh.layers.test(raycaster.layers))
+          continue
         for (const [key, entry] of page.entries) {
           if (
             entry.part.visible === false ||

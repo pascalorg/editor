@@ -127,13 +127,37 @@ export function tintedLibraryMaterial(
         opacity: mapProperties.opacity,
         transparent: mapProperties.transparent,
         side: mapSide(mapProperties.side),
+        ...(mapProperties.sheen !== undefined && { sheen: mapProperties.sheen }),
+        ...(mapProperties.sheenRoughness !== undefined && {
+          sheenRoughness: mapProperties.sheenRoughness,
+        }),
+        ...(mapProperties.sheenColor !== undefined && { sheenColor: mapProperties.sheenColor }),
       },
       texture: {
         url: maps.albedoMap,
         repeat: [mapProperties.repeatX, mapProperties.repeatY],
-        ...(maps.normalMap
-          ? { normalMap: maps.normalMap, normalScale: mapProperties.normalScaleX }
-          : {}),
+        rotation: mapProperties.rotation,
+        wrapS: mapProperties.wrapS,
+        wrapT: mapProperties.wrapT,
+        flipY: mapProperties.flipY,
+        ...(maps.roughnessMap && { roughnessMap: maps.roughnessMap }),
+        ...(maps.metalnessMap && { metalnessMap: maps.metalnessMap }),
+        ...(maps.aoMap && {
+          aoMap: maps.aoMap,
+          aoMapIntensity: mapProperties.aoMapIntensity,
+          ...(mapProperties.aoMapChannel !== undefined && {
+            aoMapChannel: mapProperties.aoMapChannel,
+          }),
+        }),
+        ...(maps.displacementMap && {
+          displacementMap: maps.displacementMap,
+          displacementScale: mapProperties.displacementScale,
+        }),
+        ...(maps.normalMap && {
+          normalMap: maps.normalMap,
+          normalScale: mapProperties.normalScaleX,
+          normalScaleY: mapProperties.normalScaleY,
+        }),
         ...(maps.bumpMap ? { bumpMap: maps.bumpMap, bumpScale: mapProperties.bumpScale } : {}),
       },
     },

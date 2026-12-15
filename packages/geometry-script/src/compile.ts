@@ -46,9 +46,31 @@ export type GeometryScriptCompileInput = {
   usageShape?: boolean
 }
 
+export type GeometryUvReport = {
+  primitiveCount: number
+  missingTexcoord0: number
+  missingAoTexcoord: number
+  /** Scene paint can request UV2 after compilation, even on a previously unmapped material. */
+  missingUv2Slots: string[]
+}
+
+type UvDiagnostic = {
+  severity: 'warning'
+  code: 'missing_texcoord_0' | 'missing_ao_texcoord'
+  attribute: string
+  mesh: number
+  primitive: number
+  slot?: string
+}
+
+type CompiledManifest = GeometryArtifactManifest & { uv?: GeometryUvReport }
+
 export type GeometryScriptCompileOutput = CompiledGeometryScript & {
   glb: ArrayBuffer
   geometry?: PlainGeometryResult
+  manifest: CompiledManifest
+  /** Missing UVs do not invalidate a solid-color build. Inspect these before mapping a slot. */
+  diagnostics?: UvDiagnostic[]
 }
 
 /**
@@ -1128,6 +1150,84 @@ async function exportGlb(
   return result
 }
 
+type UvDocument = {
+  nodes?: { name?: string; mesh?: number }[]
+  meshes?: {
+    primitives: { mode?: number; material?: number; attributes: Record<string, number> }[]
+  }[]
+  materials?: { name?: string; occlusionTexture?: { texCoord?: number } }[]
+}
+
+/** Audit the emitted attributes after clipping, merging and export. No UVs are synthesized. */
+export function inspectGeometryUvs(glb: ArrayBuffer) {
+  const view = new DataView(glb)
+  if (
+    glb.byteLength < 20 ||
+    view.getUint32(0, true) !== 0x46546c67 ||
+    view.getUint32(4, true) !== 2 ||
+    view.getUint32(8, true) !== glb.byteLength ||
+    view.getUint32(16, true) !== 0x4e4f534a
+  )
+    throw new Error('Expected binary glTF 2.0')
+  const json = new Uint8Array(glb, 20, view.getUint32(12, true))
+  const doc: UvDocument = JSON.parse(new TextDecoder().decode(json))
+  const helpers = new Set<number>()
+  const visible = new Set<number>()
+  for (const node of doc.nodes ?? []) {
+    if (node.mesh === undefined) continue
+    const name = node.name ?? ''
+    if (isCutter(name) || name === 'collider') helpers.add(node.mesh)
+    else visible.add(node.mesh)
+  }
+  const diagnostics: UvDiagnostic[] = []
+  const missingUv2Slots = new Set<string>()
+  let primitiveCount = 0
+  let missingTexcoord0 = 0
+  let missingAoTexcoord = 0
+  for (const [mesh, entry] of (doc.meshes ?? []).entries()) {
+    if (helpers.has(mesh) && !visible.has(mesh)) continue
+    for (const [primitive, part] of entry.primitives.entries()) {
+      if ((part.mode ?? 4) < 4) continue
+      primitiveCount++
+      const material = part.material === undefined ? undefined : doc.materials?.[part.material]
+      const slot = material?.name?.replace(/^slot_/, '')
+      if (part.attributes.TEXCOORD_0 === undefined) {
+        missingTexcoord0++
+        diagnostics.push({
+          severity: 'warning',
+          code: 'missing_texcoord_0',
+          attribute: 'TEXCOORD_0',
+          mesh,
+          primitive,
+          slot,
+        })
+      }
+      if (slot && part.attributes.TEXCOORD_2 === undefined) missingUv2Slots.add(slot)
+      // The exporter uses texture.channel directly. Default AO shares UV0 and its warning.
+      const channel = material?.occlusionTexture?.texCoord ?? 0
+      const attribute = `TEXCOORD_${channel}`
+      if (channel > 0 && part.attributes[attribute] === undefined) {
+        missingAoTexcoord++
+        diagnostics.push({
+          severity: 'warning',
+          code: 'missing_ao_texcoord',
+          attribute,
+          mesh,
+          primitive,
+          slot,
+        })
+      }
+    }
+  }
+  const uv: GeometryUvReport = {
+    primitiveCount,
+    missingTexcoord0,
+    missingAoTexcoord,
+    missingUv2Slots: [...missingUv2Slots],
+  }
+  return { uv, diagnostics }
+}
+
 /** Outlines keep at most this many corners; a 64-sided circle reads the same with 16. */
 const MAX_OUTLINE_POINTS = 16
 
@@ -1155,7 +1255,7 @@ const manifestBytes = (manifest: GeometryArtifactManifest) =>
  * surfaces and undersides go first (placement falls back to the bounds there),
  * then trailing part entries. The build itself never fails over its size.
  */
-function compactManifest(manifest: GeometryArtifactManifest): GeometryArtifactManifest {
+function compactManifest(manifest: CompiledManifest): CompiledManifest {
   const next = {
     ...manifest,
     surfaces: manifest.surfaces.map((surface) => ({ ...surface, polygon: thin(surface.polygon) })),
@@ -1281,8 +1381,10 @@ export async function finishBuild({
   const stats = geometryStats(root, animated)
   const bounds = visibleBounds(root)
   const glb = await exportGlb(root, clips)
+  const { uv, diagnostics } = inspectGeometryUvs(glb)
   return {
     glb,
+    diagnostics,
     geometry: scriptPlainGeometry(root),
     sha256: await digest(glb),
     script: await digest(new TextEncoder().encode(code)),
@@ -1290,6 +1392,7 @@ export async function finishBuild({
     mount,
     params,
     manifest: compactManifest({
+      uv,
       bounds: { min: vec(bounds.min), max: vec(bounds.max) },
       params: specs,
       parts: conventions.parts,

@@ -1500,6 +1500,24 @@ test('switching a single lamp queues only its floor, without rebuilding rooms', 
   }
 })
 
+test('recurring unrelated producers cannot postpone an immediate room task', async () => {
+  const scene = await mountedRooms('live', 'stacked')
+  try {
+    await scene.renderFrames(2, 0.016)
+    const first = queuedTasks()[0]!
+    for (let frame = 0; frame < 5; frame++) {
+      taskTime += 200
+      notifyNodeGeometryRebuilt('rock_coast', false)
+      await scene.renderFrames(1, 0.2)
+      if (queuedTasks().some((task) => task.due <= taskTime)) runTask()
+    }
+    expect(first.signal.aborted).toBe(false)
+    expect(scene.outputs).toHaveLength(1)
+  } finally {
+    await scene.close()
+  }
+})
+
 test('busy frames and rebuild events preserve one backoff until geometry actually drains', async () => {
   const scene = await mountedRooms('live', 'stacked')
   try {
@@ -1523,6 +1541,32 @@ test('busy frames and rebuild events preserve one backoff until geometry actuall
     expect(retry.signal.aborted).toBe(true)
     drainTasks()
     expect(scene.inputs).toHaveLength(2)
+  } finally {
+    await scene.close()
+  }
+})
+
+test('changing wall finishes only rebuilds portals when the facade starts or stops transmitting', async () => {
+  const scene = await mountedHouse([])
+  try {
+    const id = 'wall_edit_0_1'
+    patchNode(id, { frontSide: 'exterior' })
+    await scene.renderer.advanceFrames(12, 0.016)
+    const portals = () => daylightRooms.rooms[0]!.portals.filter((p) => p.kind === 0).length
+    const windows = portals()
+    const before = scene.outputs.length
+    const a = 'library:preset-glass'
+    patchNode(id, { slots: { a } })
+    await scene.renderer.advanceFrames(12, 0.016)
+    expect(scene.outputs).toHaveLength(before)
+    patchNode(id, { slots: { a, b: a } })
+    await scene.renderer.advanceFrames(12, 0.016)
+    expect(scene.outputs).toHaveLength(before + 1)
+    expect(portals()).toBe(windows + 1)
+    patchNode(id, { slots: { a } })
+    await scene.renderer.advanceFrames(12, 0.016)
+    expect(scene.outputs).toHaveLength(before + 2)
+    expect(portals()).toBe(windows)
   } finally {
     await scene.close()
   }
@@ -2766,9 +2810,11 @@ test('hidden upper levels keep PMREM active in Edit mode and request a frame whe
     })
     scene.levels[1]!.visible = false
     scene.three.camera.position.set(20, 10, 20)
-    for (let i = 0; i < 20 && daylightRooms.rooms.length < 2; i++) {
+    // The global room table can still contain two rooms from a previous fixture.
+    for (let i = 0; i < 20 && !scene.outputs.length; i++) {
       await scene.renderer.advanceFrames(1, 0.1)
     }
+    expect(scene.outputs).toHaveLength(1)
     expect(daylightRooms.rooms).toHaveLength(2)
     await scene.renderer.advanceFrames(2, 0.016)
     expect(daylightRooms.gi.presented.value).toBe(0)

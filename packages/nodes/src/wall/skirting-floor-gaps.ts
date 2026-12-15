@@ -5,12 +5,33 @@ import {
   getWallFaceOffsets,
   intersection,
   isCurvedWall,
+  isImmutableNodeRecord,
+  queryNodes,
   type WallFace,
   type WallNode,
 } from '@pascal-app/core'
 
 /** How far in front of the face a floor opening must reach to break the skirting. */
 const REACH = 0.05
+
+type Opening = Extract<AnyNode, { type: 'floor-opening' }>
+const openingsByScene = new WeakMap<object, Map<WallNode['parentId'], Opening[]>>()
+
+function floorOpenings(nodes: Readonly<Record<string, AnyNode>>, parentId: WallNode['parentId']) {
+  let levels = openingsByScene.get(nodes)
+  if (!levels) {
+    levels = new Map()
+    for (const opening of queryNodes<Opening>(nodes, { type: 'floor-opening' })) {
+      if (opening.drawnOn !== 'floor' || !opening.cutsPrimary) continue
+      const group = levels.get(opening.parentId)
+      if (group) group.push(opening)
+      else levels.set(opening.parentId, [opening])
+    }
+    // A caller can edit a detached record in place. Only document snapshots have a stable identity.
+    if (isImmutableNodeRecord(nodes)) openingsByScene.set(nodes, levels)
+  }
+  return levels.get(parentId)
+}
 
 /**
  * Where a floor opening of the wall's level meets one of its faces, as wall-local x ranges along
@@ -22,14 +43,8 @@ export function skirtingFloorOpeningRanges(
   face: WallFace,
   nodes: Readonly<Record<string, AnyNode>>,
 ): [number, number][] {
-  const openings = Object.values(nodes).filter(
-    (node) =>
-      node.type === 'floor-opening' &&
-      node.parentId === wall.parentId &&
-      node.drawnOn === 'floor' &&
-      node.cutsPrimary,
-  )
-  if (!openings.length) return []
+  const openings = floorOpenings(nodes, wall.parentId)
+  if (!openings) return []
   const offset = getWallFaceOffsets(wall)[face]
   const out = offset + (face === 'a' ? REACH : -REACH)
   const samples = isCurvedWall(wall) ? 24 : 1
@@ -46,7 +61,7 @@ export function skirtingFloorOpeningRanges(
   const along = ([x, z]: [number, number]) =>
     ((x - wall.start[0]) * dx + (z - wall.start[1]) * dz) / length
   return openings.flatMap((opening) =>
-    intersection(band, (opening as Extract<AnyNode, { type: 'floor-opening' }>).polygon)
+    intersection(band, opening.polygon)
       .filter((part) => area([part]) > 1e-6)
       .map((part): [number, number] => {
         const xs = part.outer.map(along)

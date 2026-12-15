@@ -1,13 +1,18 @@
+import { isOutdoorRoom, roomUseOfName } from '../building/room-use'
 import { GROUND_SUPPORT_ID } from '../hooks/spatial-grid/support-host-id'
 import {
   getCatalogMaterialById,
+  getLibraryMaterialIdFromRef,
+  getSceneMaterialIdFromRef,
   isCommunityMaterialId,
+  parseMaterialColor,
   parseMaterialRef,
 } from '../material-library'
-import type { AnyNode, AnyNodeId, SceneMaterial } from '../schema'
+import type { AnyNode, AnyNodeId, ItemNode, SceneMaterial, ZoneNode } from '../schema'
 import { getLevelElevations } from '../services/storey'
 import { getWallFaceOffsets } from '../systems/wall/wall-frame'
 import { pointInPolygon, type Vec2 } from './plan-geometry'
+import { roomWallFaces } from './room-faces'
 import { type RoomReading, readRooms } from './room-readings'
 import { queryNodes } from './scene-queries'
 import type { SceneNodes } from './types'
@@ -26,9 +31,11 @@ import { registerSceneCheck } from './verify-scene'
 
 export const PBR_CHECK_CODES = [
   'room_floor_flat_material',
+  'room_wall_material_unset',
   'structure_slots_unset',
   'script_unbound_slots',
   'script_all_flat_materials',
+  'script_textile_missing_sheen',
   'script_interior_glass_hijack',
   'room_no_active_light',
   'room_blind_no_light',
@@ -408,8 +415,10 @@ function isActiveItemLightNode(node: RawNode): boolean {
 
 function roomHasExteriorOpening(
   nodes: Record<string, RawNode>,
-  rooms: readonly RoomReading[],
   room: RoomReading,
+  levelIndoorZones: readonly Vec2[][],
+  skylights: readonly RawNode[],
+  openings: readonly RawNode[],
   levelIds: ReadonlySet<string>,
   wallsById: ReadonlyMap<string, RawNode>,
 ): boolean {
@@ -418,20 +427,13 @@ function roomHasExteriorOpening(
     Array.isArray(zone?.polygon) && zone.polygon.length >= 3 ? zone.polygon : null
   const wallIds = new Set<string>(Array.isArray(zone?.boundaryWallIds) ? zone.boundaryWallIds : [])
 
-  const levelIndoorZones = rooms
-    .filter((r) => r.indoor && r.levelId === room.levelId)
-    .map((r) => ({ id: r.id, poly: nodes[r.id]?.polygon as Vec2[] | undefined }))
-    .filter((z) => Array.isArray(z.poly) && z.poly.length >= 3)
-
-  for (const n of queryNodes(nodes as SceneNodes, { type: 'skylight' }) as RawNode[]) {
+  for (const n of skylights) {
     if (!n || n.visible === false) continue
     const xz = resolveNodePositionXZ(nodes, n, wallsById)
     if (xz && poly && pointInPolygon(xz, poly)) return true
   }
 
-  for (const n of queryNodes(nodes as SceneNodes, {
-    type: ['window', 'door'],
-  }) as RawNode[]) {
+  for (const n of openings) {
     if (!n || n.visible === false) continue
     if (resolveNodeLevelId(nodes, n, levelIds) !== room.levelId) continue
 
@@ -453,18 +455,16 @@ function roomHasExteriorOpening(
 
     const explicitExterior = wall.frontSide === 'exterior' || wall.backSide === 'exterior'
     let touchingZoneCount = 0
-    if (openingXZ) {
-      for (const lz of levelIndoorZones) {
-        if (
-          pointInPolygon(openingXZ, lz.poly!) ||
-          pointToPolygonBoundaryDist(openingXZ, lz.poly!) <= wallReach
-        ) {
-          touchingZoneCount++
-        }
+    if (explicitExterior || !openingXZ) return true
+    for (const polygon of levelIndoorZones) {
+      if (
+        pointInPolygon(openingXZ, polygon) ||
+        pointToPolygonBoundaryDist(openingXZ, polygon) <= wallReach
+      ) {
+        if (++touchingZoneCount > 1) break
       }
     }
-    const isExteriorWall = explicitExterior || (openingXZ ? touchingZoneCount <= 1 : true)
-    if (isExteriorWall) return true
+    if (touchingZoneCount <= 1) return true
   }
   return false
 }
@@ -541,6 +541,42 @@ export function roomFloorFlatMaterialIssue(
   }
 }
 
+// A room may share the storey's slab (hasFloor: false) and be absent from readRooms.
+function accommodationWallIssue(nodes: SceneNodes): PbrCheckIssue | null {
+  const rooms = queryNodes<ZoneNode>(nodes, { type: 'zone' }).filter((zone) => {
+    if (
+      zone.visible === false ||
+      zone.spaceRole !== 'room' ||
+      zone.enclosureStatus !== 'enclosed' ||
+      zone.roomType ||
+      isOutdoorRoom(zone) ||
+      roomUseOfName(zone.name ?? '') !== 'bedroom' ||
+      /\balcove\b/i.test(zone.name) ||
+      (typeof zone.wallMaterial === 'string' && zone.wallMaterial.trim())
+    )
+      return false
+    if (!zone.wallOverrides?.length) return true
+    const faces = roomWallFaces(nodes, zone)
+    return (
+      !faces.length ||
+      faces.some(
+        ({ wallId, face }) =>
+          !zone.wallOverrides?.some(
+            (o) => o.wallId === wallId && o.face === face && o.finish?.trim(),
+          ),
+      )
+    )
+  })
+  if (!rooms.length) return null
+  return {
+    type: 'room_wall_material_unset',
+    severity: 'warning',
+    nodeIds: rooms.map((room) => room.id),
+    message: `Missing room-level wall finishes in ${rooms.length} enclosed accommodation room${rooms.length === 1 ? '' : 's'} (${listed(rooms.map((r) => r.name))}). Check the underlying wall faces and set Zone.wallMaterial or finish each interior face with wallOverrides.`,
+    details: { rooms: rooms.map(({ id, name }) => ({ id, name })) },
+  }
+}
+
 /** Check 2: Structural columns and standalone non-base slabs with unset finish slots. */
 export function structureSlotsUnsetIssue(nodes: Record<string, RawNode>): PbrCheckIssue | null {
   const unsetColumns: RawNode[] = []
@@ -608,6 +644,58 @@ export function scriptUnboundSlotsIssue(nodes: Record<string, RawNode>): PbrChec
     nodeIds: offending.map((o) => o.id),
     message: `Authored script items with unbound non-emissive material slots: ${listed(offending.map((o) => `${o.name} [${o.missingSlots.join(', ')}]`))} (${offending.length} item${offending.length === 1 ? '' : 's'}). Unbound slots render with hardcoded flat RGB; bind them via paint to library:* or PBR materials.`,
     details: { items: offending },
+  }
+}
+
+const TEXTILE =
+  /\b(?:textiles?|fabrics?|velvets?|drapes?|drapery|draperies|curtains?(?! (?:walls?|rods?|rails?|tracks?)\b)|rugs?|carpets?|upholstery|upholstered|silks?|damasks?|wool)\b/i
+const words = (label: string) => label.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_\d-]+/g, ' ')
+
+function textileSheenIssue(
+  nodes: SceneNodes,
+  materials?: Readonly<Record<string, SceneMaterial>>,
+): PbrCheckIssue | null {
+  const slots: { id: string; slot: string; ref: string; missing: string[] }[] = []
+  for (const item of queryNodes<ItemNode>(nodes, { type: 'item' })) {
+    if (item.visible === false || !item.source) continue
+    const bindings = Object.entries(item.slots ?? {})
+    const name = words(item.name ?? item.asset?.name ?? '')
+    const textileItem = bindings.length === 1 && TEXTILE.test(name)
+    for (const [slot, ref] of bindings) {
+      if (typeof ref !== 'string') continue
+      const hints = item.source.manifest?.slots
+      const hint = Array.isArray(hints) ? hints.find((s) => s?.id === slot) : undefined
+      if (hint?.emissive) continue
+      const sceneId = getSceneMaterialIdFromRef(ref)
+      const libraryId = getLibraryMaterialIdFromRef(ref)
+      const scene = sceneId ? materials?.[sceneId] : undefined
+      const library =
+        libraryId && !isCommunityMaterialId(libraryId)
+          ? getCatalogMaterialById(libraryId)
+          : undefined
+      if (!scene && !library && !parseMaterialColor(ref)) continue
+      const props = scene?.material?.properties ?? library?.preset.mapProperties
+      const role = words(`${slot} ${hint?.label ?? ''}`)
+      const materialName = words(scene?.name ?? library?.label ?? '')
+      if (/\bpaper\b/i.test(role) || /\bleather\b/i.test(materialName)) continue
+      if (!textileItem && !TEXTILE.test(role) && !TEXTILE.test(materialName)) continue
+      const missing: string[] = []
+      const { sheen, sheenRoughness, sheenColor } = props ?? {}
+      if (!(typeof sheen === 'number' && sheen > 0 && sheen <= 1)) missing.push('sheen')
+      if (!(typeof sheenRoughness === 'number' && sheenRoughness >= 0 && sheenRoughness <= 1))
+        missing.push('sheenRoughness')
+      if (typeof sheenColor !== 'string' || /^(?:black|#000(?:000)?)?$/i.test(sheenColor.trim()))
+        missing.push('sheenColor')
+      if (missing.length) slots.push({ id: item.id, slot, ref, missing })
+    }
+  }
+  if (!slots.length) return null
+  return {
+    type: 'script_textile_missing_sheen',
+    severity: 'warning',
+    nodeIds: [...new Set(slots.map((s) => s.id))],
+    message: `Missing or ineffective sheen on ${slots.length} textile slots including ${listed(slots.map((s) => `${s.id}.${s.slot} [${s.missing.join(', ')}]`))}. Set positive sheen, sheenRoughness in [0, 1] and a non-black sheenColor.`,
+    details: { slots },
   }
 }
 
@@ -735,6 +823,16 @@ export function roomLightingIssues(
 ): PbrCheckIssue[] {
   const levelIds = queryIdSet(nodes, 'level')
   const wallsById = queryNodeMap(nodes, 'wall')
+  const skylights = queryNodes(nodes as SceneNodes, { type: 'skylight' })
+  const openings = queryNodes(nodes as SceneNodes, { type: ['window', 'door'] })
+  const indoorZonesByLevel = new Map<string, Vec2[][]>()
+  for (const room of rooms) {
+    const polygon = nodes[room.id]?.polygon
+    if (!room.indoor || !Array.isArray(polygon) || polygon.length < 3) continue
+    const peers = indoorZonesByLevel.get(room.levelId)
+    if (peers) peers.push(polygon)
+    else indoorZonesByLevel.set(room.levelId, [polygon])
+  }
   const lightNodes = [
     ...(queryNodes(nodes as SceneNodes, { type: 'item' }) as RawNode[]).filter(
       isActiveItemLightNode,
@@ -780,7 +878,15 @@ export function roomLightingIssues(
     })
 
     if (!hasLight) {
-      const hasExt = roomHasExteriorOpening(nodes, rooms, room, levelIds, wallsById)
+      const hasExt = roomHasExteriorOpening(
+        nodes,
+        room,
+        indoorZonesByLevel.get(room.levelId) ?? [],
+        skylights,
+        openings,
+        levelIds,
+        wallsById,
+      )
       if (!hasExt) {
         blindUnlit.push({ id: room.id, name: room.name, levelName: room.levelName })
       } else {
@@ -842,6 +948,10 @@ function collectReferencedSceneMaterials(nodes: Record<string, RawNode>): Map<st
     record(node.topMaterialPreset, node.id)
     record(node.edgeMaterialPreset, node.id)
     record(node.wallMaterialPreset, node.id)
+    record(node.wallMaterial, node.id)
+    if (Array.isArray(node.wallOverrides)) {
+      for (const override of node.wallOverrides) record(override?.finish, node.id)
+    }
     record(node.fasciaMaterialPreset, node.id)
     record(node.floor?.finish, node.id)
     record(node.ceiling?.finish, node.id)
@@ -1408,6 +1518,9 @@ export function roomPbrCheckIssues(
   const floorFlat = roomFloorFlatMaterialIssue(rooms, options.materials, rawNodes)
   if (floorFlat) issues.push(floorFlat)
 
+  const walls = accommodationWallIssue(nodes)
+  if (walls) issues.push(walls)
+
   const structUnset = structureSlotsUnsetIssue(rawNodes)
   if (structUnset) issues.push(structUnset)
 
@@ -1422,6 +1535,9 @@ export function roomPbrCheckIssues(
 
   const allFlat = scriptAllFlatMaterialsIssue(rawNodes, options.materials)
   if (allFlat) issues.push(allFlat)
+
+  const sheen = textileSheenIssue(nodes, options.materials)
+  if (sheen) issues.push(sheen)
 
   const procFlat = proceduralItemAllFlatIssue(rawNodes, options.materials)
   if (procFlat) issues.push(procFlat)

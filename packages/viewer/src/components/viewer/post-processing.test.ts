@@ -1,9 +1,14 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, jest, spyOn, test } from 'bun:test'
+import { act, create } from '@react-three/test-renderer'
+import { createElement } from 'react'
 import { type Camera, Color, PerspectiveCamera } from 'three'
 import { color } from 'three/tsl'
-import { Scene } from 'three/webgpu'
+import { RenderPipeline, type RenderTarget, Scene } from 'three/webgpu'
+import type { ViewerEngine } from '../../engine'
 import { GRID_LAYER, OVERLAY_LAYER, SCENE_LAYER } from '../../lib/layers'
-import { renderDirect, resolveScenePassMrtPlan } from './post-processing'
+import useViewer from '../../store/use-viewer'
+import PostProcessingPasses, { renderDirect, resolveScenePassMrtPlan } from './post-processing'
+import { ViewerEngineContext } from './viewer-island'
 
 // Oracle provenance: Three's renderers/common/Background.js update() inserts a
 // background-node sky mesh with depthTest=false even when autoClear=false.
@@ -190,4 +195,79 @@ describe('resolveScenePassMrtPlan', () => {
       }
     }
   })
+})
+
+test('Low disposes each FXAA target and resets the retry budget only after a frame succeeds', async () => {
+  const previous = useViewer.getState()
+  const gpu = Object.getOwnPropertyDescriptor(navigator, 'gpu')
+  const phases = new Map<string, (delta: number) => void>()
+  let draw: (() => void) | null = null
+  const engine = {
+    onFrame(phase: string, callback: (delta: number) => void) {
+      phases.set(phase, callback)
+      return () => phases.delete(phase)
+    },
+    setRenderPass(pass: (() => void) | null) {
+      draw = pass
+    },
+  } as unknown as ViewerEngine
+  const targets = new Set<RenderTarget>()
+  let disposed = 0
+  let fail = true
+  const render = spyOn(RenderPipeline.prototype, 'render').mockImplementation(function (
+    this: RenderPipeline,
+  ) {
+    const { textureNode } = this.outputNode as unknown as {
+      textureNode: { renderTarget: RenderTarget }
+    }
+    const target = textureNode.renderTarget
+    if (!targets.has(target)) {
+      targets.add(target)
+      target.addEventListener('dispose', () => disposed++)
+    }
+    if (fail) throw new Error('injected frame failure')
+  })
+  const errors = spyOn(console, 'error').mockImplementation(() => {})
+  let root: Awaited<ReturnType<typeof create>> | undefined
+  try {
+    Object.defineProperty(navigator, 'gpu', { configurable: true, value: {} })
+    useViewer.setState({ renderQuality: 'low' })
+    jest.useFakeTimers()
+    root = await create(
+      createElement(
+        ViewerEngineContext.Provider,
+        { value: engine },
+        createElement(PostProcessingPasses, {}),
+      ),
+    )
+    const frame = async () => {
+      phases.get('render')!(0.016)
+      draw!()
+      phases.get('post')!(0.016)
+      await act(async () => {
+        jest.advanceTimersByTime(500)
+      })
+    }
+    await frame()
+    expect(disposed).toBe(1)
+    fail = false
+    await frame()
+    expect(disposed).toBe(1)
+    fail = true
+    for (let i = 0; i < 4; i++) await frame()
+    expect(render).toHaveBeenCalledTimes(6)
+    expect(targets.size).toBe(5)
+    expect(disposed).toBe(5)
+    expect(
+      errors.mock.calls.filter(([message]) => String(message).includes('Retries exhausted')),
+    ).toHaveLength(1)
+  } finally {
+    await root?.unmount()
+    jest.useRealTimers()
+    render.mockRestore()
+    errors.mockRestore()
+    useViewer.setState(previous, true)
+    if (gpu) Object.defineProperty(navigator, 'gpu', gpu)
+    else Reflect.deleteProperty(navigator, 'gpu')
+  }
 })

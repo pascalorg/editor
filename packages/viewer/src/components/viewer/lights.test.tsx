@@ -335,8 +335,19 @@ test('daylight never mounts a shadowless underground fill headlamp when below gr
   }
 })
 
-test('daylight room shadow pool keeps castShadow constant across room transitions (no LightsNode cache invalidation)', async () => {
-  const source = {
+function roomLightingOptions(maxSampledTexturesPerShaderStage = 32) {
+  return {
+    gl: {
+      antialias: false,
+      backend: {
+        device: { limits: { maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage: 16 } },
+      },
+    },
+  }
+}
+
+function daylightSource() {
+  return {
     skyRadiance: () => vec3(1),
     reflectionRadiance: () => vec3(1),
     fogRadiance: () => vec3(1),
@@ -358,6 +369,31 @@ test('daylight room shadow pool keeps castShadow constant across room transition
     elevation: 60,
     shadow: { mapSize: 1024, bias: -0.0005, normalBias: 0.08, radius: 2 },
   }
+}
+
+test.each(['high', 'ultra'] as const)(
+  'daylight %s skips room spots on 16-texture devices',
+  async (renderQuality) => {
+    useViewer.setState({ renderQuality })
+    const renderer = await create(
+      <>
+        <SceneAtmosphere source={daylightSource()} />
+        <Lights />
+      </>,
+      roomLightingOptions(16),
+    )
+    try {
+      await renderer.advanceFrames(2, 0.016)
+      expect(renderer.scene.findAllByType('SpotLight')).toHaveLength(0)
+      expect(renderer.scene.findAllByType('DirectionalLight')).toHaveLength(1)
+    } finally {
+      await renderer.unmount()
+    }
+  },
+)
+
+test('daylight room shadow pool keeps castShadow constant across room transitions (no LightsNode cache invalidation)', async () => {
+  const source = daylightSource()
   const origIsEnclosedAt = daylightRooms.isEnclosedAt
   const originalRooms = daylightRooms.rooms
   let simulatedRoom = 0
@@ -389,6 +425,7 @@ test('daylight room shadow pool keeps castShadow constant across room transition
       <SceneAtmosphere source={source} />
       <Lights />
     </>,
+    roomLightingOptions(),
   )
   try {
     await renderer.advanceFrames(2, 0.016)
@@ -570,28 +607,7 @@ test('fixed batches becoming visible and internal batch revisions invalidate the
 })
 
 test('LOD switching with SHADOW_ONLY_LAYER shadow siblings causes zero sun or room-spot invalidations, while room-scoped caster moves invalidate only overlapping spots', async () => {
-  const source = {
-    skyRadiance: () => vec3(1),
-    reflectionRadiance: () => vec3(1),
-    fogRadiance: () => vec3(1),
-    environmentNode: vec3(1),
-    sunDirection: new Vector3(0, 1, 0),
-    sunColor: new Color('#ffffff'),
-    sunIntensity: 2,
-    moonDirection: new Vector3(0, -1, 0),
-    moonColor: new Color('#ffffff'),
-    moonIntensity: 0,
-    skyColor: new Color('#ffffff'),
-    groundColor: new Color('#ffffff'),
-    hemisphereIntensity: 0,
-    ambientIntensity: 0,
-    exposure: 1,
-    fogStart: 50,
-    fogEnd: 100,
-    whiteBalance: new Vector3(1, 1, 1),
-    elevation: 60,
-    shadow: { mapSize: 1024, bias: -0.0005, normalBias: 0.08, radius: 2 },
-  }
+  const source = daylightSource()
   const origIsEnclosedAt = daylightRooms.isEnclosedAt
   const originalRooms = daylightRooms.rooms
   ;(daylightRooms as any).isEnclosedAt = () => ({ room: 1, inside: true })
@@ -647,6 +663,7 @@ test('LOD switching with SHADOW_ONLY_LAYER shadow siblings causes zero sun or ro
       <primitive object={nearCaster} />
       <primitive object={farCaster} />
     </>,
+    roomLightingOptions(),
   )
   try {
     await renderer.advanceFrames(2, 0.016)
@@ -698,6 +715,71 @@ test('LOD switching with SHADOW_ONLY_LAYER shadow siblings causes zero sun or ro
     daylightRooms.rooms = originalRooms
     await renderer.unmount()
     sharedGeo.dispose()
+  }
+})
+
+test('room spots refit instance bounds after matrix, count and geometry changes', async () => {
+  const originalRooms = daylightRooms.rooms
+  const enclosed = spyOn(daylightRooms, 'isEnclosedAt').mockReturnValue({ room: 1, inside: true })
+  daylightRooms.rooms = [
+    undefined,
+    {
+      levelIndex: 0,
+      lamps: [
+        { position: new Vector3(0, 3, 0), color: new Color(), range: 8, intensity: 10, on: true },
+      ],
+    },
+  ] as typeof originalRooms
+
+  const geometry = new BoxGeometry()
+  const wider = new BoxGeometry(10, 1, 1)
+  const caster = new InstancedMesh(geometry, new MeshStandardMaterial(), 2)
+  caster.castShadow = true
+  const move = (x: number) => {
+    caster.setMatrixAt(0, new Matrix4().makeTranslation(x, 1, 0))
+    caster.instanceMatrix.needsUpdate = true
+    caster.computeBoundingSphere()
+  }
+  caster.setMatrixAt(1, new Matrix4().makeTranslation(2, 1, 0))
+  caster.count = 1
+  move(60)
+  const renderer = await create(
+    <>
+      <SceneAtmosphere source={daylightSource()} />
+      <Lights />
+      <primitive object={caster} />
+    </>,
+    roomLightingOptions(),
+  )
+  try {
+    await renderer.advanceFrames(2, 0.016)
+    const spot = renderer.scene.findAllByType('SpotLight')[0]!.instance as SpotLight
+    const expectRefresh = async (changed: boolean) => {
+      spot.shadow.needsUpdate = false
+      await renderer.advanceFrames(1, 0.016)
+      expect(spot.shadow.needsUpdate).toBe(changed)
+    }
+    move(61)
+    await expectRefresh(false)
+    move(1)
+    await expectRefresh(true)
+    move(12)
+    await expectRefresh(true)
+    caster.count = 2
+    await expectRefresh(true)
+    caster.count = 1
+    await expectRefresh(true)
+    caster.geometry = wider
+    await expectRefresh(true)
+    await expectRefresh(false)
+  } finally {
+    enclosed.mockRestore()
+    daylightRooms.rooms = originalRooms
+    await renderer.unmount()
+    caster.dispose()
+    geometry.dispose()
+    wider.dispose()
+    caster.material.dispose()
   }
 })
 

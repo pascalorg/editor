@@ -406,7 +406,7 @@ function nodeReferencesSceneMaterial(node: AnyNode): boolean {
   )
 }
 
-function buildGeometryContext(
+export function buildGeometryContext(
   node: AnyNode,
   nodes: Record<string, AnyNode>,
   levelData: unknown,
@@ -425,24 +425,25 @@ function buildGeometryContext(
   const parentId = node.parentId as AnyNodeId | null
   const parent: AnyNode | null = parentId ? (resolve<AnyNode>(parentId) ?? null) : null
 
-  // Siblings = same kind, same parent, excluding self. Walks the parent's
-  // children array; falls back to scanning the whole scene if the parent
-  // doesn't carry a `children` list (rare — most parents do).
-  let siblings: AnyNode[] = []
-  if (parent) {
-    const parentChildIds = (parent as unknown as { children?: AnyNodeId[] }).children
-    if (Array.isArray(parentChildIds)) {
-      for (const sid of parentChildIds) {
-        if (sid === node.id) continue
-        const s = resolve<AnyNode>(sid)
-        if (s && s.type === node.type) siblings.push(s)
-      }
-    } else {
-      siblings = useScene.document
+  // Site builders can share a parent with hundreds of other nodes. Resolve
+  // same-kind peers (including live overrides) only if a builder asks for them.
+  let siblings: AnyNode[] | undefined
+  function resolveSiblings(): AnyNode[] {
+    if (!parent) return []
+    const ids = (parent as { children?: AnyNodeId[] }).children
+    if (!Array.isArray(ids)) {
+      return useScene.document
         .byKind(node.type)
-        .filter((n) => n !== node && n.parentId === parentId)
+        .filter((n) => n.id !== node.id && n.parentId === parentId)
         .map((n) => getEffectiveNode(n))
     }
+    const peers: AnyNode[] = []
+    for (const id of ids) {
+      if (id === node.id) continue
+      const peer = resolve(id)
+      if (peer?.type === node.type) peers.push(peer)
+    }
+    return peers
   }
 
   // The ground under this node, for builders that bake their own vertical
@@ -487,7 +488,10 @@ function buildGeometryContext(
     resolve,
     hosted: (id) => useScene.document.byHost(id).map((child) => getEffectiveNode(child)),
     children,
-    siblings,
+    get siblings() {
+      siblings ??= resolveSiblings()
+      return siblings
+    },
     parent,
     levelBaseAt,
     surfaceHeightAt,

@@ -1,6 +1,7 @@
 // @ts-expect-error — bun:test is provided by the Bun runtime; viewer does not
 // include Bun ambient types in its production declaration build.
 import { describe, expect, mock, test } from 'bun:test'
+import { supportsRoomProbes } from './daylight/room-context'
 import {
   initializeGpuRenderer,
   type RendererBackendParameters,
@@ -336,6 +337,22 @@ describe('GPU renderer capability and initialization', () => {
     expect(result.status).toBe('unsupported')
     if (result.status === 'unsupported') expect(result.error).toBeInstanceOf(TypeError)
     expect(dispose).toHaveBeenCalledTimes(1)
+  })
+
+  test('room lighting checks the granted sampled texture budget independently of samplers', () => {
+    const supports = (maxSampledTexturesPerShaderStage?: number) =>
+      supportsRoomProbes({
+        backend: {
+          device: { limits: { maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage: 16 } },
+        },
+      })
+    expect(supportsRoomProbes({})).toBe(false)
+    expect(supportsRoomProbes({ backend: { device: {} } })).toBe(true)
+    expect(supports()).toBe(true)
+    expect(supports(16)).toBe(false)
+    expect(supports(19)).toBe(false)
+    expect(supports(20)).toBe(true)
+    expect(supports(32)).toBe(true)
   })
 
   test('requests higher shader-stage texture and sampler limits up to 32 when supported', async () => {

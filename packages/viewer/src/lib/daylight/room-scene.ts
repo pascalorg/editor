@@ -1,10 +1,16 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  type DoorNode,
+  findLevelAncestorId,
+  getDoorOpeningSize,
   getLevelElevations,
   getStairFloorPlacedFootprints,
+  getWallCurveLength,
+  getWallTop,
   isOpenAirRoom,
   type MultiPolygon,
+  openingHostFacing,
   openPlanRoomGroups,
   queryNodes,
   type Ring,
@@ -12,11 +18,15 @@ import {
   union,
   useInteractive,
   useScene,
+  type WallNode,
+  type WindowNode,
+  wallSupportForNodes,
   type ZoneNode,
 } from '@pascal-app/core'
 import { Box3, Color, type Material, MathUtils, type Mesh, type Object3D, Vector3 } from 'three'
 import { materialEmissive, smoothstep, uniform, vec3 } from 'three/tsl'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
+import { CompilerStandIn } from '../../engine/compiler/stand-in'
 import { poseDoorMovingParts } from '../../systems/door/door-recipe'
 import { bakedLevelBaseY } from '../../systems/level/level-utils'
 import { poseWindowMovingParts } from '../../systems/window/window-pose'
@@ -24,7 +34,7 @@ import { isHighlight } from '../editor-highlight'
 import { setSurfaceRaycastLayers } from '../layers'
 import { PROCEDURAL_EMISSIVE_FLAG } from '../procedural-emission'
 import { heldReasons } from '../scene-visibility'
-import { documentRoomOpening } from './document-openings'
+import { documentRoomMatrix, documentRoomOpening } from './document-openings'
 import { DocumentWallCache } from './document-wall-cache'
 import { usesDocumentRoomGeometry } from './document-walls'
 import type { VerticalOpening } from './room-capture-bounds'
@@ -179,6 +189,19 @@ function liveLevels(): { ids: string[]; levels: MapLevel[] } {
   return { ids, levels }
 }
 
+// A finish on just one side of an opaque wall cannot transmit daylight.
+export function glazedFacade(wall: AnyNode | undefined): wall is WallNode {
+  if (!wall || !('frontSide' in wall) || wall.visible === false) return false
+  if (wall.frontSide !== 'exterior' && wall.backSide !== 'exterior') return false
+  const glass = (ref?: string) => /^library:preset-glass(?:-tinted|-frosted)?$/.test(ref ?? '')
+  return (
+    wall.wallType === 'curtain' ||
+    ((!wall.wallType || wall.wallType === 'standard') &&
+      glass(wall.slots?.a) &&
+      glass(wall.slots?.b))
+  )
+}
+
 /** The live parametric scene (registry + node data), or null while it has no zones. */
 export function liveRoomScene(virtualLampsOn: boolean): RoomSceneInput | null {
   const zoneIds = sceneRegistry.byType.zone
@@ -260,22 +283,52 @@ export function liveRoomScene(virtualLampsOn: boolean): RoomSceneInput | null {
     }
   }
 
-  const registered = new Set(sceneRegistry.nodes.values())
   const covers: RoomSceneInput['covers'] = []
   for (const [type, kind] of Object.entries(COVER_TYPES)) {
     for (const id of sceneRegistry.byType[type] ?? []) {
       const object = sceneRegistry.nodes.get(id)
-      if (object) covers.push({ object, kind })
+      if (!object) continue
+      const owner = findLevelAncestorId(id as AnyNodeId, nodes)
+      covers.push({ object, kind, levelIndex: levelIndex.get(owner ?? '') })
     }
   }
   const documentWalls = documentWallCache.read(nodes, ids)
+  const glazedWalls: RoomSceneInput['glazedWalls'] = documentWalls.filter(({ wall }) =>
+    glazedFacade(wall),
+  )
   const documentWallIds = new Set(documentWalls.map((wall) => wall.id))
   const walls: RoomSceneInput['walls'] = []
   for (const id of sceneRegistry.byType.wall ?? []) {
     if (documentWallIds.has(id)) continue
     const object = sceneRegistry.nodes.get(id)
     if (!object) continue
-    const wallLevel = levelIndex.get(nodes[id as AnyNodeId]?.parentId ?? '') ?? 0
+    const wall = nodes[id as AnyNodeId]
+    const wallLevel = levelIndex.get(wall?.parentId ?? '') ?? 0
+    // Curtain walls and walls with custom geometry use mesh obstruction tests. Their
+    // glazing still needs the wall's assembled frame and the spans of its hosted cuts.
+    if (glazedFacade(wall) && wall.parentId) {
+      const level = nodes[wall.parentId]
+      const length = getWallCurveLength(wall)
+      if (level && length > 0) {
+        const base = wallSupportForNodes(wall, nodes).elevation
+        const world = documentRoomMatrix(level, nodes)
+        const { elements: e } = world
+        const top = (t: number) => e[13] + getWallTop(wall, level.id, nodes, base, t)
+        const cuts = queryNodes<DoorNode | WindowNode>(nodes, { parentId: id, type: OPENING_TYPES })
+        glazedWalls.push({
+          wall,
+          levelIndex: wallLevel,
+          frame: [e[12], e[14], Math.atan2(e[8], e[0])],
+          bottom: e[13] + base,
+          top: [top(0), top(1)],
+          openings: cuts.map((opening) => {
+            const size = getDoorOpeningSize(opening)
+            const x = opening.position[0] - size.leafOffsetX * openingHostFacing(opening)
+            return { t0: (x - size.width / 2) / length, t1: (x + size.width / 2) / length }
+          }),
+        })
+      }
+    }
     const registered = new Set(
       queryNodes(nodes, { parentId: id }).map((child) => sceneRegistry.nodes.get(child.id)),
     )
@@ -319,6 +372,7 @@ export function liveRoomScene(virtualLampsOn: boolean): RoomSceneInput | null {
     covers,
     walls,
     documentWalls,
+    glazedWalls,
     openings,
     lamps: feedLamps(),
     virtualLampsOn,
@@ -361,8 +415,9 @@ export function bakedLevelObjects(root: Object3D | null): Object3D[] {
  * live level offsets or anything renders.
  */
 export function restRoomLevels(live: boolean, root: Object3D | null): () => void {
-  const elevations = live ? getLevelElevations(useScene.getState().nodes) : null
-  const ids = live ? liveLevels().ids : []
+  const { nodes } = useScene.getState()
+  const elevations = live ? getLevelElevations(nodes) : null
+  const ids = live ? queryNodes(nodes, { type: 'level' }).map((node) => node.id) : []
   const objects = live ? ids.map((id) => sceneRegistry.nodes.get(id)) : bakedLevelObjects(root)
   const moved: { object: Object3D; y: number }[] = []
   for (const [index, object] of objects.entries()) {
@@ -547,9 +602,11 @@ export function bakedRoomScene(root: Object3D, virtualLampsOn: boolean): RoomSce
   }
   const point = new Vector3()
   const verticalOpenings: VerticalOpening[] = []
-  for (const { object, kind } of covers) {
+  for (const cover of covers) {
+    const { object, kind } = cover
+    const { index, frame } = levelOf(object)
+    if (frame) cover.levelIndex = index
     if (kind === 'roof') continue
-    const { index } = levelOf(object)
     const level = levels.levels[index]
     const direction = kind === 'slab' ? -1 : 1
     if (
@@ -863,69 +920,142 @@ type OpeningGlassEntry = {
 }
 const openingGlassMeshes = new Map<Mesh, OpeningGlassEntry>()
 const openingGlassClones = new Map<Material, Material>()
+const fritGlassClones = new Map<Material, Material>()
+const facadePanes = new Map<Mesh, OpeningGlassEntry>()
 
-function isOpeningGlassCandidate(material: Material | undefined): material is Material {
-  return (
-    !!material &&
-    material.transparent === true &&
-    !(material as { isMeshPhysicalNodeMaterial?: boolean }).isMeshPhysicalNodeMaterial
-  )
+/** Wall cutaway can restore its visible palette after the daylight scan. Reapply only
+ * known glass replacements, leaving previews, hidden walls and new finishes alone. */
+export function presentFacadeGlass() {
+  for (const [mesh, entry] of facadePanes) {
+    if (mesh.material === entry.original) mesh.material = entry.installed
+  }
 }
 
-function getOpeningGlassClone(source: Material): Material {
+// A material override can replace the GLB name while retaining the facade slot.
+const FRIT = /(?:^|[ _-])frit(?:ted)?(?:$|[ _-])/i
+
+function isFrit(material: Material, slot: unknown) {
+  return FRIT.test(material.name) || (typeof slot === 'string' && FRIT.test(slot))
+}
+
+function getOpeningGlassClone(source: Material, frit: boolean): Material {
   if (source.userData.isOpeningGlass === true) return source
-  const existing = openingGlassClones.get(source)
+  const clones = frit ? fritGlassClones : openingGlassClones
+  const existing = clones.get(source)
   if (existing) return existing
   const clone = source.clone()
   clone.userData = { ...source.userData, isOpeningGlass: true }
+  // Some translucent ceramic frit bakes the sky into its emission. Replace
+  // that simulation only on the daylight clone. Retain non-emissive tints.
+  const pane = clone as MeshStandardNodeMaterial
+  if (frit && pane.emissive && pane.emissiveIntensity > 0 && pane.emissive.getHex() !== 0) {
+    pane.userData.daylightFrit = true
+    pane.emissive.set(0)
+    pane.roughness = 0.1
+  }
   clone.needsUpdate = true
-  openingGlassClones.set(source, clone)
+  clones.set(source, clone)
   return clone
 }
 
-function qualifiesAsOpeningGlass(
-  material: Material | undefined,
-  isGlassSlot: boolean,
-): material is Material {
+function qualifiesAsOpeningGlass(material: Material | undefined, slot: unknown, envelope: boolean) {
+  if (
+    !material?.transparent ||
+    material.userData.isWaterReflector ||
+    'isMeshPhysicalMaterial' in material ||
+    'isMeshPhysicalNodeMaterial' in material
+  )
+    return false
   return (
-    isOpeningGlassCandidate(material) &&
-    (isGlassSlot || material.userData.isGlass === true || /glass/i.test(material.name))
+    material.userData.isGlass === true ||
+    material.userData.isOpeningGlass === true ||
+    slot === 'glass' ||
+    isFrit(material, slot) ||
+    /glass/i.test(material.name) ||
+    (envelope &&
+      (slot === 'a' ||
+        slot === 'b' ||
+        /glazing/i.test(material.name) ||
+        (typeof slot === 'string' && /glass|glazing/i.test(slot))))
   )
 }
 
-/**
- * Mark only architectural opening panes (`window` / `door` roots) for tuned daylight glazing.
- * Shared materials (such as cached `library:preset-glass` also bound to interior vitrines,
- * furniture, or vehicles) are cloned once per source material rather than mutated in place, so
- * interior glass items keep their authored PBR appearance while opening panes share one shader.
- */
-export function syncOpeningGlassMaterials(openings: readonly RoomOpeningRoot[]): void {
+/** Keep envelope panels out of the room aperture list. Only rendered panes get the clone,
+ * so a shared preset on a vitrine or lift keeps its original shader. */
+export function syncOpeningGlassMaterials(openings?: readonly RoomOpeningRoot[]): void {
+  facadePanes.clear()
   const activeMeshes = new Set<Mesh>()
   const activeClones = new Set<Material>()
-  for (const opening of openings) {
-    opening.object.traverse((object) => {
-      const mesh = object as Mesh
-      if (!mesh.isMesh || !mesh.material) return
-      const isGlassSlot = mesh.userData.slotId === 'glass'
-      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-      if (!materials.some((m) => qualifiesAsOpeningGlass(m, isGlassSlot))) return
+  const install = (mesh: Mesh, slots: unknown, envelope: boolean) => {
+    if (!mesh.material || activeMeshes.has(mesh)) return
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+    const slot = (i: number) => (Array.isArray(slots) ? slots[i] : slots)
+    const pane = (material: Material, i: number) =>
+      qualifiesAsOpeningGlass(material, slot(i), envelope)
+    if (!materials.some(pane)) return
 
-      activeMeshes.add(mesh)
-      const prev = openingGlassMeshes.get(mesh)
-      if (prev && materialsMatch(mesh.material, prev.installed)) {
-        const installedList = Array.isArray(prev.installed) ? prev.installed : [prev.installed]
-        for (const mat of installedList) activeClones.add(mat)
-        return
+    activeMeshes.add(mesh)
+    const prev = openingGlassMeshes.get(mesh)
+    if (prev && materialsMatch(mesh.material, prev.installed)) {
+      if (envelope) facadePanes.set(mesh, prev)
+      for (const mat of materials) activeClones.add(mat)
+      return
+    }
+
+    const next = materials.map((material, i) =>
+      pane(material, i) ? getOpeningGlassClone(material, isFrit(material, slot(i))) : material,
+    )
+    for (const mat of next) activeClones.add(mat)
+    if (next.every((material, i) => material === materials[i])) return
+    const installed = Array.isArray(mesh.material) ? next : next[0]!
+    const entry = { original: mesh.material, installed }
+    openingGlassMeshes.set(mesh, entry)
+    if (envelope) facadePanes.set(mesh, entry)
+    mesh.material = installed
+  }
+  const visit = (root: Object3D, envelope: boolean) => {
+    if (root instanceof CompilerStandIn) {
+      // Transparent pages are single-owner. Traversing the stand-in would materialize
+      // picking proxies and a proxy material write would split each slot into a new draw.
+      const { identity, pages } = root.compiler
+      for (const key of identity.nodes.get(root.nodeId) ?? []) {
+        const slot = identity.slots.get(key)
+        if (!slot?.primitive.material.transparent) continue
+        const mesh = pages.get(slot.pageId)?.mesh
+        const { part } = slot.primitive
+        if (mesh) install(mesh, part.metadata?.slotId ?? part.materialSlot, envelope)
       }
-
-      const next = materials.map((material) =>
-        qualifiesAsOpeningGlass(material, isGlassSlot) ? getOpeningGlassClone(material) : material,
-      )
-      for (const mat of next) activeClones.add(mat)
-      const installed = Array.isArray(mesh.material) ? next : next[0]!
-      openingGlassMeshes.set(mesh, { original: mesh.material, installed })
-      mesh.material = installed
-    })
+      return
+    }
+    if ((root as Mesh).isMesh) install(root as Mesh, root.userData.slotId, envelope)
+    for (const child of root.children) {
+      if (child.userData.nodeId && sceneRegistry.nodes.get(child.userData.nodeId) === child)
+        continue
+      visit(child, envelope)
+    }
+  }
+  const visitRegistered = (id: string, envelope = false) => {
+    const root = sceneRegistry.nodes.get(id)
+    if (root) visit(root, envelope)
+    return root
+  }
+  if (openings) {
+    for (const opening of openings) {
+      // Lazy document getters create CPU-only bounds. Standalone and baked
+      // openings carry their rendered mesh directly when there is no registry entry.
+      if (visitRegistered(opening.id)) continue
+      if (!Object.getOwnPropertyDescriptor(opening, 'object')?.get) visit(opening.object, false)
+    }
+  } else {
+    for (const kind of OPENING_TYPES)
+      for (const id of sceneRegistry.byType[kind] ?? []) visitRegistered(id)
+  }
+  const { nodes } = useScene.getState()
+  for (const wall of queryNodes<WallNode>(nodes, { type: 'wall' })) {
+    if (glazedFacade(wall)) visitRegistered(wall.id, true)
+  }
+  for (const item of queryNodes(nodes, { type: 'item' })) {
+    if ('transversal' in item && item.transversal === 'envelope') visitRegistered(item.id, true)
   }
 
   for (const [mesh, entry] of openingGlassMeshes) {
@@ -934,10 +1064,12 @@ export function syncOpeningGlassMaterials(openings: readonly RoomOpeningRoot[]):
     openingGlassMeshes.delete(mesh)
   }
 
-  for (const [source, clone] of openingGlassClones) {
-    if (activeClones.has(clone)) continue
-    clone.dispose()
-    openingGlassClones.delete(source)
+  for (const clones of [openingGlassClones, fritGlassClones]) {
+    for (const [source, clone] of clones) {
+      if (activeClones.has(clone)) continue
+      clone.dispose()
+      clones.delete(source)
+    }
   }
 }
 
@@ -947,6 +1079,9 @@ export function restoreOpeningGlassMaterials(): void {
     if (materialsMatch(mesh.material, entry.installed)) mesh.material = entry.original
   }
   openingGlassMeshes.clear()
-  for (const clone of openingGlassClones.values()) clone.dispose()
-  openingGlassClones.clear()
+  facadePanes.clear()
+  for (const clones of [openingGlassClones, fritGlassClones]) {
+    for (const clone of clones.values()) clone.dispose()
+    clones.clear()
+  }
 }

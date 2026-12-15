@@ -1084,7 +1084,7 @@ export * from './registry'
 // reachable from server-safe graphs (schema → spatial grid → registry)
 // and must stay free of React imports.
 export { useRegistryVersion } from './registry/use-registry-version'
-export { nodeQueryOrder, queryNodes } from './runtime/node-queries'
+export { isImmutableNodeRecord, nodeQueryOrder, queryNodes } from './runtime/node-queries'
 export { changedNodeKeys, editRecord } from './runtime/record-edits'
 export * from './schema'
 export { Binding, PlanBinding, Reference } from './schema/intent'

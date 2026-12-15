@@ -1,10 +1,12 @@
 import { expect, test } from 'bun:test'
 import { sceneRegistry, useScene } from '@pascal-app/core'
-import { Group, Mesh, MeshStandardMaterial } from 'three'
+import { BoxGeometry, Group, Matrix4, Mesh, MeshStandardMaterial } from 'three'
+import { RenderCompiler } from '../../engine/compiler/render-compiler'
 import { cloneWithProceduralEmission, setProceduralEmission } from '../procedural-emission'
 import { hideFromScene } from '../scene-visibility'
 import {
   lampFeeds,
+  presentFacadeGlass,
   restoreLampEmitters,
   restoreOpeningGlassMaterials,
   syncLampEmitters,
@@ -209,5 +211,135 @@ test('syncLampEmitters preserves the installed material across ON -> OFF -> ON -
     source.dispose()
     glow.dispose()
     unlitNonProcedural.dispose()
+  }
+})
+
+test('document windows use the current registry pane without reading temporary bounds', () => {
+  const id = 'window_bounds'
+  const source = new MeshStandardMaterial({ transparent: true })
+  const a = new Mesh(undefined, source)
+  const b = new Mesh(undefined, source)
+  a.userData.slotId = b.userData.slotId = 'glass'
+  const opening = {
+    id,
+    kind: 'window' as const,
+    get object(): Group {
+      throw new Error('forced CPU bounds')
+    },
+  }
+  try {
+    syncOpeningGlassMaterials([opening])
+    sceneRegistry.nodes.set(id, a)
+    syncOpeningGlassMaterials([opening])
+    const clone = a.material
+    expect(clone.userData.isOpeningGlass).toBe(true)
+    sceneRegistry.nodes.set(id, b)
+    syncOpeningGlassMaterials([opening])
+    expect(a.material).toBe(source)
+    expect(b.material).toBe(clone)
+    restoreOpeningGlassMaterials()
+    expect(b.material).toBe(source)
+  } finally {
+    sceneRegistry.nodes.delete(id)
+    restoreOpeningGlassMaterials()
+    source.dispose()
+  }
+})
+
+test('lazy document windows tune the rendered compiler page without creating pick proxies', () => {
+  const compiler = new RenderCompiler(new Group())
+  const disconnect = compiler.connectRegistry(sceneRegistry)
+  const revision = { epoch: 'glass', sequence: 1 }
+  const id = 'window_compiled'
+  const geometry = new BoxGeometry()
+  const material = new MeshStandardMaterial({ transparent: true, opacity: 0.28 })
+  try {
+    compiler.expectRevision(revision)
+    compiler.apply({
+      revision,
+      upsert: [
+        {
+          key: id,
+          address: id,
+          nodeId: id,
+          storeyId: 'level_suite',
+          geometryHash: 'glass',
+          material,
+          matrix: new Matrix4(),
+          part: {
+            partId: 'panel',
+            materialSlot: 'glass',
+            positions: geometry.attributes.position!.array as Float32Array,
+            normals: geometry.attributes.normal!.array as Float32Array,
+            indices: geometry.index!.array as Uint16Array,
+            bounds: [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5],
+          },
+        },
+      ],
+    })
+    const page = [...compiler.pages.values()][0]!.mesh
+    const standIn = sceneRegistry.nodes.get(id)!
+    syncOpeningGlassMaterials([
+      {
+        id,
+        kind: 'window',
+        get object(): Group {
+          throw new Error('forced CPU bounds')
+        },
+      },
+    ])
+    expect(page.visible).toBe(true)
+    expect(page.material).not.toBe(material)
+    expect((page.material as MeshStandardMaterial).userData.isOpeningGlass).toBe(true)
+    expect(standIn.children).toHaveLength(0)
+    expect(page.parent!.children).toHaveLength(1)
+    restoreOpeningGlassMaterials()
+    expect(page.material).toBe(material)
+  } finally {
+    restoreOpeningGlassMaterials()
+    compiler.clear()
+    disconnect()
+    geometry.dispose()
+    material.dispose()
+  }
+})
+
+test('wall cutaway can restore a visible palette without losing daylight glass or overriding a preview', () => {
+  const id = 'wall_glazed'
+  const previous = useScene.getState()
+  const glass = new MeshStandardMaterial({ transparent: true, name: 'glass' })
+  const original = [glass, glass]
+  const wall = new Mesh(undefined, original)
+  const preview = [new MeshStandardMaterial()]
+  sceneRegistry.nodes.set(id, wall)
+  useScene.setState({
+    nodes: {
+      [id]: {
+        id,
+        type: 'wall',
+        frontSide: 'exterior',
+        slots: { a: 'library:preset-glass', b: 'library:preset-glass' },
+      },
+    },
+  } as never)
+  try {
+    syncOpeningGlassMaterials([])
+    const installed = wall.material
+    expect(installed[0]!.userData.isOpeningGlass).toBe(true)
+    wall.material = preview
+    presentFacadeGlass()
+    expect(wall.material).toBe(preview)
+    wall.material = original
+    presentFacadeGlass()
+    expect(wall.material).toBe(installed)
+    restoreOpeningGlassMaterials()
+    presentFacadeGlass()
+    expect(wall.material).toBe(original)
+  } finally {
+    restoreOpeningGlassMaterials()
+    sceneRegistry.nodes.delete(id)
+    useScene.setState(previous, true)
+    glass.dispose()
+    preview[0]!.dispose()
   }
 })

@@ -127,7 +127,9 @@ export function hasCustomGlassStyle(material: {
   opacity?: number
   roughness?: number
   metalness?: number
+  userData?: { daylightFrit?: boolean }
 }): boolean {
+  if (material.userData?.daylightFrit) return false
   const c = material.color
   const lum = c ? 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b : 1
   return (
@@ -232,7 +234,7 @@ function tunedOpeningGlassNodes(material: HookedMaterial) {
     .mul(float(1).add(u.windowEmit.mul(1.8)))
     .mul(variation)
     .mul(mix(1.0, 0.35, fresnel))
-    .mul(mix(0.25, 1.0, u.cameraOutside))
+    .mul(u.cameraOutside)
     .mul(mix(0.4, 1, far))
   if (hasCustomGlassStyle(material)) {
     const baseOp = clamp(materialOpacity, 0.05, 1)
@@ -246,20 +248,16 @@ function tunedOpeningGlassNodes(material: HookedMaterial) {
       opacityNode: clamp(baseOp.add(fresnel.mul(0.24)), 0, 0.94),
     }
   }
-  if (smooth) {
-    return {
-      colorNode: u.glassTint,
-      roughnessNode: float(0.025),
-      metalnessNode: float(0),
-      opacityNode: clamp(u.glassOpacity.add(far.mul(0.18)).add(fresnel.mul(0.55)), 0, 0.94),
-      emissiveNode: tint.mul(strength).mul(0.9),
-    }
-  }
+  // Distance haze is an exterior cue. Indoors even a long sightline should
+  // transmit the scene behind the pane, with only a weak grazing reflection.
+  const opacity = u.glassOpacity
+    .add(far.mul(0.18).mul(u.cameraOutside))
+    .add(fresnel.mul(mix(0.12, 0.55, u.cameraOutside)))
   return {
     colorNode: u.glassTint,
-    roughnessNode: float(0.04),
+    roughnessNode: float(0.025),
     metalnessNode: float(0),
-    opacityNode: clamp(u.glassOpacity.add(far.mul(0.18)).add(fresnel.mul(0.7)), 0, 0.72),
+    opacityNode: clamp(opacity, 0, 0.94),
     emissiveNode: tint.mul(strength).mul(0.9),
   }
 }
@@ -296,20 +294,17 @@ function tunedInteriorGlassNodes(material: HookedMaterial) {
 export class DaylightRoomEnvironmentNode extends EnvironmentNode {
   private readonly skyEnclosure: any
   private readonly localSpecular: any
-  private readonly specularBoost: number
 
   constructor(
     envNode: any,
     skyEnclosure: any,
     localSpecular: any = null,
-    specularBoost = 1,
     private readonly localClearcoat: any = localSpecular,
     private readonly localProbe: ((rad: any, clearcoat: any) => void) | null = null,
   ) {
     super(envNode)
     this.skyEnclosure = skyEnclosure
     this.localSpecular = localSpecular
-    this.specularBoost = specularBoost
   }
 
   override setup(builder: NodeBuilder) {
@@ -340,17 +335,14 @@ export class DaylightRoomEnvironmentNode extends EnvironmentNode {
       } else {
         sampleSky()
       }
-      const boost = this.specularBoost !== 1 ? float(this.specularBoost) : null
-      const boostedRad = boost ? skyRad.mul(boost) : skyRad
-      const boostedClearcoat = skyClearcoat && boost ? skyClearcoat.mul(boost) : skyClearcoat
       if (this.skyEnclosure) {
-        prevRad.addAssign(boostedRad.mul(this.skyEnclosure))
+        prevRad.addAssign(skyRad.mul(this.skyEnclosure))
         prevIrr.addAssign(skyIrr.mul(this.skyEnclosure))
-        if (boostedClearcoat) prevClearcoat.addAssign(boostedClearcoat.mul(this.skyEnclosure))
+        if (skyClearcoat) prevClearcoat.addAssign(skyClearcoat.mul(this.skyEnclosure))
       } else {
-        prevRad.addAssign(boostedRad)
+        prevRad.addAssign(skyRad)
         prevIrr.addAssign(skyIrr)
-        if (boostedClearcoat) prevClearcoat.addAssign(boostedClearcoat)
+        if (skyClearcoat) prevClearcoat.addAssign(skyClearcoat)
       }
     }
 
@@ -419,11 +411,7 @@ export function installDaylightMaterialHooks(): void {
     const ctx = builder.context as any
     const skyEnclosure = ctx.getSkyEnclosure?.(builder) ?? null
     const localSpecular = ctx.getRoomSpecular?.(builder) ?? null
-    const isReflectiveOpening =
-      classifyDaylightGlass(this, (builder as any).object) === 'opening' &&
-      (this.roughness ?? 0.1) <= 0.25
-    const specularBoost = isReflectiveOpening ? 1.55 : 1
-    if (!skyEnclosure && !localSpecular && specularBoost === 1) {
+    if (!skyEnclosure && !localSpecular) {
       return setupEnvironment.call(this, builder)
     }
     const baseEnv = setupEnvironment.call(this, builder) as EnvironmentNode | null
@@ -431,10 +419,9 @@ export function installDaylightMaterialHooks(): void {
       ? (baseEnv as any).envNode
       : ((builder as any).environmentNode ?? null)
     if (!rawEnvNode && !localSpecular) return baseEnv
-    if (!localSpecular)
-      return new DaylightRoomEnvironmentNode(rawEnvNode, skyEnclosure, null, specularBoost)
+    if (!localSpecular) return new DaylightRoomEnvironmentNode(rawEnvNode, skyEnclosure)
     if (ctx.roomProbesEnabled === false)
-      return new DaylightRoomEnvironmentNode(rawEnvNode, skyEnclosure, localSpecular, specularBoost)
+      return new DaylightRoomEnvironmentNode(rawEnvNode, skyEnclosure, localSpecular)
     const probes = roomProbeBindings(builder.renderer)
     const room = ctx.getProbeRoom?.(builder) ?? daylightRooms.probeRoomNode()
     const outsideMask = ctx.getOutsideMask?.(builder) ?? daylightRooms.exteriorMaskNode(room)
@@ -443,7 +430,6 @@ export function installDaylightMaterialHooks(): void {
       rawEnvNode,
       skyEnclosure,
       null,
-      specularBoost,
       null,
       (rad, clearcoat) => {
         probes.addRadiance(

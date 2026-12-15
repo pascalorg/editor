@@ -172,15 +172,24 @@ test('move, hide, show, and undo on an instanced item preserve stable slot indic
   expect(readVisibleX(preTailRejoin)).toEqual([2, 3])
   tailRejoinSpy.mockRestore()
 
-  // Move i0 and rejoin -> swaps InstancedMesh cleanly at same capacity for zero-velocity reveal, 0 overflow rebuilds.
+  // The renderer uploads the current data and retains a private clone for velocity.
+  inst.instanceMatrix.clearUpdateRanges()
+  const snapshot = inst.instanceMatrix.clone()
+  const previous = inst.instanceMatrix.clone()
+  previous.array.set(inst.instanceMatrix.array)
+  previous.version = inst.instanceMatrix.version
   const prevMesh = inst
   const prevDispose = spyOn(prevMesh, 'dispose')
   c0.entries[0]!.matrixInLevel = new Matrix4().makeTranslation(10, 0, 0)
   store.join([c0], 2)
   inst = root.children[0] as InstancedMesh & { instanceCount: number }
-  expect(inst).not.toBe(prevMesh)
-  expect(prevDispose).toHaveBeenCalledTimes(1)
-  expect(inst.instanceMatrix.updateRanges).toHaveLength(0)
+  expect(inst).toBe(prevMesh)
+  expect(prevDispose).not.toHaveBeenCalled()
+  expect(inst.instanceMatrix.updateRanges).toEqual([{ start: 0, count: 16 }])
+  expect(previous.updateRanges).toEqual(inst.instanceMatrix.updateRanges)
+  expect(previous.array).toEqual(inst.instanceMatrix.array)
+  expect(previous.version).toBe(inst.instanceMatrix.version)
+  expect(snapshot.array[0]).toBe(0)
   expect(inst.count).toBe(3)
   expect(inst.instanceCount).toBe(3)
   expect(readSlot(inst, 0)).toEqual({ x: 10, scaleSum: 3 })
@@ -189,7 +198,7 @@ test('move, hide, show, and undo on an instanced item preserve stable slot indic
   expect(inst.boundingBox!.max.x).toBeCloseTo(10.5, 4)
   expect(store.stats().overflowRebuilds).toBe(0)
 
-  // Undo move -> 1 swap-free write on release + clean swap on show, still 0 overflow rebuilds.
+  // Undo the move without invalidating the other slots.
   store.release('i0')
   store.flushReleases()
   c0.entries[0]!.matrixInLevel = new Matrix4().makeTranslation(1, 0, 0)
@@ -233,10 +242,12 @@ test('x-ray visibility hides and restores instanced subsets without overflowing 
   expect(inst.count).toBe(0)
   expect(inst.userData.visibleSlices).toBe(0)
 
-  // Subset reveal (b0..b2 at slots 3..5) swaps cleanly for zero velocity while keeping slots 0..2 zero-scaled.
+  // Subset reveal keeps slots 0..2 zero-scaled.
+  const grown = inst
   store.setVisibility((id) => id.startsWith('b'))
   inst = root.children[0] as InstancedMesh & { instanceCount: number }
   expect(inst.count).toBe(6)
+  expect(inst).toBe(grown)
   expect(inst.userData.visibleSlices).toBe(3)
   expect(inst.visible).toBe(true)
   const m = new Matrix4()
@@ -260,7 +271,7 @@ test('x-ray visibility hides and restores instanced subsets without overflowing 
   store.disposeAll()
 })
 
-test('mirrored transforms and tangent attributes route to merged while unmirrored peers stay instanced', () => {
+test('repeated tangent geometry stays instanced while mirrored transforms route to merged', () => {
   const root = new Group()
   const material = new MeshBasicMaterial()
   const store = new NodeBatchStore(() => root)
@@ -274,9 +285,7 @@ test('mirrored transforms and tangent attributes route to merged while unmirrore
     new Matrix4().makeScale(-1, 1, 1).setPosition(5, 0, 0),
   )
   const tangentGeo = heavyGeometry()
-  const tanData = new Float32Array(tangentGeo.getAttribute('position')!.count * 4)
-  tanData.fill(1)
-  tangentGeo.setAttribute('tangent', new BufferAttribute(tanData, 4))
+  tangentGeo.computeTangents()
   const tan0 = makeCandidate('tan_0', tangentGeo, material)
   const tan1 = makeCandidate('tan_1', tangentGeo, material, new Matrix4().makeTranslation(3, 0, 0))
 
@@ -296,11 +305,14 @@ test('mirrored transforms and tangent attributes route to merged while unmirrore
   const merged = root.children.filter(
     (c): c is Mesh => !(c as InstancedMesh).isInstancedMesh,
   ) as Array<Mesh & { instanceCount: number }>
-  expect(inst).toHaveLength(1)
-  expect(inst[0]!.count).toBe(2)
-  // Mirrored shares attribute signature without tangent; tangentGeo forms its own merged attribute signature bucket.
-  expect(merged).toHaveLength(2)
-  expect(merged.map((m) => m.instanceCount).sort()).toEqual([2, 2])
+  expect(inst).toHaveLength(2)
+  expect(inst.map((m) => m.count)).toEqual([2, 2])
+  const tangentBatch = inst.find((m) => m.geometry === tangentGeo)!
+  expect(tangentBatch.geometry.getAttribute('tangent')).toBe(tangentGeo.getAttribute('tangent'))
+  expect(inst.some((m) => m.geometry === shared)).toBe(true)
+  expect(merged).toHaveLength(1)
+  expect(merged[0]!.instanceCount).toBe(2)
+  expect(merged[0]!.geometry.hasAttribute('tangent')).toBe(false)
   store.disposeAll()
 })
 
@@ -577,6 +589,7 @@ test('instanced capacity growth swaps InstancedMesh cleanly and rolls back alloc
     const initialMesh = root.children[0] as InstancedMesh & {
       instanceCount: number
     }
+    initialMesh.layers.set(7)
     const oldDispose = spyOn(initialMesh, 'dispose')
 
     // Allocation failure during growth preserves the live initial InstancedMesh untouched.
@@ -600,6 +613,7 @@ test('instanced capacity growth swaps InstancedMesh cleanly and rolls back alloc
       instanceCount: number
     }
     expect(grownMesh).not.toBe(initialMesh)
+    expect(grownMesh.layers.mask).toBe(1 << 7)
     expect(oldDispose).toHaveBeenCalledTimes(1)
     expect(grownMesh.count).toBe(3)
     expect(grownMesh.instanceCount).toBe(3)
@@ -609,6 +623,41 @@ test('instanced capacity growth swaps InstancedMesh cleanly and rolls back alloc
     store.disposeAll()
     shared.dispose()
   }
+})
+
+test('streaming into spare capacity updates only the new slot and its velocity history', () => {
+  const root = new Group()
+  const material = new MeshBasicMaterial()
+  const geometry = heavyGeometry()
+  const store = new NodeBatchStore(() => root)
+  const make = (i: number) =>
+    makeCandidate(`item_${i}`, geometry, material, new Matrix4().makeTranslation(i + 0.1, 0, 0))
+  store.join([make(0), make(1)], 2)
+  store.join([make(2)], 2)
+  const mesh = root.children[0] as InstancedMesh
+  const previous = mesh.instanceMatrix.clone()
+  previous.array.set(mesh.instanceMatrix.array)
+  const original = mesh.instanceMatrix.array.slice(0, 48)
+  store.join([make(3)], 2)
+  expect(root.children[0]).toBe(mesh)
+  expect(mesh.instanceMatrix.updateRanges).toEqual([{ start: 48, count: 16 }])
+  expect(mesh.instanceMatrix.array.slice(0, 48)).toEqual(original)
+  expect(mesh.instanceMatrix.array[60]).toBe(Math.fround(3.1))
+  expect(previous.updateRanges).toEqual(mesh.instanceMatrix.updateRanges)
+  expect(previous.array).toEqual(mesh.instanceMatrix.array)
+
+  for (const visible of [false, true]) {
+    mesh.instanceMatrix.clearUpdateRanges()
+    previous.clearUpdateRanges()
+    store.setVisibility(visible ? null : (id) => id !== 'item_1')
+    expect(root.children[0]).toBe(mesh)
+    expect(mesh.instanceMatrix.updateRanges).toEqual([{ start: 16, count: 16 }])
+    expect(mesh.instanceMatrix.array[16]).toBe(visible ? 1 : 0)
+    expect(previous.array).toEqual(mesh.instanceMatrix.array)
+    expect(previous.updateRanges).toEqual(mesh.instanceMatrix.updateRanges)
+  }
+  expect(store.stats().overflowRebuilds).toBe(1)
+  store.disposeAll()
 })
 
 test('10k concentrated single-level single-material repeated furniture joins with zero spills under default 64 MiB cap', () => {
@@ -939,20 +988,23 @@ test('unmoved tail slot with fractional Float64 matrix avoids GPU uploads and sw
   expect(inst.count).toBe(3)
   expect(rangeSpy).toHaveBeenCalledTimes(0)
 
-  // A real 1 cm move on the tail slot triggers a velocity-clean swap.
-  rangeSpy.mockRestore()
+  // A real 1 cm move on the tail slot uploads exactly that matrix.
   store.release('s2')
   store.flushReleases()
   const movedMatrix = fractionalMatrix.clone()
   movedMatrix.elements[12] += 0.01
   store.join([makeCandidate('s2', g, material, movedMatrix)], 2)
-  expect(root.children[0]).not.toBe(inst)
+  expect(root.children[0]).toBe(inst)
+  expect(rangeSpy).toHaveBeenCalledTimes(1)
+  expect(rangeSpy).toHaveBeenCalledWith(32, 16)
+  expect(inst.instanceMatrix.array[44]).toBe(Math.fround(movedMatrix.elements[12]!))
+  rangeSpy.mockRestore()
 
   store.disposeAll()
   g.dispose()
 })
 
-test('large-coordinate 1.5625 cm tail move updates matrix and swaps InstancedMesh across visible and hidden rejoin', () => {
+test('large-coordinate 1.5625 cm tail move updates the same InstancedMesh across visible and hidden rejoin', () => {
   for (const hiddenJoin of [false, true]) {
     const root = new Group()
     const material = new MeshBasicMaterial()
@@ -978,7 +1030,7 @@ test('large-coordinate 1.5625 cm tail move updates matrix and swaps InstancedMes
     if (hiddenJoin) store.setVisibility(() => true)
 
     const afterMesh = root.children[0] as InstancedMesh
-    expect(afterMesh).not.toBe(beforeMesh)
+    expect(afterMesh).toBe(beforeMesh)
     expect(afterMesh.instanceMatrix.array[2 * 16 + 12]).toBe(expectedX)
 
     store.disposeAll()
@@ -1106,7 +1158,7 @@ test('instanced slot bounds cover Float32 cancellation error when rotation cance
   g.dispose()
 })
 
-test('hidden tail slot with sub-1e-10 rotation updates GPU matrix and swaps cleanly on rejoin and show', () => {
+test('hidden tail slot with sub-1e-10 rotation updates the GPU matrix in place on rejoin and show', () => {
   const root = new Group()
   const material = new MeshBasicMaterial()
   const store = new NodeBatchStore(() => root)
@@ -1127,7 +1179,7 @@ test('hidden tail slot with sub-1e-10 rotation updates GPU matrix and swaps clea
   store.setVisibility(() => true)
 
   const meshAfter = root.children[0] as InstancedMesh
-  expect(meshAfter).not.toBe(meshBefore)
+  expect(meshAfter).toBe(meshBefore)
   expect(meshAfter.instanceMatrix.array[16 + 8]).toBe(Math.fround(rotated.elements[8]!))
   expect(meshAfter.instanceMatrix.array[16 + 8]).not.toBe(0)
 

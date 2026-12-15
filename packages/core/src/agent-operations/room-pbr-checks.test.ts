@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test'
-import { type AnyNode, ColumnNode, type SceneMaterial, SlabNode } from '../schema'
+import { type AnyNode, ColumnNode, SceneMaterial, SlabNode } from '../schema'
 import { house, PAINT, PARQUET } from './__fixtures__/room-check-scenes'
-import { type PbrCheckCode, roomPbrCheckIssues } from './room-pbr-checks'
+import { type PbrCheckCode, roomLightingIssues, roomPbrCheckIssues } from './room-pbr-checks'
+import { readRooms } from './room-readings'
 import type { SceneNodes } from './types'
 import { verifyScene } from './verify-scene'
 import './room-pbr-checks'
@@ -224,6 +225,137 @@ describe('room-pbr-checks', () => {
     expect(codesOf(s)).toEqual(['script_all_flat_materials'])
   })
 
+  test('a mapped finish in another slot cannot hide missing textile sheen', () => {
+    const s = makeCleanScene()
+    const table = s.nodes.item_table
+    table.source.manifest.slots = [{ id: 'seat', label: 'Velvet upholstery' }, { id: 'frame' }]
+    table.slots = { seat: 'scene:mat_seat', frame: PARQUET }
+    const props = { sheen: 0.8, sheenRoughness: 0.65, sheenColor: '#c59182' }
+    const audit = (properties: Record<string, unknown>) => {
+      s.materials.mat_seat = SceneMaterial.parse({
+        id: 'mat_seat',
+        name: 'Crimson',
+        material: { texture: { url: '/weave.jpg' }, properties },
+      })
+      return roomPbrCheckIssues(cleanNodes(s), { materials: s.materials })
+    }
+    expect(audit({ ...props, sheenRoughness: undefined })).toMatchObject([
+      {
+        type: 'script_textile_missing_sheen',
+        severity: 'warning',
+        nodeIds: [table.id],
+        details: { slots: [{ slot: 'seat', missing: ['sheenRoughness'] }] },
+      },
+    ])
+    for (const invalid of [{ sheen: 0 }, { sheenColor: ' ' }, { sheenColor: '#000000' }]) {
+      expect(audit({ ...props, ...invalid })[0]?.type).toBe('script_textile_missing_sheen')
+    }
+    expect(audit(props)).toEqual([])
+  })
+
+  test('single-slot rugs and scene textile names count, opaque refs and unrelated words do not', () => {
+    const s = makeCleanScene()
+    const table = s.nodes.item_table
+    table.source.manifest.slots = [{ id: 'field' }]
+    table.slots = { field: 'scene:mat_field' }
+    s.materials.mat_field = SceneMaterial.parse({
+      id: 'mat_field',
+      name: 'Silk damask',
+      material: { properties: { color: '#b18873', roughness: 0.9 } },
+    })
+    expect(codesOf(s)).toEqual(['script_textile_missing_sheen'])
+    s.materials.mat_field.name = 'Sienna'
+    table.name = 'Eight-point carpet'
+    expect(codesOf(s)).toEqual(['script_textile_missing_sheen'])
+    table.name = 'Corrugated metal curtain wall'
+    expect(codesOf(s)).toEqual([])
+    table.slots = { field: 'library:mtl_unknown' }
+    table.source.manifest.slots[0].label = 'Curtain'
+    expect(codesOf(s)).toEqual([])
+    table.slots.field = 'scene:mat_field'
+    expect(roomPbrCheckIssues(cleanNodes(s))).toEqual([])
+    table.visible = false
+    expect(codesOf(s)).toEqual([])
+  })
+
+  test('paper and leather do not become cloth from a substitute texture or a slot name', () => {
+    const s = makeCleanScene()
+    s.nodes.item_table.source.manifest.slots = [{ id: 'paper' }, { id: 'upholstery' }]
+    s.nodes.item_table.slots = {
+      paper: 'library:fabric-fabric008',
+      upholstery: 'library:leather-leather005',
+    }
+    expect(codesOf(s)).toEqual([])
+  })
+
+  test('enclosed accommodation zones need a wall finish even without a separate floor plate', () => {
+    const s = makeCleanScene()
+    const zone = s.nodes[s.nodes.__refs.zoneId]
+    Object.assign(zone, {
+      name: 'Guest Bedroom',
+      hasFloor: false,
+      enclosureStatus: 'enclosed',
+      wallMaterial: ' ',
+    })
+    const wallIssue = () =>
+      roomPbrCheckIssues(cleanNodes(s), { materials: s.materials }).find(
+        (i) => i.type === 'room_wall_material_unset',
+      )
+    expect(wallIssue()).toMatchObject({ severity: 'warning', nodeIds: [zone.id] })
+    zone.wallMaterial = PAINT
+    expect(wallIssue()).toBeUndefined()
+    delete zone.wallMaterial
+    zone.wallOverrides = zone.boundaryWallIds.map((wallId: string) => ({
+      wallId,
+      face: 'a',
+      finish: PAINT,
+    }))
+    expect(wallIssue()).toBeUndefined()
+    zone.wallOverrides.pop()
+    expect(wallIssue()?.nodeIds).toEqual([zone.id])
+    for (const change of [
+      { visible: false },
+      { name: 'Suite Bathroom' },
+      { name: 'Suite • Reading Alcove' },
+      { spaceRole: 'generic' },
+      { enclosureStatus: 'open' },
+      { roomType: 'porch' },
+    ]) {
+      s.nodes[zone.id] = { ...zone, ...change }
+      expect(wallIssue()).toBeUndefined()
+    }
+  })
+
+  test('Zone.wallMaterial enters the scalar PBR audit, including wall-only references', () => {
+    const s = makeCleanScene()
+    const zone = s.nodes[s.nodes.__refs.zoneId]
+    zone.wallMaterial = 'scene:mat_wall'
+    s.materials.mat_wall = SceneMaterial.parse({
+      id: 'mat_wall',
+      name: 'White plaster',
+      material: { properties: { color: '#ffffff', roughness: 0.8 } },
+    })
+    expect(roomPbrCheckIssues(cleanNodes(s), { materials: s.materials })).toMatchObject([
+      { type: 'material_unphysical_pbr', nodeIds: [zone.id] },
+    ])
+  })
+
+  test('per-face wall overrides enter the PBR audit even with a physical wall default', () => {
+    const s = makeCleanScene()
+    const zone = s.nodes[s.nodes.__refs.zoneId]
+    zone.wallOverrides = [
+      { wallId: s.nodes.__refs.northWallId, face: 'a', finish: 'scene:mat_white' },
+    ]
+    s.materials.mat_white = SceneMaterial.parse({
+      id: 'mat_white',
+      name: 'White plaster',
+      material: { properties: { color: '#ffffff', roughness: 0.8 } },
+    })
+    expect(roomPbrCheckIssues(cleanNodes(s), { materials: s.materials })).toMatchObject([
+      { type: 'material_unphysical_pbr', nodeIds: [zone.id] },
+    ])
+  })
+
   test('M08: interior item with default preset-glass triggers script_interior_glass_hijack', () => {
     const s = makeCleanScene()
     const { levelId } = s.nodes.__refs
@@ -290,6 +422,24 @@ describe('room-pbr-checks', () => {
       slots: { glass: 'library:preset-glass' },
     }
     expect(codesOf(s)).toEqual([])
+  })
+
+  test('checking more unlit rooms does not rescan the node record for openings', () => {
+    const { nodes } = house(...Array.from({ length: 10 }, (_, i) => ({ name: `Bedroom ${i}` })))
+    const rooms = readRooms(nodes)
+    let scans = 0
+    const tracked = new Proxy(nodes, {
+      ownKeys(record) {
+        scans++
+        return Reflect.ownKeys(record)
+      },
+    })
+    roomLightingIssues(tracked, rooms.slice(0, 1))
+    const oneRoom = scans
+    scans = 0
+    const issues = roomLightingIssues(tracked, rooms)
+    expect(issues[0]?.nodeIds).toHaveLength(10)
+    expect(scans).toBe(oneRoom)
   })
 
   test('M11: daylit habitable room with no light triggers room_no_active_light', () => {

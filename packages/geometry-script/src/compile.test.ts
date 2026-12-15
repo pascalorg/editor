@@ -70,6 +70,66 @@ export default function build() {
 }
 `
 
+describe('compiled texture coordinates', () => {
+  test('warns for the affected exported primitive and keeps an untextured build usable', async () => {
+    const result = await compileGeometryScript({
+      code: `export default function build({ THREE }) {
+        const root = new THREE.Group()
+        const cloth = new THREE.MeshStandardMaterial()
+        cloth.name = 'slot_velvet'
+        const bare = new THREE.PlaneGeometry().deleteAttribute('uv')
+        root.add(new THREE.Mesh(bare, cloth), new THREE.Mesh(new THREE.PlaneGeometry(), cloth))
+        const helper = new THREE.Mesh(bare)
+        helper.name = 'collider'
+        root.add(helper)
+        return root
+      }`,
+    })
+    expect(result.diagnostics).toMatchObject([
+      {
+        code: 'missing_texcoord_0',
+        severity: 'warning',
+        slot: 'velvet',
+        attribute: 'TEXCOORD_0',
+        mesh: 0,
+        primitive: 0,
+      },
+    ])
+    expect(result.manifest.uv).toMatchObject({ primitiveCount: 2, missingTexcoord0: 1 })
+    expect(scriptSource(result).manifest.uv).toEqual(result.manifest.uv)
+    expect(GeometryArtifactManifest.parse(result.manifest).triangles).toBe(4)
+    expect((await new GLTFLoader().parseAsync(result.glb, '')).scene.children).not.toBeEmpty()
+  })
+
+  test('AO uses the channel selected by the material, including uv2 on TEXCOORD_2', async () => {
+    const { inspectGeometryUvs } = await import('./compile')
+    const result = await compileGeometryScript({ code: plane('FrontSide') })
+    expect(result.diagnostics).toEqual([])
+    const bytes = new DataView(result.glb)
+    const json = JSON.parse(
+      new TextDecoder().decode(new Uint8Array(result.glb, 20, bytes.getUint32(12, true))),
+    )
+    const inspect = (texCoord: number) => {
+      json.materials[0].occlusionTexture = { index: 0, texCoord }
+      const chunk = new TextEncoder().encode(JSON.stringify(json))
+      const glb = new Uint8Array(20 + chunk.length)
+      glb.set(new Uint8Array(result.glb, 0, 20))
+      const header = new DataView(glb.buffer)
+      header.setUint32(8, glb.length, true)
+      header.setUint32(12, chunk.length, true)
+      glb.set(chunk, 20)
+      return inspectGeometryUvs(glb.buffer)
+    }
+    expect(inspect(0).diagnostics).toEqual([])
+    expect(inspect(2).diagnostics).toMatchObject([
+      { severity: 'warning', code: 'missing_ao_texcoord', attribute: 'TEXCOORD_2' },
+    ])
+    const attrs = json.meshes[0].primitives[0].attributes
+    attrs.TEXCOORD_2 = attrs.TEXCOORD_0
+    expect(inspect(2).diagnostics).toEqual([])
+  })
+})
+
 describe('material sides', () => {
   const triangles = (mesh: Mesh) =>
     (mesh.geometry.index?.count ?? mesh.geometry.getAttribute('position').count) / 3

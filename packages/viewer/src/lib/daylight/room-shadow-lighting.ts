@@ -63,6 +63,7 @@ type InternalBindings = {
 }
 
 type InternalNodes = {
+  nodeFrame?: { renderId: number }
   getForRenderAsync?: (
     renderObject: InternalRenderObject,
     yieldFn?: () => Promise<void>,
@@ -77,6 +78,9 @@ type InternalRenderer = WebGPURenderer & {
   outputColorSpace: string
   _callDepth?: number
   _currentRenderContext?: unknown
+  _currentRenderObjectFunction?: unknown
+  _handleObjectFunction?: unknown
+  _compilationPromises?: unknown
   _precompilationState?: InternalPrecompileState | null
   _beginPreCompile?: (state: InternalPrecompileState) => void
   _finishPreCompile?: () => void
@@ -240,8 +244,9 @@ function meshWarmSignature(object: Object3D): string | null {
   const mesh = object as Mesh
   if (!mesh.isMesh || !mesh.geometry || !mesh.material) return null
   const materials = (Array.isArray(mesh.material) ? mesh.material : [mesh.material]) as Material[]
+  if (!materials.some((material) => material.visible)) return null
   const matSig = materials
-    .map((material) => `${material.id}:${material.version}:${material.side}`)
+    .map((material) => `${material.id}:${material.version}:${material.side}:${+material.visible}`)
     .join(',')
   const instanced = (mesh as Mesh & { isInstancedMesh?: boolean }).isInstancedMesh ? 1 : 0
   return `${mesh.geometry.id}:${mesh.receiveShadow ? 1 : 0}:${instanced}|${matSig}`
@@ -391,6 +396,8 @@ export function createBeautyLightingPrewarmer({
       // Resolve passContextNode before mutating renderer.contextNode so PassNode keeps its cache.
       const passContextNode = scenePass.getPassContextNode(r)
       const prevTarget = r.getRenderTarget()
+      const prevCubeFace = r.getActiveCubeFace?.()
+      const prevMipmapLevel = r.getActiveMipmapLevel?.()
       const prevMRT = r.getMRT()
       const prevLighting = r.lighting
       const prevContextNode = r.contextNode
@@ -398,6 +405,11 @@ export function createBeautyLightingPrewarmer({
       const prevOutputColorSpace = r.outputColorSpace
       const prevCallDepth = r._callDepth
       const prevRenderContext = r._currentRenderContext
+      const prevPrecompilationState = r._precompilationState
+      const prevCompilationPromises = r._compilationPromises
+      const prevRenderObject = r._currentRenderObjectFunction
+      const prevHandleObject = r._handleObjectFunction
+      const prevRenderId = r._nodes?.nodeFrame?.renderId
       const origBegin = r._beginPreCompile
       const origFinish = r._finishPreCompile
       const nodes = r._nodes
@@ -435,13 +447,14 @@ export function createBeautyLightingPrewarmer({
         watchTarget(lightsNode, disposedLightsNodes)
 
         const initialGeo = object ? initialGeometryByObject.get(object) : undefined
-        const attached =
-          object === undefined || object === scene || isAttachedToScene(object, scene)
+        // Only the scene traversal above captures initial geometry. Three also queues
+        // renderer-owned objects (Background.mesh) that never have a scene parent.
+        const detached = initialGeo !== undefined && !isAttachedToScene(object, scene)
         if (
           (object && disposedObjects.has(object)) ||
           (material && disposedMaterials.has(material)) ||
           (lightsNode && disposedLightsNodes.has(lightsNode)) ||
-          !attached ||
+          detached ||
           (capturedGeo && disposedGeometries.has(capturedGeo)) ||
           (renderObjectGeo && disposedGeometries.has(renderObjectGeo)) ||
           (currentGeo && disposedGeometries.has(currentGeo)) ||
@@ -458,7 +471,7 @@ export function createBeautyLightingPrewarmer({
       }
 
       const restoreBaseState = () => {
-        r.setRenderTarget(prevTarget)
+        r.setRenderTarget(prevTarget, prevCubeFace, prevMipmapLevel)
         r.setMRT(prevMRT)
         r.lighting = prevLighting
         r.contextNode = prevContextNode
@@ -641,7 +654,16 @@ export function createBeautyLightingPrewarmer({
             }
           }
         }
-        r._precompilationState = null
+        r._precompilationState = prevPrecompilationState
+        // r187 restores the render tree only after collecting its compile queue. An
+        // onBeforeRender throw skips that step. Don't roll back live frames after a yield.
+        if (r._compilationPromises !== prevCompilationPromises) {
+          r._compilationPromises = prevCompilationPromises
+          r._currentRenderObjectFunction = prevRenderObject
+          r._handleObjectFunction = prevHandleObject
+          if (nodes?.nodeFrame && prevRenderId !== undefined)
+            nodes.nodeFrame.renderId = prevRenderId
+        }
         restoreBaseState()
         if (origBegin !== undefined) r._beginPreCompile = origBegin
         if (origFinish !== undefined) r._finishPreCompile = origFinish
