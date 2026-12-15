@@ -70,7 +70,8 @@ test('a saved geometry script cannot copy worker payloads into the editor page',
     await page.waitForFunction(() => window.__done !== null, null, { timeout: 90_000 })
     const done = await page.evaluate(() => window.__done)
     expect(pageErrors, pageErrors.join('\n')).toEqual([])
-    if (!done?.ok) throw new Error(done?.error ?? 'the sandbox harness did not finish')
+    if (!done?.ok || !done.result)
+      throw new Error(done?.error ?? 'the sandbox harness did not finish')
     const result = done.result
 
     // The sandbox still compiles an ordinary module. The attack modules below are
