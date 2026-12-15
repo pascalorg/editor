@@ -38,6 +38,7 @@ test('the sandbox iframe transfers the glb and every plain-geometry buffer', asy
     Blob,
   )
   onMessage({ source: parent, data: { type: 'start', source: '' } })
+  onMessage({ source: parent, data: { id: 1, code: '' } })
   worker.onmessage!({ data: { id: 1, ok: true, output: compiled } })
   const reply = posted.find(({ message }) => typeof message === 'object' && 'id' in message!)
   const transferred = new Set(reply!.transfer)
