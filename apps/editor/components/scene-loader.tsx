@@ -20,6 +20,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PoolSectionBanner } from '@/components/pool-section-banner'
 import { countGraphNodes, isEmptyGraphOverwrite } from '@/lib/empty-graph-guard'
 import { useLocalArtifactStore } from '@/lib/local-artifact-store'
+import { conflictVersionOf, createSaveConflictTracker, reloadEditor } from '@/lib/save-conflict'
 import {
   isPendingSceneGraphEcho,
   type PersistedSceneGraph,
@@ -199,9 +200,9 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
   useThumbnailAutosave({ sceneId: meta.id, enabled: true })
   const searchParams = useSearchParams()
   const versionRef = useRef(meta.version)
-  // The version of the last graph the live feed applied to the editor. A rename also moves
-  // `versionRef`, but brings no graph, so only this says a newer scene is already showing.
-  const appliedGraphVersionRef = useRef(meta.version)
+  // Whether a refused save needs the conflict prompt: only when the editor is not already
+  // showing the version that won (see `lib/save-conflict.ts`).
+  const [conflictTracker] = useState(() => createSaveConflictTracker(meta.version))
   // The name a save sends. A rename moves it with the version, before the next render, so a
   // save started in between cannot write the old name back at the new version.
   const nameRef = useRef(meta.name)
@@ -231,7 +232,9 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
           body: JSON.stringify({ name }),
         })
         if (response.status === 409) {
-          setConflict(true)
+          const body: unknown = await response.json().catch(() => null)
+          conflictTracker.refused(conflictVersionOf(body))
+          setConflict(conflictTracker.open)
           return
         }
         if (!response.ok) {
@@ -247,7 +250,7 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
         setSaveError(error instanceof Error ? error.message : 'Rename failed')
       }
     },
-    [meta.id],
+    [meta.id, conflictTracker],
   )
 
   const handleSave = useCallback(
@@ -278,7 +281,6 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
       }
 
       pendingGraphSignaturesRef.current.add(graphJson)
-      const sentVersion = versionRef.current
       try {
         const response = await fetch(`/api/scenes/${meta.id}`, {
           method: 'PUT',
@@ -307,10 +309,10 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
             setSaveError('Autosave blocked: the editor tried to save an empty scene')
             return
           }
-          // The write that beat this save (an agent's, another tab's) already reached the editor
-          // over the live connection and replaced its scene: nothing is left to reload.
-          if (appliedGraphVersionRef.current > sentVersion) return
-          setConflict(true)
+          // No prompt when the write that beat this save (an agent's, another tab's) already
+          // reached the editor over the live connection and replaced its scene.
+          conflictTracker.refused(conflictVersionOf(body))
+          setConflict(conflictTracker.open)
           return
         }
 
@@ -331,7 +333,7 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
         pendingGraphSignaturesRef.current.delete(graphJson)
       }
     },
-    [meta.id],
+    [meta.id, conflictTracker],
   )
 
   useEffect(() => {
@@ -347,17 +349,36 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
       if (payload.sceneId !== meta.id) return
       if (payload.version <= versionRef.current) return
 
-      versionRef.current = payload.version
-      serverNodeCountRef.current = countGraphNodes(payload.graph)
-      const signature = sceneGraphSignature(payload.graph)
+      const nodeCount = countGraphNodes(payload.graph)
       // SSE can deliver our save before its HTTP response. Reapplying that
       // graph would reset tools and selection while the user keeps editing.
-      if (isPendingSceneGraphEcho(payload.graph, pendingGraphSignaturesRef.current)) return
-      lastRemoteGraphJsonRef.current = signature
+      if (isPendingSceneGraphEcho(payload.graph, pendingGraphSignaturesRef.current)) {
+        versionRef.current = payload.version
+        serverNodeCountRef.current = nodeCount
+        return
+      }
+      const previousRemoteGraph = lastRemoteGraphJsonRef.current
+      const previousSuppressUntil = suppressRemoteSaveUntilRef.current
+      lastRemoteGraphJsonRef.current = sceneGraphSignature(payload.graph)
       suppressRemoteSaveUntilRef.current = Date.now() + 2500
-      appliedGraphVersionRef.current = payload.version
-      applySceneGraphToEditor(payload.graph)
-      setConflict(false)
+      const shown = conflictTracker.applyGraph(payload.version, () =>
+        applySceneGraphToEditor(payload.graph),
+      )
+      if (!shown.ok) {
+        // The editor still shows the older scene (e.g. one saved by a newer Pascal), so it
+        // stays at the older version: its next save is refused and raises the prompt.
+        lastRemoteGraphJsonRef.current = previousRemoteGraph
+        suppressRemoteSaveUntilRef.current = previousSuppressUntil
+        setSaveError(
+          shown.error instanceof Error
+            ? shown.error.message
+            : 'The latest version of this scene could not be shown',
+        )
+        return
+      }
+      versionRef.current = payload.version
+      serverNodeCountRef.current = nodeCount
+      setConflict(conflictTracker.open)
       setSaveError(null)
     })
 
@@ -368,7 +389,7 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
     })
 
     return () => source.close()
-  }, [meta.id])
+  }, [meta.id, conflictTracker])
 
   const handleThumb = useCallback(
     async (blob: Blob, cameraData: SnapshotCameraData) => {
@@ -405,16 +426,17 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
           <div className="mt-3 flex items-center gap-2">
             <button
               className="rounded-lg bg-primary px-3 py-1.5 font-medium text-primary-foreground text-xs hover:bg-primary/90"
-              // A full load: `router.refresh()` keeps this editor mounted with the version it
-              // loaded, so its next autosave was refused again and the prompt came back.
-              onClick={() => window.location.reload()}
+              onClick={() => reloadEditor()}
               type="button"
             >
               {i18n._({ id: 'app.sceneLoader.reload', message: 'Reload' })}
             </button>
             <button
               className="rounded-lg border border-border px-3 py-1.5 font-medium text-xs hover:bg-accent"
-              onClick={() => setConflict(false)}
+              onClick={() => {
+                conflictTracker.dismissed()
+                setConflict(false)
+              }}
               type="button"
             >
               {i18n._({ id: 'app.sceneLoader.dismiss', message: 'Dismiss' })}
