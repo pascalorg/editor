@@ -266,8 +266,9 @@ for (const operation of ['rotate', 'translate', 'scale'])
         if (accepted) {
           const label =
             operation === 'rotate' ? 'Angle' : operation === 'translate' ? 'X distance' : 'X scale'
-          expect(ui(renderer)).toContain(`aria-label="${label}"`)
-          expect(ui(renderer)).toContain(`value="${acceptedValue}"`)
+          const formatted = acceptedValue.toFixed(operation === 'rotate' ? 0 : 2)
+          expect(ui(renderer)).toContain(`aria-label="Edit ${label}"`)
+          expect(ui(renderer)).toContain(`>${formatted}<`)
         }
       } finally {
         unsubscribe()

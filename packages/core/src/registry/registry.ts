@@ -1,6 +1,7 @@
 import { type ZodObject, z } from 'zod'
 import type { AnyNode } from '../schema'
 import { FREE_ELEMENT_CLASSES } from '../schema/element-classes'
+import { normalizeHandleList } from './normalize-handles'
 import type {
   AnyNodeDefinition,
   BakePolicy,
@@ -9,6 +10,7 @@ import type {
   InspectorExtension,
   NodeRegistry,
   Plugin,
+  RegisteredNodeDefinition,
 } from './types'
 
 const HOST_API_VERSION = 1 as const
@@ -97,9 +99,9 @@ function duplicateKindError(kind: string): Error {
 }
 
 class NodeRegistryImpl implements NodeRegistry {
-  private readonly defs = new Map<string, AnyNodeDefinition>()
+  private readonly defs = new Map<string, RegisteredNodeDefinition>()
 
-  private readonly classViews = new Map<string, AnyNodeDefinition>()
+  private readonly classViews = new Map<string, RegisteredNodeDefinition>()
 
   private classKinds: ReadonlySet<string> = new Set()
 
@@ -107,7 +109,7 @@ class NodeRegistryImpl implements NodeRegistry {
     return this.get(kind) !== undefined
   }
 
-  get(kind: string): AnyNodeDefinition | undefined {
+  get(kind: string): RegisteredNodeDefinition | undefined {
     const registered = this.defs.get(kind)
     if (registered) return registered
     const cached = this.classViews.get(kind)
@@ -127,11 +129,11 @@ class NodeRegistryImpl implements NodeRegistry {
     return view
   }
 
-  entries(): IterableIterator<[string, AnyNodeDefinition]> {
+  entries(): IterableIterator<[string, RegisteredNodeDefinition]> {
     return this.defs.entries()
   }
 
-  *kindEntries(): IterableIterator<[string, AnyNodeDefinition]> {
+  *kindEntries(): IterableIterator<[string, RegisteredNodeDefinition]> {
     yield* this.entries()
     for (const def of this.defs.values()) {
       for (const kind of def.classKinds?.kinds ?? []) yield [kind, this.get(kind)!]
@@ -167,7 +169,12 @@ class NodeRegistryImpl implements NodeRegistry {
       }
     }
     this.invalidateClassViews(def)
-    this.defs.set(def.kind, def)
+    this.defs.set(
+      def.kind,
+      def.handles
+        ? { ...def, handles: normalizeHandleList(def.handles) }
+        : (def as RegisteredNodeDefinition),
+    )
     notifyRegistryChanged()
   }
 
@@ -179,7 +186,12 @@ class NodeRegistryImpl implements NodeRegistry {
         console.warn(`[registry] re-registering node kind "${def.kind}" (HMR)`)
       }
       this.invalidateClassViews(def)
-      this.defs.set(def.kind, def)
+      this.defs.set(
+        def.kind,
+        def.handles
+          ? { ...def, handles: normalizeHandleList(def.handles) }
+          : (def as RegisteredNodeDefinition),
+      )
     }
   }
 

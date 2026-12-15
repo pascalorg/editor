@@ -1,5 +1,9 @@
-import type { HandleDescriptor, RidgeVentNode as RidgeVentNodeType } from '@pascal-app/core'
+import type {
+  CanonicalHandleDescriptor as HandleDescriptor,
+  RidgeVentNode as RidgeVentNodeType,
+} from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
+import { roofBindingFields } from '../shared/roof-binding-fields'
 import { surfacePaintCapability } from '../shared/surface-paint'
 import { ridgeVentParametrics } from './parametrics'
 import type { RidgeVentNode } from './schema'
@@ -10,7 +14,6 @@ const SIDE_HANDLE_OFFSET = 0.25
 const HEIGHT_HANDLE_OFFSET = 0.15
 
 // Snug to the vent corner — keeps the rotate icon close to the item.
-const ROTATE_CORNER_OFFSET = 0.1
 
 // Ridge vents are long but thin — minimums let users shrink without
 // collapsing the geometry past the point where the cross-section
@@ -38,7 +41,7 @@ function getBodyMidY(n: RidgeVentNodeType): number {
 function ridgeVentLengthHandle(side: 'left' | 'right'): HandleDescriptor<RidgeVentNodeType> {
   const sign = side === 'right' ? 1 : -1
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'x',
     anchor: side === 'right' ? 'min' : 'max',
     min: MIN_LENGTH,
@@ -70,7 +73,7 @@ function ridgeVentLengthHandle(side: 'left' | 'right'): HandleDescriptor<RidgeVe
 // handle-count budget the chimney / dormer / box-vent already document.
 function ridgeVentWidthHandle(): HandleDescriptor<RidgeVentNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'z',
     anchor: 'center',
     min: MIN_WIDTH,
@@ -88,7 +91,7 @@ function ridgeVentWidthHandle(): HandleDescriptor<RidgeVentNodeType> {
 // noise rather than a dimension cue.
 function ridgeVentHeightHandle(): HandleDescriptor<RidgeVentNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     min: MIN_HEIGHT,
@@ -104,33 +107,6 @@ function ridgeVentHeightHandle(): HandleDescriptor<RidgeVentNodeType> {
 // Negate the cursor delta to match three.js Y-rotation handedness. The
 // registered group already centres on the vent and applies its yaw,
 // so the default rotation pivot is correct.
-function ridgeVentRotateHandle(): HandleDescriptor<RidgeVentNodeType> {
-  return {
-    kind: 'arc-resize',
-    axis: 'angular',
-    shape: 'rotate',
-    apply: (initial, delta) => ({ rotation: (initial.rotation ?? 0) - delta }),
-    placement: {
-      position: (n) => [
-        n.length / 2 + ROTATE_CORNER_OFFSET,
-        getBodyMidY(n),
-        n.width / 2 + ROTATE_CORNER_OFFSET,
-      ],
-      // Two-headed icon's natural bias is along +X; aim along the
-      // +X+Z corner bisector so it sits visually flush with the
-      // rotate gesture's swing direction.
-      rotationY: () => -Math.PI / 4,
-    },
-    // Guide ring centred on the vent, sized to pass through the corner icon
-    // so the icon rides the ring — matches solar-panel / skylight.
-    decoration: {
-      kind: 'ring',
-      radius: (n) =>
-        Math.hypot(n.length / 2 + ROTATE_CORNER_OFFSET, n.width / 2 + ROTATE_CORNER_OFFSET),
-      y: (n) => getBodyMidY(n),
-    },
-  }
-}
 
 // `portal: 'grandparent'` on every handle — see box-vent's note. The vent
 // rides the roof→segment→node frame chain, so the handle rig must too, or
@@ -140,11 +116,16 @@ const ridgeVentHandles: HandleDescriptor<RidgeVentNodeType>[] = [
   ridgeVentLengthHandle('left'),
   ridgeVentWidthHandle(),
   ridgeVentHeightHandle(),
-  ridgeVentRotateHandle(),
 ].map((h): HandleDescriptor<RidgeVentNodeType> => ({ ...h, portal: 'grandparent' }))
 
 export const ridgeVentEditContribution: NodeEditContribution<typeof RidgeVentNode> = {
   snapProfile: 'item',
+  placement: {
+    placedFields: roofBindingFields,
+    family: 'place-on-surface',
+    options: { surfaces: ['roof'], pose: 'vertical', parent: 'host', snapTo: ['ridge'] },
+  },
+
   capabilities: {
     // Single painted surface — registry-driven paint dispatch (see chimney).
     paint: surfacePaintCapability,
@@ -152,12 +133,4 @@ export const ridgeVentEditContribution: NodeEditContribution<typeof RidgeVentNod
   parametrics: ridgeVentParametrics,
   handles: ridgeVentHandles,
   preview: () => import('./preview'),
-  tool: () => import('./tool'),
-  affordanceTools: {
-    move: () => import('./move-tool'),
-  },
-  toolHints: [
-    { key: 'Left click', label: 'Place ridge vent on roof' },
-    { key: 'Esc', label: 'Cancel' },
-  ],
 }

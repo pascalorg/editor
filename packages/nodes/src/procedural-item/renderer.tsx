@@ -396,7 +396,11 @@ export default function ProceduralRenderer({ node }: { node: ProceduralItemNode 
       {effective.children.map((id) => {
         const surface = built?.evaluation.surfaces.find((s) => s.id === effective.attachments[id])
         return (
-          <group key={id} position={surface?.position ?? [0, 0, 0]} rotation={surface?.rotation}>
+          <group
+            key={id}
+            position={surface?.position ?? [0, 0, 0]}
+            rotation={surface?.rotation ?? [0, 0, 0]}
+          >
             <NodeRenderer nodeId={id as AnyNodeId} />
           </group>
         )

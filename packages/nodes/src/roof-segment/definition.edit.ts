@@ -3,7 +3,7 @@ import {
   getActiveRoofHeight,
   getPitchFromActiveRoofHeight,
   getRoofSegmentResizePatch,
-  type HandleDescriptor,
+  type CanonicalHandleDescriptor as HandleDescriptor,
   MAX_ROOF_PITCH,
   MIN_ROOF_SEGMENT_DIMENSION,
   type RoofNode,
@@ -134,7 +134,7 @@ function onBearingWalls(
 function roofSegmentWidthHandle(side: 'left' | 'right'): HandleDescriptor<RoofSegmentNodeType> {
   const sign = side === 'right' ? 1 : -1
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'x',
     // 'min' = -X edge anchored (right arrow grows the +X edge outward).
     // 'max' = +X edge anchored (left arrow grows the -X edge outward).
@@ -166,7 +166,7 @@ function roofSegmentWidthHandle(side: 'left' | 'right'): HandleDescriptor<RoofSe
 function roofSegmentDepthHandle(side: 'front' | 'back'): HandleDescriptor<RoofSegmentNodeType> {
   const sign = side === 'front' ? 1 : -1
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'z',
     anchor: side === 'front' ? 'min' : 'max',
     min: MIN_ROOF_DIM,
@@ -189,7 +189,9 @@ function roofSegmentDepthHandle(side: 'front' | 'back'): HandleDescriptor<RoofSe
 
 function conicalRoofSegmentRadiusHandle(): HandleDescriptor<RoofSegmentNodeType> {
   return {
-    kind: 'radial-resize',
+    kind: 'extent',
+    field: 'radius',
+    anchor: 'min',
     axis: 'x',
     min: MIN_ROOF_DIM / 2,
     currentValue: (n) => n.width / 2,
@@ -216,7 +218,7 @@ function conicalRoofSegmentRadiusHandle(): HandleDescriptor<RoofSegmentNodeType>
 // `wallHeight` is ~0 and the leader would collapse to nothing.
 function roofSegmentWallHeightHandle(): HandleDescriptor<RoofSegmentNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     shape: 'tracker',
@@ -244,7 +246,7 @@ function roofSegmentWallHeightHandle(): HandleDescriptor<RoofSegmentNodeType> {
 // floorplan-center origin every other handle uses.
 function roofSegmentPitchHandle(): HandleDescriptor<RoofSegmentNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     min: (n) => n.wallHeight,
@@ -282,7 +284,7 @@ function roofSegmentPitchHandle(): HandleDescriptor<RoofSegmentNodeType> {
 // just writes back the new scalar.
 function roofSegmentRotateHandle(): HandleDescriptor<RoofSegmentNodeType> {
   return {
-    kind: 'arc-resize',
+    kind: 'angle',
     axis: 'angular',
     shape: 'rotate',
     // Negate the cursor delta to match three.js Y-rotation handedness

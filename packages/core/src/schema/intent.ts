@@ -29,3 +29,14 @@ export const PlanBinding = z
     message: 'along is required exactly when secondary is absent',
   })
 export type PlanBinding = z.infer<typeof PlanBinding>
+
+/** Coordinates in a declared host surface; pose caches are resolved by the document. */
+export const SurfaceBinding = z.object({
+  target: z.string().min(1),
+  feature: z.string().min(1),
+  u: z.number().finite(),
+  v: z.number().finite(),
+  offset: z.number().finite().default(0),
+  pose: z.enum(['normal', 'vertical']),
+})
+export type SurfaceBinding = z.infer<typeof SurfaceBinding>

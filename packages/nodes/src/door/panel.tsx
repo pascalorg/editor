@@ -41,8 +41,8 @@ import { DOOR_STYLE_MESSAGES } from '../shared/opening-labels'
 import { createOpeningPropertyPreview } from '../shared/opening-property-preview'
 import { openingPropertyPreviewHost } from '../shared/opening-property-preview-host'
 import { scaleHandleHeight } from './door-math'
-import { doorTypeOptions } from './placement'
 import { hingesSidePatch } from './swing'
+import { doorTypeOptions } from './type-options'
 
 /** The type cards' names; `doorTypeOptions` keeps English for the placement chips. */
 const DOOR_TYPE_LABELS: Record<DoorNode['doorType'], MessageDescriptor> = {

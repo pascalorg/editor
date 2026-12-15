@@ -10,6 +10,7 @@ import {
   PipeTrapNode,
   resolveConnectivityUpdates,
 } from '@pascal-app/core'
+import { linkedPortFixture } from '../__tests__/linked-ports'
 import { builtinPlugin } from '../index'
 
 type Port = { id: string; position: [number, number, number] }
@@ -78,7 +79,7 @@ describe('port connectivity — DWV pipe family', () => {
       [run.id]: run as AnyNode,
     }
 
-    const connectivity = analyzePortConnectivity(fitting as AnyNode, nodes)
+    const connectivity = analyzePortConnectivity(fitting as AnyNode, linkedPortFixture(nodes))
     // The run must be picked up as a carried partner.
     const endpoint = connectivity.connections.find((c) => c.kind === 'run' && c.nodeId === run.id)
     expect(endpoint).toBeDefined()
@@ -115,7 +116,7 @@ describe('port connectivity — DWV pipe family', () => {
       [fitting.id]: fitting as AnyNode,
       [duct.id]: duct as AnyNode,
     }
-    const connectivity = analyzePortConnectivity(fitting as AnyNode, nodes)
+    const connectivity = analyzePortConnectivity(fitting as AnyNode, linkedPortFixture(nodes))
     expect(connectivity.connections.find((c) => c.nodeId === duct.id)).toBeUndefined()
   })
 
@@ -140,11 +141,11 @@ describe('port connectivity — DWV pipe family', () => {
     }
 
     // Moving the run endpoint must not translate the fixed-position trap.
-    const runConnectivity = analyzePortConnectivity(run as AnyNode, nodes)
+    const runConnectivity = analyzePortConnectivity(run as AnyNode, linkedPortFixture(nodes))
     expect(runConnectivity.connections.find((c) => c.nodeId === trap.id)).toBeUndefined()
 
     // Moving the trap itself still stretches the connected run endpoint.
-    const trapConnectivity = analyzePortConnectivity(trap as AnyNode, nodes)
+    const trapConnectivity = analyzePortConnectivity(trap as AnyNode, linkedPortFixture(nodes))
     expect(trapConnectivity.connections.find((c) => c.nodeId === run.id)).toBeDefined()
   })
 })
@@ -215,7 +216,11 @@ describe('port connectivity — pipe runs carried through elbows', () => {
         [7, 1, 5],
       ]),
     ] as AnyNode[]
-    return { first, l, nodes: Object.fromEntries(chain.map((node) => [node.id, node])) }
+    return {
+      first,
+      l,
+      nodes: linkedPortFixture(Object.fromEntries(chain.map((node) => [node.id, node]))),
+    }
   }
 
   test.each([

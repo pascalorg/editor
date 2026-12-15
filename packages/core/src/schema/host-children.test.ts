@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { isPortNode } from '../services/ports'
 import useScene from '../store/use-scene'
 import { authoredNodeSchemas, NODE_KINDS, NODE_REQUIRED_FIELDS } from './__fixtures__/node-fixtures'
 import baseline from './__fixtures__/pre-host-children.json'
@@ -58,7 +59,11 @@ test('frozen pre-slice corpus covers every kind predating separators', () => {
 test.each(baseline)(
   'pre-slice $type parses, saves and loads without changing existing fields',
   (saved) => {
-    const expected = saved.type === 'column' ? { ...saved, children: [] } : saved
+    const expected = isPortNode(saved)
+      ? { ...saved, links: [] }
+      : saved.type === 'column'
+        ? { ...saved, children: [] }
+        : saved
     const parsedExpected =
       saved.type === 'zone'
         ? { ...expected, boundarySeparatorIds: [], holes: [] }

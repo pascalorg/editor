@@ -9,6 +9,7 @@ import {
   useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
+import { linkedPortFixture } from '../__tests__/linked-ports'
 import { pipeFittingDefinition } from '../pipe-fitting/definition'
 import { pipeSegmentDefinition } from '../pipe-segment/definition'
 import { startRunMoveConnectivity } from './run-move-connectivity'
@@ -59,7 +60,7 @@ function loopedRun() {
   })
   const nodes = [level, run, corner([4, 1, 0], 0), u, corner([0, 1, 0], Math.PI / 2)]
   useScene.setState({
-    nodes: Object.fromEntries(nodes.map((node) => [node.id, node as AnyNode])),
+    nodes: linkedPortFixture(Object.fromEntries(nodes.map((node) => [node.id, node as AnyNode]))),
   } as never)
   return run
 }

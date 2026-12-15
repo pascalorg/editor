@@ -25,6 +25,7 @@ import * as THREE from 'three'
 import { disposeObject3DResources } from '../../lib/dispose-object3d'
 import { frameWorkStartedAt } from '../../lib/frame-work'
 import { isWorkerGeometryPending, readWorkerGeometry } from '../../lib/geometry-workers'
+import { subscribeLiveOverrideChanges } from '../../lib/live-override-changes'
 import { registerMaterialCacheCleanup } from '../../lib/materials'
 import { timeSpan } from '../../lib/perf-tracks'
 import { type PlainGeometryAppearance, plainGeometryToObject3D } from '../../lib/plain-geometry'
@@ -178,33 +179,23 @@ export const DoorSystem = () => {
   // Subscribe so an override-only update (no scene write) marks the affected door
   // — and any door hosted by an overridden wall / roof segment / dormer — dirty
   // on both set and clear.
-  const liveOverrides = useLiveNodeOverrides((s) => s.overrides)
-  const prevLiveOverridesRef = useRef(liveOverrides)
-  useEffect(() => {
-    const prev = prevLiveOverridesRef.current
-    prevLiveOverridesRef.current = liveOverrides
-    if (prev === liveOverrides) return
-    const changedIds = new Set<string>()
-    for (const [id, value] of liveOverrides) {
-      if (prev.get(id) !== value) changedIds.add(id)
-    }
-    for (const id of prev.keys()) {
-      if (!liveOverrides.has(id)) changedIds.add(id)
-    }
-    if (changedIds.size === 0) return
-    const nodes = useScene.document.view().nodes
-    const dirty = useScene.getState().dirtyNodes
-    for (const node of Object.values(nodes)) {
-      if (node?.type !== 'door') continue
-      if (
-        changedIds.has(node.id) ||
-        (node.parentId && changedIds.has(node.parentId)) ||
-        (node.roofSegmentId && changedIds.has(node.roofSegmentId))
-      ) {
-        dirty.add(node.id as AnyNodeId)
-      }
-    }
-  }, [liveOverrides])
+  useEffect(
+    () =>
+      subscribeLiveOverrideChanges((changedIds) => {
+        const dirty = useScene.getState().dirtyNodes
+        for (const node of useScene.document.byKind('door')) {
+          if (node.type !== 'door') continue
+          if (
+            changedIds.has(node.id) ||
+            (node.parentId && changedIds.has(node.parentId)) ||
+            (node.roofSegmentId && changedIds.has(node.roofSegmentId))
+          ) {
+            dirty.add(node.id as AnyNodeId)
+          }
+        }
+      }),
+    [],
+  )
 
   useEffect(() => {
     const materialRevision = `${shading}:${textures ? 'textures' : 'solid'}:${colorPreset}:${sceneTheme ?? ''}`

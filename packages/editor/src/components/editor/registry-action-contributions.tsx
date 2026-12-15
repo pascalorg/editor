@@ -3,6 +3,8 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  isRegistryMovable,
+  isRegistrySelectable,
   type MechanismCapability,
   type MechanismPart,
   nodeMechanism,
@@ -15,7 +17,15 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
-import { DoorClosed, DoorOpen, PanelTopClose, PanelTopOpen, Play, Square } from 'lucide-react'
+import {
+  ArrowUp,
+  DoorClosed,
+  DoorOpen,
+  PanelTopClose,
+  PanelTopOpen,
+  Play,
+  Square,
+} from 'lucide-react'
 import { type ComponentType, lazy, Suspense } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { getFloorplanNodeExtension } from '../../lib/floorplan/floorplan-extension'
@@ -195,6 +205,32 @@ function MechanismActions() {
   return node ? <NodeMechanismActions node={node} /> : null
 }
 
+function SelectParentAction() {
+  const i18n = usePascalI18n()
+  const selected = useViewer((s) => s.selection.selectedIds)
+  const subId = useViewer((s) => s.selectedSubId)
+  const parentId = useScene((s) => {
+    const node = soleSelectedNode(selected, s.nodes)
+    if (!node || !isRegistryMovable(node.type)) return null
+    const parent = subId ? node : node.parentId ? s.nodes[node.parentId] : null
+    return parent && isRegistrySelectable(parent.type) ? parent.id : null
+  })
+  return parentId ? (
+    <ActionMenuButton
+      label={i18n._({
+        id: 'editor.panels.parametricInspector.selectParent',
+        message: 'Select parent',
+      })}
+      onClick={(event) => {
+        event.stopPropagation()
+        useViewer.getState().setSelection({ selectedIds: [parentId], selectedSubId: null })
+      }}
+    >
+      <ArrowUp className="h-4 w-4" />
+    </ActionMenuButton>
+  ) : null
+}
+
 /**
  * The buttons kinds add to the action menu for selections holding them
  * (`extensions['pascal:editor/floorplan'].actionMenu.actions`), in 2D and 3D
@@ -217,6 +253,7 @@ export function RegistryActionContributions() {
   )
   return (
     <>
+      <SelectParentAction />
       <MechanismActions />
       {kinds.map((kind) => {
         const Contribution = contribution(kind)

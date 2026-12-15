@@ -17,7 +17,7 @@ import {
   sceneRegistry,
   toLibraryMaterialRef,
   useInteractive,
-  useLiveNodeOverrides,
+  useLiveNode,
   useRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -453,10 +453,10 @@ const ModelWithRetry = ({
   )
 }
 
-export const ItemRenderer = ({ node: storeNode }: { node: ItemNode }) => {
+const ItemBody = ({ node }: { node: ItemNode }) => {
   const ref = useRef<Group>(null!)
 
-  useRegistry(storeNode.id, storeNode.type, ref)
+  useRegistry(node.id, node.type, ref)
 
   // "Settled" = the model resolved, terminally failed (skipped), or was never
   // expected. `ItemSystem` holds the dirty mark until then, so scene-ready
@@ -468,16 +468,6 @@ export const ItemRenderer = ({ node: storeNode }: { node: ItemNode }) => {
     if (group) group.userData.itemModelSettled = value
   }, [])
 
-  // Merge live drag overrides so the mesh transforms in real time during a
-  // drag (e.g. the in-world rotate gizmo). The handle writes the in-flight
-  // rotation to `useLiveNodeOverrides` on every pointer move and commits to
-  // the store only on release — without this merge the item would stay put
-  // until commit.
-  const liveOverrides = useLiveNodeOverrides((state) => state.get(storeNode.id as AnyNodeId))
-  const node = useMemo(
-    () => (liveOverrides ? ({ ...storeNode, ...liveOverrides } as ItemNode) : storeNode),
-    [storeNode, liveOverrides],
-  )
   const roomClearPreview =
     (node as ItemNode & { roomClearPreview?: unknown }).roomClearPreview === true
 
@@ -485,7 +475,7 @@ export const ItemRenderer = ({ node: storeNode }: { node: ItemNode }) => {
     if (roomClearPreview) setSettled(true)
   }, [roomClearPreview, setSettled])
 
-  const content = (
+  return (
     <group position={node.position} ref={ref} rotation={node.rotation} visible={node.visible}>
       {roomClearPreview ? (
         <ClearPreviewModel node={node} />
@@ -499,22 +489,26 @@ export const ItemRenderer = ({ node: storeNode }: { node: ItemNode }) => {
       )}
     </group>
   )
+}
 
+export const ItemRenderer = ({ node: storeNode }: { node: ItemNode }) => {
+  const node = useLiveNode(storeNode)
+  const content = <ItemBody node={node} />
   // A floor-exit override is still mounted beneath the stored block until commit.
   const faceNode =
-    liveOverrides?.parentId &&
-    useScene.getState().nodes[liveOverrides.parentId as AnyNodeId]?.type === 'level' &&
+    node.parentId !== storeNode.parentId &&
+    useScene.getState().nodes[node.parentId as AnyNodeId]?.type === 'level' &&
     useScene.getState().nodes[storeNode.parentId as AnyNodeId]?.type === 'block'
       ? storeNode
       : node
-  if (faceNode.blockFaceId && faceNode.parentId) {
+  if (!faceNode.surfaceBinding && faceNode.blockFaceId && faceNode.parentId) {
     return (
       <BlockFaceHostFrame blockId={faceNode.parentId} faceId={faceNode.blockFaceId}>
         {content}
       </BlockFaceHostFrame>
     )
   }
-  if (!node.roofSegmentId) return content
+  if (node.surfaceBinding || !node.roofSegmentId) return content
   return (
     <RoofFaceHostFrame roofFace={node.roofFace} roofSegmentId={node.roofSegmentId}>
       {content}
@@ -538,27 +532,31 @@ function getPreviewMaterial(shading: RenderShading): Material {
   return material
 }
 
-const PreviewModel = ({ node }: { node: ItemNode }) => {
+const PreviewModel = ({ node, invalid }: { node: ItemNode; invalid?: boolean }) => {
   const shading = useViewer((s) => s.shading)
   const isExporting = useViewer((s) => s.isExporting)
   const [w, h, d] = getScaledDimensions(node)
   // Loading placeholder — must never land in an exported GLB.
   if (isExporting) return null
   return (
-    <mesh material={getPreviewMaterial(shading)} position-y={h / 2}>
+    <mesh material={invalid ? undefined : getPreviewMaterial(shading)} position-y={h / 2}>
+      {invalid && <meshBasicMaterial color="#ef4444" transparent opacity={0.5} />}
       <boxGeometry args={[w, h, d]} />
     </mesh>
   )
 }
 
-const LoadedItemPreview = ({ node }: { node: ItemNode }) => {
+const LoadedItemPreview = ({ node, invalid }: { node: ItemNode; invalid?: boolean }) => {
   const gltf = useItemGltf(resolveCdnUrl(node.asset.src) || '')
-  if (getUnavailableItemAsset(gltf)) return <PreviewModel node={node} />
+  if (getUnavailableItemAsset(gltf)) return <PreviewModel node={node} invalid={invalid} />
   return (
     <group rotation={node.rotation} scale={node.scale}>
       <Clone
         dispose={null}
         object={gltf.scene}
+        inject={
+          invalid ? <meshBasicMaterial color="#ef4444" transparent opacity={0.5} /> : undefined
+        }
         position={node.asset.offset}
         rotation={node.asset.rotation}
         scale={node.asset.scale || [1, 1, 1]}
@@ -567,17 +565,25 @@ const LoadedItemPreview = ({ node }: { node: ItemNode }) => {
   )
 }
 
-export const ItemPreview = ({ node }: { node: ItemNode }) => {
+export const ItemPreview = ({ node, invalid }: { node: ItemNode; invalid?: boolean }) => {
   const url = resolveCdnUrl(node.asset.src) || ''
-  if (!url) return <PreviewModel node={node} />
+  if (!url) return <PreviewModel node={node} invalid={invalid} />
   return (
-    <Suspense fallback={<PreviewModel node={node} />}>
-      <ErrorBoundary fallback={<PreviewModel node={node} />} scope="item-preview-model">
-        <LoadedItemPreview node={node} />
+    <Suspense fallback={<PreviewModel node={node} invalid={invalid} />}>
+      <ErrorBoundary
+        fallback={<PreviewModel node={node} invalid={invalid} />}
+        scope="item-preview-model"
+      >
+        <LoadedItemPreview node={node} invalid={invalid} />
       </ErrorBoundary>
     </Suspense>
   )
 }
+
+/** The family supplies the resolved parent-space pose; this preview supplies only the model. */
+export const SurfaceItemPreview = ({ node, invalid }: { node: ItemNode; invalid?: boolean }) => (
+  <ItemPreview node={{ ...node, rotation: [0, 0, 0] }} invalid={invalid} />
+)
 
 const ClearPreviewModel = ({ node }: { node: ItemNode }) => {
   const shading = useViewer((s) => s.shading)

@@ -1,11 +1,8 @@
-import {
-  DownspoutNode as DownspoutNodeSchema,
-  downspoutSlots,
-  storedPlacementFrame,
-} from '@pascal-app/core'
+import { DownspoutNode as DownspoutNodeSchema, downspoutSlots } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
+import { downspoutFrame } from '../shared/roof-hosted-frames'
 import { DownspoutNode } from './schema'
 
 export const downspoutRenderDefinition: NodeRenderDefinition<typeof DownspoutNode> & {
@@ -15,7 +12,7 @@ export const downspoutRenderDefinition: NodeRenderDefinition<typeof DownspoutNod
   extensions: { 'pascal:viewer': { family: 'roof-services' } },
   schemaVersion: FAMILY_VERSIONS['downspout'],
   schema: DownspoutNode,
-  frame: storedPlacementFrame,
+  frame: downspoutFrame,
   category: 'structure',
   surfaceRole: 'roof',
   defaults: () => {

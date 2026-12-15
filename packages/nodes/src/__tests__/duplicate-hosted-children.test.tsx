@@ -25,6 +25,7 @@ import {
   WallNode,
 } from '@pascal-app/core'
 import { ProceduralItemNode, shelfRecipe } from '@pascal-app/core/procedural-items'
+import { createPlacementFamilyGesture, PlacementFamilyTool, useKeyboard } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { Html } from '@react-three/drei'
 import { act, create } from '@react-three/test-renderer'
@@ -517,12 +518,23 @@ test('40 hosted items are inserted once and excluded with their draft root from 
   }
 })
 
+function FamilyWithKeyboard() {
+  useKeyboard()
+  return <PlacementFamilyTool />
+}
+
 for (const kind of ['table', 'shelf', 'design', 'nested', 'wall', 'block-face']) {
   test(`2d ${kind}: the real Escape handler restores the entire scene`, async () => {
     const root = fixture(kind),
       before = snapshot()
     await duplicate(root, '2d')
-    const renderer = await create(<FloorplanRegistryMoveOverlay />)
+    const renderer = await create(
+      nodeRegistry.get(root.type)?.placement ? (
+        <FamilyWithKeyboard />
+      ) : (
+        <FloorplanRegistryMoveOverlay />
+      ),
+    )
     try {
       await act(async () => {
         window.dispatchEvent(
@@ -555,9 +567,14 @@ test('item subtree commit re-elects root support without rewriting hosted descen
 })
 
 for (const kind of ['table', 'table-design', 'shelf', 'design', 'nested']) {
-  test(`2d ${kind}: cached descendant footprints follow both preview moves`, async () => {
+  test(`2d ${kind}: cached descendant footprints follow both preview moves after duplicate placement`, async () => {
     const root = fixture(kind)
-    const copy = await duplicate(root, '2d')
+    const draft = await duplicate(root, '2d')
+    const copyId = commitFreshPlacementSubtree(draft.id, {
+      position: [0, 0, 0],
+      parentId: level.id,
+    })!
+    const copy = useScene.getState().nodes[copyId]!
     const nodes = useScene.getState().nodes
     const descendants = collectSubtree(nodes, copy.id)!.descendants
     const geometryCache = new Map()
@@ -593,11 +610,32 @@ for (const kind of ['table', 'table-design', 'shelf', 'design', 'nested']) {
       throw new Error(`Unexpected footprint ${geometry.kind}`)
     }
     const originals = descendants.map((node) => anchor(build(node, 0)))
-    const session = nodeRegistry.get(copy.type)!.floorplanMoveTarget!({
-      node: copy,
-      nodes,
-      sceneApi: createSceneApi(useScene),
-    })
+    const definition = nodeRegistry.get(copy.type)!
+    const gesture = definition.placement
+      ? createPlacementFamilyGesture({
+          node: copy,
+          definition: definition.placement,
+          moving: true,
+        }).start()
+      : null
+    const session = gesture
+      ? {
+          apply: ({
+            planPoint,
+            modifiers,
+          }: {
+            planPoint: [number, number]
+            modifiers: { altKey: boolean }
+          }) =>
+            gesture.preview({
+              point: [planPoint[0], 0, planPoint[1]],
+              parentId: level.id,
+              alt: modifiers.altKey,
+              view: '2d',
+              gridStep: 0,
+            }),
+        }
+      : definition.floorplanMoveTarget!({ node: copy, nodes, sceneApi: createSceneApi(useScene) })
     try {
       for (const distance of [4, 8]) {
         session.apply({
@@ -616,6 +654,7 @@ for (const kind of ['table', 'table-design', 'shelf', 'design', 'nested']) {
         }
       }
     } finally {
+      gesture?.cancel()
       useLiveNodeOverrides.getState().clear(copy.id)
     }
   })

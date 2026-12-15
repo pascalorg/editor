@@ -241,11 +241,9 @@ test('plan and 3D sweep handles share multi-turn edits and preserve tiny authore
           .handles?.(stair, createSceneApi())
           .find(
             (candidate) =>
-              candidate.kind === 'arc-resize' &&
-              candidate.end === end &&
-              candidate.shape !== 'rotate',
+              candidate.kind === 'angle' && candidate.end === end && candidate.shape !== 'rotate',
           )
-        if (handle?.kind !== 'arc-resize') throw new Error('Missing angular handle')
+        if (handle?.kind !== 'angle') throw new Error('Missing angular handle')
         const session = definition.floorplanAffordances?.['curved-sweep']?.start({
           node: stair,
           nodes,

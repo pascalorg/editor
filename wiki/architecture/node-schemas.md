@@ -8,6 +8,15 @@ All node types are defined as Zod schemas in `packages/core/src/schema/nodes/`. 
 
 **Sources**: `packages/core/src/schema/base.ts`, `packages/core/src/schema/nodes/`
 
+Schemas depend only on other schemas and pure leaf helpers. Runtime surface, pose and port
+declarations live in `core/src/node-behaviors/`; graph relation validators run from
+`registry/validate-relations.ts`. Do not import those runtime layers from schemas.
+`scripts/schema-import-cycles.test.ts` walks runtime imports (including re-exports) and
+rejects every cycle reachable from a core schema module, including dependencies loaded by
+`schema/types.ts` such as `procedural-items/node.ts`. Type-only imports do not create edges.
+All core runtime modules must use literal import specifiers; indirect `require` references
+and `createRequire` factories are rejected because they can hide dependency edges.
+
 ## BaseNode
 
 Every node shares these fields:
