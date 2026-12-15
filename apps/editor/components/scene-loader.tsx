@@ -20,7 +20,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PoolSectionBanner } from '@/components/pool-section-banner'
 import { countGraphNodes, isEmptyGraphOverwrite } from '@/lib/empty-graph-guard'
 import { useLocalArtifactStore } from '@/lib/local-artifact-store'
-import { conflictVersionOf, createSaveConflictTracker, reloadEditor } from '@/lib/save-conflict'
+import {
+  conflictVersionOf,
+  createSaveConflictTracker,
+  reloadEditor,
+  sendRename,
+} from '@/lib/save-conflict'
 import {
   isPendingSceneGraphEcho,
   type PersistedSceneGraph,
@@ -199,9 +204,8 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
   useLocalArtifactStore()
   useThumbnailAutosave({ sceneId: meta.id, enabled: true })
   const searchParams = useSearchParams()
-  const versionRef = useRef(meta.version)
-  // Whether a refused save needs the conflict prompt: only when the editor is not already
-  // showing the version that won (see `lib/save-conflict.ts`).
+  // The version saves are sent against, and whether a refused save needs the conflict prompt:
+  // only when the editor is not already showing the version that won (`lib/save-conflict.ts`).
   const [conflictTracker] = useState(() => createSaveConflictTracker(meta.version))
   // The name a save sends. A rename moves it with the version, before the next render, so a
   // save started in between cannot write the old name back at the new version.
@@ -222,19 +226,23 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
 
   const handleRename = useCallback(
     async (name: string) => {
-      try {
-        const response = await fetch(`/api/scenes/${meta.id}`, {
+      const send = () =>
+        fetch(`/api/scenes/${meta.id}`, {
           method: 'PATCH',
           headers: {
             'Content-Type': 'application/json',
-            'If-Match': String(versionRef.current),
+            'If-Match': String(conflictTracker.saveVersion),
           },
           body: JSON.stringify({ name }),
         })
-        if (response.status === 409) {
-          const body: unknown = await response.json().catch(() => null)
-          conflictTracker.refused(conflictVersionOf(body))
+      try {
+        const response = await sendRename(send, conflictTracker)
+        if (response === 'refused') {
           setConflict(conflictTracker.open)
+          return
+        }
+        if (response === 'raced') {
+          setSaveError('Rename failed: the scene changed meanwhile, please try again')
           return
         }
         if (!response.ok) {
@@ -242,7 +250,8 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
           return
         }
         const next = (await response.json()) as SceneMeta
-        versionRef.current = next.version
+        // Forward only: a newer graph may have reached the editor while the rename was in flight.
+        conflictTracker.stored(next.version)
         nameRef.current = next.name
         setRenamedTo(next.name)
         setSaveError(null)
@@ -286,7 +295,7 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
           method: 'PUT',
           headers: {
             'Content-Type': 'application/json',
-            'If-Match': String(versionRef.current),
+            'If-Match': String(conflictTracker.saveVersion),
           },
           body: new Blob(['{"name":', JSON.stringify(nameRef.current), ',"graph":', graphJson, '}'], {
             type: 'application/json',
@@ -322,8 +331,8 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
         }
 
         const next = (await response.json()) as SceneMeta
-        if (next.version >= versionRef.current) {
-          versionRef.current = next.version
+        if (next.version >= conflictTracker.saveVersion) {
+          conflictTracker.stored(next.version)
           serverNodeCountRef.current = next.nodeCount
         }
         setSaveError(null)
@@ -347,13 +356,13 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
         return
       }
       if (payload.sceneId !== meta.id) return
-      if (payload.version <= versionRef.current) return
+      if (payload.version <= conflictTracker.saveVersion) return
 
       const nodeCount = countGraphNodes(payload.graph)
       // SSE can deliver our save before its HTTP response. Reapplying that
       // graph would reset tools and selection while the user keeps editing.
       if (isPendingSceneGraphEcho(payload.graph, pendingGraphSignaturesRef.current)) {
-        versionRef.current = payload.version
+        conflictTracker.stored(payload.version)
         serverNodeCountRef.current = nodeCount
         return
       }
@@ -376,7 +385,6 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
         )
         return
       }
-      versionRef.current = payload.version
       serverNodeCountRef.current = nodeCount
       setConflict(conflictTracker.open)
       setSaveError(null)

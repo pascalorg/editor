@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test'
-import { conflictVersionOf, createSaveConflictTracker, reloadEditor } from './save-conflict'
+import {
+  conflictVersionOf,
+  createSaveConflictTracker,
+  reloadEditor,
+  sendRename,
+} from './save-conflict'
 
 // The editor loaded v10 and its autosave went out at v10; an agent wrote v11 and another tab v12.
 const loaded = 10
@@ -81,6 +86,97 @@ test('the version the editor loaded counts as shown; nothing else does', () => {
   expect(tracker.open).toBe(false)
   tracker.refused(11)
   expect(tracker.open).toBe(true)
+})
+
+describe('the version saves are sent against', () => {
+  test('a rename response older than a graph already shown does not take it back', () => {
+    // The rename made v11, but an agent's v12 reached the editor first.
+    const tracker = createSaveConflictTracker(loaded)
+    show(tracker, 12)
+    tracker.stored(11)
+    expect(tracker.saveVersion).toBe(12)
+  })
+
+  test('only moves forward, with what the server stored from this editor', () => {
+    const tracker = createSaveConflictTracker(loaded)
+    tracker.stored(11)
+    expect(tracker.saveVersion).toBe(11)
+    tracker.stored(13)
+    tracker.stored(12)
+    expect(tracker.saveVersion).toBe(13)
+  })
+
+  test('moves to a graph once it applied, so a refusal it covers leaves saves at it', () => {
+    const tracker = createSaveConflictTracker(loaded)
+    tracker.applyGraph(12, () => {
+      throw new Error('saved by a newer version')
+    })
+    expect(tracker.saveVersion).toBe(10)
+    show(tracker, 12)
+    expect(tracker.saveVersion).toBe(12)
+    tracker.refused(12)
+    expect(tracker.open).toBe(false)
+    expect(tracker.saveVersion).toBe(12)
+  })
+
+  test('a save or rename stored by this editor is not a graph shown', () => {
+    const tracker = createSaveConflictTracker(loaded)
+    tracker.stored(11)
+    tracker.refused(11)
+    expect(tracker.open).toBe(true)
+  })
+})
+
+describe('a rename', () => {
+  const refusal = (currentVersion: number) =>
+    new Response(JSON.stringify({ error: 'version_conflict', currentVersion }), { status: 409 })
+  const renamed = (version: number) => new Response(JSON.stringify({ version }), { status: 200 })
+  // A server that answers each send in turn and records the `If-Match` it was sent against.
+  function server(tracker: ReturnType<typeof createSaveConflictTracker>, answers: Response[]) {
+    const sentAt: number[] = []
+    const send = async () => {
+      sentAt.push(tracker.saveVersion)
+      return answers.shift()!
+    }
+    return { send, sentAt }
+  }
+
+  test('accepted at once is handed back as it is', async () => {
+    const tracker = createSaveConflictTracker(loaded)
+    const ok = renamed(11)
+    const { send, sentAt } = server(tracker, [ok])
+    expect(await sendRename(send, tracker)).toBe(ok)
+    expect(sentAt).toEqual([10])
+  })
+
+  test('refused by a write the editor already shows is sent again against it', async () => {
+    const tracker = createSaveConflictTracker(loaded)
+    const ok = renamed(13)
+    const { send, sentAt } = server(tracker, [refusal(12), ok])
+    // The agent's v12 reached the editor while the rename was in flight.
+    const sending = sendRename(send, tracker)
+    show(tracker, 12)
+    expect(await sending).toBe(ok)
+    expect(sentAt).toEqual([10, 12])
+    expect(tracker.open).toBe(false)
+  })
+
+  test('refused while the editor is behind raises the prompt and is not sent again', async () => {
+    const tracker = createSaveConflictTracker(loaded)
+    const { send, sentAt } = server(tracker, [refusal(12), renamed(13)])
+    expect(await sendRename(send, tracker)).toBe('refused')
+    expect(sentAt).toEqual([10])
+    expect(tracker.open).toBe(true)
+  })
+
+  test('refused again after the second send gives up without a prompt', async () => {
+    const tracker = createSaveConflictTracker(loaded)
+    show(tracker, 12)
+    const { send, sentAt } = server(tracker, [refusal(12), refusal(12), renamed(13)])
+    expect(await sendRename(send, tracker)).toBe('raced')
+    expect(sentAt).toEqual([12, 12])
+    expect(tracker.open).toBe(false)
+  })
 })
 
 describe('Reload', () => {
