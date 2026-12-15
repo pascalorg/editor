@@ -263,10 +263,18 @@ function railBulge(
 type ParkingZone = { from: number; to: number; side: number }
 
 /**
+ * Why a gate cannot slide: no free run of fence long enough for a leaf on a side it may use
+ * (`room`), or a fence that curves out toward the leaf too far for a rigid leaf to pass (`curve`).
+ */
+export type FenceGateSlideRefusal = 'room' | 'curve'
+
+type SlidePlan = { geometry: SlideGeometry; leaves: SlideLeafPlan[] }
+
+/**
  * Plans each leaf of one sliding gate, given the parking zones gates before it already hold.
  * A leaf parks on the fence between this opening and the next feature (or the fence's end),
- * clear of other gates' leaves parked on the same side; null when a leaf has no such room or
- * the fence curves out too far for a rigid leaf to pass it, so the gate swings instead.
+ * clear of other gates' leaves parked on the same side. Refused when a leaf has no such room
+ * or the fence curves out too far for a rigid leaf to pass it, so the gate swings instead.
  */
 function planGateLeaves(
   fence: FenceNode,
@@ -274,7 +282,7 @@ function planGateLeaves(
   others: readonly ResolvedFenceFeature[],
   zones: readonly ParkingZone[],
   rail: FenceRail,
-): { geometry: SlideGeometry; leaves: SlideLeafPlan[] } | null {
+): SlidePlan | { refused: FenceGateSlideRefusal } {
   const geometry = slideGeometry(fence, feature, rail)
   const { startAt, endAt, scale, side } = geometry
   const { gap, double, sides, leafWidth } = geometry.layout
@@ -306,12 +314,12 @@ function planGateLeaves(
     if (ownRoom >= width - 1e-9) travel = toOwnSide * (width + inset)
     // A single leaf may instead run across the opening and park past the far jamb.
     else if (!double && farRoom >= width + inset - 1e-9) travel = -toOwnSide * (width + 2 * inset)
-    else return null
+    else return { refused: 'room' }
     const plan = { hingeAt, endAt: endAtLeaf }
     let bulge = 0
     for (let step = 1; step <= SLIDE_CHECK_STEPS; step += 1)
       bulge = Math.max(bulge, railBulge(geometry, plan, leafSide, (travel * step) / SLIDE_CHECK_STEPS))
-    if (bulge > MAX_SLIDE_BULGE) return null
+    if (bulge > MAX_SLIDE_BULGE) return { refused: 'curve' }
     leaves.push({ travel, hingeAt, endAt: endAtLeaf, bulge })
   }
   return { geometry, leaves }
@@ -321,10 +329,13 @@ function planGateLeaves(
  * Plans a sliding gate among the fence's other features. Gates claim parking room in order along
  * the fence, so two gates facing the same free run never park their leaves in the same place.
  */
-function planFenceGateSlide(fence: FenceWithFeatures, feature: ResolvedFenceFeature) {
+function planFenceGateSlide(
+  fence: FenceWithFeatures,
+  feature: ResolvedFenceFeature,
+): SlidePlan | { refused: FenceGateSlideRefusal } | null {
   if (feature.operation !== 'slide' || feature.kind !== 'gate') return null
   const rail = fenceRail(fence)
-  if (rail.length < 1e-6) return null
+  if (rail.length < 1e-6) return { refused: 'room' }
   const listed = resolveFenceFeatures({
     ...fence,
     features: [...(fence.features ?? []), ...(fence.neighborFeatures ?? [])],
@@ -341,7 +352,7 @@ function planFenceGateSlide(fence: FenceWithFeatures, feature: ResolvedFenceFeat
     if (gate === feature) return planGateLeaves(fence, feature, others, zones, rail)
     if (gate.kind !== 'gate' || gate.operation !== 'slide') continue
     const plan = planGateLeaves(fence, gate, others, zones, rail)
-    if (!plan) continue
+    if ('refused' in plan) continue
     for (const leaf of plan.leaves) {
       const from = Math.min(leaf.hingeAt, leaf.endAt) + leaf.travel
       const to = Math.max(leaf.hingeAt, leaf.endAt) + leaf.travel
@@ -349,6 +360,21 @@ function planFenceGateSlide(fence: FenceWithFeatures, feature: ResolvedFenceFeat
     }
   }
   return null
+}
+
+/** A gate's slide plan, or null when it does not slide (or cannot). */
+function fenceGateSlidePlan(fence: FenceWithFeatures, feature: ResolvedFenceFeature) {
+  const plan = planFenceGateSlide(fence, feature)
+  return plan && 'leaves' in plan ? plan : null
+}
+
+/** Why `feature` could not slide if it were set to: null when it could. */
+export function getFenceGateSlideRefusal(
+  fence: FenceWithFeatures,
+  feature: ResolvedFenceFeature,
+): FenceGateSlideRefusal | null {
+  const plan = planFenceGateSlide(fence, { ...feature, operation: 'slide' })
+  return plan && 'refused' in plan ? plan.refused : null
 }
 
 /**
@@ -362,7 +388,7 @@ export function getFenceGateSlideTravel(
   fence: FenceWithFeatures,
   feature: ResolvedFenceFeature,
 ): number[] | null {
-  return planFenceGateSlide(fence, feature)?.leaves.map((leaf) => leaf.travel) ?? null
+  return fenceGateSlidePlan(fence, feature)?.leaves.map((leaf) => leaf.travel) ?? null
 }
 
 /**
@@ -402,7 +428,7 @@ export function getFenceGateMotion(
   const ux = (b.x - a.x) / Math.max(length, 1e-6)
   const uz = (b.y - a.y) / Math.max(length, 1e-6)
   const outward = feature.swing === 'outward' ? -1 : 1
-  const slide = feature.operation === 'slide' ? planFenceGateSlide(fence, feature) : null
+  const slide = feature.operation === 'slide' ? fenceGateSlidePlan(fence, feature) : null
   const clear = clearance ?? (slide ? defaultSlideClearance(fence, feature) : 0)
   const leaves = sides.map((side, leafIndex) => {
     const plan = slide?.leaves[leafIndex]

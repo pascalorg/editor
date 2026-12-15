@@ -1260,6 +1260,7 @@ export {
 export type {
   FenceFeatureData,
   FenceGateLeaf,
+  FenceGateSlideRefusal,
   FenceWithFeatures,
   ResolvedFenceFeature,
 } from './systems/fence/fence-features'
@@ -1270,6 +1271,7 @@ export {
   fenceWithFeatures,
   getFenceGateLeaves,
   getFenceGateMotion,
+  getFenceGateSlideRefusal,
   getFenceGateSlideTravel,
   isFenceFeatureNode,
   projectPointToFence,

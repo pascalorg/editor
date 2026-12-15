@@ -5,6 +5,7 @@ import {
   fenceFeaturePlacementIssue,
   getFenceGateLeaves,
   getFenceGateMotion,
+  getFenceGateSlideRefusal,
   getFenceGateSlideTravel,
   projectPointToFence,
   resolveFenceFeatures,
@@ -145,6 +146,11 @@ describe('fence features', () => {
     expect(getFenceGateSlideTravel(node('inward'), resolved('inward'))).not.toBeNull()
     expect(getFenceGateSlideTravel(node('outward'), resolved('outward'))).toBeNull()
     expect(getFenceGateMotion(node('outward'), resolved('outward')).sliding).toBe(false)
+    // The refusal names the curve, not the room, and is asked as if the gate were set to slide.
+    expect(getFenceGateSlideRefusal(node('outward'), resolved('outward'))).toBe('curve')
+    expect(getFenceGateSlideRefusal(node('inward'), resolved('inward'))).toBeNull()
+    const swinging = { ...resolved('outward'), operation: 'swing' as const }
+    expect(getFenceGateSlideRefusal(node('outward'), swinging)).toBe('curve')
   })
   test('gates share the fence between them: the first along it parks there first', () => {
     // Gates at 2–4 and 6–8 on a 10 m fence, each hinged toward the 2 m run between them.
@@ -191,10 +197,13 @@ describe('fence features', () => {
 
     // A double gate may not cross: each leaf needs its own side.
     expect(getFenceGateSlideTravel(straight, { ...nearStart, leafType: 'double' })).toBeNull()
+    expect(getFenceGateSlideRefusal(straight, { ...nearStart, leafType: 'double' })).toBe('room')
+    expect(getFenceGateSlideRefusal(straight, nearStart)).toBeNull()
 
     // A 9.6 m opening in a 10 m fence has no room either side: the gate swings instead.
     const cramped = { ...gate(5), width: 9.6, operation: 'slide' as const, startT: 0.02, endT: 0.98, centerT: 0.5 }
     expect(getFenceGateSlideTravel(straight, cramped)).toBeNull()
+    expect(getFenceGateSlideRefusal(straight, cramped)).toBe('room')
     const [swung] = getFenceGateLeaves(straight, { ...cramped, openAngle: 90 })
     const [swinging] = getFenceGateLeaves(straight, { ...cramped, operation: 'swing', openAngle: 90 })
     expect(swung!.rotation).toBeCloseTo(swinging!.rotation)

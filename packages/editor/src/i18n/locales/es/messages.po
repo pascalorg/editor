@@ -28736,6 +28736,22 @@ msgstr "Ancho de tabla"
 msgid "node.fenceFeature.inspector.bracing"
 msgstr "Arriostramiento"
 
+# Source-Hash: 207f24e183269e70
+# Review: required
+# English: "The fence curves too sharply beside this gate for it to slide open, so it swings for now."
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.curveFallsBackToSwing"
+msgstr "La valla se curva demasiado junto a esta puerta para que se deslice al abrirse, así que por ahora se abre batiendo."
+
+# Source-Hash: e9a229339503cad1
+# Review: required
+# English: "The fence curves too sharply beside this gate for it to slide open."
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.curveTooTightToSlide"
+msgstr "La valla se curva demasiado junto a esta puerta para que se deslice al abrirse."
+
 # Source-Hash: d09ec3d9565734c3
 # Review: required
 # AI-Provider: claude-code

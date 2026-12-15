@@ -28736,6 +28736,22 @@ msgstr "板宽"
 msgid "node.fenceFeature.inspector.bracing"
 msgstr "斜撑"
 
+# Source-Hash: 207f24e183269e70
+# Review: required
+# English: "The fence curves too sharply beside this gate for it to slide open, so it swings for now."
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.curveFallsBackToSwing"
+msgstr "此大门旁的围栏弯曲过急，大门无法滑动打开，因此暂时改为平开。"
+
+# Source-Hash: e9a229339503cad1
+# Review: required
+# English: "The fence curves too sharply beside this gate for it to slide open."
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.curveTooTightToSlide"
+msgstr "此大门旁的围栏弯曲过急，大门无法滑动打开。"
+
 # Source-Hash: d09ec3d9565734c3
 # Review: required
 # AI-Provider: claude-code

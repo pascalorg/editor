@@ -28532,6 +28532,22 @@ msgstr "Larghezza assi"
 msgid "node.fenceFeature.inspector.bracing"
 msgstr "Controventatura"
 
+# Source-Hash: 207f24e183269e70
+# Review: required
+# English: "The fence curves too sharply beside this gate for it to slide open, so it swings for now."
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.curveFallsBackToSwing"
+msgstr "La recinzione curva troppo accanto a questo cancello perché si apra scorrendo, quindi per ora si apre a battente."
+
+# Source-Hash: e9a229339503cad1
+# Review: required
+# English: "The fence curves too sharply beside this gate for it to slide open."
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.curveTooTightToSlide"
+msgstr "La recinzione curva troppo accanto a questo cancello perché si apra scorrendo."
+
 # Source-Hash: d09ec3d9565734c3
 # Review: required
 # AI-Provider: claude-code

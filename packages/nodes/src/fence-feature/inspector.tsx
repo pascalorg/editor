@@ -8,7 +8,8 @@ import {
   fenceFeatureData,
   fenceWithFeatures,
   getFenceCenterlineLength,
-  getFenceGateSlideTravel,
+  type FenceGateSlideRefusal,
+  getFenceGateSlideRefusal,
   resolveFenceFeatures,
   usePascalI18n,
   useScene,
@@ -26,7 +27,7 @@ export function FenceFeatureEditor({
   onUpdate: (patch: Partial<FenceFeatureNode>) => void
 }) {
   const i18n = usePascalI18n()
-  const [blocked, setBlocked] = useState<'placement' | 'slide' | null>(null)
+  const [blocked, setBlocked] = useState<'placement' | FenceGateSlideRefusal | null>(null)
   const parentId = child.parentId as AnyNodeId | undefined
   const parent = useScene((s) => (parentId ? s.nodes[parentId] : undefined))
   const siblings = useScene(
@@ -49,11 +50,11 @@ export function FenceFeatureEditor({
   const node = fenceWithFeatures(parent, siblings)
   const features = [fenceFeatureData(child)]
   const length = getFenceCenterlineLength(node)
-  // Whether a gate laid out this way has free fence beside it, clear of the other gates and
-  // openings, to slide fully open.
-  const canSlide = (feature: FenceFeatureData) => {
+  // Why a gate laid out this way could not slide fully open: no free fence beside it, clear of
+  // the other gates and openings, or a fence that curves toward it too sharply. Null if it can.
+  const slideRefusal = (feature: FenceFeatureData): FenceGateSlideRefusal | null => {
     const resolved = resolveFenceFeatures({ ...node, features: [feature] })[0]
-    return Boolean(resolved && getFenceGateSlideTravel(node, resolved))
+    return resolved ? getFenceGateSlideRefusal(node, resolved) : 'room'
   }
   const update = (id: string, patch: Partial<Omit<FenceFeatureData, 'id' | 'kind'>>) => {
     const original = features.find((feature) => feature.id === id)
@@ -66,8 +67,9 @@ export function FenceFeatureEditor({
       setBlocked('placement')
       return
     }
-    if (patch.operation === 'slide' && !canSlide(next)) {
-      setBlocked('slide')
+    const refusal = patch.operation === 'slide' ? slideRefusal(next) : null
+    if (refusal) {
+      setBlocked(refusal)
       return
     }
     setBlocked(null)
@@ -83,7 +85,7 @@ export function FenceFeatureEditor({
           })}
         </p>
       )}
-      {blocked === 'slide' && (
+      {blocked === 'room' && (
         <p role="status" className="text-amber-500">
           {i18n._({
             id: 'node.fenceFeature.inspector.noRoomToSlide',
@@ -91,18 +93,37 @@ export function FenceFeatureEditor({
           })}
         </p>
       )}
-      {blocked !== 'slide' &&
+      {blocked === 'curve' && (
+        <p role="status" className="text-amber-500">
+          {i18n._({
+            id: 'node.fenceFeature.inspector.curveTooTightToSlide',
+            message: 'The fence curves too sharply beside this gate for it to slide open.',
+          })}
+        </p>
+      )}
+      {blocked !== 'room' &&
+        blocked !== 'curve' &&
         child.type === 'fence-gate' &&
         features[0]?.operation === 'slide' &&
-        !canSlide(features[0]) && (
-          <p role="status" className="text-amber-500">
-            {i18n._({
-              id: 'node.fenceFeature.inspector.slideFallsBackToSwing',
-              message:
-                'There isn’t room beside this gate for it to slide open, so it swings for now.',
-            })}
-          </p>
-        )}
+        (() => {
+          const refusal = slideRefusal(features[0])
+          if (!refusal) return null
+          return (
+            <p role="status" className="text-amber-500">
+              {refusal === 'curve'
+                ? i18n._({
+                    id: 'node.fenceFeature.inspector.curveFallsBackToSwing',
+                    message:
+                      'The fence curves too sharply beside this gate for it to slide open, so it swings for now.',
+                  })
+                : i18n._({
+                    id: 'node.fenceFeature.inspector.slideFallsBackToSwing',
+                    message:
+                      'There isn’t room beside this gate for it to slide open, so it swings for now.',
+                  })}
+            </p>
+          )
+        })()}
       {features.map((feature) => {
         const gate = feature.kind === 'gate'
         const { height, bottom } = getFenceFeatureDimensions(node, feature)

@@ -11640,6 +11640,14 @@ msgid "node.fenceFeature.inspector.bracing"
 msgstr "Bracing"
 
 #: packages/nodes/src/fence-feature/inspector.tsx
+msgid "node.fenceFeature.inspector.curveFallsBackToSwing"
+msgstr "The fence curves too sharply beside this gate for it to slide open, so it swings for now."
+
+#: packages/nodes/src/fence-feature/inspector.tsx
+msgid "node.fenceFeature.inspector.curveTooTightToSlide"
+msgstr "The fence curves too sharply beside this gate for it to slide open."
+
+#: packages/nodes/src/fence-feature/inspector.tsx
 msgid "node.fenceFeature.inspector.distanceFromStart"
 msgstr "Distance from start"
 

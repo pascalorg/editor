@@ -28736,6 +28736,22 @@ msgstr "板幅"
 msgid "node.fenceFeature.inspector.bracing"
 msgstr "筋交い"
 
+# Source-Hash: 207f24e183269e70
+# Review: required
+# English: "The fence curves too sharply beside this gate for it to slide open, so it swings for now."
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.curveFallsBackToSwing"
+msgstr "このゲートの横はフェンスの曲がりがきつすぎるため、スライドして開けません。そのため、当面は開き戸として開きます。"
+
+# Source-Hash: e9a229339503cad1
+# Review: required
+# English: "The fence curves too sharply beside this gate for it to slide open."
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.curveTooTightToSlide"
+msgstr "このゲートの横はフェンスの曲がりがきつすぎるため、スライドして開けません。"
+
 # Source-Hash: d09ec3d9565734c3
 # Review: required
 # AI-Provider: claude-code
