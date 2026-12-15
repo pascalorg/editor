@@ -89,17 +89,22 @@ export function conflictVersionOf(body: unknown): number | undefined {
 /**
  * Sends a rename (`send` reads `tracker.saveVersion` for its `If-Match`). A rename refused only
  * by a write the editor already shows is sent once more against it: it changes the name alone,
- * so it cannot undo that write. Returns the response it ends with, `'refused'` when the editor is
- * behind (the tracker's prompt is open), or `'raced'` when the scene changed again meanwhile.
+ * so it cannot undo that write. It is not sent again once a newer rename has started
+ * (`isLatest`), which it would otherwise overwrite.
+ *
+ * Returns the response it ends with, `'refused'` when the editor is behind (the tracker's prompt
+ * is open), `'raced'` when the scene changed again meanwhile, or `'superseded'`.
  */
 export async function sendRename(
   send: () => Promise<Response>,
   tracker: SaveConflictTracker,
-): Promise<Response | 'refused' | 'raced'> {
+  isLatest: () => boolean,
+): Promise<Response | 'refused' | 'raced' | 'superseded'> {
   let response = await send()
   for (let attempt = 0; response.status === 409; attempt++) {
     const body: unknown = await response.json().catch(() => null)
     if (!tracker.refused(conflictVersionOf(body))) return 'refused'
+    if (!isLatest()) return 'superseded'
     if (attempt > 0) return 'raced'
     response = await send()
   }

@@ -210,6 +210,8 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
   // The name a save sends. A rename moves it with the version, before the next render, so a
   // save started in between cannot write the old name back at the new version.
   const nameRef = useRef(meta.name)
+  // Counts renames, so an older one that lands late leaves the newer one's name alone.
+  const renameCountRef = useRef(0)
   // Node count of the graph the server is known to hold. Guards against the
   // autosave wipe class: a save fired from a not-yet-hydrated (empty) editor
   // store must never overwrite a populated server copy.
@@ -235,28 +237,33 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
           },
           body: JSON.stringify({ name }),
         })
+      const rename = ++renameCountRef.current
+      const isLatest = () => renameCountRef.current === rename
       try {
-        const response = await sendRename(send, conflictTracker)
+        const response = await sendRename(send, conflictTracker, isLatest)
         if (response === 'refused') {
           setConflict(conflictTracker.open)
           return
         }
+        if (response === 'superseded') return
         if (response === 'raced') {
-          setSaveError('Rename failed: the scene changed meanwhile, please try again')
+          if (isLatest()) setSaveError('Rename failed: the scene changed meanwhile, please try again')
           return
         }
         if (!response.ok) {
-          setSaveError(`Rename failed (${response.status})`)
+          if (isLatest()) setSaveError(`Rename failed (${response.status})`)
           return
         }
         const next = (await response.json()) as SceneMeta
         // Forward only: a newer graph may have reached the editor while the rename was in flight.
         conflictTracker.stored(next.version)
+        // A newer rename owns the name: an older one landing late must not put its own back.
+        if (!isLatest()) return
         nameRef.current = next.name
         setRenamedTo(next.name)
         setSaveError(null)
       } catch (error) {
-        setSaveError(error instanceof Error ? error.message : 'Rename failed')
+        if (isLatest()) setSaveError(error instanceof Error ? error.message : 'Rename failed')
       }
     },
     [meta.id, conflictTracker],

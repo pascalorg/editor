@@ -141,11 +141,13 @@ describe('a rename', () => {
     return { send, sentAt }
   }
 
+  const latest = () => true
+
   test('accepted at once is handed back as it is', async () => {
     const tracker = createSaveConflictTracker(loaded)
     const ok = renamed(11)
     const { send, sentAt } = server(tracker, [ok])
-    expect(await sendRename(send, tracker)).toBe(ok)
+    expect(await sendRename(send, tracker, latest)).toBe(ok)
     expect(sentAt).toEqual([10])
   })
 
@@ -154,7 +156,7 @@ describe('a rename', () => {
     const ok = renamed(13)
     const { send, sentAt } = server(tracker, [refusal(12), ok])
     // The agent's v12 reached the editor while the rename was in flight.
-    const sending = sendRename(send, tracker)
+    const sending = sendRename(send, tracker, latest)
     show(tracker, 12)
     expect(await sending).toBe(ok)
     expect(sentAt).toEqual([10, 12])
@@ -164,7 +166,7 @@ describe('a rename', () => {
   test('refused while the editor is behind raises the prompt and is not sent again', async () => {
     const tracker = createSaveConflictTracker(loaded)
     const { send, sentAt } = server(tracker, [refusal(12), renamed(13)])
-    expect(await sendRename(send, tracker)).toBe('refused')
+    expect(await sendRename(send, tracker, latest)).toBe('refused')
     expect(sentAt).toEqual([10])
     expect(tracker.open).toBe(true)
   })
@@ -173,10 +175,29 @@ describe('a rename', () => {
     const tracker = createSaveConflictTracker(loaded)
     show(tracker, 12)
     const { send, sentAt } = server(tracker, [refusal(12), refusal(12), renamed(13)])
-    expect(await sendRename(send, tracker)).toBe('raced')
+    expect(await sendRename(send, tracker, latest)).toBe('raced')
     expect(sentAt).toEqual([12, 12])
     expect(tracker.open).toBe(false)
   })
+})
+
+test('a rename is not sent again once a newer one has started', async () => {
+  const tracker = createSaveConflictTracker(loaded)
+  show(tracker, 12)
+  const sentAt: number[] = []
+  const answers = [
+    new Response(JSON.stringify({ error: 'version_conflict', currentVersion: 12 }), { status: 409 }),
+    new Response(JSON.stringify({ version: 13 }), { status: 200 }),
+  ]
+  const send = async () => {
+    sentAt.push(tracker.saveVersion)
+    return answers.shift()!
+  }
+  let renames = 1
+  const sending = sendRename(send, tracker, () => renames === 1)
+  renames = 2
+  expect(await sending).toBe('superseded')
+  expect(sentAt).toEqual([12])
 })
 
 describe('Reload', () => {
