@@ -93,10 +93,13 @@ const assetSchema = z.object({
   id: z.string(),
   category: z.string(),
   name: z.string(),
-  thumbnail: z.string(),
+  // Empty when the asset has no thumbnail. This and `floorPlanUrl` drop a URL
+  // outside the allowlist instead of failing the node, so scenes saved before
+  // the allowlist covered them still load and save.
+  thumbnail: z.union([z.literal(''), AssetUrl]).catch(''),
   // Optional top-down 2D image shown inside the item's footprint on the
   // floor plan. When present, replaces the default diagonal-cross marker.
-  floorPlanUrl: z.string().optional(),
+  floorPlanUrl: AssetUrl.optional().catch(undefined),
   // Where the item came from in the catalog. Used by the editor's items
   // panel to filter Library / Community / Mine. The server populates it
   // from `items.userId`: null → 'library', current user → 'mine',

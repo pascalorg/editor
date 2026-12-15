@@ -339,8 +339,7 @@ describe('slab body', () => {
 
 describe('scaling', () => {
   // Rooms, their ceilings (explicit height, so core's resolver stays O(1)) and
-  // roofs whose segments have no mesh: little output per node, so the timing
-  // is dominated by the writer's own lookups (room → ceiling, roof → parts).
+  // roofs whose segments have no mesh exercise room → ceiling and roof → parts lookups.
   function scene(rooms: number): Record<string, AnyNode> {
     const children: AnyNode[] = []
     const segments: AnyNode[] = []
@@ -372,21 +371,25 @@ describe('scaling', () => {
     }
     return { ...levelNodes(...children), ...Object.fromEntries(segments.map((n) => [n.id, n])) }
   }
-  const time = (rooms: number) => {
+  function nodeReads(rooms: number) {
     const nodes = scene(rooms)
-    let best = Infinity
-    for (let run = 0; run < 3; run++) {
-      const started = performance.now()
-      buildIfcExport({ nodes, timestamp: EPOCH })
-      best = Math.min(best, performance.now() - started)
+    let reads = 0
+    // Count reads on the nodes themselves so scans of derived arrays count too.
+    for (const [id, node] of Object.entries(nodes)) {
+      nodes[id] = new Proxy(node, {
+        get(target, key) {
+          reads++
+          return Reflect.get(target, key)
+        },
+      })
     }
-    return best
+    buildIfcExport({ nodes, timestamp: EPOCH })
+    return reads
   }
 
   test('grows linearly with the number of rooms', () => {
-    time(100)
-    const small = time(500)
-    const large = time(2000)
+    const small = nodeReads(500)
+    const large = nodeReads(2000)
     // Per-room scans of every node made 4× the rooms cost ~16×.
     expect(large / small).toBeLessThan(6)
   })
