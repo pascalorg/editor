@@ -1259,6 +1259,7 @@ export {
 } from './systems/fence/fence-centerline'
 export type {
   FenceFeatureData,
+  FenceGateLeaf,
   FenceWithFeatures,
   ResolvedFenceFeature,
 } from './systems/fence/fence-features'
@@ -1268,6 +1269,7 @@ export {
   fenceFeaturePlacementIssue,
   fenceWithFeatures,
   getFenceGateLeaves,
+  getFenceGateMotion,
   getFenceGateSlideTravel,
   isFenceFeatureNode,
   projectPointToFence,

@@ -49,7 +49,8 @@ export function FenceFeatureEditor({
   const node = fenceWithFeatures(parent, siblings)
   const features = [fenceFeatureData(child)]
   const length = getFenceCenterlineLength(node)
-  // Whether a gate laid out this way has fence enough beside it to slide fully open.
+  // Whether a gate laid out this way has free fence beside it, clear of the other gates and
+  // openings, to slide fully open.
   const canSlide = (feature: FenceFeatureData) => {
     const resolved = resolveFenceFeatures({ ...node, features: [feature] })[0]
     return Boolean(resolved && getFenceGateSlideTravel(node, resolved))

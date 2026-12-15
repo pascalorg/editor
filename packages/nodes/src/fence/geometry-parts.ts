@@ -5,7 +5,7 @@ import {
   type FenceWithFeatures,
   getFenceCenterlineFrameAt,
   getFenceCenterlineLength,
-  getFenceGateLeaves,
+  getFenceGateMotion,
   type ResolvedFenceFeature,
   resolveFenceFeatures,
 } from '@pascal-app/core'
@@ -44,8 +44,6 @@ export type FenceGateLeafGeometry = {
 }
 
 const MIN_CURVE_SEGMENT_LENGTH = 0.18
-// Where along its travel a sliding leaf's path is recorded: densest early, where it steps off.
-const SLIDE_KEY_TIMES = [0, 0.05, 0.1, 0.15, 0.4, 0.7, 1]
 const HORIZONTAL_FENCE_CURVE_SEGMENT_LENGTH = 0.2
 
 function createFencePartGeometry(part: FencePart) {
@@ -1272,7 +1270,7 @@ function omitCrossingParts(parts: FencePart[], transitions: HeightTransition[]) 
 }
 
 function cutFenceParts(
-  fence: FenceNode,
+  fence: FenceWithFeatures,
   parts: FenceSlotParts,
   features: ResolvedFenceFeature[],
   heightAt?: (x: number, z: number) => number,
@@ -1396,18 +1394,19 @@ function cutFenceParts(
           ? Math.max(fence.thickness * 0.35, 0.011)
           : Math.max(fence.thickness, 0.03)
     const depth = matchesFence ? matchedDepth : (feature.thickness ?? 0.06)
-    const animatedLeaves = getFenceGateLeaves(fence, feature)
-    const fullyOpenLeaves = getFenceGateLeaves(fence, { ...feature, openAngle: 90 })
-    const slideKeys =
-      feature.operation === 'slide'
-        ? SLIDE_KEY_TIMES.map((time) => ({
-            time,
-            leaves: getFenceGateLeaves(fence, { ...feature, openAngle: time * 90 }),
-          }))
-        : null
-    const leaves = gateLeafGeometries
-      ? getFenceGateLeaves(fence, { ...feature, openAngle: 0 })
-      : animatedLeaves
+    // One plan per gate serves every pose below. Only a built leaf (`gateLeafGeometries`) records
+    // its slide path, for the exported clip.
+    const motion = getFenceGateMotion(
+      fence,
+      feature,
+      feature.operation === 'slide' ? getFenceGateSlideClearance(fence, feature) : undefined,
+    )
+    const animatedLeaves = motion.at(feature.openAngle ?? 0)
+    const fullyOpenLeaves = motion.at(90)
+    const slideKeys = gateLeafGeometries
+      ? motion.slideTimes().map((time) => ({ time, leaves: motion.at(time * 90) }))
+      : []
+    const leaves = gateLeafGeometries ? motion.at(0) : animatedLeaves
     // A swinging leaf is rigid: both leaves share the higher jamb elevation.
     const support = Math.max(
       ...[feature.startT, feature.endT].map((t) => {
@@ -1546,7 +1545,7 @@ function cutFenceParts(
           rotationY: -(animated.rotation - leaf.rotation),
           openRotationY: -(fullyOpen.rotation - leaf.rotation),
           offset: { x: animated.hinge.x - leaf.hinge.x, z: animated.hinge.y - leaf.hinge.y },
-          ...(slideKeys && {
+          ...(slideKeys.length > 0 && {
             slide: slideKeys.map(({ time, leaves: keyLeaves }) => ({
               time,
               x: keyLeaves[leafIndex]!.hinge.x,
@@ -1664,6 +1663,85 @@ export function generateFenceSlotGeometries(
     base: mergeFenceParts(parts.base, railHeightAt),
     rail: mergeFenceParts(parts.rail, railHeightAt),
   }
+}
+
+/** The gap a sliding leaf keeps past the fence's line, beyond what the rendered parts occupy. */
+const SLIDE_MARGIN = 0.02
+const slideClearanceCache = new Map<string, number>()
+
+/** The furthest any vertex of `geometries` stands off the fence's line (local z = 0). */
+function farthestFromFenceLine(geometries: Iterable<THREE.BufferGeometry>): number {
+  let farthest = 0
+  for (const geometry of geometries) {
+    const positions = geometry.getAttribute('position')
+    if (!positions) continue
+    for (let index = 0; index < positions.count; index += 1)
+      farthest = Math.max(farthest, Math.abs(positions.getZ(index)))
+  }
+  return farthest
+}
+
+/**
+ * How far a sliding gate's leaves stand off the fence's line once open: measured from the rendered
+ * parts, so every style, post size and leaf (up to its thickest frame, braces and hardware) clears.
+ * The fence (its posts, caps, rails and infill) and the gate's jamb posts reach out at most `fence`
+ * from the line on either side, the leaf at most `leaf` from its own; the two lines are kept
+ * `fence + leaf` apart plus a margin. The cross-section does not depend on where the fence runs or
+ * how wide the gate is, so it is measured once per build settings on a straight run and cached.
+ */
+export function getFenceGateSlideClearance(fence: FenceNode, feature: FenceFeatureData): number {
+  const {
+    id: _id,
+    children: _children,
+    parentId: _parentId,
+    path: _path,
+    tangents: _tangents,
+    spanModes: _spanModes,
+    features: _features,
+    neighborFeatures: _neighbors,
+    ...settings
+  } = fence as FenceWithFeatures & { children?: unknown; parentId?: unknown }
+  const { id: _featureId, center: _center, width: _width, openAngle: _angle, ...gate } = feature
+  const straight: FenceWithFeatures = {
+    ...(settings as FenceNode),
+    start: [0, 0],
+    end: [6, 0],
+    curveOffset: 0,
+  }
+  const measured: FenceFeatureData = {
+    ...gate,
+    id: 'slide-clearance',
+    center: 3,
+    width: 2,
+    // Measured closed; a swing so this never asks for its own clearance.
+    operation: 'swing',
+    openAngle: 0,
+  }
+  const key = JSON.stringify([straight, measured])
+  const cached = slideClearanceCache.get(key)
+  if (cached !== undefined) return cached
+  const body = generateFenceSlotGeometries(straight, undefined, 'body')
+  const leaves: FenceGateLeafGeometry[] = []
+  const jambs = generateFenceSlotGeometries(
+    { ...straight, features: [measured] },
+    undefined,
+    'features',
+    undefined,
+    undefined,
+    leaves,
+  )
+  const fenceReach = farthestFromFenceLine([...Object.values(body), ...Object.values(jambs)])
+  const leafReach = farthestFromFenceLine(leaves.map((leaf) => leaf.geometry))
+  for (const geometry of [
+    ...Object.values(body),
+    ...Object.values(jambs),
+    ...leaves.map((leaf) => leaf.geometry),
+  ])
+    geometry.dispose()
+  const clearance = fenceReach + leafReach + SLIDE_MARGIN
+  if (slideClearanceCache.size >= 64) slideClearanceCache.clear()
+  slideClearanceCache.set(key, clearance)
+  return clearance
 }
 
 export function generateFenceGeometry(

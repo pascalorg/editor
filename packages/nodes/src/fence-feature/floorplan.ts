@@ -1,26 +1,40 @@
 import {
+  type AnyNodeId,
   type FenceFeatureData,
   type FenceFeatureNode,
-  type FenceNode,
+  type FenceGateLeaf,
+  type FenceWithFeatures,
   type FloorplanGeometry,
   fenceFeatureData,
+  fenceWithFeatures,
   type GeometryContext,
   getFenceCenterlineFrameAt,
   getFenceCenterlineLength,
-  getFenceGateLeaves,
+  getFenceGateMotion,
 } from '@pascal-app/core'
+import { getFenceGateSlideClearance } from '../fence/geometry-parts'
+
 export function buildFenceFeatureFloorplan(
   child: FenceFeatureNode,
   ctx: GeometryContext,
 ): FloorplanGeometry | null {
   const node = ctx.parent
   if (node?.type !== 'fence') return null
-  return buildFenceFeatureSymbol(fenceFeatureData(child), node, ctx)
+  // Its sibling gates and openings bound where a sliding leaf may park.
+  const siblings = (node.children ?? []).map((id) => ctx.resolve(id as AnyNodeId))
+  return buildFenceFeatureSymbol(fenceFeatureData(child), fenceWithFeatures(node, siblings), ctx)
+}
+
+/** Points along a sliding leaf's path, from closed to fully open: where its middle passes. */
+const SLIDE_TRACE_STEPS = 32
+
+function leafMiddle(leaf: FenceGateLeaf) {
+  return { x: (leaf.hinge.x + leaf.end.x) / 2, y: (leaf.hinge.y + leaf.end.y) / 2 }
 }
 
 export function buildFenceFeatureSymbol(
   data: FenceFeatureData,
-  node: FenceNode,
+  node: FenceWithFeatures,
   ctx: GeometryContext,
   interactive = true,
 ): FloorplanGeometry {
@@ -57,7 +71,44 @@ export function buildFenceFeatureSymbol(
         })
       }
     if (feature.kind === 'gate') {
-      for (const leaf of getFenceGateLeaves(node, feature)) {
+      const motion = getFenceGateMotion(
+        node,
+        feature,
+        feature.operation === 'slide' ? getFenceGateSlideClearance(node, data) : undefined,
+      )
+      const leaves = motion.at(feature.openAngle ?? 0)
+      if (motion.sliding && (feature.openAngle ?? 0) > 0) {
+        // A sliding leaf does not turn on its hinge: show where it closes and the path it runs.
+        const traces = Array.from({ length: SLIDE_TRACE_STEPS + 1 }, (_, step) =>
+          motion.at(((feature.openAngle ?? 0) * step) / SLIDE_TRACE_STEPS),
+        )
+        for (const [leafIndex, closed] of traces[0]!.entries()) {
+          children.push({
+            kind: 'line',
+            x1: closed.hinge.x,
+            y1: closed.hinge.y,
+            x2: closed.end.x,
+            y2: closed.end.y,
+            stroke: accentStroke,
+            strokeWidth: 1,
+            strokeDasharray: '4 3',
+            vectorEffect: 'non-scaling-stroke',
+          })
+          const path = traces.map((pose) => leafMiddle(pose[leafIndex]!))
+          children.push({
+            kind: 'path',
+            d: path
+              .map((point, index) => `${index === 0 ? 'M' : 'L'} ${point.x} ${point.y}`)
+              .join(' '),
+            fill: 'none',
+            stroke: accentStroke,
+            strokeWidth: 1,
+            strokeDasharray: '4 3',
+            vectorEffect: 'non-scaling-stroke',
+          })
+        }
+      }
+      for (const leaf of leaves) {
         children.push({
           kind: 'line',
           x1: leaf.hinge.x,
@@ -78,7 +129,7 @@ export function buildFenceFeatureSymbol(
           cursor: 'pointer',
         })
         const angle = leaf.rotation - leaf.closedAngle
-        if (Math.abs(angle) > 0.001) {
+        if (!motion.sliding && Math.abs(angle) > 0.001) {
           const x = leaf.hinge.x + Math.cos(leaf.closedAngle) * leaf.width
           const y = leaf.hinge.y + Math.sin(leaf.closedAngle) * leaf.width
           children.push({

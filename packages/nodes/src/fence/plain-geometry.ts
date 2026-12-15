@@ -639,6 +639,16 @@ function appendFencePass(args: {
         hinge: [quantize(leaf.hinge.x), quantize(leaf.hinge.z)],
         rotationY: quantize(leaf.rotationY),
         openRotationY: quantize(leaf.openRotationY),
+        // A sliding leaf's recorded path is exported: a neighbouring gate can change it while the
+        // leaf itself (whose buffers carry its pose) stays where it is.
+        ...(leaf.slide && {
+          slide: leaf.slide.map(({ time, x, z, rotationY }) => [
+            quantize(time),
+            quantize(x),
+            quantize(z),
+            quantize(rotationY),
+          ]),
+        }),
         buffers: part.bufferHash,
       })
     }

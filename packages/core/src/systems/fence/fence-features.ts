@@ -6,9 +6,17 @@ import {
   getFenceCenterlineLength,
   sampleFenceCenterline,
 } from './fence-centerline'
+import type { Point2D } from '../wall/wall-mitering'
 
 export type FenceFeatureData = z.infer<typeof FenceFeature>
-export type FenceWithFeatures = FenceNode & { features?: FenceFeatureData[] }
+export type FenceWithFeatures = FenceNode & {
+  features?: FenceFeatureData[]
+  /**
+   * The fence's other features, when `features` holds only the ones being built: a sliding gate
+   * parks its leaves clear of them.
+   */
+  neighborFeatures?: FenceFeatureData[]
+}
 export type ResolvedFenceFeature = FenceFeatureData & {
   startT: number
   endT: number
@@ -99,83 +107,376 @@ function gateLeafLayout(fence: FenceNode, feature: ResolvedFenceFeature) {
 }
 
 /**
- * How far, and which way along the fence, each leaf of a sliding gate runs to open fully:
- * toward its hinge side, or for a single leaf across the opening when that side lacks the room.
- * Null when the fence has no room for the whole leaf on a side it may use, so it cannot slide.
+ * The fence's centerline as a polyline measured by length, the rail a sliding leaf runs along.
+ * Sampled once per plan: a spline's frame lookup resamples the whole spline on every call.
  */
-export function getFenceGateSlideTravel(
-  fence: FenceNode,
-  feature: ResolvedFenceFeature,
-): number[] | null {
-  const { gap, double, sides, leafWidth } = gateLeafLayout(fence, feature)
-  const fenceLength = getFenceCenterlineLength(fence)
-  const travels: number[] = []
-  for (const side of sides) {
-    const width = leafWidth(side)
-    // Fence length beyond each jamb, past its post.
-    const before = feature.startT * fenceLength
-    const after = (1 - feature.endT) * fenceLength
-    const ownRoom = side === 'left' ? before : after
-    const farRoom = side === 'left' ? after : before
-    const toOwnSide = side === 'left' ? -1 : 1
-    if (ownRoom >= width) travels.push(toOwnSide * (width + gap))
-    // A single leaf may instead run across the opening and park past the far jamb.
-    else if (!double && farRoom >= width + gap) travels.push(-toOwnSide * (width + 2 * gap))
-    else return null
+type FenceRail = { points: Point2D[]; distances: number[]; length: number }
+
+function fenceRail(fence: FenceNode): FenceRail {
+  const points = sampleFenceCenterline(fence)
+  const distances = [0]
+  for (let index = 1; index < points.length; index += 1) {
+    const a = points[index - 1]!
+    const b = points[index]!
+    distances.push(distances[index - 1]! + Math.hypot(b.x - a.x, b.y - a.y))
   }
-  return travels
+  return { points, distances, length: distances[distances.length - 1] ?? 0 }
 }
 
-export function getFenceGateLeaves(fence: FenceNode, feature: ResolvedFenceFeature) {
+function railPoint(rail: FenceRail, distance: number): Point2D {
+  const { points, distances } = rail
+  if (points.length < 2) return points[0] ?? { x: 0, y: 0 }
+  const s = Math.min(Math.max(distance, 0), rail.length)
+  let low = 0
+  let high = distances.length - 1
+  while (high - low > 1) {
+    const middle = (low + high) >> 1
+    if (distances[middle]! <= s) low = middle
+    else high = middle
+  }
+  const span = distances[high]! - distances[low]!
+  const t = span > 1e-9 ? (s - distances[low]!) / span : 0
+  const a = points[low]!
+  const b = points[high]!
+  return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
+}
+
+/**
+ * How far a sliding leaf may stand off its rail to pass a fence that curves out toward it. Past
+ * this a rigid leaf would run visibly clear of the fence it hangs on, so the gate swings instead.
+ */
+const MAX_SLIDE_BULGE = 0.15
+/** Poses checked along a leaf's run for the fence curving toward it. */
+const SLIDE_CHECK_STEPS = 24
+
+type SlideLeafPlan = {
+  /** Distance along the fence the leaf runs to open fully, signed toward the fence's end. */
+  travel: number
+  /** The leaf's closed hinge and free end as distances along the rail. */
+  hingeAt: number
+  endAt: number
+  /** How far the fence curves out toward the leaf, past its rail chord, anywhere on its run. */
+  bulge: number
+}
+
+type SlideGeometry = {
+  layout: ReturnType<typeof gateLeafLayout>
+  rail: FenceRail
+  /** Rail distances of the opening's jambs. */
+  startAt: number
+  endAt: number
+  /** Rail distance per unit of the opening's chord. */
+  scale: number
+  ux: number
+  uz: number
+  /** Which side of the fence the leaves run on: +1 left of the chord a→b, −1 right of it. */
+  side: number
+}
+
+function slideGeometry(fence: FenceNode, feature: ResolvedFenceFeature, rail: FenceRail) {
+  const layout = gateLeafLayout(fence, feature)
+  const { a, b, length } = layout
+  const startAt = feature.startT * rail.length
+  const endAt = feature.endT * rail.length
+  return {
+    layout,
+    rail,
+    startAt,
+    endAt,
+    scale: (endAt - startAt) / Math.max(length, 1e-6),
+    ux: (b.x - a.x) / Math.max(length, 1e-6),
+    uz: (b.y - a.y) / Math.max(length, 1e-6),
+    side: feature.swing === 'outward' ? -1 : 1,
+  } satisfies SlideGeometry
+}
+
+function leafClosedHinge(geometry: SlideGeometry, leafSide: GateLeafSide) {
+  const { a, b, gap } = geometry.layout
+  const { ux, uz } = geometry
+  return leafSide === 'left'
+    ? { x: a.x + ux * gap, y: a.y + uz * gap }
+    : { x: b.x - ux * gap, y: b.y - uz * gap }
+}
+
+/**
+ * A leaf moved rigidly along the rail by `shift`: the transform that carries the rail chord under
+ * its closed span (hinge to free end) onto the rail chord under the travelled span. On a straight
+ * run the two chords are parallel, so the leaf stays parallel to the fence.
+ */
+function railPose(
+  geometry: SlideGeometry,
+  plan: Pick<SlideLeafPlan, 'hingeAt' | 'endAt'>,
+  shift: number,
+) {
+  const { rail } = geometry
+  const c0 = railPoint(rail, plan.hingeAt)
+  const c1 = railPoint(rail, plan.endAt)
+  const t0 = railPoint(rail, plan.hingeAt + shift)
+  const t1 = railPoint(rail, plan.endAt + shift)
+  const turn = Math.atan2(t1.y - t0.y, t1.x - t0.x) - Math.atan2(c1.y - c0.y, c1.x - c0.x)
+  const cos = Math.cos(turn)
+  const sin = Math.sin(turn)
+  const from = { x: (c0.x + c1.x) / 2, y: (c0.y + c1.y) / 2 }
+  const to = { x: (t0.x + t1.x) / 2, y: (t0.y + t1.y) / 2 }
+  const apply = (point: Point2D) => {
+    const dx = point.x - from.x
+    const dy = point.y - from.y
+    return { x: to.x + cos * dx - sin * dy, y: to.y + sin * dx + cos * dy }
+  }
+  // The side the leaf stands off toward, turned with it.
+  const nx = -geometry.uz * geometry.side
+  const ny = geometry.ux * geometry.side
+  return { turn, apply, normal: { x: cos * nx - sin * ny, y: sin * nx + cos * ny } }
+}
+
+/**
+ * How far the fence comes out toward a leaf moved by `shift`, past the line of the leaf itself:
+ * the fence's own centerline beside the leaf (its jamb posts included, the open span between
+ * them not), measured along the side it stands off toward.
+ */
+function railBulge(
+  geometry: SlideGeometry,
+  plan: Pick<SlideLeafPlan, 'hingeAt' | 'endAt'>,
+  leafSide: GateLeafSide,
+  shift: number,
+) {
+  const { rail, startAt, endAt } = geometry
+  const pose = railPose(geometry, plan, shift)
+  const hinge = pose.apply(leafClosedHinge(geometry, leafSide))
+  const from = Math.min(plan.hingeAt, plan.endAt) + shift
+  const to = Math.max(plan.hingeAt, plan.endAt) + shift
+  const distances = [from, to, startAt, endAt]
+  for (const distance of rail.distances) distances.push(distance)
+  let bulge = 0
+  for (const distance of distances) {
+    if (distance < from - 1e-9 || distance > to + 1e-9) continue
+    if (distance > startAt + 1e-6 && distance < endAt - 1e-6) continue
+    const point = railPoint(rail, distance)
+    bulge = Math.max(
+      bulge,
+      (point.x - hinge.x) * pose.normal.x + (point.y - hinge.y) * pose.normal.y,
+    )
+  }
+  return bulge
+}
+
+type ParkingZone = { from: number; to: number; side: number }
+
+/**
+ * Plans each leaf of one sliding gate, given the parking zones gates before it already hold.
+ * A leaf parks on the fence between this opening and the next feature (or the fence's end),
+ * clear of other gates' leaves parked on the same side; null when a leaf has no such room or
+ * the fence curves out too far for a rigid leaf to pass it, so the gate swings instead.
+ */
+function planGateLeaves(
+  fence: FenceNode,
+  feature: ResolvedFenceFeature,
+  others: readonly ResolvedFenceFeature[],
+  zones: readonly ParkingZone[],
+  rail: FenceRail,
+): { geometry: SlideGeometry; leaves: SlideLeafPlan[] } | null {
+  const geometry = slideGeometry(fence, feature, rail)
+  const { startAt, endAt, scale, side } = geometry
+  const { gap, double, sides, leafWidth } = geometry.layout
+  // The free run of fence on each side of the opening: to the nearest other opening's jamb, or a
+  // leaf another gate parks there on this side, or the fence's end.
+  let lower = 0
+  let upper = rail.length
+  for (const other of others) {
+    const otherStart = other.startT * rail.length
+    const otherEnd = other.endT * rail.length
+    if (otherEnd <= startAt + 1e-9) lower = Math.max(lower, otherEnd)
+    else if (otherStart >= endAt - 1e-9) upper = Math.min(upper, otherStart)
+  }
+  for (const zone of zones) {
+    if (zone.side !== side) continue
+    if (zone.to <= startAt + 1e-9) lower = Math.max(lower, zone.to)
+    else if (zone.from >= endAt - 1e-9) upper = Math.min(upper, zone.from)
+  }
+  const leaves: SlideLeafPlan[] = []
+  for (const leafSide of sides) {
+    const width = leafWidth(leafSide) * scale
+    const inset = gap * scale
+    const hingeAt = leafSide === 'left' ? startAt + inset : endAt - inset
+    const endAtLeaf = leafSide === 'left' ? hingeAt + width : hingeAt - width
+    const ownRoom = leafSide === 'left' ? startAt - lower : upper - endAt
+    const farRoom = leafSide === 'left' ? upper - endAt : startAt - lower
+    const toOwnSide = leafSide === 'left' ? -1 : 1
+    let travel: number
+    if (ownRoom >= width - 1e-9) travel = toOwnSide * (width + inset)
+    // A single leaf may instead run across the opening and park past the far jamb.
+    else if (!double && farRoom >= width + inset - 1e-9) travel = -toOwnSide * (width + 2 * inset)
+    else return null
+    const plan = { hingeAt, endAt: endAtLeaf }
+    let bulge = 0
+    for (let step = 1; step <= SLIDE_CHECK_STEPS; step += 1)
+      bulge = Math.max(bulge, railBulge(geometry, plan, leafSide, (travel * step) / SLIDE_CHECK_STEPS))
+    if (bulge > MAX_SLIDE_BULGE) return null
+    leaves.push({ travel, hingeAt, endAt: endAtLeaf, bulge })
+  }
+  return { geometry, leaves }
+}
+
+/**
+ * Plans a sliding gate among the fence's other features. Gates claim parking room in order along
+ * the fence, so two gates facing the same free run never park their leaves in the same place.
+ */
+function planFenceGateSlide(fence: FenceWithFeatures, feature: ResolvedFenceFeature) {
+  if (feature.operation !== 'slide' || feature.kind !== 'gate') return null
+  const rail = fenceRail(fence)
+  if (rail.length < 1e-6) return null
+  const listed = resolveFenceFeatures({
+    ...fence,
+    features: [...(fence.features ?? []), ...(fence.neighborFeatures ?? [])],
+  })
+  const byId = new Map<string, ResolvedFenceFeature>()
+  for (const other of listed) if (!byId.has(other.id)) byId.set(other.id, other)
+  byId.set(feature.id, feature)
+  const ordered = [...byId.values()].sort(
+    (first, second) => first.centerT - second.centerT || first.id.localeCompare(second.id),
+  )
+  const zones: ParkingZone[] = []
+  for (const gate of ordered) {
+    const others = ordered.filter((other) => other !== gate)
+    if (gate === feature) return planGateLeaves(fence, feature, others, zones, rail)
+    if (gate.kind !== 'gate' || gate.operation !== 'slide') continue
+    const plan = planGateLeaves(fence, gate, others, zones, rail)
+    if (!plan) continue
+    for (const leaf of plan.leaves) {
+      const from = Math.min(leaf.hingeAt, leaf.endAt) + leaf.travel
+      const to = Math.max(leaf.hingeAt, leaf.endAt) + leaf.travel
+      zones.push({ from, to, side: plan.geometry.side })
+    }
+  }
+  return null
+}
+
+/**
+ * How far, and which way along the fence, each leaf of a sliding gate runs to open fully:
+ * toward its hinge side, or for a single leaf across the opening when that side lacks the room.
+ * Null when it cannot slide: no free run of fence long enough for a leaf on a side it may use
+ * (other openings and other gates' parked leaves taken into account), or a fence that curves out
+ * too far for a rigid leaf to pass.
+ */
+export function getFenceGateSlideTravel(
+  fence: FenceWithFeatures,
+  feature: ResolvedFenceFeature,
+): number[] | null {
+  return planFenceGateSlide(fence, feature)?.leaves.map((leaf) => leaf.travel) ?? null
+}
+
+/**
+ * A conservative stand-off for a sliding leaf when the caller cannot measure the rendered fence:
+ * half the deepest post or panel plus the leaf with its hardware.
+ */
+function defaultSlideClearance(fence: FenceNode, feature: ResolvedFenceFeature) {
+  const fenceHalf = Math.max(fence.thickness, fence.postSize * 1.4, 0.04) / 2
+  const leafHalf = Math.max(feature.thickness ?? 0.06, fence.thickness, 0.03) * 1.1
+  return fenceHalf + leafHalf + 0.02
+}
+
+export type FenceGateLeaf = {
+  hinge: Point2D
+  width: number
+  rotation: number
+  closedAngle: number
+  end: Point2D
+}
+
+/**
+ * A gate's motion, planned once: where each leaf stands at any `openAngle`, and whether it slides.
+ *
+ * A sliding gate opens in two phases, split by distance so its speed is even: each leaf first
+ * steps straight off the fence by its full stand-off (`clearance`, plus however far the fence
+ * curves out toward it), and only then runs along the fence, so it never sweeps through a jamb
+ * post. `clearance` is the distance between the fence's line and a leaf's that keeps the two apart:
+ * half the rendered fence or jamb post, half the leaf with its hardware, and a margin. A gate that
+ * has no room to slide (see `getFenceGateSlideTravel`) swings instead of half-opening.
+ */
+export function getFenceGateMotion(
+  fence: FenceWithFeatures,
+  feature: ResolvedFenceFeature,
+  clearance?: number,
+) {
   const { a, b, length, gap, sides, leafWidth } = gateLeafLayout(fence, feature)
   const ux = (b.x - a.x) / Math.max(length, 1e-6)
   const uz = (b.y - a.y) / Math.max(length, 1e-6)
   const outward = feature.swing === 'outward' ? -1 : 1
-  // A gate with no room to slide (moved near the fence's end) swings instead of half-opening.
-  const slideTravel = feature.operation === 'slide' ? getFenceGateSlideTravel(fence, feature) : null
-  const sliding = slideTravel !== null
-  const angle = sliding ? 0 : (((feature.openAngle ?? 0) * Math.PI) / 180) * outward
-  // A sliding leaf parks beside the fence, past its hinge side, clear of the posts. It steps off the
-  // fence line over the first part of its travel, so closed it sits in the opening.
-  const open = sliding ? Math.min(Math.max((feature.openAngle ?? 0) / 90, 0), 1) : 0
-  const offset = (fence.postSize / 2 + 0.06) * Math.min(open / 0.15, 1) * outward
-  // The slide runs along the fence's own centerline, which bends away from the opening's chord on
-  // an arc or spline. Its parameter is proportional to length along the fence.
-  const fenceLength = sliding && open > 0 ? Math.max(getFenceCenterlineLength(fence), 1e-6) : 1
-  return sides.map((side, leafIndex) => {
-    const sign = side === 'left' ? 1 : -1
-    const width = leafWidth(side)
-    const travel = (slideTravel?.[leafIndex] ?? 0) * open
-    const hinge =
-      side === 'left'
-        ? { x: a.x + ux * gap, y: a.y + uz * gap }
-        : { x: b.x - ux * gap, y: b.y - uz * gap }
-    const closedAngle = Math.atan2(uz * sign, ux * sign)
-    let rotation = closedAngle + angle * sign
-    if (sliding && open > 0) {
-      // Moved by the centerline's own displacement and turn between the closed hinge and the
-      // travelled one, so the leaf follows the rails and does not jump as it starts to move.
-      const restT = side === 'left' ? feature.startT + gap / fenceLength : feature.endT - gap / fenceLength
-      const rest = getFenceCenterlineFrameAt(fence, restT)
-      // The travel always fits on the fence (see getFenceGateSlideTravel).
-      const moved = getFenceCenterlineFrameAt(fence, restT + travel / fenceLength)
-      hinge.x += moved.point.x - rest.point.x
-      hinge.y += moved.point.y - rest.point.y
-      rotation +=
-        Math.atan2(moved.tangent.y, moved.tangent.x) - Math.atan2(rest.tangent.y, rest.tangent.x)
-      const tx = Math.cos(rotation - closedAngle) * ux - Math.sin(rotation - closedAngle) * uz
-      const tz = Math.sin(rotation - closedAngle) * ux + Math.cos(rotation - closedAngle) * uz
-      hinge.x -= tz * offset
-      hinge.y += tx * offset
-    }
-    return {
-      hinge,
-      width,
-      rotation,
-      closedAngle,
-      end: { x: hinge.x + Math.cos(rotation) * width, y: hinge.y + Math.sin(rotation) * width },
-    }
+  const slide = feature.operation === 'slide' ? planFenceGateSlide(fence, feature) : null
+  const clear = clearance ?? (slide ? defaultSlideClearance(fence, feature) : 0)
+  const leaves = sides.map((side, leafIndex) => {
+    const plan = slide?.leaves[leafIndex]
+    const standOff = clear + (plan?.bulge ?? 0)
+    const run = Math.abs(plan?.travel ?? 0)
+    return { side, plan, standOff, run, width: leafWidth(side) }
   })
+
+  const at = (openAngle: number): FenceGateLeaf[] => {
+    const angle = slide ? 0 : ((openAngle * Math.PI) / 180) * outward
+    const open = slide ? Math.min(Math.max(openAngle / 90, 0), 1) : 0
+    return leaves.map(({ side, plan, standOff, run, width }) => {
+      const sign = side === 'left' ? 1 : -1
+      let hinge =
+        side === 'left'
+          ? { x: a.x + ux * gap, y: a.y + uz * gap }
+          : { x: b.x - ux * gap, y: b.y - uz * gap }
+      const closedAngle = Math.atan2(uz * sign, ux * sign)
+      let rotation = closedAngle + angle * sign
+      if (slide && plan && open > 0) {
+        const moved = open * (standOff + run)
+        const along = Math.max(moved - standOff, 0)
+        const stepped = Math.min(moved, standOff)
+        const pose = railPose(slide.geometry, plan, run > 0 ? (plan.travel * along) / run : 0)
+        const placed = pose.apply(hinge)
+        hinge = {
+          x: placed.x + pose.normal.x * stepped,
+          y: placed.y + pose.normal.y * stepped,
+        }
+        rotation += pose.turn
+      }
+      return {
+        hinge,
+        width,
+        rotation,
+        closedAngle,
+        end: { x: hinge.x + Math.cos(rotation) * width, y: hinge.y + Math.sin(rotation) * width },
+      }
+    })
+  }
+
+  /**
+   * Opening times (`openAngle` / 90) at which a sliding gate's path turns, for an exported clip:
+   * the moment each leaf has stepped off the fence, then even steps along a run that bends (a
+   * straight run needs only its end). Empty when the gate does not slide.
+   */
+  const slideTimes = (): number[] => {
+    if (!slide) return []
+    const times = new Set<number>([0, 1])
+    for (const { plan, standOff, run } of leaves) {
+      if (!plan) continue
+      const stepEnd = standOff / (standOff + run)
+      times.add(stepEnd)
+      let straight = true
+      for (let step = 1; step <= SLIDE_CHECK_STEPS && straight; step += 1)
+        straight =
+          Math.abs(railPose(slide.geometry, plan, (plan.travel * step) / SLIDE_CHECK_STEPS).turn) <
+          1e-6
+      const steps = straight ? 1 : 12
+      for (let step = 1; step < steps; step += 1)
+        times.add(stepEnd + ((1 - stepEnd) * step) / steps)
+    }
+    return [...times].sort((first, second) => first - second)
+  }
+
+  return { sliding: slide !== null, at, slideTimes }
+}
+
+export function getFenceGateLeaves(
+  fence: FenceWithFeatures,
+  feature: ResolvedFenceFeature,
+  clearance?: number,
+): FenceGateLeaf[] {
+  return getFenceGateMotion(fence, feature, clearance).at(feature.openAngle ?? 0)
 }
 
 export function isFenceFeatureNode(node: AnyNode | undefined): node is FenceFeatureNode {
