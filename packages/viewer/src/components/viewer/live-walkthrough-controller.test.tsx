@@ -24,6 +24,7 @@ import {
   StairSystem,
   useFirstPersonHud,
   useViewer,
+  walkerStatus,
 } from '@pascal-app/viewer'
 import { useFirstPersonHud as uiHud, WalkthroughTouchControls } from '@pascal-app/viewer/ui'
 import { useGLTF } from '@react-three/drei'
@@ -438,6 +439,38 @@ for (const kind of ['live', 'baked'] as const) {
     expect(camera.position.y).toBeCloseTo(groundedY, 1)
   })
 }
+
+test('live: the walker status follows the ground, the pause and the end of the walk', async () => {
+  await mountWalk('live')
+  await frames(120)
+  expect(walkerStatus).toMatchObject({ active: true, paused: false, grounded: true })
+  createWalkthroughInput().requestJump()
+  await frames(12)
+  expect(walkerStatus.grounded).toBe(false)
+  await frames(210)
+  expect(walkerStatus.grounded).toBe(true)
+
+  // Every pause the controller obeys: a host's still, a host overlay, a lost pointer lock.
+  const pausedWith = async (props: LiveWalkthroughControllerProps) => {
+    await act(async () => renderer!.update(<LiveWalkthroughController {...props} />))
+    await frames(2)
+    return walkerStatus.paused
+  }
+  expect(await pausedWith({ paused: true })).toBe(true)
+  expect(await pausedWith({})).toBe(false)
+  expect(await pausedWith({ externalOverlayActive: true })).toBe(true)
+  // The overlay closed, the walk waits for the pointer to lock again.
+  expect(await pausedWith({})).toBe(true)
+  await act(async () => useViewer.getState().setWalkthroughSuspended(false))
+  await frames(2)
+  expect(walkerStatus.paused).toBe(false)
+  await act(async () => useViewer.getState().setWalkthroughSuspended(true))
+  await frames(2)
+  expect(walkerStatus.paused).toBe(true)
+
+  await act(async () => useViewer.getState().setWalkthroughMode(false))
+  expect(walkerStatus).toEqual({ active: false, paused: false, grounded: false, running: false })
+})
 
 for (const variant of [
   'every build settles',

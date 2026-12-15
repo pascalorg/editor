@@ -96,6 +96,7 @@ import { useFirstPersonHud, type WalkthroughInteract } from '../../store/use-fir
 import useViewer from '../../store/use-viewer'
 import { openingSettled, proceduralSettled } from '../../systems/interactive/opening-settled'
 import BVHEcctrl, { type BVHEcctrlApi, characterStatus, type MovementInput } from './bvh-ecctrl'
+import { resetWalkerStatus, walkerStatus } from './walker-status'
 import {
   buildFirstPersonColliderWorldFromRegistry,
   deriveFirstPersonSpawn,
@@ -1831,6 +1832,19 @@ function LiveWalkthroughSession({
     if (consumeWalkthroughInteract()) toggleInteractableTargetRef.current()
     if (consumeWalkthroughClose()) closeInteractableTarget()
   }, -1)
+
+  // Publishes what the walker does for hosts that follow it (footsteps): the same pause the
+  // controller obeys, and the ground contact it measured this frame.
+  useFrame(() => {
+    walkerStatus.active = !isDroneMode && controllerRef.current !== null
+    walkerStatus.paused =
+      hostRef.current.paused ||
+      hostRef.current.externalOverlayActive ||
+      useViewer.getState().walkthroughSuspended
+    walkerStatus.grounded = characterStatus.isOnGround && !isElevatorRideLocked
+    walkerStatus.running = characterStatus.animationStatus === 'RUN'
+  })
+  useEffect(() => resetWalkerStatus, [])
 
   const syncElevatorColliderMeshes = useCallback(() => {
     const nodes = useScene.getState().nodes

@@ -1,6 +1,6 @@
 import { refuse } from '../agent-tools/refusal'
 import { matchPascalMaterial } from '../procedural-items/library-colors'
-import type { CompiledGeometryScript } from '../schema'
+import type { AmbientSound, CompiledGeometryScript } from '../schema'
 import { GeometrySourceMeta } from '../schema/geometry-metadata'
 import type { ColumnNode } from '../schema/nodes/column'
 import type { DoorNode } from '../schema/nodes/door'
@@ -160,13 +160,13 @@ export function scriptedInteractive(node: ScriptedNode): ItemNode['asset']['inte
 /**
  * The interactive of an item rebuilt from `manifest`: the new module's controls and effects, and
  * the lights author_scene hung on the previous build (the effects after its module's own), so a
- * rebuild keeps them.
+ * rebuild keeps them. A clip that still exists keeps the sound it was given.
  */
 export function rebuiltInteractive(
   manifest: CompiledGeometryScript['manifest'],
   previous: Pick<ItemNode, 'asset' | 'source'>,
 ): ItemNode['asset']['interactive'] {
-  const next = scriptInteractive(manifest)
+  const next = withKeptSounds(scriptInteractive(manifest), previous.asset.interactive)
   const own = previous.source
     ? (scriptInteractive(previous.source.manifest)?.effects.length ?? 0)
     : 0
@@ -180,6 +180,31 @@ export function rebuiltInteractive(
       ? controls
       : [...controls, { kind: 'toggle', label: 'Lights', default: true }],
     effects: [...(next?.effects ?? []), ...hung],
+  }
+}
+
+type ItemInteractive = NonNullable<ItemNode['asset']['interactive']>
+
+const clipKey = (effect: ItemInteractive['effects'][number]) =>
+  effect.kind === 'animation' ? `${effect.mode ?? 'ambient'}:${effect.clips.on ?? effect.clips.loop}` : null
+
+/** `next` with the `sound` each of its clips had in `previous`. */
+function withKeptSounds(
+  next: ItemNode['asset']['interactive'],
+  previous: ItemNode['asset']['interactive'],
+): ItemNode['asset']['interactive'] {
+  const sounds = new Map<string, AmbientSound>()
+  for (const effect of previous?.effects ?? []) {
+    const key = clipKey(effect)
+    if (key && effect.kind === 'animation' && effect.sound) sounds.set(key, effect.sound)
+  }
+  if (!next || sounds.size === 0) return next
+  return {
+    ...next,
+    effects: next.effects.map((effect) => {
+      const sound = sounds.get(clipKey(effect) ?? '')
+      return sound && effect.kind === 'animation' ? { ...effect, sound } : effect
+    }),
   }
 }
 

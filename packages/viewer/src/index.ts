@@ -27,6 +27,7 @@ export {
   default as BVHEcctrl,
   type MovementInput,
 } from './components/viewer/bvh-ecctrl'
+export { type WalkerStatus, walkerStatus } from './components/viewer/walker-status'
 export {
   DroneController,
   type DroneControllerProps,

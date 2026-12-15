@@ -13,6 +13,7 @@ import {
   itemClipRegistry,
   LIBRARY_MATERIAL_REF_PREFIX,
   type LightEffect,
+  registerSoundEmitter,
   SCENE_MATERIAL_REF_PREFIX,
   sceneRegistry,
   toLibraryMaterialRef,
@@ -867,6 +868,24 @@ const ItemAnimation = ({
       }
     }
   }, [targetClip, actions])
+
+  // The effect's sound, heard while its clip actually plays: the `on` clip, or the `loop` that runs
+  // while the toggle is off. Never the `off` clip, nor a door's open-close, nor a clip the model
+  // lacks.
+  const sound = animEffect && animEffect.mode !== 'open-close' ? animEffect.sound : undefined
+  useEffect(() => {
+    if (!sound || !targetClip || !animEffect) return
+    if (targetClip !== animEffect.clips.on && targetClip !== animEffect.clips.loop) return
+    const action = actions[targetClip]
+    const object = rootRef.current
+    if (!action || !object) return
+    return registerSoundEmitter(`${nodeId}:${targetClip}`, {
+      sound,
+      object,
+      // Follows the clip's fade in and out.
+      level: () => (action.isRunning() ? action.timeScale : 0),
+    })
+  }, [sound, targetClip, animEffect, actions, rootRef, nodeId])
 
   // useFrame: only lerping — no logic
   useFrame((_, delta) => {

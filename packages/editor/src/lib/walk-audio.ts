@@ -1,4 +1,3 @@
-import type { ControlValue, ItemNode } from '@pascal-app/core'
 import { useAudioSettings as useAudio } from '@pascal-app/viewer/sfx'
 
 /**
@@ -9,9 +8,21 @@ import { useAudioSettings as useAudio } from '@pascal-app/viewer/sfx'
 let context: AudioContext | null = null
 let noise: AudioBuffer | null = null
 
+let unavailable = false
+
 function audio(): AudioContext | null {
+  if (unavailable) return null
   if (typeof window === 'undefined' || typeof window.AudioContext === 'undefined') return null
-  if (!context) context = new window.AudioContext()
+  if (!context) {
+    try {
+      context = new window.AudioContext()
+    } catch {
+      // A browser out of audio contexts, or one that refuses them: the walk goes on in silence,
+      // without asking again every frame.
+      unavailable = true
+      return null
+    }
+  }
   // Browsers start a context suspended until a gesture; entering the walk is one.
   if (context.state === 'suspended') void context.resume().catch(() => {})
   return context
@@ -60,9 +71,15 @@ export function playFootstep(running: boolean) {
 let hum: { gain: GainNode; stop: () => void } | null = null
 const HUM_RANGE = 6
 
-/** Sets the hum for the nearest running fan (`null` when none runs): full under it, gone at 6 m. */
-export function setFanHum(distance: number | null) {
-  const level = distance === null ? 0 : volume() * 0.14 * Math.max(0, 1 - distance / HUM_RANGE)
+/**
+ * Sets the hum for the nearest humming object (`null` when none plays): full under it at the level
+ * it plays, gone at 6 m.
+ */
+export function setFanHum(nearest: { distance: number; level: number } | null) {
+  const level =
+    nearest === null
+      ? 0
+      : volume() * 0.14 * nearest.level * Math.max(0, 1 - nearest.distance / HUM_RANGE)
   if (level <= 0) {
     if (hum) {
       const ctx = audio()
@@ -109,34 +126,29 @@ export function stopWalkAudio() {
   hum = null
 }
 
-type ItemInteractive = NonNullable<ItemNode['asset']['interactive']>
+// --- Strides -------------------------------------------------------------------------------
+
+export type Stride = { x: number; z: number; walked: number }
+
+/** A stride's length: a footstep falls every this many metres walked. */
+const STRIDE = { walk: 0.75, run: 0.95 }
 
 /**
- * Whether an item's ambient motion (a fan, not a door's open-close) is playing, following the
- * renderer's own two players:
- * - a catalog item plays its first animation's `on` clip while its first toggle is on, and its
- *   `off` or `loop` clip otherwise; it hums while `on` or `loop` plays;
- * - an authored object (`scripted`) plays each ambient effect's clip while that effect's own
- *   control is on, and always when the effect names no control.
+ * Advances the walker's stride to where it stands now; true when a foot lands. Only ground walked
+ * counts: in the air (a jump, a fall) the stride waits and picks up again where the walker lands,
+ * and a jump of a metre or more in a frame is a teleport (a spawn, a level change), not a step.
  */
-export function isAmbientLoopRunning(
-  interactive: ItemInteractive,
-  controlValues: readonly ControlValue[] | undefined,
-  scripted = false,
+export function advanceStride(
+  stride: Stride,
+  at: { x: number; z: number },
+  walker: { grounded: boolean; running: boolean },
 ): boolean {
-  const ambient = (effect: ItemInteractive['effects'][number]) =>
-    effect.kind === 'animation' && effect.mode !== 'open-close' ? effect : null
-  if (scripted) {
-    return interactive.effects.some((candidate) => {
-      const effect = ambient(candidate)
-      if (!effect || !(effect.clips.on ?? effect.clips.loop)) return false
-      return effect.control === undefined || Boolean(controlValues?.[effect.control])
-    })
-  }
-  const first = interactive.effects.find((effect) => effect.kind === 'animation')
-  const effect = first ? ambient(first) : null
-  if (!effect) return false
-  const toggle = interactive.controls.findIndex((control) => control.kind === 'toggle')
-  const on = toggle >= 0 && Boolean(controlValues?.[toggle])
-  return on ? Boolean(effect.clips.on) : !effect.clips.off && Boolean(effect.clips.loop)
+  const step = Math.hypot(at.x - stride.x, at.z - stride.z)
+  stride.x = at.x
+  stride.z = at.z
+  if (!walker.grounded || step >= 1) return false
+  stride.walked += step
+  if (stride.walked < (walker.running ? STRIDE.run : STRIDE.walk)) return false
+  stride.walked = 0
+  return true
 }

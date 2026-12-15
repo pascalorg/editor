@@ -4,6 +4,7 @@ import {
   type AnimationEffect,
   type AnyNodeId,
   type Interactive,
+  registerSoundEmitter,
   useInteractive,
 } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
@@ -140,6 +141,18 @@ const PlayClip = ({
       action.paused = true
     }
   }, [actions, name, on])
+  // Heard while the clip plays, when the effect asks for a sound.
+  const sound = effect.sound
+  useEffect(() => {
+    const action = name ? actions[name] : undefined
+    if (!on || !sound || !action) return
+    return registerSoundEmitter(`${nodeId}:${name}`, {
+      sound,
+      // `useClipActions` binds every action to the model root.
+      object: action.getRoot() as Object3D,
+      level: () => (action.isRunning() ? 1 : 0),
+    })
+  }, [actions, name, on, sound, nodeId])
   return null
 }
 
