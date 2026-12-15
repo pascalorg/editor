@@ -87,6 +87,11 @@ type InteractiveStore = {
   /** On/off of kinds whose mechanism is one switch (`capabilities.mechanism`). */
   mechanisms: Record<AnyNodeId, boolean>
   mechanismParts: Record<`${AnyNodeId}:${string}`, boolean>
+  /**
+   * A viewer's on/off for kinds whose lighting is one switch kept on the node
+   * (`capabilities.lighting`); absent, the node's saved state shows.
+   */
+  lights: Record<AnyNodeId, boolean>
   lampDefault: boolean
   lampItems: Record<AnyNodeId, number[]>
   setMechanism: (nodeId: AnyNodeId, on: boolean) => void
@@ -94,6 +99,8 @@ type InteractiveStore = {
   setMechanismPart: (nodeId: AnyNodeId, partId: string, on: boolean) => void
   removeMechanismPart: (nodeId: AnyNodeId, partId: string) => void
   removeMechanismParts: (nodeId: AnyNodeId) => void
+  setLight: (nodeId: AnyNodeId, on: boolean) => void
+  removeLight: (nodeId: AnyNodeId) => void
   setLampDefault: (on: boolean, resetOverrides?: boolean) => void
   initProcedural: (nodeId: AnyNodeId, partIds: string[], spinPartIds?: string[]) => void
   toggleProceduralPart: (nodeId: AnyNodeId, partId: string) => void
@@ -197,6 +204,7 @@ export const useInteractive = create<InteractiveStore>((set, get) => ({
   procedural: {},
   mechanisms: {},
   mechanismParts: {},
+  lights: {},
   lampDefault: false,
   lampItems: {},
   setMechanism: (nodeId, on) =>
@@ -234,6 +242,14 @@ export const useInteractive = create<InteractiveStore>((set, get) => ({
       return remaining.length === entries.length
         ? state
         : { mechanismParts: Object.fromEntries(remaining) }
+    }),
+  setLight: (nodeId, on) =>
+    set((state) => (state.lights[nodeId] === on ? state : { lights: { ...state.lights, [nodeId]: on } })),
+  removeLight: (nodeId) =>
+    set((state) => {
+      if (!(nodeId in state.lights)) return state
+      const { [nodeId]: _, ...rest } = state.lights
+      return { lights: rest }
     }),
   setLampDefault: (on, resetOverrides = false) =>
     set((state) => {

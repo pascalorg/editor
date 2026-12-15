@@ -161,6 +161,7 @@ export type {
   MeasurementFeatureBinding,
   MeasurementFeatureGeometry,
   MeasurementSnapKind,
+  LightingCapability,
   MechanismCapability,
   MechanismPart,
   Modifiers,

@@ -1,44 +1,55 @@
-import { type AnyNode, type AnyNodeId, useInteractive, useScene } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type LightingCapability,
+  nodeRegistry,
+  useInteractive,
+  useScene,
+} from '@pascal-app/core'
 
 /**
- * One switch for every light in the project: the catalog lamps' shared default (each lamp's own
- * toggle follows it), and the lights that store a `lightOn` of their own, as streetscape's garden,
- * porch and street lights do.
+ * One switch for every light in the project: each node whose kind declares
+ * `capabilities.lighting` (catalog lamps, procedural lights, and any plugin kind
+ * that opts in). Kinds that don't declare it are never touched.
  *
- * It is a viewing control, like the lamp default it drives, so it stays out of undo history: an
- * undo cannot take back half of it. A read-only scene (loading, a version preview) is left as is.
+ * It is a viewing control: each kind switches its lights in `useInteractive`,
+ * never in the saved scene, so it makes no undo step, is not autosaved, and
+ * works the same in a read-only scene. Reloading shows the lights as authored.
  */
-function hasOwnSwitch(node: AnyNode): node is AnyNode & { lightOn: boolean } {
-  return typeof (node as { lightOn?: unknown }).lightOn === 'boolean'
+function lightingOf(node: AnyNode): LightingCapability | undefined {
+  const lighting = nodeRegistry.get(node.type)?.capabilities?.lighting
+  return lighting?.has(node) ? lighting : undefined
 }
 
-/** Whether anything is lit: the lamp default, or any light with a switch of its own. */
+/** Whether any light in the project is lit as shown now. */
 export function areHouseLightsOn(): boolean {
-  if (useInteractive.getState().lampDefault) return true
-  return Object.values(useScene.getState().nodes).some((node) => hasOwnSwitch(node) && node.lightOn)
+  const state = useInteractive.getState()
+  return Object.values(useScene.getState().nodes).some((node) =>
+    Boolean(lightingOf(node)?.isOn(node, state)),
+  )
 }
 
-/** Switches every light; false when the scene is read-only and nothing was changed. */
-export function setHouseLights(on: boolean): boolean {
-  const scene = useScene.getState()
-  if (scene.readOnly) return false
-  useInteractive.getState().setLampDefault(on, true)
-  const updates = Object.values(scene.nodes)
-    .filter((node) => hasOwnSwitch(node) && node.lightOn !== on)
-    .map((node) => ({ id: node.id as AnyNodeId, data: { lightOn: on } as Partial<AnyNode> }))
-  if (updates.length > 0) {
-    // Published, so autosave writes it, though undo history does not record it.
-    useScene.transaction(() => useScene.getState().updateNodes(updates), {
-      origin: 'local',
-      history: 'ignore',
-      publish: true,
-    })
-  }
-  return true
+/** Switches every light in the project on or off, for viewing. */
+export function setHouseLights(on: boolean) {
+  for (const node of Object.values(useScene.getState().nodes)) lightingOf(node)?.set(node, on)
 }
 
 /** Anything lit goes dark; otherwise everything comes on. Returns whether the lights are on. */
 export function toggleHouseLights(): boolean {
   const on = !areHouseLightsOn()
-  return setHouseLights(on) ? on : !on
+  setHouseLights(on)
+  return on
+}
+
+/**
+ * Whether a key press is the walkthrough's all-lights key: L, not typed into a field, not a
+ * shortcut (Ctrl/Cmd/Alt+L), and not while the walkthrough is paused or a snapshot is being
+ * taken. Shift is allowed: it is the walkthrough's run key.
+ */
+export function isHouseLightsKey(
+  event: Pick<KeyboardEvent, 'code' | 'repeat' | 'ctrlKey' | 'metaKey' | 'altKey'>,
+  blocked: { typing: boolean; suspended: boolean; capturing: boolean },
+): boolean {
+  if (event.code !== 'KeyL' || event.repeat) return false
+  if (event.ctrlKey || event.metaKey || event.altKey) return false
+  return !blocked.typing && !blocked.suspended && !blocked.capturing
 }

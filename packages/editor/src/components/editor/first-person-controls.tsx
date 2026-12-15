@@ -9,7 +9,7 @@ import {
 } from '@pascal-app/viewer'
 import { DroneHud, WalkthroughHud } from '@pascal-app/viewer/ui'
 import { useCallback, useEffect, useMemo } from 'react'
-import { toggleHouseLights } from '../../lib/house-lights'
+import { isHouseLightsKey, toggleHouseLights } from '../../lib/house-lights'
 import { enterPointMode } from '../../lib/point-ask/session'
 import useEditor from '../../store/use-editor'
 import { usePointAsk } from '../../store/use-point-ask'
@@ -34,8 +34,12 @@ export function FirstPersonControls() {
   // L switches every light in the project, house and garden, as the walk goes into the night.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.code !== 'KeyL' || event.repeat || isTypingTarget(event.target)) return
-      if (useViewer.getState().walkthroughSuspended) return
+      const blocked = {
+        typing: isTypingTarget(event.target),
+        suspended: useViewer.getState().walkthroughSuspended,
+        capturing: useEditor.getState().captureShutterHold,
+      }
+      if (!isHouseLightsKey(event, blocked)) return
       event.preventDefault()
       toggleHouseLights()
     }
