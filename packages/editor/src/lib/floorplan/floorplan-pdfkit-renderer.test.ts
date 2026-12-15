@@ -201,6 +201,34 @@ describe('embedded PDF fonts', () => {
     expect(pdf.match(/\nf\n/g)?.length).toBeGreaterThanOrEqual(2)
   })
 
+  test('sets a non-breaking hyphen with a hyphen glyph the face carries, never .notdef', async () => {
+    const label = 'LIVING\u2011ROOM 2\u20111'
+    for (const [family, weight, hyphen] of [
+      ['"IBM Plex Sans", Helvetica, Arial, sans-serif', 400, '\u2010'],
+      ['"IBM Plex Sans", Helvetica, Arial, sans-serif', 700, '\u2010'],
+      ['"IBM Plex Mono", Menlo, monospace', 400, '-'],
+      ['"IBM Plex Mono", Menlo, monospace', 700, '-'],
+    ] as const) {
+      const pdf = await renderTestPdf(textAt(label, family, weight), 0, false)
+      expect([family, weight, extractPdfText(pdf)]).toEqual([
+        family,
+        weight,
+        label.replaceAll('\u2011', hyphen),
+      ])
+      // the mono substitute stays in the mono face rather than borrowing the sans hyphen
+      const baseFonts = [...pdf.matchAll(/\/BaseFont \/[A-Z]{6}\+(\w+)/g)].map((m) => m[1])
+      expect(new Set(baseFonts).size).toBe(1)
+    }
+
+    const raw = new PDFDocument({ autoFirstPage: false, compress: false })
+    const doc = new FloorplanPdfDocument(raw, [200, 200], await loadFloorplanPdfFonts())
+    for (const fontWeight of [400, 700]) {
+      const style = { fontFamily: 'sans-serif', fontWeight, fontSize: 10 }
+      expect(doc.measureText('A\u2011B', style)).toBe(doc.measureText('A\u2010B', style))
+    }
+    raw.end()
+  })
+
   test('collapses runs of white space the way SVG text does', async () => {
     const pdf = await renderTestPdf(
       { ...textAt('  APN  06075 \t  030\n062  '), textAnchor: 'end' },
