@@ -181,6 +181,34 @@ describe('a rename', () => {
   })
 })
 
+describe('the name saves send', () => {
+  test('follows the order the server stored renames in, not the order they were sent in', () => {
+    const tracker = createSaveConflictTracker(loaded, 'House')
+    // "Villa" was sent first and stored at v11, "Cottage" at v12; v12's answer came first.
+    tracker.stored(12, 'Cottage')
+    tracker.stored(11, 'Villa')
+    expect(tracker.name).toBe('Cottage')
+  })
+
+  test('a rename that succeeded is kept when a newer one failed', () => {
+    const tracker = createSaveConflictTracker(loaded, 'House')
+    // "Cottage" was refused; "Villa", sent before it, lands late.
+    tracker.stored(11, 'Villa')
+    expect(tracker.name).toBe('Villa')
+    expect(tracker.saveVersion).toBe(11)
+  })
+
+  test('saves and graphs shown leave it as it is', () => {
+    const tracker = createSaveConflictTracker(loaded, 'House')
+    tracker.stored(11)
+    show(tracker, 12)
+    expect(tracker.name).toBe('House')
+    // A rename stored before a graph that was shown still counts: names only follow renames.
+    tracker.stored(11, 'Villa')
+    expect(tracker.name).toBe('Villa')
+  })
+})
+
 test('a rename is not sent again once a newer one has started', async () => {
   const tracker = createSaveConflictTracker(loaded)
   show(tracker, 12)

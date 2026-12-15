@@ -5,6 +5,10 @@
  * - `saveVersion` is what saves and renames are sent against (`If-Match`). It only ever moves
  *   forward: responses can arrive after a newer version reached the editor, and taking an older
  *   one back would get every later save refused.
+ * - `name` is what saves send. It follows the server's order, not the order renames were sent
+ *   in: a stored name is taken only when its version is newer than the one the current name came
+ *   from, so a rename that lands late cannot put an older name back, and one that succeeded is
+ *   kept even when a newer rename failed.
  * - A graph counts as shown only once it is applied to the editor: the version the editor
  *   loaded, or a live feed event that applied without error. A rename moves `saveVersion` but
  *   brings no graph, and the editor's own saves are not a newer write from anyone else.
@@ -19,10 +23,15 @@
 export interface SaveConflictTracker {
   /** The version saves and renames are sent against. */
   readonly saveVersion: number
+  /** The name saves send: the newest one the server stored. */
+  readonly name: string
   /** Whether the prompt should be showing. */
   readonly open: boolean
-  /** The server holds this version from this editor: a save or rename it accepted, or a save's echo. */
-  stored(version: number): void
+  /**
+   * The server holds this version from this editor: a save or rename it accepted, or a save's
+   * echo. A rename passes the name it stored.
+   */
+  stored(version: number, name?: string): void
   /**
    * A save or rename was refused; `currentVersion` is what the server reported, if anything.
    * Returns whether the editor already shows the write that won (then no prompt is raised).
@@ -38,9 +47,14 @@ export interface SaveConflictTracker {
   dismissed(): void
 }
 
-export function createSaveConflictTracker(loadedVersion: number): SaveConflictTracker {
+export function createSaveConflictTracker(
+  loadedVersion: number,
+  loadedName = '',
+): SaveConflictTracker {
   let saveVersion = loadedVersion
   let shownVersion = loadedVersion
+  let name = loadedName
+  let nameVersion = loadedVersion
   // The version the editor must show before the open prompt can go: `Infinity` when the server
   // did not say, `null` when no prompt is open.
   let conflictVersion: number | null = null
@@ -48,11 +62,18 @@ export function createSaveConflictTracker(loadedVersion: number): SaveConflictTr
     get saveVersion() {
       return saveVersion
     },
+    get name() {
+      return name
+    },
     get open() {
       return conflictVersion !== null
     },
-    stored(version) {
+    stored(version, storedName) {
       saveVersion = Math.max(saveVersion, version)
+      if (storedName !== undefined && version > nameVersion) {
+        name = storedName
+        nameVersion = version
+      }
     },
     refused(currentVersion) {
       // Saves already go against the graph shown (`applyGraph` moves both), so a refusal

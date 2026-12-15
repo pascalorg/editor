@@ -206,11 +206,10 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
   const searchParams = useSearchParams()
   // The version saves are sent against, and whether a refused save needs the conflict prompt:
   // only when the editor is not already showing the version that won (`lib/save-conflict.ts`).
-  const [conflictTracker] = useState(() => createSaveConflictTracker(meta.version))
-  // The name a save sends. A rename moves it with the version, before the next render, so a
-  // save started in between cannot write the old name back at the new version.
-  const nameRef = useRef(meta.name)
-  // Counts renames, so an older one that lands late leaves the newer one's name alone.
+  // It also keeps the name a save sends: a rename moves it with the version, before the next
+  // render, so a save started in between cannot write the old name back at the new version.
+  const [conflictTracker] = useState(() => createSaveConflictTracker(meta.version, meta.name))
+  // Counts renames: only the latest is sent again after a refusal, or reports an error.
   const renameCountRef = useRef(0)
   // Node count of the graph the server is known to hold. Guards against the
   // autosave wipe class: a save fired from a not-yet-hydrated (empty) editor
@@ -255,13 +254,10 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
           return
         }
         const next = (await response.json()) as SceneMeta
-        // Forward only: a newer graph may have reached the editor while the rename was in flight.
-        conflictTracker.stored(next.version)
-        // A newer rename owns the name: an older one landing late must not put its own back.
-        if (!isLatest()) return
-        nameRef.current = next.name
-        setRenamedTo(next.name)
-        setSaveError(null)
+        // In the server's order: a newer graph or rename may have landed while this was in flight.
+        conflictTracker.stored(next.version, next.name)
+        setRenamedTo(conflictTracker.name)
+        if (isLatest()) setSaveError(null)
       } catch (error) {
         if (isLatest()) setSaveError(error instanceof Error ? error.message : 'Rename failed')
       }
@@ -304,7 +300,7 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
             'Content-Type': 'application/json',
             'If-Match': String(conflictTracker.saveVersion),
           },
-          body: new Blob(['{"name":', JSON.stringify(nameRef.current), ',"graph":', graphJson, '}'], {
+          body: new Blob(['{"name":', JSON.stringify(conflictTracker.name), ',"graph":', graphJson, '}'], {
             type: 'application/json',
           }),
           // `keepalive` lets the request outlive a page unload (the autosave
