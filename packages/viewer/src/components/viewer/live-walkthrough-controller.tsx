@@ -96,7 +96,7 @@ import { useFirstPersonHud, type WalkthroughInteract } from '../../store/use-fir
 import useViewer from '../../store/use-viewer'
 import { openingSettled, proceduralSettled } from '../../systems/interactive/opening-settled'
 import BVHEcctrl, { type BVHEcctrlApi, characterStatus, type MovementInput } from './bvh-ecctrl'
-import { resetWalkerStatus, walkerStatus } from './walker-status'
+import { resetWalkerStatus, walkerRuns, walkerStatus } from './walker-status'
 import {
   buildFirstPersonColliderWorldFromRegistry,
   deriveFirstPersonSpawn,
@@ -1842,7 +1842,7 @@ function LiveWalkthroughSession({
       hostRef.current.externalOverlayActive ||
       useViewer.getState().walkthroughSuspended
     walkerStatus.grounded = characterStatus.isOnGround && !isElevatorRideLocked
-    walkerStatus.running = characterStatus.animationStatus === 'RUN'
+    walkerStatus.running = walkerRuns(walkerStatus.running, characterStatus.animationStatus)
   })
   useEffect(() => resetWalkerStatus, [])
 
