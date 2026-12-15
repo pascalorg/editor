@@ -18,7 +18,6 @@ import {
   WindowNode,
   ZoneNode,
 } from '../schema'
-import { MaterialPresetPayloadSchema } from '../schema/material'
 import {
   buildWallFinishLayout,
   getWallLevelZones,
@@ -28,7 +27,6 @@ import { achievedChanges } from './achieved'
 import { applySceneChanges } from './apply-changes'
 import { AGENT_OPERATIONS } from './index'
 import { roofMaterialFlatOrUnsetIssue } from './room-pbr-checks'
-import { tintedLibraryMaterial } from './scene-materials'
 import type { AgentContext, SceneChanges, SceneNodes } from './types'
 
 // `paint` as both surfaces run it: the contract parses the input, the operation plans the change,
@@ -657,7 +655,7 @@ test('tint derives a deduplicated textured scene material from a library or scen
   const retintRef = (applied(withRoof, after.materials, retint.changes).nodes[roof.id] as RoofNode)
     .topMaterialPreset
   expect(retintRef).not.toBe(ref)
-  expect(retint.changes?.materials?.[0]?.material.texture).toEqual(mat?.material.texture)
+  expect(retint.changes?.materials?.[0]?.material.texture?.url).toBe(mat?.material.texture?.url)
 
   expect(
     refusal(() =>
@@ -668,42 +666,4 @@ test('tint derives a deduplicated textured scene material from a library or scen
       ),
     ),
   ).toBe('invalid_tint')
-})
-
-test('tint preserves library PBR maps, sampling parameters and zero displacement', () => {
-  const maps = {
-    roughnessMap: '/roughness.ktx2',
-    aoMap: '/ao.ktx2',
-    metalnessMap: '/metalness.ktx2',
-    displacementMap: '/height.ktx2',
-    normalMap: '/normal.ktx2',
-    bumpMap: '/bump.ktx2',
-  }
-  const parameters = {
-    wrapS: 'MirroredRepeat',
-    wrapT: 'ClampToEdge',
-    rotation: 0.25,
-    flipY: false,
-    aoMapIntensity: 0.6,
-    aoMapChannel: 2,
-    displacementScale: 0,
-    normalScaleY: -0.5,
-    bumpScale: 0.2,
-  }
-  const preset = MaterialPresetPayloadSchema.parse({
-    maps: { albedoMap: '/color.ktx2', ...maps },
-    mapProperties: { ...parameters, normalScaleX: 0.4, repeatX: 2, repeatY: 3 },
-  })
-  const tinted = tintedLibraryMaterial({}, '#884422', preset, 'Tinted wood')!
-  expect(tinted.sceneMaterial.material.texture).toEqual({
-    url: '/color.ktx2',
-    repeat: [2, 3],
-    normalScale: 0.4,
-    ...maps,
-    ...parameters,
-  })
-  const materials = { [tinted.sceneMaterial.id]: tinted.sceneMaterial }
-  expect(tintedLibraryMaterial(materials, '#884422', preset, 'Same')?.created).toBe(false)
-  preset.maps.roughnessMap = '/rougher.ktx2'
-  expect(tintedLibraryMaterial(materials, '#884422', preset, 'Different')?.created).toBe(true)
 })

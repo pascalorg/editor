@@ -15,17 +15,29 @@ import { daylightRooms } from './rooms'
 
 type N = any
 
-export function supportsRoomProbes(renderer: object): boolean {
-  const device = (
+const MIN_ROOM_PROBE_SAMPLED_TEXTURES = 20
+
+function webgpuDevice(renderer: object) {
+  return (
     renderer as {
       backend?: { device?: { limits?: { maxSampledTexturesPerShaderStage?: number } } }
     }
   ).backend?.device
+}
+
+export function supportsRoomProbes(renderer: object): boolean {
+  const device = webgpuDevice(renderer)
   if (!device) return false
   // Indoor High/Ultra need 17–18 textures before extra material maps. Samplers have a
   // separate budget (Metal can expose 32 sampled textures with only 16 samplers).
   const limit = device.limits?.maxSampledTexturesPerShaderStage
-  return typeof limit !== 'number' || limit >= 20
+  return typeof limit !== 'number' || limit >= MIN_ROOM_PROBE_SAMPLED_TEXTURES
+}
+
+/** Room shadow spots only need suppression when a WebGPU device caps sampled textures below 20. */
+export function supportsRoomShadowSpots(renderer: object): boolean {
+  const limit = webgpuDevice(renderer)?.limits?.maxSampledTexturesPerShaderStage
+  return typeof limit !== 'number' || limit >= MIN_ROOM_PROBE_SAMPLED_TEXTURES
 }
 
 /** Window spill only: receivers darker than this albedo are lit as if they had it (decal-style). */

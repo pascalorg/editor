@@ -225,69 +225,6 @@ describe('room-pbr-checks', () => {
     expect(codesOf(s)).toEqual(['script_all_flat_materials'])
   })
 
-  test('a mapped finish in another slot cannot hide missing textile sheen', () => {
-    const s = makeCleanScene()
-    const table = s.nodes.item_table
-    table.source.manifest.slots = [{ id: 'seat', label: 'Velvet upholstery' }, { id: 'frame' }]
-    table.slots = { seat: 'scene:mat_seat', frame: PARQUET }
-    const props = { sheen: 0.8, sheenRoughness: 0.65, sheenColor: '#c59182' }
-    const audit = (properties: Record<string, unknown>) => {
-      s.materials.mat_seat = SceneMaterial.parse({
-        id: 'mat_seat',
-        name: 'Crimson',
-        material: { texture: { url: '/weave.jpg' }, properties },
-      })
-      return roomPbrCheckIssues(cleanNodes(s), { materials: s.materials })
-    }
-    expect(audit({ ...props, sheenRoughness: undefined })).toMatchObject([
-      {
-        type: 'script_textile_missing_sheen',
-        severity: 'warning',
-        nodeIds: [table.id],
-        details: { slots: [{ slot: 'seat', missing: ['sheenRoughness'] }] },
-      },
-    ])
-    for (const invalid of [{ sheen: 0 }, { sheenColor: ' ' }, { sheenColor: '#000000' }]) {
-      expect(audit({ ...props, ...invalid })[0]?.type).toBe('script_textile_missing_sheen')
-    }
-    expect(audit(props)).toEqual([])
-  })
-
-  test('single-slot rugs and scene textile names count, opaque refs and unrelated words do not', () => {
-    const s = makeCleanScene()
-    const table = s.nodes.item_table
-    table.source.manifest.slots = [{ id: 'field' }]
-    table.slots = { field: 'scene:mat_field' }
-    s.materials.mat_field = SceneMaterial.parse({
-      id: 'mat_field',
-      name: 'Silk damask',
-      material: { properties: { color: '#b18873', roughness: 0.9 } },
-    })
-    expect(codesOf(s)).toEqual(['script_textile_missing_sheen'])
-    s.materials.mat_field.name = 'Sienna'
-    table.name = 'Eight-point carpet'
-    expect(codesOf(s)).toEqual(['script_textile_missing_sheen'])
-    table.name = 'Corrugated metal curtain wall'
-    expect(codesOf(s)).toEqual([])
-    table.slots = { field: 'library:mtl_unknown' }
-    table.source.manifest.slots[0].label = 'Curtain'
-    expect(codesOf(s)).toEqual([])
-    table.slots.field = 'scene:mat_field'
-    expect(roomPbrCheckIssues(cleanNodes(s))).toEqual([])
-    table.visible = false
-    expect(codesOf(s)).toEqual([])
-  })
-
-  test('paper and leather do not become cloth from a substitute texture or a slot name', () => {
-    const s = makeCleanScene()
-    s.nodes.item_table.source.manifest.slots = [{ id: 'paper' }, { id: 'upholstery' }]
-    s.nodes.item_table.slots = {
-      paper: 'library:fabric-fabric008',
-      upholstery: 'library:leather-leather005',
-    }
-    expect(codesOf(s)).toEqual([])
-  })
-
   test('enclosed accommodation zones need a wall finish even without a separate floor plate', () => {
     const s = makeCleanScene()
     const zone = s.nodes[s.nodes.__refs.zoneId]

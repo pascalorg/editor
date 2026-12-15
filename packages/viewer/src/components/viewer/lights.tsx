@@ -19,7 +19,7 @@ import type { RenderCompiler } from '../../engine/compiler/render-compiler'
 import { traverseCompiled } from '../../engine/compiler/stand-in'
 import { advanceGeometryWait, GEOMETRY_WAIT_TIMEOUT } from '../../lib/daylight/geometry-wait'
 import { isDaylightAtmosphere } from '../../lib/daylight/look'
-import { supportsRoomProbes } from '../../lib/daylight/room-context'
+import { supportsRoomShadowSpots } from '../../lib/daylight/room-context'
 import { registerRoomShadowSpots } from '../../lib/daylight/room-shadow-lighting'
 import { daylightRooms, type RoomLamp } from '../../lib/daylight/rooms'
 import { contactShadowFilter, shadowNormalBias } from '../../lib/daylight/shadow-pcss'
@@ -150,14 +150,15 @@ function ActiveRoomShadowLamps({
     [],
   )
   const eye = useMemo(() => new THREE.Vector3(), [])
-  useFrame(({ camera }, delta) => {
+  useFrame(({ camera, gl }, delta) => {
+    const spotsAllowed = enabled && supportsRoomShadowSpots(gl)
     camera.getWorldPosition(eye)
     const { room, inside } = daylightRooms.isEnclosedAt(eye)
-    const active = enabled && inside ? daylightRooms.rooms[room] : undefined
+    const active = spotsAllowed && inside ? daylightRooms.rooms[room] : undefined
     if (active) {
       spotsVisible.current = true
       outsideElapsed.current = 0
-    } else if (!enabled) {
+    } else if (!spotsAllowed) {
       spotsVisible.current = false
       outsideElapsed.current = 0
     } else if (spotsVisible.current) {
@@ -272,7 +273,8 @@ export function Lights() {
   const shadows = useViewer((state) => state.shadows)
   const gl = useThree((state) => state.gl)
   const roomShadows =
-    useViewer((state) => lightingQuality(state.renderQuality) === 'high') && supportsRoomProbes(gl)
+    useViewer((state) => lightingQuality(state.renderQuality) === 'high') &&
+    supportsRoomShadowSpots(gl)
   const veiled = useViewer(groundVeiled)
   // The eye's fill is mounted once, and stays: adding or taking away a light changes every lit
   // material's shader (a runtime compile that lagged the switch to a basement), so it is there

@@ -392,6 +392,23 @@ test.each(['high', 'ultra'] as const)(
   },
 )
 
+test('daylight high keeps room spots when no WebGPU device is present', async () => {
+  useViewer.setState({ renderQuality: 'high' })
+  const renderer = await create(
+    <>
+      <SceneAtmosphere source={daylightSource()} />
+      <Lights />
+    </>,
+    { gl: { antialias: false, backend: {} } },
+  )
+  try {
+    await renderer.advanceFrames(2, 0.016)
+    expect(renderer.scene.findAllByType('SpotLight')).toHaveLength(3)
+  } finally {
+    await renderer.unmount()
+  }
+})
+
 test('daylight room shadow pool keeps castShadow constant across room transitions (no LightsNode cache invalidation)', async () => {
   const source = daylightSource()
   const origIsEnclosedAt = daylightRooms.isEnclosedAt

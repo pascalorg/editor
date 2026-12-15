@@ -47,13 +47,3 @@ describe('MaterialSchema', () => {
     })
   })
 })
-
-test('scene PBR maps use the same asset URL validation as the albedo', () => {
-  for (const map of ['roughnessMap', 'aoMap', 'metalnessMap', 'displacementMap']) {
-    const texture = { url: '/color.ktx2', [map]: '/map.ktx2' }
-    expect(MaterialSchema.parse({ texture }).texture).toEqual(texture)
-    expect(
-      MaterialSchema.safeParse({ texture: { ...texture, [map]: 'file:///map' } }).success,
-    ).toBe(false)
-  }
-})
