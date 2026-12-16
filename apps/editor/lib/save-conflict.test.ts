@@ -214,7 +214,9 @@ test('a rename is not sent again once a newer one has started', async () => {
   show(tracker, 12)
   const sentAt: number[] = []
   const answers = [
-    new Response(JSON.stringify({ error: 'version_conflict', currentVersion: 12 }), { status: 409 }),
+    new Response(JSON.stringify({ error: 'version_conflict', currentVersion: 12 }), {
+      status: 409,
+    }),
     new Response(JSON.stringify({ version: 13 }), { status: 200 }),
   ]
   const send = async () => {

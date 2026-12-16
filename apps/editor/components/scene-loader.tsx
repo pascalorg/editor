@@ -246,7 +246,8 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
         }
         if (response === 'superseded') return
         if (response === 'raced') {
-          if (isLatest()) setSaveError('Rename failed: the scene changed meanwhile, please try again')
+          if (isLatest())
+            setSaveError('Rename failed: the scene changed meanwhile, please try again')
           return
         }
         if (!response.ok) {
@@ -300,9 +301,12 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
             'Content-Type': 'application/json',
             'If-Match': String(conflictTracker.saveVersion),
           },
-          body: new Blob(['{"name":', JSON.stringify(conflictTracker.name), ',"graph":', graphJson, '}'], {
-            type: 'application/json',
-          }),
+          body: new Blob(
+            ['{"name":', JSON.stringify(conflictTracker.name), ',"graph":', graphJson, '}'],
+            {
+              type: 'application/json',
+            },
+          ),
           // `keepalive` lets the request outlive a page unload (the autosave
           // flush on refresh/close). Browsers cap keepalive bodies at 64KB, so
           // only the unload flush opts in — normal debounced saves omit it and
