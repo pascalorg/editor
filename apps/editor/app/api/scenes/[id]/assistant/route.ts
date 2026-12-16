@@ -17,6 +17,7 @@ import {
   markAssistantTurn,
   openAssistantSession,
   runExclusive,
+  sceneSavesSettled,
 } from '@/lib/assistant-session'
 import { releasedWhenDone } from '@/lib/assistant-stream'
 import { forgetLastTurn, rememberTurn } from '@/lib/assistant-undo'
@@ -163,6 +164,8 @@ export async function POST(request: Request, { params }: RouteParams) {
         }
         unmarkTurn = markAssistantTurn(id)
         try {
+          // A save that started before the turn was marked lands first, so it is not the turn's.
+          await sceneSavesSettled(id)
           before = ((await operations.loadStoredScene(id))?.graph ?? null) as typeof before
           resolve(await openAssistantSession(id))
         } catch (error) {

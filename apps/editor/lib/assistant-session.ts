@@ -253,6 +253,50 @@ export function isAssistantTurnRunning(sceneId: string): boolean {
   return activeTurns().has(sceneId)
 }
 
+// Scene API saves under way, per project, so a turn starts only once they have landed.
+const SAVES_KEY = Symbol.for('pascal.assistant.savesInFlight')
+type SavesGlobal = typeof globalThis & { [SAVES_KEY]?: Map<string, Set<Promise<void>>> }
+
+function savesInFlight(): Map<string, Set<Promise<void>>> {
+  const g = globalThis as SavesGlobal
+  g[SAVES_KEY] ??= new Map()
+  return g[SAVES_KEY]
+}
+
+/**
+ * Starts a scene API save, unless a turn is running on the project (null): checked and recorded
+ * in one step, so a turn marked after it waits for it in `sceneSavesSettled`.
+ */
+export function beginSceneSave(sceneId: string): (() => void) | null {
+  if (isAssistantTurnRunning(sceneId)) return null
+  let end!: () => void
+  const done = new Promise<void>((resolve) => {
+    end = resolve
+  })
+  const saves = savesInFlight()
+  let forScene = saves.get(sceneId)
+  if (!forScene) {
+    forScene = new Set()
+    saves.set(sceneId, forScene)
+  }
+  forScene.add(done)
+  let ended = false
+  return () => {
+    if (ended) return
+    ended = true
+    end()
+    const current = savesInFlight().get(sceneId)
+    current?.delete(done)
+    if (current?.size === 0) savesInFlight().delete(sceneId)
+  }
+}
+
+/** Resolves once every scene API save to the project that had started has landed. */
+export async function sceneSavesSettled(sceneId: string): Promise<void> {
+  const pending = savesInFlight().get(sceneId)
+  if (pending?.size) await Promise.all([...pending])
+}
+
 export type AssistantSession = {
   tools: ToolSet
   /** The tools to offer on the next step: the core set plus any loaded since. */

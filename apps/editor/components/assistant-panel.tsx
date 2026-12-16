@@ -488,22 +488,20 @@ export function AssistantPanel() {
   // Requests wait for the models to be known and one to be chosen (and confirmed).
   const canSend = models !== null && model !== null && pending === null && !acting
 
-  // While the assistant works on the project, or an undo is on its way, the editor only shows
-  // it: an edit made meanwhile would be overwritten by the next change, or counted as the
-  // assistant's own.
-  useEffect(() => {
-    if (!busy && !acting) return
-    return acquireSceneReadOnlyLease()
-  }, [busy, acting])
-
-  /** Runs one send or undo at a time. */
+  /**
+   * Runs one send or undo at a time, to its end: a send until the request it starts is done. While
+   * it runs (with this panel open or not) the editor only shows the project: an edit made
+   * meanwhile would be overwritten by the assistant's next change, or counted as its own.
+   */
   const exclusively = async (run: () => Promise<void>) => {
     if (actingRef.current || busy) return
     actingRef.current = true
     setActing(true)
+    const releaseReadOnly = acquireSceneReadOnlyLease()
     try {
       await run()
     } finally {
+      releaseReadOnly()
       actingRef.current = false
       setActing(false)
     }
@@ -583,7 +581,7 @@ export function AssistantPanel() {
       }
       setUndoable(false)
       const files = attached ? await imagePart(attached) : undefined
-      void sendMessage({ text: trimmed, ...(files ? { files } : {}) }, { body: { model } })
+      await sendMessage({ text: trimmed, ...(files ? { files } : {}) }, { body: { model } })
     })
   }
 

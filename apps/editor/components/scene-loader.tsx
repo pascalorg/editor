@@ -220,16 +220,29 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
   const editorFlushRef = useRef<SaveFlush | null>(null)
   // A save the server held off while the assistant worked on the project, to try again.
   const busyRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // Tries again until the edits are stored: a try can be held off again, skipped (a live update
+  // is being applied), or fail, and each of those leaves `unsavedRef` set.
   const retryWhenAssistantIdle = useCallback(() => {
     if (busyRetryRef.current) return
-    busyRetryRef.current = setTimeout(() => {
-      busyRetryRef.current = null
-      if (unsavedRef.current) void editorFlushRef.current?.({ force: true }).catch(() => {})
-    }, ASSISTANT_BUSY_RETRY_MS)
+    const attempt = () => {
+      busyRetryRef.current = setTimeout(async () => {
+        if (!unsavedRef.current) {
+          busyRetryRef.current = null
+          return
+        }
+        await editorFlushRef.current?.({ force: true }).catch(() => {})
+        // The loader went away meanwhile.
+        if (busyRetryRef.current === null) return
+        if (unsavedRef.current) attempt()
+        else busyRetryRef.current = null
+      }, ASSISTANT_BUSY_RETRY_MS)
+    }
+    attempt()
   }, [])
   useEffect(
     () => () => {
       if (busyRetryRef.current) clearTimeout(busyRetryRef.current)
+      busyRetryRef.current = null
     },
     [],
   )
