@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import {
   conflictVersionOf,
   createSaveConflictTracker,
+  createWriteQueue,
   reloadEditor,
   sendRename,
 } from './save-conflict'
@@ -253,4 +254,43 @@ test('the version a 409 reports is read only when it is a plain version number',
   expect(conflictVersionOf({ currentVersion: -1 })).toBeUndefined()
   expect(conflictVersionOf({ currentVersion: 1.5 })).toBeUndefined()
   expect(conflictVersionOf(null)).toBeUndefined()
+})
+
+test("the editor's own save and rename go one at a time, so neither is refused by the other", async () => {
+  const tracker = createSaveConflictTracker(10, 'House')
+  const queue = createWriteQueue()
+  let serverVersion = 10
+  const sent: number[] = []
+  // A stand-in server: refuses a write made against an old version, like the scene API.
+  const write = async (stored?: string) => {
+    sent.push(tracker.saveVersion)
+    await Promise.resolve()
+    if (tracker.saveVersion !== serverVersion) return tracker.refused(serverVersion)
+    serverVersion++
+    tracker.stored(serverVersion, stored)
+    return true
+  }
+  // An autosave, then a rename started while it is in flight.
+  const save = queue(() => write())
+  const rename = queue(() => write('Villa'))
+  expect(await Promise.all([save, rename])).toEqual([true, true])
+  expect(sent).toEqual([10, 11])
+  expect(tracker.open).toBe(false)
+  expect(tracker.name).toBe('Villa')
+})
+
+test('a write that fails does not hold up the next one', async () => {
+  const queue = createWriteQueue()
+  const order: string[] = []
+  const failed = queue(async () => {
+    order.push('first')
+    throw new Error('offline')
+  })
+  const next = queue(async () => {
+    order.push('second')
+    return 'ok'
+  })
+  await expect(failed).rejects.toThrow('offline')
+  expect(await next).toBe('ok')
+  expect(order).toEqual(['first', 'second'])
 })

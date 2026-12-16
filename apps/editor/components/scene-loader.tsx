@@ -4,6 +4,7 @@
 // `<ClientBootstrap>` in `app/layout.tsx` — no per-page side-effect
 // import here.
 import { type MessageDescriptor, usePascalI18n } from '@pascal-app/core'
+import { NewerSceneVersionError } from '@pascal-app/core/scene-migrations'
 import {
   applySceneGraphToEditor,
   Editor,
@@ -23,6 +24,7 @@ import { useLocalArtifactStore } from '@/lib/local-artifact-store'
 import {
   conflictVersionOf,
   createSaveConflictTracker,
+  createWriteQueue,
   reloadEditor,
   sendRename,
 } from '@/lib/save-conflict'
@@ -211,6 +213,14 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
   const [conflictTracker] = useState(() => createSaveConflictTracker(meta.version, meta.name))
   // Counts renames: only the latest is sent again after a refusal, or reports an error.
   const renameCountRef = useRef(0)
+  // This editor's saves and renames go out one at a time, each against the version the one before
+  // it stored: sent side by side, both carry the same `If-Match`, and the one that lands second is
+  // refused by the editor's own write, which would raise the conflict prompt for nothing.
+  const [oneWriteAtATime] = useState(createWriteQueue)
+  // A rename refused while the editor was behind: sent again once the live feed brings the write
+  // that won (the prompt then closes), unless a newer rename started meanwhile.
+  const pendingRenameRef = useRef<{ name: string; rename: number } | null>(null)
+  const handleRenameRef = useRef<(name: string) => Promise<void>>(async () => {})
   // Node count of the graph the server is known to hold. Guards against the
   // autosave wipe class: a save fired from a not-yet-hydrated (empty) editor
   // store must never overwrite a populated server copy.
@@ -238,9 +248,11 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
         })
       const rename = ++renameCountRef.current
       const isLatest = () => renameCountRef.current === rename
+      pendingRenameRef.current = null
       try {
-        const response = await sendRename(send, conflictTracker, isLatest)
+        const response = await oneWriteAtATime(() => sendRename(send, conflictTracker, isLatest))
         if (response === 'refused') {
+          if (isLatest()) pendingRenameRef.current = { name, rename }
           setConflict(conflictTracker.open)
           return
         }
@@ -263,10 +275,11 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
         if (isLatest()) setSaveError(error instanceof Error ? error.message : 'Rename failed')
       }
     },
-    [meta.id, conflictTracker],
+    [meta.id, conflictTracker, oneWriteAtATime],
   )
+  handleRenameRef.current = handleRename
 
-  const handleSave = useCallback(
+  const saveScene = useCallback(
     async (
       scene: import('@pascal-app/core/document').SerializedScene,
       options?: { keepalive?: boolean },
@@ -352,6 +365,16 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
     [meta.id, conflictTracker],
   )
 
+  const handleSave = useCallback(
+    (
+      scene: import('@pascal-app/core/document').SerializedScene,
+      options?: { keepalive?: boolean },
+    ) =>
+      // The unload flush goes at once: the page is leaving and cannot wait its turn.
+      options?.keepalive ? saveScene(scene, options) : oneWriteAtATime(() => saveScene(scene)),
+    [saveScene, oneWriteAtATime],
+  )
+
   useEffect(() => {
     const source = new EventSource(`/api/scenes/${meta.id}/events`)
 
@@ -377,9 +400,18 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
       const previousSuppressUntil = suppressRemoteSaveUntilRef.current
       lastRemoteGraphJsonRef.current = sceneGraphSignature(payload.graph)
       suppressRemoteSaveUntilRef.current = Date.now() + 2500
-      const shown = conflictTracker.applyGraph(payload.version, () =>
-        applySceneGraphToEditor(payload.graph),
-      )
+      // Only a scene from a newer Pascal is refused before anything changes. Any later failure
+      // leaves the new graph (at least partly) in the editor, so its version counts as shown and the
+      // next save does not raise the prompt for a write already on screen.
+      let partialError: unknown = null
+      const shown = conflictTracker.applyGraph(payload.version, () => {
+        try {
+          applySceneGraphToEditor(payload.graph)
+        } catch (error) {
+          if (error instanceof NewerSceneVersionError) throw error
+          partialError = error
+        }
+      })
       if (!shown.ok) {
         // The editor still shows the older scene (e.g. one saved by a newer Pascal), so it
         // stays at the older version: its next save is refused and raises the prompt.
@@ -394,7 +426,19 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
       }
       serverNodeCountRef.current = nodeCount
       setConflict(conflictTracker.open)
-      setSaveError(null)
+      setSaveError(
+        partialError === null
+          ? null
+          : partialError instanceof Error
+            ? partialError.message
+            : 'The latest version of this scene could not be shown in full',
+      )
+      // The write that refused a rename is now shown: send the rename again against it.
+      const pending = pendingRenameRef.current
+      if (pending && !conflictTracker.open) {
+        pendingRenameRef.current = null
+        if (renameCountRef.current === pending.rename) void handleRenameRef.current(pending.name)
+      }
     })
 
     source.addEventListener('error', () => {
@@ -451,6 +495,10 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
               onClick={() => {
                 conflictTracker.dismissed()
                 setConflict(false)
+                if (pendingRenameRef.current) {
+                  pendingRenameRef.current = null
+                  setSaveError('Rename not saved: another session saved first')
+                }
               }}
               type="button"
             >

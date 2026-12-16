@@ -133,6 +133,20 @@ export async function sendRename(
 }
 
 /**
+ * Runs an editor's own writes one at a time, in the order they were asked for, each after the one
+ * before it has settled (whether it succeeded or not). Sent side by side, two writes carry the same
+ * `If-Match`, and the one that lands second is refused by the editor's own write.
+ */
+export function createWriteQueue(): <T>(write: () => Promise<T>) => Promise<T> {
+  let tail: Promise<unknown> = Promise.resolve()
+  return (write) => {
+    const next = tail.then(write, write)
+    tail = next.catch(() => {})
+    return next
+  }
+}
+
+/**
  * Reload after a conflict is a full page load. A client refresh (`router.refresh()`) keeps the
  * editor mounted with the version it loaded, so its next save was refused again and the prompt
  * came back.
