@@ -1,12 +1,12 @@
 import type { z } from 'zod'
 import type { AnyNode, FenceFeatureNode, FenceNode } from '../../schema'
 import type { FenceFeature } from '../../schema/nodes/fence'
+import type { Point2D } from '../wall/wall-mitering'
 import {
   getFenceCenterlineFrameAt,
   getFenceCenterlineLength,
   sampleFenceCenterline,
 } from './fence-centerline'
-import type { Point2D } from '../wall/wall-mitering'
 
 export type FenceFeatureData = z.infer<typeof FenceFeature>
 export type FenceWithFeatures = FenceNode & {
@@ -318,7 +318,10 @@ function planGateLeaves(
     const plan = { hingeAt, endAt: endAtLeaf }
     let bulge = 0
     for (let step = 1; step <= SLIDE_CHECK_STEPS; step += 1)
-      bulge = Math.max(bulge, railBulge(geometry, plan, leafSide, (travel * step) / SLIDE_CHECK_STEPS))
+      bulge = Math.max(
+        bulge,
+        railBulge(geometry, plan, leafSide, (travel * step) / SLIDE_CHECK_STEPS),
+      )
     if (bulge > MAX_SLIDE_BULGE) return { refused: 'curve' }
     leaves.push({ travel, hingeAt, endAt: endAtLeaf, bulge })
   }

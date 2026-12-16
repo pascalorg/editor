@@ -94,7 +94,13 @@ describe('fence features', () => {
   })
   test('on an arc, an open sliding leaf runs beside the curve at its stand-off', () => {
     const arc = FenceNode.parse({ start: [0, 0], end: [10, 0], curveOffset: 3 })
-    const opening = { ...gate(), operation: 'slide' as const, startT: 0.45, endT: 0.6, centerT: 0.525 }
+    const opening = {
+      ...gate(),
+      operation: 'slide' as const,
+      startT: 0.45,
+      endT: 0.6,
+      centerT: 0.525,
+    }
     const clearance = 0.3
     for (const swing of ['inward', 'outward'] as const) {
       const [leaf] = getFenceGateLeaves(arc, { ...opening, swing, openAngle: 90 }, clearance)
@@ -187,7 +193,13 @@ describe('fence features', () => {
   test('a sliding gate near a fence end runs the other way, and swings with no room', () => {
     const straight = fence()
     // Opening from 0.5 m to 2.5 m: the hinge (left) side has 0.5 m, too little for the leaf.
-    const nearStart = { ...gate(1.5), operation: 'slide' as const, startT: 0.05, endT: 0.25, centerT: 0.15 }
+    const nearStart = {
+      ...gate(1.5),
+      operation: 'slide' as const,
+      startT: 0.05,
+      endT: 0.25,
+      centerT: 0.15,
+    }
     const [travel] = getFenceGateSlideTravel(straight, nearStart)!
     expect(travel).toBeGreaterThan(0)
     const [open] = getFenceGateLeaves(straight, { ...nearStart, openAngle: 90 })
@@ -201,11 +213,22 @@ describe('fence features', () => {
     expect(getFenceGateSlideRefusal(straight, nearStart)).toBeNull()
 
     // A 9.6 m opening in a 10 m fence has no room either side: the gate swings instead.
-    const cramped = { ...gate(5), width: 9.6, operation: 'slide' as const, startT: 0.02, endT: 0.98, centerT: 0.5 }
+    const cramped = {
+      ...gate(5),
+      width: 9.6,
+      operation: 'slide' as const,
+      startT: 0.02,
+      endT: 0.98,
+      centerT: 0.5,
+    }
     expect(getFenceGateSlideTravel(straight, cramped)).toBeNull()
     expect(getFenceGateSlideRefusal(straight, cramped)).toBe('room')
     const [swung] = getFenceGateLeaves(straight, { ...cramped, openAngle: 90 })
-    const [swinging] = getFenceGateLeaves(straight, { ...cramped, operation: 'swing', openAngle: 90 })
+    const [swinging] = getFenceGateLeaves(straight, {
+      ...cramped,
+      operation: 'swing',
+      openAngle: 90,
+    })
     expect(swung!.rotation).toBeCloseTo(swinging!.rotation)
   })
 })

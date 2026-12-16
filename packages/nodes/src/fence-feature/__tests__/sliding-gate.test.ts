@@ -322,10 +322,16 @@ describe('sliding fence gates', () => {
       siblings: [],
       parent: host,
     } as unknown as GeometryContext
-    const symbol = buildFenceFeatureSymbol(fenceFeatureData(gate), fenceWithFeatures(host, [gate]), ctx)
+    const symbol = buildFenceFeatureSymbol(
+      fenceFeatureData(gate),
+      fenceWithFeatures(host, [gate]),
+      ctx,
+    )
     const paths =
       symbol.kind === 'group'
-        ? symbol.children.filter((child) => child.kind === 'path').map((child) => (child as { d: string }).d)
+        ? symbol.children
+            .filter((child) => child.kind === 'path')
+            .map((child) => (child as { d: string }).d)
         : []
     expect(paths.some((d) => d.includes(' A '))).toBe(false)
     expect(paths.some((d) => (d.match(/L /g) ?? []).length > 8)).toBe(true)
@@ -337,7 +343,9 @@ describe('sliding fence gates', () => {
     )
     const arcs =
       swinging.kind === 'group'
-        ? swinging.children.filter((child) => child.kind === 'path' && (child as { d: string }).d.includes(' A '))
+        ? swinging.children.filter(
+            (child) => child.kind === 'path' && (child as { d: string }).d.includes(' A '),
+          )
         : []
     expect(arcs).toHaveLength(1)
   })
@@ -372,7 +380,8 @@ describe('sliding fence gates', () => {
     const leaf =
       symbol?.kind === 'group'
         ? (symbol.children.find(
-            (child) => child.kind === 'line' && (child as { strokeWidth?: number }).strokeWidth === 3,
+            (child) =>
+              child.kind === 'line' && (child as { strokeWidth?: number }).strokeWidth === 3,
           ) as { x1: number; x2: number } | undefined)
         : undefined
     expect(Math.min(leaf!.x1, leaf!.x2)).toBeGreaterThanOrEqual(8)
