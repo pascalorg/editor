@@ -503,8 +503,8 @@ export async function pasteSystemEditorClipboardToLevel(
 function artifactHashes(node: AnyNode): string[] {
   const sources =
     node.type === 'zone'
-      ? [node.floor?.script]
-      : node.type === 'slab'
+      ? [node.floor?.script, node.ceiling?.script]
+      : node.type === 'slab' || node.type === 'ceiling'
         ? [node.surfaceScript]
         : node.type === 'wall'
           ? [node.finishScripts?.a, node.finishScripts?.b]

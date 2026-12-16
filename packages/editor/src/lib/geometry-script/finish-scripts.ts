@@ -28,18 +28,21 @@ export async function compileAndStoreFinishScript(
     inputs: FinishScriptInputs
   },
 ): Promise<CompiledGeometryScript> {
-  const {
-    glb,
-    geometry: _geometry,
-    ...compiled
-  } = await compileGeometryScriptInWorker({
+  const { glb, ...compiled } = await compileGeometryScriptInWorker({
     code: input.code,
     params: input.params,
     inputs: input.inputs,
   })
   const context = {
     nodeId: input.nodeId,
-    metadata: { name: input.face ? 'Wall finish' : 'Floor finish', mount: compiled.mount },
+    metadata: {
+      name: input.face
+        ? 'Wall finish'
+        : input.surface === 'ceiling'
+          ? 'Ceiling finish'
+          : 'Floor finish',
+      mount: compiled.mount,
+    },
   }
   const store = getArtifactStore()
   const [sha256] = await Promise.all([

@@ -1,4 +1,5 @@
 import { refuse } from '../agent-tools/refusal'
+import { ceilingScriptPaintRefusal } from '../lib/ceiling-surface'
 import { slabSurfaceScriptPaintRefusal } from '../lib/floor-plate-paint'
 import { wallFaceScriptPaintRefusal } from '../lib/wall-face-script'
 import type { MaterialSurface } from '../material-kinds'
@@ -385,7 +386,9 @@ export const paint: AgentOperation<PaintInput> = (nodes, input, context) => {
           keptParts.push(`${id} ${face}: ${parts.map((region) => region.id).join(', ')}`)
         continue
       }
-      const scripted = slabSurfaceScriptPaintRefusal(target, role)
+      const scripted =
+        slabSurfaceScriptPaintRefusal(target, role) ??
+        ceilingScriptPaintRefusal(scene(), target, role)
       if (scripted)
         refuse('surface_built_by_script', `${scripted.message} Nothing was painted.`, {
           target: id,

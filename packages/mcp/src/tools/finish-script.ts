@@ -36,6 +36,7 @@ export type FinishScriptCompiler = {
     sceneId: string
     nodeId: string
     face?: 'a' | 'b'
+    surface?: 'floor' | 'ceiling'
     code: string
     inputs: FinishScriptInputs
   }): Promise<CompiledGeometryScript>
@@ -95,6 +96,7 @@ export function registerSetFinishScript(
                 sceneId: scene.id,
                 nodeId: build.nodeId,
                 face: build.face,
+                surface: build.surface,
                 code: input.code!,
                 inputs: build.inputs,
               }),

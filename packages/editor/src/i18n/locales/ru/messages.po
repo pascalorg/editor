@@ -793,6 +793,7 @@ msgstr "Другой сеанс сохранил проект раньше — �
 # Source-Hash: 8f4b2028ad75465d
 # Review: human
 # English: "Build"
+#: apps/editor/app/fixtures/delivery/fixture-client.tsx
 #: apps/editor/components/scene-loader.tsx
 msgid "app.sceneLoader.build"
 msgstr "Строительство"
@@ -2774,6 +2775,342 @@ msgstr "Закрыть подсказку по управлению камеро
 msgid "editor.drawing.pointLimit"
 msgstr "Достигнут предел в 64 точки. Завершите фигуру или удалите точку."
 
+# English: "Feature wall"
+# Source-Hash: 70f8eb319a09abd1
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.accent"
+msgstr "Акцентная стена"
+
+# English: "Add layer"
+# Source-Hash: afcc2dbfb01b5e3f
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.add"
+msgstr "Добавить слой"
+
+# English: "No selection means all room walls; feature walls require a selection."
+# Source-Hash: 95309dea75b11de5
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.allWalls"
+msgstr "Если ничего не выбрано, отделка применяется ко всем стенам комнаты; для акцентных стен требуется выбор."
+
+# English: "Along cabinet run"
+# Source-Hash: 41305e4ff35d38b3
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.alongRun"
+msgstr "Вдоль ряда шкафов"
+
+# English: "Room dressing applied."
+# Source-Hash: 1fb20983290d7a6f
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.applied"
+msgstr "Отделка комнаты применена."
+
+# English: "Apply"
+# Source-Hash: 417cf9c08b0b8d6c
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.apply"
+msgstr "Применить"
+
+# English: "Around fixtures"
+# Source-Hash: 36bb7c2a6edcd792
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.around"
+msgstr "Вокруг оборудования"
+
+# English: "ceiling"
+# Source-Hash: aae6cc2a23aeb0e1
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.ceiling"
+msgstr "потолок"
+
+# English: "Chair rail"
+# Source-Hash: 32d0bfee628c42a5
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.chairRail"
+msgstr "Средний молдинг"
+
+# English: "Choose a base run"
+# Source-Hash: 42c592c36ce5b481
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.chooseRun"
+msgstr "Выберите базовый ряд"
+
+# English: "Crown"
+# Source-Hash: 49643244a196a45d
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.crown"
+msgstr "Потолочный карниз"
+
+# English: "Depth"
+# Source-Hash: 99ac4d03c3061f3a
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.depth"
+msgstr "Глубина"
+
+# English: "Move down"
+# Source-Hash: a06a50e63f0c240e
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.down"
+msgstr "Вниз"
+
+# English: "Existing or default"
+# Source-Hash: 2c4e1ee5b5ddee36
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.existing"
+msgstr "Текущая или по умолчанию"
+
+# English: "The room could not be dressed. No changes were applied."
+# Source-Hash: 29fb2ac4894d511b
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.failed"
+msgstr "Не удалось выполнить отделку комнаты. Изменения не применены."
+
+# English: "Finish"
+# Source-Hash: b3907da0ad234f10
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.finish"
+msgstr "Отделка"
+
+# English: "library:… / scene:… / #rrggbb"
+# Source-Hash: 6a842dc873ae0b7b
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.finishPlaceholder"
+msgstr "library:… / scene:… / #rrggbb"
+
+# English: "From"
+# Source-Hash: 702140636ff3977a
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.from"
+msgstr "От"
+
+# English: "Full height"
+# Source-Hash: 131bac2467f4fdf6
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.full"
+msgstr "На всю высоту"
+
+# English: "Height"
+# Source-Hash: 646ef0fbcbc58edf
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.height"
+msgstr "Высота"
+
+# English: "Layer type"
+# Source-Hash: fc318493e95f53dc
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.kind"
+msgstr "Тип слоя"
+
+# English: "Layer {number}"
+# Source-Hash: 8d484577c8370d12
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.layer"
+msgstr "Слой {number}"
+
+# English: "Margin"
+# Source-Hash: ac333c71ced986e1
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.margin"
+msgstr "Отступ"
+
+# English: "Offset"
+# Source-Hash: 0f0e13abf9b2bb67
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.offset"
+msgstr "Смещение"
+
+# English: "Placement"
+# Source-Hash: b3be684ac62fbf53
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.placement"
+msgstr "Размещение"
+
+# English: "Preview"
+# Source-Hash: 20226b68d5467072
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.preview"
+msgstr "Предпросмотр"
+
+# English: "Preview only — nothing changed."
+# Source-Hash: 4d29461a2bbbde99
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.previewOnly"
+msgstr "Только предпросмотр — изменения не применены."
+
+# English: "Profile"
+# Source-Hash: 96ad4bd0f7baa40e
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.profile"
+msgstr "Профиль"
+
+# English: "{count} of 8 face regions"
+# Source-Hash: 9f0722e1b1299f59
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.regionCount"
+msgstr "{count} из 8 зон грани"
+
+# English: "Along {start}–{end}; height {bottom}–{top}"
+# Source-Hash: 19e68acf5a0b92e9
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.regionExtent"
+msgstr "Вдоль {start}–{end}; высота {bottom}–{top}"
+
+# English: "Remove layer"
+# Source-Hash: ca36e9fd7fba1fce
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.remove"
+msgstr "Удалить слой"
+
+# English: "Apply replaces this room’s previous dressing regions, not hand paint. An empty stack removes those regions; trims stay. Lengths are in metres."
+# Source-Hash: 7bd836108a92cf75
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.replaces"
+msgstr "Применение заменяет прежние зоны отделки этой комнаты, не затрагивая ручную покраску. Пустой стек удаляет эти зоны; профили остаются. Длины в метрах."
+
+# English: "Selected walls"
+# Source-Hash: 58327a6cea2d37de
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.selectedWalls"
+msgstr "Выбранные стены"
+
+# English: "Skirting"
+# Source-Hash: d9d55c5883a53789
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.skirting"
+msgstr "Плинтус"
+
+# English: "Splashback"
+# Source-Hash: 6cf2493608aab3fb
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.splashback"
+msgstr "Фартук"
+
+# English: "Tiles"
+# Source-Hash: 590dc223596c70b5
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.tiles"
+msgstr "Плитка"
+
+# English: "Dress room"
+# Source-Hash: de8b1eec4e822619
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.title"
+msgstr "Отделка комнаты"
+
+# English: "To"
+# Source-Hash: b3214a20e45a7aed
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.to"
+msgstr "До"
+
+# English: "Move up"
+# Source-Hash: d49ea60a2312df2f
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.up"
+msgstr "Вверх"
+
+# English: "Wainscot"
+# Source-Hash: 7bf994f4d164e33a
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.wainscot"
+msgstr "Нижняя панель"
+
+# English: "wall end"
+# Source-Hash: ae801874723635b1
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.wallEnd"
+msgstr "край стены"
+
+# English: "Walls"
+# Source-Hash: aac9a732d2159ccc
+# Review: required
+#: packages/editor/src/components/ui/panels/room-dressing.tsx
+#, fuzzy
+msgid "editor.dressing.walls"
+msgstr "Стены"
+
 # Source-Hash: aeac665749d3101d
 # Review: human
 # English: "Expand sidebar"
@@ -4441,6 +4778,14 @@ msgstr "Навершие"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.fittingType.18mz17s"
 msgstr "Тип фитинга"
+
+# English: "Flashing"
+# Source-Hash: 30677371ae61ba12
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.flashing.1y1nk7r"
+msgstr "Фартук примыкания"
 
 # Source-Hash: 3c1aec5e6fb180cf
 # Review: human
@@ -6703,6 +7048,14 @@ msgstr "Бетонная площадка"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.condenser.a74nps"
 msgstr "Конденсатор"
+
+# English: "Conical"
+# Source-Hash: 3241ecabee8221a1
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.conical.1d9dreq"
+msgstr "Коническая"
 
 # Source-Hash: 81318a19591adf07
 # Review: required
@@ -24535,6 +24888,7 @@ msgstr "Усечённый вариант"
 # Source-Hash: 3241ecabee8221a1
 # Review: human
 # English: "Conical"
+#: packages/nodes/src/dormer/panel.tsx
 #: packages/nodes/src/roof-segment/panel.tsx
 msgid "node.roofSegment.panel.conical"
 msgstr "Коническая"
@@ -28567,6 +28921,7 @@ msgstr "Базовая линия"
 # Review: human
 # English: "Remove"
 #: packages/nodes/src/wall/panel.tsx
+#: packages/nodes/src/wall/trim-bounds.tsx
 msgid "node.wall.panel.remove"
 msgstr "Убрать"
 
@@ -28836,6 +29191,30 @@ msgstr "Наружная грань"
 msgid "node.wall.reference.right"
 msgstr "Справа"
 
+# English: "Add stretch"
+# Source-Hash: 8758d464002c7f66
+# Review: required
+#: packages/nodes/src/wall/trim-bounds.tsx
+#, fuzzy
+msgid "node.wall.trim.addStretch"
+msgstr "Добавить участок"
+
+# English: "End"
+# Source-Hash: 135874d189176d13
+# Review: required
+#: packages/nodes/src/wall/trim-bounds.tsx
+#, fuzzy
+msgid "node.wall.trim.end"
+msgstr "Конец"
+
+# English: "Trim face"
+# Source-Hash: 15110f0ffc1f837a
+# Review: required
+#: packages/nodes/src/wall/trim-bounds.tsx
+#, fuzzy
+msgid "node.wall.trim.face"
+msgstr "Грань профиля"
+
 # Source-Hash: eac63d14f275db3d
 # Review: human
 # English: "{trim, select, skirting {Hide skirting} crown {Hide crown molding} other {Hide chair rail}}"
@@ -28849,6 +29228,22 @@ msgstr "{trim, select, skirting {Скрыть плинтус} crown {Скрыт�
 #: packages/nodes/src/wall/panel.tsx
 msgid "node.wall.trim.show"
 msgstr "{trim, select, skirting {Показать плинтус} crown {Показать потолочный карниз} other {Показать стеновой молдинг}}"
+
+# English: "Start"
+# Source-Hash: 0a26a1e61c825660
+# Review: required
+#: packages/nodes/src/wall/trim-bounds.tsx
+#, fuzzy
+msgid "node.wall.trim.start"
+msgstr "Начало"
+
+# English: "Whole face"
+# Source-Hash: 6971027ba43d911a
+# Review: required
+#: packages/nodes/src/wall/trim-bounds.tsx
+#, fuzzy
+msgid "node.wall.trim.wholeFace"
+msgstr "Вся грань"
 
 # Source-Hash: b1757d76048706b7
 # Review: human

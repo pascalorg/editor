@@ -4,8 +4,10 @@ import {
   CEILING_SLOT_DEFAULT_COLOR,
   CEILING_SURFACE_ROLE,
   type CeilingNode,
+  type CeilingScriptPaintRefusal,
   ceilingPaintRegions,
   ceilingRegionsOwner,
+  ceilingScriptPaintRefusal,
   type MaterialSchema,
   type PaintCapability,
   type PaintPatchArgs,
@@ -128,14 +130,21 @@ const base = createSlotPaintCapability({
   },
 })
 
-export const ceilingPaint: PaintCapability = {
+export const ceilingPaint: PaintCapability & {
+  commit: (args: PaintPatchArgs) => undefined | CeilingScriptPaintRefusal
+} = {
   ...base,
   roleLabel: (_node, role) => (parseCeilingRegionRole(role) ? 'Painted part' : null),
   buildPatch: (args: PaintPatchArgs) =>
     parseCeilingRegionRole(args.role) ? {} : base.buildPatch(args),
   commit: (args: PaintPatchArgs) => {
+    const refusal = ceilingScriptPaintRefusal(useScene.getState().nodes, args.node, args.role)
+    if (refusal) return refusal
     const regionId = parseCeilingRegionRole(args.role)
-    if (!regionId) return base.commit?.(args)
+    if (!regionId) {
+      base.commit?.(args)
+      return
+    }
     commitCeilingRegion(args.node as CeilingNode, regionId, args.material, args.materialPreset)
   },
   getEffectiveMaterial: (args) => {

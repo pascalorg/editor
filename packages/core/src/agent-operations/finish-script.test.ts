@@ -1,16 +1,26 @@
 import { describe, expect, test } from 'bun:test'
 import { isAgentRefusal } from '../agent-tools'
-import type { FinishScriptInputs } from '../lib/finish-script'
+import { ceilingScriptInputs, ceilingSurfaceScript } from '../lib/ceiling-surface'
+import {
+  type FinishScriptHost,
+  type FinishScriptInputs,
+  finishScriptWrites,
+  refreshFinishScripts,
+  staleFinishScripts,
+} from '../lib/finish-script'
+import type { FloorScriptInputs } from '../lib/floor-script'
 import type { SceneNodes } from '../lib/structure-kernel'
 import { reconcileSceneStructure } from '../lib/structure-reconcile'
 import type { WallFaceScriptInputs } from '../lib/wall-face-script'
 import {
+  CeilingNode,
   type CompiledGeometryScript,
   GeometryArtifactManifest,
   LevelNode,
   WallNode,
   type ZoneNode,
 } from '../schema'
+import { readableScript } from './add-object'
 import { applySceneChanges } from './apply-changes'
 import {
   type FinishScriptCompile,
@@ -18,6 +28,7 @@ import {
   type SetFinishScriptInput,
   setFinishScript,
 } from './finish-script'
+import { paint } from './paint'
 
 const LEVEL = 'level_fs'
 const SOUTH = 'wall_fs_0'
@@ -204,5 +215,125 @@ describe('set_finish_script', () => {
       [SOUTH]: { ...(nodes[SOUTH] as WallNode), start: [-1, 0] as [number, number] },
     } as SceneNodes
     expect(refusal(() => setFinishScript(moved, { ...input, compiled }))).toBe('scene_changed')
+  })
+
+  test('ceiling finish script on a room (auto-creating missing ceiling) and on a manual ceiling', async () => {
+    const { nodes, bathroom } = flat()
+    // Strip bathroom's ceiling to verify auto-creation on set_finish_script surface: 'ceiling'.
+    const withoutCeiling = Object.fromEntries(
+      Object.entries(nodes).filter(
+        ([, node]) => !(node.type === 'ceiling' && node.zoneId === bathroom),
+      ),
+    ) as SceneNodes
+    const plan = planFinishScript(withoutCeiling, {
+      targetId: bathroom,
+      surface: 'ceiling',
+      code: tile,
+    })
+    expect(plan.kind).toBe('room-ceiling')
+    expect((plan.builds[0]!.inputs as FloorScriptInputs).polygon.length).toBeGreaterThan(2)
+
+    const { nodes: built } = run(withoutCeiling, {
+      targetId: bathroom,
+      surface: 'ceiling',
+      code: tile,
+    })
+    const createdCeiling = Object.values(built).find(
+      (node): node is CeilingNode => node.type === 'ceiling' && node.zoneId === bathroom,
+    )
+    expect(createdCeiling).toBeDefined()
+    expect(ceilingSurfaceScript(createdCeiling!, built)).toBeDefined()
+    expect(readableScript(built, bathroom)).toMatchObject({
+      id: bathroom,
+      type: 'zone',
+      surface: 'ceiling',
+    })
+    expect(readableScript(built, createdCeiling!.id)).toMatchObject({
+      id: createdCeiling!.id,
+      type: 'ceiling',
+      surface: 'ceiling',
+    })
+    // Painting the scripted ceiling underside is refused until removed.
+    expect(
+      refusal(() =>
+        paint(built, { targets: [createdCeiling!.id], color: '#ffffff' }, { activeLevelId: LEVEL }),
+      ),
+    ).toBe('surface_built_by_script')
+
+    // Cutting a hole in the ceiling makes its finish script stale and refreshFinishScripts rebuilds it.
+    const holed: SceneNodes = {
+      ...built,
+      [createdCeiling!.id]: {
+        ...createdCeiling!,
+        holes: [
+          [
+            [1, 1],
+            [2, 1],
+            [2, 2],
+            [1, 2],
+          ],
+        ],
+      },
+    }
+    expect(staleFinishScripts(holed)).toEqual([
+      expect.objectContaining({ nodeId: bathroom, surface: 'ceiling' }),
+    ])
+    const host: FinishScriptHost = {
+      readScript: async () => tile,
+      build: async ({ inputs }) => ({
+        sha256: 'c'.repeat(64),
+        script: 'b'.repeat(64),
+        language: 'three',
+        mount: 'ceiling',
+        params: {},
+        manifest: GeometryArtifactManifest.parse({
+          bounds: { min: [0, -0.05, 0], max: [3, 0, 4] },
+          slots: [{ id: 'oak' }],
+          triangles: 24,
+        }),
+      }),
+    }
+    const refresh = await refreshFinishScripts(holed, host)
+    expect(refresh.failed).toEqual([])
+    const updated = applySceneChanges(holed, {
+      update: finishScriptWrites(holed, refresh.rebuilt),
+    }) as SceneNodes
+    expect((updated[bathroom] as ZoneNode).ceiling?.script?.artifact).toBe('c'.repeat(64))
+    expect(staleFinishScripts(updated)).toEqual([])
+
+    // Removing the ceiling script restores paintability.
+    const removed = run(updated, { targetId: bathroom, surface: 'ceiling', remove: true }).nodes
+    expect((removed[bathroom] as ZoneNode).ceiling?.script).toBeUndefined()
+    expect(
+      paint(removed, { targets: [createdCeiling!.id], color: '#ffffff' }, { activeLevelId: LEVEL })
+        .changes?.update,
+    ).toHaveLength(1)
+
+    // Manual ceiling node directly
+    const manualId = 'ceiling_manual_test'
+    const withManual: SceneNodes = {
+      ...nodes,
+      [manualId]: CeilingNode.parse({
+        id: manualId,
+        parentId: LEVEL,
+        name: 'Manual Canopy',
+        polygon: [
+          [10, 0],
+          [14, 0],
+          [14, 3],
+          [10, 3],
+        ],
+      }),
+    }
+    expect(ceilingScriptInputs(withManual, manualId)?.polygon).toHaveLength(4)
+    const manualBuilt = run(withManual, { targetId: manualId, code: tile }).nodes
+    expect((manualBuilt[manualId] as CeilingNode).surfaceScript).toBeDefined()
+    expect(readableScript(manualBuilt, manualId)).toMatchObject({
+      id: manualId,
+      type: 'ceiling',
+      surface: 'ceiling',
+    })
+    const manualRemoved = run(manualBuilt, { targetId: manualId, remove: true }).nodes
+    expect((manualRemoved[manualId] as CeilingNode).surfaceScript).toBeUndefined()
   })
 })

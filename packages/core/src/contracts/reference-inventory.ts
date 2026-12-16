@@ -1115,7 +1115,9 @@ const baseNonReferences: readonly { kind: string; path: string; reason: string }
       ['door', 'source'],
       ['column', 'source'],
       ['zone', 'floor.script'],
+      ['zone', 'ceiling.script'],
       ['slab', 'surfaceScript'],
+      ['ceiling', 'surfaceScript'],
       ['wall', 'finishScripts.a'],
       ['wall', 'finishScripts.b'],
     ] as const

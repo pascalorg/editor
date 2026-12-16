@@ -247,13 +247,22 @@ export {
   type RunSpan,
 } from './lib/cabinet-spans'
 export {
+  CEILING_SCRIPT_DROP,
   CEILING_SURFACE_ROLE,
+  type CeilingOrnaments,
+  type CeilingScriptPaintRefusal,
   type CeilingSurfaceCell,
+  ceilingOrnaments,
   ceilingPaintRegions,
   ceilingRegionRole,
   ceilingRegionsOwner,
+  ceilingScriptInputs,
+  ceilingScriptInputsKey,
+  ceilingScriptPaintRefusal,
+  ceilingSurfaceScript,
   ceilingSurfaceSignature,
   computeCeilingSurfaceCells,
+  findRoomCeiling,
   parseCeilingRegionRole,
 } from './lib/ceiling-surface'
 export { linearColor, type Rgb } from './lib/color-rgb'
@@ -1276,6 +1285,7 @@ export {
   useNodesOfKind,
   useSceneNodeSelector,
 } from './store/use-scene-nodes'
+export * from './systems/cabinet/run-coordinates'
 export { resolveElevatorDispatchTarget } from './systems/elevator/elevator-dispatch'
 export {
   ELEVATOR_MIN_CAB_DIMENSION,
@@ -1679,7 +1689,7 @@ export {
   type WallJoinResult,
   type WallTopologyChanges,
 } from './systems/wall/wall-topology'
-export { wallTrimPatch } from './systems/wall/wall-trim'
+export { subtractTrimSpans, wallTrimPatch, wallTrimRanges } from './systems/wall/wall-trim'
 export type { SceneGraph } from './utils/clone-scene-graph'
 export {
   cloneLevelSubtree,

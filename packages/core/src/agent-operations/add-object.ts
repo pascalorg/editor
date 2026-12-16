@@ -3,6 +3,7 @@ import { addObjectTool, type ObjectPiece } from '../agent-tools/add-object'
 import { isAgentRefusal, refuse } from '../agent-tools/refusal'
 import { CATALOG_SOURCE } from '../agent-tools/sources'
 import { artifactUrl } from '../lib/artifact-store'
+import { ceilingSurfaceScript } from '../lib/ceiling-surface'
 import {
   isScriptedNode,
   matchScriptSlotsToLibrary,
@@ -681,25 +682,28 @@ export function scriptedFieldRefusal(node: AnyNode, data: Record<string, unknown
 }
 
 /**
- * What `get_source` reads: a scripted node, a room's floor script, a slab's surface script, or a
- * wall face's script.
+ * What `get_source` reads: a scripted node, a room's floor or ceiling script, a slab's or
+ * ceiling's surface script, or a wall face's script.
  */
 export type ScriptReadable = Pick<ScriptedNode, 'name' | 'source'> & {
   id: string
-  type: ScriptedNode['type'] | 'zone' | 'slab' | 'wall'
+  type: ScriptedNode['type'] | 'zone' | 'slab' | 'ceiling' | 'wall'
   /** The wall face whose script it is. */
   face?: WallFace
+  /** The room or ceiling surface whose script it is (set for ceiling scripts or explicit queries). */
+  surface?: 'floor' | 'ceiling'
 }
 
 /**
- * The script `get_source` reads at `nodeId`: an authored object's, a room's floor script by its
- * zone id, a slab's surface script by its slab id, or a wall's face script (`face`, which a wall
- * with one scripted face may leave out).
+ * The script `get_source` reads at `nodeId`: an authored object's, a room's floor or ceiling
+ * script by its zone id, a slab's or ceiling's surface script by its id, or a wall's face script
+ * (`face`, which a wall with one scripted face may leave out).
  */
 export function readableScript(
   nodes: Record<string, AnyNode>,
   nodeId: string,
   face?: WallFace,
+  surface?: 'floor' | 'ceiling',
 ): ScriptReadable {
   const node = nodes[nodeId]
   if (node?.type === 'wall') {
@@ -733,10 +737,52 @@ export function readableScript(
       refuse('not_authored', `${node.name || nodeId} has no surface script.`, { id: nodeId })
     return { id: node.id, type: 'slab', name: node.name, source: node.surfaceScript }
   }
+  if (node?.type === 'ceiling') {
+    const source = ceilingSurfaceScript(node, nodes)
+    if (!source)
+      refuse('not_authored', `${node.name || nodeId} has no ceiling script.`, { id: nodeId })
+    return { id: node.id, type: 'ceiling', name: node.name, source, surface: 'ceiling' }
+  }
   if (node?.type !== 'zone') return authoredObject(nodes, nodeId)
-  if (!node.floor?.script)
-    refuse('not_authored', `${node.name || nodeId} has no floor script.`, { id: nodeId })
-  return { id: node.id, type: 'zone', name: node.name, source: node.floor.script }
+  if (surface === 'ceiling') {
+    if (!node.ceiling?.script)
+      refuse('not_authored', `${node.name || nodeId} has no ceiling script.`, { id: nodeId })
+    return {
+      id: node.id,
+      type: 'zone',
+      name: node.name,
+      source: node.ceiling.script,
+      surface: 'ceiling',
+    }
+  }
+  if (surface === 'floor') {
+    if (!node.floor?.script)
+      refuse('not_authored', `${node.name || nodeId} has no floor script.`, { id: nodeId })
+    return {
+      id: node.id,
+      type: 'zone',
+      name: node.name,
+      source: node.floor.script,
+      surface: 'floor',
+    }
+  }
+  if (node.floor?.script && node.ceiling?.script)
+    refuse(
+      'surface_required',
+      `Both the floor and ceiling of ${node.name || nodeId} have a script: name the surface, 'floor' or 'ceiling'.`,
+      { id: nodeId, surfaces: ['floor', 'ceiling'] },
+    )
+  if (node.floor?.script)
+    return { id: node.id, type: 'zone', name: node.name, source: node.floor.script }
+  if (node.ceiling?.script)
+    return {
+      id: node.id,
+      type: 'zone',
+      name: node.name,
+      source: node.ceiling.script,
+      surface: 'ceiling',
+    }
+  refuse('not_authored', `${node.name || nodeId} has no floor or ceiling script.`, { id: nodeId })
 }
 
 /** What `get_source` answers once the host has the module's text. */
@@ -745,6 +791,7 @@ export function readSourceResult(node: ScriptReadable, code: string) {
     nodeId: node.id,
     type: node.type,
     ...(node.face ? { face: node.face } : {}),
+    ...(node.surface ? { surface: node.surface } : {}),
     name: node.name,
     language: node.source.language,
     code,

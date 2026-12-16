@@ -402,7 +402,15 @@ export function registerGetSource(
       inputSchema: z.object(getSourceTool.input),
       annotations: READ_ONLY_TOOL_ANNOTATIONS,
     },
-    async ({ nodeId, face }: { nodeId: string; face?: 'a' | 'b' }) => {
+    async ({
+      nodeId,
+      face,
+      surface,
+    }: {
+      nodeId: string
+      face?: 'a' | 'b'
+      surface?: 'floor' | 'ceiling'
+    }) => {
       if (!host) {
         return toolError('This Pascal server cannot read geometry scripts.', {
           code: 'scripts_unavailable',
@@ -411,7 +419,12 @@ export function registerGetSource(
       const scene = bridge.getActiveScene()
       if (!scene) return toolError('Open a scene first.', { code: 'no_active_scene' })
       try {
-        const node = readableScript(bridge.getNodes() as Record<string, AnyNode>, nodeId, face)
+        const node = readableScript(
+          bridge.getNodes() as Record<string, AnyNode>,
+          nodeId,
+          face,
+          surface,
+        )
         const payload = readSourceResult(node, await scriptText(host, scene.id, node))
         return {
           content: [{ type: 'text' as const, text: JSON.stringify(payload) }],
