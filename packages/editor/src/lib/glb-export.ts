@@ -23,6 +23,7 @@ import {
 } from '@pascal-app/core'
 import { evaluateRecipe } from '@pascal-app/core/procedural-items'
 import {
+  acquireLod0Lock,
   decorateProceduralEmission,
   getPascalTextureRef,
   isViewerPresentationTextureBorrowed,
@@ -320,13 +321,20 @@ export async function exportSceneToGlb(
 ): Promise<ArrayBuffer> {
   const textureMode = options.textures ?? 'embed'
   const textureUtils = options.textureUtils ?? createExportTextureUtils()
+  const abortController = new AbortController()
   // Preparation awaits plugin bake hooks and presentation builders, so the
   // deadline has to cover it as well as the serialisation.
-  const preparation = preparePortableSceneFromViewer(sceneGroup, nodes, {
-    ...options,
-    textureUtils,
-    animations: options.animations ?? 'keep',
-  })
+  const preparation = preparePortableSceneFromViewer(
+    sceneGroup,
+    nodes,
+    {
+      ...options,
+      textureUtils,
+      animations: options.animations ?? 'keep',
+    },
+    'glb',
+    abortController.signal,
+  )
   // Assigned inside the raced closure, so a plain `let` narrows to `never` in
   // the `finally`.
   const run: { prepared: GlbExport | null; abandoned: boolean } = {
@@ -350,6 +358,7 @@ export async function exportSceneToGlb(
       'GLB',
       () => {
         run.abandoned = true
+        abortController.abort(new Error('GLB export timed out'))
       },
     )
   } finally {
@@ -358,6 +367,30 @@ export async function exportSceneToGlb(
     if (!options.textureUtils) await textureUtils.dispose()
   }
 }
+function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise
+  if (signal.aborted) {
+    return Promise.reject(
+      signal.reason instanceof Error ? signal.reason : new Error('Export aborted'),
+    )
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () =>
+      reject(signal.reason instanceof Error ? signal.reason : new Error('Export aborted'))
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      },
+    )
+  })
+}
+
 /**
  * Capture the live renderer synchronously, restore editor presentation, then do
  * async offscreen material/presentation work against only the owned clone.
@@ -367,19 +400,31 @@ export async function preparePortableSceneFromViewer(
   nodes: Record<string, AnyNode>,
   options: GlbExportOptions = {},
   format: 'glb' | 'usdz' = 'glb',
+  signal?: AbortSignal,
 ): Promise<GlbExport> {
-  await settleCompiledFrames()
-  emitter.emit('thumbnail:before-capture', undefined)
-  const restoreLevels = snapLevelsToTruePositions()
+  const release = await acquireLod0Lock(signal)
+  const onAbort = () => release()
+  signal?.addEventListener('abort', onAbort, { once: true })
   let preparation: SceneExportPreparation
   try {
-    preparation = startSceneExportPreparation(sceneGroup, nodes, {
-      ...options,
-      purpose: options.purpose ?? 'portable',
-    })
+    await raceWithAbort(settleCompiledFrames(), signal)
+    if (signal?.aborted) {
+      throw signal.reason instanceof Error ? signal.reason : new Error('Export aborted')
+    }
+    emitter.emit('thumbnail:before-capture', undefined)
+    const restoreLevels = snapLevelsToTruePositions()
+    try {
+      preparation = startSceneExportPreparation(sceneGroup, nodes, {
+        ...options,
+        purpose: options.purpose ?? 'portable',
+      })
+    } finally {
+      restoreLevels()
+      emitter.emit('thumbnail:after-capture', undefined)
+    }
   } finally {
-    restoreLevels()
-    emitter.emit('thumbnail:after-capture', undefined)
+    signal?.removeEventListener('abort', onAbort)
+    release()
   }
   return completeSceneExportPreparation(preparation, format)
 }
@@ -470,12 +515,25 @@ export async function prepareSceneForExportAsync(
   source: THREE.Object3D,
   nodes: Record<string, AnyNode>,
   options: GlbExportOptions = {},
+  signal?: AbortSignal,
 ): Promise<GlbExport> {
-  await settleCompiledFrames()
-  const preparation = startSceneExportPreparation(source, nodes, {
-    ...options,
-    purpose: options.purpose ?? 'portable',
-  })
+  const release = await acquireLod0Lock(signal)
+  const onAbort = () => release()
+  signal?.addEventListener('abort', onAbort, { once: true })
+  let preparation: SceneExportPreparation
+  try {
+    await raceWithAbort(settleCompiledFrames(), signal)
+    if (signal?.aborted) {
+      throw signal.reason instanceof Error ? signal.reason : new Error('Export aborted')
+    }
+    preparation = startSceneExportPreparation(source, nodes, {
+      ...options,
+      purpose: options.purpose ?? 'portable',
+    })
+  } finally {
+    signal?.removeEventListener('abort', onAbort)
+    release()
+  }
   return completeSceneExportPreparation(preparation)
 }
 

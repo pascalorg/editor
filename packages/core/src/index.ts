@@ -1152,6 +1152,7 @@ export { ductTerminalSurfacePose } from './node-behaviors/duct-terminal-surface-
 export { itemSurfacePose } from './node-behaviors/item-surface-pose'
 export { proceduralItemSurfacePose } from './node-behaviors/procedural-item-surface-pose'
 export * from './node-slots'
+export * from './optical-presets'
 export { matchPascalMaterial, type PascalMaterialHints } from './procedural-items/library-colors'
 export { storedPlacementFrame } from './procedural-items/node-frames'
 export { type WorldPoses, worldPose, worldPoses } from './procedural-items/world-pose'
@@ -1162,9 +1163,8 @@ export type {
   FloorPlacedFootprintsResolver,
 } from './registry'
 export * from './registry'
-// Exported here rather than from the registry barrel: that barrel is
-// reachable from server-safe graphs (schema → spatial grid → registry)
-// and must stay free of React imports.
+// The registry barrel is reachable from server-safe graphs (schema → spatial grid → registry)
+// and must stay free of React imports, so export this hook here.
 export { useRegistryVersion } from './registry/use-registry-version'
 export { nodeQueryOrder, queryNodes } from './runtime/node-queries'
 export { changedNodeKeys, editRecord } from './runtime/record-edits'

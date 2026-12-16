@@ -1,0 +1,617 @@
+import { expect, test } from 'bun:test'
+import {
+  Box3,
+  type BufferAttribute,
+  BufferGeometry,
+  DataUtils,
+  Float16BufferAttribute,
+  Float32BufferAttribute,
+  Group,
+  InstancedBufferAttribute,
+  InstancedMesh,
+  Matrix4,
+  Mesh,
+  MeshStandardMaterial,
+  type Object3D,
+  PlaneGeometry,
+  Raycaster,
+  SphereGeometry,
+  Uint8BufferAttribute,
+  Vector3,
+} from 'three'
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { compileGeometryScript } from './compile'
+import { compactDrawRange, encodeVisualLods, makeVisualCandidates } from './visual-lods'
+
+const modules = {
+  chair: [
+    [0, 1, 0, 1, 0.1, 1],
+    [0, 1.5, -0.45, 1, 1, 0.1],
+    [-0.45, 0.5, -0.45, 0.1, 1, 0.1],
+    [0.45, 0.5, -0.45, 0.1, 1, 0.1],
+    [-0.45, 0.5, 0.45, 0.1, 1, 0.1],
+    [0.45, 0.5, 0.45, 0.1, 1, 0.1],
+  ],
+  shelf: [
+    [-0.5, 1, 0, 0.1, 2, 0.8],
+    [0.5, 1, 0, 0.1, 2, 0.8],
+    [0, 0.1, 0, 1, 0.1, 0.8],
+    [0, 1, 0, 1, 0.1, 0.8],
+    [0, 2, 0, 1, 0.1, 0.8],
+  ],
+  table: [
+    [0, 1, 0, 2, 0.1, 1],
+    [-0.8, 0.5, 0, 0.1, 1, 0.8],
+    [0.8, 0.5, 0, 0.1, 1, 0.8],
+  ],
+  sofa: [
+    [0, 0.5, 0, 2, 1, 1],
+    [0, 1, -0.4, 2, 1, 0.4],
+  ],
+}
+for (const [name, parts] of Object.entries(modules)) {
+  test(name + ' retains installed frame and cost after sidecar round trip', async () => {
+    const code = `export function build({THREE:T}){const g=new T.Group();g.position.set(13,2,-5);for(const [i,[x,y,z,w,h,d]] of ${JSON.stringify(parts)}.entries()){const m=new T.MeshStandardMaterial({color:i%2?0xff8800:0xaaaaaa});m.name=i%2?'slot_trim':'slot_main';const mesh=new T.Mesh(${name === 'sofa' ? 'new T.SphereGeometry(.5,48,32)' : 'new T.BoxGeometry(1,1,1,16,16,16)'},m);mesh.scale.set(w,h,d);mesh.position.set(x,y,z);g.add(mesh)}return g}`
+    const result = await compileGeometryScript({ code })
+    const lods = result.manifest.lods!
+    expect(lods.lod1.kind).toBe('mesh')
+    expect(lods.lod2.kind).toBe('mesh')
+    for (const tier of [lods.lod1, lods.lod2]) {
+      if (tier.kind !== 'mesh') throw new Error('Missing fixture tier')
+      const glb = result.sidecars![tier.artifact]!
+      const loaded = await new GLTFLoader().parseAsync(glb, '')
+      const box = new Box3().setFromObject(loaded.scene)
+      expect(box.min.distanceTo(new Vector3(...result.manifest.bounds.min))).toBeLessThan(0.001)
+      expect(box.max.distanceTo(new Vector3(...result.manifest.bounds.max))).toBeLessThan(0.001)
+      if (name !== 'sofa') {
+        const open = new Raycaster(new Vector3(0, 0.5, 3), new Vector3(0, 0, -1))
+        expect(open.intersectObject(loaded.scene, true)).toHaveLength(0)
+      }
+      if (tier === lods.lod1) {
+        expect([...tier.slotIds].sort()).toEqual(['main', 'trim'])
+        expect(tier.cost.drawnTriangles).toBeLessThanOrEqual(0.35 * lods.lod0.drawnTriangles)
+        expect(glb.byteLength).toBeLessThanOrEqual(Math.min(524288, 0.5 * lods.lod0.storedBytes))
+      } else {
+        expect(tier.cost.drawGroups).toBe(1)
+        expect(tier.cost.drawnTriangles).toBeLessThanOrEqual(48)
+        expect(glb.byteLength).toBeLessThanOrEqual(16384)
+      }
+      expect(glb.byteLength).toBe(tier.cost.storedBytes)
+    }
+  })
+}
+test('simple and tiny assets reuse or cull', async () => {
+  const small = await compileGeometryScript({
+    code: 'export function build({THREE:T}){return new T.Mesh(new T.BoxGeometry(.1,.1,.1),new T.MeshStandardMaterial())}',
+  })
+  expect(small.manifest.lods?.lod1).toEqual({ kind: 'reuse', level: 0 })
+  expect(small.manifest.lods?.lod2).toEqual({ kind: 'cull' })
+})
+test('hook uses original mount frame, invalid slot falls back', async () => {
+  for (const slot of ['main', 'invalid']) {
+    const result = await compileGeometryScript({
+      code: `function part(T,g,name){const m=new T.MeshStandardMaterial();m.name='slot_'+name;const mesh=new T.Mesh(g,m);mesh.position.set(4,5,6);return mesh}
+ export function build({THREE:T}){return part(T,new T.BoxGeometry(1,1,1,12,12,12),'main')}
+ export async function buildLod({THREE:T}){const m=part(T,new T.BoxGeometry(),'${slot}');m.name='hook';return m}`,
+    })
+    const tier = result.manifest.lods!.lod1
+    if (tier.kind !== 'mesh') throw new Error('Missing mid tier')
+    const { scene } = await new GLTFLoader().parseAsync(result.sidecars![tier.artifact]!, '')
+    expect(Boolean(scene.getObjectByName('hook'))).toBe(slot === 'main')
+  }
+})
+
+test('storage compression can rename both sidecars, and reused bytes upload once', async () => {
+  const { publishVisualLods, storedVisualCosts } = await import('@pascal-app/core/schema')
+  const result = await compileGeometryScript({
+    code: 'export function build({THREE:T}){return new T.Mesh(new T.SphereGeometry(1,64,32),new T.MeshStandardMaterial())}',
+  })
+  const mid = result.manifest.lods!.lod1
+  if (mid.kind !== 'mesh') throw new Error('Missing fixture tier')
+  const manifest = { ...result.manifest, lods: { ...result.manifest.lods!, lod2: mid } }
+  let uploads = 0
+  const stored = await publishVisualLods(manifest, result.sidecars, async () => {
+    uploads++
+    return 'f'.repeat(64)
+  })
+  expect(uploads).toBe(1)
+  const revised = storedVisualCosts(stored, 'base', (hash) => (hash === 'base' ? 2000 : 1100))
+  expect(revised.lods!.lod0.storedBytes).toBe(2000)
+  expect(revised.lods!.lod1).toEqual({ kind: 'reuse', level: 0 })
+  expect(revised.lods!.lod2).toMatchObject({ kind: 'mesh', cost: { storedBytes: 1100 } })
+  for (const tier of [stored.lods!.lod1, stored.lods!.lod2])
+    expect(tier).toMatchObject({ artifact: 'f'.repeat(64) })
+  expect(publishVisualLods(manifest, {}, async () => '')).rejects.toThrow(
+    'Missing visual tier payload',
+  )
+})
+
+test('morph targets and skeletons retain canonical geometry', async () => {
+  for (const setup of [
+    'g.morphAttributes.position=[g.attributes.position.clone()]; return new T.Mesh(g,m)',
+    "const n=g.attributes.position.count;g.setAttribute('skinIndex',new T.Uint16BufferAttribute(new Uint16Array(n*4),4));const weights=new Float32Array(n*4);for(let i=0;i<n;i++)weights[i*4]=1;g.setAttribute('skinWeight',new T.Float32BufferAttribute(weights,4));const mesh=new T.SkinnedMesh(g,m),bone=new T.Bone();mesh.add(bone);mesh.bind(new T.Skeleton([bone]));return mesh",
+  ]) {
+    const output = await compileGeometryScript({
+      code:
+        'export function build({THREE:T}){const g=new T.BoxGeometry(),m=new T.MeshStandardMaterial();' +
+        setup +
+        '}',
+    })
+    expect(output.manifest.lods).toBeUndefined()
+    expect(output.sidecars).toBeUndefined()
+  }
+})
+
+test('buildLod returning an offset canonical child leaves LOD0 bounds and hash unchanged', async () => {
+  const buildCode = `export function build({THREE:T}){const g=new T.Group();const a=new T.Mesh(new T.BoxGeometry(1,1,1,8,8,8),new T.MeshStandardMaterial());a.name='a';const b=new T.Mesh(new T.BoxGeometry(1,1,1,8,8,8),new T.MeshStandardMaterial());b.name='b';b.position.x=16;g.add(a,b);return g}`
+  const hookCode = `let offsetChild;export function build({THREE:T}){const g=new T.Group();const a=new T.Mesh(new T.BoxGeometry(1,1,1,8,8,8),new T.MeshStandardMaterial());a.name='a';const b=new T.Mesh(new T.BoxGeometry(1,1,1,8,8,8),new T.MeshStandardMaterial());b.name='b';b.position.x=16;offsetChild=b;g.add(a,b);return g}
+export function buildLod(){return offsetChild}`
+  const baseline = await compileGeometryScript({ code: buildCode })
+  const withHook = await compileGeometryScript({ code: hookCode })
+  expect(withHook.manifest.bounds).toEqual(baseline.manifest.bounds)
+  expect(withHook.sha256).toBe(baseline.sha256)
+})
+
+test('buildLod returning non-finite UV attributes is rejected and falls back cleanly', async () => {
+  const code = `export function build({THREE:T}){const m=new T.MeshStandardMaterial();m.name='slot_main';return new T.Mesh(new T.BoxGeometry(1,1,1,12,12,12),m)}
+export function buildLod({THREE:T}){const g=new T.BoxGeometry();g.getAttribute('uv').setX(0,Number.NaN);const m=new T.MeshStandardMaterial();m.name='slot_main';const mesh=new T.Mesh(g,m);mesh.name='bad_hook';return mesh}`
+  const result = await compileGeometryScript({ code })
+  const lods = result.manifest.lods!
+  for (const tier of [lods.lod1, lods.lod2]) {
+    if (tier.kind !== 'mesh') continue
+    const { scene } = await new GLTFLoader().parseAsync(result.sidecars![tier.artifact]!, '')
+    expect(scene.getObjectByName('bad_hook')).toBeUndefined()
+    scene.traverse((obj) => {
+      const mesh = obj as {
+        isMesh?: boolean
+        geometry?: { attributes: Record<string, { array: ArrayLike<number> }> }
+      }
+      if (!mesh.isMesh || !mesh.geometry) return
+      for (const attr of Object.values(mesh.geometry.attributes)) {
+        for (let i = 0; i < attr.array.length; i++) {
+          expect(Number.isFinite(attr.array[i])).toBe(true)
+        }
+      }
+    })
+  }
+})
+
+test('edited primitive index buffers preserve authored openings through LOD1', async () => {
+  const perforatedCode = (segments: number, sideExpr: string) => `export function build({THREE:T}){
+    const g=new T.BoxGeometry(1,1,1,${segments},${segments},1);
+    const idx=Array.from(g.index.array);
+    const pos=g.getAttribute('position');
+    const kept=[];
+    for(let i=0;i<idx.length;i+=3){
+      const a=idx[i],b=idx[i+1],c=idx[i+2];
+      const cx=(pos.getX(a)+pos.getX(b)+pos.getX(c))/3;
+      const cy=(pos.getY(a)+pos.getY(b)+pos.getY(c))/3;
+      const cz=(pos.getZ(a)+pos.getZ(b)+pos.getZ(c))/3;
+      if(Math.abs(cz)>0.49 && Math.abs(cx)<0.2 && Math.abs(cy)<0.2) continue;
+      kept.push(a,b,c);
+    }
+    g.setIndex(kept);
+    const mat=new T.MeshStandardMaterial({side:${sideExpr}});
+    mat.name='slot_main';
+    return new T.Mesh(g,mat);
+  }`
+
+  const frontResult = await compileGeometryScript({ code: perforatedCode(12, 'T.FrontSide') })
+  const frontLod0 = (await new GLTFLoader().parseAsync(frontResult.glb, '')).scene
+  const ray = new Raycaster(new Vector3(0, 0.5, 3), new Vector3(0, 0, -1))
+  expect(ray.intersectObject(frontLod0, true)).toHaveLength(0)
+  const frontMid = frontResult.manifest.lods!.lod1
+  expect(frontMid.kind).toBe('mesh')
+  if (frontMid.kind === 'mesh') {
+    const frontLod1 = (
+      await new GLTFLoader().parseAsync(frontResult.sidecars![frontMid.artifact]!, '')
+    ).scene
+    expect(ray.intersectObject(frontLod1, true)).toHaveLength(0)
+  }
+
+  const doubleResult = await compileGeometryScript({ code: perforatedCode(3, 'T.DoubleSide') })
+  const doubleLod0 = (await new GLTFLoader().parseAsync(doubleResult.glb, '')).scene
+  expect(ray.intersectObject(doubleLod0, true)).toHaveLength(0)
+  const doubleMid = doubleResult.manifest.lods!.lod1
+  if (doubleMid.kind === 'mesh') {
+    const doubleLod1 = (
+      await new GLTFLoader().parseAsync(doubleResult.sidecars![doubleMid.artifact]!, '')
+    ).scene
+    expect(ray.intersectObject(doubleLod1, true)).toHaveLength(0)
+  }
+})
+
+test('buildLod reparenting a grandchild preserves LOD0 bounds and sha256', async () => {
+  const baselineCode = `export function build({THREE:T}){
+    const root=new T.Group();
+    const wing=new T.Group();
+    const left=new T.Mesh(new T.BoxGeometry(1,1,1,8,8,8),new T.MeshStandardMaterial());
+    left.position.x=-2.5;
+    const right=new T.Mesh(new T.BoxGeometry(1,1,1,8,8,8),new T.MeshStandardMaterial());
+    right.position.x=2.5;
+    wing.add(left,right);
+    root.add(wing);
+    return root;
+  }`
+  const hookCode = `let grandchild;
+  export function build({THREE:T}){
+    const root=new T.Group();
+    const wing=new T.Group();
+    const left=new T.Mesh(new T.BoxGeometry(1,1,1,8,8,8),new T.MeshStandardMaterial());
+    left.position.x=-2.5;
+    const right=new T.Mesh(new T.BoxGeometry(1,1,1,8,8,8),new T.MeshStandardMaterial());
+    right.position.x=2.5;
+    grandchild=right;
+    wing.add(left,right);
+    root.add(wing);
+    return root;
+  }
+  export function buildLod({THREE:T}){
+    const proxy=new T.Group();
+    proxy.add(grandchild);
+    return proxy;
+  }`
+  const baseline = await compileGeometryScript({ code: baselineCode })
+  const withHook = await compileGeometryScript({ code: hookCode })
+  expect(withHook.manifest.bounds).toEqual(baseline.manifest.bounds)
+  expect(withHook.sha256).toBe(baseline.sha256)
+})
+
+test('buildLod with non-finite morphAttributes is rejected in both lod1 and lod2', async () => {
+  const code = `export function build({THREE:T}){
+    const m=new T.MeshStandardMaterial();
+    m.name='slot_main';
+    return new T.Mesh(new T.BoxGeometry(1,1,1,12,12,12),m);
+  }
+  export function buildLod({THREE:T}){
+    const g=new T.BoxGeometry();
+    const morphNormal=g.getAttribute('normal').clone();
+    morphNormal.setX(0,Number.NaN);
+    g.morphAttributes.normal=[morphNormal];
+    const m=new T.MeshStandardMaterial();
+    m.name='slot_main';
+    const mesh=new T.Mesh(g,m);
+    mesh.name='bad_morph_hook';
+    return mesh;
+  }`
+  const result = await compileGeometryScript({ code })
+  const lods = result.manifest.lods!
+  for (const tier of [lods.lod1, lods.lod2]) {
+    if (tier.kind !== 'mesh') continue
+    const { scene } = await new GLTFLoader().parseAsync(result.sidecars![tier.artifact]!, '')
+    expect(scene.getObjectByName('bad_morph_hook')).toBeUndefined()
+  }
+})
+
+test('DoubleSide off-center slit and restricted drawRange stay open through LOD1', async () => {
+  const slitCode = `export function build({THREE:T}){
+    const geom=new T.BoxGeometry(1,1,1,8,8,1).toNonIndexed();
+    const pos=geom.getAttribute('position');
+    const kept=[];
+    for(let i=0;i<pos.count;i+=3){
+      const cx=(pos.getX(i)+pos.getX(i+1)+pos.getX(i+2))/3;
+      const cy=(pos.getY(i)+pos.getY(i+1)+pos.getY(i+2))/3;
+      const cz=(pos.getZ(i)+pos.getZ(i+1)+pos.getZ(i+2))/3;
+      if(Math.abs(cz)>0.49 && cx>0.12 && cx<0.38 && Math.abs(cy)<0.25) continue;
+      kept.push(i,i+1,i+2);
+    }
+    geom.setIndex(kept);
+    const mat=new T.MeshStandardMaterial({side:T.DoubleSide});
+    mat.name='slot_main';
+    return new T.Mesh(geom,mat);
+  }`
+  const slitRes = await compileGeometryScript({ code: slitCode })
+  const slitRay = new Raycaster(new Vector3(0.25, 0.5, 3), new Vector3(0, 0, -1))
+  const slitLod0 = (await new GLTFLoader().parseAsync(slitRes.glb, '')).scene
+  expect(slitRay.intersectObject(slitLod0, true)).toHaveLength(0)
+  const slitMid = slitRes.manifest.lods!.lod1
+  if (slitMid.kind === 'mesh') {
+    const slitLod1 = (await new GLTFLoader().parseAsync(slitRes.sidecars![slitMid.artifact]!, ''))
+      .scene
+    expect(slitRay.intersectObject(slitLod1, true)).toHaveLength(0)
+  }
+
+  const drawRangeCode = `export function build({THREE:T}){
+    const g=new T.BoxGeometry(1,1,1,4,4,4);
+    const keepCount=g.groups.slice(0,4).reduce((s,grp)=>s+grp.count,0);
+    g.setDrawRange(0,keepCount);
+    const mat=new T.MeshStandardMaterial();
+    mat.name='slot_main';
+    return new T.Mesh(g,mat);
+  }`
+  const rangeRes = await compileGeometryScript({ code: drawRangeCode })
+  const rangeRay = new Raycaster(new Vector3(0, 0.5, 3), new Vector3(0, 0, -1))
+  const rangeLod0 = (await new GLTFLoader().parseAsync(rangeRes.glb, '')).scene
+  expect(rangeRay.intersectObject(rangeLod0, true)).toHaveLength(0)
+  const rangeMid = rangeRes.manifest.lods!.lod1
+  if (rangeMid.kind === 'mesh') {
+    const rangeLod1 = (
+      await new GLTFLoader().parseAsync(rangeRes.sidecars![rangeMid.artifact]!, '')
+    ).scene
+    expect(rangeRay.intersectObject(rangeLod1, true)).toHaveLength(0)
+  }
+})
+
+function gltfTriangleCount(scene: import('three').Object3D): number {
+  let tris = 0
+  scene.traverse((obj) => {
+    const m = obj as import('three').Mesh
+    if (!m.isMesh) return
+    tris += (m.geometry.index?.count ?? m.geometry.getAttribute('position').count) / 3
+  })
+  return tris
+}
+
+test('authored buildLod honors restricted drawRange on both lod1 and lod2 sidecars', async () => {
+  const mkCode = (restrictProxy: boolean) => `
+    export function build({THREE:T}){
+      const g=new T.BoxGeometry(1,1,1,20,20,20);
+      const mat=new T.MeshStandardMaterial();
+      mat.name='slot_main';
+      return new T.Mesh(g,mat);
+    }
+    export function buildLod({THREE:T}){
+      const g=new T.BoxGeometry(1,1,1);
+      ${restrictProxy ? 'g.setDrawRange(0,24);' : ''}
+      const mat=new T.MeshStandardMaterial();
+      mat.name='slot_main';
+      return new T.Mesh(g,mat);
+    }
+  `
+  const [res, control] = await Promise.all([
+    compileGeometryScript({ code: mkCode(true) }),
+    compileGeometryScript({ code: mkCode(false) }),
+  ])
+  const throughOpening = new Raycaster(new Vector3(0, 0.5, 3), new Vector3(0, 0, -1))
+  const throughSide = new Raycaster(new Vector3(3, 0.5, 0), new Vector3(-1, 0, 0))
+  for (const key of ['lod1', 'lod2'] as const) {
+    const tier = res.manifest.lods![key]
+    const ctrlTier = control.manifest.lods![key]
+    expect(tier.kind).toBe('mesh')
+    if (tier.kind !== 'mesh' || ctrlTier.kind !== 'mesh') continue
+    expect(tier.cost.drawnTriangles).toBe(8)
+    expect(tier.artifact).not.toBe(ctrlTier.artifact)
+    const scene = (await new GLTFLoader().parseAsync(res.sidecars![tier.artifact]!, '')).scene
+    expect(gltfTriangleCount(scene)).toBe(8)
+    expect(throughOpening.intersectObject(scene, true)).toHaveLength(0)
+    expect(throughSide.intersectObject(scene, true)).toHaveLength(2)
+  }
+})
+
+test('compactDrawRange preserves Float16BufferAttribute, morph names, groups, morphTargetsRelative, and InstancedBufferAttribute', () => {
+  const g = new BufferGeometry()
+  const pos = new Float32BufferAttribute(new Float32Array(12 * 3), 3)
+  for (let i = 0; i < 12; i++) {
+    pos.setXYZ(i, i, i + 0.1, i + 0.2)
+  }
+  const half = new Float16BufferAttribute(
+    new Uint16Array(Array.from({ length: 12 }, () => DataUtils.toHalfFloat(0.5))),
+    1,
+  )
+  half.name = 'HalfWeight'
+  const morphPos = new Float32BufferAttribute(new Float32Array(12 * 3).fill(1), 3)
+  morphPos.name = 'Smile'
+  const inst = new InstancedBufferAttribute(new Float32Array([1, 2]), 1)
+  inst.name = 'InstAttr'
+
+  g.setAttribute('position', pos)
+  g.setAttribute('half', half)
+  g.setAttribute('inst', inst)
+  g.morphAttributes.position = [morphPos]
+  g.morphTargetsRelative = true
+  g.setIndex([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+  g.addGroup(0, 6, 0)
+  g.addGroup(6, 6, 1)
+  g.setDrawRange(3, 9)
+
+  const compacted = compactDrawRange(g)!
+  expect(compacted).not.toBeNull()
+  expect(compacted.index?.count).toBe(9)
+  const outHalf = compacted.getAttribute('half') as BufferAttribute
+  expect(outHalf).toBeInstanceOf(Float16BufferAttribute)
+  expect(outHalf.name).toBe('HalfWeight')
+  expect(outHalf.getX(0)).toBe(0.5)
+  expect(compacted.morphAttributes.position![0]!.name).toBe('Smile')
+  expect(compacted.morphTargetsRelative).toBe(true)
+  expect(compacted.groups).toEqual([
+    { start: 0, count: 3, materialIndex: 0 },
+    { start: 3, count: 6, materialIndex: 1 },
+  ])
+  expect(compacted.getAttribute('inst').count).toBe(2)
+  expect(g.drawRange).toEqual({ start: 3, count: 9 })
+  expect(g.getAttribute('position').count).toBe(12)
+})
+
+test('buildLod rejects non-finite Float16BufferAttribute and invalid drawRange count cleanly', async () => {
+  const baseCode = `export function build({THREE:T}){
+    const g=new T.BoxGeometry(1,1,1,20,20,20);
+    const mat=new T.MeshStandardMaterial();
+    mat.name='slot_main';
+    return new T.Mesh(g,mat);
+  }`
+  const control = await compileGeometryScript({ code: baseCode })
+  expect(control.manifest.lods?.lod1.kind).toBe('mesh')
+  expect(control.manifest.lods?.lod2.kind).toBe('mesh')
+  const validAlt = await compileGeometryScript({
+    code: `${baseCode}
+    export function buildLod({THREE:T}){
+      const g=new T.BoxGeometry(1,1,1,2,2,2);
+      const mat=new T.MeshStandardMaterial();
+      mat.name='slot_main';
+      return new T.Mesh(g,mat);
+    }`,
+  })
+  expect(validAlt.manifest.lods?.lod1).not.toEqual(control.manifest.lods?.lod1)
+  expect(validAlt.manifest.lods?.lod2).not.toEqual(control.manifest.lods?.lod2)
+  const infHalfCode = `${baseCode}
+  export function buildLod({THREE:T}){
+    const g=new T.BoxGeometry(1,1,1,2,2,2);
+    const arr=new Uint16Array(g.getAttribute('position').count).fill(T.DataUtils.toHalfFloat(0.5));
+    arr[0]=0x7c00;
+    g.setAttribute('half',new T.Float16BufferAttribute(arr,1));
+    const mat=new T.MeshStandardMaterial();
+    mat.name='slot_main';
+    return new T.Mesh(g,mat);
+  }`
+  const nanHalfCode = `${baseCode}
+  export function buildLod({THREE:T}){
+    const g=new T.BoxGeometry(1,1,1,2,2,2);
+    const arr=new Uint16Array(g.getAttribute('position').count).fill(T.DataUtils.toHalfFloat(0.5));
+    arr[0]=0x7e00;
+    g.setAttribute('half',new T.Float16BufferAttribute(arr,1));
+    const mat=new T.MeshStandardMaterial();
+    mat.name='slot_main';
+    return new T.Mesh(g,mat);
+  }`
+  const negCountCode = `${baseCode}
+  export function buildLod({THREE:T}){
+    const g=new T.BoxGeometry(1,1,1,2,2,2);
+    g.setDrawRange(0,-6);
+    const mat=new T.MeshStandardMaterial();
+    mat.name='slot_main';
+    return new T.Mesh(g,mat);
+  }`
+  const nanCountCode = `${baseCode}
+  export function buildLod({THREE:T}){
+    const g=new T.BoxGeometry(1,1,1,2,2,2);
+    g.setDrawRange(0,Number.NaN);
+    const mat=new T.MeshStandardMaterial();
+    mat.name='slot_main';
+    return new T.Mesh(g,mat);
+  }`
+  for (const code of [infHalfCode, nanHalfCode, negCountCode, nanCountCode]) {
+    const res = await compileGeometryScript({ code })
+    expect(res.manifest.lods?.lod1).toEqual(control.manifest.lods?.lod1)
+    expect(res.manifest.lods?.lod2).toEqual(control.manifest.lods?.lod2)
+  }
+})
+
+test('a large sparse lattice truss reuses LOD1 for its far tier instead of a solid box proxy', async () => {
+  const code = `export function build({THREE:T}){
+    const g=new T.Group();const m=new T.MeshStandardMaterial({color:0xdddddd});m.name='slot_main';
+    const up=new T.Vector3(0,1,0);
+    const bar=(a,b)=>{const d=new T.Vector3().subVectors(b,a);const mesh=new T.Mesh(new T.CylinderGeometry(.06,.06,d.length(),12),m);
+      mesh.position.copy(a).add(b).multiplyScalar(.5);mesh.quaternion.setFromUnitVectors(up,d.normalize());g.add(mesh)};
+    const c=[[0,0],[6,0],[6,6],[0,6]];
+    for(const [x,z] of c) bar(new T.Vector3(x,0,z),new T.Vector3(x,40,z));
+    for(let y=0;y<40;y+=5) for(let i=0;i<4;i++){const [x0,z0]=c[i],[x1,z1]=c[(i+1)%4];
+      bar(new T.Vector3(x0,y,z0),new T.Vector3(x1,y+5,z1))}
+    return g}`
+  const result = await compileGeometryScript({ code })
+  const lods = result.manifest.lods!
+  expect(lods.lod0.drawnTriangles).toBeGreaterThan(600)
+  expect(lods.lod2).toEqual({ kind: 'reuse', level: 1 })
+  // No far sidecar carries a 12-triangle opaque AABB of the truss envelope.
+  for (const tier of [lods.lod1, lods.lod2]) {
+    if (tier.kind !== 'mesh') continue
+    const { scene } = await new GLTFLoader().parseAsync(result.sidecars![tier.artifact]!, '')
+    // The mount frame centres the 6 m square footprint on x/z; x = 0 threads between braces.
+    const through = new Raycaster(new Vector3(0, 20, 30), new Vector3(0, 0, -1))
+    expect(through.intersectObject(scene, true)).toHaveLength(0)
+  }
+})
+
+test('a large dense block still gets a solid far proxy mesh', async () => {
+  const result = await compileGeometryScript({
+    code: "export function build({THREE:T}){const m=new T.MeshStandardMaterial();m.name='slot_main';return new T.Mesh(new T.BoxGeometry(6,5,6,16,16,16),m)}",
+  })
+  expect(result.manifest.lods?.lod2.kind).toBe('mesh')
+})
+
+test('a large transparent glazed shell reuses LOD1 instead of creating an opaque solid box at lod2', async () => {
+  const result = await compileGeometryScript({
+    code: "export function build({THREE:T}){const m=new T.MeshStandardMaterial({color:0x88ccee,transparent:true,opacity:0.28});m.name='slot_glass';return new T.Mesh(new T.CylinderGeometry(18,18,40,32,12,true,0,Math.PI),m)}",
+  })
+  expect(result.manifest.lods?.lod0.drawnTriangles).toBeGreaterThan(600)
+  expect(result.manifest.lods?.lod2).toEqual({ kind: 'reuse', level: 1 })
+})
+
+const codec = {
+  encode: async (root: Object3D) => {
+    const bytes = await new GLTFExporter().parseAsync(root, { binary: true })
+    if (!(bytes instanceof ArrayBuffer)) throw new Error('Expected GLB')
+    return bytes
+  },
+  hash: async (bytes: ArrayBuffer) => new Bun.CryptoHasher('sha256').update(bytes).digest('hex'),
+}
+
+async function staticFixture() {
+  // The compiler supplies GLTFExporter's FileReader in a headless runtime.
+  return compileGeometryScript({
+    code: `export function build({THREE:T}) {
+      const m = new T.MeshStandardMaterial(); m.name='slot_shell'
+      return new T.Mesh(new T.SphereGeometry(1,96,64),m)
+    }`,
+  })
+}
+
+test('fallback retries frozen script geometry after export failure and retains rejection costs', async () => {
+  const { glb } = await staticFixture()
+  const invalid = { root: new Group(), slots: [] }
+  let calls = 0
+  const result = await encodeVisualLods(
+    glb,
+    [invalid, null],
+    async (root) => {
+      calls++
+      if (calls === 1) throw new Error('export failed')
+      if (calls === 2) return glb
+      return codec.encode(root)
+    },
+    codec.hash,
+  )
+  expect(result.rejections.map((r) => [r.reason, r.target])).toEqual([
+    ['export', undefined],
+    ['triangle', 0.27],
+    ['byte', 0.27],
+  ])
+  expect(result.lods.lod1).toMatchObject({ kind: 'mesh', slotIds: ['shell'] })
+  expect(result.lods.lod2.kind).toBe('cull')
+  const failed = await encodeVisualLods(glb, [invalid, invalid], async () => glb, codec.hash)
+  expect(failed.lods.lod1).toEqual({ kind: 'reuse', level: 0 })
+  expect(failed.lods.lod2).toEqual({ kind: 'reuse', level: 1 })
+  expect(failed.sidecars).toEqual({})
+})
+
+test('static primitives preserve both material groups, open edges, typed tuple seams and transforms', async () => {
+  const geo = new PlaneGeometry(2, 2, 48, 48).toNonIndexed()
+  const count = geo.attributes.position!.count
+  const rgb = new Uint8Array(count * 3)
+  for (let i = 0; i < count; i++) rgb[i * 3] = i < count / 2 ? 18 : 19
+  geo.setAttribute('color', new Uint8BufferAttribute(rgb, 3, true))
+  geo.setAttribute('uv1', geo.attributes.uv!.clone())
+  geo.addGroup(0, count / 2, 0)
+  geo.addGroup(count / 2, count / 2, 1)
+  const materials = ['top', 'bottom'].map((name) => {
+    const m = new MeshStandardMaterial()
+    m.name = `slot_${name}`
+    return m
+  })
+  const mesh = new Mesh(geo, materials)
+  mesh.position.set(3, 4, 5)
+  mesh.updateMatrixWorld(true)
+  const bounds = new Box3().setFromObject(mesh)
+  const [mid] = await makeVisualCandidates([mesh], bounds, 0.27)
+  expect(mid?.slots).toEqual(['top', 'bottom'])
+  expect(mid?.root.children).toHaveLength(2)
+  expect(new Box3().setFromObject(mid!.root)).toEqual(bounds)
+  for (const [i, child] of mid!.root.children.entries()) {
+    const simplified = (child as Mesh).geometry
+    expect(simplified.index!.count).toBeLessThan(count * 0.175)
+    const color = simplified.getAttribute('color')
+    expect(color.normalized).toBe(true)
+    expect(color.array).toBeInstanceOf(Uint8Array)
+    const pos = simplified.getAttribute('position')
+    const uv = simplified.getAttribute('uv1')
+    const border = new Set<number>()
+    for (let j = 0; j < pos.count; j++) {
+      expect(color.array[3 * j]).toBe(18 + i)
+      expect(uv.getX(j)).toBeCloseTo((1 + pos.getX(j)) / 2)
+      if (pos.getY(j) === 0) border.add(pos.getX(j))
+    }
+    expect(border.size).toBe(49)
+  }
+  expect(geo.index).toBeNull()
+  expect(geo.getAttribute('position').count).toBe(count)
+})

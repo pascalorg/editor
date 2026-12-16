@@ -8,12 +8,14 @@ import {
 } from '@pascal-app/core/geometry'
 import type { Evaluation, ProceduralItemNode } from '@pascal-app/core/procedural-items'
 import { copyPlainMeshPart } from '../shared/plain-geometry'
-import { buildProceduralRecipe } from './recipe'
+import { acquireProceduralGeometry } from './geometry'
+import type { ProceduralTier } from './recipe'
 
 export function buildPlainProceduralGeometry(
-  input: PlainGeometryInput<ProceduralItemNode>,
+  input: PlainGeometryInput<ProceduralItemNode> & { tier?: ProceduralTier },
 ): PlainGeometryResult & { evaluation: Evaluation } {
-  const built = buildProceduralRecipe(input.node)
+  const lease = acquireProceduralGeometry(input.node, input.tier)
+  const built = lease.value
   const parts: PlainMeshPart[] = []
   const add = (
     batch: (typeof built.batches)[number],
@@ -83,9 +85,6 @@ export function buildPlainProceduralGeometry(
       evaluation: built.evaluation,
     }
   } finally {
-    for (const batch of [...built.batches, ...(built.rest ?? [])]) {
-      batch.geometry.dispose()
-      batch.motionGeometry?.dispose()
-    }
+    lease.release()
   }
 }

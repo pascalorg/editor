@@ -12,6 +12,7 @@ export {
 export { createNodeTopSurfaceHeightSampler } from './lib/node-top-surface-height'
 export { markPureRaycast } from './lib/pure-raycast'
 export { buildTerrainPerimeterFillGeometry } from './lib/terrain-perimeter-fill'
+export { type VisualLevel, visualArtifact } from './lib/visual-lod'
 export {
   buildPlainCeilingGeometry,
   CEILING_CAP_MESH,

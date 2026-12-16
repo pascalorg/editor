@@ -24,13 +24,20 @@ export function localGeometryScripts(projectPath: string): GeometryScriptHost {
         const {
           glb,
           geometry: _geometry,
+          sidecars,
           ...compiled
         } = await compileBlenderBuild({
           ...input,
           run,
           ...(sdfChecksOn() ? { usageShape: true } : {}),
         })
-        return { ...compiled, glb: new Uint8Array(glb) }
+        return {
+          ...compiled,
+          sidecars: Object.fromEntries(
+            Object.entries(sidecars ?? {}).map(([hash, data]) => [hash, new Uint8Array(data)]),
+          ),
+          glb: new Uint8Array(glb),
+        }
       }
       if (process.env.PASCAL_SERVER_SCRIPT_COMPILE !== '1') {
         throw new Error('Local script compilation requires PASCAL_SERVER_SCRIPT_COMPILE=1')
@@ -60,11 +67,22 @@ export function localGeometryScripts(projectPath: string): GeometryScriptHost {
           clearTimeout(timer)
           try {
             const message = JSON.parse(Buffer.concat(chunks).toString()) as
-              | { ok: true; compiled: CompiledGeometryScript; glb: string }
+              | {
+                  ok: true
+                  compiled: CompiledGeometryScript
+                  sidecars?: Record<string, string>
+                  glb: string
+                }
               | { ok: false; error: string }
             if (!message.ok) return reject(new Error(message.error))
             resolve({
               ...message.compiled,
+              sidecars: Object.fromEntries(
+                Object.entries(message.sidecars ?? {}).map(([hash, data]) => [
+                  hash,
+                  new Uint8Array(Buffer.from(data, 'base64')),
+                ]),
+              ),
               glb: new Uint8Array(Buffer.from(message.glb, 'base64')),
             })
           } catch {

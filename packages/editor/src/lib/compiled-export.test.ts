@@ -141,3 +141,35 @@ function mockCompilation(frames: { pending(): number; sync(): void; settle(): Pr
     settle.mockRestore()
   }
 }
+
+test.each(['glb', 'usdz'] as const)(
+  '%s snapshots the committed LOD0 after a pending upload',
+  async (format) => {
+    const parent = new Group(),
+      mesh = new Mesh(new BoxGeometry(), new MeshStandardMaterial())
+    mesh.name = 'far'
+    parent.add(mesh)
+    const gate = Promise.withResolvers<void>()
+    const remove = viewer.registerVisualOwner(async () => {
+      await gate.promise
+      mesh.name = 'near'
+    })
+    try {
+      const snapshot = preparePortableSceneFromViewer(parent, {}, {}, format)
+      expect(viewer.lod0Locked()).toBe(true)
+      gate.resolve()
+      const result = await snapshot
+      try {
+        expect(result.scene.getObjectByName('near')).toBeDefined()
+        expect(result.scene.getObjectByName('far')).toBeUndefined()
+      } finally {
+        result.dispose()
+      }
+      expect(viewer.lod0Locked()).toBe(false)
+    } finally {
+      remove()
+      mesh.geometry.dispose()
+      mesh.material.dispose()
+    }
+  },
+)

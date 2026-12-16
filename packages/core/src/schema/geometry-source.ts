@@ -82,6 +82,92 @@ export const GeometryShape = z.object({
 })
 export type GeometryShape = z.infer<typeof GeometryShape>
 
+const count = z.number().int().nonnegative()
+export const TierCost = z.object({
+  storedTriangles: count,
+  drawnTriangles: count,
+  drawGroups: count,
+  storedBytes: count,
+  geometryBytes: count,
+})
+export type TierCost = z.infer<typeof TierCost>
+export const VisualTier = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('mesh'),
+    artifact: z.string().regex(/^[a-f0-9]{64}$/),
+    slotIds: z.array(z.string()),
+    cost: TierCost,
+  }),
+  z.object({ kind: z.literal('reuse'), level: z.union([z.literal(0), z.literal(1)]) }),
+  z.object({ kind: z.literal('cull') }),
+])
+export type VisualTier = z.infer<typeof VisualTier>
+export const ManifestLodsV1 = z
+  .object({
+    version: z.literal(1),
+    generatorVersion: count,
+    lod0: TierCost,
+    lod1: VisualTier,
+    lod2: VisualTier,
+  })
+  .refine((lods) => lods.lod1.kind !== 'reuse' || lods.lod1.level === 0, 'LOD1 cannot reuse itself')
+export type ManifestLodsV1 = z.infer<typeof ManifestLodsV1>
+
+/** Apply the bytes the host actually stored, including any lossless GLB recompression. */
+export function storedVisualCosts(
+  manifest: GeometryArtifactManifest,
+  base: string,
+  size?: (hash: string) => number | undefined,
+): GeometryArtifactManifest {
+  const lods = manifest.lods
+  if (!lods || !size) return manifest
+  const lod0 = { ...lods.lod0, storedBytes: size(base) ?? lods.lod0.storedBytes }
+  const tier = (visual: VisualTier, level: 1 | 2): VisualTier => {
+    if (visual.kind !== 'mesh') return visual
+    const storedBytes = size(visual.artifact) ?? visual.cost.storedBytes
+    const budget =
+      level === 1 ? Math.min(524288, lod0.storedBytes / 2) : Math.min(16384, lod0.storedBytes)
+    if (storedBytes > budget) return { kind: 'reuse', level: level === 1 ? 0 : 1 }
+    return { ...visual, cost: { ...visual.cost, storedBytes } }
+  }
+  return {
+    ...manifest,
+    lods: { ...lods, lod0, lod1: tier(lods.lod1, 1), lod2: tier(lods.lod2, 2) },
+  }
+}
+
+/** Publish every referenced payload before the node, adopting the store's post-compression hash. */
+export async function publishVisualLods<T>(
+  manifest: GeometryArtifactManifest,
+  bytes: Record<string, T> | undefined,
+  put: (hash: string, data: T) => Promise<string>,
+) {
+  const lods = manifest.lods
+  if (!lods) return manifest
+  const uploads = new Map<string, Promise<string>>()
+  const publish = async (tier: VisualTier): Promise<VisualTier> => {
+    if (tier.kind !== 'mesh') return tier
+    const data = bytes?.[tier.artifact]
+    if (data === undefined) throw new Error('Missing visual tier payload')
+    let hash = uploads.get(tier.artifact)
+    if (!hash) {
+      hash = put(tier.artifact, data)
+      uploads.set(tier.artifact, hash)
+    }
+    return { ...tier, artifact: await hash }
+  }
+  const [lod1, lod2] = await Promise.all([publish(lods.lod1), publish(lods.lod2)])
+  return { ...manifest, lods: { ...lods, lod1, lod2 } }
+}
+
+export const GeometryUvReport = z.object({
+  primitiveCount: count,
+  missingTexcoord0: count,
+  missingAoTexcoord: count,
+  missingUv2Slots: z.array(z.string()).default([]),
+})
+export type GeometryUvReport = z.infer<typeof GeometryUvReport>
+
 /**
  * What the compiler read from the script's output, by naming convention:
  * `part:<id>` objects, `slot_<id>` materials, `anchor:<id>` empties, lights
@@ -89,6 +175,7 @@ export type GeometryShape = z.infer<typeof GeometryShape>
  * mesh. Positions are in the artifact's frame (bottom-centre origin).
  */
 export const GeometryArtifactManifest = z.object({
+  lods: ManifestLodsV1.optional(),
   bounds: z.object({ min: vec3, max: vec3 }),
   params: z.array(GeometryScriptParamSpec).default([]),
   parts: z
@@ -172,6 +259,18 @@ export const GeometryArtifactManifest = z.object({
   cutout: z.boolean().default(false),
   collider: z.boolean().default(false),
   shape: GeometryShape.optional(),
+  uv: GeometryUvReport.optional(),
+  /** Visible mesh instances after compiler merging. Older artifacts have no mesh counts. */
+  stats: z
+    .object({
+      meshes: z.number().int().nonnegative(),
+      emissiveMeshes: z.number().int().nonnegative(),
+      transparentMeshes: z.number().int().nonnegative(),
+      animatedMeshes: z.number().int().nonnegative(),
+      distinctMaterials: z.number().int().nonnegative(),
+      instancedCopies: z.number().int().nonnegative().optional(),
+    })
+    .optional(),
   triangles: z.number().int().nonnegative(),
   /**
    * Built for a room's floor or a wall face: the share of it (less its holes) the build covers,

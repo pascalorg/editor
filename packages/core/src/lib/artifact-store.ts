@@ -10,6 +10,7 @@ import type { GeometryArtifactMetadata } from '../schema/geometry-metadata'
 export const ARTIFACT_URL_PREFIX = 'artifact://'
 
 export type ArtifactStore = {
+  storedByteLength?: (hash: string) => number | undefined
   /** A loadable URL for a stored artifact, or null when this store does not have it. */
   url: (sha256: string) => string | null
   /** Stores bytes and returns their stored hash, which may change if the host compresses them. */

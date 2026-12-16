@@ -1034,6 +1034,8 @@ const baseNonReferences: readonly { kind: string; path: string; reason: string }
       'source.manifest.params[].id',
       'source.manifest.parts[].id',
       'source.manifest.slots[].id',
+      'source.manifest.lods.lod1.slotIds[]',
+      'source.manifest.lods.lod2.slotIds[]',
       'source.params.*',
       'source.params.@key',
     ].map((path) => ({
@@ -1134,6 +1136,12 @@ const baseNonReferences: readonly { kind: string; path: string; reason: string }
       kind,
       path: `${source}.manifest.${list}[].id`,
       reason: "Defines a key in a scripted node's compiled manifest, read from its script.",
+    })),
+    ...(['lod1', 'lod2'] as const).map((tier) => ({
+      kind,
+      path: `${source}.manifest.lods.${tier}.slotIds[]`,
+      reason:
+        "Names material slots retained by a visual LOD tier in a scripted node's compiled manifest.",
     })),
     { kind, path: `${source}.params.@key`, reason: 'Script parameter name.' },
     { kind, path: `${source}.params.*`, reason: 'Script parameter value.' },

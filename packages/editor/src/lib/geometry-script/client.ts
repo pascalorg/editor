@@ -20,6 +20,7 @@ const transferablesFor = (output) => {
   const buffers = new Set()
   if (output.glb instanceof ArrayBuffer) buffers.add(output.glb)
   else if (output.glb && output.glb.buffer instanceof ArrayBuffer) buffers.add(output.glb.buffer)
+  for (const data of Object.values(output.sidecars || {})) if(data instanceof ArrayBuffer) buffers.add(data)
   for (const part of (output.geometry && output.geometry.parts) || []) {
     for (const key of PART_BUFFER_KEYS) {
       const view = part[key]
@@ -99,7 +100,15 @@ async function withOwnHashes(
     sha256Hex(output.glb),
     sha256Hex(new TextEncoder().encode(code)),
   ])
-  return { ...output, sha256: artifact, script, language: 'three' }
+  const sidecars: Record<string, ArrayBuffer> = {}
+  for (const tier of [output.manifest.lods?.lod1, output.manifest.lods?.lod2]) {
+    if (tier?.kind !== 'mesh') continue
+    const data = output.sidecars?.[tier.artifact]
+    if (!data) throw new Error('Missing visual tier artifact')
+    tier.artifact = await sha256Hex(data)
+    sidecars[tier.artifact] = data
+  }
+  return { ...output, sidecars, sha256: artifact, script, language: 'three' }
 }
 
 /** Starts the sandbox frame and its compile worker once; a crash or timeout starts a fresh one. */

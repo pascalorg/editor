@@ -18,7 +18,12 @@ export const itemRenderDefinition: NodeRenderDefinition<typeof ItemNode> & { kin
   compiledAsset: {
     eligible: (node) =>
       !node.metadata?.isTransient &&
-      !node.source &&
+      (!node.source ||
+        (Boolean(node.source.manifest.lods) &&
+          !node.source.manifest.lights.length &&
+          !node.source.manifest.animations.length &&
+          !node.source.manifest.cutout &&
+          !node.source.manifest.collider)) &&
       !node.asset.interactive &&
       !node.asset.attachTo &&
       !node.wallId &&

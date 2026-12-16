@@ -6,6 +6,7 @@ import {
   GeometryArtifactManifest,
   getArtifactStore,
   ItemNode,
+  sceneRegistry,
   useScene,
   WindowNode,
 } from '@pascal-app/core'
@@ -13,7 +14,7 @@ import * as viewer from '@pascal-app/viewer'
 import { resolveCdnUrl, useViewer } from '@pascal-app/viewer'
 import { useLoader } from '@react-three/fiber'
 import { BoxGeometry, DataTexture, Group, Mesh, MeshStandardMaterial } from 'three'
-import { installMountedScene, mount } from '../__tests__/harness'
+import { installMountedScene, mount, settle } from '../__tests__/harness'
 import { ScriptedOpeningModel } from '../shared/scripted-opening'
 import { itemDefinition } from './definition'
 import { ItemGLTFLoader } from './model-loader'
@@ -187,6 +188,70 @@ test('scripted door, window and column artifacts share the glass slot shadow pol
     }
   } finally {
     useLoader.clear(ItemGLTFLoader, url)
+    loader.mockRestore()
+    configureArtifactStore(oldStore)
+  }
+})
+
+test('a React-owned item requests its sidecar first and holds its registered group through capture', async () => {
+  const oldStore = getArtifactStore()
+  configureArtifactStore({ ...oldStore, url: (hash) => 'https://lod.test/' + hash + '.glb' })
+  const far = 'd'.repeat(64),
+    base = source.artifact
+  const cost = {
+    storedTriangles: 12,
+    drawnTriangles: 12,
+    drawGroups: 1,
+    geometryBytes: 300,
+    storedBytes: 500,
+  }
+  const node = ItemNode.parse({
+    id: 'item_cold-react',
+    position: [0, 0, -500],
+    asset: {
+      id: 'chair',
+      name: 'Chair',
+      category: 'chair',
+      thumbnail: '',
+      dimensions: [1, 2, 1],
+      src: 'artifact://' + base,
+    },
+    source: {
+      ...source,
+      manifest: {
+        ...source.manifest,
+        lods: {
+          version: 1,
+          generatorVersion: 1,
+          lod0: cost,
+          lod1: { kind: 'reuse', level: 0 },
+          lod2: { kind: 'mesh', artifact: far, slotIds: ['panel'], cost },
+        },
+      },
+    },
+  })
+  useScene.setState({ nodes: { [node.id]: node } })
+  const loader = stubGlassPanel()
+  const renderer = await mount(<ItemRenderer node={node} />)
+  try {
+    await settle(renderer)
+    expect(loader.mock.calls.map((c) => c[0])).toEqual(['https://lod.test/' + far + '.glb'])
+    const group = sceneRegistry.nodes.get(node.id)
+    expect(group).toBeDefined()
+    const near = viewer.acquireLod0Lock()
+    await settle(renderer)
+    const release = await near
+    try {
+      expect(loader.mock.calls.map((c) => c[0])).toEqual(
+        [far, base].map((h) => 'https://lod.test/' + h + '.glb'),
+      )
+      expect(sceneRegistry.nodes.get(node.id)).toBe(group)
+      expect(renderer.scene.instance.getObjectByName('panel')).toBeDefined()
+    } finally {
+      release()
+    }
+  } finally {
+    await renderer.unmount()
     loader.mockRestore()
     configureArtifactStore(oldStore)
   }

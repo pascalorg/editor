@@ -510,7 +510,15 @@ function artifactHashes(node: AnyNode): string[] {
           ? [node.finishScripts?.a, node.finishScripts?.b]
           : ['source' in node ? node.source : undefined]
   return sources.flatMap((source) =>
-    typeof source === 'object' && source?.kind === 'script' ? [source.script, source.artifact] : [],
+    typeof source === 'object' && source?.kind === 'script'
+      ? [
+          source.script,
+          source.artifact,
+          ...[source.manifest.lods?.lod1, source.manifest.lods?.lod2].flatMap((t) =>
+            t?.kind === 'mesh' ? [t.artifact] : [],
+          ),
+        ]
+      : [],
   )
 }
 

@@ -95,7 +95,7 @@ function cellOrigin(entry: CompilerPrimitive): [number, number, number] {
  */
 function bucketKey(entry: CompilerPrimitive): string {
   const p = entry.part
-  return `${cellKey(entry)}:${entry.material.uuid}:${!!p.uvs}:${!!p.uvs2}:${!!p.colors}:${!!p.indices}:${!!p.castShadow}:${!!p.receiveShadow}:${p.renderOrder ?? 0}:${separate(entry) ? entry.key : entry.repeated ? 'repeated' : 'unique'}`
+  return `${cellKey(entry)}:${entry.visualLevel ?? 0}:${entry.material.uuid}:${!!p.uvs}:${!!p.uvs2}:${!!p.colors}:${!!p.indices}:${!!p.castShadow}:${!!p.receiveShadow}:${p.renderOrder ?? 0}:${separate(entry) ? entry.key : entry.repeated ? 'repeated' : 'unique'}`
 }
 
 /** Cell-local pages retain semantic identity without source meshes for opaque geometry. */
@@ -688,7 +688,18 @@ export class RenderCompiler {
       page.mesh.layers.mask =
         this.storeyVisibility.get(page.entries.values().next().value!.storeyId)?.mask ??
         1 << SCENE_LAYER
-      for (const key of page.entries.keys()) this.refreshSlot(key)
+      // buildPage installed matrices, default visibility and bounds together. A visual
+      // tier publication only needs a second pass for slots with presentation overrides.
+      for (const [key, entry] of page.entries) {
+        if (
+          entry.visualLevel === undefined ||
+          entry.part.visible === false ||
+          this.previews.has(key) ||
+          this.overrides.has(key) ||
+          this.nodeVisibility.has(entry.nodeId)
+        )
+          this.refreshSlot(key)
+      }
     }
     for (const key of this.previews.keys())
       if (!this.identity.slots.has(key)) this.previews.delete(key)

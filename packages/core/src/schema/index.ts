@@ -89,9 +89,15 @@ export {
   GeometryScriptParamValue,
   GeometryScriptSource,
   GeometryShape,
+  GeometryUvReport,
   isGeometryScriptMimeType,
   LightGlow,
   LightSpot,
+  ManifestLodsV1,
+  publishVisualLods,
+  storedVisualCosts,
+  TierCost,
+  VisualTier,
 } from './geometry-source'
 export * from './intent'
 export type {

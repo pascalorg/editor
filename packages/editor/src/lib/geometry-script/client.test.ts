@@ -11,7 +11,11 @@ test('the sandbox iframe transfers the glb and every plain-geometry buffer', asy
   const compiled = await compileGeometryScript({
     code: `import * as THREE from 'three'; export function build(){const m=new THREE.InstancedMesh(new THREE.BoxGeometry(1,2,1),new THREE.MeshStandardMaterial(),2);for(let i=0;i<2;i++)m.setMatrixAt(i,new THREE.Matrix4().makeTranslation(i*2,1,0));return m}`,
   })
-  const expected = new Set([compiled.glb, ...collectGeometryTransferables(compiled.geometry!)])
+  const expected = new Set([
+    compiled.glb,
+    ...Object.values(compiled.sidecars ?? {}),
+    ...collectGeometryTransferables(compiled.geometry!),
+  ])
   const posted: Array<{ message: unknown; transfer?: unknown[] }> = []
   const parent = {
     postMessage: (message: unknown, _origin: string, transfer?: unknown[]) =>
