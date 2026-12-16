@@ -220,20 +220,22 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
   const editorFlushRef = useRef<SaveFlush | null>(null)
   // A save the server held off while the assistant worked on the project, to try again.
   const busyRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  // Tries again until the edits are stored: a try can be held off again, skipped (a live update
-  // is being applied), or fail, and each of those leaves `unsavedRef` set.
+  // Whether the last save was held off for that reason: only then is it tried again.
+  const heldOffRef = useRef(false)
+  // Tries again until the edits are stored or a try fails for another reason (which shows as
+  // usual): a try can be held off again, or skipped while a live update is applied.
   const retryWhenAssistantIdle = useCallback(() => {
     if (busyRetryRef.current) return
     const attempt = () => {
       busyRetryRef.current = setTimeout(async () => {
-        if (!unsavedRef.current) {
+        if (!unsavedRef.current || !heldOffRef.current) {
           busyRetryRef.current = null
           return
         }
         await editorFlushRef.current?.({ force: true }).catch(() => {})
         // The loader went away meanwhile.
         if (busyRetryRef.current === null) return
-        if (unsavedRef.current) attempt()
+        if (unsavedRef.current && heldOffRef.current) attempt()
         else busyRetryRef.current = null
       }, ASSISTANT_BUSY_RETRY_MS)
     }
@@ -329,6 +331,8 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
       }
 
       pendingGraphSignaturesRef.current.add(graphJson)
+      // Set again below only when the server holds this save off.
+      heldOffRef.current = false
       try {
         const response = await fetch(`/api/scenes/${meta.id}`, {
           method: 'PUT',
@@ -360,6 +364,7 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
           }
           if (body?.error === 'assistant_busy') {
             // The assistant is working on the project (from another tab): save once it is done.
+            heldOffRef.current = true
             unsavedRef.current = true
             retryWhenAssistantIdle()
             return

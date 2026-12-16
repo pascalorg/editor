@@ -1,7 +1,7 @@
 'use client'
 
 import { Chat, useChat } from '@ai-sdk/react'
-import { acquireSceneReadOnlyLease, usePascalI18n } from '@pascal-app/core'
+import { usePascalI18n } from '@pascal-app/core'
 import { SaveFlushError } from '@pascal-app/editor'
 import { DefaultChatTransport, type FileUIPart, type UIMessage } from 'ai'
 import {
@@ -34,7 +34,7 @@ import {
   outgoingMessages,
   STORED_OUTPUT_CHARS,
 } from '@/lib/assistant-thread'
-import { flushEditorSave, reloadEditorScene } from '@/lib/editor-save-flush'
+import { flushEditorSave, holdEditorReadOnly, reloadEditorScene } from '@/lib/editor-save-flush'
 import { cn } from '@/lib/utils'
 
 const SUGGESTIONS = [
@@ -497,7 +497,7 @@ export function AssistantPanel() {
     if (actingRef.current || busy) return
     actingRef.current = true
     setActing(true)
-    const releaseReadOnly = acquireSceneReadOnlyLease()
+    const releaseReadOnly = holdEditorReadOnly(sceneId)
     try {
       await run()
     } finally {

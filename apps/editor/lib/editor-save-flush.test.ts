@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test'
+import { useScene } from '@pascal-app/core'
 import {
   flushEditorSave,
+  holdEditorReadOnly,
   registerEditorSaveFlush,
   registerEditorSceneReload,
   reloadEditorScene,
@@ -33,4 +35,20 @@ test('a reload reaches the editor showing the project, and is a no-op without on
   stop()
   await reloadEditorScene('d')
   expect(reloaded).toEqual(['d'])
+})
+
+test('a read-only hold ends when released or when the editor leaves the project', () => {
+  expect(holdEditorReadOnly('scene_hold')).toBeInstanceOf(Function)
+  expect(useScene.getState().readOnly).toBe(false)
+
+  const unregister = registerEditorSaveFlush('scene_hold', async () => {})
+  const release = holdEditorReadOnly('scene_hold')
+  expect(useScene.getState().readOnly).toBe(true)
+  release()
+  expect(useScene.getState().readOnly).toBe(false)
+
+  holdEditorReadOnly('scene_hold')
+  expect(useScene.getState().readOnly).toBe(true)
+  unregister()
+  expect(useScene.getState().readOnly).toBe(false)
 })
