@@ -12,6 +12,7 @@ import {
   sceneRegistry,
   toggleNodeMechanism,
   useInteractive,
+  useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
 import {
@@ -31,6 +32,7 @@ import {
   resetFenceGatePoses,
   stepFenceGatePoses,
   watchFenceGatePoses,
+  withFenceGatePose,
 } from './walk-pose'
 
 // A 6 m fence along x with a 1.2 m gate in its middle (x 2.4 to 3.6).
@@ -272,6 +274,50 @@ describe('a fence gate in the walkthrough', () => {
     runFrames(5)
     expect(settled.length).toBe(reports + 1)
     expect(isFenceGateOn(gate(), useInteractive.getState())).toBe(true)
+  })
+
+  test("the editor's swing back to the saved angle still reports the gate at rest", () => {
+    // Saved closed, opened in the walkthrough; the editor's button closes it: nothing saved changes.
+    toggleNodeMechanism(gate())
+    runFrames(50)
+    expect(displayedFenceGateAngle(gate())).toBe(90)
+    const saved = gate()
+
+    const frames: FrameRequestCallback[] = []
+    const host = globalThis as { window?: unknown }
+    const realWindow = host.window
+    host.window = {
+      performance: { now: () => 0 },
+      requestAnimationFrame: (callback: FrameRequestCallback) => frames.push(callback),
+      cancelAnimationFrame: () => {},
+    }
+    const reports = settled.length
+    try {
+      toggleFenceGate(closedGate.id as AnyNodeId)
+      for (let time = 16; frames.length > 0 && time < 5000; time += 16) frames.shift()?.(time)
+    } finally {
+      host.window = realWindow
+    }
+    expect(gate().openAngle).toBe(0)
+    expect(gate()).toBe(saved)
+    runFrames(5)
+    expect(settled.length).toBe(reports + 1)
+    expect(gatewayBlocked()).toBe(true)
+  })
+
+  test('a live preview of its angle shows over the pose the walkthrough left', () => {
+    toggleNodeMechanism(gate())
+    runFrames(50)
+    expect(displayedFenceGateAngle(gate())).toBe(90)
+
+    useLiveNodeOverrides.getState().set(closedGate.id, { openAngle: 30 })
+    try {
+      // The pose gives way, as to a saved edit: the preview is what the gate is built at.
+      expect(withFenceGatePose({ ...gate(), openAngle: 30 }).openAngle).toBe(30)
+      expect(isFenceGateOn(gate(), useInteractive.getState())).toBe(false)
+    } finally {
+      useLiveNodeOverrides.getState().clearFields(closedGate.id, ['openAngle'])
+    }
   })
 
   test('a switch that moves nothing still reports the gate at rest', () => {

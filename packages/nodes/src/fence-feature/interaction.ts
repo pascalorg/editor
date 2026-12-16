@@ -1,5 +1,10 @@
 import { type AnyNodeId, useInteractive, useLiveNodeOverrides, useScene } from '@pascal-app/core'
-import { displayedFenceGateAngle, isFenceGateOn, releaseFenceGatePose } from './walk-pose'
+import {
+  displayedFenceGateAngle,
+  isFenceGateOn,
+  releaseFenceGatePose,
+  reportFenceGateAtRest,
+} from './walk-pose'
 
 type GateAnimation = { frame: number; target: number }
 const animations = new Map<AnyNodeId, GateAnimation>()
@@ -47,6 +52,7 @@ export function toggleFenceGate(nodeId: AnyNodeId) {
     animations.delete(nodeId)
     useScene.getState().updateNode(nodeId, { openAngle: target })
     useLiveNodeOverrides.getState().clearFields(nodeId, ['openAngle'])
+    reportFenceGateAtRest(nodeId)
   }
 
   animations.set(nodeId, animation)

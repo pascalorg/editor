@@ -6,6 +6,7 @@ import {
   type InteractiveState,
   sceneRegistry,
   useInteractive,
+  useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
 import { requestViewerFrame } from '@pascal-app/viewer'
@@ -108,6 +109,14 @@ function reportAtRestLater(nodeId: AnyNodeId) {
   requestViewerFrame('fence-gate')
 }
 
+/**
+ * The editor's own swing landed: reports the gate at rest, even when it landed on the angle already
+ * saved (then no saved edit reports it, and a walkthrough collider would keep the old leaves).
+ */
+export function reportFenceGateAtRest(nodeId: AnyNodeId) {
+  reportAtRestLater(nodeId)
+}
+
 /** Starts a swing for every gate whose switch changed. */
 function followSwitches(state: InteractiveState, previous: InteractiveState) {
   if (state.mechanisms === previous.mechanisms) return
@@ -147,15 +156,36 @@ function followSaves(
   }
 }
 
-/** Keeps the gates' poses in step with their switches and their saved state. */
+/**
+ * A live preview of a gate's angle (an inspector drag, a script) takes the gate back from the
+ * walkthrough as a saved edit does: the preview is drawn, not the pose it would sit under.
+ */
+function followOverrides(
+  overrides: ReadonlyMap<string, Readonly<Record<string, unknown>>>,
+  previous: ReadonlyMap<string, Readonly<Record<string, unknown>>>,
+) {
+  if (overrides === previous) return
+  for (const id of new Set([...poses.keys(), ...swings.keys()])) {
+    const override = overrides.get(id)
+    if (override && override !== previous.get(id) && 'openAngle' in override) {
+      releaseFenceGatePose(id)
+    }
+  }
+}
+
+/** Keeps the gates' poses in step with their switches, their saved state and live previews. */
 export function watchFenceGatePoses(): () => void {
   const stopSwitches = useInteractive.subscribe(followSwitches)
   const stopSaves = useScene.subscribe((state, previous) =>
     followSaves(state.nodes, previous.nodes),
   )
+  const stopOverrides = useLiveNodeOverrides.subscribe((state, previous) =>
+    followOverrides(state.overrides, previous.overrides),
+  )
   return () => {
     stopSwitches()
     stopSaves()
+    stopOverrides()
   }
 }
 
