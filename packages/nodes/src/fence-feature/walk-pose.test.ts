@@ -161,7 +161,9 @@ describe('a fence gate in the walkthrough', () => {
   }
 
   test('a gate saved open opens to its saved angle and closes from it', () => {
-    useScene.getState().updateNode(closedGate.id as AnyNodeId, { openAngle: 40 } as Partial<AnyNode>)
+    useScene
+      .getState()
+      .updateNode(closedGate.id as AnyNodeId, { openAngle: 40 } as Partial<AnyNode>)
     rebuildGate()
     expect(hud()?.verb).toBe('close')
     toggleNodeMechanism(gate())
@@ -180,7 +182,9 @@ describe('a fence gate in the walkthrough', () => {
 
     expect(settled).toEqual([closedGate.id])
 
-    useScene.getState().updateNode(closedGate.id as AnyNodeId, { openAngle: 30 } as Partial<AnyNode>)
+    useScene
+      .getState()
+      .updateNode(closedGate.id as AnyNodeId, { openAngle: 30 } as Partial<AnyNode>)
     expect(useInteractive.getState().mechanisms[closedGate.id as AnyNodeId]).toBeUndefined()
     expect(displayedFenceGateAngle(gate())).toBe(30)
     // Taken back to its saved angle: rebuilt there, it reports, so the collider follows.
@@ -196,7 +200,9 @@ describe('a fence gate in the walkthrough', () => {
     useInteractive.getState().setMechanism(closedGate.id as AnyNodeId, false)
     runFrames(1)
     expect(settled).toEqual([closedGate.id])
-    useScene.getState().updateNode(closedGate.id as AnyNodeId, { name: 'Front gate' } as Partial<AnyNode>)
+    useScene
+      .getState()
+      .updateNode(closedGate.id as AnyNodeId, { name: 'Front gate' } as Partial<AnyNode>)
     runFrames(5)
     expect(useInteractive.getState().mechanisms[closedGate.id as AnyNodeId]).toBe(false)
     expect(settled).toEqual([closedGate.id])
@@ -217,7 +223,9 @@ describe('a fence gate in the walkthrough', () => {
     toggleNodeMechanism(gate())
     // The leaves swing for 32 frames; then the gate stays dirty and the fence keeps changing.
     for (let i = 0; i < 32 + MAX_GATE_SETTLE_FRAMES + 5; i++) {
-      useScene.getState().updateNode(fence.id as AnyNodeId, { name: `Fence ${i}` } as Partial<AnyNode>)
+      useScene
+        .getState()
+        .updateNode(fence.id as AnyNodeId, { name: `Fence ${i}` } as Partial<AnyNode>)
       runFrames(1, { rebuild: false })
       if (settled.length > 0) {
         expect(i).toBeLessThanOrEqual(32 + MAX_GATE_SETTLE_FRAMES)
@@ -229,7 +237,9 @@ describe('a fence gate in the walkthrough', () => {
 
   test("the editor's button reads and toggles the gate as the walkthrough left it", () => {
     // Saved partly open, then closed in the walkthrough: the button reads Open and opens it.
-    useScene.getState().updateNode(closedGate.id as AnyNodeId, { openAngle: 40 } as Partial<AnyNode>)
+    useScene
+      .getState()
+      .updateNode(closedGate.id as AnyNodeId, { openAngle: 40 } as Partial<AnyNode>)
     rebuildGate()
     toggleNodeMechanism(gate())
     runFrames(50)

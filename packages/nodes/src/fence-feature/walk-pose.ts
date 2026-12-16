@@ -2,9 +2,9 @@ import {
   type AnyNode,
   type AnyNodeId,
   emitter,
-  sceneRegistry,
   type FenceGateNode,
   type InteractiveState,
+  sceneRegistry,
   useInteractive,
   useScene,
 } from '@pascal-app/core'
@@ -150,7 +150,9 @@ function followSaves(
 /** Keeps the gates' poses in step with their switches and their saved state. */
 export function watchFenceGatePoses(): () => void {
   const stopSwitches = useInteractive.subscribe(followSwitches)
-  const stopSaves = useScene.subscribe((state, previous) => followSaves(state.nodes, previous.nodes))
+  const stopSaves = useScene.subscribe((state, previous) =>
+    followSaves(state.nodes, previous.nodes),
+  )
   return () => {
     stopSwitches()
     stopSaves()
