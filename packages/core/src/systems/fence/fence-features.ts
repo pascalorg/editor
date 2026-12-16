@@ -382,36 +382,39 @@ function planFenceGateSlide(
   const ordered = [...byId.values()].sort(
     (first, second) => first.centerT - second.centerT || first.id.localeCompare(second.id),
   )
-  const zones: ParkingZone[] = []
-  // Gates set to slide with no room swing instead, and fold back like any swinging gate.
-  const fallback = new Set<string>()
+  // Gates claim parking room in order along the fence. One set to slide with no room swings
+  // instead, and folds back like any swinging gate, which can take room from a gate planned
+  // before it: so the fence is planned again, with those gates swinging, until no more gates
+  // lose their room. Gates only ever join the swinging set, so it settles within one pass per
+  // gate, and every gate's plan comes from the same final pass whichever gate asks.
   const slides = (gate: ResolvedFenceFeature) => gate.kind === 'gate' && gate.operation === 'slide'
-  for (const [index, gate] of ordered.entries()) {
-    const others = ordered.filter((other) => other !== gate)
-    if (gate === feature) {
-      // Gates after this one are planned after it; one with no room even before this gate's
-      // leaves park (its opening still stands) has none after they do either, so it swings.
-      for (const later of ordered.slice(index + 1)) {
-        if (!slides(later)) continue
-        const without = ordered.filter((other) => other !== later)
-        if ('refused' in planGateLeaves(fence, later, without, zones, rail, fallback))
-          fallback.add(later.id)
+  const fallback = new Set<string>()
+  const refusals = new Map<string, { refused: FenceGateSlideRefusal }>()
+  let plans = new Map<string, SlidePlan>()
+  for (let pass = 0; pass <= ordered.length; pass += 1) {
+    const zones: ParkingZone[] = []
+    let lost = false
+    plans = new Map()
+    for (const gate of ordered) {
+      if (!slides(gate) || fallback.has(gate.id)) continue
+      const others = ordered.filter((other) => other !== gate)
+      const plan = planGateLeaves(fence, gate, others, zones, rail, fallback)
+      if ('refused' in plan) {
+        fallback.add(gate.id)
+        refusals.set(gate.id, plan)
+        lost = true
+        continue
       }
-      return planGateLeaves(fence, feature, others, zones, rail, fallback)
+      plans.set(gate.id, plan)
+      for (const leaf of plan.leaves) {
+        const from = Math.min(leaf.hingeAt, leaf.endAt) + leaf.travel
+        const to = Math.max(leaf.hingeAt, leaf.endAt) + leaf.travel
+        zones.push({ from, to, side: plan.geometry.side })
+      }
     }
-    if (!slides(gate)) continue
-    const plan = planGateLeaves(fence, gate, others, zones, rail, fallback)
-    if ('refused' in plan) {
-      fallback.add(gate.id)
-      continue
-    }
-    for (const leaf of plan.leaves) {
-      const from = Math.min(leaf.hingeAt, leaf.endAt) + leaf.travel
-      const to = Math.max(leaf.hingeAt, leaf.endAt) + leaf.travel
-      zones.push({ from, to, side: plan.geometry.side })
-    }
+    if (!lost) break
   }
-  return null
+  return plans.get(feature.id) ?? refusals.get(feature.id) ?? null
 }
 
 /** A gate's slide plan, or null when it does not slide (or cannot). */

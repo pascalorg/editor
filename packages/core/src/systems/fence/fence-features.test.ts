@@ -237,6 +237,32 @@ describe('fence features', () => {
     expect(plan(90)).toBeGreaterThan(0)
     expect(plan(160)).toBeNull()
   })
+  test('a later gate that loses its room to an earlier slider swings, and its fold-back counts', () => {
+    // A slides first (1–3, parking toward 3–5). B (5.2–7.4) would park there too, and has no room
+    // past its far jamb (an opening at 7.6–9): it swings. Opened to 160° it folds back over A's
+    // parking, so A swings as well, whichever gate is asked.
+    const a = { ...gate(2), id: 'a', operation: 'slide' as const, hinge: 'right' as const }
+    const b = {
+      id: 'b',
+      kind: 'gate' as const,
+      center: 6.3,
+      width: 2.2,
+      hinge: 'left' as const,
+      operation: 'slide' as const,
+      openAngle: 160,
+    }
+    const opening = { id: 'opening', kind: 'opening' as const, center: 8.3, width: 1.4 }
+    const node = { ...fence(), features: [a, b, opening] }
+    const resolved = resolveFenceFeatures(node)
+    const travel = (id: string) =>
+      getFenceGateSlideTravel(node, resolved.find((feature) => feature.id === id)!)
+    expect(travel('b')).toBeNull()
+    expect(travel('a')).toBeNull()
+    // Opened only to 90°, B folds back over nothing: A keeps its parking.
+    const square = { ...node, features: [a, { ...b, openAngle: 90 }, opening] }
+    const squareA = resolveFenceFeatures(square).find((feature) => feature.id === 'a')!
+    expect(getFenceGateSlideTravel(square, squareA)?.[0]).toBeGreaterThan(0)
+  })
   test('a sliding leaf does not park across a neighbouring opening', () => {
     const opening = { id: 'opening', kind: 'opening' as const, center: 3, width: 1.6 }
     const sliding = { ...gate(5), operation: 'slide' as const }
