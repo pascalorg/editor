@@ -45,11 +45,12 @@ function isShown(
 /** Whether any light shown in the project is lit now. */
 export function areHouseLightsOn(): boolean {
   const state = useInteractive.getState()
-  const { nodes, installedPlugins, hasExplicitPluginInstallState } = useScene.getState()
-  // A legacy scene that never saved its plugins shows every loaded plugin's nodes.
-  const plugins = hasExplicitPluginInstallState ? installedPlugins : undefined
+  // The stored plugin list, as the renderer reads it: a legacy scene that never saved its plugins
+  // holds the host's defaults there, and only those plugins' nodes are drawn.
+  const { nodes, installedPlugins } = useScene.getState()
   return Object.values(nodes).some(
-    (node) => Boolean(lightingOf(node)?.isOn(node, state)) && isShown(node, nodes, plugins),
+    (node) =>
+      Boolean(lightingOf(node)?.isOn(node, state)) && isShown(node, nodes, installedPlugins),
   )
 }
 

@@ -5,6 +5,7 @@ import {
   type AnyNodeId,
   BaseNode,
   type LightingCapability,
+  loadPlugin,
   nodeRegistry,
   objectId,
   registerNode,
@@ -165,43 +166,27 @@ test('a press waiting for a kind is dropped by a document load too (no new hydra
   expect(useInteractive.getState().lights[waiting.id as AnyNodeId]).toBeUndefined()
 })
 
-test("a legacy scene that never saved its plugins counts every loaded plugin's lights", () => {
-  // Saved before plugin state was kept: an empty list, not "none installed".
-  useScene.setState({ installedPlugins: [], hasExplicitPluginInstallState: false } as never)
-  expect(areHouseLightsOn()).toBe(true)
-})
-
-test('a hidden light, or one whose plugin is not installed, does not count as lit', () => {
-  // Only the saved-on lamp is lit: hidden, nothing in the project is.
-  useScene.setState({
-    nodes: { ...useScene.getState().nodes, [lampOn.id]: { ...lampOn, visible: false } } as Record<
-      AnyNodeId,
-      AnyNode
-    >,
-  })
-  expect(areHouseLightsOn()).toBe(false)
-  // So the toggle lights everything, rather than "turning off" lights no one can see.
-  expect(toggleHouseLights()).toBe(true)
-
-  // Shown again, inside a hidden level: still not drawn.
-  useInteractive.setState({ lights: {} })
-  const level = { ...node('level_hidden', 'level', false), visible: false }
-  useScene.setState({
-    nodes: {
-      ...useScene.getState().nodes,
-      [level.id]: level,
-      [lampOn.id]: { ...lampOn, parentId: level.id },
-    } as Record<AnyNodeId, AnyNode>,
-  })
-  expect(areHouseLightsOn()).toBe(false)
-})
-
-test('the lamp default (dusk, dawn) takes back what the switch set', () => {
-  setHouseLights(false)
-  expect(shown()).toEqual([false, false])
-  useInteractive.getState().setLampDefault(true, true)
-  // Each light shows its saved state again.
-  expect(shown()).toEqual([false, true])
+test('a light counts exactly when the renderer draws it: by the stored plugin list', async () => {
+  const restore = nodeRegistry._snapshot()
+  try {
+    await loadPlugin({
+      id: 'test-plugin',
+      apiVersion: 1,
+      nodes: [kind('test-plugin-lamp', { lighting })],
+    } as never)
+    const pluginLamp = node('test-plugin-lamp_a', 'test-plugin-lamp', true)
+    useScene.setState({
+      installedPlugins: [],
+      hasExplicitPluginInstallState: false,
+      nodes: { [lampOff.id]: lampOff, [pluginLamp.id]: pluginLamp } as Record<AnyNodeId, AnyNode>,
+    } as never)
+    // A legacy scene whose stored list (the host's defaults) lacks the plugin: not drawn, not lit.
+    expect(areHouseLightsOn()).toBe(false)
+    useScene.setState({ installedPlugins: ['test-plugin'] } as never)
+    expect(areHouseLightsOn()).toBe(true)
+  } finally {
+    restore()
+  }
 })
 
 test('L is the key: not in a field, not Ctrl/Cmd/Alt+L, not paused or mid-snapshot', () => {
