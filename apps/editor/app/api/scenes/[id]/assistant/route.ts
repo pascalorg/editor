@@ -7,8 +7,8 @@ import {
 } from 'ai'
 import { listAssistantModels, resolveAssistantModel } from '@/lib/assistant-models'
 import {
-  AssistantRequestError,
   type AssistantRequest,
+  AssistantRequestError,
   parseAssistantRequest,
   readJsonBody,
 } from '@/lib/assistant-request'

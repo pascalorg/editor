@@ -85,7 +85,10 @@ const messageId = z.string().min(1).max(128)
 const userMessage = z.object({
   id: messageId,
   role: z.literal('user'),
-  parts: z.array(z.discriminatedUnion('type', [textPart, filePart])).min(1).max(8),
+  parts: z
+    .array(z.discriminatedUnion('type', [textPart, filePart]))
+    .min(1)
+    .max(8),
 })
 // Any part type is read past; only text is kept.
 const assistantMessage = z.object({
@@ -98,7 +101,10 @@ const requestBody = z.object({
   /** The chat the panel keeps per project: undo belongs to it. */
   id: z.string().min(1).max(128),
   model: z.string().min(1).max(200).optional(),
-  messages: z.array(z.discriminatedUnion('role', [userMessage, assistantMessage])).min(1).max(MAX_MESSAGES),
+  messages: z
+    .array(z.discriminatedUnion('role', [userMessage, assistantMessage]))
+    .min(1)
+    .max(MAX_MESSAGES),
 })
 
 const SIGNATURES: Record<ImageType, (bytes: Uint8Array) => boolean> = {

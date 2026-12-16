@@ -66,4 +66,3 @@ export function modelProvider(id: string): string {
   if (colon > 0) return id.slice(0, colon)
   return id.includes('/') ? 'gateway' : id
 }
-

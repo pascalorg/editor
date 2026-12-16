@@ -79,7 +79,13 @@ function mergeIdList(before: string[], after: string[], current: string[]): stri
 }
 
 /** The value to keep at `path`, or MISSING to drop it; conflicts are collected. */
-function merge(before: Value, after: Value, current: Value, path: string, conflicts: string[]): Value {
+function merge(
+  before: Value,
+  after: Value,
+  current: Value,
+  path: string,
+  conflicts: string[],
+): Value {
   // The request did not touch it: keep what is there now.
   if (deepEqual(before, after)) return current
   // Nothing changed it since: put it back as it was.
@@ -88,8 +94,18 @@ function merge(before: Value, after: Value, current: Value, path: string, confli
   if (deepEqual(current, before)) return before
   if (isPlainObject(before) && isPlainObject(after) && isPlainObject(current)) {
     const result: Record<string, Json> = {}
-    for (const key of new Set([...Object.keys(before), ...Object.keys(after), ...Object.keys(current)])) {
-      const value = merge(at(before, key), at(after, key), at(current, key), `${path}.${key}`, conflicts)
+    for (const key of new Set([
+      ...Object.keys(before),
+      ...Object.keys(after),
+      ...Object.keys(current),
+    ])) {
+      const value = merge(
+        at(before, key),
+        at(after, key),
+        at(current, key),
+        `${path}.${key}`,
+        conflicts,
+      )
       if (value !== MISSING) result[key] = value
     }
     return result
@@ -105,17 +121,26 @@ function merge(before: Value, after: Value, current: Value, path: string, confli
 function collectStrings(value: Json, into: Set<string>) {
   if (typeof value === 'string') into.add(value)
   else if (Array.isArray(value)) for (const entry of value) collectStrings(entry, into)
-  else if (isPlainObject(value)) for (const entry of Object.values(value)) collectStrings(entry, into)
+  else if (isPlainObject(value))
+    for (const entry of Object.values(value)) collectStrings(entry, into)
 }
 
 const ids = (graph: Graph) =>
-  new Set(ID_RECORDS.flatMap((record) => (isPlainObject(graph[record]) ? Object.keys(graph[record]) : [])))
+  new Set(
+    ID_RECORDS.flatMap((record) =>
+      isPlainObject(graph[record]) ? Object.keys(graph[record]) : [],
+    ),
+  )
 
 /** Takes back what turned `before` into `after` on `current`, keeping every other change. */
 export function revertTurn(before: Graph, after: Graph, current: Graph): RevertResult {
   const conflicts: string[] = []
   const graph: Graph = {}
-  for (const key of new Set([...Object.keys(before), ...Object.keys(after), ...Object.keys(current)])) {
+  for (const key of new Set([
+    ...Object.keys(before),
+    ...Object.keys(after),
+    ...Object.keys(current),
+  ])) {
     const value = merge(at(before, key), at(after, key), at(current, key), key, conflicts)
     if (value !== MISSING) graph[key] = value
   }
@@ -143,7 +168,10 @@ export function revertTurn(before: Graph, after: Graph, current: Graph): RevertR
       }
     }
     for (const key of Object.keys(graph)) {
-      if (!(ID_RECORDS as readonly string[]).includes(key) && !deepEqual(graph[key], at(current, key)))
+      if (
+        !(ID_RECORDS as readonly string[]).includes(key) &&
+        !deepEqual(graph[key], at(current, key))
+      )
         collectStrings(graph[key], named)
     }
     for (const id of vanished) if (named.has(id)) dangling.add(id)

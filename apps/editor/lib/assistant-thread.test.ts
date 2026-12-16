@@ -2,7 +2,12 @@ import { expect, test } from 'bun:test'
 import type { UIMessage } from 'ai'
 import { compactThread, HISTORY_LIMIT, modelProvider, outgoingMessages } from './assistant-thread'
 
-const image = { type: 'file', mediaType: 'image/png', filename: 'plan.png', url: 'data:image/png;base64,AA==' } as const
+const image = {
+  type: 'file',
+  mediaType: 'image/png',
+  filename: 'plan.png',
+  url: 'data:image/png;base64,AA==',
+} as const
 const note = { type: 'text', text: '[Attached image plan.png — not kept]\n' }
 const user = (id: string, ...parts: UIMessage['parts']): UIMessage => ({ id, role: 'user', parts })
 const reply = (id: string, ...parts: UIMessage['parts']): UIMessage => ({
@@ -42,7 +47,12 @@ test('the live thread keeps its last messages and only the newest request’s im
   expect(compactThread(long)).toHaveLength(HISTORY_LIMIT)
   expect(compactThread(long)[0]!.id).toBe('u5')
 
-  const thread = [user('u1', image), reply('a1', say('ok')), user('u2', image), reply('a2', say('ok'))]
+  const thread = [
+    user('u1', image),
+    reply('a1', say('ok')),
+    user('u2', image),
+    reply('a2', say('ok')),
+  ]
   expect(compactThread(thread)).toEqual([
     user('u1', note),
     reply('a1', say('ok')),

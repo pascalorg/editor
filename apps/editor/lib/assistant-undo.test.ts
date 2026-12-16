@@ -1,7 +1,13 @@
 import { expect, test } from 'bun:test'
 import { lastTurn, rememberTurn, revertTurn, turnChangedScene } from './assistant-undo'
 
-type Node = { id: string; type: string; parentId?: string; children?: string[]; [key: string]: unknown }
+type Node = {
+  id: string
+  type: string
+  parentId?: string
+  children?: string[]
+  [key: string]: unknown
+}
 
 function scene(...nodes: Node[]) {
   return {
@@ -77,9 +83,16 @@ test('an edit since to something the request made refuses the undo and changes n
 
 test('the same field changed both ways is a conflict, a different field of it is not', () => {
   const moved = scene(site(['level_1']), level(['wall_old']), wall('wall_old', { end: [6, 0] }))
-  const painted = { ...moved, nodes: { ...moved.nodes, wall_old: { ...moved.nodes.wall_old!, color: 'red' } } }
+  const painted = {
+    ...moved,
+    nodes: { ...moved.nodes, wall_old: { ...moved.nodes.wall_old!, color: 'red' } },
+  }
   // The request moved the old wall's end; since then someone moved it again.
-  const movedAgain = scene(site(['level_1']), level(['wall_old']), wall('wall_old', { end: [7, 0] }))
+  const movedAgain = scene(
+    site(['level_1']),
+    level(['wall_old']),
+    wall('wall_old', { end: [7, 0] }),
+  )
   expect(revertTurn(before, moved, movedAgain)).toEqual({
     ok: false,
     conflicts: ['nodes.wall_old.end'],
@@ -156,10 +169,14 @@ test('something the undo would bring back that names an entry deleted since is r
   })
 })
 
-
 test('a reorder the request made comes back, but not over a list changed since', () => {
   const two = scene(site(['level_1']), level(['wall_a', 'wall_b']), wall('wall_a'), wall('wall_b'))
-  const swapped = scene(site(['level_1']), level(['wall_b', 'wall_a']), wall('wall_a'), wall('wall_b'))
+  const swapped = scene(
+    site(['level_1']),
+    level(['wall_b', 'wall_a']),
+    wall('wall_a'),
+    wall('wall_b'),
+  )
   expect(revertTurn(two, swapped, swapped)).toEqual({ ok: true, graph: two })
   const grown = scene(
     site(['level_1']),

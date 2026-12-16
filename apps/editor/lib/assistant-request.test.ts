@@ -90,7 +90,9 @@ test('roles, part types, sizes and image sources are enforced on the server', ()
   })
   rejects({
     ...base,
-    messages: [user('u1', [{ type: 'file', mediaType: 'image/png', url: 'https://example.com/a.png' }])],
+    messages: [
+      user('u1', [{ type: 'file', mediaType: 'image/png', url: 'https://example.com/a.png' }]),
+    ],
   })
   rejects({
     ...base,
@@ -98,9 +100,15 @@ test('roles, part types, sizes and image sources are enforced on the server', ()
       user('u1', [{ type: 'file', mediaType: 'image/jpeg', url: pngUrl.replace('png', 'jpeg') }]),
     ],
   })
-  rejects({ ...base, messages: [user('u1', [{ type: 'file', mediaType: 'image/svg+xml', url: pngUrl }])] })
+  rejects({
+    ...base,
+    messages: [user('u1', [{ type: 'file', mediaType: 'image/svg+xml', url: pngUrl }])],
+  })
   // The newest message must be the user's.
-  rejects({ ...base, messages: [user('u1', [ask('hi')]), { id: 'a', role: 'assistant', parts: [] }] })
+  rejects({
+    ...base,
+    messages: [user('u1', [ask('hi')]), { id: 'a', role: 'assistant', parts: [] }],
+  })
 })
 
 test('an image over 6 MB is refused before it is decoded', () => {

@@ -1,7 +1,7 @@
 'use client'
 
 import { Chat, useChat } from '@ai-sdk/react'
-import { usePascalI18n } from '@pascal-app/core'
+import { randomId, usePascalI18n } from '@pascal-app/core'
 import { SaveFlushError } from '@pascal-app/editor'
 import { DefaultChatTransport, type FileUIPart, type UIMessage } from 'ai'
 import {
@@ -38,7 +38,10 @@ import { flushEditorSave, holdEditorReadOnly, reloadEditorScene } from '@/lib/ed
 import { cn } from '@/lib/utils'
 
 const SUGGESTIONS = [
-  /* i18n */ { id: 'app.assistant.suggestion.summarise', message: 'Summarise what is on this floor' },
+  /* i18n */ {
+    id: 'app.assistant.suggestion.summarise',
+    message: 'Summarise what is on this floor',
+  },
   /* i18n */ {
     id: 'app.assistant.suggestion.bedroom',
     message: 'Add a 4 × 3 m bedroom with a door and a window',
@@ -99,11 +102,7 @@ const chatIds = new Map<string, string>()
 function pageChatId(sceneId: string): string {
   let id = chatIds.get(sceneId)
   if (!id) {
-    const random =
-      typeof crypto !== 'undefined' && 'randomUUID' in crypto
-        ? crypto.randomUUID()
-        : `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`
-    id = `assistant-${sceneId}-${random}`.slice(0, 128)
+    id = `assistant-${sceneId}-${randomId(21)}`.slice(0, 128)
     chatIds.set(sceneId, id)
   }
   return id
@@ -537,7 +536,8 @@ export function AssistantPanel() {
     if (reason === 'paused')
       return i18n._({
         id: 'app.assistant.saveFailedPreview',
-        message: 'Close the version preview first: your latest edits are not saved while it is open.',
+        message:
+          'Close the version preview first: your latest edits are not saved while it is open.',
       })
     if (reason === 'blocked')
       return i18n._({
@@ -563,10 +563,10 @@ export function AssistantPanel() {
         : '')
     if (!trimmed || !canSend) return
     await exclusively(async () => {
-    setInput('')
-    setImage(null)
-    setNote(null)
-    if (error) clearError()
+      setInput('')
+      setImage(null)
+      setNote(null)
+      if (error) clearError()
       // Edits not yet autosaved go first: the request works on the saved project, so it does
       // not start on a copy without them. The request is handed back to try again.
       const failure = await flushEditorSave(sceneId).then(
@@ -587,7 +587,7 @@ export function AssistantPanel() {
 
   const undo = () =>
     exclusively(async () => {
-    setNote(null)
+      setNote(null)
       // Edits not yet saved go first, so the undo weighs them like any other edit since.
       const failure = await flushEditorSave(sceneId).then(
         () => null,
@@ -601,7 +601,10 @@ export function AssistantPanel() {
       if (outcome === 'undone' || outcome === 'nothing') setUndoable(false)
       setNote(
         outcome === 'undone'
-          ? i18n._({ id: 'app.assistant.undone', message: 'The last request’s changes were undone.' })
+          ? i18n._({
+              id: 'app.assistant.undone',
+              message: 'The last request’s changes were undone.',
+            })
           : outcome === 'conflict'
             ? i18n._({
                 id: 'app.assistant.undoConflict',
@@ -670,11 +673,17 @@ export function AssistantPanel() {
           )}
           {undoable && !busy && (
             <button
-              aria-label={i18n._({ id: 'app.assistant.undoLastRequest', message: 'Undo the last request’s changes' })}
+              aria-label={i18n._({
+                id: 'app.assistant.undoLastRequest',
+                message: 'Undo the last request’s changes',
+              })}
               className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
               disabled={acting}
               onClick={() => void undo()}
-              title={i18n._({ id: 'app.assistant.undoLastRequest', message: 'Undo the last request’s changes' })}
+              title={i18n._({
+                id: 'app.assistant.undoLastRequest',
+                message: 'Undo the last request’s changes',
+              })}
               type="button"
             >
               <Undo2 className="h-3.5 w-3.5" />
@@ -872,11 +881,17 @@ export function AssistantPanel() {
             type="file"
           />
           <button
-            aria-label={i18n._({ id: 'app.assistant.attachImage', message: 'Attach a floor plan or photo' })}
+            aria-label={i18n._({
+              id: 'app.assistant.attachImage',
+              message: 'Attach a floor plan or photo',
+            })}
             className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
             disabled={busy || !canSend}
             onClick={() => fileRef.current?.click()}
-            title={i18n._({ id: 'app.assistant.attachImage', message: 'Attach a floor plan or photo' })}
+            title={i18n._({
+              id: 'app.assistant.attachImage',
+              message: 'Attach a floor plan or photo',
+            })}
             type="button"
           >
             <ImagePlus className="h-3.5 w-3.5" />
