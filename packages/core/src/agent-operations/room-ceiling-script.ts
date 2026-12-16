@@ -2,12 +2,14 @@ import { refuse } from '../agent-tools/refusal'
 import { ceilingRegionsOwner, ceilingScriptInputs, findRoomCeiling } from '../lib/ceiling-surface'
 import { type FloorScriptInputs, floorScriptRecord } from '../lib/floor-script'
 import { scriptedSize } from '../lib/geometry-script-node'
+import { deriveMissingRoomCeiling } from '../lib/structure-reconcile'
+import { isNode } from '../runtime/node-queries'
 import {
   CeilingNode,
   type CompiledGeometryScript,
   generateId,
   ZoneFloorScript,
-  type ZoneNode,
+  ZoneNode,
 } from '../schema'
 import type { AgentOperation } from './types'
 
@@ -31,6 +33,8 @@ export type SetCeilingSurfaceScriptInput =
 
 const round = (value: number) => Math.round(value * 1000) / 1000
 
+const ZONE_OWNER_KIND = ZoneNode.shape.type.unwrap().value
+
 /**
  * `setRoomCeilingScript`: a room's ceiling finish built by a three.js module, or the module taken
  * off. The module reads `params.polygon` and `params.holes` in level plan x/z and lays its relief
@@ -39,7 +43,7 @@ const round = (value: number) => Math.round(value * 1000) / 1000
  */
 export const setRoomCeilingScript: AgentOperation<SetRoomCeilingScriptInput> = (nodes, input) => {
   const zone = nodes[input.zoneId]
-  if (zone?.type !== 'zone')
+  if (!isNode(zone, ZoneNode))
     refuse('target_not_found', `${input.zoneId} is not a room in the scene: nothing was changed.`, {
       target: input.zoneId,
     })
@@ -88,20 +92,9 @@ export const setRoomCeilingScript: AgentOperation<SetRoomCeilingScriptInput> = (
   const ceiling: NonNullable<ZoneNode['ceiling']> = { ...zone.ceiling, script }
 
   const existingCeiling = findRoomCeiling(nodes, zone)
-  const createdCeiling =
-    !existingCeiling && zone.hasCeiling !== false && zone.parentId && zone.polygon.length >= 3
-      ? CeilingNode.parse({
-          id: generateId('ceiling'),
-          parentId: zone.parentId,
-          name: `${name} Ceiling`,
-          polygon: zone.polygon.map(([x, z]) => [x, z] as [number, number]),
-          holes: (zone.holes ?? []).map((hole) => hole.map(([x, z]) => [x, z] as [number, number])),
-          ...(zone.ceilingHeight !== undefined ? { height: zone.ceilingHeight } : {}),
-          boundary: 'auto',
-          zoneId: zone.id,
-          autoFromWalls: true,
-        })
-      : undefined
+  const createdCeiling = existingCeiling
+    ? undefined
+    : deriveMissingRoomCeiling(nodes, zone, () => generateId('ceiling'))
 
   return {
     result: {
@@ -131,14 +124,14 @@ export const setCeilingSurfaceScript: AgentOperation<SetCeilingSurfaceScriptInpu
   context,
 ) => {
   const ceiling = nodes[input.ceilingId]
-  if (ceiling?.type !== 'ceiling')
+  if (!isNode(ceiling, CeilingNode))
     refuse(
       'target_not_found',
       `${input.ceilingId} is not a ceiling in the scene: nothing was changed.`,
       { target: input.ceilingId },
     )
   const owner = ceilingRegionsOwner(ceiling)
-  if (owner.kind === 'zone' && nodes[owner.id]?.type === 'zone') {
+  if (owner.kind === ZONE_OWNER_KIND && isNode(nodes[owner.id], ZoneNode)) {
     return setRoomCeilingScript(
       nodes,
       'remove' in input

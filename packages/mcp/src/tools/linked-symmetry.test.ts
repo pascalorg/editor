@@ -70,7 +70,7 @@ describe('MCP mega-structure linked levels and symmetry/array tools', () => {
     const sibling = bridge.getNode(linked.createdLevelIds[1]!) as LevelNode
     expect(detached.instanceOf).toBeUndefined()
     expect(detached.children.length).toBeGreaterThan(0)
-    expect(sibling.instanceOf?.prototypeLevelId).toBe(level.id)
+    expect(sibling.instanceOf?.prototype.target).toBe(level.id)
 
     // Undo detach + undo linked duplication restores exact scene
     expect(bridge.undo(2)).toBe(2)

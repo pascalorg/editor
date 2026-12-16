@@ -1,9 +1,10 @@
+import { isNode } from '../runtime/node-queries'
 import type { AnyNode } from '../schema'
 import type { RoofNode } from '../schema/nodes/roof'
 import {
   getRoofSegmentDeckReach,
   getSegmentSlopeFrame,
-  type RoofSegmentNode,
+  RoofSegmentNode,
 } from '../schema/nodes/roof-segment'
 import {
   getDutchRoofShapeMetrics,
@@ -46,7 +47,7 @@ export function wearsRoofFascia(
   }
   const children = roof?.children ?? []
   return (
-    (nodes ? children.filter((id) => nodes[id]?.type === 'roof-segment') : children).length <= 1
+    (nodes ? children.filter((id) => isNode(nodes[id], RoofSegmentNode)) : children).length <= 1
   )
 }
 

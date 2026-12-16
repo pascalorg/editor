@@ -12,19 +12,22 @@ import { resolveLinkedLevelPrototype, transformLinkedLevelPoint } from '../lib/l
 import { distanceToSegment } from '../lib/room-topology-index'
 import { buildingStreet } from '../lib/site-placement'
 import { roofFaceOf, roofFaceShapes } from '../registry/roofs'
-import type {
-  AnyNode,
-  AnyNodeId,
-  ColumnNode,
-  FenceNode,
+import { isNode } from '../runtime/node-queries'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  BuildingNode,
+  type ColumnNode,
+  type FenceNode,
+  getActiveRoofHeight,
   ItemNode,
-  LevelNode,
+  type LevelNode,
   RoofNode,
-  SlabNode,
-  StairNode,
+  SiteNode,
+  type SlabNode,
+  type StairNode,
   WallNode,
 } from '../schema'
-import { getActiveRoofHeight } from '../schema'
 import { coveredStoreyId, isCeilingGeometry, isRoofGeometry } from '../services/roof-level'
 import { EXPLODED_GAP, getLevelElevations } from '../services/storey'
 import { stairFootprintAABB } from '../systems/stair/stair-footprint'
@@ -714,7 +717,7 @@ export function sceneViewBounds(
       target.id === level.id ||
       level.id === coveredByTarget ||
       (target.type === 'building' && level.parentId === target.id) ||
-      (target.type === 'site' && nodes[level.parentId ?? '']?.parentId === target.id)
+      (isNode(target, SiteNode) && nodes[level.parentId ?? '']?.parentId === target.id)
     if (!inTarget) continue
     const at = standingOf(nodes, level.id)
     if (node.type === 'wall')
@@ -772,8 +775,8 @@ export function sceneViewBounds(
       !target ||
       target.id === level.id ||
       level.id === coveredByTarget ||
-      (target.type === 'building' && level.parentId === target.id) ||
-      (target.type === 'site' && nodes[level.parentId ?? '']?.parentId === target.id)
+      (isNode(target, BuildingNode) && level.parentId === target.id) ||
+      (isNode(target, SiteNode) && nodes[level.parentId ?? '']?.parentId === target.id)
     )
   })
   if (linkedLevelsInTarget.length > 0) {
@@ -797,14 +800,14 @@ export function sceneViewBounds(
         const at = standingOf(nodes, linked.id)
         const linkedBaseY = baseOf(linked.id)
         for (const node of childrenByLevel.get(prototype.id) ?? []) {
-          if (node.type === 'wall') {
+          if (isNode(node, WallNode)) {
             outlines.push({
               points: [node.start, node.end].map(([x, z]) =>
                 onSite(transformLinkedLevelPoint(x, z, rotationDeg, mirrorAxis), at),
               ),
               levelId: linked.id,
             })
-          } else if (node.type === 'item') {
+          } else if (isNode(node, ItemNode)) {
             const box = transformBoxByLinkedInstance(
               itemBox(node, linkedBaseY),
               rotationDeg,
@@ -817,9 +820,9 @@ export function sceneViewBounds(
             const rawBox = levelChildBox(nodes, node, linkedBaseY)
             if (rawBox) {
               const box = transformBoxByLinkedInstance(rawBox, rotationDeg, mirrorAxis)
-              ;(node.type === 'roof' ? roofs : held).push(placedBox(box, at))
+              ;(isNode(node, RoofNode) ? roofs : held).push(placedBox(box, at))
             }
-            if (node.type === 'roof' && ((node as RoofNode).children ?? []).some(unreadFace)) {
+            if (isNode(node, RoofNode) && ((node as RoofNode).children ?? []).some(unreadFace)) {
               upToStoreyTop(linked.id, at)
             }
           }

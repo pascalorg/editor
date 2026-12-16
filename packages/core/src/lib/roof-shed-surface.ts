@@ -1,9 +1,11 @@
+import { isNode } from '../runtime/node-queries'
 import type { AnyNode } from '../schema'
+import { RoofNode } from '../schema/nodes/roof'
 import {
   getRoofSegmentSurfaceY,
   getSegmentSlopeFrame,
   isBandedShedSegment,
-  type RoofSegmentNode,
+  RoofSegmentNode,
 } from '../schema/nodes/roof-segment'
 import { pointInPolygon } from './polygon-relations'
 import { getShedFootprintPieces, type ShedPlanPolygon } from './roof-shed-pieces'
@@ -134,7 +136,7 @@ export function getShedEdgeSibling(
   const neighbors = node.shedJointNeighborIds
   const siblings = Object.values(nodes).filter(
     (candidate): candidate is RoofSegmentNode =>
-      candidate.type === 'roof-segment' &&
+      isNode(candidate, RoofSegmentNode) &&
       candidate.id !== node.id &&
       (Boolean(node.parentId && candidate.parentId === node.parentId) ||
         Boolean(node.shedJointScopeId && candidate.shedJointScopeId === node.shedJointScopeId)) &&
@@ -171,7 +173,7 @@ export function getShedEdgeSibling(
 function shedWorldYOrigin(node: RoofSegmentNode, nodes: Readonly<Record<string, AnyNode>>): number {
   if (node.shedJointFrame) return node.shedJointFrame.position[1] + (node.position[1] ?? 0)
   const parent = node.parentId ? nodes[node.parentId] : undefined
-  return (parent?.type === 'roof' ? (parent.position[1] ?? 0) : 0) + (node.position[1] ?? 0)
+  return (isNode(parent, RoofNode) ? (parent.position[1] ?? 0) : 0) + (node.position[1] ?? 0)
 }
 
 function shedVerticalThickness(node: RoofSegmentNode): number {

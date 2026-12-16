@@ -1,4 +1,5 @@
-import type { AnyNode, CeilingNode, ZoneFloorScript } from '../schema'
+import { isNode } from '../runtime/node-queries'
+import { type AnyNode, CeilingNode, type ZoneFloorScript, ZoneNode } from '../schema'
 import type { CeilingFrameConfig, CeilingMedallionConfig } from '../schema/nodes/ceiling-ornament'
 import type { SurfacePaintRegion } from '../schema/nodes/surface-paint-region'
 import { type FloorScriptInputs, floorScriptInputsKey } from './floor-script'
@@ -23,8 +24,10 @@ import {
 export const CEILING_SURFACE_ROLE = 'surface'
 /** Slightly below the ceiling underside so a scripted ceiling finish never z-fights with it. */
 export const CEILING_SCRIPT_DROP = 0.001
+const CEILING_NODE_KIND = CeilingNode.shape.type.unwrap().value
+const ROUND_SCALE = 1e4
 const MIN_CELL_AREA = 1e-6
-const round = (value: number) => Math.round(value * 1e4) / 1e4
+const round = (value: number) => Math.round(value * ROUND_SCALE) / ROUND_SCALE
 const roundRing = (ring: readonly [number, number][]): [number, number][] =>
   ring.map(([x, z]) => [round(x), round(z)])
 
@@ -73,8 +76,8 @@ export function ceilingOrnaments(
   nodes: Readonly<Record<string, AnyNode | undefined>>,
 ): CeilingOrnaments {
   const owner = ceilingRegionsOwner(ceiling)
-  const zone = owner.kind === 'zone' ? nodes[owner.id] : undefined
-  const zoneCeiling = zone?.type === 'zone' ? zone.ceiling : undefined
+  const zone = owner.kind === CEILING_NODE_KIND ? undefined : nodes[owner.id]
+  const zoneCeiling = isNode(zone, ZoneNode) ? zone.ceiling : undefined
   const rawMedallion = zoneCeiling?.medallion ?? ceiling.medallion
   const rawFrame = zoneCeiling?.frame ?? ceiling.frame
   return {
@@ -137,7 +140,7 @@ export function findRoomCeiling(
 ): CeilingNode | undefined {
   let fallback: CeilingNode | undefined
   for (const node of Object.values(nodes)) {
-    if (node?.type !== 'ceiling' || node.zoneId !== zone.id) continue
+    if (!isNode(node, CeilingNode) || node.zoneId !== zone.id) continue
     if (!zone.parentId || node.parentId === zone.parentId) return node
     fallback ??= node
   }
@@ -153,9 +156,9 @@ export function ceilingSurfaceScript(
   nodes: Readonly<Record<string, AnyNode | undefined>>,
 ): ZoneFloorScript | undefined {
   const owner = ceilingRegionsOwner(ceiling)
-  if (owner.kind === 'ceiling') return ceiling.surfaceScript
+  if (owner.kind === CEILING_NODE_KIND) return ceiling.surfaceScript
   const zone = nodes[owner.id]
-  return zone?.type === 'zone' ? zone.ceiling?.script : undefined
+  return isNode(zone, ZoneNode) ? zone.ceiling?.script : undefined
 }
 
 /**
@@ -168,14 +171,14 @@ export function ceilingScriptInputs(
   targetId: string,
 ): FloorScriptInputs | null {
   const target = nodes[targetId]
-  if (target?.type === 'ceiling') {
+  if (isNode(target, CeilingNode)) {
     if (target.polygon.length < 3) return null
     return {
       polygon: roundRing(target.polygon),
       holes: (target.holes ?? []).filter((hole) => hole.length >= 3).map(roundRing),
     }
   }
-  if (target?.type === 'zone') {
+  if (isNode(target, ZoneNode)) {
     if (target.hasCeiling === false) return null
     const ceiling = findRoomCeiling(nodes, target)
     if (ceiling && ceiling.polygon.length >= 3) {
@@ -211,7 +214,7 @@ export function ceilingScriptPaintRefusal(
   role: string,
 ): CeilingScriptPaintRefusal | undefined {
   if (
-    node?.type === 'ceiling' &&
+    isNode(node, CeilingNode) &&
     role === CEILING_SURFACE_ROLE &&
     ceilingSurfaceScript(node, nodes)
   )

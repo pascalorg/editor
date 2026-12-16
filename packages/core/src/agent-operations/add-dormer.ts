@@ -6,8 +6,16 @@ import { containsPoint } from '../lib/polygon-boolean'
 import { roofSegmentFrame } from '../lib/roof-frame'
 import { pickRoofCoveringSeat } from '../lib/roof-surface'
 import { isSiteFlatwork } from '../lib/site-flatwork'
-import { queryNodes } from '../runtime/node-queries'
-import type { AnyNode, RoofNode, RoofSegmentNode, SlabNode, ZoneNode } from '../schema'
+import { isNode, queryNodes } from '../runtime/node-queries'
+import {
+  type AnyNode,
+  BuildingNode,
+  LevelNode,
+  RoofNode,
+  RoofSegmentNode,
+  type SlabNode,
+  type ZoneNode,
+} from '../schema'
 import { finishSurface, requireMaterialRef } from './material-refs'
 import type { AgentOperation, SceneNodes } from './types'
 
@@ -20,13 +28,13 @@ function host(nodes: SceneNodes, input: AddDormerInput) {
   if (!input.segmentId && !input.roofId)
     refuse('roof_host_required', 'Name segmentId, or roofId with a level-plan point at.')
   const segment = input.segmentId ? nodes[input.segmentId] : undefined
-  if (input.segmentId && segment?.type !== 'roof-segment')
+  if (input.segmentId && !isNode(segment, RoofSegmentNode))
     refuse('invalid_roof_host', 'segmentId must name an existing roof segment.', {
       segmentId: input.segmentId,
     })
   const roof = input.roofId ? nodes[input.roofId] : nodes[segment?.parentId ?? '']
   if (
-    roof?.type !== 'roof' ||
+    !isNode(roof, RoofNode) ||
     (segment && (segment.parentId !== roof.id || !roof.children.includes(segment.id)))
   )
     refuse('invalid_roof_host', 'The segment and roof must name one reciprocal owning host.', {
@@ -35,14 +43,14 @@ function host(nodes: SceneNodes, input: AddDormerInput) {
     })
   for (const id of roof.children) {
     const child = nodes[id]
-    if (child?.type === 'roof-segment' && child.parentId !== roof.id)
+    if (isNode(child, RoofSegmentNode) && child.parentId !== roof.id)
       refuse('invalid_roof_host', 'A listed roof segment belongs to another roof.', {
         roofId: roof.id,
         segmentId: id,
       })
   }
   const level = nodes[roof.parentId ?? '']
-  if (level?.type !== 'level')
+  if (!isNode(level, LevelNode))
     refuse('invalid_roof_host', 'The owning roof must stand on a level.', { roofId: roof.id })
   const seen = new Set<string>()
   let ancestor: AnyNode | undefined = level
@@ -50,7 +58,7 @@ function host(nodes: SceneNodes, input: AddDormerInput) {
     if (seen.has(ancestor.id))
       refuse('invalid_roof_host', 'The roof ancestry contains a cycle.', { roofId: roof.id })
     seen.add(ancestor.id)
-    if (ancestor.type === 'building') {
+    if (isNode(ancestor, BuildingNode)) {
       const [x, y, z] = ancestor.rotation
       if (
         ![...ancestor.position, x, y, z].every(Number.isFinite) ||

@@ -1,24 +1,25 @@
 import { refuse } from '../agent-tools/refusal'
 import { ceilingRegionsOwner, ceilingSurfaceScript, findRoomCeiling } from '../lib/ceiling-surface'
 import { wallSupportForNodes } from '../lib/opening-floor-datum'
+import { deriveMissingRoomCeiling } from '../lib/structure-reconcile'
 import { wallFaceBaseOffset } from '../lib/wall-face-script'
 import type { MaterialSurface } from '../material-kinds'
 import { nearestLibraryColorRef } from '../procedural-items/library-colors'
-import { queryNodes } from '../runtime/node-queries'
+import { isNode, queryNodes } from '../runtime/node-queries'
 import {
   type AnyNode,
   CeilingFrameConfig,
   type CeilingFrameStyle,
   CeilingMedallionConfig,
   type CeilingMedallionStyle,
-  CeilingNode,
+  type CeilingNode,
   generateId,
   type WallFace,
   type WallFaceRegion,
-  type WallNode,
+  WallNode,
   type WallTrimKind,
   type WallTrimProfile,
-  type ZoneNode,
+  ZoneNode,
 } from '../schema'
 import { dressLevel, fixtureTarget, runTargets, standsAgainst } from './dress-targets'
 import { requireMaterialRef } from './material-refs'
@@ -204,7 +205,7 @@ function stretchesFor(
 ): Placed[] {
   for (const id of layer.where?.walls ?? []) {
     const wall = nodes[id]
-    if (wall?.type !== 'wall') refuse('target_not_found', `${id} is not a wall.`, { target: id })
+    if (!isNode(wall, WallNode)) refuse('target_not_found', `${id} is not a wall.`, { target: id })
     if (wall.wallType === 'curtain' || wall.wallType === 'railing')
       refuse(
         `${wall.wallType}_wall`,
@@ -334,7 +335,7 @@ export const dressRoom: AgentOperation<DressRoomInput> = (nodes, input, context)
   }
   const zones = [...new Set(input.zoneIds)].map((id) => {
     const zone = nodes[id]
-    if (zone?.type !== 'zone' || zone.spaceRole !== 'room')
+    if (!isNode(zone, ZoneNode) || zone.spaceRole !== 'room')
       refuse('target_not_found', `${id} is not a room in the scene.`, { target: id })
     if (!roomBoundaryWalls(nodes, zone).length)
       refuse('no_walls', `Room ${zone.name} has no walls to dress.`, { target: id })
@@ -384,7 +385,7 @@ export const dressRoom: AgentOperation<DressRoomInput> = (nodes, input, context)
     plan: (typeof plans)[number],
   ) => {
     const wall = scratch[wallId]
-    if (wall?.type !== 'wall') return
+    if (!isNode(wall, WallNode)) return
     const script = wall.finishScripts?.[face]
     if (!script || script.toHeight !== undefined) return
     const nextScripts = { ...wall.finishScripts }
@@ -402,7 +403,7 @@ export const dressRoom: AgentOperation<DressRoomInput> = (nodes, input, context)
     // must not make an otherwise valid multi-room plan exceed the cap transiently.
     const owners = zones.map((zone) => dressRegionOwner(zone.id))
     for (const wall of queryNodes(nodes, { type: 'wall' })) {
-      if (wall.type !== 'wall') continue
+      if (!isNode(wall, WallNode)) continue
       const kept = wall.faceRegions?.filter(
         (region) => !owners.some((owner) => region.id.startsWith(owner)),
       )
@@ -425,7 +426,7 @@ export const dressRoom: AgentOperation<DressRoomInput> = (nodes, input, context)
         if (seenFaces.has(key)) continue
         seenFaces.add(key)
         const wall = scratch[stretch.wallId]
-        if (wall?.type !== 'wall') continue
+        if (!isNode(wall, WallNode)) continue
         const script = wall.finishScripts?.[stretch.face]
         if (script && script.toHeight === undefined) {
           if (input.replaceScripts) clearFullHeightWallScript(stretch.wallId, stretch.face, plan)
@@ -474,27 +475,12 @@ export const dressRoom: AgentOperation<DressRoomInput> = (nodes, input, context)
       const currentZone = scratch[plan.zone.id] as ZoneNode
       let ceiling =
         currentZone.hasCeiling === false ? undefined : findRoomCeiling(scratch, currentZone)
-      if (
-        !ceiling &&
-        currentZone.hasCeiling !== false &&
-        currentZone.parentId &&
-        currentZone.polygon.length >= 3
-      ) {
-        ceiling = CeilingNode.parse({
-          id: generateId('ceiling'),
-          parentId: currentZone.parentId,
-          name: `${currentZone.name?.trim() || 'Room'} Ceiling`,
-          polygon: currentZone.polygon.map(([x, z]) => [x, z] as [number, number]),
-          holes: (currentZone.holes ?? []).map((hole) =>
-            hole.map(([x, z]) => [x, z] as [number, number]),
-          ),
-          ...(currentZone.ceilingHeight !== undefined ? { height: currentZone.ceilingHeight } : {}),
-          boundary: 'auto',
-          zoneId: currentZone.id,
-          autoFromWalls: true,
-        })
-        createdIds.add(ceiling.id)
-        plan.ceilingCreated = true
+      if (!ceiling && currentZone.hasCeiling !== false) {
+        ceiling = deriveMissingRoomCeiling(scratch, currentZone, () => generateId('ceiling'))
+        if (ceiling) {
+          createdIds.add(ceiling.id)
+          plan.ceilingCreated = true
+        }
       }
       if (!ceiling) {
         skipped.push({
@@ -520,7 +506,7 @@ export const dressRoom: AgentOperation<DressRoomInput> = (nodes, input, context)
                 `${plan.zone.name?.trim() || plan.zone.id}'s ceiling is built by a script, which owns its colours: pass replaceScripts: true or remove the script to replace it.`,
                 { target: plan.zone.id },
               )
-            if (owner.kind === 'zone') {
+            if (owner.kind === ZoneNode.shape.type.unwrap().value) {
               const zc = { ...(nextZone.ceiling ?? {}) }
               delete zc.script
               const updatedZone: ZoneNode = { ...nextZone }
@@ -541,7 +527,7 @@ export const dressRoom: AgentOperation<DressRoomInput> = (nodes, input, context)
           plan.ceilingHeight = input.ceilingHeight
         }
         if (medallionSpec !== undefined || frameSpec !== undefined) {
-          if (owner.kind === 'zone') {
+          if (owner.kind === ZoneNode.shape.type.unwrap().value) {
             const zc = { ...(nextZone.ceiling ?? {}) }
             if (medallionSpec === null) delete zc.medallion
             else if (medallionSpec !== undefined) zc.medallion = medallionSpec

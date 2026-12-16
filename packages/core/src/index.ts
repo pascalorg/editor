@@ -338,9 +338,12 @@ export {
   planDormerCreation,
   validateDormerPlacement,
 } from './lib/dormer-placement'
-export type {
-  DormerExposureContext,
-  DormerWindowExposure,
+export {
+  type DormerExposureContext,
+  type DormerWindowExposure,
+  getDormerDefaultWindowFace,
+  getDormerExposedFaces,
+  getDormerWindowExposure,
 } from './lib/dormer-roof-context'
 export { triangulatePlanPolygon } from './lib/earcut'
 export { createElementTransformResolver, resolveElementTransform } from './lib/element-transform'
@@ -1166,11 +1169,10 @@ export * from './registry'
 // The registry barrel is reachable from server-safe graphs (schema → spatial grid → registry)
 // and must stay free of React imports, so export this hook here.
 export { useRegistryVersion } from './registry/use-registry-version'
-export { nodeQueryOrder, queryNodes } from './runtime/node-queries'
+export { isNode, nodeQueryOrder, queryNodes } from './runtime/node-queries'
 export { changedNodeKeys, editRecord } from './runtime/record-edits'
 export * from './schema'
 export { Binding, PlanBinding, Reference } from './schema/intent'
-export { getDormerWindowExposure } from './schema/nodes/dormer'
 export * from './schema/nodes/stair-defaults'
 export { PortLink, PortLinks } from './schema/port-link'
 export * from './services'

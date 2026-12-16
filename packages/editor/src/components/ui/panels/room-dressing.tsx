@@ -1,12 +1,24 @@
 'use client'
 
 import {
-  type AnyNode, type AnyNodeId, findLevelAncestorId, MATERIAL_CATALOG, type PascalI18n,
-  runAsSingleSceneHistoryStep, usePascalI18n, useScene, WallTrimProfile,
+  type AnyNode,
+  type AnyNodeId,
+  CabinetNode,
+  findLevelAncestorId,
+  isNode,
+  ItemNode,
+  MATERIAL_CATALOG,
+  type PascalI18n,
+  runAsSingleSceneHistoryStep,
+  usePascalI18n,
+  useScene,
+  WallTrimProfile,
+  ZoneNode,
 } from '@pascal-app/core'
 import { type DressedRoom, type DressLayer, type DressLayerKind, dressRoom } from '@pascal-app/core/agent-operations'
 import { isAgentRefusal } from '@pascal-app/core/agent-tools'
 import { useId, useRef, useState } from 'react'
+import { SliderControl } from '../controls/slider-control'
 
 const layerLabels = (i18n: PascalI18n) => ({
   skirting: i18n._({ id: 'editor.dressing.skirting', message: 'Skirting' }),
@@ -45,11 +57,11 @@ export function RoomDressing({ zoneId }: { zoneId: string }) {
   const nextId = useRef(0)
   const regionId = useId()
   const zone = nodes[zoneId as AnyNodeId]
-  if (zone?.type !== 'zone') return null
+  if (!isNode(zone, ZoneNode)) return null
   const levelId = findLevelAncestorId(zone.id, nodes)
   const walls = (zone.boundaryWallIds ?? []).flatMap((id) => nodes[id] ? [nodes[id]!] : [])
   const targets = Object.values(nodes).filter((node) =>
-    (node.type === 'item' || node.type === 'cabinet') && findLevelAncestorId(node.id, nodes) === levelId)
+    (isNode(node, ItemNode) || isNode(node, CabinetNode)) && findLevelAncestorId(node.id, nodes) === levelId)
   const change = (next: Row[]) => {
     setRows(next)
     setReport(undefined)
@@ -136,17 +148,32 @@ function LayerFields({ layer, onChange, targets, walls }: {
   const materialList = useId()
   const where = (patch: Partial<NonNullable<DressLayer['where']>>) =>
     onChange({ ...layer, where: { ...layer.where, ...patch } })
+  const boundsFor = (field: keyof typeof fields) =>
+    field === 'depth'
+      ? { max: 0.5, precision: 3, step: 0.005 }
+      : field === 'height'
+        ? { max: 1, precision: 2, step: 0.01 }
+        : { max: 6, precision: 2, step: 0.05 }
   const number = (field: keyof typeof fields) => {
     const value = field === 'margin' ? layer.where?.margin : layer[field]
-    return <label className="block text-xs" key={field}>
-      {fields[field]}
-      <input className={control} min={0}
-        onChange={(event) => {
-          const value = event.currentTarget.value === '' ? undefined : event.currentTarget.valueAsNumber
-          if (field === 'margin') where({ margin: value })
-          else onChange({ ...layer, [field]: value })
-        }} step="any" type="number" value={typeof value === 'number' ? value : ''} />
-    </label>
+    const bounds = boundsFor(field)
+    return (
+      <SliderControl
+        key={field}
+        label={fields[field]}
+        max={bounds.max}
+        min={0}
+        onChange={(next) => {
+          const parsed = Number.isFinite(next) ? next : undefined
+          if (field === 'margin') where({ margin: parsed })
+          else onChange({ ...layer, [field]: parsed })
+        }}
+        precision={bounds.precision}
+        step={bounds.step}
+        unit="m"
+        value={typeof value === 'number' ? value : 0}
+      />
+    )
   }
   const placement = layer.where?.around !== undefined ? 'around' : layer.where?.alongRun !== undefined ? 'run' : 'walls'
   return <>
@@ -195,7 +222,7 @@ function LayerFields({ layer, onChange, targets, walls }: {
       {placement === 'around' && <>
         <label className="block text-xs">{i18n._({ id: 'editor.dressing.around', message: 'Around fixtures' })}
           <select className={control} multiple onChange={(event) => where({ around: selected(event.currentTarget) })} value={layer.where?.around ?? []}>
-            {targets.filter((node) => node.type === 'item').map((node) => <option key={node.id} value={node.id}>{node.name || node.id}</option>)}
+            {targets.filter((node) => isNode(node, ItemNode)).map((node) => <option key={node.id} value={node.id}>{node.name || node.id}</option>)}
           </select>
         </label>
         {number('margin')}
@@ -203,7 +230,7 @@ function LayerFields({ layer, onChange, targets, walls }: {
       {placement === 'run' && <label className="block text-xs">{i18n._({ id: 'editor.dressing.alongRun', message: 'Along cabinet run' })}
         <select className={control} onChange={(event) => where({ alongRun: event.target.value })} value={layer.where?.alongRun ?? ''}>
           <option value="">{i18n._({ id: 'editor.dressing.chooseRun', message: 'Choose a base run' })}</option>
-          {targets.filter((node) => node.type === 'cabinet' && node.runTier === 'base').map((node) => <option key={node.id} value={node.id}>{node.name || node.id}</option>)}
+          {targets.filter((node) => isNode(node, CabinetNode) && node.runTier === 'base').map((node) => <option key={node.id} value={node.id}>{node.name || node.id}</option>)}
         </select>
       </label>}
     </>}

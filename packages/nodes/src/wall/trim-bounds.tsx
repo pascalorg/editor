@@ -2,18 +2,17 @@
 
 import {
   getWallTrimFaces,
-  linearControlValueToMeters,
-  metersToLinearUnit,
   usePascalI18n,
   type WallTrimConfig,
   type WallTrimSpan,
 } from '@pascal-app/core'
+import { SliderControl } from '@pascal-app/editor'
 
 /** Bounds remain editable in the same wall inspector that edits the moulding. */
 export function WallTrimBounds({
   trim,
   length,
-  unit,
+  unit: _unit,
   onChange,
 }: {
   trim: WallTrimConfig
@@ -68,45 +67,33 @@ export function WallTrimBounds({
               </option>
             ))}
           </select>
-          {(['u0', 'u1'] as const).map((bound) => (
-            <label className="min-w-0 flex-1 text-xs" key={bound}>
-              {bound === 'u0'
+          {(['u0', 'u1'] as const).map((bound) => {
+            const label =
+              bound === 'u0'
                 ? i18n._({ id: 'node.wall.trim.start', message: 'Start' })
-                : i18n._({ id: 'node.wall.trim.end', message: 'End' })}
-              {` (${unit === 'imperial' ? 'ft' : 'm'})`}
-              <input
-                className="w-full rounded border border-border bg-background px-1"
-                key={`${span[bound]}-${unit}`}
-                type="number"
-                min={0}
-                max={metersToLinearUnit(length, unit)}
-                step="any"
-                defaultValue={metersToLinearUnit(
-                  span[bound] ?? (bound === 'u0' ? 0 : length),
-                  unit,
-                )}
-                onBlur={(event) => {
-                  const value = event.currentTarget.valueAsNumber
-                  const reset = () => {
-                    event.currentTarget.value = String(
-                      metersToLinearUnit(span[bound] ?? (bound === 'u0' ? 0 : length), unit),
-                    )
-                  }
-                  if (!Number.isFinite(value)) return reset()
-                  const metres = linearControlValueToMeters(value, unit, {
-                    minMeters: 0,
-                    maxMeters: length,
-                  })
-                  if (bound === 'u0' ? metres < (span.u1 ?? length) : metres > (span.u0 ?? 0))
-                    update(index, { [bound]: metres })
-                  else reset()
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') event.currentTarget.blur()
-                }}
-              />
-            </label>
-          ))}
+                : i18n._({ id: 'node.wall.trim.end', message: 'End' })
+            const min = bound === 'u0' ? 0 : Math.min(length, (span.u0 ?? 0) + 0.01)
+            const max = bound === 'u0' ? Math.max(0, (span.u1 ?? length) - 0.01) : length
+            const current = span[bound] ?? (bound === 'u0' ? 0 : length)
+            return (
+              <div className="min-w-0 flex-1" key={bound}>
+                <SliderControl
+                  label={label}
+                  max={max}
+                  min={min}
+                  onChange={(metres) => {
+                    if (!Number.isFinite(metres)) return
+                    if (bound === 'u0' ? metres < (span.u1 ?? length) : metres > (span.u0 ?? 0))
+                      update(index, { [bound]: metres })
+                  }}
+                  precision={2}
+                  step={0.05}
+                  unit="m"
+                  value={current}
+                />
+              </div>
+            )
+          })}
           <button
             className={button}
             type="button"

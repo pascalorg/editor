@@ -1,7 +1,7 @@
 import { levelBoundaries } from '../intent/graph'
-import { hasNodeQueries, queryNodes } from '../runtime/node-queries'
+import { hasNodeQueries, isNode, queryNodes } from '../runtime/node-queries'
 import { editRecord, recordEdits } from '../runtime/record-edits'
-import type { AnyNode, AnyNodeId } from '../schema'
+import { type AnyNode, type AnyNodeId, CeilingNode, SlabNode, type ZoneNode } from '../schema'
 import { floorFootprintSupportClass } from './floor-foundation-datum'
 import { createFloorOpeningIndex } from './floor-opening-intent'
 import type { FloorPlatePreviewCache } from './floor-plates'
@@ -155,7 +155,7 @@ export function reconcileSceneStructure({
         continue
       // The rooms it was the floor or ceiling of: a porch on a plate of its own keeps its floor.
       for (const id of surfaceIntentZoneIds(surface, plates)) {
-        if (surface.type === 'slab' && carried.has(id)) continue
+        if (isNode(surface, SlabNode) && carried.has(id)) continue
         const zone = id ? draft[id] : undefined
         if (zone?.type === 'zone')
           draft[zone.id] = {
@@ -324,5 +324,34 @@ export function reconcileSceneStructure({
         events.findIndex((other) => JSON.stringify(other) === JSON.stringify(event)) === index,
     ),
     levelMetrics,
+  }
+}
+
+/**
+ * Derive a room's missing automatic ceiling through the structure kernel when walls already
+ * enclose it (`hasCeiling !== false`).
+ */
+export function deriveMissingRoomCeiling(
+  nodes: SceneNodes,
+  zone: ZoneNode,
+  mintId: () => string,
+): CeilingNode | undefined {
+  if (zone.hasCeiling === false || !zone.parentId || zone.polygon.length < 3) return undefined
+  let scratchSeq = 0
+  const reconciled = reconcileSceneStructure({
+    nodes,
+    levelIds: [zone.parentId],
+    mintId: (kind) => `${kind}_scratch_${scratchSeq++}`,
+  })
+  const derived = Object.values(reconciled.nodes).find(
+    (node): node is CeilingNode => isNode(node, CeilingNode) && node.zoneId === zone.id,
+  )
+  if (!derived) return undefined
+  return {
+    ...derived,
+    id: mintId() as CeilingNode['id'],
+    ...(zone.ceilingHeight !== undefined && derived.height === undefined
+      ? { height: zone.ceilingHeight }
+      : {}),
   }
 }

@@ -10,8 +10,15 @@ import {
 import { inspectLinkedLevelPrototype, type LevelMirrorAxis } from '../lib/level-instance'
 import { getLevelDisplayName } from '../lib/level-name'
 import { reconcileSceneStructure } from '../lib/structure-reconcile'
-import { queryNodes } from '../runtime/node-queries'
-import { type AnyNode, type AnyNodeId, generateId, type LevelNode, type StairNode } from '../schema'
+import { isNode, queryNodes } from '../runtime/node-queries'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  BuildingNode,
+  generateId,
+  type LevelNode,
+  type StairNode,
+} from '../schema'
 import { isRoofLevel, servesAsRoofLevel } from '../services/roof-level'
 import { getLevelElevations } from '../services/storey'
 import { applySceneChanges } from './apply-changes'
@@ -90,7 +97,7 @@ function resolveLinkedSourceOrRefuse(
     refuse(
       'prototype_not_found',
       `Linked level ${level.id} references a missing or invalid prototype level.`,
-      { levelId: level.id, prototypeLevelId: level.instanceOf.prototypeLevelId },
+      { levelId: level.id, prototypeLevelId: level.instanceOf.prototype.target },
     )
   }
   if (isRoofLevel(inspected.prototype) || servesAsRoofLevel(nodes, inspected.prototype)) {
@@ -240,7 +247,7 @@ export const duplicateLevel: AgentOperation<DuplicateLevelInput> = (nodes, input
     const currentLevels = levelsOf(working).filter(
       (entry) =>
         entry.parentId === building.id ||
-        (workingBuilding?.type === 'building' && workingBuilding.children.includes(entry.id)),
+        (isNode(workingBuilding, BuildingNode) && workingBuilding.children.includes(entry.id)),
     )
     const duplicate = buildLevelDuplicateCreateOps({
       nodes: working,
@@ -284,7 +291,7 @@ export const duplicateLevel: AgentOperation<DuplicateLevelInput> = (nodes, input
   const finalLevels = levelsOf(working).filter(
     (entry) =>
       entry.parentId === building.id ||
-      (finalBuilding?.type === 'building' && finalBuilding.children.includes(entry.id)),
+      (isNode(finalBuilding, BuildingNode) && finalBuilding.children.includes(entry.id)),
   )
   const affectedLevelIds = new Set<string>()
   for (const createdId of createdLevelIds) {
@@ -407,8 +414,8 @@ export const detachLevelInstance: AgentOperation<DetachLevelInstanceInput> = (
     }
     refuse(
       'prototype_not_found',
-      `Linked level ${level.id} references a missing prototype level (${level.instanceOf.prototypeLevelId}).`,
-      { levelId: level.id, prototypeLevelId: level.instanceOf.prototypeLevelId },
+      `Linked level ${level.id} references a missing prototype level (${level.instanceOf.prototype.target}).`,
+      { levelId: level.id, prototypeLevelId: level.instanceOf.prototype.target },
     )
   }
 

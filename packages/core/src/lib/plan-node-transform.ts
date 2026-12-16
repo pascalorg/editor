@@ -1,4 +1,17 @@
-import type { AnyNode, DoorNode, FenceNode, StairNode, WallNode, WindowNode } from '../schema'
+import { isNode } from '../runtime/node-queries'
+import {
+  type AnyNode,
+  BuildingNode,
+  CeilingNode,
+  type DoorNode,
+  FenceNode,
+  LevelNode,
+  RoofSegmentNode,
+  SiteNode,
+  StairNode,
+  WallNode,
+  type WindowNode,
+} from '../schema'
 
 export type PlanTransformOp =
   | { kind: 'translate'; dx: number; dz: number }
@@ -139,8 +152,23 @@ function mirrorWallMetadata(wall: WallNode): void {
   }
 }
 
-function mirrorWallHostedChild(child: AnyNode): void {
-  if (child.type === 'door') {
+function mirrorWallHostedItemLike(child: AnyNode): void {
+  const rec = child as unknown as {
+    side?: 'front' | 'back'
+    position: [number, number, number]
+    rotation: [number, number, number]
+    scale?: [number, number, number]
+  }
+  if (rec.side) rec.side = flipFrontBack(rec.side)
+  rec.rotation = flipWallFaceRotation(rec.rotation)
+  rec.position = [rec.position[0], rec.position[1], cleanZero(-rec.position[2])]
+  if (Array.isArray(rec.scale) && rec.scale.length === 3 && typeof rec.scale[0] === 'number') {
+    rec.scale = [cleanZero(-rec.scale[0]), rec.scale[1], rec.scale[2]]
+  }
+}
+
+const WALL_HOSTED_MIRROR_HANDLERS: Partial<Record<AnyNode['type'], (child: AnyNode) => void>> = {
+  door: (child) => {
     const door = child as DoorNode
     if (door.side) door.side = flipFrontBack(door.side)
     door.rotation = flipWallFaceRotation(door.rotation)
@@ -160,9 +188,8 @@ function mirrorWallHostedChild(child: AnyNode): void {
       door.casingFaceA = prevB
       door.casingFaceB = prevA
     }
-    return
-  }
-  if (child.type === 'window') {
+  },
+  window: (child) => {
     const win = child as WindowNode
     if (win.side) win.side = flipFrontBack(win.side)
     win.rotation = flipWallFaceRotation(win.rotation)
@@ -180,22 +207,13 @@ function mirrorWallHostedChild(child: AnyNode): void {
       win.casingFaceA = prevB
       win.casingFaceB = prevA
     }
-    return
-  }
-  if (child.type === 'item' || child.type === 'procedural-item') {
-    const rec = child as unknown as {
-      side?: 'front' | 'back'
-      position: [number, number, number]
-      rotation: [number, number, number]
-      scale?: [number, number, number]
-    }
-    if (rec.side) rec.side = flipFrontBack(rec.side)
-    rec.rotation = flipWallFaceRotation(rec.rotation)
-    rec.position = [rec.position[0], rec.position[1], cleanZero(-rec.position[2])]
-    if (Array.isArray(rec.scale) && rec.scale.length === 3 && typeof rec.scale[0] === 'number') {
-      rec.scale = [cleanZero(-rec.scale[0]), rec.scale[1], rec.scale[2]]
-    }
-  }
+  },
+  item: mirrorWallHostedItemLike,
+  'procedural-item': mirrorWallHostedItemLike,
+}
+
+function mirrorWallHostedChild(child: AnyNode): void {
+  WALL_HOSTED_MIRROR_HANDLERS[child.type]?.(child)
 }
 
 function mirrorStairSegment(segment: AnyNode): void {
@@ -205,15 +223,38 @@ function mirrorStairSegment(segment: AnyNode): void {
   }
 }
 
-function transformStandaloneWallChild(node: AnyNode, wall: WallNode, op: PlanTransformOp): void {
-  const rec = node as unknown as {
-    position?: [number, number, number]
-    scale?: [number, number, number]
-    wallT?: number
-    hingesSide?: 'left' | 'right'
-    handleSide?: 'left' | 'right'
-    slideDirection?: 'left' | 'right'
+type StandaloneWallChildRecord = {
+  position?: [number, number, number]
+  scale?: [number, number, number]
+  wallT?: number
+  hingesSide?: 'left' | 'right'
+  handleSide?: 'left' | 'right'
+  slideDirection?: 'left' | 'right'
+}
+
+function mirrorStandaloneWallItemLike(rec: StandaloneWallChildRecord): void {
+  if (Array.isArray(rec.scale) && rec.scale.length === 3 && typeof rec.scale[0] === 'number') {
+    rec.scale = [cleanZero(-rec.scale[0]), rec.scale[1], rec.scale[2]]
   }
+}
+
+const STANDALONE_WALL_MIRROR_HANDLERS: Partial<
+  Record<AnyNode['type'], (rec: StandaloneWallChildRecord) => void>
+> = {
+  door: (rec) => {
+    rec.hingesSide = flipLeftRight(rec.hingesSide ?? 'left')
+    rec.handleSide = flipLeftRight(rec.handleSide ?? 'right')
+    rec.slideDirection = flipLeftRight(rec.slideDirection ?? 'left')
+  },
+  window: (rec) => {
+    rec.hingesSide = flipLeftRight(rec.hingesSide ?? 'left')
+  },
+  item: mirrorStandaloneWallItemLike,
+  'procedural-item': mirrorStandaloneWallItemLike,
+}
+
+function transformStandaloneWallChild(node: AnyNode, wall: WallNode, op: PlanTransformOp): void {
+  const rec = node as unknown as StandaloneWallChildRecord
   if (!Array.isArray(rec.position) || rec.position.length < 3) return
   const dx = wall.end[0] - wall.start[0]
   const dz = wall.end[1] - wall.start[1]
@@ -229,20 +270,7 @@ function transformStandaloneWallChild(node: AnyNode, wall: WallNode, op: PlanTra
   rec.position = [cleanZero(clamped), rec.position[1], rec.position[2]]
   if (typeof rec.wallT === 'number') rec.wallT = cleanZero(clamped / length)
   if (op.kind === 'mirror') {
-    if (node.type === 'door') {
-      rec.hingesSide = flipLeftRight(rec.hingesSide ?? 'left')
-      rec.handleSide = flipLeftRight(rec.handleSide ?? 'right')
-      rec.slideDirection = flipLeftRight(rec.slideDirection ?? 'left')
-    } else if (node.type === 'window') {
-      rec.hingesSide = flipLeftRight(rec.hingesSide ?? 'left')
-    } else if (
-      (node.type === 'item' || node.type === 'procedural-item') &&
-      Array.isArray(rec.scale) &&
-      rec.scale.length === 3 &&
-      typeof rec.scale[0] === 'number'
-    ) {
-      rec.scale = [cleanZero(-rec.scale[0]), rec.scale[1], rec.scale[2]]
-    }
+    STANDALONE_WALL_MIRROR_HANDLERS[node.type]?.(rec)
   }
 }
 
@@ -267,7 +295,7 @@ function flipRoofTrimLeftRight(trim: Record<string, number>): Record<string, num
 }
 
 function mirrorRoofChildSegment(node: AnyNode): void {
-  if (node.type !== 'roof-segment') return
+  if (!isNode(node, RoofSegmentNode)) return
   const seg = node as unknown as {
     position?: [number, number, number]
     rotation?: number
@@ -316,6 +344,47 @@ function mirrorRoofSegmentChild(node: AnyNode): void {
   }
 }
 
+const PARENT_FRAME_HANDLERS: Partial<
+  Record<
+    AnyNode['type'],
+    (node: AnyNode, op: PlanTransformOp, parent: AnyNode, clonedIds: ReadonlySet<string>) => void
+  >
+> = {
+  // Wall-hosted children live in wall-local coordinates: when the host wall is cloned alongside
+  // them, the wall carries the plan transform and only single-axis mirror flips wall-side handedness.
+  // When cloned standalone on a stationary wall, project the transformed point back along the wall.
+  wall: (node, op, parent, clonedIds) => {
+    if (clonedIds.has(parent.id)) {
+      if (op.kind === 'mirror') mirrorWallHostedChild(node)
+    } else {
+      transformStandaloneWallChild(node, parent as WallNode, op)
+    }
+  },
+  // Stair segments live in stair-local coordinates; only mirror flips turn handedness.
+  stair: (node, op) => {
+    if (op.kind === 'mirror') mirrorStairSegment(node)
+  },
+  // Roof segments inside a cloned roof flip X & trim handedness in roof-local coordinates when mirrored.
+  roof: (node, op, parent, clonedIds) => {
+    if (clonedIds.has(parent.id) && op.kind === 'mirror') {
+      mirrorRoofChildSegment(node)
+    }
+  },
+  // Pieces inside a cloned roof segment flip segment-local X and handedness when mirrored.
+  'roof-segment': (node, op, parent, clonedIds) => {
+    if (clonedIds.has(parent.id) && op.kind === 'mirror') {
+      mirrorRoofSegmentChild(node)
+    }
+  },
+}
+
+const WORLD_CONTAINER_TYPES = new Set<string>([
+  LevelNode.shape.type.unwrap().value,
+  SiteNode.shape.type.unwrap().value,
+  BuildingNode.shape.type.unwrap().value,
+  CeilingNode.shape.type.unwrap().value,
+])
+
 function applyTransformToSingleNode(
   node: AnyNode,
   op: PlanTransformOp,
@@ -324,50 +393,17 @@ function applyTransformToSingleNode(
 ): void {
   const parent = node.parentId ? parentById.get(node.parentId) : undefined
 
-  // Wall-hosted children live in wall-local coordinates: when the host wall is cloned alongside
-  // them, the wall carries the plan transform and only single-axis mirror flips wall-side handedness.
-  // When cloned standalone on a stationary wall, project the transformed point back along the wall.
-  if (parent?.type === 'wall') {
-    if (clonedIds.has(parent.id)) {
-      if (op.kind === 'mirror') mirrorWallHostedChild(node)
-    } else {
-      transformStandaloneWallChild(node, parent, op)
+  if (parent) {
+    const parentFrameHandler = PARENT_FRAME_HANDLERS[parent.type]
+    if (parentFrameHandler) {
+      parentFrameHandler(node, op, parent, clonedIds)
+      return
     }
-    return
-  }
-
-  // Stair segments live in stair-local coordinates; only mirror flips turn handedness.
-  if (parent?.type === 'stair') {
-    if (op.kind === 'mirror') mirrorStairSegment(node)
-    return
-  }
-
-  // Roof segments inside a cloned roof flip X & trim handedness in roof-local coordinates when mirrored.
-  if (parent?.type === 'roof') {
-    if (clonedIds.has(parent.id) && op.kind === 'mirror') {
-      mirrorRoofChildSegment(node)
+    // Children nested inside items, procedural items, cabinets, shelves, etc. live in their
+    // parent's local frame (except ceiling-hosted items, which store level-space XZ!).
+    if (!WORLD_CONTAINER_TYPES.has(parent.type)) {
+      return
     }
-    return
-  }
-
-  // Pieces inside a cloned roof segment flip segment-local X and handedness when mirrored.
-  if (parent?.type === 'roof-segment') {
-    if (clonedIds.has(parent.id) && op.kind === 'mirror') {
-      mirrorRoofSegmentChild(node)
-    }
-    return
-  }
-
-  // Children nested inside items, procedural items, cabinets, shelves, etc. live in their
-  // parent's local frame (except ceiling-hosted items, which store level-space XZ!).
-  if (
-    parent &&
-    parent.type !== 'level' &&
-    parent.type !== 'site' &&
-    parent.type !== 'building' &&
-    parent.type !== 'ceiling'
-  ) {
-    return
   }
 
   const record = node as unknown as Record<string, unknown>
@@ -390,31 +426,31 @@ function applyTransformToSingleNode(
     record.end = transformPlanPoint(record.end as [number, number], op)
   }
 
-  if (node.type === 'wall' && op.kind === 'mirror') {
+  if (isNode(node, WallNode) && op.kind === 'mirror') {
     mirrorWallMetadata(node)
   }
 
-  if (node.type === 'fence') {
-    const fence = node as FenceNode
-    if (Array.isArray(fence.path)) {
-      fence.path = fence.path.map((pt) => transformPlanPoint(pt, op))
+  const isFence = isNode(node, FenceNode)
+  if (isFence) {
+    if (Array.isArray(node.path)) {
+      node.path = node.path.map((pt) => transformPlanPoint(pt, op))
     }
-    if (Array.isArray(fence.tangents)) {
-      fence.tangents = fence.tangents.map((t) => (t ? transformPlanVector(t, op) : null))
+    if (Array.isArray(node.tangents)) {
+      node.tangents = node.tangents.map((t) => (t ? transformPlanVector(t, op) : null))
     }
-    if (op.kind === 'mirror' && typeof fence.curveOffset === 'number' && fence.curveOffset !== 0) {
-      fence.curveOffset = cleanZero(-fence.curveOffset)
+    if (op.kind === 'mirror' && typeof node.curveOffset === 'number' && node.curveOffset !== 0) {
+      node.curveOffset = cleanZero(-node.curveOffset)
     }
   }
 
   // 2. Polylines (`points` / `path` on hedges, ramps, etc. when not already handled)
-  if (node.type !== 'fence' && Array.isArray(record.points)) {
+  if (!isFence && Array.isArray(record.points)) {
     const pts = record.points as unknown[]
     if (pts.every((p) => Array.isArray(p) && p.length === 2 && typeof p[0] === 'number')) {
       record.points = (pts as [number, number][]).map((pt) => transformPlanPoint(pt, op))
     }
   }
-  if (node.type !== 'fence' && Array.isArray(record.path)) {
+  if (!isFence && Array.isArray(record.path)) {
     const pts = record.path as unknown[]
     if (pts.every((p) => Array.isArray(p) && p.length === 2 && typeof p[0] === 'number')) {
       record.path = (pts as [number, number][]).map((pt) => transformPlanPoint(pt, op))
@@ -476,13 +512,12 @@ function applyTransformToSingleNode(
   }
 
   // Curved / spiral stairs invert sweep direction under single-axis mirror.
-  if (node.type === 'stair' && op.kind === 'mirror') {
-    const stair = node as StairNode
+  if (isNode(node, StairNode) && op.kind === 'mirror') {
     if (
-      (stair.stairType === 'curved' || stair.stairType === 'spiral') &&
-      typeof stair.sweepAngle === 'number'
+      (node.stairType === 'curved' || node.stairType === 'spiral') &&
+      typeof node.sweepAngle === 'number'
     ) {
-      stair.sweepAngle = cleanZero(-stair.sweepAngle)
+      node.sweepAngle = cleanZero(-node.sweepAngle)
     }
   }
 }

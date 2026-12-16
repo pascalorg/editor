@@ -1,11 +1,12 @@
 import { refuse } from '../agent-tools/refusal'
+import { isNode } from '../runtime/node-queries'
 import {
   type AnyNode,
   getWallTrimFaces,
   getWallTrimSlotId,
   WALL_SURFACE_SLOT_DEFAULTS,
   type WallFace,
-  type WallNode,
+  WallNode,
   type WallTrimKind,
   type WallTrimProfile,
   type WallTrimSpan,
@@ -55,7 +56,7 @@ function roomFaces(nodes: SceneNodes, wall: WallNode): WallFace[] {
 
 const wallTarget = (nodes: SceneNodes, id: string): WallNode => {
   const wall = nodes[id]
-  if (wall?.type !== 'wall')
+  if (!isNode(wall, WallNode))
     refuse('target_not_found', `${id} is not a wall in the scene: nothing was changed.`, {
       target: id,
     })

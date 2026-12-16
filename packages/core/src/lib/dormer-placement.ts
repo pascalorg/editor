@@ -1,17 +1,17 @@
-import { queryNodes } from '../runtime/node-queries'
+import { isNode, queryNodes } from '../runtime/node-queries'
 import { generateId } from '../schema/base'
 import {
   createDormerDefaultWindow,
   DormerNode,
   getDormerWallOpeningVerticalBounds,
-  getDormerWindowExposure,
 } from '../schema/nodes/dormer'
-import type { RoofSegmentNode } from '../schema/nodes/roof-segment'
+import { RoofSegmentNode } from '../schema/nodes/roof-segment'
 import type { WindowNode } from '../schema/nodes/window'
 import {
   type DormerScene,
   type DormerWindowExposure,
   dormerRoofHost,
+  getDormerWindowExposure,
   withoutDormerCut,
 } from './dormer-roof-context'
 import { segmentsIntersect } from './polygon-relations'
@@ -225,7 +225,7 @@ export function validateDormerPlacement(
   for (const other of queryNodes<DormerNode>(nodes, { type: 'dormer' })) {
     if (other.id === candidate.id || other.metadata?.isTransient) continue
     const otherSegment = nodes[other.roofSegmentId ?? other.parentId ?? '']
-    if (otherSegment?.type !== 'roof-segment' || otherSegment.parentId !== roof.id) continue
+    if (!isNode(otherSegment, RoofSegmentNode) || otherSegment.parentId !== roof.id) continue
     if (!validDormer(other))
       return refuse(
         'invalid_dormer',
@@ -330,7 +330,7 @@ export function planDormerCreation(
   for (const other of queryNodes<DormerNode>(nodes, { type: 'dormer' })) {
     if (other.metadata?.isTransient || !validDormer(other)) continue
     const host = nodes[other.roofSegmentId ?? other.parentId ?? '']
-    if (host?.type !== 'roof-segment' || host.parentId !== roof.id) continue
+    if (!isNode(host, RoofSegmentNode) || host.parentId !== roof.id) continue
     const point = roofSegmentFrame(roof, host).toLocal(planCentre)
     const dx = point[0] - other.position[0]
     const dz = point[1] - other.position[2]

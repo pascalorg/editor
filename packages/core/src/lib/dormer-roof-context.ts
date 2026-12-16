@@ -1,7 +1,15 @@
-import { queryNodes } from '../runtime/node-queries'
+import { isNode, queryNodes } from '../runtime/node-queries'
 import { draftOf } from '../runtime/reader'
-import type { RoofNode } from '../schema/nodes/roof'
-import { RoofSegmentNode } from '../schema/nodes/roof-segment'
+import { BuildingNode } from '../schema/nodes/building'
+import {
+  type DormerNode,
+  DormerWallFace,
+  dormerWallFacePointToDormer,
+} from '../schema/nodes/dormer'
+import { LevelNode } from '../schema/nodes/level'
+import { RoofNode } from '../schema/nodes/roof'
+import { getRoofSegmentSurfaceY, RoofSegmentNode } from '../schema/nodes/roof-segment'
+import type { WindowNode } from '../schema/nodes/window'
 import type { AnyNode } from '../schema/types'
 import { getLevelElevations } from '../services/storey'
 import { roofSegmentFrame } from './roof-frame'
@@ -24,8 +32,8 @@ export type DormerWindowExposure =
 export function dormerRoofHost(nodes: DormerScene, segment: RoofSegmentNode): RoofNode | undefined {
   const roof = nodes[segment.parentId ?? '']
   const stored = nodes[segment.id]
-  return roof?.type === 'roof' &&
-    stored?.type === 'roof-segment' &&
+  return isNode(roof, RoofNode) &&
+    isNode(stored, RoofSegmentNode) &&
     stored.parentId === roof.id &&
     roof.children.includes(segment.id)
     ? roof
@@ -48,12 +56,12 @@ export function withoutDormerCut(nodes: DormerScene, id: string): DormerScene {
 function sceneFrame(roof: RoofNode, segment: RoofSegmentNode, nodes: DormerScene) {
   const frame = roofSegmentFrame(roof, segment)
   const parent = nodes[roof.parentId ?? '']
-  if (roof.parentId && parent?.type !== 'level') return undefined
-  const elevation = parent?.type === 'level' ? getLevelElevations(nodes).get(parent.id) : undefined
+  if (roof.parentId && !isNode(parent, LevelNode)) return undefined
+  const elevation = isNode(parent, LevelNode) ? getLevelElevations(nodes).get(parent.id) : undefined
   const building = elevation?.buildingId ? nodes[elevation.buildingId] : undefined
-  if (building && building.type !== 'building') return undefined
-  const rotation = building?.type === 'building' ? building.rotation : [0, 0, 0]
-  const offset = building?.type === 'building' ? building.position : [0, 0, 0]
+  if (building && !isNode(building, BuildingNode)) return undefined
+  const rotation = isNode(building, BuildingNode) ? building.rotation : [0, 0, 0]
+  const offset = isNode(building, BuildingNode) ? building.position : [0, 0, 0]
   if (
     ![
       ...rotation,
@@ -141,7 +149,7 @@ export function dormerCoveringExposure(
         unresolved ??= { status: 'unmeasured', reason: 'invalid-host', nodeIds: [id] }
         continue
       }
-      if (candidate.type !== 'roof-segment') {
+      if (!isNode(candidate, RoofSegmentNode)) {
         unresolved ??= { status: 'unmeasured', reason: 'plugin-surface', nodeIds: [id] }
         continue
       }
@@ -199,4 +207,95 @@ export function dormerCoveringExposure(
     clearanceM,
     nodeIds: supplying,
   }
+}
+
+export function getDormerWindowExposure(
+  dormer: DormerNode,
+  window: WindowNode,
+  hostSegment: RoofSegmentNode,
+  context?: DormerExposureContext,
+): DormerWindowExposure {
+  if (
+    window.parentId !== dormer.id ||
+    window.dormerId !== dormer.id ||
+    !DormerWallFace.options.includes(window.dormerFace as DormerWallFace) ||
+    dormer.parentId !== hostSegment.id ||
+    dormer.roofSegmentId !== hostSegment.id ||
+    ![dormer.width, dormer.depth, dormer.rotation, ...dormer.position, ...window.position].every(
+      Number.isFinite,
+    ) ||
+    dormer.width <= 0 ||
+    dormer.depth <= 0
+  )
+    return { status: 'unmeasured', reason: 'invalid-window', nodeIds: [window.id] }
+  const point = dormerWallFacePointToDormer(dormer, window.dormerFace!, window.position)
+  const cos = Math.cos(dormer.rotation)
+  const sin = Math.sin(dormer.rotation)
+  return dormerCoveringExposure(
+    [
+      dormer.position[0] + point[0] * cos + point[2] * sin,
+      dormer.position[1] + point[1],
+      dormer.position[2] - point[0] * sin + point[2] * cos,
+    ],
+    hostSegment,
+    dormer.id,
+    context,
+  )
+}
+
+type DormerLegacyExposure = Pick<
+  DormerNode,
+  'depth' | 'position' | 'rotation' | 'wallSkirtHeight' | 'windowOffsetY'
+> &
+  Partial<Pick<DormerNode, 'id' | 'windowOffsetX'>>
+
+export function getDormerExposedFaces(
+  dormer: DormerLegacyExposure,
+  hostSegment: RoofSegmentNode,
+  context?: DormerExposureContext,
+): { front: boolean; back: boolean } {
+  const halfDepth = dormer.depth / 2
+  const [dormerX, dormerY, dormerZ] = dormer.position
+  const windowCenterY = dormerY - dormer.wallSkirtHeight / 2 + dormer.windowOffsetY
+  const cos = Math.cos(dormer.rotation)
+  const sin = Math.sin(dormer.rotation)
+  if (!context) {
+    // Preserve the legacy nominal, host-local face heuristic; it is not a global exposure
+    // certificate. New placement and migration callers supply context for finished covering.
+    const clears = (side: number) =>
+      windowCenterY -
+        getRoofSegmentSurfaceY(
+          hostSegment,
+          dormerX + side * halfDepth * sin,
+          dormerZ + side * halfDepth * cos,
+        ) >
+      0.01
+    return { front: clears(1), back: clears(-1) }
+  }
+  const clears = (side: number) => {
+    const x = side * (dormer.windowOffsetX ?? 0)
+    return (
+      dormerCoveringExposure(
+        [
+          dormerX + x * cos + side * halfDepth * sin,
+          windowCenterY,
+          dormerZ - x * sin + side * halfDepth * cos,
+        ],
+        hostSegment,
+        dormer.id ?? '',
+        context,
+      ).status === 'exposed'
+    )
+  }
+  return { front: clears(1), back: clears(-1) }
+}
+
+export function getDormerDefaultWindowFace(
+  dormer: DormerLegacyExposure,
+  hostSegment?: RoofSegmentNode,
+  context?: DormerExposureContext,
+): Extract<DormerWallFace, 'front' | 'back'> {
+  if (!hostSegment) return 'front'
+  const exposed = getDormerExposedFaces(dormer, hostSegment, context)
+  return !exposed.front && exposed.back ? 'back' : 'front'
 }

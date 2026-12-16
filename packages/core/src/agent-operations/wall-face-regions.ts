@@ -1,10 +1,11 @@
 import { refuse } from '../agent-tools/refusal'
+import { isNode } from '../runtime/node-queries'
 import {
   type AnyNode,
   WALL_FACE_REGION_LIMIT,
   type WallFace,
   type WallFaceRegion,
-  type WallNode,
+  WallNode,
 } from '../schema'
 import { wallResolvedHeight } from './level-reads'
 import type { AgentOperation, SceneChanges } from './types'
@@ -62,7 +63,7 @@ export const setWallFaceRegions: AgentOperation<SetWallFaceRegionsInput> = (node
     refuse('invalid_owner', 'Room dressing needs an owner of the form dress:<zoneId>:.')
   const wall = (id: string): WallNode => {
     const found = nodes[id]
-    if (found?.type !== 'wall')
+    if (!isNode(found, WallNode))
       refuse('target_not_found', `${id} is not a wall in the scene: nothing was changed.`, {
         target: id,
       })

@@ -9,7 +9,16 @@ import {
   type RoofSurfaceSeat,
 } from '../lib/roof-surface'
 import type { MaterialSurface } from '../material-kinds'
-import { type AnyNode, buildRoofElementNode, type RoofNode, type RoofSegmentNode } from '../schema'
+import { isNode } from '../runtime/node-queries'
+import {
+  type AnyNode,
+  BuildingNode,
+  buildRoofElementNode,
+  LevelNode,
+  RidgeVentNode,
+  RoofNode,
+  RoofSegmentNode,
+} from '../schema'
 import { finishSurface, requireMaterialRef } from './material-refs'
 import { levelIdOf } from './scene-queries'
 import type { AgentOperation, SceneNodes } from './types'
@@ -24,30 +33,30 @@ type Point = [number, number]
 function host(nodes: SceneNodes, id: string): { roof: RoofNode; segment?: RoofSegmentNode } {
   const target = nodes[id]
   if (!target) refuse('node_not_found', `Node not found: ${id}.`, { id })
-  if (target.type !== 'roof' && target.type !== 'roof-segment')
+  if (!isNode(target, RoofNode) && !isNode(target, RoofSegmentNode))
     refuse('roof_target_invalid', `Node ${id} is not a roof or roof segment.`, { id })
-  const segment = target.type === 'roof-segment' ? target : undefined
+  const segment = isNode(target, RoofSegmentNode) ? target : undefined
   const roof = segment ? nodes[segment.parentId ?? ''] : target
-  if (roof?.type !== 'roof' || (segment && !roof.children.includes(segment.id)))
+  if (!isNode(roof, RoofNode) || (segment && !roof.children.includes(segment.id)))
     refuse('roof_parent_missing', `Roof segment ${id} has no reciprocal owning roof.`, {
       id,
       ...(segment ? { segmentId: segment.id } : {}),
     })
   for (const childId of roof.children) {
     const child = nodes[childId]
-    if (child?.type === 'roof-segment' && child.parentId !== roof.id)
+    if (isNode(child, RoofSegmentNode) && child.parentId !== roof.id)
       refuse('roof_parent_missing', `Roof ${roof.id} lists a segment owned by another roof.`, {
         id,
       })
   }
   const levelId = levelIdOf(nodes, roof.id)
-  if (!levelId || nodes[levelId]?.type !== 'level')
+  if (!levelId || !isNode(nodes[levelId], LevelNode))
     refuse('roof_level_missing', `Roof ${roof.id} has no owning level.`, { id: roof.id })
   const seen = new Set<string>()
   let ancestor: AnyNode | undefined = nodes[levelId]
   while (ancestor && !seen.has(ancestor.id)) {
     seen.add(ancestor.id)
-    if (ancestor.type === 'building') {
+    if (isNode(ancestor, BuildingNode)) {
       const [x, y, z] = ancestor.rotation
       if (![x, y, z].every(Number.isFinite) || Math.abs(x) > 1e-8 || Math.abs(z) > 1e-8)
         refuse(
@@ -143,7 +152,7 @@ export const addRoofElement: AgentOperation<AddRoofElementInput> = (nodes, input
     })
   const localPoint: Point = [node.position[0], node.position[2]]
   const achieved = roofSegmentFrame(roof, seat.segment).toPlan(localPoint)
-  if (node.type === 'ridge-vent')
+  if (isNode(node, RidgeVentNode))
     requireSeat(
       getRoofSegmentCoveringSeat(roof, seat.segment, localPoint, nodes),
       input.id,

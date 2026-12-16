@@ -1,7 +1,19 @@
 import { refuse } from '../agent-tools/refusal'
 import { type PlanTransformOp, transformClonedNodes } from '../lib/plan-node-transform'
 import { cloneNodesInto, collectSubtree } from '../registry/subtree'
-import type { AnyNode, AnyNodeId } from '../schema'
+import { isNode } from '../runtime/node-queries'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  CeilingNode,
+  DoorNode,
+  ItemNode,
+  LevelNode,
+  SiteNode,
+  StairNode,
+  WallNode,
+  WindowNode,
+} from '../schema'
 import { generateId } from '../schema/base'
 import { isDerivedNode } from '../store/derived-node-guard'
 import { achievedChanges } from './achieved'
@@ -41,6 +53,20 @@ const DEDICATED_TRANSFORM_TOOL: Record<string, string> = {
   level: 'duplicate_level',
 }
 
+const LEVEL_OR_SITE_PARENTS = new Set<string>([
+  LevelNode.shape.type.unwrap().value,
+  SiteNode.shape.type.unwrap().value,
+])
+
+const HOSTED_ROOTS_BY_PARENT: Record<string, ReadonlySet<string>> = {
+  [WallNode.shape.type.unwrap().value]: new Set([
+    DoorNode.shape.type.unwrap().value,
+    WindowNode.shape.type.unwrap().value,
+    ItemNode.shape.type.unwrap().value,
+  ]),
+  [CeilingNode.shape.type.unwrap().value]: new Set([ItemNode.shape.type.unwrap().value]),
+}
+
 function requireTransformableRoot(nodes: SceneNodes, node: AnyNode): AnyNode | undefined {
   if (isDerivedNode(node) || NON_TRANSFORMABLE_ROOT_TYPES.has(node.type)) {
     const dedicated = DEDICATED_TRANSFORM_TOOL[node.type]
@@ -52,10 +78,8 @@ function requireTransformableRoot(nodes: SceneNodes, node: AnyNode): AnyNode | u
   }
   const parent = node.parentId ? nodes[node.parentId] : undefined
   const hostedRoot =
-    (parent?.type === 'wall' &&
-      (node.type === 'door' || node.type === 'window' || node.type === 'item')) ||
-    (parent?.type === 'ceiling' && node.type === 'item')
-  if (parent?.type !== 'level' && parent?.type !== 'site' && !hostedRoot) {
+    parent !== undefined && HOSTED_ROOTS_BY_PARENT[parent.type]?.has(node.type) === true
+  if ((!parent || !LEVEL_OR_SITE_PARENTS.has(parent.type)) && !hostedRoot) {
     refuse(
       'duplicate_root_invalid',
       `${node.type} ${node.id} is transformed as part of its parent${parent ? ` (${parent.type} ${parent.id})` : ''}; name the parent instead.`,
@@ -118,12 +142,12 @@ function remapBatchInternalRefs(cloned: AnyNode[], idMap: ReadonlyMap<AnyNodeId,
 function reaimStairs(nodes: SceneNodes, cloned: AnyNode[], targetLevelId: string | undefined) {
   if (!targetLevelId) return
   const target = nodes[targetLevelId]
-  if (target?.type !== 'level') return
+  if (!isNode(target, LevelNode)) return
   const next = levelsOf(nodes).find(
     (level) => level.parentId === target.parentId && level.level > target.level,
   )
   for (const node of cloned) {
-    if (node.type !== 'stair') continue
+    if (!isNode(node, StairNode)) continue
     const stair = node as unknown as Record<string, unknown>
     stair.fromLevelId = targetLevelId
     stair.toLevelId = next?.id ?? null
@@ -132,16 +156,16 @@ function reaimStairs(nodes: SceneNodes, cloned: AnyNode[], targetLevelId: string
 
 function prepareRoots(nodes: SceneNodes, ids: readonly string[], targetLevelId?: string) {
   const targetLevel = targetLevelId ? nodes[targetLevelId] : undefined
-  if (targetLevelId && targetLevel?.type !== 'level') {
+  if (targetLevelId && !isNode(targetLevel, LevelNode)) {
     refuse('level_not_found', `Level not found: ${targetLevelId}.`, { levelId: targetLevelId })
   }
-  if (targetLevel?.type === 'level' && targetLevel.instanceOf) {
+  if (isNode(targetLevel, LevelNode) && targetLevel.instanceOf) {
     refuse(
       'level_is_linked',
-      `Target level ${targetLevel.id} is a linked instance (${targetLevel.instanceOf.prototypeLevelId}). Detach it first with detach_level_instance or target the prototype level instead.`,
+      `Target level ${targetLevel.id} is a linked instance (${targetLevel.instanceOf.prototype.target}). Detach it first with detach_level_instance or target the prototype level instead.`,
       {
         targetLevelId: targetLevel.id,
-        prototypeLevelId: targetLevel.instanceOf.prototypeLevelId,
+        prototypeLevelId: targetLevel.instanceOf.prototype.target,
       },
     )
   }
@@ -161,8 +185,7 @@ function prepareRoots(nodes: SceneNodes, ids: readonly string[], targetLevelId?:
     const sourceLevelId = levelIdOf(nodes, id)
     if (
       targetLevel &&
-      parent?.type !== 'level' &&
-      parent?.type !== 'site' &&
+      (!parent || !LEVEL_OR_SITE_PARENTS.has(parent.type)) &&
       sourceLevelId !== targetLevel.id
     ) {
       refuse(
@@ -172,13 +195,13 @@ function prepareRoots(nodes: SceneNodes, ids: readonly string[], targetLevelId?:
       )
     }
     const destLevel = targetLevel ?? (sourceLevelId ? nodes[sourceLevelId] : undefined)
-    if (destLevel?.type === 'level' && destLevel.instanceOf) {
+    if (isNode(destLevel, LevelNode) && destLevel.instanceOf) {
       refuse(
         'level_is_linked',
-        `Level ${destLevel.id} is a linked instance (${destLevel.instanceOf.prototypeLevelId}). Detach it first with detach_level_instance or pass a non-linked targetLevelId.`,
+        `Level ${destLevel.id} is a linked instance (${destLevel.instanceOf.prototype.target}). Detach it first with detach_level_instance or pass a non-linked targetLevelId.`,
         {
           levelId: destLevel.id,
-          prototypeLevelId: destLevel.instanceOf.prototypeLevelId,
+          prototypeLevelId: destLevel.instanceOf.prototype.target,
         },
       )
     }
@@ -207,7 +230,7 @@ function cloneAndTransformStep(
   const copies: { sourceId: string; copyId: string; type: string; descendantCount: number }[] = []
   for (const { root, members } of subtrees) {
     const parentId = (
-      targetLevel && nodes[root.parentId ?? '']?.type === 'level' ? targetLevel.id : root.parentId
+      targetLevel && isNode(nodes[root.parentId ?? ''], LevelNode) ? targetLevel.id : root.parentId
     ) as AnyNodeId
     const cloned = cloneNodesInto(
       members,

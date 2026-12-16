@@ -314,7 +314,7 @@ export function collectBatchCandidate(
     node.type === 'procedural-item' &&
     useScene.document
       .byKind('level')
-      .some((level) => level.type === 'level' && level.instanceOf?.prototypeLevelId === levelId)
+      .some((level) => level.type === 'level' && level.instanceOf?.prototype.target === levelId)
   )
     return null
   if (

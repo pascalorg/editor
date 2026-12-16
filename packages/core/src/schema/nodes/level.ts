@@ -2,6 +2,7 @@ import dedent from 'dedent'
 import { z } from 'zod'
 import type { ProceduralItemNode } from '../../procedural-items/node'
 import { BaseNode, nodeType, objectId } from '../base'
+import { Reference } from '../intent'
 import type { BeamNode } from './beam'
 import type { BlockNode } from './block'
 import type { CeilingNode } from './ceiling'
@@ -75,7 +76,7 @@ export function normalizeLevelBaseElevation(value: unknown): number {
 }
 
 export const LevelInstanceOf = z.object({
-  prototypeLevelId: z.string(),
+  prototype: Reference,
   rotationDeg: z.number().finite().default(0),
   mirrorAxis: z.enum(['none', 'x', 'z']).default('none'),
 })
@@ -107,7 +108,7 @@ export const LevelNode = BaseNode.extend({
   - level: level number
   - baseElevation: additive Y offset in meters above the computed stack position
   - height: storey height in meters (floor-to-floor); absent only on unmigrated legacy data
-  - instanceOf: optional linked-level prototype reference (prototypeLevelId, rotationDeg, mirrorAxis)
+  - instanceOf: optional linked-level prototype reference (prototype, rotationDeg, mirrorAxis)
   `,
 )
 

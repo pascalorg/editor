@@ -11,15 +11,18 @@ import { getDefaultLevelName } from '../lib/level-name'
 import { type PlanTransformOp, transformClonedNodes } from '../lib/plan-node-transform'
 import { reconcileSceneStructure } from '../lib/structure-reconcile'
 import { roofFaceOf } from '../registry/roofs'
-import { queryNodes } from '../runtime/node-queries'
+import { isNode, queryNodes } from '../runtime/node-queries'
 import {
   type AnyNode,
   type AnyNodeId,
-  type CeilingNode,
+  BuildingNode,
+  CeilingNode,
   generateId,
   LevelNode,
-  type StairNode,
+  SlabNode,
+  StairNode,
   UnitNode,
+  ZoneNode,
 } from '../schema'
 import { DEFAULT_SLAB_ELEVATION } from '../schema/nodes/slab'
 import { isRoofLevel, isStoreyContent } from '../services/roof-level'
@@ -235,7 +238,7 @@ export function buildLinkedLevelDuplicateOps({
       ...(prototype.height !== undefined ? { height: prototype.height } : {}),
       children: [],
       instanceOf: {
-        prototypeLevelId: prototype.id,
+        prototype: { target: prototype.id },
         rotationDeg: composed.rotationDeg,
         mirrorAxis: composed.mirrorAxis,
       },
@@ -271,8 +274,8 @@ export function remapClonedStairLevels(
   const sorted = [...buildingLevels].sort((a, b) => a.level - b.level)
   const nextAbove = sorted.find((candidate) => candidate.level > fromLevel.level) ?? null
   for (const node of cloned) {
-    if (node.type !== 'stair') continue
-    const stair = node as StairNode
+    if (!isNode(node, StairNode)) continue
+    const stair = node
     if (stair.fromLevelId !== null) stair.fromLevelId = fromLevel.id
     if (stair.toLevelId !== null || options?.forceConnectToAbove?.has(stair.id)) {
       stair.toLevelId = nextAbove?.id ?? null
@@ -334,14 +337,13 @@ export function buildDetachLevelInstanceOps({
     transformClonedNodes(descendants, ops, { [level.id]: level })
   }
   const parentBuilding = parentBuildingId ? nodes[parentBuildingId] : undefined
-  const buildingLevels =
-    parentBuilding?.type === 'building'
-      ? queryNodes<LevelNode>(nodes, { type: 'level' }).filter(
-          (candidate) =>
-            candidate.parentId === parentBuilding.id ||
-            parentBuilding.children.includes(candidate.id),
-        )
-      : [level]
+  const buildingLevels = isNode(parentBuilding, BuildingNode)
+    ? queryNodes<LevelNode>(nodes, { type: 'level' }).filter(
+        (candidate) =>
+          candidate.parentId === parentBuilding.id ||
+          parentBuilding.children.includes(candidate.id),
+      )
+    : [level]
   remapClonedStairLevels(descendants, buildingLevels, level)
 
   // Copy units whose rooms all live on the prototype level, remapped to the detached zones.
@@ -349,7 +351,7 @@ export function buildDetachLevelInstanceOps({
   for (const [sourceId, clonedId] of idMap) {
     protoToDetached.set(sourceId, clonedId === clonedProtoLevelId ? level.id : clonedId)
   }
-  if (parentBuildingId && nodes[parentBuildingId]?.type === 'building') {
+  if (parentBuildingId && isNode(nodes[parentBuildingId], BuildingNode)) {
     for (const unit of queryNodes<UnitNode>(nodes, { type: 'unit', parentId: parentBuildingId })) {
       if (
         unit.members.length === 0 ||
@@ -357,7 +359,7 @@ export function buildDetachLevelInstanceOps({
           const zone = nodes[id]
           const remapped = protoToDetached.get(id)
           return (
-            zone?.type === 'zone' &&
+            isNode(zone, ZoneNode) &&
             zone.parentId === prototype.id &&
             remapped !== undefined &&
             keptIds.has(remapped as AnyNodeId)
@@ -403,9 +405,9 @@ export function buildDetachLevelInstanceOps({
   const constructionChanges = queryNodes(draft, { type: 'slab' }).flatMap((node) => {
     const source = nodes[(sourceByCopy.get(node.id) ?? node.id) as AnyNodeId]
     if (
-      node.type !== 'slab' ||
+      !isNode(node, SlabNode) ||
       node.plateRole !== 'base' ||
-      source?.type !== 'slab' ||
+      !isNode(source, SlabNode) ||
       !(
         floorPlateAtGroundContact(nodes, source) ||
         (sourceByCopy.has(node.id) && source.foundation?.type === 'solid')
@@ -446,13 +448,16 @@ export function buildDetachLevelInstanceOps({
 
   const surfaceIds = new Map<string, string>()
   for (const surface of surfaces) {
-    const linked =
-      surface.type === 'slab' ? surface.zoneIds : surface.type === 'ceiling' ? [surface.zoneId] : []
+    const linked = isNode(surface, SlabNode)
+      ? surface.zoneIds
+      : isNode(surface, CeilingNode)
+        ? [surface.zoneId]
+        : []
     const target = queryNodes(generated, { type: surface.type, parentId: level.id })
       .filter((node) =>
-        node.type === 'slab' && surface.type === 'slab'
+        isNode(node, SlabNode) && isNode(surface, SlabNode)
           ? node.plateRole === surface.plateRole && node.zoneIds?.some((id) => linked?.includes(id))
-          : node.type === 'ceiling' && linked?.includes(node.zoneId),
+          : isNode(node, CeilingNode) && linked?.includes(node.zoneId),
       )
       .sort((a, b) => {
         if (a.id === surface.id) return -1
@@ -466,7 +471,7 @@ export function buildDetachLevelInstanceOps({
       })[0]
     if (!target) continue
     surfaceIds.set(surface.id, target.id)
-    if (target.type === 'slab' && surface.type === 'slab' && target.plateRole === 'base') {
+    if (isNode(target, SlabNode) && isNode(surface, SlabNode) && target.plateRole === 'base') {
       const {
         thickness,
         elevation,
@@ -491,7 +496,7 @@ export function buildDetachLevelInstanceOps({
         name,
       }
     }
-    if (target.type === 'ceiling' && surface.type === 'ceiling') {
+    if (isNode(target, CeilingNode) && isNode(surface, CeilingNode)) {
       generated[target.id] = {
         ...target,
         height: surface.height,
@@ -506,7 +511,7 @@ export function buildDetachLevelInstanceOps({
   }
   for (const id of surfaceIds.values()) {
     const surface = generated[id]
-    if (surface?.type === 'ceiling') {
+    if (isNode(surface, CeilingNode)) {
       generated[id] = {
         ...surface,
         children: Object.entries(generated)
@@ -719,7 +724,7 @@ export function buildLevelDuplicateCreateOps({
     copy,
   ]
   const stairsWithDestination = cleanedNodes
-    .filter((node): node is StairNode => node.type === 'stair' && node.toLevelId !== null)
+    .filter((node): node is StairNode => isNode(node, StairNode) && node.toLevelId !== null)
     .map((stair) => stair.id)
   remapClonedStairLevels(cleanedNodes, postShiftLevels, copy)
   const draft = {

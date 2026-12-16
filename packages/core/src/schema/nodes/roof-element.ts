@@ -67,6 +67,141 @@ const NAMES: Record<RoofElementKind, string> = {
   'eyebrow-vent': 'Eyebrow Vent',
 }
 
+type RoofElementSeat = {
+  name: string
+  parentId: RoofSegmentNode['id']
+  roofSegmentId: RoofSegmentNode['id']
+  position: [number, number, number]
+  rotation: number
+}
+
+const ROOF_ELEMENT_BUILDERS: Record<
+  RoofElementKind,
+  (
+    segment: RoofSegmentNode,
+    position: [number, number, number],
+    options: RoofElementOptions,
+    seat: RoofElementSeat,
+  ) => RoofElementNode | null
+> = {
+  chimney: (_segment, _position, options, seat) =>
+    ChimneyNode.parse({
+      ...seat,
+      ...(options.materialPreset
+        ? { materialPreset: options.materialPreset }
+        : { material: CHIMNEY_DEFAULT_MATERIAL }),
+      ...(options.topMaterialPreset
+        ? { topMaterialPreset: options.topMaterialPreset }
+        : options.materialPreset
+          ? {}
+          : { topMaterial: CHIMNEY_DEFAULT_MATERIAL }),
+      ...defined({
+        rotation: options.rotation,
+        width: options.width,
+        depth: options.depth,
+        heightAboveRidge: options.heightAboveRidge,
+        bodyShape: options.bodyShape,
+        cap: options.cap,
+        capShape: options.capShape,
+        flueCount: options.flueCount,
+        flueShape: options.flueShape,
+        shoulderStyle: options.shoulderStyle,
+        bandStyle: options.bandStyle,
+        cricketStyle: options.cricketStyle,
+        panelStyle: options.panelStyle,
+        cornerBevel: options.cornerBevel,
+      }),
+    }),
+  skylight: (_segment, _position, options, seat) => {
+    const preset = options.skylightType
+      ? (({ label: _label, ...fields }) => fields)(SKYLIGHT_TYPE_PRESETS[options.skylightType])
+      : {}
+    return SkylightNode.parse({
+      ...seat,
+      ...preset,
+      ...defined({
+        rotation: options.rotation,
+        skylightType: options.skylightType,
+        width: options.width,
+        height: options.height,
+        curb: options.curb,
+        curbHeight: options.curbHeight,
+        materialPreset: options.materialPreset,
+        glassMaterialPreset: options.glassMaterialPreset,
+      }),
+    })
+  },
+  'solar-panel': (segment, position, options, seat) =>
+    SolarPanelNode.parse({
+      ...seat,
+      surfaceNormal: getRoofSegmentSurfaceNormal(segment, position[0], position[2]),
+      ...defined({
+        rotation: options.rotation,
+        rows: options.rows,
+        columns: options.columns,
+        materialPreset: options.materialPreset,
+      }),
+    }),
+  cupola: (_segment, _position, options, seat) =>
+    CupolaNode.parse({
+      ...seat,
+      slots: { louvers: CUPOLA_LOUVERS_DEFAULT },
+      ...defined({
+        rotation: options.rotation,
+        width: options.width,
+        depth: options.depth,
+        height: options.height,
+        materialPreset: options.materialPreset,
+      }),
+    }),
+  'box-vent': (segment, position, options, seat) =>
+    BoxVentNode.parse({
+      ...seat,
+      rotation: options.rotation ?? getRoofSegmentDownSlopeYaw(segment, position[0], position[2]),
+      ...defined({
+        width: options.width,
+        depth: options.depth,
+        height: options.height,
+        cornerBevel: options.cornerBevel,
+        materialPreset: options.materialPreset,
+      }),
+    }),
+  'ridge-vent': (segment, position, options, seat) => {
+    const snap = resolveRidgeSnap(segment, position[0], position[2])
+    if (!snap) return null
+    return RidgeVentNode.parse({
+      ...seat,
+      position: [snap.localX, 0, snap.localZ],
+      rotation: options.rotation ?? snap.rotation,
+      ...defined({
+        width: options.width,
+        height: options.height,
+        materialPreset: options.materialPreset,
+      }),
+    })
+  },
+  'turbine-vent': (segment, position, options, seat) =>
+    TurbineVentNode.parse({
+      ...seat,
+      rotation: options.rotation ?? getRoofSegmentDownSlopeYaw(segment, position[0], position[2]),
+      ...defined({
+        height: options.height,
+        materialPreset: options.materialPreset,
+      }),
+    }),
+  'eyebrow-vent': (segment, position, options, seat) =>
+    EyebrowVentNode.parse({
+      ...seat,
+      rotation: options.rotation ?? getRoofSegmentDownSlopeYaw(segment, position[0], position[2]),
+      ...defined({
+        width: options.width,
+        depth: options.depth,
+        height: options.height,
+        materialPreset: options.materialPreset,
+      }),
+    }),
+}
+
 /** Construct at a supplied segment-local hit; the caller resolves physical support. */
 export function buildRoofElementNode(
   kind: RoofElementKind,
@@ -74,129 +209,12 @@ export function buildRoofElementNode(
   position: [number, number, number],
   options: RoofElementOptions = {},
 ): RoofElementNode | null {
-  const seat = {
+  const seat: RoofElementSeat = {
     name: options.name ?? NAMES[kind],
     parentId: segment.id,
     roofSegmentId: segment.id,
     position,
     rotation: 0,
   }
-  switch (kind) {
-    case 'chimney':
-      return ChimneyNode.parse({
-        ...seat,
-        ...(options.materialPreset
-          ? { materialPreset: options.materialPreset }
-          : { material: CHIMNEY_DEFAULT_MATERIAL }),
-        ...(options.topMaterialPreset
-          ? { topMaterialPreset: options.topMaterialPreset }
-          : options.materialPreset
-            ? {}
-            : { topMaterial: CHIMNEY_DEFAULT_MATERIAL }),
-        ...defined({
-          rotation: options.rotation,
-          width: options.width,
-          depth: options.depth,
-          heightAboveRidge: options.heightAboveRidge,
-          bodyShape: options.bodyShape,
-          cap: options.cap,
-          capShape: options.capShape,
-          flueCount: options.flueCount,
-          flueShape: options.flueShape,
-          shoulderStyle: options.shoulderStyle,
-          bandStyle: options.bandStyle,
-          cricketStyle: options.cricketStyle,
-          panelStyle: options.panelStyle,
-          cornerBevel: options.cornerBevel,
-        }),
-      })
-    case 'skylight': {
-      const preset = options.skylightType
-        ? (({ label: _label, ...fields }) => fields)(SKYLIGHT_TYPE_PRESETS[options.skylightType])
-        : {}
-      return SkylightNode.parse({
-        ...seat,
-        ...preset,
-        ...defined({
-          rotation: options.rotation,
-          skylightType: options.skylightType,
-          width: options.width,
-          height: options.height,
-          curb: options.curb,
-          curbHeight: options.curbHeight,
-          materialPreset: options.materialPreset,
-          glassMaterialPreset: options.glassMaterialPreset,
-        }),
-      })
-    }
-    case 'solar-panel':
-      return SolarPanelNode.parse({
-        ...seat,
-        surfaceNormal: getRoofSegmentSurfaceNormal(segment, position[0], position[2]),
-        ...defined({
-          rotation: options.rotation,
-          rows: options.rows,
-          columns: options.columns,
-          materialPreset: options.materialPreset,
-        }),
-      })
-    case 'cupola':
-      return CupolaNode.parse({
-        ...seat,
-        slots: { louvers: CUPOLA_LOUVERS_DEFAULT },
-        ...defined({
-          rotation: options.rotation,
-          width: options.width,
-          depth: options.depth,
-          height: options.height,
-          materialPreset: options.materialPreset,
-        }),
-      })
-    case 'box-vent':
-      return BoxVentNode.parse({
-        ...seat,
-        rotation: options.rotation ?? getRoofSegmentDownSlopeYaw(segment, position[0], position[2]),
-        ...defined({
-          width: options.width,
-          depth: options.depth,
-          height: options.height,
-          cornerBevel: options.cornerBevel,
-          materialPreset: options.materialPreset,
-        }),
-      })
-    case 'ridge-vent': {
-      const snap = resolveRidgeSnap(segment, position[0], position[2])
-      if (!snap) return null
-      return RidgeVentNode.parse({
-        ...seat,
-        position: [snap.localX, 0, snap.localZ],
-        rotation: options.rotation ?? snap.rotation,
-        ...defined({
-          width: options.width,
-          height: options.height,
-          materialPreset: options.materialPreset,
-        }),
-      })
-    }
-    case 'turbine-vent':
-      return TurbineVentNode.parse({
-        ...seat,
-        rotation: options.rotation ?? getRoofSegmentDownSlopeYaw(segment, position[0], position[2]),
-        ...defined({
-          height: options.height,
-          materialPreset: options.materialPreset,
-        }),
-      })
-    case 'eyebrow-vent':
-      return EyebrowVentNode.parse({
-        ...seat,
-        rotation: options.rotation ?? getRoofSegmentDownSlopeYaw(segment, position[0], position[2]),
-        ...defined({
-          width: options.width,
-          depth: options.depth,
-          height: options.height,
-          materialPreset: options.materialPreset,
-        }),
-      })
-  }
+  return ROOF_ELEMENT_BUILDERS[kind](segment, position, options, seat)
 }

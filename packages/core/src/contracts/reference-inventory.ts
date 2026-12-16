@@ -533,7 +533,7 @@ const baseReferences: readonly ExistingReference[] = [
   }),
   row({
     kind: 'level',
-    path: 'instanceOf.prototypeLevelId',
+    path: 'instanceOf.prototype.target',
     ...policy('node', 'host', 'drop', 'strip'),
     targetKinds: ['level'],
     remaps: ['clone-scene-graph'],
@@ -1184,6 +1184,18 @@ const baseNonReferences: readonly { kind: string; path: string; reason: string }
     { kind: '*', path: `${prefix}.reference.parameters.@key`, reason: 'Feature parameter name.' },
     { kind: '*', path: `${prefix}.reference.parameters.*`, reason: 'Feature parameter value.' },
   ]),
+  {
+    kind: 'level',
+    path: 'instanceOf.prototype.partId',
+    reason:
+      'Unused optional Reference slot; linked levels reference a whole level node via prototype.target.',
+  },
+  {
+    kind: 'level',
+    path: 'instanceOf.prototype.placementId',
+    reason:
+      'Unused optional Reference slot; linked levels reference a whole level node via prototype.target.',
+  },
 ]
 
 // ─── metadata.* ───────────────────────────────────────────────────────────

@@ -225,8 +225,6 @@ export {
   DormerWallFace,
   dormerPointToWallFace,
   dormerWallFacePointToDormer,
-  getDormerDefaultWindowFace,
-  getDormerExposedFaces,
   getDormerWallFaceFrame,
   getDormerWallHorizontalBoundsAtHeight,
   getDormerWallOpeningVerticalBounds,

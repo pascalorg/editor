@@ -1,5 +1,5 @@
-import { queryNodes } from '../runtime/node-queries'
-import type { AnyNode, BuildingNode, LevelInstanceOf, LevelNode } from '../schema'
+import { isNode, queryNodes } from '../runtime/node-queries'
+import { type AnyNode, BuildingNode, type LevelInstanceOf, LevelNode } from '../schema'
 
 export type LevelMirrorAxis = LevelInstanceOf['mirrorAxis']
 
@@ -77,7 +77,7 @@ function buildingIdForLevel(
   level: LevelNode,
   buildings?: readonly BuildingNode[],
 ): string | null {
-  if (level.parentId && nodes[level.parentId]?.type === 'building') return level.parentId
+  if (level.parentId && isNode(nodes[level.parentId], BuildingNode)) return level.parentId
   const allBuildings = buildings ?? queryNodes<BuildingNode>(nodes, { type: 'building' })
   return allBuildings.find((b) => b.children.includes(level.id))?.id ?? null
 }
@@ -109,7 +109,7 @@ export function inspectLinkedLevelPrototype(
     rotationDeg: normalizeAngleDeg(level.instanceOf.rotationDeg ?? 0),
     mirrorAxis: level.instanceOf.mirrorAxis ?? 'none',
   }
-  let targetId = level.instanceOf.prototypeLevelId
+  let targetId = level.instanceOf.prototype.target
   let current: LevelNode | undefined
 
   while (true) {
@@ -117,7 +117,7 @@ export function inspectLinkedLevelPrototype(
     seen.add(targetId)
     const candidate = nodes[targetId]
     if (!candidate) return { ok: false, reason: 'missing', missingId: targetId }
-    if (candidate.type !== 'level') return { ok: false, reason: 'not_a_level', targetId }
+    if (!isNode(candidate, LevelNode)) return { ok: false, reason: 'not_a_level', targetId }
     const candidateBuildingId = buildingIdForLevel(nodes, candidate, buildings)
     if (candidateBuildingId !== ownBuildingId) {
       return { ok: false, reason: 'cross_building', targetId }
@@ -129,7 +129,7 @@ export function inspectLinkedLevelPrototype(
       mirrorAxis: current.instanceOf.mirrorAxis ?? 'none',
     }
     composed = composeLevelInstanceTransform(inner, composed)
-    targetId = current.instanceOf.prototypeLevelId
+    targetId = current.instanceOf.prototype.target
   }
 
   return {
@@ -166,7 +166,7 @@ export function findSurvivingLinkedDependents(
   for (const candidate of queryNodes<LevelNode>(nodes, { type: 'level' })) {
     if (deletedIds.has(candidate.id) || !candidate.instanceOf) continue
     const seen = new Set<string>([candidate.id])
-    let targetId: string | undefined = candidate.instanceOf.prototypeLevelId
+    let targetId: string | undefined = candidate.instanceOf.prototype.target
     while (targetId) {
       if (deletedIds.has(targetId)) {
         dependents.push(candidate)
@@ -175,7 +175,7 @@ export function findSurvivingLinkedDependents(
       if (seen.has(targetId)) break
       seen.add(targetId)
       const target: AnyNode | undefined = nodes[targetId]
-      targetId = target?.type === 'level' ? target.instanceOf?.prototypeLevelId : undefined
+      targetId = isNode(target, LevelNode) ? target.instanceOf?.prototype.target : undefined
     }
   }
   return dependents

@@ -174,14 +174,14 @@ function levelSummary(nodes: SceneNodes, level: LevelNode) {
   for (const candidate of levelsOf(nodes)) {
     if (!candidate.instanceOf) continue
     const resolved = resolveLinkedLevelPrototype(nodes, candidate)
-    if ((resolved?.prototype.id ?? candidate.instanceOf.prototypeLevelId) === level.id) {
+    if ((resolved?.prototype.id ?? candidate.instanceOf.prototype.target) === level.id) {
       linkedInstanceCount += 1
     }
   }
   const linkedNote = level.instanceOf
     ? resolvedLink
       ? `Linked instance of prototype ${resolvedLink.prototype.id} (rotationDeg=${resolvedLink.rotationDeg}, mirrorAxis=${resolvedLink.mirrorAxis}). Structural counts reflect the prototype; call detach_level_instance({ levelId: '${level.id}' }) to customize this floor independently.`
-      : `Linked instance referencing ${level.instanceOf.prototypeLevelId} (prototype could not be resolved in this building).`
+      : `Linked instance referencing ${level.instanceOf.prototype.target} (prototype could not be resolved in this building).`
     : undefined
   return {
     levelId: level.id,

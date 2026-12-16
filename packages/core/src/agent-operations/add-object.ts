@@ -16,8 +16,10 @@ import {
 } from '../lib/geometry-script-node'
 import { geometryRestingHeight, resettledPosition } from '../lib/geometry-surfaces'
 import { area, intersection, union } from '../lib/polygon-boolean'
+import { isNode } from '../runtime/node-queries'
 import {
   type AnyNode,
+  CeilingNode,
   type CompiledGeometryScript,
   type GeometryScriptLanguage,
   type GeometryScriptMount,
@@ -737,7 +739,7 @@ export function readableScript(
       refuse('not_authored', `${node.name || nodeId} has no surface script.`, { id: nodeId })
     return { id: node.id, type: 'slab', name: node.name, source: node.surfaceScript }
   }
-  if (node?.type === 'ceiling') {
+  if (isNode(node, CeilingNode)) {
     const source = ceilingSurfaceScript(node, nodes)
     if (!source)
       refuse('not_authored', `${node.name || nodeId} has no ceiling script.`, { id: nodeId })

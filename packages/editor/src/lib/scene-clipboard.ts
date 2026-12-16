@@ -2,12 +2,14 @@ import {
   AnyNode,
   type AnyNodeId,
   ancestorOfKind,
+  CeilingNode,
   collectionIdsOf,
   generateId,
   generateSceneMaterialId,
   getArtifactStore,
   isDerivedNode,
   isElementNode,
+  isNode,
   isNodeDuplicable,
   isStoreyContent,
   type LevelNode,
@@ -504,7 +506,7 @@ function artifactHashes(node: AnyNode): string[] {
   const sources =
     node.type === 'zone'
       ? [node.floor?.script, node.ceiling?.script]
-      : node.type === 'slab' || node.type === 'ceiling'
+      : node.type === 'slab' || isNode(node, CeilingNode)
         ? [node.surfaceScript]
         : node.type === 'wall'
           ? [node.finishScripts?.a, node.finishScripts?.b]

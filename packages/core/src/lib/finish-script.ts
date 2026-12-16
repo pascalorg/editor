@@ -1,11 +1,13 @@
-import type {
-  AnyNode,
-  CompiledGeometryScript,
-  GeometryScriptParamValue,
-  WallFaceScript,
-  WallNode,
-  ZoneFloorScript,
-  ZoneNode,
+import { isNode } from '../runtime/node-queries'
+import {
+  type AnyNode,
+  CeilingNode,
+  type CompiledGeometryScript,
+  type GeometryScriptParamValue,
+  type WallFaceScript,
+  type WallNode,
+  type ZoneFloorScript,
+  type ZoneNode,
 } from '../schema'
 import type { WallFace } from '../schema/nodes/wall'
 import { ceilingScriptInputs, ceilingScriptInputsKey } from './ceiling-surface'
@@ -45,7 +47,7 @@ function finishScriptsOf(node: AnyNode): (FinishScriptTarget & { script: FinishS
   }
   if (node.type === 'slab')
     return node.surfaceScript ? [{ nodeId: node.id, script: node.surfaceScript }] : []
-  if (node.type === 'ceiling')
+  if (isNode(node, CeilingNode))
     return node.surfaceScript
       ? [{ nodeId: node.id, surface: 'ceiling', script: node.surfaceScript }]
       : []
@@ -66,7 +68,7 @@ function currentInputs(
     const inputs = wallFaceScriptInputs(nodes, nodeId, face, script as WallFaceScript)
     return inputs && { inputs, key: wallFaceScriptInputsKey(inputs) }
   }
-  if (surface === 'ceiling' || nodes[nodeId]?.type === 'ceiling') {
+  if (surface === 'ceiling' || isNode(nodes[nodeId], CeilingNode)) {
     const inputs = ceilingScriptInputs(nodes, nodeId)
     return inputs && { inputs, key: ceilingScriptInputsKey(inputs) }
   }
@@ -184,7 +186,7 @@ export function finishScriptWrites(
           floor: { ...node.floor, script: script as ZoneFloorScript },
         })
       }
-    } else if (node.type === 'slab' || node.type === 'ceiling') {
+    } else if (node.type === 'slab' || isNode(node, CeilingNode)) {
       writes.set(node.id, { surfaceScript: script as ZoneFloorScript })
     } else if (node.type === 'wall' && target.face) {
       const earlier = writes.get(node.id) as Pick<WallNode, 'finishScripts'> | undefined

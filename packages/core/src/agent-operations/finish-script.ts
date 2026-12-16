@@ -3,7 +3,8 @@ import { ceilingScriptInputs } from '../lib/ceiling-surface'
 import type { FinishScriptInputs } from '../lib/finish-script'
 import { floorScriptInputs, slabSurfaceScriptInputs } from '../lib/floor-script'
 import { type WallFaceScriptExtent, wallFaceScriptInputs } from '../lib/wall-face-script'
-import type { CompiledGeometryScript, WallNode, ZoneNode } from '../schema'
+import { isNode } from '../runtime/node-queries'
+import { CeilingNode, type CompiledGeometryScript, type WallNode, type ZoneNode } from '../schema'
 import type { WallFace } from '../schema/nodes/wall'
 import { applySceneChanges } from './apply-changes'
 import { setCeilingSurfaceScript, setRoomCeilingScript } from './room-ceiling-script'
@@ -21,6 +22,8 @@ export type SetFinishScriptInput = {
   toHeight?: number
   remove?: true
 }
+
+const CEILING_KIND = CeilingNode.shape.type.unwrap().value
 
 /** One surface a finish script builds on, with what its module is compiled for. */
 export type FinishScriptBuild = {
@@ -179,7 +182,7 @@ export function planFinishScript(nodes: SceneNodes, input: SetFinishScriptInput)
     }
   }
 
-  if (target.type === 'ceiling') {
+  if (isNode(target, CeilingNode)) {
     if (input.toHeight !== undefined)
       refuse('invalid_height', 'toHeight is for wall finishes: nothing was changed.')
     if (input.remove) return { kind: 'ceiling', name, builds: [], removals: [], skipped: [] }
@@ -319,7 +322,7 @@ export function setFinishScript(
                 (current: SceneNodes) =>
                   setSlabSurfaceScript(current, { slabId: target, remove: true }, context),
               ]
-            : plan.kind === 'ceiling'
+            : plan.kind === CEILING_KIND
               ? [
                   (current: SceneNodes) =>
                     setCeilingSurfaceScript(current, { ceilingId: target, remove: true }, context),
@@ -383,7 +386,7 @@ export function setFinishScript(
         { zoneId: build.nodeId, compiled, inputs: build.inputs as never },
         context,
       )
-    if (plan.kind === 'ceiling')
+    if (plan.kind === CEILING_KIND)
       return setCeilingSurfaceScript(
         current,
         { ceilingId: build.nodeId, compiled, inputs: build.inputs as never },
@@ -413,7 +416,7 @@ export function setFinishScript(
           ? `${plan.name}'s ceiling`
           : plan.kind === 'slab'
             ? `the top of ${plan.name}`
-            : plan.kind === 'ceiling'
+            : plan.kind === CEILING_KIND
               ? `the underside of ${plan.name}`
               : `${plan.name}'s face ${side(input.face!)}`
   return {

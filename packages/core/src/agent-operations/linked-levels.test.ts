@@ -191,12 +191,12 @@ describe('linked levels, mega-structure bounds, and copy-on-write detach', () =>
     expect(firstLinked.children).toEqual([])
     expect(firstLinked.name).toBe('Tower Floor 1')
     expect(firstLinked.instanceOf).toEqual({
-      prototypeLevelId: 'level_p0',
+      prototype: { target: 'level_p0' },
       rotationDeg: 2,
       mirrorAxis: 'x',
     })
     expect(secondLinked.instanceOf).toEqual({
-      prototypeLevelId: 'level_p0',
+      prototype: { target: 'level_p0' },
       rotationDeg: 4,
       mirrorAxis: 'none',
     })
@@ -278,7 +278,7 @@ describe('linked levels, mega-structure bounds, and copy-on-write detach', () =>
     const linked2 = after2[step2.result.newLevelId as string] as LevelNode
     // Outer R(45)*M(x) composed with inner R(90)*M(x) = R(45 - 90)*I = R(315), mirrorAxis: 'none'
     expect(linked2.instanceOf).toEqual({
-      prototypeLevelId: 'level_p0',
+      prototype: { target: 'level_p0' },
       rotationDeg: 315,
       mirrorAxis: 'none',
     })
@@ -304,7 +304,7 @@ describe('linked levels, mega-structure bounds, and copy-on-write detach', () =>
       id: 'level_bad',
       parentId: otherBuilding.id,
       level: 0,
-      instanceOf: { prototypeLevelId: 'level_p0', rotationDeg: 0, mirrorAxis: 'none' },
+      instanceOf: { prototype: { target: 'level_p0' }, rotationDeg: 0, mirrorAxis: 'none' },
     })
     const withCross: SceneNodes = {
       ...base,
@@ -341,7 +341,7 @@ describe('linked levels, mega-structure bounds, and copy-on-write detach', () =>
     expect(level1.children.length).toBeGreaterThan(0)
     // Sibling stays linked untouched
     expect(level2.instanceOf).toEqual({
-      prototypeLevelId: 'level_p0',
+      prototype: { target: 'level_p0' },
       rotationDeg: 180,
       mirrorAxis: 'x',
     })
@@ -407,7 +407,7 @@ describe('linked levels, mega-structure bounds, and copy-on-write detach', () =>
       ...after2,
       [link2Id]: {
         ...(after2[link2Id] as LevelNode),
-        instanceOf: { prototypeLevelId: link1Id, rotationDeg: 0, mirrorAxis: 'none' },
+        instanceOf: { prototype: { target: link1Id }, rotationDeg: 0, mirrorAxis: 'none' },
       },
     }
 

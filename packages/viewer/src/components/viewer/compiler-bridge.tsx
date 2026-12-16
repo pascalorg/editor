@@ -84,7 +84,7 @@ export function canCompileNode(node: AnyNode, engine?: ViewerEngine): boolean {
     useScene.document
       .byKind('level')
       .some(
-        (level) => level.type === 'level' && level.instanceOf?.prototypeLevelId === node.parentId,
+        (level) => level.type === 'level' && level.instanceOf?.prototype.target === node.parentId,
       )
   )
     return false

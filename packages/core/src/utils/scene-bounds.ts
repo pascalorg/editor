@@ -1,6 +1,14 @@
 import { turnPlanPoint, yawOf } from '../lib/building-footprint'
 import { resolveLinkedLevelPrototype, transformLinkedLevelPoint } from '../lib/level-instance'
-import type { AnyNode, AnyNodeId, LevelNode } from '../schema'
+import { isNode } from '../runtime/node-queries'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  BuildingNode,
+  CeilingNode,
+  LevelNode,
+  TreeNode,
+} from '../schema'
 import { isElementNode } from '../schema/element-classes'
 import { getLevelElevations } from '../services/storey'
 
@@ -95,7 +103,7 @@ export function computeSceneBoundsXZ(
   // rotated/mirrored footprints into world XZ without duplicating child nodes.
   const linkedLevels: LevelNode[] = []
   for (const node of list) {
-    if (node && typeof node === 'object' && node.type === 'level' && node.instanceOf) {
+    if (isNode(node, LevelNode) && node.instanceOf) {
       linkedLevels.push(node)
     }
   }
@@ -105,7 +113,7 @@ export function computeSceneBoundsXZ(
     const seen = new Set<string>()
     let cursor: AnyNode | undefined = node.parentId ? byId.get(node.parentId) : undefined
     while (cursor && !seen.has(cursor.id)) {
-      if (cursor.type === 'level') return cursor.id
+      if (isNode(cursor, LevelNode)) return cursor.id
       seen.add(cursor.id)
       cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined
     }
@@ -142,7 +150,7 @@ export function computeSceneBoundsXZ(
     const frame = frameOf(node.parentId ?? null)
     const owningLevelId = linkedLevels.length > 0 ? levelAncestorOf(node) : null
     const parentNode = node.parentId ? byId.get(node.parentId) : undefined
-    const directLevelChild = parentNode?.type === 'level' || parentNode?.type === 'ceiling'
+    const directLevelChild = isNode(parentNode, LevelNode) || isNode(parentNode, CeilingNode)
 
     // Wall / fence endpoints in level coordinates.
     const start = anyNode.start as unknown
@@ -354,11 +362,11 @@ export function computeSceneBounds3D(
 
   const elevations = getLevelElevations(record)
   for (const node of list) {
-    if (node.type === 'level') {
+    if (isNode(node, LevelNode)) {
       const info = elevations.get(node.id)
       if (!info) continue
       const building = info.buildingId ? record[info.buildingId as AnyNodeId] : undefined
-      const seatY = building?.type === 'building' ? building.position[1] : 0
+      const seatY = isNode(building, BuildingNode) ? building.position[1] : 0
       const base = seatY + info.baseY
       const resolvedProto = node.instanceOf ? resolveLinkedLevelPrototype(record, node) : null
       const effectiveHeight = node.height ?? resolvedProto?.prototype.height
@@ -372,7 +380,7 @@ export function computeSceneBounds3D(
         minY = Math.min(minY, base)
         maxY = Math.max(maxY, top)
       }
-    } else if (node.type === 'tree' && Array.isArray(node.position)) {
+    } else if (isNode(node, TreeNode) && Array.isArray(node.position)) {
       const base = node.position[1] ?? 0
       const h = typeof node.heightM === 'number' && Number.isFinite(node.heightM) ? node.heightM : 6
       minY = Math.min(minY, base)

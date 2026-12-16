@@ -1,5 +1,7 @@
 import { isAgentRefusal } from '../agent-tools/refusal'
-import type { ZoneNode } from '../schema'
+import { reconcileSceneStructure } from '../lib/structure-reconcile'
+import { isNode } from '../runtime/node-queries'
+import { WallNode, ZoneNode } from '../schema'
 import { getWallZoneSpans } from '../systems/wall/wall-finish'
 import { applySceneChanges, mergeSceneChanges } from './apply-changes'
 import {
@@ -23,6 +25,7 @@ export const createRooms: AgentOperation<CreateRoomsInput> = (nodes, input, cont
   const sets: SceneChanges[] = []
   const summaries: ReturnType<typeof createRoom>['result'][] = []
   const skipped: { index: number; name: string; code: string; message: string }[] = []
+  let scratchSeq = 0
   for (const [index, room] of input.rooms.entries()) {
     let outcome: ReturnType<typeof createRoom>
     try {
@@ -34,11 +37,17 @@ export const createRooms: AgentOperation<CreateRoomsInput> = (nodes, input, cont
     }
     const { changes, result } = outcome
     const next = applySceneChanges(workingNodes, changes)
-    // Only the planning copy needs this hint. The host will derive it on the committed
-    // zone, but a later room must already respect the name given to this enclosure.
-    const zone = next[result.zoneId]
-    if (!room.outdoor && zone?.type === 'zone' && !zone.autoFromWalls)
-      next[zone.id] = { ...zone, autoFromWalls: true }
+    // Reconcile the planning copy through the structure kernel so subsequent loop iterations
+    // see the host-derived enclosure hints (like autoFromWalls) without hand-authoring them.
+    if (!room.outdoor) {
+      const reconciled = reconcileSceneStructure({
+        nodes: next,
+        levelIds: [level.id],
+        mintId: (kind) => `${kind}_scratch_${scratchSeq++}`,
+      })
+      const derivedZone = reconciled.nodes[result.zoneId]
+      if (isNode(derivedZone, ZoneNode)) next[derivedZone.id] = derivedZone
+    }
     workingNodes = next
     sets.push(changes)
     summaries.push(result)
@@ -54,7 +63,7 @@ export const createRooms: AgentOperation<CreateRoomsInput> = (nodes, input, cont
   })
   const changes = mergeSceneChanges(sets)
   const newWalls = new Set(
-    changes.create.flatMap(({ node }) => (node.type === 'wall' ? [node.id] : [])),
+    changes.create.flatMap(({ node }) => (isNode(node, WallNode) ? [node.id] : [])),
   )
   return {
     result: report(summaries),
@@ -62,7 +71,7 @@ export const createRooms: AgentOperation<CreateRoomsInput> = (nodes, input, cont
     afterReconcile(derived) {
       const zones = summaries
         .map(({ zoneId }) => derived[zoneId])
-        .filter((zone): zone is ZoneNode => zone?.type === 'zone' && zone.hasCeiling !== false)
+        .filter((zone): zone is ZoneNode => isNode(zone, ZoneNode) && zone.hasCeiling !== false)
       const doorIds = summaries.flatMap((room) => room.doorIds)
       const update = roomDoorUpdates(derived, doorIds, (wall, door) => {
         // With separate calls the first room established an outside before its neighbour

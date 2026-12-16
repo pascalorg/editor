@@ -1,6 +1,14 @@
 import { refuse } from '../agent-tools/refusal'
 import { getRunSpans } from '../lib/cabinet-spans'
-import type { AnyNode, CabinetModuleNode, WallNode } from '../schema'
+import { isNode } from '../runtime/node-queries'
+import {
+  type AnyNode,
+  CabinetModuleNode,
+  CabinetNode,
+  ItemNode,
+  LevelNode,
+  type WallNode,
+} from '../schema'
 import { runLocalToPlan } from '../systems/cabinet/run-coordinates'
 import { getWallFaceOffsets } from '../systems/wall/wall-frame'
 import { inspectItemPlanFootprint, itemNodePlanCorners } from './door-clearance'
@@ -31,7 +39,7 @@ function ancestors(nodes: SceneNodes, id: string): AnyNode[] {
     const parent = nodes[parentId]
     if (!parent) break
     chain.push(parent)
-    if (parent.type === 'level') return chain
+    if (isNode(parent, LevelNode)) return chain
     parentId = parent.parentId
   }
   return refuse('target_frame_unsupported', `${id} has missing or cyclic level ancestry.`, {
@@ -56,7 +64,7 @@ function targetAncestors(nodes: SceneNodes, id: string, levelId: string): AnyNod
 /** Keep oriented corners: an enclosing AABB can cross a diagonal wall behind the fixture. */
 export function fixtureTarget(nodes: SceneNodes, id: string, levelId: string): DressTarget {
   const item = nodes[id]
-  if (item?.type !== 'item')
+  if (!isNode(item, ItemNode))
     refuse('target_not_found', `${id} is not an item in the scene: nothing was changed.`, {
       target: id,
     })
@@ -64,7 +72,7 @@ export function fixtureTarget(nodes: SceneNodes, id: string, levelId: string): D
   for (const parent of chain)
     if (
       !['item', 'slab', 'ceiling'].includes(parent.type) ||
-      (parent.type === 'item' &&
+      (isNode(parent, ItemNode) &&
         (parent.rotation[0] !== 0 ||
           parent.rotation[2] !== 0 ||
           parent.scale.some((scale) => scale !== 1)))
@@ -101,7 +109,7 @@ export function fixtureTarget(nodes: SceneNodes, id: string, levelId: string): D
 /** Native contiguous module spans preserve worktop steps, depth changes and gaps. */
 export function runTargets(nodes: SceneNodes, id: string, levelId: string): DressTarget[] {
   const run = nodes[id]
-  if (run?.type !== 'cabinet')
+  if (!isNode(run, CabinetNode))
     refuse('target_not_found', `${id} is not a cabinet run in the scene: nothing was changed.`, {
       target: id,
     })
@@ -116,7 +124,7 @@ export function runTargets(nodes: SceneNodes, id: string, levelId: string): Dres
   let position = run.position
   let rotation = run.rotation
   for (const parent of targetAncestors(nodes, id, levelId)) {
-    if (parent.type !== 'cabinet' && parent.type !== 'cabinet-module')
+    if (!isNode(parent, CabinetNode) && !isNode(parent, CabinetModuleNode))
       refuse('target_frame_unsupported', `${id} has an unsupported cabinet host ${parent.id}.`, {
         target: id,
       })
@@ -125,7 +133,7 @@ export function runTargets(nodes: SceneNodes, id: string, levelId: string): Dres
   }
   const modules = run.children
     .map((child) => nodes[child])
-    .filter((node): node is CabinetModuleNode => node?.type === 'cabinet-module')
+    .filter((node): node is CabinetModuleNode => isNode(node, CabinetModuleNode))
   const spans = getRunSpans(modules, { runTier: run.runTier }).filter((span) => span.hasCountertop)
   if (!spans.length)
     refuse('invalid_layer', `${run.name || id} has no base modules to dress.`, {

@@ -633,6 +633,13 @@ export const VOCABULARY: VocabularyRow[] = [
     archicad: 'Elevation',
   },
   {
+    concept: 'Linked storey prototype reference',
+    pascal: 'level.instanceOf',
+    area: 'spatial',
+    status: 'adopted',
+    why: 'Uses the shared Reference schema to link a storey instance to its prototype level with optional plan rotation and mirror axis.',
+  },
+  {
     concept: 'Grid axis start',
     pascal: 'structural-grid.start',
     area: 'spatial',

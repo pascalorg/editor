@@ -1,6 +1,9 @@
 import { nodeRegistry } from '../registry/registry'
+import { isNode } from '../runtime/node-queries'
 import type { AnyNode } from '../schema'
-import type { RoofNode } from '../schema/nodes/roof'
+import { ChimneyNode } from '../schema/nodes/chimney'
+import { DormerNode } from '../schema/nodes/dormer'
+import { RoofNode } from '../schema/nodes/roof'
 import {
   getBarrelRoofFaces,
   getGlazedRoofFaces,
@@ -12,9 +15,10 @@ import {
   getSegmentSlopeFrame,
   hasSegmentMaterialOverride,
   isBandedShedSegment,
-  type RoofSegmentNode,
+  RoofSegmentNode,
 } from '../schema/nodes/roof-segment'
 import { getRoofModuleFaces, getRoofShapeRatios } from '../schema/nodes/roof-segment-shape'
+import { SkylightNode } from '../schema/nodes/skylight'
 import { triangulatePlanPolygon } from './earcut'
 import { roofSegmentFrame } from './roof-frame'
 import { clipRoofTrianglesByTrim, getRoofSegmentTrimCuts } from './roof-outline'
@@ -75,17 +79,19 @@ const plan = (p: Vec3): [number, number] => [p[0], p[2]]
 const cross2 = (a: PlanPoint, b: PlanPoint, c: PlanPoint) =>
   (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
 
+const ROOF_SUPPORT_KIND = RoofNode.shape.type.unwrap().value
+
 function validRoof(roof: RoofNode, nodes: Scene): boolean {
   return (
-    roof?.type === 'roof' && nodes?.[roof.id]?.type === 'roof' && nodes[roof.id]?.id === roof.id
+    isNode(roof, RoofNode) && isNode(nodes?.[roof.id], RoofNode) && nodes[roof.id]?.id === roof.id
   )
 }
 function validHost(roof: RoofNode, segment: RoofSegmentNode, nodes: Scene): boolean {
-  if (!validRoof(roof, nodes) || segment?.type !== 'roof-segment') return false
+  if (!validRoof(roof, nodes) || !isNode(segment, RoofSegmentNode)) return false
   const stored = nodes[segment.id]
   const storedRoof = nodes[roof.id] as RoofNode
   return (
-    stored?.type === 'roof-segment' &&
+    isNode(stored, RoofSegmentNode) &&
     stored.id === segment.id &&
     stored.parentId === roof.id &&
     segment.parentId === roof.id &&
@@ -323,7 +329,7 @@ function boxPlanes(center: Vec3, axes: [Vec3, Vec3, Vec3], half: Vec3): PlaneTes
   )
 }
 function nativeCutPlanes(child: AnyNode, segment: RoofSegmentNode): PlaneTest[] | null {
-  if (child.type === 'dormer') {
+  if (isNode(child, DormerNode)) {
     const { width, depth, height: wallHeight, roofHeight, position, rotation } = child
     if (
       ![width, depth, wallHeight, roofHeight, child.wallSkirtHeight, ...position, rotation].every(
@@ -351,7 +357,7 @@ function nativeCutPlanes(child: AnyNode, segment: RoofSegmentNode): PlaneTest[] 
       [Math.max(0.05, width - 0.1) / 2, (high - low) / 2, Math.max(0.05, depth - 0.1) / 2],
     )
   }
-  if (child.type !== 'skylight') return null
+  if (!isNode(child, SkylightNode)) return null
   if (
     ![
       ...child.position,
@@ -413,10 +419,10 @@ function accessoryGuard(
   if (!receivesAccessoryCuts(segment)) return
   for (const id of segment.children) {
     const child = nodes[id]
-    if (!child || child.metadata?.isTransient || child.type === 'chimney') continue
+    if (!child || child.metadata?.isTransient || isNode(child, ChimneyNode)) continue
     const capability = nodeRegistry.get(child.type)?.capabilities?.roofAccessory
     if (capability?.cutScope === 'wall') continue
-    if (child.type === 'dormer' || child.type === 'skylight') {
+    if (isNode(child, DormerNode) || isNode(child, SkylightNode)) {
       let planes: PlaneTest[] | null
       try {
         planes = nativeCutPlanes(child, segment)
@@ -439,15 +445,17 @@ function accessoryGuard(
 }
 
 function overlapEntry(roof: RoofNode, segment: RoofSegmentNode, nodes: Scene) {
-  const support = roof.support?.kind === 'roof' ? nodes[roof.support.roofSegmentId] : undefined
+  const support =
+    roof.support?.kind === ROOF_SUPPORT_KIND ? nodes[roof.support.roofSegmentId] : undefined
   return {
     roofId: roof.id,
     segmentId: segment.id,
     roofType: segment.roofType,
     width: segment.width,
     depth: segment.depth,
-    supportRoofId: support?.type === 'roof-segment' ? (support.parentId ?? undefined) : undefined,
-    supportRoofSegmentId: roof.support?.kind === 'roof' ? roof.support.roofSegmentId : undefined,
+    supportRoofId: isNode(support, RoofSegmentNode) ? (support.parentId ?? undefined) : undefined,
+    supportRoofSegmentId:
+      roof.support?.kind === ROOF_SUPPORT_KIND ? roof.support.roofSegmentId : undefined,
   }
 }
 function siblingEntries(
@@ -457,17 +465,17 @@ function siblingEntries(
   const parent = roof.parentId ? nodes[roof.parentId] : undefined
   const ids =
     parent && 'children' in parent && Array.isArray(parent.children)
-      ? parent.children.filter((id) => nodes[id]?.type === 'roof')
+      ? parent.children.filter((id) => isNode(nodes[id], RoofNode))
       : [roof.id]
   if (!ids.includes(roof.id)) ids.push(roof.id)
   return ids.flatMap((id) => {
     const owner = nodes[id]
-    if (owner?.type !== 'roof') return []
+    if (!isNode(owner, RoofNode)) return []
     return owner.children.flatMap((id) => {
       const child = nodes[id]
       // Native cutter dispatch follows these references, not the child's parent field.
       // Requested hosts and picker candidates still require reciprocal membership.
-      return child?.type === 'roof-segment' ? [{ roof: owner, segment: child }] : []
+      return isNode(child, RoofSegmentNode) ? [{ roof: owner, segment: child }] : []
     })
   })
 }
@@ -661,7 +669,7 @@ export function pickRoofCoveringSeat(
   const candidates = roof.children
     .flatMap((id, order) => {
       const segment = nodes[id]
-      if (segment?.type !== 'roof-segment' || !validHost(roof, segment, nodes)) return []
+      if (!isNode(segment, RoofSegmentNode) || !validHost(roof, segment, nodes)) return []
       const frame = roofSegmentFrame(roof, segment)
       const seat = seatAt(
         segment,

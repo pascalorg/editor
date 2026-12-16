@@ -28,7 +28,7 @@ export const listLevels: AgentOperation = (nodes, _input, context) => {
   for (const level of allLevels) {
     if (!level.instanceOf) continue
     const resolved = resolveLinkedLevelPrototype(nodes, level)
-    const protoId = resolved?.prototype.id ?? level.instanceOf.prototypeLevelId
+    const protoId = resolved?.prototype.id ?? level.instanceOf.prototype.target
     linkedInstanceCounts.set(protoId, (linkedInstanceCounts.get(protoId) ?? 0) + 1)
   }
 
