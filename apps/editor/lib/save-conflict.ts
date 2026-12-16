@@ -147,6 +147,25 @@ export function createWriteQueue(): <T>(write: () => Promise<T>) => Promise<T> {
 }
 
 /**
+ * Marks queued saves stale. A save waits in the queue with the graph it was asked for; if the
+ * editor's scene is replaced meanwhile (a live graph from another session) or a newer graph is sent
+ * past the queue (the unload flush), sending it would write that older graph over the newer one.
+ * `mark` returns whether nothing has superseded it since.
+ */
+export function createSaveSupersession() {
+  let epoch = 0
+  return {
+    supersede() {
+      epoch++
+    },
+    mark(): () => boolean {
+      const at = epoch
+      return () => epoch === at
+    },
+  }
+}
+
+/**
  * Reload after a conflict is a full page load. A client refresh (`router.refresh()`) keeps the
  * editor mounted with the version it loaded, so its next save was refused again and the prompt
  * came back.

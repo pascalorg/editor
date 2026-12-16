@@ -3,8 +3,7 @@
 // Node registry bootstrap is loaded once at the root via
 // `<ClientBootstrap>` in `app/layout.tsx` — no per-page side-effect
 // import here.
-import { type MessageDescriptor, usePascalI18n } from '@pascal-app/core'
-import { NewerSceneVersionError } from '@pascal-app/core/scene-migrations'
+import { type MessageDescriptor, usePascalI18n, useScene } from '@pascal-app/core'
 import {
   applySceneGraphToEditor,
   Editor,
@@ -24,6 +23,7 @@ import { useLocalArtifactStore } from '@/lib/local-artifact-store'
 import {
   conflictVersionOf,
   createSaveConflictTracker,
+  createSaveSupersession,
   createWriteQueue,
   reloadEditor,
   sendRename,
@@ -217,6 +217,7 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
   // it stored: sent side by side, both carry the same `If-Match`, and the one that lands second is
   // refused by the editor's own write, which would raise the conflict prompt for nothing.
   const [oneWriteAtATime] = useState(createWriteQueue)
+  const [queuedSaves] = useState(createSaveSupersession)
   // A rename refused while the editor was behind: sent again once the live feed brings the write
   // that won (the prompt then closes), unless a newer rename started meanwhile.
   const pendingRenameRef = useRef<{ name: string; rename: number } | null>(null)
@@ -369,10 +370,19 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
     (
       scene: import('@pascal-app/core/document').SerializedScene,
       options?: { keepalive?: boolean },
-    ) =>
-      // The unload flush goes at once: the page is leaving and cannot wait its turn.
-      options?.keepalive ? saveScene(scene, options) : oneWriteAtATime(() => saveScene(scene)),
-    [saveScene, oneWriteAtATime],
+    ) => {
+      if (options?.keepalive) {
+        // The unload flush goes at once (the page is leaving and cannot wait its turn) with the
+        // latest graph: saves still queued hold older ones, and must not follow it.
+        queuedSaves.supersede()
+        return saveScene(scene, options)
+      }
+      const current = queuedSaves.mark()
+      return oneWriteAtATime(async () => {
+        if (current()) await saveScene(scene)
+      })
+    },
+    [saveScene, oneWriteAtATime, queuedSaves],
   )
 
   useEffect(() => {
@@ -400,15 +410,17 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
       const previousSuppressUntil = suppressRemoteSaveUntilRef.current
       lastRemoteGraphJsonRef.current = sceneGraphSignature(payload.graph)
       suppressRemoteSaveUntilRef.current = Date.now() + 2500
-      // Only a scene from a newer Pascal is refused before anything changes. Any later failure
-      // leaves the new graph (at least partly) in the editor, so its version counts as shown and the
-      // next save does not raise the prompt for a write already on screen.
+      // A failure once the editor's scene was replaced (a new load, `hydrationId`) leaves the new
+      // graph, at least partly, in the editor: its version counts as shown, and the next save does
+      // not raise the prompt for a write already on screen. One before it (a scene from a newer
+      // Pascal, a graph that cannot be prepared) leaves the older scene, which is not shown.
       let partialError: unknown = null
+      const loadedBefore = useScene.getState().hydrationId
       const shown = conflictTracker.applyGraph(payload.version, () => {
         try {
           applySceneGraphToEditor(payload.graph)
         } catch (error) {
-          if (error instanceof NewerSceneVersionError) throw error
+          if (useScene.getState().hydrationId === loadedBefore) throw error
           partialError = error
         }
       })
@@ -425,6 +437,8 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
         return
       }
       serverNodeCountRef.current = nodeCount
+      // Saves queued before it hold the graph it replaced.
+      queuedSaves.supersede()
       setConflict(conflictTracker.open)
       setSaveError(
         partialError === null
@@ -448,7 +462,7 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
     })
 
     return () => source.close()
-  }, [meta.id, conflictTracker])
+  }, [meta.id, conflictTracker, queuedSaves])
 
   const handleThumb = useCallback(
     async (blob: Blob, cameraData: SnapshotCameraData) => {

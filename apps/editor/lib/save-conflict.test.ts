@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import {
   conflictVersionOf,
   createSaveConflictTracker,
+  createSaveSupersession,
   createWriteQueue,
   reloadEditor,
   sendRename,
@@ -293,4 +294,34 @@ test('a write that fails does not hold up the next one', async () => {
   await expect(failed).rejects.toThrow('offline')
   expect(await next).toBe('ok')
   expect(order).toEqual(['first', 'second'])
+})
+
+test('a queued save superseded while it waits (a live graph, the unload flush) is not sent', async () => {
+  const queue = createWriteQueue()
+  const saves = createSaveSupersession()
+  const sent: string[] = []
+  let release: () => void = () => {}
+  const running = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const save = (graph: string) => {
+    const current = saves.mark()
+    return queue(async () => {
+      if (!current()) return
+      sent.push(graph)
+      if (graph === 'first') await running
+    })
+  }
+  const first = save('first')
+  // The first save is on the wire (it starts once the queue reaches it).
+  await Promise.resolve()
+  await Promise.resolve()
+  expect(sent).toEqual(['first'])
+  const stale = save('older edit')
+  // While the first save is in flight, a newer graph replaces the editor's scene.
+  saves.supersede()
+  const fresh = save('after the live graph')
+  release()
+  await Promise.all([first, stale, fresh])
+  expect(sent).toEqual(['first', 'after the live graph'])
 })
