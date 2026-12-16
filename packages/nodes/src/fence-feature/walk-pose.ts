@@ -156,9 +156,14 @@ function followSaves(
   }
 }
 
+/** Gates a live preview took back from the walkthrough, until the preview ends. */
+const previewing = new Set<AnyNodeId>()
+
 /**
  * A live preview of a gate's angle (an inspector drag, a script) takes the gate back from the
- * walkthrough as a saved edit does: the preview is drawn, not the pose it would sit under.
+ * walkthrough as a saved edit does: the preview is drawn, not the pose it would sit under. When the
+ * preview ends (committed, cancelled, or back on the saved angle) the gate reports its leaves at
+ * rest where they now stand, so the walkthrough's collider follows.
  */
 function followOverrides(
   overrides: ReadonlyMap<string, Readonly<Record<string, unknown>>>,
@@ -169,7 +174,13 @@ function followOverrides(
     const override = overrides.get(id)
     if (override && override !== previous.get(id) && 'openAngle' in override) {
       releaseFenceGatePose(id)
+      previewing.add(id)
     }
+  }
+  for (const id of previewing) {
+    if ('openAngle' in (overrides.get(id) ?? {})) continue
+    previewing.delete(id)
+    reportAtRestLater(id)
   }
 }
 
@@ -236,4 +247,5 @@ export function resetFenceGatePoses() {
   poses.clear()
   swings.clear()
   settling.clear()
+  previewing.clear()
 }

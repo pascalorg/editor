@@ -310,6 +310,7 @@ describe('a fence gate in the walkthrough', () => {
     runFrames(50)
     expect(displayedFenceGateAngle(gate())).toBe(90)
 
+    const reports = settled.length
     useLiveNodeOverrides.getState().set(closedGate.id, { openAngle: 30 })
     try {
       // The pose gives way, as to a saved edit: the preview is what the gate is built at.
@@ -318,6 +319,10 @@ describe('a fence gate in the walkthrough', () => {
     } finally {
       useLiveNodeOverrides.getState().clearFields(closedGate.id, ['openAngle'])
     }
+    // Cancelled: the gate stands at its saved angle (closed), and says so once rebuilt there.
+    runFrames(5)
+    expect(settled.length).toBe(reports + 1)
+    expect(gatewayBlocked()).toBe(true)
   })
 
   test('a switch that moves nothing still reports the gate at rest', () => {
