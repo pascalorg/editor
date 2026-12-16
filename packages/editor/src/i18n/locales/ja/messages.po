@@ -47,6 +47,22 @@ msgstr "間取り図または写真を添付"
 msgid "app.assistant.buildAttachedPlan"
 msgstr "この間取り図を、部屋ごとにプロジェクトに作成してください。"
 
+# Source-Hash: ecfb95a130ae34be
+# Review: required
+# English: "Choose a model…"
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.chooseModel"
+msgstr "モデルを選択…"
+
+# Source-Hash: 5aefc66309769778
+# Review: required
+# English: "Choose a model above to start. Requests go to the provider it names."
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.chooseModelFirst"
+msgstr "始めるには上でモデルを選んでください。リクエストはそのモデルのプロバイダーに送られます。"
+
 # Source-Hash: da8d605b3cb444f1
 # Review: required
 # English: "Clear conversation"
@@ -55,13 +71,45 @@ msgstr "この間取り図を、部屋ごとにプロジェクトに作成して
 msgid "app.assistant.clearConversation"
 msgstr "会話を消去"
 
-# Source-Hash: d7d536c93327b08a
+# Source-Hash: 625d1b3fb68afef4
 # Review: required
-# English: "That image is over 8 MB; attach a smaller one."
+# English: "Switch to {model}? From your next request, this conversation, the project and any image you attach go to {provider}."
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.confirmProvider"
+msgstr "{model} に切り替えますか？次のリクエストから、この会話、プロジェクト、添付した画像は {provider} に送られます。"
+
+# Source-Hash: c0774c185060fc13
+# Review: required
+# English: "Cancel"
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.confirmProviderCancel"
+msgstr "キャンセル"
+
+# Source-Hash: a42e3a8ba6afa6c5
+# Review: required
+# English: "Switch"
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.confirmProviderSwitch"
+msgstr "切り替える"
+
+# Source-Hash: 889e139287152d38
+# Review: required
+# English: "That image is over 6 MB; attach a smaller one."
 #: apps/editor/components/assistant-panel.tsx
 #, fuzzy
 msgid "app.assistant.imageTooLarge"
-msgstr "画像が 8 MB を超えています。もっと小さい画像を添付してください。"
+msgstr "画像が 6 MB を超えています。もっと小さい画像を添付してください。"
+
+# Source-Hash: a159fcb5e39973fd
+# Review: required
+# English: "Attach a PNG, JPEG or WebP image."
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.imageType"
+msgstr "PNG、JPEG、WebP の画像を添付してください。"
 
 # Source-Hash: 64f017f18992a6c6
 # Review: required
@@ -79,6 +127,22 @@ msgstr "変更内容を説明すると、アシスタントがこのプロジェ
 msgid "app.assistant.model"
 msgstr "モデル"
 
+# Source-Hash: daa0d33e1fe99497
+# Review: required
+# English: "Couldn’t load the models, so the assistant can’t send anything yet."
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.modelsFailed"
+msgstr "モデルを読み込めなかったため、アシスタントはまだ何も送信できません。"
+
+# Source-Hash: 514c63428de25cfb
+# Review: required
+# English: "Try again"
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.modelsRetry"
+msgstr "再試行"
+
 # Source-Hash: 6804baa440b3fe0e
 # Review: required
 # English: "Ask the assistant to build or change something…"
@@ -95,13 +159,29 @@ msgstr "作成や変更をアシスタントに依頼…"
 msgid "app.assistant.removeImage"
 msgstr "画像を削除"
 
-# Source-Hash: c0926c827e22551d
+# Source-Hash: 9c6108ab397ffb8d
 # Review: required
-# English: "Couldn’t save your latest edits, so the request wasn’t sent. Try again."
+# English: "Couldn’t save your latest edits, so nothing was done. Try again."
 #: apps/editor/components/assistant-panel.tsx
 #, fuzzy
 msgid "app.assistant.saveFailed"
-msgstr "最新の編集を保存できなかったため、リクエストは送信されませんでした。もう一度お試しください。"
+msgstr "最新の編集を保存できなかったため、何も行われませんでした。もう一度お試しください。"
+
+# Source-Hash: 2bdb03424a9f7fc1
+# Review: required
+# English: "Autosave held back a change that would empty the project, so nothing was sent. Check the project, then try again."
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.saveFailedBlocked"
+msgstr "自動保存がプロジェクトを空にする変更を保留したため、何も送信されませんでした。プロジェクトを確認してから、もう一度お試しください。"
+
+# Source-Hash: 4828502cfb94251c
+# Review: required
+# English: "Close the version preview first: your latest edits are not saved while it is open."
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.saveFailedPreview"
+msgstr "先にバージョンプレビューを閉じてください。開いている間は最新の編集が保存されません。"
 
 # Source-Hash: 31d32c960114af1d
 # Review: required
@@ -207,6 +287,30 @@ msgstr "アシスタント"
 msgid "app.assistant.tryAnotherModel"
 msgstr "上のメニューから別のモデルを選んで、もう一度お試しください。"
 
+# Source-Hash: ff378137035a5cad
+# Review: required
+# English: "Its tools need Bun and the editor’s source tree, which this install (such as the Docker image) does not include. Set PASCAL_ASSISTANT_MCP_URL to a running Pascal MCP service to use it here."
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.unavailable.body"
+msgstr "このアシスタントのツールには Bun とエディターのソースツリーが必要ですが、このインストール（Docker イメージなど）には含まれていません。ここで使うには、PASCAL_ASSISTANT_MCP_URL に稼働中の Pascal MCP サービスを設定してください。"
+
+# Source-Hash: fcdd751523da724f
+# Review: required
+# English: "The assistant can’t run on this server"
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.unavailable.title"
+msgstr "このサーバーではアシスタントを実行できません"
+
+# Source-Hash: 7f3c8db6ac7ecfe4
+# Review: required
+# English: "Can’t undo: what the assistant changed has been edited since. Undo those edits first, or change it by hand."
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.undoConflict"
+msgstr "元に戻せません：アシスタントが変更した箇所がその後編集されています。先にその編集を元に戻すか、手動で変更してください。"
+
 # Source-Hash: 907dfb4cf4aa65aa
 # Review: required
 # English: "Undo failed."
@@ -214,14 +318,6 @@ msgstr "上のメニューから別のモデルを選んで、もう一度お試
 #, fuzzy
 msgid "app.assistant.undoFailed"
 msgstr "元に戻せませんでした。"
-
-# Source-Hash: 1671664280c38a14
-# Review: required
-# English: "Undo failed ({status})."
-#: apps/editor/components/assistant-panel.tsx
-#, fuzzy
-msgid "app.assistant.undoFailedStatus"
-msgstr "元に戻せませんでした（{status}）。"
 
 # Source-Hash: 7738348ddd51115b
 # Review: required
@@ -239,13 +335,21 @@ msgstr "最後の依頼による変更を元に戻す"
 msgid "app.assistant.undone"
 msgstr "最後の依頼による変更を元に戻しました。"
 
-# Source-Hash: 4a7608d3a80971b2
+# Source-Hash: a14086e087d1945a
 # Review: required
-# English: "The project could not be read."
+# English: "There is nothing left to undo."
 #: apps/editor/components/assistant-panel.tsx
 #, fuzzy
-msgid "app.assistant.undoUnreadable"
-msgstr "プロジェクトを読み込めませんでした。"
+msgid "app.assistant.undoNothing"
+msgstr "元に戻すものはもうありません。"
+
+# Source-Hash: a50acc718adcd190
+# Review: required
+# English: "The project changed while undoing, so nothing was undone. Try again."
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.undoRaced"
+msgstr "元に戻す途中でプロジェクトが変更されたため、何も元に戻されませんでした。もう一度お試しください。"
 
 # Source-Hash: 534540df302975a6
 # Review: required

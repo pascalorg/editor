@@ -532,7 +532,13 @@ export {
 } from './components/ui/snap-target-badge'
 // A wall's project wall types: new, edit, duplicate (the wall panel's Assembly).
 export { WallTypeMenu } from './components/ui/wall-type/wall-type-menu'
-export type { SaveStatus } from './hooks/use-auto-save'
+export {
+  type SaveFlush,
+  SaveFlushError,
+  type SaveFlushFailure,
+  type SaveFlushOptions,
+  type SaveStatus,
+} from './hooks/use-auto-save'
 // useDragAction is the React-side glue for the registry's DragAction
 // primitive. Public so registry-driven kinds (Phase 5+ Stage D ports)
 // can express their affordances declaratively in their own folder.

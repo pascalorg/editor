@@ -24,12 +24,36 @@ msgid "app.assistant.buildAttachedPlan"
 msgstr "Build this floor plan in the project, room by room."
 
 #: apps/editor/components/assistant-panel.tsx
+msgid "app.assistant.chooseModel"
+msgstr "Choose a model…"
+
+#: apps/editor/components/assistant-panel.tsx
+msgid "app.assistant.chooseModelFirst"
+msgstr "Choose a model above to start. Requests go to the provider it names."
+
+#: apps/editor/components/assistant-panel.tsx
 msgid "app.assistant.clearConversation"
 msgstr "Clear conversation"
 
 #: apps/editor/components/assistant-panel.tsx
+msgid "app.assistant.confirmProvider"
+msgstr "Switch to {model}? From your next request, this conversation, the project and any image you attach go to {provider}."
+
+#: apps/editor/components/assistant-panel.tsx
+msgid "app.assistant.confirmProviderCancel"
+msgstr "Cancel"
+
+#: apps/editor/components/assistant-panel.tsx
+msgid "app.assistant.confirmProviderSwitch"
+msgstr "Switch"
+
+#: apps/editor/components/assistant-panel.tsx
 msgid "app.assistant.imageTooLarge"
-msgstr "That image is over 8 MB; attach a smaller one."
+msgstr "That image is over 6 MB; attach a smaller one."
+
+#: apps/editor/components/assistant-panel.tsx
+msgid "app.assistant.imageType"
+msgstr "Attach a PNG, JPEG or WebP image."
 
 #: apps/editor/components/assistant-panel.tsx
 msgid "app.assistant.intro"
@@ -38,6 +62,14 @@ msgstr "Describe a change and the assistant builds it in this project. Changes s
 #: apps/editor/components/assistant-panel.tsx
 msgid "app.assistant.model"
 msgstr "Model"
+
+#: apps/editor/components/assistant-panel.tsx
+msgid "app.assistant.modelsFailed"
+msgstr "Couldn’t load the models, so the assistant can’t send anything yet."
+
+#: apps/editor/components/assistant-panel.tsx
+msgid "app.assistant.modelsRetry"
+msgstr "Try again"
 
 #: apps/editor/components/assistant-panel.tsx
 msgid "app.assistant.placeholder"
@@ -49,7 +81,15 @@ msgstr "Remove image"
 
 #: apps/editor/components/assistant-panel.tsx
 msgid "app.assistant.saveFailed"
-msgstr "Couldn’t save your latest edits, so the request wasn’t sent. Try again."
+msgstr "Couldn’t save your latest edits, so nothing was done. Try again."
+
+#: apps/editor/components/assistant-panel.tsx
+msgid "app.assistant.saveFailedBlocked"
+msgstr "Autosave held back a change that would empty the project, so nothing was sent. Check the project, then try again."
+
+#: apps/editor/components/assistant-panel.tsx
+msgid "app.assistant.saveFailedPreview"
+msgstr "Close the version preview first: your latest edits are not saved while it is open."
 
 #: apps/editor/components/assistant-panel.tsx
 msgid "app.assistant.send"
@@ -104,12 +144,20 @@ msgid "app.assistant.tryAnotherModel"
 msgstr "You can pick another model from the menu above and try again."
 
 #: apps/editor/components/assistant-panel.tsx
-msgid "app.assistant.undoFailed"
-msgstr "Undo failed."
+msgid "app.assistant.unavailable.body"
+msgstr "Its tools need Bun and the editor’s source tree, which this install (such as the Docker image) does not include. Set PASCAL_ASSISTANT_MCP_URL to a running Pascal MCP service to use it here."
 
 #: apps/editor/components/assistant-panel.tsx
-msgid "app.assistant.undoFailedStatus"
-msgstr "Undo failed ({status})."
+msgid "app.assistant.unavailable.title"
+msgstr "The assistant can’t run on this server"
+
+#: apps/editor/components/assistant-panel.tsx
+msgid "app.assistant.undoConflict"
+msgstr "Can’t undo: what the assistant changed has been edited since. Undo those edits first, or change it by hand."
+
+#: apps/editor/components/assistant-panel.tsx
+msgid "app.assistant.undoFailed"
+msgstr "Undo failed."
 
 #: apps/editor/components/assistant-panel.tsx
 msgid "app.assistant.undoLastRequest"
@@ -120,8 +168,12 @@ msgid "app.assistant.undone"
 msgstr "The last request’s changes were undone."
 
 #: apps/editor/components/assistant-panel.tsx
-msgid "app.assistant.undoUnreadable"
-msgstr "The project could not be read."
+msgid "app.assistant.undoNothing"
+msgstr "There is nothing left to undo."
+
+#: apps/editor/components/assistant-panel.tsx
+msgid "app.assistant.undoRaced"
+msgstr "The project changed while undoing, so nothing was undone. Try again."
 
 #: apps/editor/components/build-tab.tsx
 msgid "app.buildTab.addGate"

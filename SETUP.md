@@ -41,8 +41,10 @@ cp .env.example .env
 | `PASCAL_ALLOWED_ASSET_ORIGINS` | No | Comma-separated origins. For scene asset URLs (`scan.url`, `guide.url`, `item.asset.src`, material textures/maps) the list narrows `https:` origins only; `http:` scene assets are accepted only on `localhost`/`127.0.0.1`, regardless of the list. The MCP server's `safeFetch` applies the list to both `http:` and `https:`, subject to its own SSRF checks. Unset or empty allows any `https:` origin; a value with no valid entry rejects every origin the list applies to. Matching is exact (scheme, hostname and port, no subdomains or paths); wildcards aren't supported and credentials in an entry are dropped. See `packages/mcp/README.md`, "Security notes". |
 | `PASCAL_DATA_DIR` | No | Directory holding `pascal.db` and artifacts (default: `~/.pascal/data`). |
 | `AI_GATEWAY_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY` | For the Assistant tab | A key for any one provider enables the in-editor assistant; its model picker lists every provider with a key. A running local [Ollama](https://ollama.com) (`OLLAMA_BASE_URL`, default `http://127.0.0.1:11434`) adds its models without a key. |
-| `PASCAL_ASSISTANT_MODEL` | No | Default assistant model as `<provider>:<model>`, e.g. `google:auto`, which spreads requests across the free Gemini Flash models. |
+| `PASCAL_ASSISTANT_MODEL` | No | The model listed first in the Assistant tab's picker, as `<provider>:<model>`, e.g. `google:auto`, which spreads requests across the free Gemini Flash models. Each viewer still picks a model; the server never picks one for them. |
 | `PASCAL_ASSISTANT_MODELS` | No | Extra picker entries, comma separated, in the same form. |
+| `PASCAL_ASSISTANT_MCP_URL`, `PASCAL_ASSISTANT_MCP_TOKEN` | No | A running Pascal MCP service (`pascal-mcp --http`) and its bearer token for the assistant's tools. Unset, the editor starts its own sidecar from `apps/editor/scripts/assistant-mcp-server.ts`, which needs Bun and the source tree: the Docker image and the portable runtime have neither, so there the Assistant tab says it cannot run unless this is set. |
+| `PASCAL_BUN_PATH` | No | The Bun executable for that sidecar (default: `bun` on the `PATH`). |
 
 Local development and the official hosted editor work without any environment variables.
 

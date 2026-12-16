@@ -4,15 +4,21 @@ import {
   isStepCount,
   streamText,
   toUIMessageStream,
-  type UIMessage,
 } from 'ai'
+import { listAssistantModels, resolveAssistantModel } from '@/lib/assistant-models'
 import {
-  defaultAssistantModel,
-  listAssistantModels,
-  resolveAssistantModel,
-} from '@/lib/assistant-models'
-import { openAssistantSession, runExclusive } from '@/lib/assistant-session'
+  AssistantRequestError,
+  type AssistantRequest,
+  parseAssistantRequest,
+  readJsonBody,
+} from '@/lib/assistant-request'
+import {
+  assistantAvailability,
+  openAssistantSession,
+  runExclusive,
+} from '@/lib/assistant-session'
 import { releasedWhenDone } from '@/lib/assistant-stream'
+import { rememberTurn } from '@/lib/assistant-undo'
 import {
   guardSceneApiRequest,
   sceneApiJson,
@@ -63,29 +69,64 @@ export function OPTIONS(request: Request) {
   return sceneApiPreflight(request)
 }
 
-/** The models the assistant can use here, for the panel's picker. */
+const NOT_AVAILABLE = {
+  error: 'assistant_unavailable',
+  message:
+    'This server cannot run the assistant’s tools: it needs Bun and the editor’s source tree, or PASCAL_ASSISTANT_MCP_URL pointing at a running Pascal MCP service.',
+}
+
+/**
+ * The models the assistant can use here, for the panel's picker, or why it cannot run here.
+ * No model is chosen for the viewer: the panel sends the one they pick.
+ */
 export async function GET(request: Request) {
   const guard = guardSceneApiRequest(request)
   if (guard) return guard
-  const models = await listAssistantModels()
-  return sceneApiJson(request, { models, defaultModel: defaultAssistantModel(models) })
+  const availability = assistantAvailability()
+  if (!availability.ok) {
+    return sceneApiJson(request, { available: false, reason: availability.reason, models: [] })
+  }
+  return sceneApiJson(request, { available: true, models: await listAssistantModels() })
 }
 
 export async function POST(request: Request, { params }: RouteParams) {
   const guard = guardSceneApiRequest(request)
   if (guard) return guard
 
-  const { messages, model: requestedModel } = (await request.json()) as {
-    messages: UIMessage[]
-    model?: string
+  let input: AssistantRequest
+  try {
+    input = parseAssistantRequest(await readJsonBody(request))
+  } catch (error) {
+    if (!(error instanceof AssistantRequestError)) throw error
+    return sceneApiJson(
+      request,
+      { error: error.code, message: error.message },
+      { status: error.status },
+    )
   }
-  const modelId = requestedModel || defaultAssistantModel(await listAssistantModels())
-  if (!modelId) return sceneApiJson(request, NOT_CONFIGURED, { status: 503 })
-  const model = resolveAssistantModel(modelId)
+  if (!assistantAvailability().ok) return sceneApiJson(request, NOT_AVAILABLE, { status: 503 })
+
+  // Only the model the viewer picked, and only one this server offers: never a stand-in, so a
+  // conversation meant for a local model cannot end up with a hosted provider.
+  const models = await listAssistantModels()
+  if (models.length === 0) return sceneApiJson(request, NOT_CONFIGURED, { status: 503 })
+  if (!input.model) {
+    return sceneApiJson(
+      request,
+      { error: 'model_required', message: 'Choose a model for the assistant.' },
+      { status: 400 },
+    )
+  }
+  const model = models.some((option) => option.id === input.model)
+    ? resolveAssistantModel(input.model)
+    : null
   if (!model) {
     return sceneApiJson(
       request,
-      { error: 'model_unavailable', message: `The model ${modelId} is not set up on this server.` },
+      {
+        error: 'model_unavailable',
+        message: `The model ${input.model} is not available on this server now. Choose another.`,
+      },
       { status: 400 },
     )
   }
@@ -102,10 +143,14 @@ export async function POST(request: Request, { params }: RouteParams) {
   const turnDone = new Promise<void>((resolve) => {
     releaseTurn = resolve
   })
+  // The project as the turn found it, read inside the lock, so undo can take back this turn's
+  // changes and nothing else.
+  let before: Record<string, unknown> | null = null
   const session = await new Promise<Awaited<ReturnType<typeof openAssistantSession>>>(
     (resolve, reject) => {
       void runExclusive(async () => {
         try {
+          before = ((await operations.loadStoredScene(id))?.graph ?? null) as typeof before
           resolve(await openAssistantSession(id))
         } catch (error) {
           reject(error)
@@ -123,7 +168,18 @@ export async function POST(request: Request, { params }: RouteParams) {
   const finish = () => {
     if (finished) return
     finished = true
-    void session.close().finally(releaseTurn)
+    // Still inside the lock: record what the turn left, then let the next turn in.
+    void (async () => {
+      try {
+        const after = (await operations.loadStoredScene(id))?.graph as
+          | Record<string, unknown>
+          | undefined
+        if (before && after) rememberTurn(id, { chatId: input.chatId, before, after })
+      } catch (error) {
+        console.warn('[assistant] could not record the turn for undo', error)
+      }
+      await session.close()
+    })().finally(releaseTurn)
   }
   request.signal.addEventListener('abort', finish, { once: true })
 
@@ -133,7 +189,7 @@ export async function POST(request: Request, { params }: RouteParams) {
       instructions: session.guide
         ? `${EDITOR_INSTRUCTIONS}\n\n# Pascal agent guide\n\n${session.guide}`
         : EDITOR_INSTRUCTIONS,
-      messages: await convertToModelMessages(messages, {
+      messages: await convertToModelMessages(input.messages, {
         tools: session.tools,
         ignoreIncompleteToolCalls: true,
       }),

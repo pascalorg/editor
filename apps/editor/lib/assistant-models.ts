@@ -8,8 +8,9 @@ import { ModelPool } from './assistant-model-pool'
 /**
  * Model providers the in-editor assistant can use. A provider is offered once
  * its key is set; model ids are `<provider>:<model>`, e.g.
- * `google:gemini-3.8-flash`. `PASCAL_ASSISTANT_MODEL` picks the default and
- * `PASCAL_ASSISTANT_MODELS` (comma separated) adds models to the picker.
+ * `google:gemini-3.8-flash`. `PASCAL_ASSISTANT_MODEL` leads the picker and
+ * `PASCAL_ASSISTANT_MODELS` (comma separated) adds models to it. The server never
+ * chooses for the viewer: a request names its model, and only one listed here runs.
  */
 
 export type AssistantModelOption = {
@@ -44,9 +45,8 @@ async function ollamaModels(): Promise<[string, string][]> {
   }
 }
 
-// Picker order. Without PASCAL_ASSISTANT_MODEL the first model offered is the
-// default, so Google (which has a free tier) leads and the gateway, which
-// needs a card on file before it serves requests, comes after the direct keys.
+// Picker order: Google (which has a free tier) leads and the gateway, which needs
+// a card on file before it serves requests, comes after the direct keys.
 /**
  * Members of `google:auto`, best first. Each has its own free-tier limit of
  * 5 requests a minute, so the pool keeps a turn moving where one model stalls.
@@ -157,17 +157,13 @@ export async function listAssistantModels(): Promise<AssistantModelOption[]> {
     const parsed = parseModelId(id)
     if (parsed && available.has(parsed.provider)) add(parsed.provider, parsed.model, parsed.model)
   }
-  return options
-}
-
-/** `PASCAL_ASSISTANT_MODEL` when its provider is set up, else the first model offered. */
-export function defaultAssistantModel(options: AssistantModelOption[]): string | null {
+  // `PASCAL_ASSISTANT_MODEL` leads the picker when its provider is set up.
   const preferred = parseModelId(process.env.PASCAL_ASSISTANT_MODEL ?? '')
-  if (preferred) {
-    const id = `${preferred.provider}:${preferred.model}`
-    if (options.some((option) => option.id === id)) return id
-  }
-  return options[0]?.id ?? null
+  const lead = preferred
+    ? options.findIndex((option) => option.id === `${preferred.provider}:${preferred.model}`)
+    : -1
+  if (lead > 0) options.unshift(...options.splice(lead, 1))
+  return options
 }
 
 /** The model for a `provider:model` id, or null when that provider is not set up. */

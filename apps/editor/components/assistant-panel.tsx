@@ -1,7 +1,8 @@
 'use client'
 
 import { Chat, useChat } from '@ai-sdk/react'
-import { type PascalI18n, usePascalI18n } from '@pascal-app/core'
+import { usePascalI18n } from '@pascal-app/core'
+import { SaveFlushError } from '@pascal-app/editor'
 import { DefaultChatTransport, type FileUIPart, type UIMessage } from 'ai'
 import {
   ArrowUp,
@@ -25,7 +26,15 @@ import {
   useState,
 } from 'react'
 import type { AssistantModelOption } from '@/lib/assistant-models'
-import { flushEditorSave } from '@/lib/editor-save-flush'
+import {
+  compactThread,
+  HISTORY_LIMIT,
+  imageNote,
+  modelProvider,
+  outgoingMessages,
+  STORED_OUTPUT_CHARS,
+} from '@/lib/assistant-thread'
+import { flushEditorSave, reloadEditorScene } from '@/lib/editor-save-flush'
 import { cn } from '@/lib/utils'
 
 const SUGGESTIONS = [
@@ -44,14 +53,11 @@ const SUGGESTIONS = [
   },
 ]
 
-// One conversation per project for the life of the page, so switching sidebar
-// tabs (which unmounts the panel) keeps the thread; it is also kept in this
-// browser, so a reload comes back to it.
+// The conversation of each project opened on this page, so switching sidebar tabs (which
+// unmounts the panel) keeps the thread. Only the most recently used few stay in memory: the
+// rest are already in this browser's storage and come back from there.
 const chats = new Map<string, Chat<UIMessage>>()
-
-const HISTORY_LIMIT = 60
-// A tool's result can be a large scene dump; the stored thread only needs enough to show it.
-const STORED_OUTPUT_CHARS = 4000
+const MAX_LIVE_CHATS = 4
 
 const historyKey = (sceneId: string) => `pascal.assistant.chat:${sceneId}`
 
@@ -68,10 +74,8 @@ function storeHistory(sceneId: string, messages: UIMessage[]) {
   const trimmed = messages.slice(-HISTORY_LIMIT).map((message) => ({
     ...message,
     parts: message.parts.map((part) => {
-      // An attached image is a data URL of megabytes: the thread keeps a note of it, which the
-      // model can also read when the conversation goes on.
-      if (part.type === 'file')
-        return { type: 'text' as const, text: `[Attached image ${part.filename ?? ''} — not kept]\n` }
+      // An attached image is a data URL of megabytes: the thread keeps a note of it.
+      if (part.type === 'file') return imageNote(part)
       const output = (part as { output?: unknown }).output
       if (output === undefined) return part
       const text = typeof output === 'string' ? output : JSON.stringify(output)
@@ -88,20 +92,45 @@ function storeHistory(sceneId: string, messages: UIMessage[]) {
   }
 }
 
+// Undo belongs to this page's conversation, so each page gets its own chat id.
+function pageChatId(sceneId: string): string {
+  const random =
+    typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`
+  return `assistant-${sceneId}-${random}`.slice(0, 128)
+}
+
 function chatFor(sceneId: string): Chat<UIMessage> {
   let chat = chats.get(sceneId)
-  if (!chat) {
-    chat = new Chat({
-      id: `assistant-${sceneId}`,
-      messages: storedHistory(sceneId),
-      transport: new DefaultChatTransport({ api: `/api/scenes/${sceneId}/assistant` }),
-    })
+  if (chat) {
+    // Most recently used goes last.
+    chats.delete(sceneId)
     chats.set(sceneId, chat)
+    return chat
+  }
+  chat = new Chat({
+    id: pageChatId(sceneId),
+    messages: storedHistory(sceneId),
+    transport: new DefaultChatTransport({
+      api: `/api/scenes/${sceneId}/assistant`,
+      prepareSendMessagesRequest: ({ id, messages, body }) => ({
+        body: { ...body, id, messages: outgoingMessages(messages) },
+      }),
+    }),
+  })
+  chats.set(sceneId, chat)
+  for (const [id, live] of chats) {
+    if (chats.size <= MAX_LIVE_CHATS) break
+    if (id === sceneId || live.status === 'submitted' || live.status === 'streaming') continue
+    chats.delete(id)
   }
   return chat
 }
 
-const MAX_IMAGE_BYTES = 8 * 1024 * 1024
+// The server's limit too (`lib/assistant-request.ts`).
+const MAX_IMAGE_BYTES = 6 * 1024 * 1024
+const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp']
 
 /** The attached image as a chat file part (a data URL the model reads). */
 async function imagePart(file: File): Promise<FileUIPart[]> {
@@ -112,47 +141,6 @@ async function imagePart(file: File): Promise<FileUIPart[]> {
     reader.readAsDataURL(file)
   })
   return [{ type: 'file', mediaType: file.type, filename: file.name, url }]
-}
-
-type SceneSnapshot = { version: number; graph: unknown }
-
-// The project as it was before the last request, so its changes can be taken back.
-const snapshots = new Map<string, SceneSnapshot>()
-
-async function fetchScene(sceneId: string): Promise<SceneSnapshot | null> {
-  const response = await fetch(`/api/scenes/${sceneId}`, { cache: 'no-store' })
-  if (!response.ok) return null
-  const { version, graph } = (await response.json()) as SceneSnapshot
-  return { version, graph }
-}
-
-/**
- * Puts the snapshot back as a new version. The editor picks it up over its live connection, as
- * it does the assistant's own changes; edits made in the editor since the request go with it.
- */
-async function restoreSnapshot(
-  sceneId: string,
-  snapshot: SceneSnapshot,
-  i18n: PascalI18n,
-): Promise<string | null> {
-  const current = await fetchScene(sceneId)
-  if (!current)
-    return i18n._({ id: 'app.assistant.undoUnreadable', message: 'The project could not be read.' })
-  const response = await fetch(`/api/scenes/${sceneId}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', 'If-Match': String(current.version) },
-    // Announced on the live feed, so the editor loads it as it does the assistant's changes.
-    // `force`: undoing the first build in an empty project writes the empty graph back, which a
-    // plain save refuses as a wipe; the snapshot keeps it recoverable from the scene's revisions.
-    body: JSON.stringify({ graph: snapshot.graph, announce: true, force: true }),
-  })
-  return response.ok
-    ? null
-    : i18n._({
-        id: 'app.assistant.undoFailedStatus',
-        message: 'Undo failed ({status}).',
-        values: { status: response.status },
-      })
 }
 
 const MODEL_STORAGE_KEY = 'pascal.assistant.model'
@@ -173,38 +161,114 @@ function storeModel(id: string) {
   }
 }
 
-type ModelList = { models: AssistantModelOption[]; defaultModel: string | null }
+type ModelDiscovery =
+  | { state: 'loading' }
+  | { state: 'failed' }
+  | { state: 'unavailable' }
+  | { state: 'ready'; models: AssistantModelOption[] }
 
-/** The models the server offers, and the one this viewer picked last. */
+/**
+ * The models the server offers, and the one this viewer chose. Nothing is chosen for them: a
+ * remembered model is used only while the server still offers it, and with none the panel waits
+ * for a pick. A pick that moves to another provider waits for them to confirm it, since the
+ * conversation and the project then go to that provider.
+ */
 function useAssistantModels(sceneId: string) {
-  const [list, setList] = useState<ModelList | null>(null)
+  const [discovery, setDiscovery] = useState<ModelDiscovery>({ state: 'loading' })
   const [model, setModelState] = useState<string | null>(null)
+  // The last provider used here, even when its model is gone (a local model no longer running).
+  const [previous, setPrevious] = useState<string | null>(null)
+  const [pending, setPending] = useState<AssistantModelOption | null>(null)
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     let cancelled = false
-    fetch(`/api/scenes/${sceneId}/assistant`)
-      .then((response) => (response.ok ? (response.json() as Promise<ModelList>) : null))
+    setDiscovery({ state: 'loading' })
+    fetch(`/api/scenes/${sceneId}/assistant`, { cache: 'no-store' })
+      .then((response) =>
+        response.ok
+          ? (response.json() as Promise<{ available?: boolean; models?: AssistantModelOption[] }>)
+          : null,
+      )
       .catch(() => null)
       .then((result) => {
-        if (cancelled || !result) return
-        setList(result)
+        if (cancelled) return
+        if (!result || !Array.isArray(result.models)) {
+          setDiscovery({ state: 'failed' })
+          return
+        }
+        if (result.available === false) {
+          setDiscovery({ state: 'unavailable' })
+          return
+        }
+        setDiscovery({ state: 'ready', models: result.models })
         const remembered = storedModel()
+        setPrevious(remembered)
         setModelState(
-          result.models.some((option) => option.id === remembered)
+          remembered && result.models.some((option) => option.id === remembered)
             ? remembered
-            : result.defaultModel,
+            : null,
         )
       })
     return () => {
       cancelled = true
     }
-  }, [sceneId])
+  }, [sceneId, attempt])
 
-  const setModel = (id: string) => {
-    setModelState(id)
-    storeModel(id)
+  const apply = (option: AssistantModelOption) => {
+    setModelState(option.id)
+    setPrevious(option.id)
+    setPending(null)
+    storeModel(option.id)
   }
-  return { models: list?.models ?? null, model, setModel }
+  const choose = (id: string) => {
+    if (discovery.state !== 'ready') return
+    const option = discovery.models.find((candidate) => candidate.id === id)
+    if (!option) return
+    const from = model ?? previous
+    if (from && modelProvider(from) !== modelProvider(option.id)) setPending(option)
+    else apply(option)
+  }
+  return {
+    discovery,
+    model,
+    pending,
+    choose,
+    confirm: () => pending && apply(pending),
+    cancel: () => setPending(null),
+    retry: () => setAttempt((count) => count + 1),
+  }
+}
+
+async function undoAvailable(sceneId: string, chatId: string): Promise<boolean> {
+  const response = await fetch(
+    `/api/scenes/${sceneId}/assistant/undo?chat=${encodeURIComponent(chatId)}`,
+    { cache: 'no-store' },
+  )
+  if (!response.ok) return false
+  return ((await response.json()) as { available?: boolean }).available === true
+}
+
+type UndoOutcome = 'undone' | 'conflict' | 'changed' | 'nothing' | 'failed'
+
+/** Takes back the last request's changes on the server, keeping every edit made since. */
+async function undoLastTurn(sceneId: string, chatId: string): Promise<UndoOutcome> {
+  const response = await fetch(`/api/scenes/${sceneId}/assistant/undo`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat: chatId }),
+  })
+  if (response.ok) {
+    const { announced } = (await response.json()) as { announced?: boolean }
+    // The live feed did not carry it: have the editor load the undone project itself.
+    if (!announced) await reloadEditorScene(sceneId)
+    return 'undone'
+  }
+  const { error } = (await response.json().catch(() => ({}))) as { error?: string }
+  if (error === 'undo_conflict') return 'conflict'
+  if (error === 'version_conflict') return 'changed'
+  if (error === 'nothing_to_undo') return 'nothing'
+  return 'failed'
 }
 
 function toolLabel(name: string): string {
@@ -344,6 +408,18 @@ function MessageView({ message }: { message: UIMessage }) {
   )
 }
 
+/** A server refusal's message, without its JSON envelope. */
+function errorText(message: string): string {
+  try {
+    const parsed = JSON.parse(message) as { message?: unknown; error?: unknown }
+    if (typeof parsed.message === 'string') return parsed.message
+    if (typeof parsed.error === 'string') return parsed.error
+  } catch {
+    // Plain text already.
+  }
+  return message
+}
+
 function SetupNotice() {
   const i18n = usePascalI18n()
   return (
@@ -378,21 +454,23 @@ AI_GATEWAY_API_KEY=…`}
 export function AssistantPanel() {
   const i18n = usePascalI18n()
   const { id: sceneId } = useParams<{ id: string }>()
-  const { messages, sendMessage, status, stop, error, clearError, setMessages } = useChat({
-    chat: chatFor(sceneId),
-  })
-  const { models, model, setModel } = useAssistantModels(sceneId)
+  const chat = chatFor(sceneId)
+  const { messages, sendMessage, status, stop, error, clearError, setMessages } = useChat({ chat })
+  const { discovery, model, pending, choose, confirm, cancel, retry } = useAssistantModels(sceneId)
   const [input, setInput] = useState('')
   // A floor plan, sketch or room photo for the model to read and build from.
   const [image, setImage] = useState<File | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const [undoable, setUndoable] = useState(false)
-  const [undoNote, setUndoNote] = useState<string | null>(null)
+  const [undoing, setUndoing] = useState(false)
+  const [note, setNote] = useState<string | null>(null)
   const startingRef = useRef(false)
   const scrollRef = useRef<HTMLDivElement>(null)
   const busy = status === 'submitted' || status === 'streaming'
-  const notConfigured =
-    models?.length === 0 || (error?.message.includes('assistant_not_configured') ?? false)
+  const models = discovery.state === 'ready' ? discovery.models : null
+  const notConfigured = models?.length === 0
+  // Requests wait for the models to be known and one to be chosen (and confirmed).
+  const canSend = models !== null && model !== null && pending === null && !undoing
 
   useEffect(() => {
     const el = scrollRef.current
@@ -400,30 +478,46 @@ export function AssistantPanel() {
   }, [messages, status])
 
   useEffect(() => {
-    if (status === 'ready' || status === 'error') storeHistory(sceneId, messages)
-  }, [messages, status, sceneId])
+    if (busy) return
+    storeHistory(sceneId, messages)
+    // Bound what stays in memory and is sent again: the next render stores the same thread.
+    const compacted = compactThread(messages)
+    if (compacted !== messages) setMessages(compacted)
+  }, [busy, messages, sceneId, setMessages])
 
   // Once a request is done, its changes can be undone if it made any.
   useEffect(() => {
     if (busy) return
-    const snapshot = snapshots.get(sceneId)
-    if (!snapshot) {
-      setUndoable(false)
-      return
-    }
     let live = true
-    void fetchScene(sceneId)
-      .then((current) => {
-        if (live)
-          setUndoable(
-            !!current && JSON.stringify(current.graph) !== JSON.stringify(snapshot.graph),
-          )
+    void undoAvailable(sceneId, chat.id)
+      .catch(() => false)
+      .then((available) => {
+        if (live) setUndoable(available)
       })
-      .catch(() => {})
     return () => {
       live = false
     }
-  }, [busy, sceneId])
+  }, [busy, sceneId, chat.id])
+
+  /** Why the editor's edits could not be saved, for the note under the thread. */
+  const saveFailure = (failure: unknown) => {
+    const reason = failure instanceof SaveFlushError ? failure.reason : null
+    if (reason === 'paused')
+      return i18n._({
+        id: 'app.assistant.saveFailedPreview',
+        message: 'Close the version preview first: your latest edits are not saved while it is open.',
+      })
+    if (reason === 'blocked')
+      return i18n._({
+        id: 'app.assistant.saveFailedBlocked',
+        message:
+          'Autosave held back a change that would empty the project, so nothing was sent. Check the project, then try again.',
+      })
+    return i18n._({
+      id: 'app.assistant.saveFailed',
+      message: 'Couldn’t save your latest edits, so nothing was done. Try again.',
+    })
+  }
 
   const send = async (text: string) => {
     const attached = image
@@ -435,59 +529,73 @@ export function AssistantPanel() {
             message: 'Build this floor plan in the project, room by room.',
           })
         : '')
-    if (!trimmed || busy || startingRef.current) return
+    if (!trimmed || busy || !canSend || startingRef.current) return
     startingRef.current = true
     setInput('')
     setImage(null)
-    setUndoNote(null)
+    setNote(null)
     if (error) clearError()
     try {
-      // Edits not yet autosaved go first: the request and its undo work on the saved scene, so
-      // it does not start on a copy without them. The request is handed back to try again.
-      const saved = await flushEditorSave(sceneId).then(
-        () => true,
-        () => false,
+      // Edits not yet autosaved go first: the request works on the saved project, so it does
+      // not start on a copy without them. The request is handed back to try again.
+      const failure = await flushEditorSave(sceneId).then(
+        () => null,
+        (reason: unknown) => reason ?? new Error('save failed'),
       )
-      if (!saved) {
+      if (failure) {
         setInput(text)
         setImage(attached ?? null)
-        setUndoNote(
-          i18n._({
-            id: 'app.assistant.saveFailed',
-            message: 'Couldn’t save your latest edits, so the request wasn’t sent. Try again.',
-          }),
-        )
+        setNote(saveFailure(failure))
         return
       }
-      const snapshot = await fetchScene(sceneId).catch(() => null)
-      if (snapshot) snapshots.set(sceneId, snapshot)
-      else snapshots.delete(sceneId)
+      setUndoable(false)
       const files = attached ? await imagePart(attached) : undefined
-      void sendMessage(
-        { text: trimmed, ...(files ? { files } : {}) },
-        model ? { body: { model } } : undefined,
-      )
+      void sendMessage({ text: trimmed, ...(files ? { files } : {}) }, { body: { model } })
     } finally {
       startingRef.current = false
     }
   }
 
   const undo = async () => {
-    const snapshot = snapshots.get(sceneId)
-    if (!snapshot) return
-    setUndoable(false)
-    const failure = await restoreSnapshot(sceneId, snapshot, i18n).catch(() =>
-      i18n._({ id: 'app.assistant.undoFailed', message: 'Undo failed.' }),
-    )
-    if (failure) {
-      setUndoable(true)
-      setUndoNote(failure)
-      return
+    if (undoing) return
+    setUndoing(true)
+    setNote(null)
+    try {
+      // Edits not yet saved go first, so the undo weighs them like any other edit since.
+      const failure = await flushEditorSave(sceneId).then(
+        () => null,
+        (reason: unknown) => reason ?? new Error('save failed'),
+      )
+      if (failure) {
+        setNote(saveFailure(failure))
+        return
+      }
+      const outcome = await undoLastTurn(sceneId, chat.id).catch((): UndoOutcome => 'failed')
+      if (outcome === 'undone' || outcome === 'nothing') setUndoable(false)
+      setNote(
+        outcome === 'undone'
+          ? i18n._({ id: 'app.assistant.undone', message: 'The last request’s changes were undone.' })
+          : outcome === 'conflict'
+            ? i18n._({
+                id: 'app.assistant.undoConflict',
+                message:
+                  'Can’t undo: what the assistant changed has been edited since. Undo those edits first, or change it by hand.',
+              })
+            : outcome === 'changed'
+              ? i18n._({
+                  id: 'app.assistant.undoRaced',
+                  message: 'The project changed while undoing, so nothing was undone. Try again.',
+                })
+              : outcome === 'nothing'
+                ? i18n._({
+                    id: 'app.assistant.undoNothing',
+                    message: 'There is nothing left to undo.',
+                  })
+                : i18n._({ id: 'app.assistant.undoFailed', message: 'Undo failed.' }),
+      )
+    } finally {
+      setUndoing(false)
     }
-    snapshots.delete(sceneId)
-    setUndoNote(
-      i18n._({ id: 'app.assistant.undone', message: 'The last request’s changes were undone.' }),
-    )
   }
 
   const onSubmit = (event: FormEvent) => {
@@ -512,14 +620,17 @@ export function AssistantPanel() {
           {i18n._({ id: 'app.assistant.title', message: 'Assistant' })}
         </div>
         <div className="flex min-w-0 items-center gap-1">
-          {models && models.length > 0 && model && (
+          {models && models.length > 0 && (
             <select
               aria-label={i18n._({ id: 'app.assistant.model', message: 'Model' })}
               className="min-w-0 max-w-44 truncate rounded-md border border-border bg-background px-1.5 py-1 text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-50"
               disabled={busy}
-              onChange={(event) => setModel(event.target.value)}
-              value={model}
+              onChange={(event) => choose(event.target.value)}
+              value={pending?.id ?? model ?? ''}
             >
+              <option disabled value="">
+                {i18n._({ id: 'app.assistant.chooseModel', message: 'Choose a model…' })}
+              </option>
               {[...new Set(models.map((option) => option.provider))].map((provider) => (
                 <optgroup key={provider} label={provider}>
                   {models
@@ -536,7 +647,8 @@ export function AssistantPanel() {
           {undoable && !busy && (
             <button
               aria-label={i18n._({ id: 'app.assistant.undoLastRequest', message: 'Undo the last request’s changes' })}
-              className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+              className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+              disabled={undoing}
               onClick={() => void undo()}
               title={i18n._({ id: 'app.assistant.undoLastRequest', message: 'Undo the last request’s changes' })}
               type="button"
@@ -562,7 +674,7 @@ export function AssistantPanel() {
       </div>
 
       <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-3 pb-3" ref={scrollRef}>
-        {messages.length === 0 && !notConfigured && (
+        {messages.length === 0 && models !== null && models.length > 0 && (
           <div className="flex flex-col gap-2 pt-2">
             <p className="text-muted-foreground text-xs leading-relaxed">
               {i18n._({
@@ -575,7 +687,8 @@ export function AssistantPanel() {
               const suggestion = i18n._(descriptor)
               return (
                 <button
-                  className="rounded-lg bg-muted/40 px-2.5 py-2 text-left text-muted-foreground text-xs hover:bg-muted hover:text-foreground"
+                  className="rounded-lg bg-muted/40 px-2.5 py-2 text-left text-muted-foreground text-xs hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+                  disabled={!canSend}
                   key={descriptor.id}
                   onClick={() => void send(suggestion)}
                   type="button"
@@ -589,11 +702,81 @@ export function AssistantPanel() {
         {messages.map((message) => (
           <MessageView key={message.id} message={message} />
         ))}
-        {undoNote && <p className="text-muted-foreground text-xs">{undoNote}</p>}
+        {note && <p className="text-muted-foreground text-xs">{note}</p>}
         {status === 'submitted' && (
           <div className="flex items-center gap-1.5 text-muted-foreground text-xs">
             <LoaderCircle className="h-3 w-3 animate-spin" />
             {i18n._({ id: 'app.assistant.thinking', message: 'Thinking…' })}
+          </div>
+        )}
+        {pending && (
+          <div className="rounded-lg border border-amber-500/50 bg-amber-500/5 p-3 text-xs leading-relaxed">
+            <p className="text-foreground">
+              {i18n._({
+                id: 'app.assistant.confirmProvider',
+                message:
+                  'Switch to {model}? From your next request, this conversation, the project and any image you attach go to {provider}.',
+                values: { model: pending.label, provider: pending.provider },
+              })}
+            </p>
+            <div className="mt-2 flex gap-2">
+              <button
+                className="rounded-md bg-primary px-2.5 py-1 font-medium text-primary-foreground hover:bg-primary/90"
+                onClick={confirm}
+                type="button"
+              >
+                {i18n._({ id: 'app.assistant.confirmProviderSwitch', message: 'Switch' })}
+              </button>
+              <button
+                className="rounded-md border border-border px-2.5 py-1 font-medium hover:bg-muted"
+                onClick={cancel}
+                type="button"
+              >
+                {i18n._({ id: 'app.assistant.confirmProviderCancel', message: 'Cancel' })}
+              </button>
+            </div>
+          </div>
+        )}
+        {discovery.state === 'ready' && models!.length > 0 && !model && !pending && (
+          <p className="text-muted-foreground text-xs">
+            {i18n._({
+              id: 'app.assistant.chooseModelFirst',
+              message: 'Choose a model above to start. Requests go to the provider it names.',
+            })}
+          </p>
+        )}
+        {discovery.state === 'failed' && (
+          <div className="rounded-lg border border-border bg-muted/40 p-3 text-xs leading-relaxed">
+            <p className="text-muted-foreground">
+              {i18n._({
+                id: 'app.assistant.modelsFailed',
+                message: 'Couldn’t load the models, so the assistant can’t send anything yet.',
+              })}
+            </p>
+            <button
+              className="mt-2 rounded-md border border-border px-2.5 py-1 font-medium hover:bg-muted"
+              onClick={retry}
+              type="button"
+            >
+              {i18n._({ id: 'app.assistant.modelsRetry', message: 'Try again' })}
+            </button>
+          </div>
+        )}
+        {discovery.state === 'unavailable' && (
+          <div className="rounded-lg border border-border bg-muted/40 p-3 text-xs leading-relaxed">
+            <p className="font-medium text-foreground">
+              {i18n._({
+                id: 'app.assistant.unavailable.title',
+                message: 'The assistant can’t run on this server',
+              })}
+            </p>
+            <p className="mt-1 text-muted-foreground">
+              {i18n._({
+                id: 'app.assistant.unavailable.body',
+                message:
+                  'Its tools need Bun and the editor’s source tree, which this install (such as the Docker image) does not include. Set PASCAL_ASSISTANT_MCP_URL to a running Pascal MCP service to use it here.',
+              })}
+            </p>
           </div>
         )}
         {notConfigured ? (
@@ -601,7 +784,7 @@ export function AssistantPanel() {
         ) : (
           error && (
             <div className="rounded-lg border border-destructive/50 px-3 py-2 text-destructive text-xs">
-              {error.message ||
+              {errorText(error.message) ||
                 i18n._({
                   id: 'app.assistant.stoppedWithError',
                   message: 'The assistant stopped with an error.',
@@ -641,11 +824,20 @@ export function AssistantPanel() {
               const file = event.target.files?.[0]
               event.target.value = ''
               if (!file) return
+              if (!IMAGE_TYPES.includes(file.type)) {
+                setNote(
+                  i18n._({
+                    id: 'app.assistant.imageType',
+                    message: 'Attach a PNG, JPEG or WebP image.',
+                  }),
+                )
+                return
+              }
               if (file.size > MAX_IMAGE_BYTES) {
-                setUndoNote(
+                setNote(
                   i18n._({
                     id: 'app.assistant.imageTooLarge',
-                    message: 'That image is over 8 MB; attach a smaller one.',
+                    message: 'That image is over 6 MB; attach a smaller one.',
                   }),
                 )
                 return
@@ -658,7 +850,7 @@ export function AssistantPanel() {
           <button
             aria-label={i18n._({ id: 'app.assistant.attachImage', message: 'Attach a floor plan or photo' })}
             className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
-            disabled={busy}
+            disabled={busy || !canSend}
             onClick={() => fileRef.current?.click()}
             title={i18n._({ id: 'app.assistant.attachImage', message: 'Attach a floor plan or photo' })}
             type="button"
@@ -689,7 +881,7 @@ export function AssistantPanel() {
             <button
               aria-label={i18n._({ id: 'app.assistant.send', message: 'Send' })}
               className="rounded-lg bg-primary p-1.5 text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
-              disabled={!input.trim() && !image}
+              disabled={!canSend || (!input.trim() && !image)}
               type="submit"
             >
               <ArrowUp className="h-3.5 w-3.5" />

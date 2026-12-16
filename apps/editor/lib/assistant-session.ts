@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from 'node:child_process'
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
@@ -92,11 +92,46 @@ type Sidecar = { url: URL; token: string }
 const SIDECAR_KEY = Symbol.for('pascal.assistant.mcpSidecar')
 type SidecarGlobal = typeof globalThis & { [SIDECAR_KEY]?: Promise<Sidecar> }
 
+// `next dev` and `next start` run with apps/editor as the working directory.
+const sidecarScriptPath = () => path.join(process.cwd(), 'scripts', 'assistant-mcp-server.ts')
+
 function sidecarScript(): string {
-  // `next dev` and `next start` run with apps/editor as the working directory.
-  const script = path.join(process.cwd(), 'scripts', 'assistant-mcp-server.ts')
+  const script = sidecarScriptPath()
   if (!existsSync(script)) throw new Error(`Assistant MCP sidecar not found at ${script}`)
   return script
+}
+
+const bunCommand = () => process.env.PASCAL_BUN_PATH || 'bun'
+
+export type AssistantAvailability = { ok: true } | { ok: false; reason: 'no_sidecar' | 'no_bun' }
+
+const AVAILABILITY_KEY = Symbol.for('pascal.assistant.availability')
+type AvailabilityGlobal = typeof globalThis & { [AVAILABILITY_KEY]?: AssistantAvailability }
+
+/**
+ * Whether this server can run the assistant's tools: a Pascal MCP service it is pointed at
+ * (`PASCAL_ASSISTANT_MCP_URL`), or the sidecar script from the source tree and Bun to run it.
+ * The published Docker image and the portable runtime ship neither, so there the tab says so
+ * instead of offering models it cannot use. Checked once per server process.
+ */
+export function assistantAvailability(): AssistantAvailability {
+  if (process.env.PASCAL_ASSISTANT_MCP_URL) return { ok: true }
+  const g = globalThis as AvailabilityGlobal
+  if (g[AVAILABILITY_KEY]) return g[AVAILABILITY_KEY]
+  let result: AssistantAvailability
+  if (!existsSync(sidecarScriptPath())) result = { ok: false, reason: 'no_sidecar' }
+  else {
+    const windows = process.platform === 'win32'
+    const probe = spawnSync(windows ? `"${bunCommand()}"` : bunCommand(), ['--version'], {
+      shell: windows,
+      stdio: 'ignore',
+      timeout: 10_000,
+      windowsHide: true,
+    })
+    result = probe.status === 0 ? { ok: true } : { ok: false, reason: 'no_bun' }
+  }
+  g[AVAILABILITY_KEY] = result
+  return result
 }
 
 /**
@@ -117,7 +152,7 @@ function startSidecar(onExit: () => void): Promise<Sidecar> {
   const windows = process.platform === 'win32'
   // npm installs Bun on Windows as a .cmd shim, which only a shell can run.
   const child: ChildProcess = spawn(
-    process.env.PASCAL_BUN_PATH || 'bun',
+    bunCommand(),
     [windows ? `"${sidecarScript()}"` : sidecarScript()],
     {
       env: { ...process.env, PASCAL_MCP_HTTP_TOKEN: token },
