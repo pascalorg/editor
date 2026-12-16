@@ -97,7 +97,7 @@ msgstr "Send"
 
 #: apps/editor/components/assistant-panel.tsx
 msgid "app.assistant.setup.addKey"
-msgstr "Add a key for any one provider to the .env file at the repository root, then restart the dev server:"
+msgstr "Add a key for any one provider to the .env.local file at the repository root, then restart the dev server:"
 
 #: apps/editor/components/assistant-panel.tsx
 msgid "app.assistant.setup.ollama"

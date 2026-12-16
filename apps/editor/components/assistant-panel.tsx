@@ -446,7 +446,7 @@ function SetupNotice() {
         {i18n._({
           id: 'app.assistant.setup.addKey',
           message:
-            'Add a key for any one provider to the .env file at the repository root, then restart the dev server:',
+            'Add a key for any one provider to the .env.local file at the repository root, then restart the dev server:',
         })}
       </p>
       <pre className="mt-2 whitespace-pre-wrap rounded-md bg-background px-2 py-1.5 font-mono text-[11px]">

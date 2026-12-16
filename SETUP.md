@@ -22,10 +22,11 @@ checkout, local tarball, or synchronization script is needed.
 
 ## Environment Variables (optional)
 
-Copy `.env.example` to `.env` if you need:
+Copy `.env.example` to `.env.local` if you need (`bun dev` reads `.env.local` and
+`.env.defaults` at the repository root):
 
 ```bash
-cp .env.example .env
+cp .env.example .env.local
 ```
 
 | Variable | Required | Description |

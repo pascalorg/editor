@@ -191,13 +191,13 @@ msgstr "请先关闭版本预览：预览打开时不会保存你的最新编辑
 msgid "app.assistant.send"
 msgstr "发送"
 
-# Source-Hash: cb9ad51ac2eacb9c
+# Source-Hash: 49ee1bf72a6ef516
 # Review: required
-# English: "Add a key for any one provider to the .env file at the repository root, then restart the dev server:"
+# English: "Add a key for any one provider to the .env.local file at the repository root, then restart the dev server:"
 #: apps/editor/components/assistant-panel.tsx
 #, fuzzy
 msgid "app.assistant.setup.addKey"
-msgstr "在仓库根目录的 .env 文件中添加任一提供商的密钥，然后重启开发服务器："
+msgstr "在仓库根目录的 .env.local 文件中添加任一提供商的密钥，然后重启开发服务器："
 
 # Source-Hash: 48dda380a113a4dc
 # Review: required
