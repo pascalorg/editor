@@ -159,10 +159,11 @@ describe('fence features', () => {
     expect(getFenceGateSlideRefusal(node('outward'), swinging)).toBe('curve')
   })
   test('gates share the fence between them: the first along it parks there first', () => {
-    // Gates at 2–4 and 6–8 on a 10 m fence, each hinged toward the 2 m run between them.
+    // Gates at 2–4 and 6–8 on a 10.5 m fence, each hinged toward the 2 m run between them.
     const first = { ...gate(3), id: 'first', operation: 'slide' as const, hinge: 'right' as const }
     const second = { ...gate(7), id: 'second', operation: 'slide' as const, hinge: 'left' as const }
-    const node = { ...fence(), features: [second, first] }
+    const long = { ...fence(), end: [10.5, 0] as [number, number] }
+    const node = { ...long, features: [second, first] }
     const [resolvedFirst, resolvedSecond] = resolveFenceFeatures(node)
     const travel = (feature: typeof resolvedFirst) => getFenceGateSlideTravel(node, feature!)![0]!
     expect(travel(resolvedFirst)).toBeGreaterThan(0)
@@ -179,8 +180,34 @@ describe('fence features', () => {
     const [, otherSide] = resolveFenceFeatures(facing)
     expect(getFenceGateSlideTravel(facing, otherSide!)![0]!).toBeLessThan(0)
     // Listed only as a neighbour (a gate built on its own), the other gate still counts.
-    const alone = { ...fence(), features: [second], neighborFeatures: [first] }
+    const alone = { ...long, features: [second], neighborFeatures: [first] }
     expect(parkedX(alone, resolveFenceFeatures(alone)[0]!)).toBeGreaterThanOrEqual(8)
+    // On a 10 m fence its leaf would park flush against the fence's end, where a fence joined at a
+    // corner stands across its path: there is no room, so it swings.
+    const short = { ...fence(), features: [second, first] }
+    expect(getFenceGateSlideTravel(short, resolveFenceFeatures(short)[1]!)).toBeNull()
+  })
+  test('a sliding leaf does not park where a neighbour swung past 90° folds back', () => {
+    // A sliding gate at 1–3 hinged right, parking toward a swing gate at 6–8 hinged left.
+    const sliding = {
+      ...gate(2),
+      id: 'sliding',
+      operation: 'slide' as const,
+      hinge: 'right' as const,
+    }
+    const swinging = { ...gate(7), id: 'swinging', hinge: 'left' as const }
+    const plan = (openAngle: number, swing?: 'outward') => {
+      const node = { ...fence(), features: [sliding, { ...swinging, openAngle, swing }] }
+      const resolved = resolveFenceFeatures(node).find((feature) => feature.id === 'sliding')!
+      return getFenceGateSlideTravel(node, resolved)?.[0] ?? null
+    }
+    // Open to 90° it stays in its own opening: the 3 m run to its jamb holds the 2 m leaf.
+    expect(plan(90)).toBeGreaterThan(0)
+    // Folded back to 160° it covers ~1.8 m of that run, on the same side: the leaf runs the other
+    // way (1 m before the slider's left jamb is too short, so it has no room and swings).
+    expect(plan(160)).toBeNull()
+    // Swung to the fence's other side, it is clear of this leaf.
+    expect(plan(160, 'outward')).toBeGreaterThan(0)
   })
   test('a sliding leaf does not park across a neighbouring opening', () => {
     const opening = { id: 'opening', kind: 'opening' as const, center: 3, width: 1.6 }

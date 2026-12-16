@@ -1,4 +1,5 @@
 import {
+  type AnyNode,
   type AnyNodeId,
   type FenceFeatureData,
   type FenceFeatureNode,
@@ -23,6 +24,18 @@ export function buildFenceFeatureFloorplan(
   // Its sibling gates and openings bound where a sliding leaf may park.
   const siblings = (node.children ?? []).map((id) => ctx.resolve(id as AnyNodeId))
   return buildFenceFeatureSymbol(fenceFeatureData(child), fenceWithFeatures(node, siblings), ctx)
+}
+
+/** Its fence, and the gates and openings beside it: they bound where a sliding leaf may park. */
+export function fenceFeatureFloorplanDependencies(
+  node: FenceFeatureNode,
+  nodes: Readonly<Record<AnyNodeId, AnyNode>>,
+): AnyNodeId[] {
+  if (!node.parentId) return []
+  const fence = nodes[node.parentId as AnyNodeId]
+  const siblings =
+    fence?.type === 'fence' ? (fence.children as AnyNodeId[]).filter((id) => id !== node.id) : []
+  return [node.parentId as AnyNodeId, ...siblings]
 }
 
 /** Points along a sliding leaf's path, from closed to fully open: where its middle passes. */

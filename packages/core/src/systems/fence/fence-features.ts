@@ -263,6 +263,19 @@ function railBulge(
 type ParkingZone = { from: number; to: number; side: number }
 
 /**
+ * How far past its hinge jamb a swinging gate's leaf on `leafSide` folds back along the fence, on
+ * the side it swings to: past 90° it swings out over the fence beside its opening.
+ */
+function swingFoldBack(fence: FenceNode, other: ResolvedFenceFeature, leafSide: GateLeafSide) {
+  if (other.kind !== 'gate' || other.operation === 'slide') return 0
+  const angle = Math.min(Math.max(other.openAngle ?? 0, 0), 180)
+  if (angle <= 90) return 0
+  const { sides, leafWidth } = gateLeafLayout(fence, other)
+  if (!sides.includes(leafSide)) return 0
+  return leafWidth(leafSide) * -Math.cos((angle * Math.PI) / 180)
+}
+
+/**
  * Why a gate cannot slide: no free run of fence long enough for a leaf on a side it may use
  * (`room`), or a fence that curves out toward the leaf too far for a rigid leaf to pass (`curve`).
  */
@@ -287,14 +300,20 @@ function planGateLeaves(
   const { startAt, endAt, scale, side } = geometry
   const { gap, double, sides, leafWidth } = geometry.layout
   // The free run of fence on each side of the opening: to the nearest other opening's jamb, or a
-  // leaf another gate parks there on this side, or the fence's end.
-  let lower = 0
-  let upper = rail.length
+  // leaf another gate parks there on this side, or the fence's end, short of the post and rail a
+  // fence joined there (at a corner, across the leaf's path) stands on.
+  const endStop = Math.max(fence.thickness, fence.postSize * 1.4, 0.04) / 2 + 0.02
+  let lower = endStop
+  let upper = rail.length - endStop
   for (const other of others) {
     const otherStart = other.startT * rail.length
     const otherEnd = other.endT * rail.length
-    if (otherEnd <= startAt + 1e-9) lower = Math.max(lower, otherEnd)
-    else if (otherStart >= endAt - 1e-9) upper = Math.min(upper, otherStart)
+    // A swinging gate opened past 90° on this side holds the fence its leaf folds back over.
+    const sameSide = (other.swing === 'outward' ? -1 : 1) === side
+    const foldBack = (leafSide: GateLeafSide) =>
+      sameSide ? swingFoldBack(fence, other, leafSide) : 0
+    if (otherEnd <= startAt + 1e-9) lower = Math.max(lower, otherEnd + foldBack('right'))
+    else if (otherStart >= endAt - 1e-9) upper = Math.min(upper, otherStart - foldBack('left'))
   }
   for (const zone of zones) {
     if (zone.side !== side) continue

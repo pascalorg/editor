@@ -16,7 +16,11 @@ import { plainGeometryToObject3D } from '@pascal-app/viewer'
 import { AnimationMixer, type Mesh, type Object3D, Vector3 } from 'three'
 import { buildPlainFenceGeometry } from '../../fence/plain-geometry'
 import { fenceGateRenderDefinition } from '../definition.render'
-import { buildFenceFeatureFloorplan, buildFenceFeatureSymbol } from '../floorplan'
+import {
+  buildFenceFeatureFloorplan,
+  buildFenceFeatureSymbol,
+  fenceFeatureFloorplanDependencies,
+} from '../floorplan'
 import {
   buildPlainFenceFeatureGeometry,
   resolveFenceFeatureGeometryDependenciesForNodes,
@@ -281,7 +285,7 @@ describe('sliding fence gates', () => {
   })
 
   test('two gates facing one free run do not park their leaves in the same place', () => {
-    const fence = FenceNode.parse({ start: [0, 0], end: [10, 0] })
+    const fence = FenceNode.parse({ start: [0, 0], end: [10.5, 0] })
     // Gates at 2–4 and 6–8: each hinged toward the 2 m run between them.
     const first = gateNode(fence, { center: 3, width: 2, hinge: 'right', openAngle: 90 })
     const second = gateNode(fence, { center: 7, width: 2, hinge: 'left', openAngle: 90 })
@@ -366,7 +370,7 @@ describe('sliding fence gates', () => {
   })
 
   test('the plan parks a sliding leaf clear of the fence’s other gates', () => {
-    const fence = FenceNode.parse({ start: [0, 0], end: [10, 0] })
+    const fence = FenceNode.parse({ start: [0, 0], end: [10.5, 0] })
     const first = gateNode(fence, { center: 3, width: 2, hinge: 'right', openAngle: 90 })
     const second = gateNode(fence, { center: 7, width: 2, hinge: 'left', openAngle: 90 })
     const { host, nodes } = scene(fence, [first, second])
@@ -386,4 +390,21 @@ describe('sliding fence gates', () => {
         : undefined
     expect(Math.min(leaf!.x1, leaf!.x2)).toBeGreaterThanOrEqual(8)
   })
+})
+
+test("a gate's floor plan is rebuilt when a gate or opening beside it changes", () => {
+  const fence = FenceNode.parse({
+    id: 'fence_deps',
+    start: [0, 0],
+    end: [8, 0],
+    children: ['fence-gate_a', 'fence-opening_b'],
+  })
+  const gate = FenceGateNode.parse({ id: 'fence-gate_a', parentId: fence.id, center: 2 })
+  const nodes = { [fence.id]: fence, [gate.id]: gate } as Record<AnyNodeId, AnyNode>
+  // Its fence, and its neighbours (they bound where its leaf parks), never itself.
+  expect(fenceFeatureFloorplanDependencies(gate, nodes)).toEqual([
+    fence.id as AnyNodeId,
+    'fence-opening_b' as AnyNodeId,
+  ])
+  expect(fenceFeatureFloorplanDependencies({ ...gate, parentId: null }, nodes)).toEqual([])
 })
