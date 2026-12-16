@@ -48,7 +48,7 @@ test('removing an emitter leaves one registered after it under the same key', ()
   expect(nearestSoundEmitter('hum', new Vector3())?.level).toBe(0.25)
 })
 
-test("a rebuilt authored object keeps the sound its clip asked for", () => {
+test('a rebuilt authored object keeps the sound its clip asked for', () => {
   const manifest = GeometryArtifactManifest.parse({
     bounds: { min: [0, 0, 0], max: [1, 1, 1] },
     triangles: 12,

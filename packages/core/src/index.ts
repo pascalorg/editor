@@ -112,15 +112,15 @@ export {
 } from './events/hidden-wall-pointer-hold'
 export { type ItemClipEntry, itemClipRegistry } from './hooks/scene-registry/item-clip-registry'
 export {
+  sceneRegistry,
+  useRegistry,
+} from './hooks/scene-registry/scene-registry'
+export {
   nearestSoundEmitter,
   registerSoundEmitter,
   type SoundEmitter,
   soundEmitterRegistry,
 } from './hooks/scene-registry/sound-emitter-registry'
-export {
-  sceneRegistry,
-  useRegistry,
-} from './hooks/scene-registry/scene-registry'
 export {
   type FloorPlacedElevationArgs,
   GROUND_SUPPORT_ID,

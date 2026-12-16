@@ -65,7 +65,9 @@ function serveModel(clip: string | null, others: string[] = []) {
       scenes: [scene],
       animations: [clip, ...others].map(
         (name) =>
-          new AnimationClip(name, 1, [new NumberKeyframeTrack('blades.rotation[y]', [0, 1], [0, 6])]),
+          new AnimationClip(name, 1, [
+            new NumberKeyframeTrack('blades.rotation[y]', [0, 1], [0, 6]),
+          ]),
       ),
       cameras: [],
       asset: { version: '2.0' },

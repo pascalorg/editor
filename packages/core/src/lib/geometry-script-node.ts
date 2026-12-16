@@ -186,7 +186,9 @@ export function rebuiltInteractive(
 type ItemInteractive = NonNullable<ItemNode['asset']['interactive']>
 
 const clipKey = (effect: ItemInteractive['effects'][number]) =>
-  effect.kind === 'animation' ? `${effect.mode ?? 'ambient'}:${effect.clips.on ?? effect.clips.loop}` : null
+  effect.kind === 'animation'
+    ? `${effect.mode ?? 'ambient'}:${effect.clips.on ?? effect.clips.loop}`
+    : null
 
 /** `next` with the `sound` each of its clips had in `previous`. */
 function withKeptSounds(

@@ -26,10 +26,7 @@ export const walkerStatus: WalkerStatus = {
  * Whether the walker runs, from its animation this frame: a stride walked or run says so; a jump,
  * a fall and the landing keep the gait it had, so the first stride after landing is still a run.
  */
-export function walkerRuns(
-  wasRunning: boolean,
-  animation: CharacterAnimationStatus,
-): boolean {
+export function walkerRuns(wasRunning: boolean, animation: CharacterAnimationStatus): boolean {
   if (animation === 'RUN') return true
   if (animation === 'WALK' || animation === 'IDLE') return false
   return wasRunning

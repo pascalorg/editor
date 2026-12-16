@@ -96,7 +96,6 @@ import { useFirstPersonHud, type WalkthroughInteract } from '../../store/use-fir
 import useViewer from '../../store/use-viewer'
 import { openingSettled, proceduralSettled } from '../../systems/interactive/opening-settled'
 import BVHEcctrl, { type BVHEcctrlApi, characterStatus, type MovementInput } from './bvh-ecctrl'
-import { resetWalkerStatus, walkerRuns, walkerStatus } from './walker-status'
 import {
   buildFirstPersonColliderWorldFromRegistry,
   deriveFirstPersonSpawn,
@@ -125,6 +124,7 @@ import {
 } from './glb-walkthrough-controller'
 import { hasCommittedSceneRoot, pendingSceneBuildCount } from './index'
 import { applyWalkthroughCameraClipping } from './viewer-camera'
+import { resetWalkerStatus, walkerRuns, walkerStatus } from './walker-status'
 
 const CAMERA_EYE_OFFSET = 0.45
 const CONTROLLER_CENTER_FROM_EYE = 0.85
