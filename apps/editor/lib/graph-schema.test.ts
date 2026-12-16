@@ -216,7 +216,14 @@ test('still checks colon-shaped strings in asset fields against the allowlist', 
 test('an identifier position exempts only a plain id that is not a browser scheme', () => {
   const rejected = [
     // An `id` that is not its part's key is just a string.
-    { parts: { a: { id: 'gopher:example.com:70' } } },
+    { roadsideDecorations: { a: { id: 'roadside:a:b' } } },
+    // A self-keyed `id` outside streetscape's part maps is not an identifier.
+    { config: { models: { 'roadside:a:b': { id: 'roadside:a:b' } } } },
+    { parts: { 'roadside:a:b': { id: 'roadside:a:b' } } },
+    // Only streetscape's namespaces: other schemes with the same shape are checked.
+    { roadsideDecorations: { 'intent:host:80': { id: 'intent:host:80' } } },
+    { metadata: { roadAutoInfrastructureKey: 'smb:fileserver:share' } },
+    { attachments: { a: { generatedKey: 'ftps:evil.host:990' } } },
     // A scheme a browser loads or runs, even keyed as a part.
     { parts: { 'http:169.254.169.254:80': { id: 'http:169.254.169.254:80' } } },
     { parts: { 'javascript:a:b': { id: 'javascript:a:b' } } },

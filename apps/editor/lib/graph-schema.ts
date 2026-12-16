@@ -65,37 +65,42 @@ function isUrlShaped(value: string): boolean {
 }
 
 /**
- * Plugins key the parts they generate with colon-joined ids (streetscape's
- * `roadside:regular-lighting:e1:right:6.00`), which read as URL schemes. Such an
- * id is exempt only where the graph holds it as an identifier, never in a field
- * a plugin could load:
+ * Streetscape keys the parts it generates with colon-joined ids
+ * (`roadside:regular-lighting:e1:right:6.00`, `road-auto:streetscape:…`), which
+ * read as URL schemes. Such an id is exempt only where streetscape holds it as
+ * an identifier, never in a field a plugin could load. The positions, from the
+ * node's root (`*` is any map key):
  *
  * - a keyed part's own `id`, equal to the key it is stored under
- *   (`roadsideDecorations[id].id`, `attachments[id].id`);
- * - the fields streetscape uses to point back at a part it generated
- *   (`IDENTIFIER_PATHS`, from the node's root; `*` is any map key).
+ *   (`SELF_KEYED_ID_PATHS`);
+ * - the fields that point back at a part streetscape generated
+ *   (`IDENTIFIER_PATHS`).
  *
- * Even there it must be three or more plain segments (no slash, query or call),
- * and not start with a scheme a browser loads or runs: `http:host:80` has the
- * same shape and resolves to a network URL.
+ * Even there the id must be in one of streetscape's namespaces (an allowlist,
+ * like `AssetUrl`'s, so no scheme a browser or the OS opens can pass as one) and
+ * three or more plain segments (no slash, query or call).
  */
-const NAMESPACED_ID = /^[a-z][\w.-]*(?::[\w.-]+){2,}$/i
-const BROWSER_SCHEME =
-  /^(?:https?|wss?|ftp|file|data|blob|javascript|vbscript|livescript|about|filesystem|jar|view-source|mailto|tel|sms):/i
+const NAMESPACED_ID = /^(?:roadside|road-auto)(?::[\w.-]+){2,}$/
+const SELF_KEYED_ID_PATHS: readonly (readonly string[])[] = [
+  ['roadsideDecorations', '*', 'id'],
+  ['attachments', '*', 'id'],
+]
 const IDENTIFIER_PATHS: readonly (readonly string[])[] = [
   ['attachments', '*', 'generatedKey'],
   ['metadata', 'roadAutoInfrastructureKey'],
 ]
-function isNamespacedIdAt(value: string, path: readonly (string | number)[]): boolean {
-  if (!NAMESPACED_ID.test(value) || BROWSER_SCHEME.test(value)) return false
-  if (path.length >= 2 && path[path.length - 1] === 'id' && path[path.length - 2] === value) {
-    return true
-  }
-  return IDENTIFIER_PATHS.some(
-    (pattern) =>
-      pattern.length === path.length &&
-      pattern.every((segment, i) => segment === '*' || segment === path[i]),
+function matchesPath(pattern: readonly string[], path: readonly (string | number)[]): boolean {
+  return (
+    pattern.length === path.length &&
+    pattern.every((segment, i) => segment === '*' || segment === path[i])
   )
+}
+function isNamespacedIdAt(value: string, path: readonly (string | number)[]): boolean {
+  if (!NAMESPACED_ID.test(value)) return false
+  if (SELF_KEYED_ID_PATHS.some((pattern) => matchesPath(pattern, path))) {
+    return path[path.length - 2] === value
+  }
+  return IDENTIFIER_PATHS.some((pattern) => matchesPath(pattern, path))
 }
 
 type ScanResult = { path: (string | number)[]; reason: 'url' | 'too-complex' }
