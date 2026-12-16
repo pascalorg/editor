@@ -4,6 +4,7 @@ import {
   type AnimationEffect,
   type AnyNodeId,
   deriveSlotId,
+  findLevelAncestorId,
   type GeometryContext,
   getScaledDimensions,
   type Interactive,
@@ -884,6 +885,8 @@ const ItemAnimation = ({
       object,
       // Follows the clip's fade in and out.
       level: () => (action.isRunning() ? action.timeScale : 0),
+      // Read when heard: the item may have moved to another level meanwhile.
+      levelId: () => findLevelAncestorId(nodeId as AnyNodeId, useScene.getState().nodes),
     })
   }, [sound, targetClip, animEffect, actions, rootRef, nodeId])
 

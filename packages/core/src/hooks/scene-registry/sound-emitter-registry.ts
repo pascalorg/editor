@@ -18,6 +18,11 @@ export type SoundEmitter = {
   object: SoundEmitterObject
   /** How loud it plays right now, 0–1: a clip fading in or out. */
   level: () => number
+  /**
+   * The level (storey) it stands on, if any: a sound does not carry through floors, so a listener
+   * on another level does not hear it.
+   */
+  levelId?: () => string | null
 }
 
 /**
@@ -51,16 +56,22 @@ export type WorldPoint = { readonly x: number; readonly y: number; readonly z: n
 
 /**
  * The playing `sound` nearest `position` among shown objects: its distance and how loud it plays.
- * Null when none plays.
+ * Null when none plays. With `listenerLevelId` (the level the listener stands on), a sound on
+ * another level is not heard; one with no level (outdoors) always can be.
  */
 export function nearestSoundEmitter(
   sound: AmbientSound,
   position: WorldPoint,
   emitters: Iterable<SoundEmitter> = soundEmitterRegistry.values(),
+  listenerLevelId: string | null = null,
 ): { distance: number; level: number } | null {
   let nearest: { distance: number; level: number } | null = null
   for (const emitter of emitters) {
     if (emitter.sound !== sound || !shown(emitter.object)) continue
+    if (listenerLevelId !== null) {
+      const levelId = emitter.levelId?.() ?? null
+      if (levelId !== null && levelId !== listenerLevelId) continue
+    }
     const level = emitter.level()
     if (!(level > 0)) continue
     // The object's world position, as `getWorldPosition` reads it, without a runtime three import.

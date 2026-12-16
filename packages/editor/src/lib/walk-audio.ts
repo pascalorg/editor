@@ -9,6 +9,8 @@ let context: AudioContext | null = null
 let noise: AudioBuffer | null = null
 
 let unavailable = false
+/** The page is hidden: the context stays suspended until it shows again. */
+let pageHidden = false
 
 function audio(): AudioContext | null {
   if (unavailable) return null
@@ -23,9 +25,26 @@ function audio(): AudioContext | null {
       return null
     }
   }
-  // Browsers start a context suspended until a gesture; entering the walk is one.
-  if (context.state === 'suspended') void context.resume().catch(() => {})
+  // Browsers start a context suspended until a gesture (`unlockWalkAudio`); a later frame can
+  // resume one the browser suspended on its own.
+  if (context.state === 'suspended' && !pageHidden) void context.resume().catch(() => {})
   return context
+}
+
+/**
+ * Call from a user gesture (a key, a click, a touch) while the walk runs: iOS Safari only starts
+ * or resumes an audio context inside one, and leaves one resumed from a frame silent.
+ */
+export function unlockWalkAudio() {
+  audio()
+}
+
+/** A hidden page goes silent (the hum would play on in a background tab) and resumes when shown. */
+export function setWalkAudioPageHidden(hidden: boolean) {
+  pageHidden = hidden
+  if (!context) return
+  if (hidden) void context.suspend().catch(() => {})
+  else if (context.state === 'suspended') void context.resume().catch(() => {})
 }
 
 function noiseBuffer(ctx: AudioContext): AudioBuffer {
@@ -132,21 +151,26 @@ export type Stride = { x: number; z: number; walked: number }
 
 /** A stride's length: a footstep falls every this many metres walked. */
 const STRIDE = { walk: 0.75, run: 0.95 }
+/** Faster than any walker runs (m/s): a move beyond it in a frame is a teleport. */
+const TELEPORT_SPEED = 15
 
 /**
- * Advances the walker's stride to where it stands now; true when a foot lands. Only ground walked
- * counts: in the air (a jump, a fall) the stride waits and picks up again where the walker lands,
- * and a jump of a metre or more in a frame is a teleport (a spawn, a level change), not a step.
+ * Advances the walker's stride to where it stands now, `delta` seconds after the last frame; true
+ * when a foot lands. Only ground walked counts: in the air (a jump, a fall) the stride waits and
+ * picks up again where the walker lands. A move of a metre or more in a frame, and faster than
+ * anyone runs, is a teleport (a spawn, a level change), not a step: a slow frame's long move is
+ * still a walk.
  */
 export function advanceStride(
   stride: Stride,
   at: { x: number; z: number },
   walker: { grounded: boolean; running: boolean },
+  delta = 1 / 60,
 ): boolean {
   const step = Math.hypot(at.x - stride.x, at.z - stride.z)
   stride.x = at.x
   stride.z = at.z
-  if (!walker.grounded || step >= 1) return false
+  if (!walker.grounded || step >= Math.max(1, TELEPORT_SPEED * delta)) return false
   stride.walked += step
   if (stride.walked < (walker.running ? STRIDE.run : STRIDE.walk)) return false
   stride.walked = 0

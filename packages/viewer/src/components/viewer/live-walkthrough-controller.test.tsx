@@ -443,7 +443,12 @@ for (const kind of ['live', 'baked'] as const) {
 test('live: the walker status follows the ground, the pause and the end of the walk', async () => {
   await mountWalk('live')
   await frames(120)
-  expect(walkerStatus).toMatchObject({ active: true, paused: false, grounded: true })
+  expect(walkerStatus).toMatchObject({
+    active: true,
+    paused: false,
+    grounded: true,
+    listening: true,
+  })
   createWalkthroughInput().requestJump()
   await frames(12)
   expect(walkerStatus.grounded).toBe(false)
@@ -469,7 +474,14 @@ test('live: the walker status follows the ground, the pause and the end of the w
   expect(walkerStatus.paused).toBe(true)
 
   await act(async () => useViewer.getState().setWalkthroughMode(false))
-  expect(walkerStatus).toEqual({ active: false, paused: false, grounded: false, running: false })
+  expect(walkerStatus).toEqual({
+    active: false,
+    paused: false,
+    grounded: false,
+    running: false,
+    listening: false,
+    levelId: null,
+  })
 })
 
 for (const variant of [

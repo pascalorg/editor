@@ -11,8 +11,12 @@ export type WalkerStatus = {
   paused: boolean
   /** Feet on the ground: not jumping, falling or riding a lift. */
   grounded: boolean
-  /** Moving at running speed. */
+  /** Moving at running speed (never while crouched: a crouched run is a soft step). */
   running: boolean
+  /** In a live walkthrough, on foot or flying the drone: the scene's sounds are heard. */
+  listening: boolean
+  /** The level the walker's eye is on, or null outdoors (sampled a few times a second). */
+  levelId: string | null
 }
 
 export const walkerStatus: WalkerStatus = {
@@ -20,6 +24,8 @@ export const walkerStatus: WalkerStatus = {
   paused: false,
   grounded: false,
   running: false,
+  listening: false,
+  levelId: null,
 }
 
 /**
@@ -37,4 +43,6 @@ export function resetWalkerStatus() {
   walkerStatus.paused = false
   walkerStatus.grounded = false
   walkerStatus.running = false
+  walkerStatus.listening = false
+  walkerStatus.levelId = null
 }

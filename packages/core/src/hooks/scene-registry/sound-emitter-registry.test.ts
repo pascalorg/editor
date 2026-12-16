@@ -39,6 +39,34 @@ test('the walker hears the nearest shown object playing the sound', () => {
   expect(nearestSoundEmitter('hum', new Vector3())).toBeNull()
 })
 
+test('a sound on another level is not heard through the floor; one outdoors always is', () => {
+  const scene = new Scene()
+  // A fan upstairs, right overhead, and one on the walker's level further off.
+  const upstairs = placed(scene, 1)
+  const here = placed(scene, 4)
+  registerSoundEmitter('up', {
+    sound: 'hum',
+    object: upstairs,
+    level: () => 1,
+    levelId: () => 'level_1',
+  })
+  registerSoundEmitter('here', {
+    sound: 'hum',
+    object: here,
+    level: () => 1,
+    levelId: () => 'level_0',
+  })
+  const heard = (listener: string | null) =>
+    nearestSoundEmitter('hum', new Vector3(), undefined, listener)?.distance
+  expect(heard('level_0')).toBe(4)
+  expect(heard('level_1')).toBe(1)
+  // Outdoors (no level known), every level's sound carries.
+  expect(heard(null)).toBe(1)
+  // A sound with no level (a fan in the garden) is heard from any level.
+  registerSoundEmitter('up', { sound: 'hum', object: upstairs, level: () => 1 })
+  expect(heard('level_0')).toBe(1)
+})
+
 test('removing an emitter leaves one registered after it under the same key', () => {
   const scene = new Scene()
   const object = placed(scene, 1)
