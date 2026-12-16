@@ -5,6 +5,7 @@ import {
   nearestSoundEmitter,
   soundEmitterRegistry,
   useInteractive,
+  useScene,
 } from '@pascal-app/core'
 import { act, create } from '@react-three/test-renderer'
 import { useRef } from 'react'
@@ -65,6 +66,22 @@ test('an authored clip hums while its control plays it, only when it asks to', a
   await frame()
   expect([...soundEmitterRegistry.keys()]).toEqual([`${nodeId}:spin`])
   expect(nearestSoundEmitter('hum', at)?.level).toBe(1)
+  // It knows its storey, so a listener on another level does not hear it through the floor.
+  const nodes = useScene.getState().nodes
+  useScene.setState({
+    nodes: {
+      ...nodes,
+      level_up: { id: 'level_up', type: 'level', parentId: null },
+      [nodeId]: { id: nodeId, type: 'item', parentId: 'level_up' },
+    } as never,
+  })
+  try {
+    expect(soundEmitterRegistry.get(`${nodeId}:spin`)?.levelId?.()).toBe('level_up')
+    expect(nearestSoundEmitter('hum', at, undefined, 'level_ground')).toBeNull()
+    expect(nearestSoundEmitter('hum', at, undefined, 'level_up')?.level).toBe(1)
+  } finally {
+    useScene.setState({ nodes })
+  }
 
   await set(0, false)
   await frame()

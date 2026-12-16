@@ -182,6 +182,7 @@ function focusFirstPersonCanvas(canvas: HTMLCanvasElement) {
 }
 
 const cameraOffset = new Vector3()
+const listenerPosition = new Vector3()
 const cameraEuler = new Euler(0, 0, 0, 'YXZ')
 const droneInput = createDroneInput()
 const standClearanceRaycaster = new Raycaster()
@@ -1837,8 +1838,17 @@ function LiveWalkthroughSession({
   // Publishes what the walker does for hosts that follow it (footsteps): the same pause the
   // controller obeys, and the ground contact it measured this frame.
   const gaitRunsRef = useRef(false)
+  const listenerLevelFrameRef = useRef(0)
   useFrame(() => {
     walkerStatus.listening = true
+    // On foot the HUD frame publishes the listener's level; the drone's resolves no labels, so the
+    // level it flies on is sampled here.
+    if (isDroneMode && listenerLevelFrameRef.current-- <= 0) {
+      listenerLevelFrameRef.current = HUD_LABEL_SAMPLE_FRAMES
+      walkerStatus.levelId = resolveFirstPersonHudLabels(
+        camera.getWorldPosition(listenerPosition),
+      ).levelId
+    }
     walkerStatus.active = !isDroneMode && controllerRef.current !== null
     walkerStatus.paused =
       hostRef.current.paused ||
