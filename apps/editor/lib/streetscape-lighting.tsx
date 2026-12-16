@@ -28,11 +28,13 @@ type SwitchedNode = AnyNode & { lightOn?: boolean }
 
 const streetscapeLighting: LightingCapability = {
   has: (node) => typeof (node as SwitchedNode).lightOn === 'boolean',
-  isOn: (node, state) => state.lights[node.id as AnyNodeId] ?? Boolean((node as SwitchedNode).lightOn),
+  isOn: (node, state) =>
+    state.lights[node.id as AnyNodeId] ?? Boolean((node as SwitchedNode).lightOn),
   set: (node, on) => {
     const interactive = useInteractive.getState()
     // Back to where it was saved: nothing left to override.
-    if (on === Boolean((node as SwitchedNode).lightOn)) interactive.removeLight(node.id as AnyNodeId)
+    if (on === Boolean((node as SwitchedNode).lightOn))
+      interactive.removeLight(node.id as AnyNodeId)
     else interactive.setLight(node.id as AnyNodeId, on)
   },
 }

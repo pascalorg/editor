@@ -136,7 +136,10 @@ async function switchedRenderer() {
   const def = withStreetscapeLighting(plugin).nodes![0]!
   const source = def.renderer as Extract<RendererSource<AnyNode>, { kind: 'parametric' }>
   const { default: Renderer } = await source.module()
-  return { Renderer: Renderer as ComponentType<{ node: AnyNode }>, lighting: def.capabilities!.lighting! }
+  return {
+    Renderer: Renderer as ComponentType<{ node: AnyNode }>,
+    lighting: def.capabilities!.lighting!,
+  }
 }
 
 test('the renderer draws the viewer switch over the saved one', async () => {

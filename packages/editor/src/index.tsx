@@ -605,7 +605,6 @@ export {
 export { canDirectMoveNode } from './lib/direct-manipulation'
 export { downloadProjectFile } from './lib/download-project-file'
 export { createDragSession } from './lib/drag-session'
-export { areHouseLightsOn, setHouseLights, toggleHouseLights } from './lib/house-lights'
 export { drawingPointSnapper } from './lib/drawing-snap'
 export { createEditorApi } from './lib/editor-api'
 export {
@@ -773,6 +772,7 @@ export {
   editorHostTreeChildrenRegistry,
   registerEditorHostTreeChildren,
 } from './lib/host-tree-children'
+export { areHouseLightsOn, setHouseLights, toggleHouseLights } from './lib/house-lights'
 export { useInspectorExpanded } from './lib/inspector-expanded'
 export {
   buildIntentPlanCommitPatch,

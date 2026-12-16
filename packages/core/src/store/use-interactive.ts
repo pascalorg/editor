@@ -244,7 +244,9 @@ export const useInteractive = create<InteractiveStore>((set, get) => ({
         : { mechanismParts: Object.fromEntries(remaining) }
     }),
   setLight: (nodeId, on) =>
-    set((state) => (state.lights[nodeId] === on ? state : { lights: { ...state.lights, [nodeId]: on } })),
+    set((state) =>
+      state.lights[nodeId] === on ? state : { lights: { ...state.lights, [nodeId]: on } },
+    ),
   removeLight: (nodeId) =>
     set((state) => {
       if (!(nodeId in state.lights)) return state

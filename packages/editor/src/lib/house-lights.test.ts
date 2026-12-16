@@ -12,7 +12,12 @@ import {
   useInteractive,
   useScene,
 } from '@pascal-app/core'
-import { areHouseLightsOn, isHouseLightsKey, setHouseLights, toggleHouseLights } from './house-lights'
+import {
+  areHouseLightsOn,
+  isHouseLightsKey,
+  setHouseLights,
+  toggleHouseLights,
+} from './house-lights'
 
 // A kind that declares its lights: a switch kept in `useInteractive.lights` over a saved state.
 const lighting: LightingCapability = {
@@ -37,7 +42,15 @@ registerNode(kind('test-unrelated', {}))
 afterAll(restoreRegistry)
 
 const node = (id: string, type: string, lightOn: boolean) =>
-  ({ object: 'node', id, type, parentId: null, visible: true, metadata: {}, lightOn }) as unknown as AnyNode
+  ({
+    object: 'node',
+    id,
+    type,
+    parentId: null,
+    visible: true,
+    metadata: {},
+    lightOn,
+  }) as unknown as AnyNode
 const lampOff = node('test-lamp_off', 'test-lamp', false)
 const lampOn = node('test-lamp_on', 'test-lamp', true)
 const unrelated = node('test-unrelated_a', 'test-unrelated', true)
@@ -125,7 +138,14 @@ test('lights of a kind that registers after a press follow the last press', () =
 test('L is the key: not in a field, not Ctrl/Cmd/Alt+L, not paused or mid-snapshot', () => {
   const free = { typing: false, suspended: false, capturing: false }
   const press = (overrides: Partial<KeyboardEvent> = {}) =>
-    ({ code: 'KeyL', repeat: false, ctrlKey: false, metaKey: false, altKey: false, ...overrides }) as KeyboardEvent
+    ({
+      code: 'KeyL',
+      repeat: false,
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      ...overrides,
+    }) as KeyboardEvent
   expect(isHouseLightsKey(press(), free)).toBe(true)
   // Shift is the walkthrough's run key: L still works while running.
   expect(isHouseLightsKey(press({ shiftKey: true }), free)).toBe(true)
