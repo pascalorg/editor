@@ -389,6 +389,8 @@ function planFenceGateSlide(
   // settling, every gate any of them refused swings (one more pass, with those held), which keeps
   // all parked leaves clear. Every gate's plan comes from the same final pass, whichever gate asks.
   const slides = (gate: ResolvedFenceFeature) => gate.kind === 'gate' && gate.operation === 'slide'
+  // Why each gate was last refused, so a held gate keeps its own reason (room, or the curve).
+  const reasons = new Map<string, { refused: FenceGateSlideRefusal }>()
   const planPass = (swinging: ReadonlySet<string>, held: boolean) => {
     const zones: ParkingZone[] = []
     const plans = new Map<string, SlidePlan>()
@@ -396,13 +398,14 @@ function planFenceGateSlide(
     for (const gate of ordered) {
       if (!slides(gate)) continue
       if (held && swinging.has(gate.id)) {
-        refusals.set(gate.id, { refused: 'room' })
+        refusals.set(gate.id, reasons.get(gate.id) ?? { refused: 'room' })
         continue
       }
       const others = ordered.filter((other) => other !== gate)
       const plan = planGateLeaves(fence, gate, others, zones, rail, swinging)
       if ('refused' in plan) {
         refusals.set(gate.id, plan)
+        reasons.set(gate.id, plan)
         continue
       }
       plans.set(gate.id, plan)
