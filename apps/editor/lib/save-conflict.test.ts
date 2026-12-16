@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import {
   conflictVersionOf,
+  createPendingSave,
   createSaveConflictTracker,
-  createSaveSupersession,
   createWriteQueue,
   reloadEditor,
   sendRename,
@@ -296,32 +296,64 @@ test('a write that fails does not hold up the next one', async () => {
   expect(order).toEqual(['first', 'second'])
 })
 
-test('a queued save superseded while it waits (a live graph, the unload flush) is not sent', async () => {
+test('queued saves send the newest graph once; a live graph drops the one it replaced', async () => {
   const queue = createWriteQueue()
-  const saves = createSaveSupersession()
+  const pending = createPendingSave<string>()
   const sent: string[] = []
   let release: () => void = () => {}
   const running = new Promise<void>((resolve) => {
     release = resolve
   })
   const save = (graph: string) => {
-    const current = saves.mark()
+    pending.offer(graph)
     return queue(async () => {
-      if (!current()) return
-      sent.push(graph)
-      if (graph === 'first') await running
+      const newest = pending.take()
+      if (!newest) return
+      sent.push(newest)
+      if (newest === 'first') await running
     })
   }
   const first = save('first')
-  // The first save is on the wire (it starts once the queue reaches it).
   await Promise.resolve()
   await Promise.resolve()
   expect(sent).toEqual(['first'])
-  const stale = save('older edit')
-  // While the first save is in flight, a newer graph replaces the editor's scene.
-  saves.supersede()
-  const fresh = save('after the live graph')
+  // Two edits while the first save is on the wire: the newest is sent, once.
+  const second = save('second')
+  const third = save('third')
   release()
-  await Promise.all([first, stale, fresh])
-  expect(sent).toEqual(['first', 'after the live graph'])
+  await Promise.all([first, second, third])
+  expect(sent).toEqual(['first', 'third'])
+
+  // An edit waiting when a live graph replaces the scene is not sent; one made after it is.
+  pending.offer('before the live graph')
+  pending.drop()
+  await save('after the live graph')
+  expect(sent).toEqual(['first', 'third', 'after the live graph'])
+})
+
+test('the unload flush claims the newest graph, so nothing queued sends an older one after it', async () => {
+  const queue = createWriteQueue()
+  const pending = createPendingSave<string>()
+  const sent: string[] = []
+  let release: () => void = () => {}
+  const running = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  pending.offer('in flight')
+  const inFlight = queue(async () => {
+    sent.push(pending.take()!)
+    await running
+  })
+  await Promise.resolve()
+  pending.offer('queued edit')
+  const queued = queue(async () => {
+    const newest = pending.take()
+    if (newest) sent.push(newest)
+  })
+  // Leaving: the flush sends the latest graph (which includes the queued edit) at once.
+  pending.take()
+  sent.push('flush: latest')
+  release()
+  await Promise.all([inFlight, queued])
+  expect(sent).toEqual(['in flight', 'flush: latest'])
 })

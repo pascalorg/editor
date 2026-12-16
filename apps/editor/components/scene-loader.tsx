@@ -22,8 +22,8 @@ import { countGraphNodes, isEmptyGraphOverwrite } from '@/lib/empty-graph-guard'
 import { useLocalArtifactStore } from '@/lib/local-artifact-store'
 import {
   conflictVersionOf,
+  createPendingSave,
   createSaveConflictTracker,
-  createSaveSupersession,
   createWriteQueue,
   reloadEditor,
   sendRename,
@@ -217,7 +217,9 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
   // it stored: sent side by side, both carry the same `If-Match`, and the one that lands second is
   // refused by the editor's own write, which would raise the conflict prompt for nothing.
   const [oneWriteAtATime] = useState(createWriteQueue)
-  const [queuedSaves] = useState(createSaveSupersession)
+  const [pendingSave] = useState(() =>
+    createPendingSave<import('@pascal-app/core/document').SerializedScene>(),
+  )
   // A rename refused while the editor was behind: sent again once the live feed brings the write
   // that won (the prompt then closes), unless a newer rename started meanwhile.
   const pendingRenameRef = useRef<{ name: string; rename: number } | null>(null)
@@ -373,16 +375,17 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
     ) => {
       if (options?.keepalive) {
         // The unload flush goes at once (the page is leaving and cannot wait its turn) with the
-        // latest graph: saves still queued hold older ones, and must not follow it.
-        queuedSaves.supersede()
+        // newest graph, which it claims: nothing queued sends an older one after it.
+        pendingSave.take()
         return saveScene(scene, options)
       }
-      const current = queuedSaves.mark()
+      pendingSave.offer(scene)
       return oneWriteAtATime(async () => {
-        if (current()) await saveScene(scene)
+        const newest = pendingSave.take()
+        if (newest) await saveScene(newest)
       })
     },
-    [saveScene, oneWriteAtATime, queuedSaves],
+    [saveScene, oneWriteAtATime, pendingSave],
   )
 
   useEffect(() => {
@@ -437,8 +440,8 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
         return
       }
       serverNodeCountRef.current = nodeCount
-      // Saves queued before it hold the graph it replaced.
-      queuedSaves.supersede()
+      // A graph waiting to be saved is the one it replaced.
+      pendingSave.drop()
       setConflict(conflictTracker.open)
       setSaveError(
         partialError === null
@@ -462,7 +465,7 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
     })
 
     return () => source.close()
-  }, [meta.id, conflictTracker, queuedSaves])
+  }, [meta.id, conflictTracker, pendingSave])
 
   const handleThumb = useCallback(
     async (blob: Blob, cameraData: SnapshotCameraData) => {

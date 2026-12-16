@@ -147,20 +147,28 @@ export function createWriteQueue(): <T>(write: () => Promise<T>) => Promise<T> {
 }
 
 /**
- * Marks queued saves stale. A save waits in the queue with the graph it was asked for; if the
- * editor's scene is replaced meanwhile (a live graph from another session) or a newer graph is sent
- * past the queue (the unload flush), sending it would write that older graph over the newer one.
- * `mark` returns whether nothing has superseded it since.
+ * The newest graph waiting to be saved. Saves are asked for with the graph of the moment, but a
+ * queued save sends whatever is newest when its turn comes, and nothing when a save before it
+ * already sent that (several queued saves send it once). The unload flush takes it at once, so
+ * nothing queued sends an older graph after it; a live graph that replaces the editor's scene drops
+ * it, as the edit it held is no longer on screen.
  */
-export function createSaveSupersession() {
-  let epoch = 0
+export function createPendingSave<T>() {
+  let pending: T | null = null
   return {
-    supersede() {
-      epoch++
+    /** A newer graph to save. */
+    offer(value: T) {
+      pending = value
     },
-    mark(): () => boolean {
-      const at = epoch
-      return () => epoch === at
+    /** The newest graph, now claimed by the caller's save; null when there is none left. */
+    take(): T | null {
+      const value = pending
+      pending = null
+      return value
+    },
+    /** The editor's scene was replaced: the waiting graph is not what it shows. */
+    drop() {
+      pending = null
     },
   }
 }
