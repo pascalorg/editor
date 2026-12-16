@@ -18,6 +18,8 @@ export type HandleGestureSession<I> = {
   move(input: I): Partial<AnyNode> | null
   /** Replaces the plain update of `overrideId` (composite fan-out). */
   commit?: (patch: Partial<AnyNode>) => void
+  /** Prepare without writing before starting the undoable transaction; null cancels without write. */
+  prepareCommit?: (patch: Partial<AnyNode>) => (() => void) | null
   overrideId: AnyNodeId
   /** Related nodes' previews for the latest input, published beside the node's own. */
   related?: () => ReadonlyArray<readonly [AnyNodeId, Partial<AnyNode>]>
@@ -33,6 +35,7 @@ export function runHandleGesture<I>(
   session: HandleGestureSession<I>,
   options: {
     nodeId: AnyNodeId
+    onCommit?: () => void
     onEnd: () => void
     ownsScope?: Parameters<typeof runGesture>[1]['ownsScope']
     stale?: () => boolean
@@ -40,13 +43,14 @@ export function runHandleGesture<I>(
 ): RunningGesture<I> {
   let lastPatch: Partial<AnyNode> | null = null
   let valid = true
+  let preparedCommit: (() => void) | null = null
   const initial = useScene.document.get(session.overrideId)
   const connectivity =
     initial && !session.commit && linkPorts(initial)?.length
       ? analyzePortConnectivity(initial, useScene.getState().nodes)
       : null
   let connected: { id: AnyNodeId; data: Partial<AnyNode> }[] = []
-  return runGesture<I>(
+  const gesture = runGesture<I>(
     {
       begin: () => {},
       preview: (input) => {
@@ -80,7 +84,11 @@ export function runHandleGesture<I>(
       },
       commit: (tx) => {
         if (!lastPatch || !valid) return
-        if (session.commit) session.commit(lastPatch)
+        if (preparedCommit) {
+          const run = preparedCommit
+          preparedCommit = null
+          run()
+        } else if (session.commit) session.commit(lastPatch)
         else {
           const update = [...connected, { id: session.overrideId, data: lastPatch }]
           const changes = connectivity
@@ -88,8 +96,12 @@ export function runHandleGesture<I>(
             : { update }
           for (const entry of changes.update) tx.updateNode(entry.id, entry.data)
         }
+        options.onCommit?.()
       },
-      cancel: () => session.onCancel?.(),
+      cancel: () => {
+        preparedCommit = null
+        session.onCancel?.()
+      },
     },
     {
       kind: 'handle-drag',
@@ -103,4 +115,27 @@ export function runHandleGesture<I>(
       stale: options.stale,
     },
   )
+  return {
+    ...gesture,
+    get active() {
+      return gesture.active
+    },
+    commit() {
+      if (!gesture.active) return
+      if (lastPatch && valid && session.prepareCommit) {
+        try {
+          const prepared = session.prepareCommit(lastPatch)
+          if (!prepared) {
+            gesture.cancel('cancel')
+            return
+          }
+          preparedCommit = prepared
+        } catch (error) {
+          gesture.cancel('cancel')
+          throw error
+        }
+      }
+      gesture.commit()
+    },
+  }
 }

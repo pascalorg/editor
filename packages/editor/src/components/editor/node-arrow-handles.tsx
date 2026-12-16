@@ -927,6 +927,7 @@ function LinearArrow({
       return {
         overrideId,
         related: extent.related,
+        prepareCommit: extent.prepareCommit,
         commit: intentTopEnabled
           ? (patch) =>
               commitIntentTopDrag({
@@ -1437,6 +1438,7 @@ function ArcArrow({
 
       return {
         overrideId: angle.overrideId,
+        prepareCommit: angle.prepareCommit,
         onEnd: () => {
           setRotationDelta(null)
           if (isRotateShape) {

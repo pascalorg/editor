@@ -31,6 +31,46 @@ import {
   dormerSegmentLocalPose,
 } from './plain-geometry'
 
+function dormerHostInputs(
+  nodes: Readonly<Record<string, AnyNode>>,
+  overrides: ReadonlyMap<string, Record<string, unknown>>,
+  segmentId: string | undefined,
+): AnyNode[] {
+  const storedHost = segmentId ? nodes[segmentId] : undefined
+  if (storedHost?.type !== 'roof-segment') return []
+  const host = { ...storedHost, ...overrides.get(storedHost.id) }
+  const inputs = new Map<string, AnyNode>([[storedHost.id, storedHost]])
+  const includeParent = (segment: RoofSegmentNode) => {
+    const parent = segment.parentId ? nodes[segment.parentId] : undefined
+    if (parent?.type === 'roof') inputs.set(parent.id, parent)
+  }
+  includeParent(host)
+  // Native pieced-shed surfaces elect neighbors by these stored ownership
+  // rules before testing their edges. Other host solids read no joint inputs.
+  if (host.roofType === 'shed') {
+    const neighbors = host.shedJointNeighborIds
+    for (const stored of Object.values(nodes)) {
+      if (stored.type !== 'roof-segment' || stored.id === host.id) continue
+      const candidate = { ...stored, ...overrides.get(stored.id) }
+      if (
+        candidate.roofType !== 'shed' ||
+        !(
+          (host.parentId && candidate.parentId === host.parentId) ||
+          (host.shedJointScopeId && candidate.shedJointScopeId === host.shedJointScopeId)
+        ) ||
+        (neighbors?.length &&
+          (candidate.shedJointOwnerId === undefined ||
+            !neighbors.includes(candidate.shedJointOwnerId)))
+      ) {
+        continue
+      }
+      inputs.set(stored.id, stored)
+      includeParent(candidate)
+    }
+  }
+  return [...inputs.values()]
+}
+
 const DormerRenderer = ({ node: storeNode }: { node: DormerNode }) => {
   const ref = useRef<THREE.Group>(null!)
   useRegistry(storeNode.id, 'dormer', ref)
@@ -68,6 +108,35 @@ const DormerRenderer = ({ node: storeNode }: { node: DormerNode }) => {
   )
   const hasLiveWindowPreview = liveWindowOverrides.some((override) => override !== undefined)
 
+  const roofingNodes = useScene(
+    useShallow((state) =>
+      dormerHostInputs(state.nodes, useLiveNodeOverrides.getState().overrides, node.roofSegmentId),
+    ),
+  )
+  const roofingOverrides = useLiveNodeOverrides(
+    useShallow((state) =>
+      Object.fromEntries(
+        dormerHostInputs(useScene.getState().nodes, state.overrides, node.roofSegmentId).map(
+          (candidate) => [candidate.id, state.overrides.get(candidate.id)],
+        ),
+      ),
+    ),
+  )
+  const hostNodes = useMemo(
+    () =>
+      Object.fromEntries(
+        roofingNodes.map((candidate) => [
+          candidate.id,
+          roofingOverrides[candidate.id]
+            ? { ...candidate, ...roofingOverrides[candidate.id] }
+            : candidate,
+        ]),
+      ) as Record<string, AnyNode>,
+    [roofingNodes, roofingOverrides],
+  )
+  const hasLiveHostPreview = Object.values(roofingOverrides).some(
+    (override) => override !== undefined && Object.keys(override).length > 0,
+  )
   const segmentStore = useScene((state) =>
     node.roofSegmentId
       ? (state.nodes[node.roofSegmentId as AnyNodeId] as RoofSegmentNode | undefined)
@@ -81,7 +150,7 @@ const DormerRenderer = ({ node: storeNode }: { node: DormerNode }) => {
   const sceneTheme = useViewer((s) => s.sceneTheme)
   const sceneMaterials = useScene((s) => s.materials)
 
-  const detail = isLiveDrag || hasLiveWindowPreview ? 'low' : 'high'
+  const detail = isLiveDrag || hasLiveWindowPreview || hasLiveHostPreview ? 'low' : 'high'
   const trimKey = segmentTrimKey(segment)
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: deps deliberately list the build inputs; depending on the whole object would rebuild on unrelated field changes.
@@ -94,11 +163,13 @@ const DormerRenderer = ({ node: storeNode }: { node: DormerNode }) => {
       deps: {
         segment: segment as unknown as JsonValue,
         windows: hostedWindows as unknown as readonly JsonValue[],
+        hostNodes: hostNodes as unknown as Record<string, JsonValue>,
       },
     })
   }, [
     detail,
     segment,
+    hostNodes,
     node.id,
     node.roofType,
     node.shedHighSide,
@@ -107,6 +178,7 @@ const DormerRenderer = ({ node: storeNode }: { node: DormerNode }) => {
     node.height,
     node.roofHeight,
     node.wallSkirtHeight,
+    node.flashing,
     node.position[0],
     node.position[1],
     node.position[2],
@@ -120,6 +192,7 @@ const DormerRenderer = ({ node: storeNode }: { node: DormerNode }) => {
   const materialSlots = useMemo(
     () => dormerMaterialSlots(node),
     [
+      node.flashing,
       node.material,
       node.materialPreset,
       node.topMaterial,

@@ -1,4 +1,5 @@
 import {
+  type AnyNode,
   type DormerNode,
   getEffectiveDormerSurfaceMaterial,
   type RoofSegmentNode,
@@ -18,6 +19,7 @@ import { buildDormerFallbackGeometry, generateDormerGeometry } from './csg-geome
 export type DormerGeometryDeps = {
   segment?: JsonValue
   windows?: readonly JsonValue[]
+  hostNodes?: Record<string, JsonValue>
 }
 
 const yAxis = new Vector3(0, 1, 0)
@@ -52,14 +54,43 @@ export function dormerMaterialSlots(node: DormerNode): MaterialSlotDescriptor[] 
     surfaceRole,
     shader: 'default',
   })
-  // 0=Wall, 1=Deck/side, 2=Interior, 3=Roof shingle, 4=Gable wall.
-  return [
+  // 0=Wall, 1=Deck/side, 2=Interior, 3=Roof shingle, 4=Gable wall, 5=Flashing (opt-in).
+  const slots: MaterialSlotDescriptor[] = [
     toSlot('wall', wall, 'wall'),
     toSlot('side', side, 'roof'),
     toSlot('interior', wall, 'wall'),
     toSlot('top', top, 'roof'),
     toSlot('gable', wall, 'wall'),
   ]
+  if (node.flashing) {
+    slots.push(
+      node.sideMaterialPreset || node.sideMaterial
+        ? {
+            slotId: 'flashing',
+            presetRef: node.sideMaterialPreset,
+            material: node.sideMaterialPreset ? undefined : node.sideMaterial,
+            surfaceRole: 'roof',
+            shader: 'default',
+          }
+        : {
+            slotId: 'flashing',
+            material: {
+              preset: 'metal',
+              properties: {
+                color: '#777b80',
+                roughness: 0.65,
+                metalness: 0.65,
+                opacity: 1,
+                transparent: false,
+                side: 'double',
+              },
+            },
+            surfaceRole: 'roof',
+            shader: 'default',
+          },
+    )
+  }
+  return slots
 }
 
 export const buildPlainDormerGeometry: PlainGeometryBuilder<DormerNode, DormerGeometryDeps> = (
@@ -84,10 +115,11 @@ export const buildPlainDormerGeometry: PlainGeometryBuilder<DormerNode, DormerGe
     }
   }
   const windows = (input.deps?.windows ?? []) as readonly WindowNode[]
+  const hostNodes = input.deps?.hostNodes as Record<string, AnyNode> | undefined
   const raw =
     input.detail === 'low' || !segment
       ? buildDormerFallbackGeometry(input.node)
-      : generateDormerGeometry(input.node, segment, windows)
+      : generateDormerGeometry(input.node, segment, windows, hostNodes)
   let active = raw
   if (segment && segmentHasTrim(segment)) {
     const pose = dormerSegmentLocalPose(input.node)
@@ -100,7 +132,8 @@ export const buildPlainDormerGeometry: PlainGeometryBuilder<DormerNode, DormerGe
   try {
     return groupedGeometryToPlain(active, input, slots, (materialIndex) => ({
       name: 'dormer-body',
-      surfaceRole: materialIndex === 1 || materialIndex === 3 ? 'roof' : 'wall',
+      surfaceRole:
+        materialIndex === 1 || materialIndex === 3 || materialIndex === 5 ? 'roof' : 'wall',
       occluder: true,
     }))
   } finally {
