@@ -1,6 +1,7 @@
+import { refuse } from '../agent-tools/refusal'
 import { planWallOpening, type WallOpeningInput } from '../building/wall-openings'
 import { type Achieved, achievedChanges } from './achieved'
-import type { SceneChanges, SceneNodes } from './types'
+import type { AgentOperation, SceneChanges, SceneNodes } from './types'
 
 /**
  * add_door and add_window for every surface: the editor's placement rules (`planWallOpening`),
@@ -28,6 +29,22 @@ export function addWallOpening(nodes: SceneNodes, input: WallOpeningInput) {
     },
   }
 }
+
+type BatchOpeningInput = Omit<WallOpeningInput, 'kind'> & { nodeId?: string }
+
+function openingInBatch(kind: WallOpeningInput['kind']): AgentOperation<BatchOpeningInput> {
+  return (nodes, input) => {
+    if (input.nodeId !== undefined || input.code !== undefined)
+      refuse(
+        'scripted_opening_not_batchable',
+        `Call add_${kind} directly to create a scripted ${kind} or rebuild an existing one. Only native creation is available in run_batch.`,
+      )
+    return addWallOpening(nodes, { kind, ...input })
+  }
+}
+
+export const addDoorInBatch = openingInBatch('door')
+export const addWindowInBatch = openingInBatch('window')
 
 type PlacedOpening = {
   type: string

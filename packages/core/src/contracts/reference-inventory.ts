@@ -532,6 +532,14 @@ const baseReferences: readonly ExistingReference[] = [
     note: 'The level at grade, the ground line of the stack. A level of another building, or a deleted one, is no ground level: the line is read off the elevations again (`groundLevelOf`).',
   }),
   row({
+    kind: 'level',
+    path: 'instanceOf.prototypeLevelId',
+    ...policy('node', 'host', 'drop', 'strip'),
+    targetKinds: ['level'],
+    remaps: ['clone-scene-graph'],
+    note: 'Prototype level a linked storey instances; deleting the prototype refuses while linked instances remain, and whole-graph clone remaps it.',
+  }),
+  row({
     kind: 'lean-to-extension',
     path: 'hostSlabId',
     ...policy('node', 'host', 'drop', 'strip'),

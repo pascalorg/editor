@@ -185,7 +185,11 @@ export function roofLevelAbove(
   const above = stackOf(nodes, storeyId, 'above')
   const isPlain = (level: LevelNode) => !servesAsRoofLevel(nodes, level) && !isSupportLevel(level)
   // The roof stands on the storey directly above, an empty one still to be built included.
-  if (above.some((level) => isPlain(level) && level.children.length > 0))
+  if (
+    above.some(
+      (level) => isPlain(level) && (level.children.length > 0 || Boolean(level.instanceOf)),
+    )
+  )
     return { kind: 'storey', level: above.find(isPlain)! }
   const top = above.filter((level) => !servesAsRoofLevel(nodes, level)).at(-1)
   const roofLevel = above.find(
@@ -249,7 +253,9 @@ function storeyUnder(nodes: Nodes, level: LevelNode): string {
   return (
     below.find(
       (other) =>
-        !servesAsRoofLevel(nodes, other) && !isSupportLevel(other) && other.children.length > 0,
+        !servesAsRoofLevel(nodes, other) &&
+        !isSupportLevel(other) &&
+        (other.children.length > 0 || Boolean(other.instanceOf)),
     ) ??
     below[0] ??
     level

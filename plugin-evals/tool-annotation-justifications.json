@@ -1,10 +1,6 @@
 {
   "schema_version": 1,
-  "required_hints": [
-    "readOnlyHint",
-    "destructiveHint",
-    "openWorldHint"
-  ],
+  "required_hints": ["readOnlyHint", "destructiveHint", "openWorldHint"],
   "tools": [
     {
       "name": "add_column",
@@ -254,6 +250,19 @@
       }
     },
     {
+      "name": "array_nodes",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Creates new linear or polar array clones of existing nodes in the connected Pascal scene.",
+        "destructiveHint": "Only adds new cloned nodes without modifying or deleting the source nodes.",
+        "openWorldHint": "Operates solely on the connected Pascal scene without accessing the public internet."
+      }
+    },
+    {
       "name": "author_scene",
       "annotations": {
         "readOnlyHint": false,
@@ -359,15 +368,19 @@
     },
     {
       "name": "create_room",
-      "annotations": {
-        "readOnlyHint": false,
-        "destructiveHint": false,
-        "openWorldHint": false
-      },
+      "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
       "justifications": {
         "readOnlyHint": "It is not read-only because adds room geometry to the connected Pascal scene.",
         "destructiveHint": "Its intended operation adds new modeled state without deleting or replacing existing Pascal scene or project state.",
         "openWorldHint": "It operates on the connected Pascal scene, project, and configured catalog data without accessing the public internet."
+      }
+    },
+    { "name": "create_rooms",
+      "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+      "justifications": {
+        "readOnlyHint": "Creates rooms and their walls, doors and windows on one level.",
+        "destructiveHint": "Adds geometry and reuses shared walls. Renaming a named room requires an explicit request.",
+        "openWorldHint": "Works only on the connected Pascal scene."
       }
     },
     {
@@ -485,6 +498,19 @@
         "readOnlyHint": "It is not read-only because it records the request's design brief in the agent's session record, which decides which furnishing tools run.",
         "destructiveHint": "It only adds a brief to the session record, replacing the previous brief; it changes no scene content and removes nothing from the project.",
         "openWorldHint": "It operates only on the connected Pascal session and does not access the public internet."
+      }
+    },
+    {
+      "name": "detach_level_instance",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Materializes a linked level instance into independent cloned nodes in the connected Pascal scene.",
+        "destructiveHint": "Clears instanceOf on the existing linked level node so it no longer tracks prototype edits; undo restores the link.",
+        "openWorldHint": "Operates solely on the connected Pascal scene without accessing the public internet."
       }
     },
     {
@@ -966,6 +992,19 @@
         "readOnlyHint": "Updates room intent and reconciles construction in the connected scene.",
         "destructiveHint": "Can replace room intent or boundaries and retire derived construction.",
         "openWorldHint": "Uses only the connected scene; no public internet access."
+      }
+    },
+    {
+      "name": "mirror_nodes",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Creates mirrored clones of existing nodes across a symmetry plane in the connected Pascal scene.",
+        "destructiveHint": "Only adds new mirrored clones without modifying or deleting the source nodes.",
+        "openWorldHint": "Operates solely on the connected Pascal scene without accessing the public internet."
       }
     },
     {

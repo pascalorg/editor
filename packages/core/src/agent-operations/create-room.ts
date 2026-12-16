@@ -22,7 +22,7 @@ import { type LevelTargetInput, targetLevel } from './level-target'
 import { polygonArea, type Vec2 } from './plan-geometry'
 import { slabFloorOverlaps } from './room-findings'
 import { levelRole, queryNodes } from './scene-queries'
-import type { AgentOperation, SceneNodes } from './types'
+import type { AgentContext, AgentOperationOutcome, SceneChanges, SceneNodes } from './types'
 
 type OpeningSpec = Pick<
   WallOpeningInput,
@@ -65,7 +65,7 @@ type OpeningSpec = Pick<
   style?: string
 }
 
-type CreateRoomInput = LevelTargetInput & {
+export type CreateRoomInput = LevelTargetInput & {
   name: string
   polygon: number[][]
   color?: string
@@ -131,7 +131,7 @@ function wallAt(nodes: SceneNodes, levelId: string, a: Vec2, b: Vec2, point: Vec
 }
 
 /** The construction the host derived for the room: its floor plate and its ceiling. */
-function derivedSurfaces(nodes: SceneNodes, levelId: string, zoneId: string) {
+export function derivedSurfaces(nodes: SceneNodes, levelId: string, zoneId: string) {
   const children = queryNodes(nodes, { parentId: levelId })
   const slab = children.find(
     (node) => node.type === 'slab' && node.boundary === 'auto' && node.zoneIds?.includes(zoneId),
@@ -147,6 +147,33 @@ function derivedSurfaces(nodes: SceneNodes, levelId: string, zoneId: string) {
   }
 }
 
+export function roomDoorUpdates(
+  derived: SceneNodes,
+  doorIds: readonly string[],
+  wallForFacing?: (wall: WallNode, door: DoorNode) => Pick<WallNode, 'frontSide' | 'backSide'>,
+) {
+  return doorIds.flatMap((id) => {
+    const door = derived[id]
+    const wall = derived[door?.parentId ?? '']
+    if (door?.type !== 'door' || wall?.type !== 'wall') return []
+    const facing = doorFacing(wallForFacing?.(wall, door) ?? wall)
+    return facing.side && facing.side !== door.side
+      ? [{ id, data: { ...facing, position: doorPositionForFacing(door, facing.rotation) } }]
+      : []
+  })
+}
+
+export function roomLevel(nodes: SceneNodes, input: LevelTargetInput, context: AgentContext) {
+  const level = targetLevel(nodes, input, context)
+  if (levelRole(nodes, level).role === 'roof')
+    refuse(
+      'roof_level',
+      `${level.name || level.id} is a roof level, not a storey: build the room on the storey below it.`,
+      { levelId: level.id },
+    )
+  return level
+}
+
 const roundArea = (value: number) => Math.round(value * 100) / 100
 
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`
@@ -156,14 +183,15 @@ const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ?
  * room — then the doors and windows declared by polygon edge, each placed as add_door / add_window
  * place one. The floor plate and the ceiling are the host's to derive; the result reads them back.
  */
-export const createRoom: AgentOperation<CreateRoomInput> = (nodes, input, context) => {
-  const level = targetLevel(nodes, input, context)
-  if (levelRole(nodes, level).role === 'roof')
-    refuse(
-      'roof_level',
-      `${level.name || level.id} is a roof level, not a storey: build the room on the storey below it.`,
-      { levelId: level.id },
-    )
+export function createRoom(
+  nodes: SceneNodes,
+  input: CreateRoomInput,
+  context: AgentContext,
+): AgentOperationOutcome & {
+  changes: SceneChanges
+  result: { zoneId: string; doorIds: string[] }
+} {
+  const level = roomLevel(nodes, input, context)
   const polygon = input.polygon as Vec2[]
 
   // A room a person named stands where these walls are: no twin zone, and no silent rename. The
@@ -342,15 +370,7 @@ export const createRoom: AgentOperation<CreateRoomInput> = (nodes, input, contex
     // The doors were planned before the host derived the room, so a new wall did not know its
     // outside yet; once it does, a door on an outside wall faces out, as add_door's does.
     afterReconcile: (derived) => {
-      const update = doorIds.flatMap((id) => {
-        const door = derived[id]
-        const wall = derived[door?.parentId ?? '']
-        if (door?.type !== 'door' || wall?.type !== 'wall') return []
-        const facing = doorFacing(wall)
-        return facing.side && facing.side !== door.side
-          ? [{ id, data: { ...facing, position: doorPositionForFacing(door, facing.rotation) } }]
-          : []
-      })
+      const update = roomDoorUpdates(derived, doorIds)
       return {
         result: { ...result, ...derivedSurfaces(derived, level.id, plan.zoneId) },
         ...(update.length ? { changes: { update } } : {}),

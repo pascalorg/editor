@@ -4,6 +4,7 @@ import {
   levelConstructionDisplacements,
   upperStoreyFootprints,
 } from '../lib/floor-foundation-stack'
+import { resolveLinkedLevelPrototype } from '../lib/level-instance'
 import { area, intersection } from '../lib/polygon-boolean'
 import { isSiteFlatwork } from '../lib/site-flatwork'
 import { queryNodes } from '../runtime/node-queries'
@@ -167,11 +168,13 @@ export function getAuthoredLevelElevations(
 
   const entries: Array<{ baseElevation: number; levelId: string } & LevelElevation> = []
   for (const level of queryNodes<LevelNode>(nodes, { type: 'level' })) {
+    const linked = level.instanceOf ? resolveLinkedLevelPrototype(nodes, level) : null
+    const effectiveHeight = level.height ?? linked?.prototype.height ?? DEFAULT_LEVEL_HEIGHT
     entries.push({
       levelId: level.id,
       baseElevation: level.baseElevation ?? 0,
       baseY: 0,
-      height: getStoredLevelHeight(level),
+      height: effectiveHeight,
       buildingId: resolveLevelBuildingId(level.id, level.parentId, buildings),
       ordinal: level.level,
     })

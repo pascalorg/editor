@@ -324,7 +324,7 @@ export {
   LeanToResizeLock,
   LeanToRoofEdge,
 } from './nodes/lean-to-extension'
-export { LevelNode } from './nodes/level'
+export { LevelInstanceOf, LevelNode } from './nodes/level'
 export { LinesetNode } from './nodes/lineset'
 export { LiquidLineNode } from './nodes/liquid-line'
 export {

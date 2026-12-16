@@ -554,6 +554,17 @@ export {
   plateFootprint,
   roomClearPolygon,
 } from './lib/level-footprints'
+export {
+  composeLevelInstanceTransform,
+  inspectLinkedLevelPrototype,
+  type LevelMirrorAxis,
+  type LinkedPrototypeFailure,
+  type LinkedPrototypeLookup,
+  normalizeAngleDeg,
+  type ResolvedLinkedLevelPrototype,
+  resolveLinkedLevelPrototype,
+  transformLinkedLevelPoint,
+} from './lib/level-instance'
 export { getDefaultLevelName, getLevelDisplayName } from './lib/level-name'
 export {
   areMeasurementPointsCoplanar,
@@ -631,6 +642,14 @@ export {
   openPlanRoomGroups,
   PORCH_FLOOR_DROP,
 } from './lib/outdoor-room'
+export {
+  normalizeAngleRad,
+  type PlanTransformOp,
+  transformClonedNodes,
+  transformPlanPoint,
+  transformPlanVector,
+  transformPlanYaw,
+} from './lib/plan-node-transform'
 export {
   type BodyCount,
   estimatePlanting,
@@ -1698,7 +1717,13 @@ export {
   remapElementReferences,
 } from './utils/clone-scene-graph'
 export * from './utils/measurement-format'
-export { computeSceneBoundsXZ, type SceneBoundsXZ } from './utils/scene-bounds'
+export {
+  computeSceneBounds3D,
+  computeSceneBoundsXZ,
+  type SceneBounds3D,
+  type SceneBoundsXZ,
+  sceneMaxOrbitDistance,
+} from './utils/scene-bounds'
 export { areSemanticValuesEqual } from './utils/semantic-equal'
 export { isObject } from './utils/types'
 export {

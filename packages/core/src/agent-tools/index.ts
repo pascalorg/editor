@@ -9,6 +9,7 @@ import { addColumnTool } from './columns'
 import type { AgentToolContract } from './contract'
 import { addCornerWindowTool } from './corner-window'
 import { createRoomTool } from './create-room'
+import { createRoomsTool } from './create-rooms'
 import { designBriefTool } from './design-brief'
 import { placeDesignTool, validateDesignTool } from './designs'
 import { addDormerTool } from './dormers'
@@ -20,6 +21,7 @@ import { furnishRoomTool } from './furnish-room'
 import { addHedgeTool } from './hedge'
 import {
   addLevelTool,
+  detachLevelInstanceTool,
   duplicateLevelTool,
   getLevelSummaryTool,
   getWallsTool,
@@ -28,7 +30,7 @@ import {
   setGroundLevelTool,
 } from './levels'
 import { mergeWindowsTool } from './merge-windows'
-import { duplicateNodeTool, moveNodeTool } from './move-duplicate'
+import { arrayNodesTool, duplicateNodeTool, mirrorNodesTool, moveNodeTool } from './move-duplicate'
 import { deleteNodeTool, getNodeTool } from './nodes'
 import { paintTool } from './paint'
 import { placeInRoomTool } from './place-in-room'
@@ -60,6 +62,7 @@ export * from './columns'
 export * from './contract'
 export * from './corner-window'
 export * from './create-room'
+export * from './create-rooms'
 export * from './dormers'
 export * from './dress-room'
 export * from './fences'
@@ -119,6 +122,7 @@ export const AGENT_TOOL_CONTRACTS = [
   getWallsTool,
   getZonesTool,
   duplicateLevelTool,
+  detachLevelInstanceTool,
   verifySceneTool,
   setCheckpointTool,
   designBriefTool,
@@ -146,6 +150,8 @@ export const AGENT_TOOL_CONTRACTS = [
   deleteNodeTool,
   moveNodeTool,
   duplicateNodeTool,
+  mirrorNodesTool,
+  arrayNodesTool,
   addObjectTool,
   authorSceneTool,
   setFinishScriptTool,
@@ -155,6 +161,7 @@ export const AGENT_TOOL_CONTRACTS = [
   listCollectionsTool,
   clearSceneTool,
   createRoomTool,
+  createRoomsTool,
   furnishRoomTool,
   paintTool,
   placeInRoomTool,

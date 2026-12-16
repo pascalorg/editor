@@ -1,0 +1,226 @@
+import { expect, mock, test } from 'bun:test'
+import { z } from 'zod'
+import { AGENT_TOOL_CONTRACTS } from '../agent-tools'
+import { reconcileSceneStructure } from '../lib/structure-reconcile'
+import { type AnyNode, BuildingNode, generateId, LevelNode } from '../schema'
+import { withIdAllocator } from '../schema/base'
+import { AGENT_OPERATIONS, applyAgentOutcome, applySceneChanges, type SceneChanges } from './index'
+
+function room(name: string, x: number, z: number) {
+  return {
+    name,
+    polygon: [
+      [x, z],
+      [x + 4, z],
+      [x + 4, z + 4],
+      [x, z + 4],
+    ],
+  }
+}
+
+test('create_rooms accepts 1–24 rooms on one level using single-room measurements', () => {
+  const contract = AGENT_TOOL_CONTRACTS.find((tool) => tool.name === 'create_rooms')
+  expect(contract).toBeDefined()
+  const schema = z.object(contract!.input)
+  const rooms = Array.from({ length: 24 }, (_, i) => room(`Office ${i + 1}`, i * 4, 0))
+  expect(schema.safeParse({ rooms: [] }).success).toBe(false)
+  expect(schema.safeParse({ rooms }).success).toBe(true)
+  expect(schema.safeParse({ rooms: [...rooms, rooms[0]] }).success).toBe(false)
+  expect(
+    schema.parse({ rooms: [{ ...rooms[0], windows: [{ wallIndex: 0, sillHeight: '75 cm' }] }] }),
+  ).toMatchObject({ rooms: [{ windows: [{ sillHeight: 0.75 }] }] })
+})
+
+const level = LevelNode.parse({ id: 'level_floor', parentId: 'building_home', level: 0 })
+const building = BuildingNode.parse({ id: level.parentId, children: [level.id] })
+const context = { activeLevelId: level.id }
+
+function host(inPlace = false) {
+  let nodes: Record<string, AnyNode> = { [level.id]: level, [building.id]: building }
+  const writes: SceneChanges[] = []
+  return {
+    getNodes: () => nodes,
+    applyChanges: (changes: SceneChanges) => {
+      writes.push(changes)
+      const next = applySceneChanges(nodes, changes)
+      if (inPlace) Object.assign(nodes, next)
+      else nodes = next
+    },
+    reconcile: mock(() => {
+      nodes = reconcileSceneStructure({ nodes, mintId: generateId }).nodes as Record<
+        string,
+        AnyNode
+      >
+    }),
+    writes,
+  }
+}
+
+const floor = [
+  {
+    ...room('Hall', 0, 0),
+    doors: [{ wallIndex: 0 }],
+    windows: [{ wallIndex: 3, sillHeight: 0.8 }],
+  },
+  { ...room('Dining', 4, 0), doors: [{ wallIndex: 3 }], windows: [{ wallIndex: 0 }] },
+  { ...room('Kitchen', 8, 0), doors: [{ wallIndex: 3 }], windows: [{ wallIndex: 1 }] },
+  { ...room('Study', 0, 4), doors: [{ wallIndex: 0 }], windows: [{ wallIndex: 2 }] },
+  {
+    ...room('Living', 4, 4),
+    doors: [{ wallIndex: 0 }, { wallIndex: 1 }],
+    windows: [{ wallIndex: 2 }],
+  },
+  { ...room('Terrace', 8, 4), outdoor: true },
+]
+
+// Separate per-kind counters keep authored ids stable when the two hosts derive surfaces at different times.
+function build(together: boolean, inPlace = false) {
+  const counts = new Map<string, number>()
+  return withIdAllocator(
+    (kind) => {
+      const n = (counts.get(kind) ?? 0) + 1
+      counts.set(kind, n)
+      return `${kind}_${n}`
+    },
+    () => {
+      const runtime = host(inPlace)
+      let rooms
+      if (together) {
+        const outcome = AGENT_OPERATIONS.create_rooms(runtime.getNodes(), { rooms: floor }, context)
+        const result = applyAgentOutcome(outcome, runtime)
+        expect(result).toMatchObject({ ok: true, levelId: level.id, count: 6 })
+        expect(result.skipped).toBeUndefined()
+        rooms = result.rooms
+      } else {
+        rooms = floor.map((input) =>
+          applyAgentOutcome(
+            AGENT_OPERATIONS.create_room(runtime.getNodes(), input, context),
+            runtime,
+          ),
+        )
+      }
+      const followUps = runtime.writes.filter((write) => !write.create && write.update?.length)
+      for (const write of followUps)
+        expect(write.update?.every(({ id }) => runtime.getNodes()[id]?.type === 'door')).toBe(true)
+      const plans = together ? 1 : floor.length
+      expect(followUps.length).toBeLessThanOrEqual(plans)
+      expect(runtime.reconcile).toHaveBeenCalledTimes(plans + followUps.length)
+      const nodes = runtime.getNodes()
+      const ids = new Map<string, string>()
+      for (const node of Object.values(nodes)) {
+        if (node.type === 'ceiling') ids.set(node.id, `ceiling_${node.zoneId}`)
+        if (node.type === 'slab') ids.set(node.id, `slab_${node.zoneIds?.toSorted().join('_')}`)
+      }
+      const normalize = (value: unknown) =>
+        JSON.parse(
+          JSON.stringify(value, (key, field) => {
+            if (typeof field === 'string') return ids.get(field) ?? field
+            if (key === 'children') return field.map((id: string) => ids.get(id) ?? id).sort()
+            return field
+          }),
+        )
+      return {
+        rooms: normalize(rooms),
+        nodes: normalize(Object.values(nodes)).sort((a: AnyNode, b: AnyNode) =>
+          a.id.localeCompare(b.id),
+        ) as AnyNode[],
+      }
+    },
+  )
+}
+
+test('one reconciliation plus any door updates yields the same floor and room receipts as six single calls', () => {
+  const single = build(false)
+  const batch = build(true)
+  expect(batch.rooms).toEqual(single.rooms)
+  expect(batch.nodes).toEqual(single.nodes)
+  const all = batch.nodes
+  expect(all.filter((n) => n.type === 'wall')).toHaveLength(15)
+  expect(all.filter((n) => n.type === 'door')).toHaveLength(6)
+  expect(all.filter((n) => n.type === 'window')).toHaveLength(5)
+  expect(all.filter((n) => n.type === 'ceiling')).toHaveLength(5)
+  expect(all.some((n) => n.type === 'slab')).toBe(true)
+})
+
+test('a host writing into the same node map preserves the original shared door facings', () => {
+  expect(build(true, true)).toEqual(build(false))
+})
+
+test('a named room stops the entire operation and preserves the refusal details', () => {
+  const runtime = host()
+  const existing = applyAgentOutcome(
+    AGENT_OPERATIONS.create_room(runtime.getNodes(), room('Library', 4, 0), context),
+    runtime,
+  )
+  const before = structuredClone(runtime.getNodes())
+  for (const onRefusal of [undefined, 'stop'] as const) {
+    expect(() =>
+      AGENT_OPERATIONS.create_rooms(
+        runtime.getNodes(),
+        {
+          rooms: [room('Study', 0, 0), room('Office', 4, 0)],
+          onRefusal,
+        },
+        context,
+      ),
+    ).toThrow(
+      expect.objectContaining({
+        code: 'room_named_by_person',
+        details: { zoneId: existing.zoneId, roomName: 'Library' },
+      }),
+    )
+    expect(runtime.getNodes()).toEqual(before)
+  }
+})
+
+test('skip reports refused rooms and continues from the last successful room', () => {
+  const runtime = host()
+  const rooms = [
+    room('Library', 0, 0),
+    room('Office', 0, 0),
+    {
+      name: 'Flat',
+      polygon: [
+        [4, 0],
+        [6, 0],
+        [8, 0],
+      ],
+    },
+    room('Study', 4, 0),
+  ]
+  const result = applyAgentOutcome(
+    AGENT_OPERATIONS.create_rooms(runtime.getNodes(), { rooms, onRefusal: 'skip' }, context),
+    runtime,
+  )
+  expect(result).toMatchObject({
+    ok: true,
+    count: 2,
+    rooms: [{ reusedWalls: 0 }, { reusedWalls: 1 }],
+    skipped: [
+      { index: 1, name: 'Office', code: 'room_named_by_person', message: expect.any(String) },
+      { index: 2, name: 'Flat', code: 'invalid_polygon', message: expect.any(String) },
+    ],
+  })
+  expect(
+    Object.values(runtime.getNodes())
+      .filter((n) => n.type === 'zone')
+      .map((n) => n.name)
+      .sort(),
+  ).toEqual(['Library', 'Study'])
+  expect(runtime.reconcile).toHaveBeenCalledTimes(1)
+})
+
+test('a roof is refused before applying the per-room skip policy', () => {
+  const roof = LevelNode.parse({ id: 'level_roof', metadata: { role: 'roof' } })
+  expect(() =>
+    AGENT_OPERATIONS.create_rooms(
+      { [roof.id]: roof },
+      {
+        levelId: roof.id,
+        rooms: [room('Loft', 0, 0)],
+        onRefusal: 'skip',
+      },
+      context,
+    ),
+  ).toThrow(expect.objectContaining({ code: 'roof_level', details: { levelId: roof.id } }))
+})
