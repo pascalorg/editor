@@ -77,7 +77,7 @@ export const duplicateLevelTool = {
   name: 'duplicate_level',
   title: 'Duplicate level',
   description:
-    "Duplicate a level above or below the original. In 'copy' mode (default for 1 floor, max 12), materializes independent cloned nodes with fresh ids and remapped links (skipping scans, guides and spawn points). In 'linked' mode (default when count > 1, up to 200), creates lightweight instanced levels referencing the root prototype with zero duplicated child nodes, optional per-floor rotationStepDeg and mirrorAxis / mirrorAlternating, shifting higher floors (including any roof level) up cleanly.",
+    "Duplicate a level above or below the original. In 'copy' mode (default for 1 floor, max 12), materializes independent cloned nodes with fresh ids and remapped links (skipping scans, guides and spawn points). In 'linked' mode (default when count > 1, up to 200), creates lightweight instanced levels referencing the root prototype with zero duplicated child nodes, optional per-floor rotationStepDeg and mirrorAxis / mirrorAlternating, shifting higher floors (including any roof level) up cleanly. Note: linked levels store schema/CoW state without duplicated child meshes in this viewer; call detach_level_instance or use mode: 'copy' to materialize geometry for immediate display.",
   input: {
     levelId: NodeId.optional().describe(
       'The level to duplicate, by an id list_levels returned. Default: the floor the person is viewing.',

@@ -29,7 +29,6 @@ export type SceneBounds3D = {
   center: [number, number, number]
   size: [number, number, number]
   diameter: number
-  hasSculptedTerrain: boolean
 }
 
 const DEFAULT_MAX_ORBIT_DISTANCE = 100
@@ -402,7 +401,6 @@ export function computeSceneBounds3D(
     center: [(minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2],
     size: [sizeX, sizeY, sizeZ],
     diameter: Math.hypot(sizeX, sizeY, sizeZ),
-    hasSculptedTerrain: false,
   }
 }
 

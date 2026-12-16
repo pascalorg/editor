@@ -284,6 +284,34 @@ export function remapClonedStairLevels(
 }
 
 /**
+ * Order created nodes topologically so every newly created parent appears before
+ * its children (MCP `applyPatch` validates each `create.parentId` sequentially).
+ */
+function orderCreatedByParent(created: AnyNode[]): AnyNode[] {
+  const byId = new Map<string, AnyNode>(created.map((node) => [node.id, node]))
+  const ordered: AnyNode[] = []
+  const visited = new Set<string>()
+  const visiting = new Set<string>()
+
+  const visit = (node: AnyNode) => {
+    if (visited.has(node.id) || visiting.has(node.id)) return
+    visiting.add(node.id)
+    if (node.parentId && node.parentId !== node.id) {
+      const parent = byId.get(node.parentId)
+      if (parent) visit(parent)
+    }
+    visiting.delete(node.id)
+    visited.add(node.id)
+    ordered.push(node)
+  }
+
+  for (const node of created) {
+    visit(node)
+  }
+  return ordered
+}
+
+/**
  * Copy-on-write materialization of a single linked level into an independent editable storey:
  * clones `prototype`'s subtree into `level.id`, transforms geometry by `mirrorAxis` then
  * `rotationDeg` around `(0, 0)`, remaps stairs, clears `instanceOf`, rebases ground foundations,
@@ -313,7 +341,7 @@ export function buildDetachLevelInstanceOps({
 
   const filteredNodes = clonedNodes
     .filter((node) => shouldKeepNode(node, 'everything'))
-    .map((node) => remapNodeReferences(node, targetIdMap))
+    .map((node) => remapNodeReferences(node, targetIdMap, false))
 
   const keptIds = new Set(filteredNodes.map((node) => node.id))
   const cleanedNodes = filteredNodes.map((node) => {
@@ -507,7 +535,7 @@ export function buildDetachLevelInstanceOps({
     }
   }
   for (const [id, node] of Object.entries(generated)) {
-    if (sourceByCopy.has(id)) generated[id] = remapNodeReferences(node, surfaceIds)
+    if (sourceByCopy.has(id)) generated[id] = remapNodeReferences(node, surfaceIds, false)
   }
   for (const id of surfaceIds.values()) {
     const surface = generated[id]
@@ -526,9 +554,11 @@ export function buildDetachLevelInstanceOps({
     mintId: generateId,
   }).nodes as Record<string, AnyNode>
 
-  const created = Object.entries(generated)
-    .filter(([id]) => !nodes[id as AnyNodeId])
-    .map(([, node]) => node)
+  const created = orderCreatedByParent(
+    Object.entries(generated)
+      .filter(([id]) => !nodes[id as AnyNodeId])
+      .map(([, node]) => node),
+  )
   const updateOps = Object.entries(generated).flatMap(([id, node]) => {
     const old = nodes[id as AnyNodeId]
     if (!old || JSON.stringify(old) === JSON.stringify(node)) return []
@@ -688,7 +718,7 @@ export function buildLevelDuplicateCreateOps({
     const remappedLocal = localClone.clonedNodes
       .filter((node) => node.id !== localClone.newLevelId && shouldKeepNode(node, preset))
       .map((node) => {
-        const mapped = remapNodeReferences(node, localRootMap)
+        const mapped = remapNodeReferences(node, localRootMap, false)
         return preset === 'structure' ? stripMaterials(mapped) : mapped
       })
     const keptLocalIds = new Set(remappedLocal.map((node) => node.id))
@@ -858,7 +888,7 @@ export function buildLevelDuplicateCreateOps({
     levelIds: [newLevelId],
     mintId: generateId,
   }).nodes as Record<string, AnyNode>
-  const created = Object.values(generated).filter((node) => !nodes[node.id])
+  const created = orderCreatedByParent(Object.values(generated).filter((node) => !nodes[node.id]))
   const updateOps = Object.values(generated).flatMap((node) => {
     const old = nodes[node.id]
     if (!old || JSON.stringify(old) === JSON.stringify(node)) return []

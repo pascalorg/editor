@@ -17,7 +17,7 @@ import { BoxGeometry, DataTexture, Group, Mesh, MeshStandardMaterial } from 'thr
 import { installMountedScene, mount, settle } from '../__tests__/harness'
 import { ScriptedOpeningModel } from '../shared/scripted-opening'
 import { itemDefinition } from './definition'
-import { ItemGLTFLoader } from './model-loader'
+import { createUnavailableItemGltf, ItemGLTFLoader } from './model-loader'
 import { ItemRenderer } from './renderer'
 
 installMountedScene({ nodes: [itemDefinition] })
@@ -250,6 +250,149 @@ test('a React-owned item requests its sidecar first and holds its registered gro
     } finally {
       release()
     }
+  } finally {
+    await renderer.unmount()
+    loader.mockRestore()
+    configureArtifactStore(oldStore)
+  }
+})
+
+test('TierModel settles terminal base-artifact failures into unavailable fallback and clears rejected requests for retries', async () => {
+  const oldStore = getArtifactStore()
+  configureArtifactStore({ ...oldStore, url: (hash) => `https://lod-fail.test/${hash}.glb` })
+  const base = source.artifact
+  const cost = {
+    storedTriangles: 12,
+    drawnTriangles: 12,
+    drawGroups: 1,
+    geometryBytes: 300,
+    storedBytes: 500,
+  }
+  const node = ItemNode.parse({
+    id: 'item_base-fail',
+    position: [0, 0, -2],
+    asset: {
+      id: 'chair',
+      name: 'Chair',
+      category: 'chair',
+      thumbnail: '',
+      dimensions: [1, 2, 1],
+      src: `artifact://${base}`,
+    },
+    source: {
+      ...source,
+      manifest: {
+        ...source.manifest,
+        lods: {
+          version: 1,
+          generatorVersion: 1,
+          lod0: cost,
+          lod1: { kind: 'reuse', level: 0 },
+          lod2: { kind: 'reuse', level: 0 },
+        },
+      },
+    },
+  })
+  useScene.setState({ nodes: { [node.id]: node } })
+  let shouldFail = true
+  const loader = spyOn(ItemGLTFLoader.prototype, 'load').mockImplementation((url, onLoad) => {
+    if (shouldFail) {
+      onLoad(createUnavailableItemGltf(url, new Error('HTTP 404')) as never)
+      return
+    }
+    const scene = new Group()
+    const material = new MeshStandardMaterial()
+    material.name = 'slot_panel'
+    const pane = new Mesh(new BoxGeometry(1, 2, 0.02), material)
+    pane.name = 'panel'
+    scene.add(pane)
+    onLoad({
+      scene,
+      scenes: [scene],
+      animations: [],
+      cameras: [],
+      asset: { version: '2.0' },
+      parser: {},
+    } as never)
+  })
+  const renderer = await mount(<ItemRenderer node={node} />)
+  try {
+    await settle(renderer)
+    const group = sceneRegistry.nodes.get(node.id)
+    expect(group?.userData.itemModelSettled).toBe(true)
+    expect(useViewer.getState().itemLoadFailures[node.id]).toBe(`https://lod-fail.test/${base}.glb`)
+
+    // Clearing the outage allows acquireLod0Lock() to retry cleanly instead of reusing a rejected request.
+    shouldFail = false
+    useLoader.clear(ItemGLTFLoader, `https://lod-fail.test/${base}.glb`)
+    const release = await viewer.acquireLod0Lock()
+    try {
+      await settle(renderer)
+      expect(renderer.scene.instance.getObjectByName('panel')).toBeDefined()
+      expect(useViewer.getState().itemLoadFailures[node.id]).toBeUndefined()
+      expect(sceneRegistry.nodes.get(node.id)?.userData.itemModelSettled).toBe(true)
+    } finally {
+      release()
+    }
+  } finally {
+    await renderer.unmount()
+    loader.mockRestore()
+    configureArtifactStore(oldStore)
+  }
+})
+
+test('TierModel falls back from failed sidecar to failed base artifact and settles cleanly', async () => {
+  const oldStore = getArtifactStore()
+  configureArtifactStore({ ...oldStore, url: (hash) => `https://lod-both-fail.test/${hash}.glb` })
+  const far = 'e'.repeat(64)
+  const base = source.artifact
+  const cost = {
+    storedTriangles: 12,
+    drawnTriangles: 12,
+    drawGroups: 1,
+    geometryBytes: 300,
+    storedBytes: 500,
+  }
+  const node = ItemNode.parse({
+    id: 'item_sidecar-and-base-fail',
+    position: [0, 0, -500],
+    asset: {
+      id: 'chair',
+      name: 'Chair',
+      category: 'chair',
+      thumbnail: '',
+      dimensions: [1, 2, 1],
+      src: `artifact://${base}`,
+    },
+    source: {
+      ...source,
+      manifest: {
+        ...source.manifest,
+        lods: {
+          version: 1,
+          generatorVersion: 1,
+          lod0: cost,
+          lod1: { kind: 'reuse', level: 0 },
+          lod2: { kind: 'mesh', artifact: far, slotIds: ['panel'], cost },
+        },
+      },
+    },
+  })
+  useScene.setState({ nodes: { [node.id]: node } })
+  const loader = spyOn(ItemGLTFLoader.prototype, 'load').mockImplementation((url, onLoad) => {
+    onLoad(createUnavailableItemGltf(url, new Error('HTTP 404')) as never)
+  })
+  const renderer = await mount(<ItemRenderer node={node} />)
+  try {
+    await settle(renderer)
+    expect(loader.mock.calls.map((c) => c[0])).toEqual([
+      `https://lod-both-fail.test/${far}.glb`,
+      `https://lod-both-fail.test/${base}.glb`,
+    ])
+    expect(sceneRegistry.nodes.get(node.id)?.userData.itemModelSettled).toBe(true)
+    expect(useViewer.getState().itemLoadFailures[node.id]).toBe(
+      `https://lod-both-fail.test/${base}.glb`,
+    )
   } finally {
     await renderer.unmount()
     loader.mockRestore()

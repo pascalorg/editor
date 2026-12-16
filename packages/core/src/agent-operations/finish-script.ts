@@ -270,22 +270,53 @@ function roomWallsPlan(
 function merged(
   nodes: SceneNodes,
   steps: ((current: SceneNodes) => AgentOperationOutcome)[],
-): SceneChanges {
+): {
+  changes: SceneChanges
+  afterReconcile?: NonNullable<AgentOperationOutcome['afterReconcile']>
+} {
   let current = nodes
   const creates: NonNullable<SceneChanges['create']> = []
   const updates = new Map<string, Record<string, unknown>>()
+  const followUps: NonNullable<AgentOperationOutcome['afterReconcile']>[] = []
   for (const step of steps) {
-    const { changes } = step(current)
+    const outcome = step(current)
+    if (outcome.afterReconcile) followUps.push(outcome.afterReconcile)
+    const { changes } = outcome
     if (!changes) continue
     current = applySceneChanges(current, changes)
     if (changes.create?.length) creates.push(...changes.create)
     for (const { id, data } of changes.update ?? [])
       updates.set(id, { ...updates.get(id), ...(data as Record<string, unknown>) })
   }
-  return {
+  const changes = {
     ...(creates.length ? { create: creates } : {}),
     update: [...updates].map(([id, data]) => ({ id, data })),
   } as SceneChanges
+  const afterReconcile: AgentOperationOutcome['afterReconcile'] = followUps.length
+    ? (derived) => {
+        const mergedResult: Record<string, unknown> = {}
+        const stepCreates: NonNullable<SceneChanges['create']> = []
+        const stepUpdates = new Map<string, Record<string, unknown>>()
+        for (const fn of followUps) {
+          const settled = fn(derived)
+          Object.assign(mergedResult, settled.result)
+          if (settled.changes?.create?.length) stepCreates.push(...settled.changes.create)
+          for (const { id, data } of settled.changes?.update ?? [])
+            stepUpdates.set(id, { ...stepUpdates.get(id), ...(data as Record<string, unknown>) })
+        }
+        const followChanges: SceneChanges = {
+          ...(stepCreates.length ? { create: stepCreates } : {}),
+          ...(stepUpdates.size
+            ? { update: [...stepUpdates].map(([id, data]) => ({ id, data })) }
+            : {}),
+        }
+        return {
+          result: mergedResult,
+          ...(stepCreates.length || stepUpdates.size ? { changes: followChanges } : {}),
+        }
+      }
+    : undefined
+  return { changes, afterReconcile }
 }
 
 /**
@@ -341,7 +372,7 @@ export function setFinishScript(
                       (current: SceneNodes) =>
                         setWallFaceScript(current, { wallId, face, remove: true }, context),
                   )
-    const changes = merged(nodes, steps)
+    const { changes } = merged(nodes, steps)
     const removed = changes.update?.length ?? 0
     return {
       result: { ok: true, targetId: target, removed, ...skipped },
@@ -398,7 +429,7 @@ export function setFinishScript(
       context,
     )
   })
-  const changes = merged(nodes, steps)
+  const { changes, afterReconcile } = merged(nodes, steps)
   const built = plan.builds.map((build) => ({
     nodeId: build.nodeId,
     ...(build.face ? { face: build.face } : {}),
@@ -419,14 +450,34 @@ export function setFinishScript(
             : plan.kind === CEILING_KIND
               ? `the underside of ${plan.name}`
               : `${plan.name}'s face ${side(input.face!)}`
+  const baseResult = {
+    ok: true,
+    targetId: target,
+    built,
+    ...skipped,
+    note: `Built on ${where}${input.toHeight === undefined ? '' : `, up to ${round(input.toHeight)} m`}. Pascal rebuilds it when what it finishes changes.`,
+  }
   return {
-    result: {
-      ok: true,
-      targetId: target,
-      built,
-      ...skipped,
-      note: `Built on ${where}${input.toHeight === undefined ? '' : `, up to ${round(input.toHeight)} m`}. Pascal rebuilds it when what it finishes changes.`,
-    },
+    result: baseResult,
     changes,
+    ...(afterReconcile
+      ? {
+          afterReconcile: (derived) => {
+            const settled = afterReconcile(derived)
+            return {
+              result: {
+                ...baseResult,
+                ...(settled.result.ceilingId !== undefined
+                  ? { ceilingId: settled.result.ceilingId }
+                  : {}),
+                ...(settled.result.ceilingCreated !== undefined
+                  ? { ceilingCreated: settled.result.ceilingCreated }
+                  : {}),
+              },
+              ...(settled.changes ? { changes: settled.changes } : {}),
+            }
+          },
+        }
+      : {}),
   }
 }

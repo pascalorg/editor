@@ -8,6 +8,7 @@ import {
   DoorNode,
   ItemNode,
   LevelNode,
+  PipeSegmentNode,
   RoofNode,
   RoofSegmentNode,
   SiteNode,
@@ -21,7 +22,7 @@ import { computeSceneBounds3D, sceneMaxOrbitDistance } from '../utils/scene-boun
 import { applySceneChanges } from './apply-changes'
 import { deleteNode } from './delete-node'
 import { detachLevelInstance, duplicateLevel } from './duplicate-level'
-import { getLevelSummary } from './level-reads'
+import { getLevelSummary, getWalls, getZones } from './level-reads'
 import { listLevels } from './list-levels'
 import { sceneViewBounds } from './scene-view'
 import type { SceneNodes } from './types'
@@ -646,5 +647,170 @@ describe('linked levels, mega-structure bounds, and copy-on-write detach', () =>
     expect(detachedSeg!.position[0]).toBeCloseTo(-2, 6)
     expect(detachedSeg!.trim.right).toBeCloseTo(1.5, 6)
     expect(detachedSeg!.trim.left).toBe(0)
+  })
+
+  test('detach_level_instance mirrors one-sided wall trims and ceiling medallion placement coordinates', () => {
+    const base = towerBaseScene(3.5)
+    const wallWithTrim = WallNode.parse({
+      ...(base.wall_s as WallNode),
+      skirting: {
+        enabled: true,
+        sides: 'a',
+        height: 0.12,
+        proud: 0.015,
+        profile: 'base-colonial',
+        spans: [{ face: 'a', u0: 1, u1: 5 }],
+      },
+      crown: {
+        enabled: true,
+        sides: 'both',
+        height: 0.1,
+        proud: 0.04,
+        profile: 'crown-ogee',
+        spans: [{ face: 'a' }],
+      },
+    })
+    const zoneWithMedallion = ZoneNode.parse({
+      ...(base.zone_core as ZoneNode),
+      ceiling: {
+        medallion: {
+          enabled: true,
+          style: 'haussmann-acanthe',
+          diameter: 0.9,
+          relief: 0.04,
+          at: [3, 2],
+          offset: [0.5, -0.25],
+        },
+      },
+    })
+    const manualCeiling = CeilingNode.parse({
+      id: 'ceiling_med',
+      parentId: 'level_p0',
+      polygon: [
+        [12, 0],
+        [16, 0],
+        [16, 4],
+        [12, 4],
+      ],
+      medallion: {
+        enabled: true,
+        style: 'empire-palmette',
+        diameter: 0.8,
+        relief: 0.03,
+        at: [14, 2],
+        offset: [0.4, 0.3],
+      },
+    })
+    const protoLevel = base.level_p0 as LevelNode
+    const enriched: SceneNodes = {
+      ...base,
+      wall_s: wallWithTrim,
+      zone_core: zoneWithMedallion,
+      ceiling_med: manualCeiling,
+      level_p0: {
+        ...protoLevel,
+        children: [...protoLevel.children, manualCeiling.id],
+      },
+    }
+
+    const dup = duplicateLevel(
+      enriched,
+      { levelId: 'level_p0', mode: 'linked', count: 1, mirrorAxis: 'x', rotationStepDeg: 0 },
+      ctx,
+    )
+    const afterDup = applySceneChanges(enriched as never, dup.changes) as SceneNodes
+    const linkedId = dup.result.newLevelId as string
+    const detached = detachLevelInstance(afterDup, { levelId: linkedId }, ctx)
+    const afterDetach = applySceneChanges(afterDup as never, detached.changes) as SceneNodes
+
+    const detachedWalls = Object.values(afterDetach).filter(
+      (n): n is WallNode => n.type === 'wall' && n.parentId === linkedId && Boolean(n.skirting),
+    )
+    expect(detachedWalls).toHaveLength(1)
+    expect(detachedWalls[0]!.skirting?.sides).toBe('b')
+    expect(detachedWalls[0]!.skirting?.spans).toEqual([{ face: 'b', u0: 1, u1: 5 }])
+    expect(detachedWalls[0]!.crown?.sides).toBe('both')
+    expect(detachedWalls[0]!.crown?.spans).toEqual([{ face: 'b' }])
+
+    const detachedZone = Object.values(afterDetach).find(
+      (n): n is ZoneNode => n.type === 'zone' && n.parentId === linkedId,
+    )!
+    expect(detachedZone.ceiling?.medallion?.at).toEqual([-3, 2])
+    expect(detachedZone.ceiling?.medallion?.offset).toEqual([-0.5, -0.25])
+
+    const detachedManualCeiling = Object.values(afterDetach).find(
+      (n): n is CeilingNode =>
+        n.type === 'ceiling' && n.parentId === linkedId && Boolean(n.medallion),
+    )!
+    expect(detachedManualCeiling.medallion?.at).toEqual([-14, 2])
+    expect(detachedManualCeiling.medallion?.offset).toEqual([-0.4, 0.3])
+  })
+
+  test('detaching a linked level preserves reciprocal port links between cloned pipes and exposes prototype reads', () => {
+    const base = towerBaseScene()
+    const pipeA = PipeSegmentNode.parse({
+      id: 'pipe-segment_a',
+      parentId: 'level_p0',
+      path: [
+        [1, 0.2, 1],
+        [3, 0.2, 1],
+      ],
+      links: [{ port: 'end', target: 'pipe-segment_b', targetPort: 'start', mode: 'linked' }],
+    })
+    const pipeB = PipeSegmentNode.parse({
+      id: 'pipe-segment_b',
+      parentId: 'level_p0',
+      path: [
+        [3, 0.2, 1],
+        [3, 0.2, 3],
+      ],
+      links: [{ port: 'start', target: 'pipe-segment_a', targetPort: 'end', mode: 'linked' }],
+    })
+    const proto = base.level_p0 as LevelNode
+    const nodesWithPipes: SceneNodes = {
+      ...base,
+      level_p0: { ...proto, children: [...proto.children, pipeA.id, pipeB.id] },
+      [pipeA.id]: pipeA,
+      [pipeB.id]: pipeB,
+    }
+    const ctx = { activeLevelId: 'level_p0' }
+    const dup = duplicateLevel(
+      nodesWithPipes,
+      { levelId: 'level_p0', mode: 'linked', count: 1 },
+      ctx,
+    )
+    const afterDup = applySceneChanges(nodesWithPipes, dup.changes!) as SceneNodes
+    const linkedId = (dup.result as { createdLevelIds: string[] }).createdLevelIds[0]!
+
+    // get_walls and get_zones resolve linked prototype content consistently with get_level_summary.
+    const linkedWalls = getWalls(afterDup, { levelId: linkedId }, ctx).result as {
+      levelId: string
+      prototypeLevelId?: string
+      walls: unknown[]
+    }
+    expect(linkedWalls.prototypeLevelId).toBe('level_p0')
+    expect(linkedWalls.walls).toHaveLength(4)
+    const linkedZones = getZones(afterDup, { levelId: linkedId }, ctx).result as {
+      levelId: string
+      prototypeLevelId?: string
+      zones: Array<{ id: string }>
+    }
+    expect(linkedZones.prototypeLevelId).toBe('level_p0')
+    expect(linkedZones.zones.map((z) => z.id)).toContain('zone_core')
+
+    const detached = detachLevelInstance(afterDup, { levelId: linkedId }, ctx)
+    const afterDetach = applySceneChanges(afterDup, detached.changes!)
+    const clonedPipes = Object.values(afterDetach).filter(
+      (n): n is PipeSegmentNode => n.type === 'pipe-segment' && n.parentId === linkedId,
+    )
+    expect(clonedPipes).toHaveLength(2)
+    const [c0, c1] = clonedPipes as [PipeSegmentNode, PipeSegmentNode]
+    expect(c0.links).toHaveLength(1)
+    expect(c1.links).toHaveLength(1)
+    expect(c0.links[0]!.target).toBe(c1.id)
+    expect(c1.links[0]!.target).toBe(c0.id)
+    expect((afterDetach['pipe-segment_a'] as PipeSegmentNode).links[0]!.target).toBe(
+      'pipe-segment_b',
+    )
   })
 })

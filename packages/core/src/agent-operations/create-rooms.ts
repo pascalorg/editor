@@ -1,5 +1,4 @@
 import { isAgentRefusal } from '../agent-tools/refusal'
-import { reconcileSceneStructure } from '../lib/structure-reconcile'
 import { isNode } from '../runtime/node-queries'
 import { WallNode, ZoneNode } from '../schema'
 import { getWallZoneSpans } from '../systems/wall/wall-finish'
@@ -25,11 +24,11 @@ export const createRooms: AgentOperation<CreateRoomsInput> = (nodes, input, cont
   const sets: SceneChanges[] = []
   const summaries: ReturnType<typeof createRoom>['result'][] = []
   const skipped: { index: number; name: string; code: string; message: string }[] = []
-  let scratchSeq = 0
+  const pendingRoomIds = new Set<string>()
   for (const [index, room] of input.rooms.entries()) {
     let outcome: ReturnType<typeof createRoom>
     try {
-      outcome = createRoom(workingNodes, { ...room, levelId: level.id }, context)
+      outcome = createRoom(workingNodes, { ...room, levelId: level.id }, context, pendingRoomIds)
     } catch (error) {
       if (input.onRefusal !== 'skip' || !isAgentRefusal(error)) throw error
       skipped.push({ index, name: room.name, code: error.code, message: error.message })
@@ -37,17 +36,7 @@ export const createRooms: AgentOperation<CreateRoomsInput> = (nodes, input, cont
     }
     const { changes, result } = outcome
     const next = applySceneChanges(workingNodes, changes)
-    // Reconcile the planning copy through the structure kernel so subsequent loop iterations
-    // see the host-derived enclosure hints (like autoFromWalls) without hand-authoring them.
-    if (!room.outdoor) {
-      const reconciled = reconcileSceneStructure({
-        nodes: next,
-        levelIds: [level.id],
-        mintId: (kind) => `${kind}_scratch_${scratchSeq++}`,
-      })
-      const derivedZone = reconciled.nodes[result.zoneId]
-      if (isNode(derivedZone, ZoneNode)) next[derivedZone.id] = derivedZone
-    }
+    if (!room.outdoor) pendingRoomIds.add(result.zoneId)
     workingNodes = next
     sets.push(changes)
     summaries.push(result)

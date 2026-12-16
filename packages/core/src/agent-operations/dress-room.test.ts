@@ -1,10 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 import { z } from 'zod'
 import { dressRoomTool, isAgentRefusal } from '../agent-tools'
+import { reconcileSceneStructure } from '../lib/structure-reconcile'
 import {
   CabinetModuleNode,
   CabinetNode,
   CeilingNode,
+  generateId,
   ItemNode,
   LevelNode,
   type WallFace,
@@ -12,7 +14,14 @@ import {
   type ZoneNode,
 } from '../schema'
 import { twoRooms } from './__fixtures__/dressing-scenes'
-import { applySceneChanges, type DressRoomInput, dressRoom } from './index'
+import {
+  applyAgentOutcome,
+  applySceneChanges,
+  type DressRoomInput,
+  dressRoom,
+  duplicateLevel,
+  mirrorNodes,
+} from './index'
 import type { SceneNodes } from './types'
 
 // Oracles: the fixed two-room rectangle, documented layer defaults, the eight-region
@@ -23,7 +32,19 @@ const wall = (nodes: SceneNodes, id: string) => nodes[id] as WallNode
 const regions = (nodes: SceneNodes, id: string) => wall(nodes, id).faceRegions ?? []
 const run = (nodes: SceneNodes, input: DressRoomInput) => {
   const outcome = dressRoom(nodes, input, context)
-  return { ...outcome, nodes: applySceneChanges(nodes, outcome.changes) as SceneNodes }
+  if (!outcome.afterReconcile)
+    return { ...outcome, nodes: applySceneChanges(nodes, outcome.changes) as SceneNodes }
+  let current = nodes
+  const result = applyAgentOutcome(outcome, {
+    getNodes: () => current,
+    applyChanges: (changes) => {
+      current = applySceneChanges(current, changes) as SceneNodes
+    },
+    reconcile: () => {
+      current = reconcileSceneStructure({ nodes: current, mintId: generateId }).nodes as SceneNodes
+    },
+  })
+  return { ...outcome, result: result as typeof outcome.result, nodes: current }
 }
 const code = (action: () => unknown, fact?: string) => {
   try {
@@ -1158,5 +1179,158 @@ describe('whole-room finishes, 32-room batching and replaceScripts', () => {
       ceilingFinish: 'library:preset-cream',
       clearedScripts: 1,
     })
+  })
+
+  test('ceilingFinish alone on a zone without explicit ceilingHeight leaves ceiling.height undefined', () => {
+    const base = scene()
+    const { nodes: created } = run(base, {
+      zoneIds: ['zone_salon'],
+      ceilingFinish: 'library:preset-white',
+    })
+    const createdCeiling = Object.values(created).find(
+      (node): node is CeilingNode => node.type === 'ceiling' && node.zoneId === 'zone_salon',
+    )
+    expect(createdCeiling).toBeDefined()
+    expect(createdCeiling?.height).toBeUndefined()
+    expect(createdCeiling?.slots?.surface).toBe('library:preset-white')
+  })
+
+  test('clone and mirror remap dress:<zoneId>: ownership so clearing original does not wipe copy', () => {
+    const base = scene()
+    const dressed = run(base, {
+      zoneIds: ['zone_salon'],
+      layers: [{ kind: 'wainscot', finish: '#112233', to: 0.9 }],
+    }).nodes
+
+    // Duplicate the entire level in copy mode
+    const dup = duplicateLevel(dressed, { levelId: 'level_0', mode: 'copy', count: 1 }, context)
+    const afterDup = applySceneChanges(dressed, dup.changes) as SceneNodes
+    const copyLevelId = dup.result.newLevelId as string
+    const copyZone = Object.values(afterDup).find(
+      (n): n is ZoneNode => n.type === 'zone' && n.parentId === copyLevelId && n.name === 'Salon',
+    )!
+    expect(copyZone).toBeDefined()
+
+    const copySouth = Object.values(afterDup).find(
+      (n): n is WallNode =>
+        n.type === 'wall' && n.parentId === copyLevelId && n.faceRegions?.length === 1,
+    )!
+    expect(copySouth.faceRegions![0]!.id).toMatch(new RegExp(`^dress:${copyZone.id}:`))
+
+    // Clear original salon's layers: copy's regions must remain untouched
+    const clearedOrig = run(afterDup, { zoneIds: ['zone_salon'], layers: [] }).nodes
+    expect((clearedOrig[copySouth.id] as WallNode).faceRegions).toHaveLength(1)
+    expect(regions(clearedOrig, 'wall_s')).toEqual([])
+
+    // Copy can independently clear/replace its own remapped regions
+    const redressedCopy = dressRoom(
+      clearedOrig,
+      {
+        zoneIds: [copyZone.id],
+        layers: [{ kind: 'tiles', finish: '#445566', to: 1.2 }],
+      },
+      { activeLevelId: copyLevelId },
+    )
+    const afterCopyRedress = applySceneChanges(clearedOrig, redressedCopy.changes) as SceneNodes
+    expect((afterCopyRedress[copySouth.id] as WallNode).faceRegions).toHaveLength(1)
+    expect((afterCopyRedress[copySouth.id] as WallNode).faceRegions![0]).toMatchObject({
+      finish: '#445566',
+      v1: 1.2,
+    })
+
+    // mirror_nodes also remaps dress:<zoneId>: when wall + zone are mirrored together
+    const mirrored = mirrorNodes(
+      dressed,
+      { ids: ['wall_s', 'zone_salon'], axis: 'x', axisCoord: 0 },
+      context,
+    )
+    const mirroredNodes = applySceneChanges(dressed, mirrored.changes) as SceneNodes
+    const mirroredZone = mirroredNodes[
+      (mirrored.result.copies as Array<{ sourceId: string; copyId: string }>).find(
+        (c) => c.sourceId === 'zone_salon',
+      )!.copyId
+    ] as ZoneNode
+    const mirroredWall = mirroredNodes[
+      (mirrored.result.copies as Array<{ sourceId: string; copyId: string }>).find(
+        (c) => c.sourceId === 'wall_s',
+      )!.copyId
+    ] as WallNode
+    expect(mirroredWall.faceRegions![0]!.id).toMatch(new RegExp(`^dress:${mirroredZone.id}:`))
+  })
+
+  test('replaceScripts checks wall script u0/u1 bounds: preserves disjoint room script and refuses scripts extending into unselected room', () => {
+    // 1. Bath-only full-height script [4, 8] on continuous south wall wall_s [0..8]
+    const bathOnlyScripted = scene({
+      raw: {
+        wall_s: {
+          finishScripts: {
+            a: { source: 'export default () => {}', inputs: 'k_bath', u0: 4, u1: 8 },
+          },
+        },
+      },
+    })
+    // Dressing Salon alone (with or without replaceScripts: true) leaves Bath's disjoint script intact
+    const salonWithoutReplace = run(bathOnlyScripted, {
+      zoneIds: ['zone_salon'],
+      wallFinish: 'library:preset-white',
+      layers: [{ kind: 'wainscot', finish: '#abcdef', to: 0.9 }],
+    })
+    expect(wall(salonWithoutReplace.nodes, 'wall_s').finishScripts?.a).toMatchObject({
+      u0: 4,
+      u1: 8,
+    })
+    const salonWithReplace = run(bathOnlyScripted, {
+      zoneIds: ['zone_salon'],
+      wallFinish: 'library:preset-white',
+      layers: [{ kind: 'wainscot', finish: '#abcdef', to: 0.9 }],
+      replaceScripts: true,
+    })
+    expect(wall(salonWithReplace.nodes, 'wall_s').finishScripts?.a).toMatchObject({
+      u0: 4,
+      u1: 8,
+    })
+    expect(salonWithReplace.result.rooms[0]!.clearedScripts).toBeUndefined()
+
+    // 2. Full-wall full-height script across wall_s [0..8]
+    const fullWallScripted = scene({
+      raw: {
+        wall_s: {
+          finishScripts: {
+            a: { source: 'export default () => {}', inputs: 'k_full' },
+          },
+        },
+      },
+    })
+    // Selecting only Salon must REFUSE even with replaceScripts: true (would erase Bath's finish)
+    expect(
+      code(() =>
+        dressRoom(
+          fullWallScripted,
+          { zoneIds: ['zone_salon'], wallFinish: 'library:preset-white', replaceScripts: true },
+          context,
+        ),
+      ),
+    ).toBe('script_owns_face')
+    expect(
+      code(() =>
+        dressRoom(
+          fullWallScripted,
+          {
+            zoneIds: ['zone_salon'],
+            layers: [{ kind: 'wainscot', finish: '#abcdef', to: 0.9 }],
+            replaceScripts: true,
+          },
+          context,
+        ),
+      ),
+    ).toBe('script_owns_face')
+
+    // Selecting BOTH Salon and Bath covers [0, 8], so replaceScripts: true clears it cleanly
+    const clearedBoth = run(fullWallScripted, {
+      zoneIds: ['zone_salon', 'zone_bath'],
+      wallFinish: 'library:preset-white',
+      replaceScripts: true,
+    })
+    expect(wall(clearedBoth.nodes, 'wall_s').finishScripts?.a).toBeUndefined()
   })
 })

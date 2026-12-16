@@ -20,11 +20,20 @@ import {
 } from '@pascal-app/core'
 import * as THREE from 'three'
 import { float, mix, normalView, positionViewDirection } from 'three/tsl'
-import { MeshLambertNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'
+import {
+  MeshLambertNodeMaterial,
+  MeshPhysicalNodeMaterial,
+  MeshStandardNodeMaterial,
+} from 'three/webgpu'
 import { resolveCdnUrl } from './asset-url'
 import { afterNextViewerFrame, requestViewerFrame } from './frame-demand'
 import { SOLAR_PANEL_DEFAULT_REF } from './geometry-material-refs'
 import { isKtx2Url, ktx2Loader, whenKtx2Ready } from './ktx2-loader'
+import {
+  applyPhysicalProperties,
+  getPhysicalCacheKey,
+  hasPhysicalProperties,
+} from './material-physical'
 import { pendingPerfWork } from './perf-pending-work'
 import { getSceneTheme } from './scene-themes'
 import { requestShadowUpdate } from './shadow-cache'
@@ -266,7 +275,7 @@ function getTextureChannel(slot?: TextureSlot): number {
 }
 
 function getCacheKey(props: MaterialProperties, shading: RenderShading): string {
-  return `${shading}-${props.color}-${props.roughness}-${props.metalness}-${props.opacity}-${props.transparent}-${props.side}`
+  return `${shading}-${props.color}-${props.roughness}-${props.metalness}-${props.opacity}-${props.transparent}-${props.side}${getPhysicalCacheKey(props)}`
 }
 
 function isFiniteNumber(value: unknown): value is number {
@@ -565,6 +574,12 @@ function applyMaterialMapProperties(
     material.aoMapIntensity = mapProperties.aoMapIntensity
     material.lightMapIntensity = mapProperties.lightMapIntensity
     material.normalScale.set(mapProperties.normalScaleX, mapProperties.normalScaleY)
+    if (
+      material instanceof MeshPhysicalNodeMaterial ||
+      material instanceof THREE.MeshPhysicalMaterial
+    ) {
+      applyPhysicalProperties(material, mapProperties)
+    }
   }
   if (material.emissive) {
     material.emissive.set(mapProperties.emissiveColor)
@@ -664,7 +679,11 @@ export function createMaterialFromPreset(
   }
 
   const material =
-    shading === 'solid' ? new MeshLambertNodeMaterial() : new MeshStandardNodeMaterial()
+    shading === 'solid'
+      ? new MeshLambertNodeMaterial()
+      : hasPhysicalProperties(preset.mapProperties)
+        ? new MeshPhysicalNodeMaterial()
+        : new MeshStandardNodeMaterial()
   applyMaterialPresetToMaterials(material, preset)
   maybeApplyGlassFresnel(material)
   material.userData.__pascalCachedMaterial = true
@@ -713,11 +732,17 @@ export function createMaterial(
   if (shading === 'solid') {
     threeMaterial = new MeshLambertNodeMaterial(materialParams)
   } else {
-    const standard = new MeshStandardNodeMaterial({
+    const standardParams = {
       ...materialParams,
       roughness: props.roughness,
       metalness: props.metalness,
-    })
+    }
+    const standard = hasPhysicalProperties(props)
+      ? new MeshPhysicalNodeMaterial(standardParams)
+      : new MeshStandardNodeMaterial(standardParams)
+    if (standard instanceof MeshPhysicalNodeMaterial) {
+      applyPhysicalProperties(standard, props)
+    }
     if (texture?.normalMap) {
       standard.normalMap = getTexture(texture, texture.normalMap, 'normalMap')
       const normalScale = texture.normalScale ?? 1

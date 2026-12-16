@@ -83,14 +83,21 @@ export const setWallFaceRegions: AgentOperation<SetWallFaceRegionsInput> = (node
   const laid = new Map<string, WallFaceRegion[]>()
   for (const plan of input.faces) {
     const found = wall(plan.wallId)
-    const script = found.finishScripts?.[plan.face]
-    if (plan.regions.length && script && script.toHeight === undefined)
-      refuse(
-        'script_owns_face',
-        `Side ${plan.face.toUpperCase()} of ${found.name?.trim() || found.id} is built by a script, which owns its colours: remove the script to dress that side.`,
-        { target: found.id, face: plan.face },
-      )
     const length = Math.hypot(found.end[0] - found.start[0], found.end[1] - found.start[1])
+    const script = found.finishScripts?.[plan.face]
+    if (plan.regions.length && script && script.toHeight === undefined) {
+      const s0 = script.u0 ?? 0
+      const s1 = script.u1 ?? length
+      const overlaps = plan.regions.some(
+        (spec) => Math.min(s1, spec.u1 ?? length) - Math.max(s0, spec.u0 ?? 0) > 0.01,
+      )
+      if (overlaps)
+        refuse(
+          'script_owns_face',
+          `Side ${plan.face.toUpperCase()} of ${found.name?.trim() || found.id} is built by a script, which owns its colours: remove the script to dress that side.`,
+          { target: found.id, face: plan.face },
+        )
+    }
     const height = wallResolvedHeight(nodes, found)
     for (const spec of plan.regions) {
       if (

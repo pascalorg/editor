@@ -328,30 +328,18 @@ export function reconcileSceneStructure({
 }
 
 /**
- * Derive a room's missing automatic ceiling through the structure kernel when walls already
- * enclose it (`hasCeiling !== false`).
+ * Returns whether the structure kernel can derive an automatic ceiling for `zone`
+ * (`hasCeiling !== false` and enclosing walls form a room face).
  */
-export function deriveMissingRoomCeiling(
-  nodes: SceneNodes,
-  zone: ZoneNode,
-  mintId: () => string,
-): CeilingNode | undefined {
-  if (zone.hasCeiling === false || !zone.parentId || zone.polygon.length < 3) return undefined
+export function canDeriveRoomCeiling(nodes: SceneNodes, zone: ZoneNode): boolean {
+  if (zone.hasCeiling === false || !zone.parentId || zone.polygon.length < 3) return false
   let scratchSeq = 0
   const reconciled = reconcileSceneStructure({
     nodes,
     levelIds: [zone.parentId],
     mintId: (kind) => `${kind}_scratch_${scratchSeq++}`,
   })
-  const derived = Object.values(reconciled.nodes).find(
-    (node): node is CeilingNode => isNode(node, CeilingNode) && node.zoneId === zone.id,
+  return Object.values(reconciled.nodes).some(
+    (node) => isNode(node, CeilingNode) && node.zoneId === zone.id,
   )
-  if (!derived) return undefined
-  return {
-    ...derived,
-    id: mintId() as CeilingNode['id'],
-    ...(zone.ceilingHeight !== undefined && derived.height === undefined
-      ? { height: zone.ceilingHeight }
-      : {}),
-  }
 }

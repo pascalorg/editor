@@ -559,6 +559,7 @@ export {
 } from './lib/level-footprints'
 export {
   composeLevelInstanceTransform,
+  findSurvivingLinkedDependents,
   inspectLinkedLevelPrototype,
   type LevelMirrorAxis,
   type LinkedPrototypeFailure,

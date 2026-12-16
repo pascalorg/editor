@@ -98,8 +98,21 @@ export function drawnRoofLevelTarget(
   drawn: DrawnRoof,
   footprint?: RoofHostFootprint,
 ): RoofLevelTarget | RoofHostRefusal {
+  const effectiveFootprint: RoofHostFootprint | undefined =
+    footprint && footprint.length > 0
+      ? footprint
+      : drawn.width > 0 && drawn.depth > 0
+        ? [
+            [
+              [drawn.center[0] - drawn.width / 2, drawn.center[1] - drawn.depth / 2],
+              [drawn.center[0] + drawn.width / 2, drawn.center[1] - drawn.depth / 2],
+              [drawn.center[0] + drawn.width / 2, drawn.center[1] + drawn.depth / 2],
+              [drawn.center[0] - drawn.width / 2, drawn.center[1] + drawn.depth / 2],
+            ],
+          ]
+        : undefined
   return overStorey(nodes, levelId, drawn)
-    ? roofLevelTarget(nodes, levelId, roofHeight, footprint)
+    ? roofLevelTarget(nodes, levelId, roofHeight, effectiveFootprint)
     : { levelId, create: [], update: [], nodes }
 }
 

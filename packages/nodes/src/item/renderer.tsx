@@ -492,6 +492,7 @@ function TierModel({
   const lods = source.manifest.lods!
   const get = useThree((state) => state.get)
   const [present, setPresent] = useState<string | null | undefined>()
+  const [baseFailed, setBaseFailed] = useState(false)
   const failedSidecars = useRef(new Set<string>()).current
   const tier = useRef<VisualLevel>(0)
   const bounds = useMemo(() => itemVisualBounds(node), [node])
@@ -505,33 +506,39 @@ function TierModel({
       const ticket = { hash, promise: Promise.resolve() }
       request.current = ticket
       ticket.promise = (async () => {
-        if (hash) {
-          const url = resolveCdnUrl(artifactUrl(hash))
-          if (!url) throw new Error('Unresolved visual artifact')
-          const release = retainItemModel(
-            url,
-            hash === source.artifact ? lods.lod0.geometryBytes : undefined,
-          )
-          let model: GLTF | undefined
-          try {
-            model = await readItemModel(url, get().gl)
-            if (getUnavailableItemAsset(model)) throw new Error('Unavailable visual artifact')
-            if (request.current !== ticket || displayed.current === hash) return
-            await new Promise<void>((resolve) => {
-              commit.current = { hash, done: resolve }
-              setPresent(hash)
-            })
-          } finally {
-            release(model)
+        try {
+          if (hash) {
+            const url = resolveCdnUrl(artifactUrl(hash))
+            if (!url) throw new Error('Unresolved visual artifact')
+            const release = retainItemModel(
+              url,
+              hash === source.artifact ? lods.lod0.geometryBytes : undefined,
+            )
+            let model: GLTF | undefined
+            try {
+              model = await readItemModel(url, get().gl)
+              if (getUnavailableItemAsset(model)) throw new Error('Unavailable visual artifact')
+              if (request.current !== ticket || displayed.current === hash) return
+              if (hash === source.artifact) setBaseFailed(false)
+              await new Promise<void>((resolve) => {
+                commit.current = { hash, done: resolve }
+                setPresent(hash)
+              })
+            } finally {
+              release(model)
+            }
+            return
           }
-          return
+          if (request.current !== ticket) return
+          if (displayed.current === hash) return
+          await new Promise<void>((resolve) => {
+            commit.current = { hash, done: resolve }
+            setPresent(hash)
+          })
+        } catch (error) {
+          if (request.current === ticket) request.current = null
+          throw error
         }
-        if (request.current !== ticket) return
-        if (displayed.current === hash) return
-        await new Promise<void>((resolve) => {
-          commit.current = { hash, done: resolve }
-          setPresent(hash)
-        })
       })()
       return ticket.promise
     },
@@ -548,8 +555,9 @@ function TierModel({
     },
     [setSettled, present],
   )
+  const markBaseFailedSettled = useCallback(() => setSettled(true), [setSettled])
   const select = () => {
-    if (!group.current) return
+    if (!group.current || baseFailed) return
     const { camera, size } = get()
     group.current.updateWorldMatrix(true, false)
     const level = lod0Locked()
@@ -559,13 +567,18 @@ function TierModel({
     const desired = visualArtifact(lods, source.artifact, level)
     const hash = desired && failedSidecars.has(desired) ? source.artifact : desired
     void change(hash).catch(() => {
-      if (hash && request.current?.hash === hash && hash !== source.artifact) {
+      if (hash && hash !== source.artifact) {
         failedSidecars.add(hash)
-        void change(source.artifact).catch(() => setSettled(false))
+        void change(source.artifact).catch(() => setBaseFailed(true))
+      } else {
+        setBaseFailed(true)
       }
     })
   }
   useFrame(select)
+  useLayoutEffect(() => {
+    setBaseFailed(false)
+  }, [source.artifact])
   useLayoutEffect(() => {
     const off = registerVisualOwner(
       () => change(source.artifact),
@@ -584,6 +597,19 @@ function TierModel({
     () => (present ? { ...node, asset: { ...node.asset, src: artifactUrl(present) } } : null),
     [node, present],
   )
+  if (baseFailed) {
+    const baseUrl = resolveCdnUrl(artifactUrl(source.artifact)) || ''
+    return (
+      <group>
+        <UnavailableItemModel
+          events={true}
+          markSettled={markBaseFailedSettled}
+          node={node}
+          url={baseUrl}
+        />
+      </group>
+    )
+  }
   return <group>{view ? <ModelWithRetry node={view} setSettled={settled} /> : null}</group>
 }
 

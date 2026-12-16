@@ -88,7 +88,7 @@ export const mirrorNodesTool = {
   name: 'mirror_nodes',
   title: 'Mirror nodes',
   description:
-    'Clone and mirror one or more node subtrees across a vertical symmetry plane (x = axisCoord or z = axisCoord) with fresh ids, remapped internal links (wallId, parentId, unitId, boundaryWallIds), and preserved source.artifact on scripted assets. Wall endpoints reflect with wall-hosted door hingesSide/side kept consistent; polygons (zones, slabs, ceilings, floor-openings, rocks) reflect and reverse vertex order to preserve CCW winding; items, procedural items, columns, beams, stairs, trees, plants and rocks mirror positions and yaw (x-mirror: yaw -> -yaw; z-mirror: yaw -> pi - yaw).',
+    'Clone and mirror one or more node subtrees across a vertical symmetry plane (x = axisCoord or z = axisCoord) with fresh ids, remapped internal links (wallId, parentId, unitId, boundaryWallIds), and preserved source.artifact on scripted assets. Wall endpoints reflect with wall-hosted door hingesSide/side kept consistent; polygons (zones, slabs, ceilings, floor-openings, rocks) reflect and reverse vertex order to preserve CCW winding; items, procedural items, columns, beams, stairs, trees and rocks mirror positions and yaw (x-mirror: yaw -> -yaw; z-mirror: yaw -> pi - yaw).',
   input: {
     ids: z
       .array(NodeId)

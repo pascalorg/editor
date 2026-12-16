@@ -16,6 +16,7 @@ import {
 } from '../schema'
 import { generateId } from '../schema/base'
 import { isDerivedNode } from '../store/derived-node-guard'
+import { remapWallDressRegionIds } from '../utils/clone-scene-graph'
 import { achievedChanges } from './achieved'
 import { levelIdOf, levelsOf } from './scene-queries'
 import type { AgentOperation, SceneChanges, SceneNodes } from './types'
@@ -136,6 +137,7 @@ function remapBatchInternalRefs(cloned: AnyNode[], idMap: ReadonlyMap<AnyNodeId,
         )
       }
     }
+    remapWallDressRegionIds(node, idMap)
   }
 }
 

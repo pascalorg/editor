@@ -173,6 +173,8 @@ export const duplicateLevel: AgentOperation<DuplicateLevelInput> = (nodes, input
         skipped: {},
         newNodeIds: createdLevelIds.slice(0, 40),
         ...(createdLevelIds.length > 40 ? { newNodeIdsOmitted: createdLevelIds.length - 40 } : {}),
+        visualNote:
+          'Linked levels share the prototype geometry without duplicating child nodes; the current viewer displays detached or copied floor geometry (use detach_level_instance or mode: "copy" to materialize floor geometry now).',
       },
       changes,
     }

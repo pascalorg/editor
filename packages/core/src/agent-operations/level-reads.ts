@@ -251,10 +251,13 @@ export const getLevelSummary: AgentOperation<LevelTargetInput> = (nodes, input, 
 /** `get_walls`. */
 export const getWalls: AgentOperation<LevelTargetInput> = (nodes, input, context) => {
   const level = targetLevel(nodes, input, context)
-  const walls = ofType(nodesOnLevel(nodes, level.id), 'wall')
+  const resolvedLink = level.instanceOf ? resolveLinkedLevelPrototype(nodes, level) : null
+  const contentLevelId = resolvedLink ? resolvedLink.prototype.id : level.id
+  const walls = ofType(nodesOnLevel(nodes, contentLevelId), 'wall')
   return {
     result: {
       levelId: level.id,
+      ...(resolvedLink ? { prototypeLevelId: resolvedLink.prototype.id } : {}),
       walls: walls.map((wall) => wallSummary(nodes, wall)),
       wallTypes: wallTypeChoices(nodes).map(({ id, label }) => ({ id, label })),
     },
@@ -264,6 +267,14 @@ export const getWalls: AgentOperation<LevelTargetInput> = (nodes, input, context
 /** `get_zones`. */
 export const getZones: AgentOperation<LevelTargetInput> = (nodes, input, context) => {
   const level = targetLevel(nodes, input, context)
-  const zones = ofType(nodesOnLevel(nodes, level.id), 'zone')
-  return { result: { levelId: level.id, zones: zones.map((zone) => zoneSummary(nodes, zone)) } }
+  const resolvedLink = level.instanceOf ? resolveLinkedLevelPrototype(nodes, level) : null
+  const contentLevelId = resolvedLink ? resolvedLink.prototype.id : level.id
+  const zones = ofType(nodesOnLevel(nodes, contentLevelId), 'zone')
+  return {
+    result: {
+      levelId: level.id,
+      ...(resolvedLink ? { prototypeLevelId: resolvedLink.prototype.id } : {}),
+      zones: zones.map((zone) => zoneSummary(nodes, zone)),
+    },
+  }
 }

@@ -2,6 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/server'
 import type { FinishScriptInputs } from '@pascal-app/core'
 import {
   achievedChanges,
+  applyAgentOutcome,
   type FinishScriptCompile,
   planFinishScript,
   type SceneNodes,
@@ -21,7 +22,7 @@ import { DESTRUCTIVE_TOOL_ANNOTATIONS } from './annotations'
 import { refusalResult, toolError } from './errors'
 import { persistencePayload, publishLiveSceneSnapshot } from './live-sync'
 import { inScene } from './scene-scope'
-import { toPatches } from './shared-tools'
+import { agentRuntime } from './shared-tools'
 
 function textResult<T extends Record<string, unknown>>(payload: T) {
   return {
@@ -104,14 +105,18 @@ export function registerSetFinishScript(
           await compiler.assertActive?.()
         }
         // Planned again after the compiles were awaited, on the scene as it now stands.
+        const currentBefore = { ...bridge.getNodes() } as SceneNodes
         const outcome = inScene(bridge, () =>
           setFinishScript(bridge.getNodes() as SceneNodes, { ...input, compiled }),
         )
-        const achieved = achievedChanges(bridge.getNodes() as SceneNodes, outcome.changes ?? {})
-        if (outcome.changes) bridge.applyPatch(toPatches(outcome.changes))
+        const result =
+          outcome.changes || outcome.afterReconcile
+            ? bridge.runAsSingleHistoryStep(() => applyAgentOutcome(outcome, agentRuntime(bridge)))
+            : outcome.result
+        const achieved = achievedChanges(currentBefore, outcome.changes ?? {})
         const persistence = await publishLiveSceneSnapshot(bridge, setFinishScriptTool.name)
         return textResult({
-          ...(outcome.result as Record<string, unknown>),
+          ...(result as Record<string, unknown>),
           achieved,
           ...persistencePayload(persistence),
         })

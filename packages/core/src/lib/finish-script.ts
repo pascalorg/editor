@@ -117,7 +117,11 @@ export type FinishScriptHost = {
 }
 
 export type FinishScriptRefresh = {
-  rebuilt: (FinishScriptTarget & { script: FinishScript })[]
+  rebuilt: (FinishScriptTarget & {
+    script: FinishScript
+    sourceScript?: string
+    sourceParams?: Record<string, GeometryScriptParamValue>
+  })[]
   failed: (FinishScriptTarget & { error: string })[]
 }
 
@@ -135,6 +139,8 @@ export async function refreshFinishScripts(
         const compiled = await host.build({ ...target, code, params: script.params, inputs })
         refresh.rebuilt.push({
           ...target,
+          sourceScript: script.script,
+          sourceParams: script.params,
           script: target.face
             ? wallFaceScriptRecord(
                 compiled,
@@ -165,7 +171,7 @@ export function finishScriptWrites(
   rebuilt: FinishScriptRefresh['rebuilt'],
 ): { id: string; data: Partial<AnyNode> }[] {
   const writes = new Map<string, Partial<AnyNode>>()
-  for (const { script, ...target } of rebuilt) {
+  for (const { script, sourceScript, sourceParams, ...target } of rebuilt) {
     const node = nodes[target.nodeId]
     const held =
       node &&
@@ -173,6 +179,12 @@ export function finishScriptWrites(
         (entry) => entry.face === target.face && entry.surface === target.surface,
       )
     if (!held || currentInputs(nodes, target, held.script)?.key !== script.inputs) continue
+    if (sourceScript !== undefined && held.script.script !== sourceScript) continue
+    if (
+      sourceParams !== undefined &&
+      JSON.stringify(held.script.params) !== JSON.stringify(sourceParams)
+    )
+      continue
     if (node.type === 'zone') {
       const earlier = writes.get(node.id) as Pick<ZoneNode, 'floor' | 'ceiling'> | undefined
       if (target.surface === 'ceiling') {

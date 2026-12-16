@@ -1,5 +1,6 @@
 import { applySceneChanges } from '../agent-operations/apply-changes'
 import type { SceneChanges, SceneNodes } from '../agent-operations/types'
+import { turnPlanPoint } from '../lib/building-footprint'
 import { getLevelDisplayName } from '../lib/level-name'
 import { roofFaceShapes } from '../registry/roofs'
 import { queryNodes } from '../runtime/node-queries'
@@ -17,6 +18,7 @@ import { segmentBearing } from './roof-bearing'
 import {
   coveredStoreyId,
   planRoofLevel,
+  type RoofHostFootprint,
   type RoofHostRefusal,
   type RoofLevelPlan,
   servesAsRoofLevel,
@@ -100,10 +102,45 @@ export type RoofMove = {
  * following where the follow there reads the storey's walls, at the height it gives; elsewhere (over
  * a support level or a level still to be built) it keeps its height instead.
  */
+function roofsFootprint(nodes: Nodes, roofs: RoofNode[]): RoofHostFootprint {
+  const rings: [number, number][][] = []
+  for (const roof of roofs) {
+    for (const face of roofFaceShapes(roof, nodes)) {
+      if (face.outline.length >= 3) rings.push(face.outline)
+    }
+    const roofYaw = roof.rotation ?? 0
+    for (const segment of segmentsOf(nodes, roof)) {
+      if (!(segment.width > 0 && segment.depth > 0)) continue
+      const hw = segment.width / 2
+      const hd = segment.depth / 2
+      const segYaw = segment.rotation ?? 0
+      const corners: [number, number][] = [
+        [-hw, -hd],
+        [hw, -hd],
+        [hw, hd],
+        [-hw, hd],
+      ]
+      rings.push(
+        corners.map(([cx, cz]) => {
+          const [sx, sz] = turnPlanPoint(cx, cz, segYaw)
+          const [rx, rz] = turnPlanPoint(
+            segment.position[0] + sx,
+            segment.position[2] + sz,
+            roofYaw,
+          )
+          return [roof.position[0] + rx, roof.position[2] + rz]
+        }),
+      )
+    }
+  }
+  return rings
+}
+
 function planRoofMove(
   nodes: Nodes,
   storeyId: string,
   roofs: RoofNode[],
+  checkFootprint = false,
 ): RoofMove | RoofHostRefusal {
   const segmentRise = (segment: RoofSegmentNode) =>
     (segment.wallHeight ?? 0) + getActiveRoofHeight(segment)
@@ -119,7 +156,8 @@ function planRoofMove(
       ...roofFaceShapes(roof, nodes).map((face) => face.high - face.low),
     ]),
   )
-  const planned = planRoofLevel(nodes, storeyId, rise)
+  const footprint = checkFootprint ? roofsFootprint(nodes, roofs) : undefined
+  const planned = planRoofLevel(nodes, storeyId, rise, footprint?.length ? footprint : undefined)
   if (planned.kind === 'refuse') return planned
   const made = planned.kind === 'roof' ? planned.create : null
   const declares = planned.kind === 'roof' ? planned.update : []
@@ -335,6 +373,7 @@ export function planRoofSeats(before: Nodes, after: Nodes): RoofSeat | RoofHostR
       scene,
       storeyId,
       roofs.map((roof) => scene[roof.id] as RoofNode),
+      true,
     )
     if ('kind' in move) return move
     const { plan, changes } = move

@@ -1,6 +1,7 @@
-import { expect, mock, test } from 'bun:test'
+import { expect, mock, spyOn, test } from 'bun:test'
 import { z } from 'zod'
 import { AGENT_TOOL_CONTRACTS } from '../agent-tools'
+import * as structureReconcile from '../lib/structure-reconcile'
 import { reconcileSceneStructure } from '../lib/structure-reconcile'
 import { type AnyNode, BuildingNode, generateId, LevelNode } from '../schema'
 import { withIdAllocator } from '../schema/base'
@@ -223,4 +224,20 @@ test('a roof is refused before applying the per-room skip policy', () => {
       context,
     ),
   ).toThrow(expect.objectContaining({ code: 'roof_level', details: { levelId: roof.id } }))
+})
+
+test('24-room batch planning runs 0 internal structure reconciliations and 1 host reconcile', () => {
+  const rooms24 = Array.from({ length: 24 }, (_, i) => room(`Suite ${i + 1}`, i * 4, 0))
+  const runtime = host()
+  const spy = spyOn(structureReconcile, 'reconcileSceneStructure')
+  try {
+    const outcome = AGENT_OPERATIONS.create_rooms(runtime.getNodes(), { rooms: rooms24 }, context)
+    expect(spy).toHaveBeenCalledTimes(0)
+    spy.mockRestore()
+    const result = applyAgentOutcome(outcome, runtime)
+    expect(result).toMatchObject({ ok: true, count: 24 })
+    expect(runtime.reconcile).toHaveBeenCalledTimes(1)
+  } finally {
+    spy.mockRestore()
+  }
 })

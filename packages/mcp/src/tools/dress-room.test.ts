@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server'
+import { useScene } from '@pascal-app/core'
 import {
   applySceneChanges,
   type DressRoomInput,
   dressRoom,
 } from '@pascal-app/core/agent-operations'
-import type { AnyNode, AnyNodeId, WallNode } from '@pascal-app/core/schema'
+import type { AnyNode, AnyNodeId, WallNode, ZoneNode } from '@pascal-app/core/schema'
 import { SceneBridge } from '../bridge/scene-bridge'
 import { createSceneOperations } from '../operations'
 import { twoRooms } from './__fixtures__/dressing-scene'
@@ -139,5 +140,66 @@ describe('room dressing over the public MCP', () => {
     expect(result.text).toContain('region_limit')
     expect(bridge.exportJSON()).toEqual(before)
     expect(bridge.getHistory()).toEqual({ pastCount: 0, futureCount: 0 })
+  })
+
+  test('derives missing room ceiling via host reconciliation in one undoable bridge step and skips hasCeiling: false', async () => {
+    const fixture = twoRooms()
+    bridge.setScene(fixture.nodes as Record<AnyNodeId, AnyNode>, fixture.rootNodeIds as AnyNodeId[])
+    // Stage an unreconciled room without a ceiling node or hasCeiling opt-out (bypassing load migration).
+    const initial = { ...useScene.getState().nodes }
+    for (const id of ['zone_salon', 'zone_bath'] as AnyNodeId[]) {
+      const { hasCeiling: _hc, ...rest } = initial[id] as ZoneNode
+      initial[id] = rest as ZoneNode
+    }
+    useScene.setState({ nodes: initial })
+    bridge.clearHistory()
+    const before = bridge.exportJSON()
+
+    const dressed = await call({
+      zoneIds: ['zone_salon'],
+      ceilingFinish: 'library:preset-white',
+      ceilingHeight: 2.65,
+      ceilingMedallion: { style: 'haussmann-acanthe', diameter: 0.9 },
+    })
+    expect(dressed.error).toBe(false)
+    expect(JSON.parse(dressed.text).rooms[0]).toMatchObject({
+      zoneId: 'zone_salon',
+      ceilingCreated: true,
+      ceilingFinish: 'library:preset-white',
+      ceilingHeight: 2.65,
+    })
+    const ceiling = Object.values(bridge.getNodes()).find(
+      (node) => node.type === 'ceiling' && node.zoneId === 'zone_salon',
+    )
+    expect(ceiling).toMatchObject({
+      boundary: 'auto',
+      autoFromWalls: true,
+      height: 2.65,
+      slots: { surface: 'library:preset-white' },
+    })
+    expect(bridge.getHistory()).toEqual({ pastCount: 1, futureCount: 0 })
+    expect(bridge.undo()).toBe(1)
+    expect(bridge.exportJSON()).toEqual(before)
+
+    // hasCeiling: false skips without failing valid siblings (staging directly before reconcile)
+    const nextNodes = {
+      ...useScene.getState().nodes,
+      zone_salon: { ...(useScene.getState().nodes.zone_salon as ZoneNode), hasCeiling: false },
+    }
+    useScene.setState({ nodes: nextNodes })
+    const skippedRes = await call({
+      zoneIds: ['zone_salon', 'zone_bath'],
+      ceilingFinish: 'library:preset-white',
+    })
+    expect(skippedRes.error).toBe(false)
+    const body = JSON.parse(skippedRes.text)
+    expect(body.skipped).toEqual([
+      expect.objectContaining({ zoneId: 'zone_salon', why: expect.stringContaining('no ceiling') }),
+    ])
+    expect(body.rooms[1]).toMatchObject({
+      zoneId: 'zone_bath',
+      ceilingCreated: true,
+      ceilingFinish: 'library:preset-white',
+    })
   })
 })

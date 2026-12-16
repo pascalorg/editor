@@ -187,6 +187,7 @@ export function createRoom(
   nodes: SceneNodes,
   input: CreateRoomInput,
   context: AgentContext,
+  pendingRoomIds?: ReadonlySet<string>,
 ): AgentOperationOutcome & {
   changes: SceneChanges
   result: { zoneId: string; doorIds: string[] }
@@ -196,7 +197,7 @@ export function createRoom(
 
   // A room a person named stands where these walls are: no twin zone, and no silent rename. The
   // agent passes rename: true to give it the new name, or asks the person.
-  const named = walledRoomAt(nodes, level.id, polygon)
+  const named = walledRoomAt(nodes, level.id, polygon, pendingRoomIds)
   if (named && !isAllocatedRoomName(named.name) && !input.rename)
     refuse(
       'room_named_by_person',
@@ -222,6 +223,7 @@ export function createRoom(
               ...(input.wallThickness === undefined ? {} : { thickness: input.wallThickness }),
             },
           }),
+      ...(pendingRoomIds ? { pendingRoomIds } : {}),
       mintId: generateId,
     })
   } catch (error) {

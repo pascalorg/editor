@@ -2,15 +2,9 @@ import { refuse } from '../agent-tools/refusal'
 import { ceilingRegionsOwner, ceilingScriptInputs, findRoomCeiling } from '../lib/ceiling-surface'
 import { type FloorScriptInputs, floorScriptRecord } from '../lib/floor-script'
 import { scriptedSize } from '../lib/geometry-script-node'
-import { deriveMissingRoomCeiling } from '../lib/structure-reconcile'
+import { canDeriveRoomCeiling } from '../lib/structure-reconcile'
 import { isNode } from '../runtime/node-queries'
-import {
-  CeilingNode,
-  type CompiledGeometryScript,
-  generateId,
-  ZoneFloorScript,
-  ZoneNode,
-} from '../schema'
+import { CeilingNode, type CompiledGeometryScript, ZoneFloorScript, ZoneNode } from '../schema'
 import type { AgentOperation } from './types'
 
 export type SetRoomCeilingScriptInput =
@@ -92,24 +86,44 @@ export const setRoomCeilingScript: AgentOperation<SetRoomCeilingScriptInput> = (
   const ceiling: NonNullable<ZoneNode['ceiling']> = { ...zone.ceiling, script }
 
   const existingCeiling = findRoomCeiling(nodes, zone)
-  const createdCeiling = existingCeiling
-    ? undefined
-    : deriveMissingRoomCeiling(nodes, zone, () => generateId('ceiling'))
+  if (!existingCeiling && !canDeriveRoomCeiling(nodes, zone))
+    refuse(
+      'no_ceiling',
+      `${name} has no ceiling to build on (no enclosed ceiling surface can be derived from its walls): nothing was changed.`,
+      { target: zone.id },
+    )
+
+  const baseResult = {
+    ok: true,
+    zoneId: zone.id,
+    ...(existingCeiling ? { ceilingId: existingCeiling.id } : {}),
+    size: scriptedSize(compiled.manifest).map(round),
+    slots: compiled.manifest.slots.map((slot) => slot.id),
+    triangles: compiled.manifest.triangles,
+    note: `The script owns ${name}'s ceiling colours: painting that ceiling is refused until the script is removed. It runs again whenever the ceiling's outline or holes change.`,
+  }
 
   return {
-    result: {
-      ok: true,
-      zoneId: zone.id,
-      ...(createdCeiling ? { ceilingId: createdCeiling.id, ceilingCreated: true } : {}),
-      size: scriptedSize(compiled.manifest).map(round),
-      slots: compiled.manifest.slots.map((slot) => slot.id),
-      triangles: compiled.manifest.triangles,
-      note: `The script owns ${name}'s ceiling colours: painting that ceiling is refused until the script is removed. It runs again whenever the ceiling's outline or holes change.`,
-    },
+    result: baseResult,
     changes: {
-      ...(createdCeiling ? { create: [{ node: createdCeiling, parentId: zone.parentId! }] } : {}),
       update: [{ id: zone.id, data: { ceiling } }],
     },
+    ...(existingCeiling
+      ? {}
+      : {
+          afterReconcile: (derived) => {
+            const derivedZone = derived[zone.id]
+            const created = isNode(derivedZone, ZoneNode)
+              ? findRoomCeiling(derived, derivedZone)
+              : undefined
+            return {
+              result: {
+                ...baseResult,
+                ...(created ? { ceilingId: created.id, ceilingCreated: true } : {}),
+              },
+            }
+          },
+        }),
   }
 }
 

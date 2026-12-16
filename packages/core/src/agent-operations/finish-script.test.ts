@@ -16,18 +16,19 @@ import {
   CeilingNode,
   type CompiledGeometryScript,
   GeometryArtifactManifest,
+  generateId,
   LevelNode,
   WallNode,
   type ZoneNode,
 } from '../schema'
 import { readableScript } from './add-object'
-import { applySceneChanges } from './apply-changes'
 import {
   type FinishScriptCompile,
   planFinishScript,
   type SetFinishScriptInput,
   setFinishScript,
 } from './finish-script'
+import { applyAgentOutcome, applySceneChanges } from './index'
 import { paint } from './paint'
 
 const LEVEL = 'level_fs'
@@ -103,9 +104,25 @@ function compileAll(nodes: SceneNodes, input: SetFinishScriptInput) {
 
 function run(nodes: SceneNodes, input: SetFinishScriptInput) {
   const outcome = setFinishScript(nodes, { ...input, compiled: compileAll(nodes, input) })
+  if (!outcome.afterReconcile) {
+    return {
+      result: outcome.result as Record<string, unknown>,
+      nodes: applySceneChanges(nodes, outcome.changes) as SceneNodes,
+    }
+  }
+  let current = nodes
+  const result = applyAgentOutcome(outcome, {
+    getNodes: () => current,
+    applyChanges: (changes) => {
+      current = applySceneChanges(current, changes) as SceneNodes
+    },
+    reconcile: () => {
+      current = reconcileSceneStructure({ nodes: current, mintId: generateId }).nodes as SceneNodes
+    },
+  })
   return {
-    result: outcome.result as Record<string, unknown>,
-    nodes: applySceneChanges(nodes, outcome.changes) as SceneNodes,
+    result: result as Record<string, unknown>,
+    nodes: current,
   }
 }
 
@@ -335,5 +352,83 @@ describe('set_finish_script', () => {
     })
     const manualRemoved = run(manualBuilt, { targetId: manualId, remove: true }).nodes
     expect((manualRemoved[manualId] as CeilingNode).surfaceScript).toBeUndefined()
+  })
+
+  test('refuses ceiling finish script with no_ceiling when the room cannot derive a ceiling', () => {
+    const level = LevelNode.parse({ id: 'level_open', children: ['zone_open'] })
+    const openZone: ZoneNode = {
+      id: 'zone_open',
+      type: 'zone',
+      parentId: level.id,
+      name: 'Open',
+      polygon: [
+        [0, 0],
+        [4, 0],
+        [4, 4],
+        [0, 4],
+      ],
+      holes: [],
+      spaceRole: 'room',
+      metadata: {},
+    } as ZoneNode
+    const sceneNodes: SceneNodes = { [level.id]: level, [openZone.id]: openZone }
+    const before = structuredClone(sceneNodes)
+    expect(
+      refusal(() => run(sceneNodes, { targetId: openZone.id, surface: 'ceiling', code: tile })),
+    ).toBe('no_ceiling')
+    expect(sceneNodes).toEqual(before)
+  })
+
+  test('refreshFinishScripts + finishScriptWrites discards stale rebuilds when script or params changed', async () => {
+    const { nodes, bathroom } = flat()
+    const built = run(nodes, { targetId: bathroom, surface: 'ceiling', code: tile }).nodes
+    const ceiling = Object.values(built).find(
+      (node): node is CeilingNode => node.type === 'ceiling' && node.zoneId === bathroom,
+    )!
+    const holed: SceneNodes = {
+      ...built,
+      [ceiling.id]: {
+        ...ceiling,
+        holes: [
+          [
+            [1, 1],
+            [2, 1],
+            [2, 2],
+            [1, 2],
+          ],
+        ],
+      },
+    }
+    const staleRefresh = await refreshFinishScripts(holed, {
+      readScript: async () => tile,
+      build: async () => ({
+        sha256: 'c'.repeat(64),
+        script: 'b'.repeat(64),
+        language: 'three',
+        mount: 'ceiling',
+        params: {},
+        manifest: GeometryArtifactManifest.parse({
+          bounds: { min: [0, -0.05, 0], max: [3, 0, 4] },
+          slots: [{ id: 'oak' }],
+          triangles: 24,
+        }),
+      }),
+    })
+    expect(staleRefresh.rebuilt).toHaveLength(1)
+
+    // Meanwhile the user replaced the ceiling script with a newer module sharing the same inputs key.
+    const replacedZone: ZoneNode = {
+      ...(holed[bathroom] as ZoneNode),
+      ceiling: {
+        ...(holed[bathroom] as ZoneNode).ceiling,
+        script: {
+          ...(holed[bathroom] as ZoneNode).ceiling!.script!,
+          script: 'd'.repeat(64),
+          artifact: 'e'.repeat(64),
+        },
+      },
+    }
+    const withNewerScript: SceneNodes = { ...holed, [bathroom]: replacedZone }
+    expect(finishScriptWrites(withNewerScript, staleRefresh.rebuilt)).toEqual([])
   })
 })

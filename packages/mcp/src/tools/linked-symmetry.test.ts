@@ -1,7 +1,13 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server'
-import { DoorNode, type LevelNode, WallNode } from '@pascal-app/core/schema'
+import {
+  type CeilingNode,
+  DoorNode,
+  ItemNode,
+  type LevelNode,
+  WallNode,
+} from '@pascal-app/core/schema'
 import { SceneBridge } from '../bridge/scene-bridge'
 import { registerSharedTools } from './shared-tools'
 
@@ -109,5 +115,64 @@ describe('MCP mega-structure linked levels and symmetry/array tools', () => {
     const lastWall = bridge.getNode(arrayed.copies[2]!.copyId) as WallNode
     expect(lastWall.start).toEqual([1, 12])
     expect(lastWall.end).toEqual([5, 12])
+  })
+
+  test('detach_level_instance with derived ceiling carrying a light orders creates before children through SceneBridge and guards prototype delete', async () => {
+    const level = bridge.findNodes({ type: 'level' })[0]!
+    const room = [
+      WallNode.parse({ start: [0, 0], end: [4, 0], height: 2.7 }),
+      WallNode.parse({ start: [4, 0], end: [4, 4], height: 2.7 }),
+      WallNode.parse({ start: [4, 4], end: [0, 4], height: 2.7 }),
+      WallNode.parse({ start: [0, 4], end: [0, 0], height: 2.7 }),
+    ]
+    for (const wall of room) bridge.createNode(wall, level.id)
+    const ceiling = bridge.findNodes({ type: 'ceiling' }).find((n) => n.parentId === level.id) as
+      | CeilingNode
+      | undefined
+    expect(ceiling).toBeDefined()
+    const light = ItemNode.parse({
+      position: [2, 2.7, 2],
+      asset: {
+        id: 'pendant-test',
+        name: 'Pendant Light',
+        category: 'light',
+        src: '/items/pendant.glb',
+        thumbnail: '',
+        dimensions: [0.4, 0.4, 0.4],
+        attachTo: 'ceiling',
+      },
+    })
+    bridge.createNode(light, ceiling!.id)
+    // Also ensure zone exists even if reconciliation kept it
+    expect(
+      bridge.findNodes({ type: 'zone' }).filter((n) => n.parentId === level.id).length,
+    ).toBeGreaterThan(0)
+
+    const dupRes = await client.callTool({
+      name: 'duplicate_level',
+      arguments: { levelId: level.id, mode: 'linked', count: 1 },
+    })
+    expect(dupRes.isError, JSON.stringify(dupRes)).toBeFalsy()
+    const linkedId = (dupRes.structuredContent as { createdLevelIds: string[] }).createdLevelIds[0]!
+
+    // Attempting to delete prototype while linked dependent survives is rejected at bridge boundary.
+    expect(() => bridge.applyPatch([{ op: 'delete', id: level.id }])).toThrow(
+      /surviving linked level instance/i,
+    )
+
+    // Detaching regenerates derived ceiling on linkedId and places cloned light cleanly via topological create ordering.
+    const detachRes = await client.callTool({
+      name: 'detach_level_instance',
+      arguments: { levelId: linkedId },
+    })
+    expect(detachRes.isError, JSON.stringify(detachRes)).toBeFalsy()
+    const detachedCeiling = bridge
+      .findNodes({ type: 'ceiling' })
+      .find((n) => n.parentId === linkedId) as CeilingNode | undefined
+    expect(detachedCeiling).toBeDefined()
+    const detachedLight = bridge
+      .findNodes({ type: 'item' })
+      .find((n) => n.parentId === detachedCeiling!.id)
+    expect(detachedLight).toBeDefined()
   })
 })

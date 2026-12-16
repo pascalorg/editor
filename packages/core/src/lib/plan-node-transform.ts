@@ -2,6 +2,7 @@ import { isNode } from '../runtime/node-queries'
 import {
   type AnyNode,
   BuildingNode,
+  type CeilingMedallionConfig,
   CeilingNode,
   type DoorNode,
   FenceNode,
@@ -11,6 +12,7 @@ import {
   StairNode,
   WallNode,
   type WindowNode,
+  ZoneNode,
 } from '../schema'
 
 export type PlanTransformOp =
@@ -79,7 +81,7 @@ export function transformPlanYaw(yaw: number, op: PlanTransformOp): number {
   return op.axis === 'x' ? normalizeAngleRad(-yaw) : normalizeAngleRad(Math.PI - yaw)
 }
 
-function transformRing(
+export function transformRing(
   ring: ReadonlyArray<readonly [number, number]>,
   op: PlanTransformOp,
 ): [number, number][] {
@@ -148,6 +150,17 @@ function mirrorWallMetadata(wall: WallNode): void {
     wall.finishScripts = {
       ...(wall.finishScripts.b ? { a: wall.finishScripts.b } : {}),
       ...(wall.finishScripts.a ? { b: wall.finishScripts.a } : {}),
+    }
+  }
+  for (const kind of ['skirting', 'crown', 'chairRail'] as const) {
+    const trim = wall[kind]
+    if (!trim) continue
+    wall[kind] = {
+      ...trim,
+      ...(trim.sides === 'a' || trim.sides === 'b' ? { sides: flipWallFace(trim.sides) } : {}),
+      ...(trim.spans
+        ? { spans: trim.spans.map((span) => ({ ...span, face: flipWallFace(span.face) })) }
+        : {}),
     }
   }
 }
@@ -473,7 +486,7 @@ function applyTransformToSingleNode(
     )
   }
 
-  // 4. 3D positions (`[x, y, z]`): items, procedural-items, columns, stairs, plants, trees, etc.
+  // 4. 3D positions (`[x, y, z]`): items, procedural-items, columns, stairs, trees, etc.
   if (
     Array.isArray(record.position) &&
     record.position.length === 3 &&
@@ -484,7 +497,7 @@ function applyTransformToSingleNode(
     record.position = [nx, record.position[1], nz]
   }
 
-  // 5. Y-axis rotation: scalar (`column`, `stair`, `plant`) or Euler tuple (`item`, `procedural-item`, etc.)
+  // 5. Y-axis rotation: scalar (`column`, `stair`) or Euler tuple (`item`, `procedural-item`, etc.)
   if (typeof record.rotation === 'number' && Number.isFinite(record.rotation)) {
     record.rotation = transformPlanYaw(record.rotation, op)
   } else if (
@@ -509,6 +522,22 @@ function applyTransformToSingleNode(
     typeof record.scale[0] === 'number'
   ) {
     record.scale = [cleanZero(-record.scale[0]), record.scale[1], record.scale[2]]
+  }
+
+  // Transform explicit ceiling medallion placement and offset on ceilings and room intents.
+  const transformMedallion = (medallion: CeilingMedallionConfig): CeilingMedallionConfig => ({
+    ...medallion,
+    ...(medallion.at ? { at: transformPlanPoint(medallion.at, op) } : {}),
+    ...(medallion.offset ? { offset: transformPlanVector(medallion.offset, op) } : {}),
+  })
+  if (isNode(node, CeilingNode) && node.medallion) {
+    node.medallion = transformMedallion(node.medallion)
+  }
+  if (isNode(node, ZoneNode) && node.ceiling?.medallion) {
+    node.ceiling = {
+      ...node.ceiling,
+      medallion: transformMedallion(node.ceiling.medallion),
+    }
   }
 
   // Curved / spiral stairs invert sweep direction under single-axis mirror.

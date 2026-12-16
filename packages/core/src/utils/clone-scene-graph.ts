@@ -8,7 +8,8 @@ import {
   remapMeasurementReferences,
 } from '../lib/measurement-geometry'
 import { remapSurfaceSupportReferences } from '../lib/surface-support-references'
-import type { AnyNode, AnyNodeId } from '../schema'
+import { isNode } from '../runtime/node-queries'
+import { type AnyNode, type AnyNodeId, WallNode } from '../schema'
 import { generateId } from '../schema/base'
 import type { Collection, CollectionId } from '../schema/collections'
 import { isElementNode } from '../schema/element-classes'
@@ -86,11 +87,26 @@ function remapSurfaceFeature(node: AnyNode, ids: ReadonlyMap<string, string>): v
   }
 }
 
+/** Rewrite room-dress region IDs (`dress:<zoneId>:<n>`) when the owning room zone is cloned. */
+export function remapWallDressRegionIds(node: AnyNode, ids: ReadonlyMap<string, string>): void {
+  if (!isNode(node, WallNode) || !node.faceRegions?.length) return
+  let changed = false
+  const nextRegions = node.faceRegions.map((region) => {
+    const match = /^dress:([^:]+):(.+)$/.exec(region.id)
+    const remappedZone = match && ids.get(match[1]!)
+    if (!remappedZone) return region
+    changed = true
+    return { ...region, id: `dress:${remappedZone}:${match[2]}` }
+  })
+  if (changed) node.faceRegions = nextRegions
+}
+
 /** Remap authored links; external shared types and owner-local keys survive. */
 export function remapElementReferences(node: AnyNode, ids: ReadonlyMap<string, string>): void {
   const remap = <T extends string>(id: T): T => (ids.get(id) ?? id) as T
   for (const { binding } of bindingEntries(node)) binding.target = remap(binding.target)
   remapSurfaceFeature(node, ids)
+  remapWallDressRegionIds(node, ids)
   if ('showOnLevels' in node && node.showOnLevels) node.showOnLevels = node.showOnLevels.map(remap)
   if (isElementNode(node)) {
     if (node.typeId) node.typeId = remap(node.typeId)
@@ -135,6 +151,7 @@ export function remapNodeReferences(
       remapped[key] = [...after].sort()
   }
   remapSurfaceFeature(remapped as AnyNode, ids)
+  remapWallDressRegionIds(remapped as AnyNode, ids)
   return remapped as AnyNode
 }
 
