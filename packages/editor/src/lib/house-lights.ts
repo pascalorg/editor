@@ -45,10 +45,11 @@ function isShown(
 /** Whether any light shown in the project is lit now. */
 export function areHouseLightsOn(): boolean {
   const state = useInteractive.getState()
-  const { nodes, installedPlugins } = useScene.getState()
+  const { nodes, installedPlugins, hasExplicitPluginInstallState } = useScene.getState()
+  // A legacy scene that never saved its plugins shows every loaded plugin's nodes.
+  const plugins = hasExplicitPluginInstallState ? installedPlugins : undefined
   return Object.values(nodes).some(
-    (node) =>
-      Boolean(lightingOf(node)?.isOn(node, state)) && isShown(node, nodes, installedPlugins),
+    (node) => Boolean(lightingOf(node)?.isOn(node, state)) && isShown(node, nodes, plugins),
   )
 }
 
@@ -56,7 +57,21 @@ export function areHouseLightsOn(): boolean {
  * Plugin kinds register asynchronously, so a press can come before some kinds in the scene are
  * known. Those nodes are kept here with the press, and follow it once their kind registers.
  */
-let pending: { on: boolean; ids: Set<AnyNodeId> } | null = null
+type LoadedScene = { epoch: string; hydration: object | null }
+let pending: { on: boolean; ids: Set<AnyNodeId>; scene: LoadedScene } | null = null
+
+/**
+ * Which scene is loaded: every load (`setScene`, `loadScene`, a document load) starts a new
+ * document epoch, and `setScene` a new hydration.
+ */
+function loadedScene(): LoadedScene {
+  return { epoch: useScene.document.revision().epoch, hydration: useScene.getState().hydrationId }
+}
+
+function isStillLoaded(scene: LoadedScene): boolean {
+  const now = loadedScene()
+  return now.epoch === scene.epoch && now.hydration === scene.hydration
+}
 let stopWatching: (() => void) | null = null
 
 function clearPending() {
@@ -67,6 +82,11 @@ function clearPending() {
 
 function applyPending() {
   if (!pending) return
+  // The press belongs to the scene it was made in: another one loaded meanwhile drops it.
+  if (!isStillLoaded(pending.scene)) {
+    clearPending()
+    return
+  }
   const nodes = useScene.getState().nodes
   for (const id of [...pending.ids]) {
     const node = nodes[id]
@@ -86,12 +106,12 @@ export function setHouseLights(on: boolean) {
     else unknown.add(node.id as AnyNodeId)
   }
   if (unknown.size === 0) return
-  pending = { on, ids: unknown }
+  pending = { on, ids: unknown, scene: loadedScene() }
   const stopRegistry = onRegistryChange(applyPending)
-  // The press belongs to this scene: another one loading (each load is a new `hydrationId`) drops
-  // it, so a kind that registers later, or never, does not replay it there.
-  const stopScene = useScene.subscribe((state, previous) => {
-    if (state.hydrationId !== previous.hydrationId) clearPending()
+  // The press belongs to this scene: another one loading drops it, so a kind that registers later,
+  // or never, does not replay it there.
+  const stopScene = useScene.subscribe(() => {
+    if (pending && !isStillLoaded(pending.scene)) clearPending()
   })
   stopWatching = () => {
     stopRegistry()

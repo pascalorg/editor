@@ -147,6 +147,30 @@ test("a press waiting for a kind is dropped when another scene loads, so it can'
   expect(useInteractive.getState().lights[waiting.id as AnyNodeId]).toBeUndefined()
 })
 
+test('a press waiting for a kind is dropped by a document load too (no new hydration)', () => {
+  const waiting = { ...node('test-doc_a', 'test-doc', true), parentId: null }
+  const document = useScene.document
+  const before = document.revision().epoch
+  // No hydration before or after: only the document's epoch tells the scenes apart.
+  useScene.setState({
+    hydrationId: null,
+    nodes: { ...useScene.getState().nodes, [waiting.id]: waiting } as Record<AnyNodeId, AnyNode>,
+  } as never)
+  setHouseLights(false)
+  // Another scene replaces it through the document (unload, then the default scene).
+  useScene.getState().clearScene()
+  expect(document.revision().epoch).not.toBe(before)
+  expect(useScene.getState().hydrationId).toBeNull()
+  registerNode(kind('test-doc', { lighting }))
+  expect(useInteractive.getState().lights[waiting.id as AnyNodeId]).toBeUndefined()
+})
+
+test("a legacy scene that never saved its plugins counts every loaded plugin's lights", () => {
+  // Saved before plugin state was kept: an empty list, not "none installed".
+  useScene.setState({ installedPlugins: [], hasExplicitPluginInstallState: false } as never)
+  expect(areHouseLightsOn()).toBe(true)
+})
+
 test('a hidden light, or one whose plugin is not installed, does not count as lit', () => {
   // Only the saved-on lamp is lit: hidden, nothing in the project is.
   useScene.setState({
