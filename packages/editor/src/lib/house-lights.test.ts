@@ -135,6 +135,51 @@ test('lights of a kind that registers after a press follow the last press', () =
   expect(useInteractive.getState().lights[late.id as AnyNodeId]).toBe(true)
 })
 
+test("a press waiting for a kind is dropped when another scene loads, so it can't replay there", () => {
+  const waiting = node('test-pending_a', 'test-pending', true)
+  useScene.setState({
+    nodes: { ...useScene.getState().nodes, [waiting.id]: waiting } as Record<AnyNodeId, AnyNode>,
+  })
+  setHouseLights(false)
+  // Another scene loads (a new hydration): the same node id, the plugin kind arriving only now.
+  useScene.setState({ hydrationId: {} } as never)
+  registerNode(kind('test-pending', { lighting }))
+  expect(useInteractive.getState().lights[waiting.id as AnyNodeId]).toBeUndefined()
+})
+
+test('a hidden light, or one whose plugin is not installed, does not count as lit', () => {
+  // Only the saved-on lamp is lit: hidden, nothing in the project is.
+  useScene.setState({
+    nodes: { ...useScene.getState().nodes, [lampOn.id]: { ...lampOn, visible: false } } as Record<
+      AnyNodeId,
+      AnyNode
+    >,
+  })
+  expect(areHouseLightsOn()).toBe(false)
+  // So the toggle lights everything, rather than "turning off" lights no one can see.
+  expect(toggleHouseLights()).toBe(true)
+
+  // Shown again, inside a hidden level: still not drawn.
+  useInteractive.setState({ lights: {} })
+  const level = { ...node('level_hidden', 'level', false), visible: false }
+  useScene.setState({
+    nodes: {
+      ...useScene.getState().nodes,
+      [level.id]: level,
+      [lampOn.id]: { ...lampOn, parentId: level.id },
+    } as Record<AnyNodeId, AnyNode>,
+  })
+  expect(areHouseLightsOn()).toBe(false)
+})
+
+test('the lamp default (dusk, dawn) takes back what the switch set', () => {
+  setHouseLights(false)
+  expect(shown()).toEqual([false, false])
+  useInteractive.getState().setLampDefault(true, true)
+  // Each light shows its saved state again.
+  expect(shown()).toEqual([false, true])
+})
+
 test('L is the key: not in a field, not Ctrl/Cmd/Alt+L, not paused or mid-snapshot', () => {
   const free = { typing: false, suspended: false, capturing: false }
   const press = (overrides: Partial<KeyboardEvent> = {}) =>

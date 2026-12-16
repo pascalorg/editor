@@ -267,7 +267,9 @@ export const useInteractive = create<InteractiveStore>((set, get) => ({
       const procedural = { ...state.procedural }
       for (const [id, value] of Object.entries(procedural))
         procedural[id as AnyNodeId] = { ...value, lightsOn: on }
-      return { lampDefault: on, items, procedural }
+      // One-switch lights (`capabilities.lighting`) follow the default too: their viewer
+      // switches give way, so each shows its saved state again.
+      return { lampDefault: on, items, procedural, lights: {} }
     }),
 
   initProcedural: (nodeId, partIds, spinPartIds = []) =>

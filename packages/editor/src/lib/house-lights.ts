@@ -1,6 +1,7 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  isNodeKindEnabled,
   type LightingCapability,
   nodeRegistry,
   onRegistryChange,
@@ -22,11 +23,32 @@ function lightingOf(node: AnyNode): LightingCapability | undefined {
   return lighting?.has(node) ? lighting : undefined
 }
 
-/** Whether any light in the project is lit as shown now. */
+/**
+ * Whether the node is drawn at all: its kind's plugin is installed, and neither it nor anything it
+ * sits in (its level, its building) is hidden. A light that isn't drawn lights nothing.
+ */
+function isShown(
+  node: AnyNode,
+  nodes: Readonly<Record<string, AnyNode>>,
+  installedPlugins: readonly string[] | undefined,
+): boolean {
+  if (!isNodeKindEnabled(node.type, installedPlugins)) return false
+  const seen = new Set<string>()
+  for (let at: AnyNode | undefined = node; at && !seen.has(at.id); ) {
+    if (at.visible === false) return false
+    seen.add(at.id)
+    at = at.parentId ? nodes[at.parentId] : undefined
+  }
+  return true
+}
+
+/** Whether any light shown in the project is lit now. */
 export function areHouseLightsOn(): boolean {
   const state = useInteractive.getState()
-  return Object.values(useScene.getState().nodes).some((node) =>
-    Boolean(lightingOf(node)?.isOn(node, state)),
+  const { nodes, installedPlugins } = useScene.getState()
+  return Object.values(nodes).some(
+    (node) =>
+      Boolean(lightingOf(node)?.isOn(node, state)) && isShown(node, nodes, installedPlugins),
   )
 }
 
@@ -65,7 +87,16 @@ export function setHouseLights(on: boolean) {
   }
   if (unknown.size === 0) return
   pending = { on, ids: unknown }
-  stopWatching = onRegistryChange(applyPending)
+  const stopRegistry = onRegistryChange(applyPending)
+  // The press belongs to this scene: another one loading (each load is a new `hydrationId`) drops
+  // it, so a kind that registers later, or never, does not replay it there.
+  const stopScene = useScene.subscribe((state, previous) => {
+    if (state.hydrationId !== previous.hydrationId) clearPending()
+  })
+  stopWatching = () => {
+    stopRegistry()
+    stopScene()
+  }
 }
 
 /** Anything lit goes dark; otherwise everything comes on. Returns whether the lights are on. */
