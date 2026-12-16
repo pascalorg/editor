@@ -59,6 +59,8 @@ function EditorItemsPanel() {
 
 // How long the assistant's flush waits out live-update windows before it gives up.
 const SAVE_FLUSH_TIMEOUT_MS = 10_000
+// How soon a save held off while the assistant works is tried again.
+const ASSISTANT_BUSY_RETRY_MS = 3000
 
 const SIDEBAR_TABS: (Omit<SidebarTab, 'label'> & {
   label: MessageDescriptor
@@ -216,6 +218,21 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
   const versionRef = useRef(meta.version)
   // Autosave's authoritative flush, handed over by the editor once it mounts.
   const editorFlushRef = useRef<SaveFlush | null>(null)
+  // A save the server held off while the assistant worked on the project, to try again.
+  const busyRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const retryWhenAssistantIdle = useCallback(() => {
+    if (busyRetryRef.current) return
+    busyRetryRef.current = setTimeout(() => {
+      busyRetryRef.current = null
+      if (unsavedRef.current) void editorFlushRef.current?.({ force: true }).catch(() => {})
+    }, ASSISTANT_BUSY_RETRY_MS)
+  }, [])
+  useEffect(
+    () => () => {
+      if (busyRetryRef.current) clearTimeout(busyRetryRef.current)
+    },
+    [],
+  )
   // The server lacks the editor's latest graph: a save was skipped (just after a live update),
   // blocked or refused, or failed. Cleared only once a save lands.
   const unsavedRef = useRef(false)
@@ -328,6 +345,12 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
             unsavedRef.current = true
             return
           }
+          if (body?.error === 'assistant_busy') {
+            // The assistant is working on the project (from another tab): save once it is done.
+            unsavedRef.current = true
+            retryWhenAssistantIdle()
+            return
+          }
           setConflict(true)
           unsavedRef.current = true
           return
@@ -354,7 +377,7 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
         pendingGraphSignaturesRef.current.delete(graphJson)
       }
     },
-    [meta.id, meta.name],
+    [meta.id, meta.name, retryWhenAssistantIdle],
   )
 
   const handleSaveFlushReady = useCallback((flush: SaveFlush | null) => {

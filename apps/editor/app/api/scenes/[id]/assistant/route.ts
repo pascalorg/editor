@@ -14,11 +14,12 @@ import {
 } from '@/lib/assistant-request'
 import {
   assistantAvailability,
+  markAssistantTurn,
   openAssistantSession,
   runExclusive,
 } from '@/lib/assistant-session'
 import { releasedWhenDone } from '@/lib/assistant-stream'
-import { rememberTurn } from '@/lib/assistant-undo'
+import { forgetLastTurn, rememberTurn } from '@/lib/assistant-undo'
 import {
   guardSceneApiRequest,
   sceneApiJson,
@@ -35,6 +36,9 @@ type RouteParams = { params: Promise<{ id: string }> }
 
 /** Model steps per turn: each step is one model call and the tools it runs. */
 const MAX_STEPS = 40
+
+/** How long a stopped turn waits for a tool call still running before it lets the next in. */
+const TOOL_SETTLE_TIMEOUT_MS = 60_000
 
 const EDITOR_INSTRUCTIONS = `You are the assistant built into the Pascal editor, working on the project the user has open.
 
@@ -146,13 +150,23 @@ export async function POST(request: Request, { params }: RouteParams) {
   // The project as the turn found it, read inside the lock, so undo can take back this turn's
   // changes and nothing else.
   let before: Record<string, unknown> | null = null
-  const session = await new Promise<Awaited<ReturnType<typeof openAssistantSession>>>(
+  // While the turn runs, the scene API holds off other saves to the project: the session writes
+  // on the version it read, and undo attributes everything between `before` and `after` to it.
+  let unmarkTurn: () => void = () => {}
+  const session = await new Promise<Awaited<ReturnType<typeof openAssistantSession>> | null>(
     (resolve, reject) => {
       void runExclusive(async () => {
+        // Cancelled while it waited for the turn before it: nothing to run.
+        if (request.signal.aborted) {
+          resolve(null)
+          return
+        }
+        unmarkTurn = markAssistantTurn(id)
         try {
           before = ((await operations.loadStoredScene(id))?.graph ?? null) as typeof before
           resolve(await openAssistantSession(id))
         } catch (error) {
+          unmarkTurn()
           reject(error)
           return
         }
@@ -163,21 +177,36 @@ export async function POST(request: Request, { params }: RouteParams) {
     releaseTurn()
     throw error
   })
+  if (!session) {
+    releaseTurn()
+    return new Response(null, { status: 499 })
+  }
 
   let finished = false
   const finish = () => {
     if (finished) return
     finished = true
-    // Still inside the lock: record what the turn left, then let the next turn in.
+    // Still inside the lock: let a tool call still on its way (a stopped turn) land, record what
+    // the turn left, then let the next turn in.
     void (async () => {
       try {
+        await Promise.race([
+          session.idle(),
+          new Promise((resolve) => setTimeout(resolve, TOOL_SETTLE_TIMEOUT_MS)),
+        ])
         const after = (await operations.loadStoredScene(id))?.graph as
           | Record<string, unknown>
           | undefined
-        if (before && after) rememberTurn(id, { chatId: input.chatId, before, after })
+        // A write from outside the turn landed while it ran: the stored graph mixes it with the
+        // turn's own changes, so this turn cannot be undone safely, and the one before it is
+        // no longer the last request.
+        if (session.sawForeignWrite()) forgetLastTurn(id)
+        else if (before && after) rememberTurn(id, { chatId: input.chatId, before, after })
       } catch (error) {
+        forgetLastTurn(id)
         console.warn('[assistant] could not record the turn for undo', error)
       }
+      unmarkTurn()
       await session.close()
     })().finally(releaseTurn)
   }

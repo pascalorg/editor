@@ -1,7 +1,7 @@
 'use client'
 
 import { Chat, useChat } from '@ai-sdk/react'
-import { usePascalI18n } from '@pascal-app/core'
+import { acquireSceneReadOnlyLease, usePascalI18n } from '@pascal-app/core'
 import { SaveFlushError } from '@pascal-app/editor'
 import { DefaultChatTransport, type FileUIPart, type UIMessage } from 'ai'
 import {
@@ -92,13 +92,21 @@ function storeHistory(sceneId: string, messages: UIMessage[]) {
   }
 }
 
-// Undo belongs to this page's conversation, so each page gets its own chat id.
+// Undo belongs to this page's conversation, so each page gets its own chat id per project, kept
+// for the life of the page even when the project's thread leaves memory.
+const chatIds = new Map<string, string>()
+
 function pageChatId(sceneId: string): string {
-  const random =
-    typeof crypto !== 'undefined' && 'randomUUID' in crypto
-      ? crypto.randomUUID()
-      : `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`
-  return `assistant-${sceneId}-${random}`.slice(0, 128)
+  let id = chatIds.get(sceneId)
+  if (!id) {
+    const random =
+      typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? crypto.randomUUID()
+        : `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`
+    id = `assistant-${sceneId}-${random}`.slice(0, 128)
+    chatIds.set(sceneId, id)
+  }
+  return id
 }
 
 function chatFor(sceneId: string): Chat<UIMessage> {
@@ -109,9 +117,15 @@ function chatFor(sceneId: string): Chat<UIMessage> {
     chats.set(sceneId, chat)
     return chat
   }
-  chat = new Chat({
+  const created: Chat<UIMessage> = new Chat({
     id: pageChatId(sceneId),
     messages: storedHistory(sceneId),
+    // Stored and bounded when a request ends, whether or not the panel is open then.
+    onFinish: ({ messages }) => {
+      const compacted = compactThread(messages)
+      storeHistory(sceneId, compacted)
+      if (compacted !== messages) created.messages = compacted
+    },
     transport: new DefaultChatTransport({
       api: `/api/scenes/${sceneId}/assistant`,
       prepareSendMessagesRequest: ({ id, messages, body }) => ({
@@ -119,6 +133,7 @@ function chatFor(sceneId: string): Chat<UIMessage> {
       }),
     }),
   })
+  chat = created
   chats.set(sceneId, chat)
   for (const [id, live] of chats) {
     if (chats.size <= MAX_LIVE_CHATS) break
@@ -462,28 +477,47 @@ export function AssistantPanel() {
   const [image, setImage] = useState<File | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const [undoable, setUndoable] = useState(false)
-  const [undoing, setUndoing] = useState(false)
+  // A send or an undo on its way (saving the editor's edits first): one at a time.
+  const [acting, setActing] = useState(false)
+  const actingRef = useRef(false)
   const [note, setNote] = useState<string | null>(null)
-  const startingRef = useRef(false)
   const scrollRef = useRef<HTMLDivElement>(null)
   const busy = status === 'submitted' || status === 'streaming'
   const models = discovery.state === 'ready' ? discovery.models : null
   const notConfigured = models?.length === 0
   // Requests wait for the models to be known and one to be chosen (and confirmed).
-  const canSend = models !== null && model !== null && pending === null && !undoing
+  const canSend = models !== null && model !== null && pending === null && !acting
+
+  // While the assistant works on the project, or an undo is on its way, the editor only shows
+  // it: an edit made meanwhile would be overwritten by the next change, or counted as the
+  // assistant's own.
+  useEffect(() => {
+    if (!busy && !acting) return
+    return acquireSceneReadOnlyLease()
+  }, [busy, acting])
+
+  /** Runs one send or undo at a time. */
+  const exclusively = async (run: () => Promise<void>) => {
+    if (actingRef.current || busy) return
+    actingRef.current = true
+    setActing(true)
+    try {
+      await run()
+    } finally {
+      actingRef.current = false
+      setActing(false)
+    }
+  }
 
   useEffect(() => {
     const el = scrollRef.current
     if (el) el.scrollTop = el.scrollHeight
   }, [messages, status])
 
+  // A thread changed here (cleared) is stored too; a finished request is stored by the chat.
   useEffect(() => {
-    if (busy) return
-    storeHistory(sceneId, messages)
-    // Bound what stays in memory and is sent again: the next render stores the same thread.
-    const compacted = compactThread(messages)
-    if (compacted !== messages) setMessages(compacted)
-  }, [busy, messages, sceneId, setMessages])
+    if (!busy) storeHistory(sceneId, messages)
+  }, [busy, messages, sceneId])
 
   // Once a request is done, its changes can be undone if it made any.
   useEffect(() => {
@@ -529,13 +563,12 @@ export function AssistantPanel() {
             message: 'Build this floor plan in the project, room by room.',
           })
         : '')
-    if (!trimmed || busy || !canSend || startingRef.current) return
-    startingRef.current = true
+    if (!trimmed || !canSend) return
+    await exclusively(async () => {
     setInput('')
     setImage(null)
     setNote(null)
     if (error) clearError()
-    try {
       // Edits not yet autosaved go first: the request works on the saved project, so it does
       // not start on a copy without them. The request is handed back to try again.
       const failure = await flushEditorSave(sceneId).then(
@@ -551,16 +584,12 @@ export function AssistantPanel() {
       setUndoable(false)
       const files = attached ? await imagePart(attached) : undefined
       void sendMessage({ text: trimmed, ...(files ? { files } : {}) }, { body: { model } })
-    } finally {
-      startingRef.current = false
-    }
+    })
   }
 
-  const undo = async () => {
-    if (undoing) return
-    setUndoing(true)
+  const undo = () =>
+    exclusively(async () => {
     setNote(null)
-    try {
       // Edits not yet saved go first, so the undo weighs them like any other edit since.
       const failure = await flushEditorSave(sceneId).then(
         () => null,
@@ -593,10 +622,7 @@ export function AssistantPanel() {
                   })
                 : i18n._({ id: 'app.assistant.undoFailed', message: 'Undo failed.' }),
       )
-    } finally {
-      setUndoing(false)
-    }
-  }
+    })
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault()
@@ -648,7 +674,7 @@ export function AssistantPanel() {
             <button
               aria-label={i18n._({ id: 'app.assistant.undoLastRequest', message: 'Undo the last request’s changes' })}
               className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-              disabled={undoing}
+              disabled={acting}
               onClick={() => void undo()}
               title={i18n._({ id: 'app.assistant.undoLastRequest', message: 'Undo the last request’s changes' })}
               type="button"

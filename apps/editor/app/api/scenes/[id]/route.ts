@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
+import { isAssistantTurnRunning } from '@/lib/assistant-session'
 import { countGraphNodes, isEmptyGraphOverwrite } from '@/lib/empty-graph-guard'
 import { apiGraphSchema } from '@/lib/graph-schema'
 import {
@@ -93,6 +94,12 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
 
   const ifMatch = parseIfMatch(request.headers.get('If-Match'))
   const expectedVersion = ifMatch ?? parsed.data.expectedVersion
+
+  // The assistant is working on the project: its writes build on the version it read, and its
+  // undo takes back everything between the turn's start and end. A save waits until it is done.
+  if (isAssistantTurnRunning(id)) {
+    return sceneApiJson(request, { error: 'assistant_busy' }, { status: 409 })
+  }
 
   const operations = await getSceneOperations()
   try {

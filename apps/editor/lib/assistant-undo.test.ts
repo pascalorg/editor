@@ -156,3 +156,20 @@ test('something the undo would bring back that names an entry deleted since is r
   })
 })
 
+
+test('a reorder the request made comes back, but not over a list changed since', () => {
+  const two = scene(site(['level_1']), level(['wall_a', 'wall_b']), wall('wall_a'), wall('wall_b'))
+  const swapped = scene(site(['level_1']), level(['wall_b', 'wall_a']), wall('wall_a'), wall('wall_b'))
+  expect(revertTurn(two, swapped, swapped)).toEqual({ ok: true, graph: two })
+  const grown = scene(
+    site(['level_1']),
+    level(['wall_b', 'wall_a', 'wall_c']),
+    wall('wall_a'),
+    wall('wall_b'),
+    wall('wall_c'),
+  )
+  expect(revertTurn(two, swapped, grown)).toEqual({
+    ok: false,
+    conflicts: ['nodes.level_1.children'],
+  })
+})

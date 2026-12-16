@@ -227,13 +227,48 @@ export function runExclusive<T>(run: () => Promise<T>): Promise<T> {
   return result
 }
 
+// Projects with a turn running, so the scene API can hold off other writes to them meanwhile.
+const ACTIVE_TURNS_KEY = Symbol.for('pascal.assistant.activeTurns')
+type ActiveTurnsGlobal = typeof globalThis & { [ACTIVE_TURNS_KEY]?: Set<string> }
+
+function activeTurns(): Set<string> {
+  const g = globalThis as ActiveTurnsGlobal
+  g[ACTIVE_TURNS_KEY] ??= new Set()
+  return g[ACTIVE_TURNS_KEY]
+}
+
+/** Marks a turn on the project as running, until the returned release is called. */
+export function markAssistantTurn(sceneId: string): () => void {
+  activeTurns().add(sceneId)
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    activeTurns().delete(sceneId)
+  }
+}
+
+/** Whether the assistant is working on the project right now. */
+export function isAssistantTurnRunning(sceneId: string): boolean {
+  return activeTurns().has(sceneId)
+}
+
 export type AssistantSession = {
   tools: ToolSet
   /** The tools to offer on the next step: the core set plus any loaded since. */
   activeTools: () => string[]
   guide: string
+  /** Resolves once no tool call is in flight, so a stopped turn's last write has landed. */
+  idle: () => Promise<void>
+  /**
+   * Whether a write from outside the turn (another MCP client) landed while it ran: the session
+   * reloaded the project to go on, so the stored graph mixes that write with the turn's own.
+   */
+  sawForeignWrite: () => boolean
   close: () => Promise<void>
 }
+
+const VERSION_CONFLICT = 'live_sync_version_conflict'
 
 type TextContent = { type: string; text?: string }
 
@@ -266,9 +301,32 @@ export async function openAssistantSession(sceneId: string): Promise<AssistantSe
     await client.close().catch(() => {})
   }
 
-  try {
+  let inFlight = 0
+  let settled: (() => void)[] = []
+  const track = async <T>(run: () => Promise<T>): Promise<T> => {
+    inFlight++
+    try {
+      return await run()
+    } finally {
+      inFlight--
+      if (inFlight === 0) {
+        const waiting = settled
+        settled = []
+        for (const resolve of waiting) resolve()
+      }
+    }
+  }
+  const idle = () =>
+    inFlight === 0 ? Promise.resolve() : new Promise<void>((resolve) => settled.push(resolve))
+  let foreignWrite = false
+
+  const load = async () => {
     const loaded = await client.callTool({ name: 'load_scene', arguments: { id: sceneId } })
     if (loaded.isError) throw new Error(resultText(loaded.content) || 'load_scene failed')
+  }
+
+  try {
+    await load()
 
     const guideResource = await client
       .readResource({ uri: 'pascal://agent-guide' })
@@ -286,16 +344,37 @@ export async function openAssistantSession(sceneId: string): Promise<AssistantSe
       tools[mcpTool.name] = dynamicTool({
         description: mcpTool.description ?? mcpTool.name,
         inputSchema: jsonSchema(inputSchema),
-        execute: async (input) => {
-          const result = await client.callTool({
-            name: mcpTool.name,
-            arguments: (input ?? {}) as Record<string, unknown>,
-          })
-          const text = resultText(result.content)
-          if (!result.isError) return text
-          console.warn(`[assistant] ${mcpTool.name} refused: ${text.slice(0, 500)}`)
-          return { error: text || 'The tool refused the call.' }
-        },
+        execute: (input) =>
+          track(async () => {
+            const call = () =>
+              client
+                .callTool({
+                  name: mcpTool.name,
+                  arguments: (input ?? {}) as Record<string, unknown>,
+                })
+                .then(
+                  (result) => ({
+                    ok: !result.isError,
+                    text: resultText(result.content),
+                  }),
+                  (error: unknown) => ({
+                    ok: false,
+                    text: error instanceof Error ? error.message : String(error),
+                  }),
+                )
+            let outcome = await call()
+            // Someone else saved the project since the session read it, so the store refused
+            // the write before keeping any of it. Read the project again and make the call once
+            // more on what is there now.
+            if (!outcome.ok && outcome.text.includes(VERSION_CONFLICT)) {
+              foreignWrite = true
+              await load()
+              outcome = await call()
+            }
+            if (outcome.ok) return outcome.text
+            console.warn(`[assistant] ${mcpTool.name} refused: ${outcome.text.slice(0, 500)}`)
+            return { error: outcome.text || 'The tool refused the call.' }
+          }),
       })
     }
 
@@ -324,7 +403,7 @@ export async function openAssistantSession(sceneId: string): Promise<AssistantSe
     }
     const activeTools = () => [...active, ...(more.length > 0 ? [LOAD_TOOLS] : [])]
 
-    return { tools, activeTools, guide, close }
+    return { tools, activeTools, guide, idle, sawForeignWrite: () => foreignWrite, close }
   } catch (error) {
     await close()
     throw error

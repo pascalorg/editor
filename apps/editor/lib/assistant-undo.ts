@@ -61,9 +61,13 @@ const at = (record: Value, key: string): Value =>
 
 /**
  * A list of ids both sides changed: the request's additions come out and its removals go back,
- * each near where it was, around whatever was added or removed since.
+ * each near where it was, around whatever was added or removed since. A request that reordered
+ * the list is not merged (null): putting the old order back over a list changed since is a guess.
  */
-function mergeIdList(before: string[], after: string[], current: string[]): string[] {
+function mergeIdList(before: string[], after: string[], current: string[]): string[] | null {
+  const keptBefore = before.filter((id) => after.includes(id))
+  const keptAfter = after.filter((id) => before.includes(id))
+  if (keptBefore.some((id, index) => keptAfter[index] !== id)) return null
   const added = new Set(after.filter((id) => !before.includes(id)))
   const removed = before.filter((id) => !after.includes(id))
   const result = current.filter((id) => !added.has(id))
@@ -91,7 +95,8 @@ function merge(before: Value, after: Value, current: Value, path: string, confli
     return result
   }
   if (isStringArray(before) && isStringArray(after) && isStringArray(current)) {
-    return mergeIdList(before, after, current)
+    const merged = mergeIdList(before, after, current)
+    if (merged) return merged
   }
   conflicts.push(path)
   return current
@@ -181,4 +186,9 @@ export function lastTurn(sceneId: string, chatId: string): AssistantTurn | null 
 /** Drops the project's last request once it is undone (or no longer applies). */
 export function forgetTurn(sceneId: string, turn: AssistantTurn) {
   if (turns().get(sceneId) === turn) turns().delete(sceneId)
+}
+
+/** Drops whatever request the project had last: a newer one replaced it but cannot be undone. */
+export function forgetLastTurn(sceneId: string) {
+  turns().delete(sceneId)
 }
