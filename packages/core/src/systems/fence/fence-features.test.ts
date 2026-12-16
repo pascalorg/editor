@@ -209,6 +209,34 @@ describe('fence features', () => {
     // Swung to the fence's other side, it is clear of this leaf.
     expect(plan(160, 'outward')).toBeGreaterThan(0)
   })
+  test('a gate set to slide with no room swings, and folds back like any swinging gate', () => {
+    // A sliding gate at 1–3 hinged right parks toward a 3.6 m-wide gate at 6.2–9.8 set to slide,
+    // which has no room either way, so swings; opened to 160° it folds back over the slider's run.
+    const sliding = {
+      ...gate(2),
+      id: 'sliding',
+      operation: 'slide' as const,
+      hinge: 'right' as const,
+    }
+    const wide = {
+      id: 'wide',
+      kind: 'gate' as const,
+      center: 8,
+      width: 3.6,
+      hinge: 'left' as const,
+    }
+    const plan = (openAngle: number) => {
+      const node = {
+        ...fence(),
+        features: [sliding, { ...wide, operation: 'slide' as const, openAngle }],
+      }
+      const resolved = resolveFenceFeatures(node)
+      expect(getFenceGateSlideTravel(node, resolved.find((f) => f.id === 'wide')!)).toBeNull()
+      return getFenceGateSlideTravel(node, resolved.find((f) => f.id === 'sliding')!)?.[0] ?? null
+    }
+    expect(plan(90)).toBeGreaterThan(0)
+    expect(plan(160)).toBeNull()
+  })
   test('a sliding leaf does not park across a neighbouring opening', () => {
     const opening = { id: 'opening', kind: 'opening' as const, center: 3, width: 1.6 }
     const sliding = { ...gate(5), operation: 'slide' as const }

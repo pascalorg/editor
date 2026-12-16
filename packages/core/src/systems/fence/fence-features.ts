@@ -266,8 +266,13 @@ type ParkingZone = { from: number; to: number; side: number }
  * How far past its hinge jamb a swinging gate's leaf on `leafSide` folds back along the fence, on
  * the side it swings to: past 90° it swings out over the fence beside its opening.
  */
-function swingFoldBack(fence: FenceNode, other: ResolvedFenceFeature, leafSide: GateLeafSide) {
-  if (other.kind !== 'gate' || other.operation === 'slide') return 0
+function swingFoldBack(
+  fence: FenceNode,
+  other: ResolvedFenceFeature,
+  leafSide: GateLeafSide,
+  swings: boolean,
+) {
+  if (other.kind !== 'gate' || !swings) return 0
   const angle = Math.min(Math.max(other.openAngle ?? 0, 0), 180)
   if (angle <= 90) return 0
   const { sides, leafWidth } = gateLeafLayout(fence, other)
@@ -295,6 +300,8 @@ function planGateLeaves(
   others: readonly ResolvedFenceFeature[],
   zones: readonly ParkingZone[],
   rail: FenceRail,
+  /** Gates set to slide that have no room, so swing instead. */
+  fallback: ReadonlySet<string> = new Set(),
 ): SlidePlan | { refused: FenceGateSlideRefusal } {
   const geometry = slideGeometry(fence, feature, rail)
   const { startAt, endAt, scale, side } = geometry
@@ -311,7 +318,14 @@ function planGateLeaves(
     // A swinging gate opened past 90° on this side holds the fence its leaf folds back over.
     const sameSide = (other.swing === 'outward' ? -1 : 1) === side
     const foldBack = (leafSide: GateLeafSide) =>
-      sameSide ? swingFoldBack(fence, other, leafSide) : 0
+      sameSide
+        ? swingFoldBack(
+            fence,
+            other,
+            leafSide,
+            other.operation !== 'slide' || fallback.has(other.id),
+          )
+        : 0
     if (otherEnd <= startAt + 1e-9) lower = Math.max(lower, otherEnd + foldBack('right'))
     else if (otherStart >= endAt - 1e-9) upper = Math.min(upper, otherStart - foldBack('left'))
   }
@@ -369,12 +383,28 @@ function planFenceGateSlide(
     (first, second) => first.centerT - second.centerT || first.id.localeCompare(second.id),
   )
   const zones: ParkingZone[] = []
-  for (const gate of ordered) {
+  // Gates set to slide with no room swing instead, and fold back like any swinging gate.
+  const fallback = new Set<string>()
+  const slides = (gate: ResolvedFenceFeature) => gate.kind === 'gate' && gate.operation === 'slide'
+  for (const [index, gate] of ordered.entries()) {
     const others = ordered.filter((other) => other !== gate)
-    if (gate === feature) return planGateLeaves(fence, feature, others, zones, rail)
-    if (gate.kind !== 'gate' || gate.operation !== 'slide') continue
-    const plan = planGateLeaves(fence, gate, others, zones, rail)
-    if ('refused' in plan) continue
+    if (gate === feature) {
+      // Gates after this one are planned after it; one with no room even before this gate's
+      // leaves park (its opening still stands) has none after they do either, so it swings.
+      for (const later of ordered.slice(index + 1)) {
+        if (!slides(later)) continue
+        const without = ordered.filter((other) => other !== later)
+        if ('refused' in planGateLeaves(fence, later, without, zones, rail, fallback))
+          fallback.add(later.id)
+      }
+      return planGateLeaves(fence, feature, others, zones, rail, fallback)
+    }
+    if (!slides(gate)) continue
+    const plan = planGateLeaves(fence, gate, others, zones, rail, fallback)
+    if ('refused' in plan) {
+      fallback.add(gate.id)
+      continue
+    }
     for (const leaf of plan.leaves) {
       const from = Math.min(leaf.hingeAt, leaf.endAt) + leaf.travel
       const to = Math.max(leaf.hingeAt, leaf.endAt) + leaf.travel
