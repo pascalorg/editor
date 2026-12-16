@@ -319,8 +319,11 @@ describe('a fence gate in the walkthrough', () => {
     } finally {
       useLiveNodeOverrides.getState().clearFields(closedGate.id, ['openAngle'])
     }
-    // Cancelled: the gate stands at its saved angle (closed), and says so once rebuilt there.
-    runFrames(5)
+    // Cancelled: the gate stands at its saved angle (closed), and says so only once rebuilt there.
+    runFrames(5, { rebuild: false })
+    expect(settled.length).toBe(reports)
+    // Rebuilt on the next frame, it reports on the one after, as a landed swing does.
+    runFrames(2)
     expect(settled.length).toBe(reports + 1)
     expect(gatewayBlocked()).toBe(true)
   })

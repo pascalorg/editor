@@ -180,6 +180,9 @@ function followOverrides(
   for (const id of previewing) {
     if ('openAngle' in (overrides.get(id) ?? {})) continue
     previewing.delete(id)
+    // A preview is drawn by the live build, not the dirty set: the gate is marked dirty so its
+    // report waits for the rebuild at the angle it now stands at.
+    if (isGate(useScene.getState().nodes[id])) useScene.getState().markDirty(id)
     reportAtRestLater(id)
   }
 }
