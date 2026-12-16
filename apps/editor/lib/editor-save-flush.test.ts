@@ -37,18 +37,23 @@ test('a reload reaches the editor showing the project, and is a no-op without on
   expect(reloaded).toEqual(['d'])
 })
 
-test('a read-only hold ends when released or when the editor leaves the project', () => {
-  expect(holdEditorReadOnly('scene_hold')).toBeInstanceOf(Function)
+test('a read-only hold covers any editor showing the project until it is released', () => {
+  const release = holdEditorReadOnly('scene_hold')
   expect(useScene.getState().readOnly).toBe(false)
 
   const unregister = registerEditorSaveFlush('scene_hold', async () => {})
-  const release = holdEditorReadOnly('scene_hold')
-  expect(useScene.getState().readOnly).toBe(true)
-  release()
-  expect(useScene.getState().readOnly).toBe(false)
-
-  holdEditorReadOnly('scene_hold')
   expect(useScene.getState().readOnly).toBe(true)
   unregister()
+  expect(useScene.getState().readOnly).toBe(false)
+
+  // Back on the project while the request still runs.
+  const again = registerEditorSaveFlush('scene_hold', async () => {})
+  expect(useScene.getState().readOnly).toBe(true)
+  const other = holdEditorReadOnly('scene_other')
+  release()
+  release()
+  expect(useScene.getState().readOnly).toBe(false)
+  other()
+  again()
   expect(useScene.getState().readOnly).toBe(false)
 })
