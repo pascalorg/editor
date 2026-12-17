@@ -1,5 +1,5 @@
 import { get, set } from 'idb-keyval'
-import { isSchemeRelativeUrl } from '../schema/asset-url'
+import { AssetUrl, isSchemeRelativeUrl } from '../schema/asset-url'
 import { ARTIFACT_URL_PREFIX, resolveArtifactUrl } from './artifact-store'
 import { randomId } from './random-id'
 
@@ -55,17 +55,16 @@ export async function saveAsset(file: File): Promise<string> {
 }
 
 /**
- * Load a file from IndexedDB and return an object URL
- * If the URL is not a custom protocol URL, return it as is
+ * Load a file from IndexedDB and return an object URL.
+ * Any other URL is returned as is when `AssetUrl` accepts it (or it is a
+ * legacy data URL), and refused otherwise: callers hand the result straight to
+ * the browser or `fetch`.
  */
 export async function loadAssetUrl(url: string): Promise<string | null> {
   if (!url) return null
   if (isSchemeRelativeUrl(url)) return null
 
-  // If it's already a blob or http URL, return as is
-  if (url.startsWith('blob:') || url.startsWith('http')) {
-    return url
-  }
+  if (url.startsWith('blob:')) return url
 
   if (url.startsWith(ARTIFACT_URL_PREFIX)) return resolveArtifactUrl(url)
 
@@ -98,6 +97,6 @@ export async function loadAssetUrl(url: string): Promise<string | null> {
     }
   }
 
-  // Legacy data URLs are returned as is
-  return url
+  if (url.startsWith('data:')) return url
+  return AssetUrl.safeParse(url).success ? url : null
 }

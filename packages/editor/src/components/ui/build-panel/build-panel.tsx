@@ -1,8 +1,17 @@
 'use client'
 
-import { type PascalI18n, usePascalI18n } from '@pascal-app/core'
-import { ChevronRight } from 'lucide-react'
+import {
+  type LevelNode,
+  type PascalI18n,
+  useLocale,
+  usePascalI18n,
+  useScene,
+} from '@pascal-app/core'
+import { useViewer } from '@pascal-app/viewer'
+import { localizedLevelName } from '@pascal-app/viewer/ui'
+import { ChevronRight, Layers } from 'lucide-react'
 import { type ComponentPropsWithoutRef, type ReactNode, useEffect, useState } from 'react'
+import { placesOnSiteGround } from '../../../lib/site-ground-tools'
 import { cn } from '../../../lib/utils'
 import {
   selectWallKind,
@@ -12,6 +21,7 @@ import {
   type WallDrawVariant,
   type WallKind,
 } from '../../../lib/wall-draw-variant'
+import useEditor from '../../../store/use-editor'
 import { SegmentedControl } from '../controls/segmented-control'
 
 /**
@@ -372,6 +382,46 @@ function BuildPanelWallKinds() {
       <p className="px-0.5 text-[11.5px] text-muted-foreground leading-relaxed">
         {wallKindHelp(kind, i18n)}
       </p>
+    </div>
+  )
+}
+
+/**
+ * Which floor the Build tools place on: the viewer's selected level, shown at the top of the Build
+ * tab so nobody builds on the wrong floor by surprise — or Ground while a garden tool, which always
+ * places on the Site ground, is armed. Read-only: the level is picked in the viewer's level stack.
+ */
+export function BuildPanelPlacementSection() {
+  const i18n = usePascalI18n()
+  const locale = useLocale()
+  const levelId = useViewer((state) => state.selection.levelId)
+  const level = useScene((state) => (levelId ? state.nodes[levelId] : undefined))
+  // Garden tools place on the Site ground whatever level is selected, so the banner says Ground.
+  const onSiteGround = useEditor((state) => state.mode === 'build' && placesOnSiteGround(state.tool))
+  const levelName = onSiteGround
+    ? i18n._({ id: 'editor.buildPanel.placement.siteGround', message: 'Ground' })
+    : level?.type === 'level'
+      ? localizedLevelName(level as LevelNode, i18n, locale)
+      : null
+  if (!levelName) return null
+  return (
+    <div
+      aria-live="polite"
+      className="flex items-center gap-2.5 rounded-xl border border-violet-500/50 bg-violet-500/15 px-3 py-2.5"
+      data-build-group="placement"
+    >
+      <Layers aria-hidden className="size-4.5 shrink-0 text-violet-500" />
+      <div className="flex min-w-0 flex-col">
+        <span className="text-[11px] text-muted-foreground">
+          {i18n._({ id: 'editor.buildPanel.placement.placingOn', message: 'Placing on' })}
+        </span>
+        <span
+          className="truncate font-semibold text-[14px] text-foreground animate-in fade-in"
+          key={levelName}
+        >
+          {levelName}
+        </span>
+      </div>
     </div>
   )
 }

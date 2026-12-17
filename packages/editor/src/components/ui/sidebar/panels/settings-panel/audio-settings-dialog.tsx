@@ -8,7 +8,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '../../../../../components/ui/primitives/dialog'
-import { Slider } from '../../../../../components/ui/slider'
+import { SliderControl } from '../../../controls/slider-control'
 import { useAudioSettings as useAudio } from '@pascal-app/viewer/sfx'
 
 export function AudioSettingsDialog() {
@@ -38,48 +38,40 @@ export function AudioSettingsDialog() {
             Volume levels apply to every tab. Muting applies to this tab only.
           </DialogDescription>
         </DialogHeader>
-        <div className="space-y-6 py-4">
-          {/* Master Volume */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="font-medium text-sm">Master volume</label>
-              <span className="text-muted-foreground text-sm">{masterVolume}%</span>
-            </div>
-            <Slider
-              max={100}
-              onValueChange={(value) => value[0] !== undefined && setMasterVolume(value[0])}
-              step={1}
-              value={[masterVolume]}
-            />
-          </div>
-
-          {/* Radio Volume */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="font-medium text-sm">Radio volume</label>
-              <span className="text-muted-foreground text-sm">{radioVolume}%</span>
-            </div>
-            <Slider
-              max={100}
-              onValueChange={(value) => value[0] !== undefined && setRadioVolume(value[0])}
-              step={1}
-              value={[radioVolume]}
-            />
-          </div>
-
-          {/* SFX Volume */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="font-medium text-sm">Sound effects</label>
-              <span className="text-muted-foreground text-sm">{sfxVolume}%</span>
-            </div>
-            <Slider
-              max={100}
-              onValueChange={(value) => value[0] !== undefined && setSfxVolume(value[0])}
-              step={1}
-              value={[sfxVolume]}
-            />
-          </div>
+        <div className="space-y-3 py-4">
+          <SliderControl
+            label="Master volume"
+            max={100}
+            min={0}
+            onChange={setMasterVolume}
+            precision={0}
+            restoreOnCommit={false}
+            step={1}
+            unit="%"
+            value={masterVolume}
+          />
+          <SliderControl
+            label="Radio volume"
+            max={100}
+            min={0}
+            onChange={setRadioVolume}
+            precision={0}
+            restoreOnCommit={false}
+            step={1}
+            unit="%"
+            value={radioVolume}
+          />
+          <SliderControl
+            label="Sound effects"
+            max={100}
+            min={0}
+            onChange={setSfxVolume}
+            precision={0}
+            restoreOnCommit={false}
+            step={1}
+            unit="%"
+            value={sfxVolume}
+          />
 
           {/* Mute Toggle */}
           <div className="border-t pt-4">

@@ -4,9 +4,9 @@ import {
   SkylightNode as SkylightNodeSchema,
   type SkylightNode as SkylightNodeType,
 } from '@pascal-app/core'
-import { roofSurfaceFrame } from '@pascal-app/core/procedural-items'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { skylightFrame } from '../shared/roof-hosted-frames'
 import { buildSkylightFloorplan } from './floorplan'
 import { buildSkylightRoofCut } from './roof-cut'
 import { SkylightNode } from './schema'
@@ -18,7 +18,7 @@ export const skylightRenderDefinition: NodeRenderDefinition<typeof SkylightNode>
   extensions: { 'pascal:viewer': { family: 'openings' } },
   schemaVersion: FAMILY_VERSIONS['skylight'],
   schema: SkylightNode,
-  frame: roofSurfaceFrame,
+  frame: skylightFrame,
   category: 'structure',
   surfaceRole: 'glazing',
   defaults: () => {
@@ -30,6 +30,15 @@ export const skylightRenderDefinition: NodeRenderDefinition<typeof SkylightNode>
     return rest
   },
   capabilities: {
+    movable: { axes: ['x', 'z'], gridSnap: true },
+    alignmentFootprint: (node) => {
+      const n = node as SkylightNode
+      return {
+        shape: 'box',
+        dimensions: [n.width, n.frameThickness, n.height],
+        rotation: [0, n.rotation, 0],
+      }
+    },
     exterior: true,
     selectable: { hitVolume: 'bbox' },
     duplicable: true,

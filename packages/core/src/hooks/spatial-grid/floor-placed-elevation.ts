@@ -186,6 +186,7 @@ export function getFloorPlacedElevation({
 
 export function getFloorStackedPosition(args: FloorPlacedElevationArgs): [number, number, number] {
   const [x, y, z] = args.position
+  if ('surfaceBinding' in args.node && args.node.surfaceBinding) return [x, y, z]
   return [x, y + getFloorPlacedElevation(args), z]
 }
 

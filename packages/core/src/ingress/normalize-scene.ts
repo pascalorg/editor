@@ -7,6 +7,13 @@ import {
   isElementNode,
 } from '../schema/element-classes'
 import { AnyNode, type AnyNodeId, nodeKindsOf } from '../schema/types'
+import {
+  derivePortLinksSteps,
+  linksOf,
+  supportsPortLinks,
+  validatePortLinkChanges,
+} from '../services/port-links'
+import { isPortNode, PORT_NODE_KINDS } from '../services/ports'
 import { normalizeSceneRoots } from '../utils/normalize-scene-roots'
 import { areSemanticValuesEqual } from '../utils/semantic-equal'
 import {
@@ -66,6 +73,38 @@ export type NormalizeSceneOptions = {
 }
 const heldClasses: ReadonlySet<unknown> = new Set(HELD_ELEMENT_CLASSES)
 const FAMILY_UPGRADERS: readonly FamilyUpgrader[] = [
+  ...PORT_NODE_KINDS.map((kind) => ({
+    kind,
+    from: BASELINE_FAMILY_VERSIONS[kind],
+    to: BASELINE_FAMILY_VERSIONS[kind] + 1,
+    upgrade: (node: Record<string, unknown>) => node,
+  })),
+  ...(['duct-terminal', 'hvac-equipment', 'pipe-trap'] as const).map((kind) => ({
+    kind,
+    from: 2,
+    to: 3,
+    upgrade: (node: Record<string, unknown>) => node,
+  })),
+  { kind: 'procedural-item', from: 1, to: 2, upgrade: (node) => node },
+  { kind: 'element', from: 5, to: 6, upgrade: (node) => node },
+  ...(['spawn', 'robot', 'item', 'block', 'elevator'] as const).map((kind) => ({
+    kind,
+    from: BASELINE_FAMILY_VERSIONS[kind],
+    to: FAMILY_VERSIONS[kind],
+    upgrade: (node: Record<string, unknown>) => node,
+  })),
+  { kind: 'column', from: 2, to: 3, upgrade: (node) => node },
+  { kind: 'shelf', from: 2, to: 3, upgrade: (node) => node },
+  { kind: 'box-vent', from: 3, to: 4, upgrade: (node) => node },
+  { kind: 'eyebrow-vent', from: 3, to: 4, upgrade: (node) => node },
+  { kind: 'turbine-vent', from: 3, to: 4, upgrade: (node) => node },
+  { kind: 'ridge-vent', from: 1, to: 2, upgrade: (node) => node },
+  { kind: 'cupola', from: 4, to: 5, upgrade: (node) => node },
+  { kind: 'solar-panel', from: 1, to: 2, upgrade: (node) => node },
+  { kind: 'chimney', from: 1, to: 2, upgrade: (node) => node },
+  { kind: 'gutter', from: 4, to: 5, upgrade: (node) => node },
+  { kind: 'skylight', from: 1, to: 2, upgrade: (node) => node },
+
   { kind: 'wall', from: 11, to: 12, upgrade: (node) => node },
   { kind: 'element', from: 4, to: 5, upgrade: (node) => node },
   { kind: 'wall', from: 10, to: 11, upgrade: (node) => node },
@@ -151,11 +190,17 @@ function references(node: unknown): string[] {
         if (typeof ref[key] === 'string') ids.push(ref[key])
     }
   }
-  for (const field of ['base', 'top', 'planBinding']) {
+  for (const field of ['base', 'top', 'planBinding', 'surfaceBinding']) {
     const visit = (binding: unknown) => {
       if (!binding || typeof binding !== 'object') return
       for (const [key, target] of Object.entries(binding)) {
         if (key === 'target' && typeof target === 'string') ids.push(target)
+        else if (
+          key === 'feature' &&
+          typeof target === 'string' &&
+          target.startsWith('countertop:')
+        )
+          ids.push(target.slice('countertop:'.length))
         else if (target && typeof target === 'object') visit(target)
       }
     }
@@ -184,7 +229,11 @@ function* upgradeFamilySteps<T extends StoredScene>(
     quarantined: [],
     orphaned: [],
   }
-  if (familyVersionsCurrent(stored, current) && !scene.quarantine) {
+  if (
+    familyVersionsCurrent(stored, current) &&
+    !scene.quarantine &&
+    !Object.values(scene.nodes).some((node) => supportsPortLinks(record(node) as AnyNode))
+  ) {
     return {
       scene: withSparseVersions(scene, current),
       report,
@@ -237,6 +286,46 @@ function* upgradeFamilySteps<T extends StoredScene>(
       nodes[id] = next
     } catch (cause) {
       const error = new SceneUpgradeError(id, family, cause)
+      if (strict || !allowQuarantine) throw error
+      report.failures.push(error)
+      failed.add(id)
+    }
+  }
+  const legacyPorts = new Set<string>()
+  for (const [id, value] of Object.entries(nodes)) {
+    yield
+    const node = value as AnyNode
+    if (
+      supportsPortLinks(node) &&
+      !failed.has(id) &&
+      (isPortNode(node)
+        ? oldVersions[id]! <= BASELINE_FAMILY_VERSIONS[node.type]
+        : !Object.hasOwn(record(original[id]), 'links'))
+    )
+      legacyPorts.add(id)
+  }
+  if (legacyPorts.size) {
+    const validNodes = function* () {
+      for (const [id, node] of Object.entries(nodes)) if (!failed.has(id)) yield node as AnyNode
+    }
+    const derived = yield* derivePortLinksSteps(validNodes())
+    for (const [id, links] of derived) {
+      yield
+      if (legacyPorts.has(id))
+        nodes[id] = { ...record(nodes[id]), links: links.filter((l) => legacyPorts.has(l.target)) }
+    }
+  }
+  for (const [id, value] of Object.entries(nodes)) {
+    yield
+    if (failed.has(id) || !supportsPortLinks(value as AnyNode)) continue
+    try {
+      validatePortLinkChanges(
+        [id],
+        (key) => (failed.has(key) ? undefined : (nodes[key] as AnyNode)),
+        () => undefined,
+      )
+    } catch (cause) {
+      const error = new SceneUpgradeError(id, String(record(value).type), cause)
       if (strict || !allowQuarantine) throw error
       report.failures.push(error)
       failed.add(id)
@@ -329,6 +418,15 @@ function* upgradeFamilySteps<T extends StoredScene>(
     roots = roots.filter((root) => root !== id)
     if (!after) roots.push(id)
   }
+  for (const [id, value] of Object.entries(nodes)) {
+    yield
+    if (failed.has(id) || !supportsPortLinks(value as AnyNode)) continue
+    const node = value as AnyNode
+    nodes[id] = {
+      ...node,
+      links: linksOf(node).filter((link) => nodes[link.target] && !failed.has(link.target)),
+    }
+  }
   const result = withSparseVersions({ ...scene, nodes, rootNodeIds: roots }, current)
   if (failed.size) result.quarantine = quarantine
   else delete result.quarantine
@@ -384,6 +482,14 @@ export function* normalizeSceneSteps<T extends StoredScene>(
       : {}),
   }
   yield
+  // Stored orphans are discarded by graph normalization, not upgraded as live objects.
+  // Prune them first so an obsolete schema on a deleted subtree cannot reject the load.
+  const attached = { ...scene.nodes }
+  for (const [id, node] of Object.entries(attached)) {
+    const parent = parentId(node)
+    if (parent && !attached[parent] && !scene.quarantine?.nodes[parent]) delete attached[id]
+  }
+  scene = { ...scene, nodes: attached }
   const result = yield* upgradeFamilySteps(scene, options, true, source)
   // Keep canonical loads copy-on-write; legacy pruning is never an operation validator.
   for (const error of result.report.failures)

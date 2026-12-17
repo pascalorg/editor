@@ -3,6 +3,7 @@ import {
   type AnyNode,
   type AnyNodeId,
   createSceneApi,
+  emitter,
   getFloorPlacedElevation,
   getSurfaceProvider,
   ItemNode,
@@ -23,11 +24,12 @@ import {
   type Recipe,
   transformPoint,
 } from '@pascal-app/core/procedural-items'
+import { PlacementFamilyTool, useKeyboard, usePlacementPreview } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { act, create } from '@react-three/test-renderer'
-import { FloorplanRegistryMoveOverlay } from '../../../editor/src/components/editor-2d/floorplan-registry-move-overlay'
 import useEditor from '../../../editor/src/store/use-editor'
 import useInteractionScope from '../../../editor/src/store/use-interaction-scope'
+import { stubModels } from '../__tests__/harness'
 import { cabinetDefinition, cabinetModuleDefinition } from '../cabinet/definition'
 import { CabinetModuleNode, CabinetNode } from '../cabinet/schema'
 import { proceduralItemDefinition } from '../procedural-item/definition'
@@ -70,7 +72,9 @@ let savedEditor: ReturnType<typeof useEditor.getState>
 let savedViewer: ReturnType<typeof useViewer.getState>
 let savedScope: ReturnType<typeof useInteractionScope.getState>
 let globals: Record<string, PropertyDescriptor | undefined>
+let models: ReturnType<typeof stubModels>
 beforeEach(() => {
+  models = stubModels(() => () => asset.dimensions as [number, number, number])
   savedScene = useScene.getState()
   savedEditor = useEditor.getState()
   savedViewer = useViewer.getState()
@@ -140,6 +144,7 @@ afterEach(() => {
     if (globals[k]) Object.defineProperty(globalThis, k, globals[k]!)
     else Reflect.deleteProperty(globalThis, k)
   }
+  models.mockRestore()
 })
 function fixture(
   kind: (typeof hostKinds)[number],
@@ -286,8 +291,17 @@ function fixture(
     baseline: structuredClone(useScene.getState().nodes),
   }
 }
-async function pointer(type: string, p: readonly number[]) {
+async function pointer(type: string, p: readonly number[], spatial = false) {
   await act(async () => {
+    if (spatial) {
+      emitter.emit(type === 'pointerup' ? 'grid:click' : 'grid:move', {
+        position: [p[0]!, 0, p[1]!],
+        localPosition: [p[0]!, 0, p[1]!],
+        nativeEvent: { altKey: false },
+        stopPropagation() {},
+      } as never)
+      return
+    }
     window.dispatchEvent(
       Object.assign(new Event(type), {
         clientX: p[0],
@@ -301,16 +315,20 @@ async function pointer(type: string, p: readonly number[]) {
     )
   })
 }
+function FamilyMove() {
+  useKeyboard({})
+  return <PlacementFamilyTool />
+}
 async function mount(child: AnyNode) {
   useEditor.getState().setMovingNode(child)
   useEditor.getState().setMovingNodeOrigin('2d')
-  return create(<FloorplanRegistryMoveOverlay />)
+  return create(<FamilyMove />)
 }
 for (const kind of hostKinds)
   for (const childKind of ['item', 'procedural-item'] as const)
     for (const nested of [false, true]) {
       const label = `${childKind} exits ${nested ? 'nested ' : ''}${kind}`
-      test(`${label}: preview, atomic commit, support, undo and repeat`, async () => {
+      test(`3D ${label}: preview, atomic commit, support, undo and repeat`, async () => {
         const { child, host, level, slab, baseline } = fixture(kind, childKind, nested)
         const start = nodeLevelFrame(child.id, baseline)
         const yaw = Math.atan2(start.axes[2][0], start.axes[2][2])
@@ -321,9 +339,9 @@ for (const kind of hostKinds)
           useScene.temporal.getState().clear()
           const renderer = await mount(child)
           try {
-            await pointer('pointermove', [start.position[0], start.position[2]])
-            await pointer('pointermove', destination)
-            const preview = useLiveNodeOverrides.getState().get(child.id)!
+            await pointer('pointermove', [start.position[0], start.position[2]], true)
+            await pointer('pointermove', destination, true)
+            const preview = usePlacementPreview.getState().node!
             expect(preview).toBeDefined()
             const transitions: (string | undefined)[] = []
             const unsubscribe = useScene.subscribe((state, previous) => {
@@ -334,13 +352,17 @@ for (const kind of hostKinds)
               }
             })
             try {
-              await pointer('pointerup', destination)
+              await pointer('pointerup', destination, true)
             } finally {
               unsubscribe()
             }
             const committed = useScene.getState().nodes[child.id] as typeof child
             expect(committed.parentId).toBe(level.id)
-            expect(committed.position).toEqual([destination[0], 0, destination[1]])
+            expect(committed.position).toEqual([
+              destination[0],
+              destination[0] === 8 ? 0.6 : 0,
+              destination[1],
+            ])
             expect(committed.rotation[1]).toBeCloseTo(yaw)
             const committedFrame = nodeLevelFrame(child.id, useScene.getState().nodes)
             expect(Math.atan2(committedFrame.axes[2][0], committedFrame.axes[2][2])).toBeCloseTo(
@@ -357,7 +379,9 @@ for (const kind of hostKinds)
                   committedFrame.axes[axis]![component]!,
                 )
             }
-            expect(committed.supportSlabId).toBe(destination[0] === 8 ? slab.id : undefined)
+            expect(committed.surfaceBinding?.target).toBe(
+              destination[0] === 8 ? slab.id : undefined,
+            )
             expect(
               getFloorPlacedElevation({
                 node: committed,
@@ -380,8 +404,8 @@ for (const kind of hostKinds)
             await renderer.unmount()
             const again = await mount(committed)
             try {
-              await pointer('pointermove', destination)
-              await pointer('pointerup', destination)
+              await pointer('pointermove', destination, true)
+              await pointer('pointerup', destination, true)
             } finally {
               await again.unmount()
             }
@@ -401,10 +425,12 @@ for (const kind of hostKinds)
           try {
             await pointer('pointermove', [start[0], start[2]])
             await pointer('pointermove', [start[0] + 0.01, start[2]])
-            expect(useLiveNodeOverrides.getState().get(child.id)?.parentId).toBe(host.id)
+            expect(usePlacementPreview.getState().node?.parentId).toBe(host.id)
             await pointer('pointermove', [25, 25])
+            expect(usePlacementPreview.getState().valid).toBe(false)
+            expect(useScene.getState().nodes).toEqual(baseline)
             await pointer('pointermove', [start[0], start[2]])
-            const returned = useLiveNodeOverrides.getState().get(child.id)!
+            const returned = usePlacementPreview.getState().node!
             expect(returned.parentId).toBe(host.id)
             expect(returned.supportSlabId).toBeUndefined()
             await pointer('pointermove', [25, 25])

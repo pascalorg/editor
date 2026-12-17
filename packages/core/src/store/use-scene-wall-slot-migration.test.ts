@@ -40,7 +40,14 @@ function sceneWithWall(wall: Record<string, unknown>): Record<string, AnyNode> {
   } as unknown as Record<string, AnyNode>
 }
 
+let testNodeId = 'node_test'
 function sceneWithNode(node: Record<string, unknown>): Record<string, AnyNode> {
+  testNodeId =
+    node.type === 'box-vent'
+      ? 'bvent_test'
+      : ['gutter', 'cupola'].includes(String(node.type))
+        ? `${node.type}_test`
+        : 'node_test'
   return {
     site_test: {
       object: 'node',
@@ -58,12 +65,12 @@ function sceneWithNode(node: Record<string, unknown>): Record<string, AnyNode> {
       parentId: 'site_test',
       visible: true,
       metadata: {},
-      children: ['node_test'],
+      children: [testNodeId],
       level: 0,
     },
-    node_test: {
+    [testNodeId]: {
       object: 'node',
-      id: 'node_test',
+      id: testNodeId,
       visible: true,
       metadata: {},
       parentId: 'level_test',
@@ -181,7 +188,7 @@ describe('procedural kind surface-material → slots migration', () => {
       ['site_test'] as never,
     )
 
-    const slab = (useScene.getState().nodes as Record<string, SlottedNode>).node_test!
+    const slab = (useScene.getState().nodes as Record<string, SlottedNode>)[testNodeId]!
     expect(slab.slots).toEqual({ surface: 'library:flooring-tiles3' })
     expect((slab as { materialPreset?: unknown }).materialPreset).toBeUndefined()
   })
@@ -200,7 +207,7 @@ describe('procedural kind surface-material → slots migration', () => {
       ['site_test'] as never,
     )
 
-    const ceiling = (useScene.getState().nodes as Record<string, SlottedNode>).node_test!
+    const ceiling = (useScene.getState().nodes as Record<string, SlottedNode>)[testNodeId]!
     const ref = ceiling.slots?.surface
     expect(ref?.startsWith('scene:')).toBe(true)
     expect(ceiling.material).toBeUndefined()
@@ -218,7 +225,7 @@ describe('procedural kind surface-material → slots migration', () => {
       ['site_test'] as never,
     )
 
-    const fence = (useScene.getState().nodes as Record<string, SlottedNode>).node_test!
+    const fence = (useScene.getState().nodes as Record<string, SlottedNode>)[testNodeId]!
     expect(fence.slots).toEqual({
       posts: 'library:wood-woodplank48',
       infill: 'library:wood-woodplank48',
@@ -238,7 +245,7 @@ describe('procedural kind surface-material → slots migration', () => {
       ['site_test'] as never,
     )
 
-    const stair = (useScene.getState().nodes as Record<string, SlottedNode>).node_test!
+    const stair = (useScene.getState().nodes as Record<string, SlottedNode>)[testNodeId]!
     expect(stair.slots?.treads).toBe('library:wood-woodplank48')
     expect(stair.slots?.body).toBe('library:concrete-plate')
     expect(stair.slots?.railing).toBe('library:metal-chrome')
@@ -258,7 +265,7 @@ describe('procedural kind surface-material → slots migration', () => {
       ['site_test'] as never,
     )
 
-    const slab = (useScene.getState().nodes as Record<string, SlottedNode>).node_test!
+    const slab = (useScene.getState().nodes as Record<string, SlottedNode>)[testNodeId]!
     expect(slab.slots).toBeUndefined()
     expect(Object.keys(useScene.getState().materials)).toHaveLength(0)
   })
@@ -273,7 +280,7 @@ describe('procedural kind surface-material → slots migration', () => {
       ['site_test'] as never,
     )
 
-    const vent = (useScene.getState().nodes as Record<string, SlottedNode>).node_test!
+    const vent = (useScene.getState().nodes as Record<string, SlottedNode>)[testNodeId]!
     expect(vent.slots).toEqual({
       base: 'library:metal-steel',
       top: 'library:metal-copper',
@@ -288,7 +295,7 @@ describe('procedural kind surface-material → slots migration', () => {
       .setScene(sceneWithNode({ type: 'gutter', materialPreset: 'library:metal-steel' }), [
         'site_test',
       ] as never)
-    let node = (useScene.getState().nodes as Record<string, SlottedNode>).node_test!
+    let node = (useScene.getState().nodes as Record<string, SlottedNode>)[testNodeId]!
     expect(node.slots).toEqual({ gutter: 'library:metal-steel' })
 
     useScene
@@ -296,7 +303,7 @@ describe('procedural kind surface-material → slots migration', () => {
       .setScene(sceneWithNode({ type: 'downspout', materialPreset: 'library:metal-steel' }), [
         'site_test',
       ] as never)
-    node = (useScene.getState().nodes as Record<string, SlottedNode>).node_test!
+    node = (useScene.getState().nodes as Record<string, SlottedNode>)[testNodeId]!
     expect(node.slots).toEqual({ surface: 'library:metal-steel' })
   })
 
@@ -309,7 +316,7 @@ describe('procedural kind surface-material → slots migration', () => {
       ['site_test'] as never,
     )
 
-    const gutter = (useScene.getState().nodes as Record<string, SlottedNode>).node_test!
+    const gutter = (useScene.getState().nodes as Record<string, SlottedNode>)[testNodeId]!
     expect(gutter.slots).toEqual({ gutter: 'library:metal-copper' })
   })
 
@@ -322,7 +329,7 @@ describe('procedural kind surface-material → slots migration', () => {
       ['site_test'] as never,
     )
 
-    const cupola = (useScene.getState().nodes as Record<string, SlottedNode>).node_test!
+    const cupola = (useScene.getState().nodes as Record<string, SlottedNode>)[testNodeId]!
     expect(cupola.slots).toEqual({
       body: 'library:preset-softwhite',
       louvers: 'library:preset-softwhite',

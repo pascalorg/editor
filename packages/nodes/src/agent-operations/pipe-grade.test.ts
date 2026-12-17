@@ -20,6 +20,7 @@ import {
 import { useFloorplanMode } from '@pascal-app/editor'
 import { pipeFittingDefinition, pipeSegmentDefinition } from '@pascal-app/nodes'
 import { builtinAgentOperations } from '@pascal-app/nodes/agent-operations'
+import { linkedPortFixture } from '../__tests__/linked-ports'
 import { pipeGradeBlockedNotice, pipeGradePointAffordance } from '../pipe-segment/grade-affordance'
 
 let restore: ReturnType<typeof nodeRegistry._snapshot>
@@ -47,7 +48,7 @@ const makePipe = (
   ],
 ) => PipeSegmentNode.parse({ parentId: level.id, path, diameter: 2, system: 'waste' })
 const scene = (...nodes: AnyNode[]) =>
-  Object.fromEntries([level, ...nodes].map((node) => [node.id, node]))
+  linkedPortFixture(Object.fromEntries([level, ...nodes].map((node) => [node.id, node])))
 const edit = builtinAgentOperations.pipe_grade
 const context = { activeLevelId: level.id }
 function editedPath(pipe: PipeSegmentNode, input: Parameters<typeof edit>[1]) {
@@ -280,8 +281,9 @@ describe('plan-view endpoint drag on a run whose far end sits on an elbow', () =
     const pipe = run()
     const fitting = elbow()
     const session = drag(pipe, fitting)
+    const initial = useScene.getState().nodes[pipe.id]
     session.apply({ planPoint: [0.07, -1], modifiers })
-    expect(useScene.getState().nodes[pipe.id]).toEqual(pipe)
+    expect(useScene.getState().nodes[pipe.id]).toEqual(initial)
     expect(session.canCommit()).toBe(true)
     session.commit!()
 

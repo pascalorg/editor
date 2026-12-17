@@ -8,8 +8,66 @@ export type VocabularyRow = {
   archicad?: string
 } & ({ status: 'adopted' | 'to-add'; why?: string } | { status: 'kept' | 'to-fix'; why: string })
 
-// referenceSpellings excludes canonical target fields owned by shared Reference / Binding schemas (including PlanBinding) and the top-level showOnLevels field using the shared ShowOnLevels schema by identity; copied shapes and every other node-id path count.
+// referenceSpellings excludes canonical target fields owned by shared Reference / Binding / SurfaceBinding / PortLink schemas (including PlanBinding), the canonical SurfaceBinding feature and the top-level showOnLevels field using the shared ShowOnLevels schema by identity; copied shapes and every other node-id path count.
 export const VOCABULARY: VocabularyRow[] = [
+  { concept: 'Joint local port', pascal: 'PortLink.port', area: 'common', status: 'adopted' },
+  { concept: 'Joint neighbour', pascal: 'PortLink.target', area: 'common', status: 'adopted' },
+  {
+    concept: 'Joint neighbour port',
+    pascal: 'PortLink.targetPort',
+    area: 'common',
+    status: 'adopted',
+  },
+  { concept: 'Joint follow mode', pascal: 'PortLink.mode', area: 'common', status: 'adopted' },
+  {
+    concept: 'Declared surface host',
+    pascal: 'SurfaceBinding.target',
+    area: 'intent',
+    status: 'adopted',
+  },
+  {
+    concept: 'Declared surface role',
+    pascal: 'SurfaceBinding.feature',
+    area: 'intent',
+    status: 'adopted',
+  },
+  {
+    concept: 'Surface first coordinate',
+    pascal: 'SurfaceBinding.u',
+    area: 'intent',
+    status: 'adopted',
+  },
+  {
+    concept: 'Surface second coordinate',
+    pascal: 'SurfaceBinding.v',
+    area: 'intent',
+    status: 'adopted',
+  },
+  {
+    concept: 'Surface normal offset',
+    pascal: 'SurfaceBinding.offset',
+    area: 'intent',
+    status: 'adopted',
+  },
+  {
+    concept: 'Surface orientation policy',
+    pascal: 'SurfaceBinding.pose',
+    area: 'intent',
+    status: 'adopted',
+  },
+  {
+    concept: 'Element surface binding',
+    pascal: 'element.surfaceBinding',
+    area: 'intent',
+    status: 'adopted',
+  },
+  {
+    concept: 'Authored surface turn',
+    pascal: 'element.surfaceRotation',
+    area: 'intent',
+    status: 'adopted',
+  },
+
   { concept: 'Referenced node', pascal: 'Reference.target', area: 'intent', status: 'adopted' },
   {
     concept: 'Referenced placement',

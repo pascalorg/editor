@@ -10,10 +10,9 @@ import {
   sceneRegistry,
   useScene,
 } from '@pascal-app/core'
-import { getActiveSnapContext, useEditor } from '@pascal-app/editor'
+import { getActiveSnapContext, PlacementFamilyTool, useEditor } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { act } from '@react-three/test-renderer'
-import type { ComponentType } from 'react'
 import { Group } from 'three'
 import { installMountedScene, mount } from '../__tests__/harness'
 import { builtinPlugin } from '../index'
@@ -66,9 +65,7 @@ for (const kind of [
       useEditor.getState().setSnappingMode('item', mode === 'off' ? 'off' : 'grid')
       useEditor.setState({ gridSnapStep: 0.5 })
       clearSceneHistory()
-      const { default: Component } = await def.affordanceTools!.move!()
-      const Tool = Component as ComponentType<{ node: AnyNode }>
-      const renderer = await mount(<Tool node={node} />)
+      const renderer = await mount(<PlacementFamilyTool node={node} />)
       expect(getActiveSnapContext()).toBe('item')
       const roofEvent = (x: number) => ({
         node: useScene.getState().nodes[roof.id],
@@ -77,13 +74,19 @@ for (const kind of [
         stopPropagation() {},
       })
       await act(async () => {
-        emitter.emit('roof:enter', roofEvent(0) as never)
-        emitter.emit('roof:move', roofEvent(0.73) as never)
-        emitter.emit('roof:click', roofEvent(0.73) as never)
+        emitter.emit('node:enter', roofEvent(0) as never)
+        emitter.emit('node:move', roofEvent(0.73) as never)
+        emitter.emit('node:click', roofEvent(0.73) as never)
       })
-      expect(
-        (useScene.getState().nodes[node.id] as { position: number[] }).position[0],
-      ).toBeCloseTo(mode === 'grid' ? 0.5 : 0.73)
+      const placed = useScene.getState().nodes[node.id] as AnyNode & {
+        position: number[]
+        surfaceBinding: { feature: string; u: number }
+      }
+      if (mode === 'grid' && /^(ridge|eave):/.test(placed.surfaceBinding.feature)) {
+        // X2: line bindings quantize metres from the line origin, not the plan's X origin.
+        expect(placed.surfaceBinding.u / 0.5).toBeCloseTo(Math.round(placed.surfaceBinding.u / 0.5))
+        expect(Math.abs(placed.position[0]! - 0.73)).toBeLessThanOrEqual(0.25)
+      } else expect(placed.position[0]).toBeCloseTo(mode === 'grid' ? 0.5 : 0.73)
       expect(useScene.getState().nodes[node.id]?.metadata).toEqual({
         assetId: 'asset-42',
         provenance: { source: 'survey' },

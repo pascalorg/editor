@@ -1,6 +1,8 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import { SurfaceBinding } from '../intent'
+import { PortLinks } from '../port-link'
 
 /**
  * Duct terminal — where the air loop meets the room: supply registers,
@@ -15,7 +17,10 @@ import { BaseNode, nodeType, objectId } from '../base'
  * registers at their height on the wall. `rotation` is yaw radians.
  */
 export const DuctTerminalNode = BaseNode.extend({
+  links: PortLinks,
   id: objectId('duct-terminal'),
+  surfaceBinding: SurfaceBinding.optional(),
+  surfaceRotation: z.number().finite().optional(),
   type: nodeType('duct-terminal'),
   // Level-local meters — center of the face.
   position: z.tuple([z.number(), z.number(), z.number()]).default([0, 0, 0]),

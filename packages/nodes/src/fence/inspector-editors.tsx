@@ -23,6 +23,7 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { SliderControl } from '@pascal-app/editor'
+import { useNodesFieldPreview } from '../shared/live-preview'
 
 export function FencePatternInfo({ node }: { node: FenceNode }) {
   const i18n = usePascalI18n()
@@ -48,7 +49,12 @@ export function FencePicketRailProjectionEditor({
   onUpdate: (patch: Partial<FenceNode>) => void
 }) {
   const i18n = usePascalI18n()
+  const { preview, clear } = useNodesFieldPreview()
   const max = maxFencePicketRailProjection(node.postSize)
+  const buildPatch = (value: number): Partial<FenceNode> => {
+    const live = (useScene.getState().nodes[node.id] as FenceNode | undefined) ?? node
+    return { picketRailProjection: clampFencePicketRailProjection(value, live.postSize) }
+  }
   return (
     <SliderControl
       label={i18n._({
@@ -57,10 +63,14 @@ export function FencePicketRailProjectionEditor({
       })}
       max={max}
       min={0.001}
-      onChange={(value) =>
-        onUpdate({ picketRailProjection: clampFencePicketRailProjection(value, node.postSize) })
-      }
+      onCancel={clear}
+      onChange={(value) => preview([{ id: node.id, data: buildPatch(value) }])}
+      onCommit={(value) => {
+        clear()
+        onUpdate(buildPatch(value))
+      }}
       precision={3}
+      restoreOnCommit={false}
       step={0.002}
       unit="m"
       value={clampFencePicketRailProjection(node.picketRailProjection, node.postSize)}
@@ -191,21 +201,23 @@ export function FenceLengthEditor({
   onUpdate: (patch: Partial<FenceNode>) => void
 }) {
   const i18n = usePascalI18n()
+  const { preview, clear } = useNodesFieldPreview()
   const length = getWallCurveLength(node)
 
-  const handleChange = (newLength: number) => {
-    if (newLength <= 0) return
-    const dx = node.end[0] - node.start[0]
-    const dz = node.end[1] - node.start[1]
+  const buildPatch = (newLength: number): Partial<FenceNode> | null => {
+    if (newLength <= 0) return null
+    const live = (useScene.getState().nodes[node.id] as FenceNode | undefined) ?? node
+    const dx = live.end[0] - live.start[0]
+    const dz = live.end[1] - live.start[1]
     const currentLength = Math.sqrt(dx * dx + dz * dz)
-    if (currentLength === 0) return
+    if (currentLength === 0) return null
     const dirX = dx / currentLength
     const dirZ = dz / currentLength
     const newEnd: [number, number] = [
-      node.start[0] + dirX * newLength,
-      node.start[1] + dirZ * newLength,
+      live.start[0] + dirX * newLength,
+      live.start[1] + dirZ * newLength,
     ]
-    onUpdate({ end: newEnd })
+    return { end: newEnd }
   }
 
   return (
@@ -213,8 +225,18 @@ export function FenceLengthEditor({
       label={i18n._({ id: 'node.fence.inspectorEditors.length', message: 'Length' })}
       max={50}
       min={0.1}
-      onChange={handleChange}
+      onCancel={clear}
+      onChange={(value) => {
+        const patch = buildPatch(value)
+        if (patch) preview([{ id: node.id, data: patch }])
+      }}
+      onCommit={(value) => {
+        clear()
+        const patch = buildPatch(value)
+        if (patch) onUpdate(patch)
+      }}
       precision={2}
+      restoreOnCommit={false}
       step={0.01}
       unit="m"
       value={length}
@@ -230,8 +252,13 @@ export function FenceCurveEditor({
   onUpdate: (patch: Partial<FenceNode>) => void
 }) {
   const i18n = usePascalI18n()
+  const { preview, clear } = useNodesFieldPreview()
   const curveOffset = getClampedWallCurveOffset(node)
   const maxCurveOffset = getMaxWallCurveOffset(node)
+  const buildPatch = (value: number): Partial<FenceNode> => {
+    const live = (useScene.getState().nodes[node.id] as FenceNode | undefined) ?? node
+    return { curveOffset: normalizeWallCurveOffset(live, value) }
+  }
 
   return (
     <div className="space-y-2">
@@ -239,8 +266,14 @@ export function FenceCurveEditor({
         label={i18n._({ id: 'node.fence.inspectorEditors.curve', message: 'Curve' })}
         max={Math.max(0.01, maxCurveOffset)}
         min={-Math.max(0.01, maxCurveOffset)}
-        onChange={(value) => onUpdate({ curveOffset: normalizeWallCurveOffset(node, value) })}
+        onCancel={clear}
+        onChange={(value) => preview([{ id: node.id, data: buildPatch(value) }])}
+        onCommit={(value) => {
+          clear()
+          onUpdate(buildPatch(value))
+        }}
         precision={2}
+        restoreOnCommit={false}
         step={0.1}
         unit="m"
         value={curveOffset}
@@ -284,20 +317,53 @@ export function FencePathEditor({
   onUpdate: (patch: Partial<FenceNode>) => void
 }) {
   const i18n = usePascalI18n()
+  const { preview, clear } = useNodesFieldPreview()
   const path = node.path ?? []
   const tangents = path.map((_, i) => node.tangents?.[i] ?? null)
   const spanModes = path
     .slice(1)
     .map((_, i) => getFenceSpanMode(path, node.tangents, node.spanModes, i))
-  const update = (points: [number, number][], handles = tangents, modes = spanModes) => {
-    if (points.length < 2) return
-    onUpdate({
+  const buildPathPatch = (
+    points: [number, number][],
+    handles = tangents,
+    modes = spanModes,
+  ): Partial<FenceNode> | null => {
+    if (points.length < 2) return null
+    return {
       path: points,
       tangents: handles,
       spanModes: modes,
       start: points[0]!,
       end: points.at(-1)!,
-    })
+    }
+  }
+  const update = (points: [number, number][], handles = tangents, modes = spanModes) => {
+    const patch = buildPathPatch(points, handles, modes)
+    if (patch) onUpdate(patch)
+  }
+  const buildPointPatch = (
+    index: number,
+    coordinate: number,
+    value: number,
+    skipIfUnchanged: boolean,
+  ): Partial<FenceNode> | null => {
+    if (!Number.isFinite(value)) return null
+    const live = (useScene.getState().nodes[node.id] as FenceNode | undefined) ?? node
+    const livePath = live.path ?? []
+    const livePoint = livePath[index]
+    if (!livePoint) return null
+    if (skipIfUnchanged && value === livePoint[coordinate]) return null
+    const liveTangents = livePath.map((_, i) => live.tangents?.[i] ?? null)
+    const liveModes = livePath
+      .slice(1)
+      .map((_, i) => getFenceSpanMode(livePath, live.tangents, live.spanModes, i))
+    return buildPathPatch(
+      livePath.map((p, i): [number, number] =>
+        i === index ? (coordinate === 0 ? [value, p[1]] : [p[0], value]) : p,
+      ),
+      liveTangents,
+      liveModes,
+    )
   }
   return (
     <div className="space-y-2 text-xs">
@@ -326,25 +392,26 @@ export function FencePathEditor({
           </summary>
           <div className="mt-2 flex gap-2">
             {(['X', 'Z'] as const).map((axis, coordinate) => (
-              <label key={axis} className="min-w-0 flex-1">
-                {axis} (m)
-                <input
-                  type="number"
-                  step="0.05"
-                  className="w-full rounded border bg-transparent p-1"
-                  key={`${index}-${axis}-${point[coordinate]}`}
-                  defaultValue={point[coordinate]}
-                  onBlur={(event) => {
-                    const value = event.currentTarget.valueAsNumber
-                    if (!Number.isFinite(value) || value === point[coordinate]) return
-                    update(
-                      path.map((p, i): [number, number] =>
-                        i === index ? (coordinate === 0 ? [value, p[1]] : [p[0], value]) : p,
-                      ),
-                    )
-                  }}
-                />
-              </label>
+              <SliderControl
+                className="min-w-0 flex-1"
+                key={axis}
+                label={axis}
+                onCancel={clear}
+                onChange={(value) => {
+                  const patch = buildPointPatch(index, coordinate, value, false)
+                  if (patch) preview([{ id: node.id, data: patch }])
+                }}
+                onCommit={(value) => {
+                  clear()
+                  const patch = buildPointPatch(index, coordinate, value, true)
+                  if (patch) onUpdate(patch)
+                }}
+                precision={2}
+                restoreOnCommit={false}
+                step={0.05}
+                unit="m"
+                value={point[coordinate]!}
+              />
             ))}
           </div>
           {index < path.length - 1 && (

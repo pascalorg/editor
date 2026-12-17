@@ -1,5 +1,9 @@
-import type { BoxVentNode as BoxVentNodeType, HandleDescriptor } from '@pascal-app/core'
+import type {
+  BoxVentNode as BoxVentNodeType,
+  CanonicalHandleDescriptor as HandleDescriptor,
+} from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
+import { roofBindingFields } from '../shared/roof-binding-fields'
 import { boxVentPaint } from './paint'
 import { boxVentParametrics } from './parametrics'
 import type { BoxVentNode } from './schema'
@@ -11,7 +15,6 @@ const HEIGHT_HANDLE_OFFSET = 0.2
 
 // Snug to the vent corner — vents are small (default 0.4 m), so the big
 // chimney/dormer offset floated the rotate icon far off the item.
-const ROTATE_CORNER_OFFSET = 0.1
 
 // Min sizes — vents are small (default 0.4 × 0.4 × 0.15), so the floor
 // is well below the default values to allow shrinking without locking.
@@ -36,7 +39,7 @@ function getBodyMidY(n: BoxVentNodeType): number {
 function boxVentWidthHandle(side: 'left' | 'right'): HandleDescriptor<BoxVentNodeType> {
   const sign = side === 'right' ? 1 : -1
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'x',
     anchor: side === 'right' ? 'min' : 'max',
     min: MIN_DIM,
@@ -71,7 +74,7 @@ function boxVentWidthHandle(side: 'left' | 'right'): HandleDescriptor<BoxVentNod
 // the depth from the centre.
 function boxVentDepthHandle(): HandleDescriptor<BoxVentNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'z',
     anchor: 'center',
     min: MIN_DIM,
@@ -90,7 +93,7 @@ function boxVentDepthHandle(): HandleDescriptor<BoxVentNodeType> {
 // dimension cue.
 function boxVentHeightHandle(): HandleDescriptor<BoxVentNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     min: MIN_HEIGHT,
@@ -106,32 +109,6 @@ function boxVentHeightHandle(): HandleDescriptor<BoxVentNodeType> {
 // The registered group already centres on the vent and applies its
 // composed slope+yaw quaternion, so the default rotation pivot is
 // correct — no `rotationCenter` override needed.
-function boxVentRotateHandle(): HandleDescriptor<BoxVentNodeType> {
-  return {
-    kind: 'arc-resize',
-    axis: 'angular',
-    shape: 'rotate',
-    apply: (initial, delta) => ({ rotation: (initial.rotation ?? 0) - delta }),
-    placement: {
-      position: (n) => [
-        n.width / 2 + ROTATE_CORNER_OFFSET,
-        getBodyMidY(n),
-        n.depth / 2 + ROTATE_CORNER_OFFSET,
-      ],
-      // Aim the two-headed icon along the +X+Z corner bisector.
-      rotationY: () => -Math.PI / 4,
-    },
-    // Guide ring centred on the vent (drawn at the handle-frame origin),
-    // sized to pass through the corner icon so the icon rides the ring and
-    // the whole control reads as encircling the item — matches solar-panel.
-    decoration: {
-      kind: 'ring',
-      radius: (n) =>
-        Math.hypot(n.width / 2 + ROTATE_CORNER_OFFSET, n.depth / 2 + ROTATE_CORNER_OFFSET),
-      y: (n) => getBodyMidY(n),
-    },
-  }
-}
 
 // `portal: 'grandparent'` on every handle: the vent mesh is mounted under
 // the roof's `roof-elements` group (reproducing the segment transform), so
@@ -143,23 +120,20 @@ const boxVentHandles: HandleDescriptor<BoxVentNodeType>[] = [
   boxVentWidthHandle('left'),
   boxVentDepthHandle(),
   boxVentHeightHandle(),
-  boxVentRotateHandle(),
 ].map((h): HandleDescriptor<BoxVentNodeType> => ({ ...h, portal: 'grandparent' }))
 
 export const boxVentEditContribution: NodeEditContribution<typeof BoxVentNode> = {
   snapProfile: 'item',
+  placement: {
+    placedFields: roofBindingFields,
+    family: 'place-on-surface',
+    options: { surfaces: ['roof'], pose: 'normal', parent: 'host' },
+  },
+
   capabilities: {
     paint: boxVentPaint,
   },
   parametrics: boxVentParametrics,
   handles: boxVentHandles,
   preview: () => import('./preview'),
-  tool: () => import('./tool'),
-  affordanceTools: {
-    move: () => import('./move-tool'),
-  },
-  toolHints: [
-    { key: 'Left click', label: 'Place box vent on roof' },
-    { key: 'Esc', label: 'Cancel' },
-  ],
 }

@@ -1,6 +1,7 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import { PortLinks } from '../port-link'
 
 /**
  * Standalone refrigerant liquid line — the thin bare-copper line that carries
@@ -12,6 +13,7 @@ import { BaseNode, nodeType, objectId } from '../base'
  * lineset and duct paths. Diameter is nominal copper OD in inches.
  */
 export const LiquidLineNode = BaseNode.extend({
+  links: PortLinks,
   id: objectId('liquid-line'),
   type: nodeType('liquid-line'),
   // Polyline path in level-local meters. Minimum two points (start, end).

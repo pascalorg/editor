@@ -4,7 +4,7 @@ import {
   type AnyNodeId,
   type RoofSegmentNode,
   type TurbineVentNode,
-  useLiveNodeOverrides,
+  useLiveNode,
   useRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -42,28 +42,14 @@ const TurbineVentRenderer = ({ node: storeNode }: { node: TurbineVentNode }) => 
   const sceneTheme = useViewer((s) => s.sceneTheme)
   const sceneMaterials = useScene((s) => s.materials)
 
-  const overrides = useLiveNodeOverrides(
-    (s) => s.get(storeNode.id as AnyNodeId) as Partial<TurbineVentNode> | undefined,
-  )
-  const node: TurbineVentNode = overrides
-    ? ({ ...storeNode, ...overrides } as TurbineVentNode)
-    : storeNode
+  const node: TurbineVentNode = useLiveNode(storeNode)
 
   const segment = useScene((state) =>
     node.roofSegmentId
       ? (state.nodes[node.roofSegmentId as AnyNodeId] as RoofSegmentNode | undefined)
       : undefined,
   )
-  const segmentOverrides = useLiveNodeOverrides((s) =>
-    node.roofSegmentId
-      ? (s.get(node.roofSegmentId as AnyNodeId) as Partial<RoofSegmentNode> | undefined)
-      : undefined,
-  )
-  const effectiveSegment: RoofSegmentNode | undefined = segment
-    ? segmentOverrides
-      ? ({ ...segment, ...segmentOverrides } as RoofSegmentNode)
-      : segment
-    : undefined
+  const effectiveSegment: RoofSegmentNode | undefined = useLiveNode(segment)
 
   const hasTrim = Boolean(effectiveSegment && segmentHasTrim(effectiveSegment))
   const trimKey = hasTrim ? segmentTrimKey(effectiveSegment) : 'none'

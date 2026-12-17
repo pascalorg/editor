@@ -24,6 +24,7 @@ import type { Collection, CollectionId } from '../schema/collections'
 import { isElementNode } from '../schema/element-classes'
 import type { SceneMaterial, SceneMaterialId } from '../schema/scene-material'
 import type { AnyNode, AnyNodeId } from '../schema/types'
+import { validatePortLinkChanges } from '../services/port-links'
 import type { SceneSnapshot } from '../store/history-control'
 import {
   readSceneNodeField,
@@ -1379,6 +1380,11 @@ export class SceneDocument implements DocumentReader {
       )
   }
   private validate(state: Transaction): void {
+    validatePortLinkChanges(
+      state.nodes.keys(),
+      (id) => this.get(id as AnyNodeId),
+      (id) => (state.nodes.has(id) ? state.nodes.get(id)!.before : this.get(id as AnyNodeId)),
+    )
     const reader = this.intentReader(state)
     for (const [id, { after }] of state.nodes) {
       if (after) validateBindings(reader, after, true)

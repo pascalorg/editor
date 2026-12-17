@@ -8,6 +8,7 @@ import {
   PipeFittingNode,
   PipeSegmentNode,
   usePascalI18n,
+  withPortPlacementLinks,
 } from '@pascal-app/core'
 import {
   CursorSphere,
@@ -320,15 +321,22 @@ const PipeFittingTool = () => {
           id: undefined,
         })
         if (!sceneApi.applyChanges) throw new Error('Registry SceneApi must support atomic changes')
-        sceneApi.applyChanges({
-          update: [resolved.insertion.runUpdate],
-          create: [
-            { node: fitting, parentId },
-            { node: runTail, parentId },
-          ],
-        })
+        sceneApi.applyChanges(
+          withPortPlacementLinks(sceneApi.nodes(), {
+            update: [resolved.insertion.runUpdate],
+            create: [
+              { node: fitting, parentId },
+              { node: runTail, parentId },
+            ],
+          }),
+        )
       } else {
-        sceneApi.upsert(fitting, activeLevelId)
+        if (!sceneApi.applyChanges) throw new Error('Registry SceneApi must support atomic changes')
+        sceneApi.applyChanges(
+          withPortPlacementLinks(sceneApi.nodes(), {
+            create: [{ node: fitting, parentId: activeLevelId }],
+          }),
+        )
       }
       selectNode(fitting.id)
       triggerSFX('sfx:item-place')

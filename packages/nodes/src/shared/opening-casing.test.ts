@@ -13,17 +13,21 @@ import {
   WallNode,
   WindowNode,
 } from '@pascal-app/core'
-import { DOOR_STYLES } from '@pascal-app/core/building'
+import {
+  DOOR_STYLES,
+  DOOR_TYPE_SIZES,
+  doorStyleLook,
+  doorTypeFields,
+} from '@pascal-app/core/building'
 import { buildDoorPreviewMesh, buildWindowPreviewMesh } from '@pascal-app/viewer'
 import { type Material, type Mesh, Ray, Vector3 } from 'three'
 import { doorDefinition } from '../door/definition'
 import { buildDoorFloorplan } from '../door/floorplan'
 import { doorPaint } from '../door/paint'
-import { doorTypeOptions, placedDoorFields, useDoorPlacement } from '../door/placement'
+import { doorTypeOptions } from '../door/type-options'
 import { windowDefinition } from '../window/definition'
 import { buildWindowFloorplan } from '../window/floorplan'
 import { windowPaint } from '../window/paint'
-import { placedWindowFields } from '../window/placement'
 import { openingCasingFaceLabels } from './opening-casing'
 
 const INCH = 0.0254
@@ -154,8 +158,15 @@ describe('opening casing face names', () => {
 
 test('tools and preset defaults create cased openings while legacy openings stay uncased', () => {
   for (const [schema, fields, definition] of [
-    [DoorNode, placedDoorFields(), doorDefinition],
-    [WindowNode, placedWindowFields(), windowDefinition],
+    [DoorNode, doorDefinition.defaults(), doorDefinition],
+    [
+      WindowNode,
+      {
+        ...windowDefinition.defaults(),
+        ...windowDefinition.placement.placedFields!(WindowNode.parse(windowDefinition.defaults())),
+      },
+      windowDefinition,
+    ],
   ] as const) {
     const placed = schema.parse(fields)
     expect(placed.casingFaceA).toBe(true)
@@ -177,16 +188,17 @@ test('tools and preset defaults create cased openings while legacy openings stay
 })
 
 test('the door tool writes 20 mm frames for every type and style', () => {
-  const previous = useDoorPlacement.getState()
-  try {
-    for (const { value: type } of doorTypeOptions) {
-      for (const style of DOOR_STYLES) {
-        useDoorPlacement.setState({ type, style })
-        expect(DoorNode.parse(placedDoorFields()).frameThickness).toBe(0.02)
-      }
+  for (const { value: type } of doorTypeOptions) {
+    for (const style of DOOR_STYLES) {
+      expect(
+        DoorNode.parse({
+          ...doorDefinition.defaults(),
+          ...doorTypeFields(type),
+          ...DOOR_TYPE_SIZES[type],
+          ...doorStyleLook(style),
+        }).frameThickness,
+      ).toBe(0.02)
     }
-  } finally {
-    useDoorPlacement.setState(previous)
   }
 })
 

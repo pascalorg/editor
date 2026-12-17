@@ -1,36 +1,40 @@
 import {
   type AnyNodeId,
+  canPlaceFenceFeature,
   type FenceFeatureNode,
   type FenceGateNode,
   type FenceOpeningNode,
-  type FloorplanMoveTarget,
-  findLevelAncestorId,
+  fenceFeatureData,
+  fenceWithFeatures,
   type ParametricDescriptor,
+  type PlacementDefinition,
 } from '@pascal-app/core'
 
 import type { FloorplanNodeExtension } from '@pascal-app/editor'
 
-import { useViewer } from '@pascal-app/viewer'
 import type { NodeEditContribution } from '../definition-contributions'
-import { fenceFeatureAffordance } from './floorplan-affordances'
 import { fenceFeatureHandles } from './handles'
 import { FenceFeatureEditor } from './inspector'
-import { toggleFenceGate } from './interaction'
-import { createFenceFeatureMoveSession } from './move-session'
+import { flipFenceGate, toggleFenceGate } from './interaction'
 
-const floorplanMoveTarget: FloorplanMoveTarget<FenceFeatureNode> = ({ node, sceneApi }) => {
-  if (!sceneApi) throw new Error('Fence feature move requires SceneApi')
-  const levelId =
-    (findLevelAncestorId(node.id as AnyNodeId, sceneApi.nodes()) as AnyNodeId | undefined) ?? null
-  const session = createFenceFeatureMoveSession(node, sceneApi, levelId, (id) =>
-    useViewer.getState().setSelection({ selectedIds: [id] }),
-  )
-  return {
-    affectedIds: session.affectedIds,
-    apply: ({ planPoint }) => session.update(planPoint),
-    canCommit: session.canCommit,
-    commit: session.commit,
+const placeOnHost: NonNullable<PlacementDefinition<FenceFeatureNode>['placeOnHost']> = (
+  node,
+  { host, point, side, nodes, free },
+) => {
+  if (host.type !== 'fence') return null
+  const next = {
+    ...node,
+    parentId: host.id,
+    center: point[0],
+    ...(node.type === 'fence-gate' && side
+      ? { swing: side === 'front' ? ('inward' as const) : ('outward' as const) }
+      : {}),
   }
+  const fence = fenceWithFeatures(
+    host,
+    host.children.map((id) => nodes[id]),
+  )
+  return { node: next, valid: free || canPlaceFenceFeature(fence, fenceFeatureData(next)) }
 }
 
 const parametrics: ParametricDescriptor<FenceFeatureNode> = {
@@ -47,10 +51,14 @@ export const fenceGateEditContribution: NodeEditContribution<
 > = {
   floorplanDependencies: (node: FenceFeatureNode) =>
     node.parentId ? [node.parentId as AnyNodeId] : [],
-  floorplanAffordances: { 'move-feature': fenceFeatureAffordance },
   handles: fenceFeatureHandles,
-  floorplanMoveTarget,
-  affordanceTools: { move: () => import('./move-tool') },
+  snapProfile: 'item',
+  placement: {
+    family: 'hosted-opening',
+    placeOnHost,
+    options: { hosts: ['fence'], vertical: 'bottom' },
+    placedFields: (node) => ({ swing: 'swing' in node ? (node.swing ?? 'inward') : 'inward' }),
+  },
   affordanceHints: {
     move: [
       { key: 'Left click', label: 'Place on a fence' },
@@ -62,6 +70,12 @@ export const fenceGateEditContribution: NodeEditContribution<
     e: {
       appliesTo: (node) => node.type === 'fence-gate',
       run: (node) => toggleFenceGate(node.id as AnyNodeId),
+    },
+    // R flips the gate to swing to the fence's other side, as on a door.
+    r: {
+      appliesTo: (node) => node.type === 'fence-gate',
+      run: (node) => flipFenceGate(node.id as AnyNodeId),
+      verb: 'flip',
     },
   },
   extensions: {
@@ -76,10 +90,13 @@ export const fenceOpeningEditContribution: NodeEditContribution<
 > = {
   floorplanDependencies: (node: FenceFeatureNode) =>
     node.parentId ? [node.parentId as AnyNodeId] : [],
-  floorplanAffordances: { 'move-feature': fenceFeatureAffordance },
   handles: fenceFeatureHandles,
-  floorplanMoveTarget,
-  affordanceTools: { move: () => import('./move-tool') },
+  snapProfile: 'item',
+  placement: {
+    family: 'hosted-opening',
+    placeOnHost,
+    options: { hosts: ['fence'], vertical: 'bottom' },
+  },
   affordanceHints: {
     move: [
       { key: 'Left click', label: 'Place on a fence' },

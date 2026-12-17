@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test'
-import { getFloorplanNodeExtension } from '@pascal-app/editor'
 import { structuralGridDefinition } from './definition'
 
 describe('structuralGridDefinition', () => {
@@ -11,6 +10,9 @@ describe('structuralGridDefinition', () => {
     expect(structuralGridDefinition.dirtyTracking).toBe(false)
     expect(structuralGridDefinition.floorplan).toBeFunction()
     expect(structuralGridDefinition.capabilities.selectable).toBeDefined()
-    expect(getFloorplanNodeExtension(structuralGridDefinition)?.preferredView).toBe('2d')
+    expect(structuralGridDefinition.placement).toMatchObject({
+      family: 'draw-along-path',
+      options: { single: true },
+    })
   })
 })
