@@ -134,6 +134,8 @@ describe('planting render and plan adapters', () => {
     expect(carpet).toMatchObject({ habit: 'carpet', spread: shrub.spread })
     expect(carpet.height).toBeLessThan(0.2)
     expect(withHabit(carpet, 'mound').height).toBeGreaterThan(0.5)
+    const narrow = withHabit({ ...shrub, spread: 0.2 }, 'carpet')
+    expect(withHabit(narrow, 'mound').height).toBeGreaterThan(narrow.height)
   })
 
   test('a bed whose plants are all rejected keeps its fallen leaves', () => {

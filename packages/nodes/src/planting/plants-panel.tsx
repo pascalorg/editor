@@ -37,7 +37,7 @@ const CARPET_HEIGHT = 0.12
 export function withHabit(plant: Species, habit: Species['habit']): Species {
   const low = Math.min(plant.height, CARPET_HEIGHT)
   if (habit === 'carpet') return { ...plant, habit, height: low }
-  if (plant.habit === 'carpet' && plant.height <= plant.spread * 0.5)
+  if (plant.habit === 'carpet' && plant.height <= Math.max(CARPET_HEIGHT, plant.spread * 0.5))
     return { ...plant, habit, height: Math.max(plant.height, Math.min(0.9, plant.spread)) }
   return { ...plant, habit }
 }

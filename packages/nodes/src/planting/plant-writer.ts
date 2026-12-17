@@ -130,6 +130,63 @@ export function writeCard(out: PlantWriter, card: Card) {
     }
 }
 
+export const DOME_SIDES = 8
+const DOME_RINGS = [0.4, 0.72, 1] as const
+export const DOME_TRIANGLES = DOME_SIDES * (1 + 2 * (DOME_RINGS.length - 1))
+/** How far around the ball the sprite wraps: past the equator, so no rim is seen from the side. */
+const DOME_WRAP = 1.95
+
+/** A round flower head: the sprite wrapped over a ball, its outline tucked underneath. */
+export function writeDome(
+  out: PlantWriter,
+  head: {
+    sprite: Sprite
+    centre: Rgb
+    facing: Rgb
+    radius: number
+    turn: number
+    crown: Rgb
+    rim: Rgb
+    sway: number
+    random: () => number
+  },
+) {
+  const { sprite, centre, facing, radius, random } = head
+  const side = unit(...cross(facing, Math.abs(facing[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]))
+  const up = cross(side, facing)
+  const first = out.sway.length
+  const place = (ring: number, angle: number, lump: number) => {
+    const polar = ring * DOME_WRAP
+    const [c, s] = [Math.cos(angle), Math.sin(angle)]
+    let n = offset([0, 0, 0], facing, Math.cos(polar))
+    n = offset(offset(n, side, c * Math.sin(polar)), up, s * Math.sin(polar))
+    const t = ring ** 2.2
+    const color: Rgb = [
+      head.crown[0] + (head.rim[0] - head.crown[0]) * t,
+      head.crown[1] + (head.rim[1] - head.crown[1]) * t,
+      head.crown[2] + (head.rim[2] - head.crown[2]) * t,
+    ]
+    const [uc, us] = [Math.cos(angle + head.turn), Math.sin(angle + head.turn)]
+    const at = spriteUV(sprite, 0.5 + 0.5 * ring * uc, 0.5 + 0.5 * ring * us)
+    // A little flatter than a ball, as a heavy head settles on its stem.
+    const p = offset(offset(centre, n, radius * lump), facing, -0.2 * radius * Math.cos(polar))
+    vertex(out, p, unit(...n), color, at, head.sway)
+  }
+  place(0, 0, 1)
+  for (const ring of DOME_RINGS)
+    for (let k = 0; k < DOME_SIDES; k++)
+      place(ring, ((k + ring) * Math.PI * 2) / DOME_SIDES, 0.92 + 0.16 * random())
+  for (let k = 0; k < DOME_SIDES; k++) {
+    const next = (k + 1) % DOME_SIDES
+    out.index.push(first, first + 1 + k, first + 1 + next)
+    for (let ring = 0; ring + 1 < DOME_RINGS.length; ring++) {
+      const a = first + 1 + ring * DOME_SIDES
+      const b = a + DOME_SIDES
+      out.index.push(a + k, b + k, b + next, a + k, b + next, a + next)
+    }
+  }
+}
+
 /** A thin three-sided stalk through a few points. */
 export function writeStalk(
   out: PlantWriter,

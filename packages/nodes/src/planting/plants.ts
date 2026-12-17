@@ -9,11 +9,13 @@ import { linearColor } from '../shared/foliage'
 import { FLOWER_GAIN, LEAF_GAIN, SOLID_UV, SPRITES, type Sprite } from './plant-sprites'
 import {
   cross,
+  DOME_TRIANGLES,
   offset,
   type PlantWriter,
   shade,
   vertex,
   writeCard,
+  writeDome,
   writeStalk,
 } from './plant-writer'
 import { shell, unit } from './planting-bodies'
@@ -33,12 +35,18 @@ export type PlantParts = {
   stems: number
   blades: number
   blooms: number
+  /** Round flower heads, each a ball with loose florets around it. */
+  heads: number
   fixed: number
 }
 
 /** A carpet raised past half its width has flanks like a shrub's, and is clothed like one. */
 const isMat = (plant: PlantingSpecies) =>
   plant.habit === 'carpet' && plant.height <= plant.spread * 0.5
+
+const isSmall = (plant: PlantingSpecies) => plant.layer === 'edge' || plant.height < 0.35
+const roundHeads = (plant: PlantingSpecies) =>
+  plant.habit !== 'ball' && !isMat(plant) && !isSmall(plant)
 
 const shootLength = (plant: PlantingSpecies) =>
   Math.min(0.18, 0.04 + plant.height * 0.4 + plant.spread * 0.04)
@@ -55,7 +63,7 @@ export function plantParts(plant: PlantingSpecies, placement: PlantingPlacement)
   const height = plant.height * placement.scale
   const clamp = (low: number, value: number, high: number) =>
     Math.round(Math.min(high, Math.max(low, value)))
-  const none = { sprigs: 0, tips: 0, stems: 0, blades: 0, blooms: 0, fixed: 0 }
+  const none = { sprigs: 0, tips: 0, stems: 0, blades: 0, blooms: 0, heads: 0, fixed: 0 }
   const flowers = plant.flowerColor ? 1 : 0
   if (plant.habit === 'tuft')
     return {
@@ -89,12 +97,16 @@ export function plantParts(plant: PlantingSpecies, placement: PlantingPlacement)
   return {
     ...none,
     sprigs: clamp(40, (surface / (length * length)) * (plant.habit === 'ball' ? 3.6 : 5.6), 620),
-    blooms: flowers * clamp(7, spread * (plant.habit === 'ball' ? 46 : 22), 40),
+    ...(roundHeads(plant)
+      ? { heads: flowers * clamp(7, spread * 22, 40) }
+      : { blooms: flowers * clamp(7, spread * (plant.habit === 'ball' ? 46 : 22), 40) }),
     fixed: CORE_TRIANGLES,
   }
 }
 
 const SPRIG_TRIANGLES = 8
+const HEAD_FLORETS = 18
+const HEAD_TRIANGLES = DOME_TRIANGLES + HEAD_FLORETS * 2
 const TIP_TRIANGLES = 4
 const STEM_TRIANGLES = 2 * 4 + 2 * 3 * 2
 const BLADE_TRIANGLES = (BLADE_ROWS - 2) * 2 + 1
@@ -105,7 +117,8 @@ export const plantTriangles = (parts: PlantParts, share: number) =>
   TIP_TRIANGLES * Math.floor(parts.tips * share) +
   STEM_TRIANGLES * Math.floor(parts.stems * share) +
   BLADE_TRIANGLES * Math.floor(parts.blades * share) +
-  SPRIG_TRIANGLES * Math.floor(parts.blooms * share)
+  SPRIG_TRIANGLES * Math.floor(parts.blooms * share) +
+  HEAD_TRIANGLES * Math.floor(parts.heads * share)
 
 type Plant = {
   out: PlantWriter
@@ -124,7 +137,7 @@ type Plant = {
 function leafTone({ leaf, random }: Plant, exposure: number): Rgb {
   const value = (0.68 + 0.56 * exposure) * (0.84 + 0.32 * random())
   const warm = (random() - 0.45) * 0.22
-  const fresh = exposure > 0.6 && random() < 0.22 ? 0.3 : 0
+  const fresh = exposure > 0.6 && random() < 0.22 ? 0.16 : 0
   return [
     leaf[0] * value * (1 + warm + fresh * 1.2),
     leaf[1] * value * (1 + fresh * 0.7),
@@ -142,10 +155,12 @@ function writeCore(
   const dark = shade(leaf, 0.13)
   const place = (angle: number, t: number) => {
     const { point, normal } = shell(plant, placement, angle, t)
+    // Drawn in at the soil, where a crown's lowest sprigs do not hide it.
+    const foot = plant.habit === 'ball' ? 1 : Math.min(1, 0.55 + t * 1.5)
     const p: Rgb = [
-      placement.x + (point[0] - placement.x) * size,
+      placement.x + (point[0] - placement.x) * size * foot,
       placement.y + (point[1] - placement.y) * rise * (t > 0 ? 1 : 0),
-      placement.z + (point[2] - placement.z) * size,
+      placement.z + (point[2] - placement.z) * size * foot,
     ]
     vertex(out, p, normal, shade(dark, 0.6 + 0.7 * t), SOLID_UV, 0)
   }
@@ -209,6 +224,7 @@ function crown(plant: PlantingSpecies, placement: PlantingPlacement, angle: numb
 function shrub(self: Plant, count: number) {
   const { out, plant, placement, random } = self
   const ball = plant.habit === 'ball'
+  const broad = !ball && plant.layer !== 'back'
   writeCore(self, ball ? 0.86 : 0.76)
   const length = sprigLength(plant, placement.scale) * self.grow
   const sprites: readonly Sprite[] = ball
@@ -226,11 +242,12 @@ function shrub(self: Plant, count: number) {
     const axis = growth(
       normal,
       (random() - 0.5) * 2,
-      (inner ? 0.12 : 0.26) + (ball ? 0.16 : 0.34) * random(),
+      (inner ? 0.12 : broad ? 0.36 : 0.26) + (ball ? 0.16 : 0.34) * random(),
       random,
     )
     const exposure = (inner ? 0.1 : 0.45) + 0.5 * t * (0.7 + 0.3 * random())
-    const tone = leafTone(self, exposure)
+    // Broad leaves lie in tiers, so the lower ones sit in the shade of those above.
+    const tone = shade(leafTone(self, exposure), broad ? (inner ? 0.42 : 0.5 + 0.22 * t) : 1)
     const root = offset(
       offset(point, normal, -size * (inner ? 0.3 : ball ? 0.22 : 0.06)),
       axis,
@@ -244,8 +261,9 @@ function shrub(self: Plant, count: number) {
       axis,
       facing: normal,
       massNormal: unit(normal[0], normal[1] + 0.45, normal[2]),
+      mass: broad ? 0.35 : 0.55,
       length: size,
-      droop: 0.1 + 0.2 * random(),
+      droop: (broad ? 0.22 : 0.1) + 0.2 * random(),
       cup: 0.05 + 0.07 * random(),
       foot: shade(tone, 0.42),
       tip: tone,
@@ -261,9 +279,8 @@ function blooms(self: Plant, count: number) {
   const { out, plant, placement, random } = self
   const flower = self.flower as Rgb
   const carpet = isMat(plant)
-  const small = carpet || plant.layer === 'edge' || plant.height < 0.35
-  const sprite =
-    plant.habit === 'ball' ? SPRITES.daisy : small ? SPRITES.fivePetal : SPRITES.cluster
+  const small = carpet || isSmall(plant)
+  const sprite = plant.habit === 'ball' ? SPRITES.daisy : SPRITES.fivePetal
   const reach = plant.spread * placement.scale
   const size =
     self.grow *
@@ -271,9 +288,7 @@ function blooms(self: Plant, count: number) {
       ? Math.min(0.085, reach * 0.16)
       : carpet
         ? Math.min(0.11, reach * 0.2)
-        : small
-          ? Math.min(0.16, reach * 0.34)
-          : Math.min(0.2, Math.max(0.06, reach * 0.27)))
+        : Math.min(0.16, reach * 0.34))
   const start = random() * Math.PI * 2
   for (let i = 0; i < count; i++) {
     const t = carpet
@@ -302,15 +317,99 @@ function blooms(self: Plant, count: number) {
       massNormal: facing,
       mass: 0.35,
       length,
-      // A cluster is a dome: its rim falls away from the viewer.
-      cup: sprite === SPRITES.cluster ? -0.2 : 0.05,
-      droop: sprite === SPRITES.cluster ? 0.1 : 0,
+      cup: 0.05,
       foot: shade(tone, 0.7),
       tip: tone,
       swayFoot: 0.022 * (point[1] - placement.y),
       swayTip: 0.026 * (point[1] - placement.y),
       mirror: random() < 0.5,
     })
+  }
+}
+
+/** Hydrangea heads: full balls of florets nested in the leaves, no two quite the same age. */
+function roundBlooms(self: Plant, count: number) {
+  const { out, plant, placement, random } = self
+  const flower = self.flower as Rgb
+  const reach = plant.spread * placement.scale
+  const size = self.grow * Math.min(0.1, Math.max(0.03, reach * 0.135))
+  const start = random() * Math.PI * 2
+  for (let i = 0; i < count; i++) {
+    const t = 0.3 + 0.66 * Math.sqrt((i + 0.2 + 0.6 * random()) / count)
+    const { point, normal } = crown(plant, placement, start + i * GOLDEN + random() * 0.3, t)
+    const facing = unit(
+      normal[0] + (random() - 0.5) * 0.3,
+      normal[1] + 0.4,
+      normal[2] + (random() - 0.5) * 0.3,
+    )
+    const radius = size * (0.68 + 0.62 * random())
+    const centre = offset(point, normal, radius * 0.12)
+    const value = 0.86 + 0.16 * random()
+    // The youngest heads are still a little green.
+    const young = random() < 0.25 ? 0.08 : 0.02
+    const tone: Rgb = [
+      flower[0] * value * (1 - young),
+      flower[1] * value,
+      flower[2] * value * (1 - young * 1.5),
+    ]
+    const sway = 0.022 * (point[1] - placement.y)
+    writeDome(out, {
+      sprite: SPRITES.cluster,
+      centre,
+      facing,
+      radius,
+      turn: random() * Math.PI * 2,
+      crown: tone,
+      rim: [tone[0] * 0.5, tone[1] * 0.56, tone[2] * 0.46],
+      sway,
+      random,
+    })
+    // Loose florets break the ball's outline.
+    const twist = random() * Math.PI * 2
+    for (let k = 0; k < HEAD_FLORETS; k++) {
+      const polar = 0.3 + 1.35 * Math.sqrt((k + 0.5) / HEAD_FLORETS)
+      const around = twist + k * GOLDEN
+      const east = unit(...cross(facing, Math.abs(facing[1]) < 0.9 ? UP : [1, 0, 0]))
+      const north = cross(east, facing)
+      const outward = unit(
+        ...offset(
+          offset(
+            offset([0, 0, 0], facing, Math.cos(polar)),
+            east,
+            Math.sin(polar) * Math.cos(around),
+          ),
+          north,
+          Math.sin(polar) * Math.sin(around),
+        ),
+      )
+      const length = radius * (0.42 + 0.18 * random())
+      const tilt = unit(
+        outward[0] + (random() - 0.5) * 0.7,
+        outward[1] + (random() - 0.5) * 0.7,
+        outward[2] + (random() - 0.5) * 0.7,
+      )
+      const axis = growth(tilt, random() * Math.PI * 2, 0, random)
+      const petal = shade(tone, (0.98 - 0.2 * (polar / 1.5)) * (0.92 + 0.12 * random()))
+      writeCard(out, {
+        sprite: SPRITES.floret,
+        root: offset(
+          offset(offset(centre, outward, radius * 1.04), facing, -0.2 * radius * Math.cos(polar)),
+          axis,
+          -length / 2,
+        ),
+        axis,
+        facing: tilt,
+        massNormal: outward,
+        mass: 0.7,
+        length,
+        foot: petal,
+        tip: petal,
+        swayFoot: sway,
+        swayTip: sway,
+        rows: 1,
+        columns: 1,
+      })
+    }
   }
 }
 
@@ -646,5 +745,7 @@ export function writePlant(
     return spike(self, some(parts.sprigs), some(parts.stems), some(parts.tips))
   if (isMat(plant)) carpet(self, some(parts.sprigs), some(parts.tips))
   else shrub(self, some(parts.sprigs))
-  if (self.flower) blooms(self, some(parts.blooms))
+  if (!self.flower) return
+  if (parts.heads) roundBlooms(self, some(parts.heads))
+  else blooms(self, some(parts.blooms))
 }
