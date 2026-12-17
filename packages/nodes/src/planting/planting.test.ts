@@ -128,6 +128,12 @@ describe('planting render and plan adapters', () => {
       }
     }
   })
+  test('a bed whose plants are all rejected keeps its fallen leaves', () => {
+    const plan = planPlanting(bed(), FLAT_GROUND, () => false)
+    expect(plan.placements).toHaveLength(0)
+    expect(bedPlants(plan)).toHaveLength(1)
+  })
+
   test('the budget counts exactly the triangles each habit writes', () => {
     const plan = planPlanting(bed(), FLAT_GROUND)
     for (const habit of ['mound', 'ball', 'spike', 'tuft', 'carpet'] as const)

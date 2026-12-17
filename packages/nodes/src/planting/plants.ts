@@ -39,7 +39,7 @@ export type PlantParts = {
 const sprigLength = (plant: PlantingSpecies, scale: number) => {
   const reach = Math.min(plant.spread, plant.height * 1.4) * scale
   if (plant.habit === 'ball') return Math.min(0.17, Math.max(0.05, reach * 0.2))
-  if (plant.habit === 'carpet') return Math.min(0.34, plant.spread * scale * 0.46)
+  if (plant.habit === 'carpet') return Math.min(0.24, plant.spread * scale * 0.36)
   return Math.min(0.34, Math.max(0.07, reach * 0.33))
 }
 
@@ -60,8 +60,8 @@ export function plantParts(plant: PlantingSpecies, placement: PlantingPlacement)
   if (plant.habit === 'carpet')
     return {
       ...none,
-      sprigs: clamp(14, spread * 36, 44),
-      tips: clamp(30, spread * 170, 190),
+      sprigs: clamp(8, spread * 20, 24),
+      tips: clamp(40, spread * 170 + height * 300, 260),
       blooms: flowers * clamp(6, spread * 24, 24),
       fixed: CORE_TRIANGLES,
     }
@@ -122,14 +122,18 @@ function leafTone({ leaf, random }: Plant, exposure: number): Rgb {
 }
 
 /** The unlit interior behind the sprigs, well inside the silhouette. */
-function writeCore({ out, plant, placement, leaf }: Plant, size: number) {
+function writeCore(
+  { out, plant, placement, leaf }: Plant,
+  size: number,
+  rise = 0.16 + size * 0.84,
+) {
   const first = out.sway.length
   const dark = shade(leaf, 0.13)
   const place = (angle: number, t: number) => {
     const { point, normal } = shell(plant, placement, angle, t)
     const p: Rgb = [
       placement.x + (point[0] - placement.x) * size,
-      placement.y + (point[1] - placement.y) * (0.16 + size * 0.84) * (t > 0 ? 1 : 0),
+      placement.y + (point[1] - placement.y) * rise * (t > 0 ? 1 : 0),
       placement.z + (point[2] - placement.z) * size,
     ]
     vertex(out, p, normal, shade(dark, 0.6 + 0.7 * t), SOLID_UV, 0)
@@ -261,16 +265,18 @@ function blooms(self: Plant, count: number) {
           : Math.min(0.2, Math.max(0.06, reach * 0.27)))
   const start = random() * Math.PI * 2
   for (let i = 0; i < count; i++) {
-    const t = 0.4 + 0.58 * Math.sqrt((i + random()) / count)
+    const t = carpet
+      ? Math.max(0, 1 - (0.88 * (i + random())) / count) ** 0.25
+      : 0.4 + 0.58 * Math.sqrt((i + random()) / count)
     const { point, normal } = crown(plant, placement, start + i * GOLDEN + random() * 0.6, t)
     const facing = unit(
       normal[0] + (random() - 0.5) * 0.5,
-      normal[1] + 0.35,
+      normal[1] + (carpet ? 1 : 0.35),
       normal[2] + (random() - 0.5) * 0.5,
     )
     const length = size * (0.72 + 0.45 * random())
     const axis = growth(facing, random() * Math.PI * 2, 0, random)
-    const centre = offset(point, normal, length * (small ? 0.22 : 0.3))
+    const centre = offset(point, carpet ? UP : normal, length * (small ? 0.22 : 0.3))
     const value = 0.84 + 0.22 * random()
     const tone: Rgb = [
       flower[0] * value,
@@ -517,68 +523,85 @@ function grass(self: Plant, sprigs: number, blades: number, stems: number) {
 }
 
 /** Rosettes laid over a low dome like shingles, each tilted its own way. */
-function carpet(self: Plant, count: number, tips: number) {
+/** Low trailing shoots laid over one another, close enough that the mat has no soil showing. */
+function carpet(self: Plant, pads: number, shoots: number) {
   const { out, plant, placement, random } = self
-  writeCore(self, 0.8)
-  const length = sprigLength(plant, placement.scale) * self.grow
-  const sprite = self.variant % 2 ? SPRITES.carpetB : SPRITES.carpetA
-  for (let i = 0; i < count; i++) {
-    const t = 1 - ((i + 0.3) / count) ** 0.9
-    const { point: rim, normal } = shell(plant, placement, i * GOLDEN + random() * 0.5, t)
-    const size = length * (0.75 + 0.45 * random())
-    const reach = Math.hypot(rim[0] - placement.x, rim[2] - placement.z)
-    // The rosette itself reaches the rim, so its centre stops short of it.
-    const inset = Math.max(0.2, 1 - (size * 0.36) / Math.max(0.01, reach))
-    const point: Rgb = [
-      placement.x + (rim[0] - placement.x) * inset,
-      rim[1],
-      placement.z + (rim[2] - placement.z) * inset,
-    ]
-    const facing = unit(
-      normal[0] * 0.7 + (random() - 0.5) * 0.5,
-      normal[1] + 0.75,
-      normal[2] * 0.7 + (random() - 0.5) * 0.5,
-    )
+  writeCore(self, 0.7, 0.5)
+  // Equal shares of the mat's plan area; an even step in height would leave the flat top bare.
+  const over = (share: number, angle: number) =>
+    shell(plant, placement, angle, Math.max(0, 1 - share) ** 0.25)
+  // Dark growth hugging the mound fills what is seen between the shoots.
+  for (let i = 0; i < pads; i++) {
+    const { point, normal } = over((i + 0.5) / pads, i * GOLDEN)
+    const size = sprigLength(plant, placement.scale) * (0.8 + 0.4 * random()) * self.grow
     const turn = random() * Math.PI * 2
+    const facing = unit(normal[0] * 0.5, 1, normal[2] * 0.5)
     const axis = unit(...cross([Math.cos(turn), 0, Math.sin(turn)], facing))
-    const centre = offset(point, UP, 0.006 + 0.02 * random())
-    centre[1] = Math.max(placement.y + 0.012, centre[1])
-    const tone = shade(leafTone(self, 0.35 + 0.3 * random()), 0.72)
-    const root = offset(centre, axis, -size / 2)
+    const reach = 1 - (size * 0.3) / Math.max(size, plant.spread * placement.scale * 0.48)
+    const centre: Rgb = [
+      placement.x + (point[0] - placement.x) * reach,
+      placement.y + Math.max(0.014, (point[1] - placement.y) * 0.68),
+      placement.z + (point[2] - placement.z) * reach,
+    ]
+    const tone = shade(leafTone(self, 0.2), 0.42)
     writeCard(out, {
-      sprite,
-      root,
+      sprite: SPRITES.carpetA,
+      root: offset(centre, axis, -size / 2),
       axis,
       facing,
-      massNormal: unit(normal[0] * 0.6, 1, normal[2] * 0.6),
+      massNormal: facing,
       length: size,
-      cup: -0.1,
-      foot: shade(tone, 0.9),
+      cup: -0.08,
+      foot: tone,
       tip: tone,
       swayFoot: 0,
       swayTip: 0,
     })
   }
-  for (let i = 0; i < tips; i++) {
-    const t = 1 - ((i + 0.5) / tips) ** 0.85
-    const { point, normal } = shell(plant, placement, i * GOLDEN + random(), t)
-    const turn = random() * Math.PI * 2
-    const facing: Rgb = [Math.cos(turn), 0.3, Math.sin(turn)]
-    const tone = leafTone(self, 0.45 + 0.55 * random())
-    const size = Math.min(0.085, 0.03 + plant.height * 0.42) * (0.65 + 0.7 * random()) * self.grow
+  const fine = self.variant % 2 === 1
+  const base = Math.min(0.15, 0.055 + plant.height * 0.5) * (fine ? 0.85 : 1)
+  const hanging = Math.round(
+    (shoots * 2 * plant.height) / (2 * plant.height + plant.spread * placement.scale),
+  )
+  for (let i = 0; i < shoots; i++) {
+    // The first of them hang down the flank like shingles; the rest lie over the top.
+    const flank = i < hanging
+    const share = flank ? 1 : (i - hanging + 0.5) / (shoots - hanging)
+    const angle = i * GOLDEN + random() * 0.6
+    const { point, normal } = flank
+      ? shell(plant, placement, angle, 0.12 + 0.78 * random())
+      : over(share, angle)
+    const size = base * (0.75 + 0.5 * random()) * self.grow
+    // Every shoot runs outward from the crown, wandering more near the middle.
+    const outward = Math.atan2(point[2] - placement.z, point[0] - placement.x)
+    const heading = outward + (random() - 0.5) * (3.6 - 2.2 * share)
+    const rise = flank
+      ? Math.max(-0.9, ((placement.y - point[1]) / size) * 0.9)
+      : 0.45 + 0.6 * random() - 0.3 * share
+    // Hanging shoots end at the rim, so none grows through the bed's edging.
+    const back = flank ? 1.1 : 0.55
+    const run: Rgb = [Math.cos(heading), 0, Math.sin(heading)]
+    const axis = unit(run[0], rise, run[2])
+    const roll = (random() - 0.5) * 0.7
+    const facing = unit(-run[0] * rise - run[2] * roll, 1, -run[2] * rise + run[0] * roll)
+    const tone = shade(leafTone(self, (flank ? 0.1 : 0.3) + 0.6 * random()), 0.78)
     writeCard(out, {
-      sprite: random() < 0.75 ? SPRITES.boxwood : SPRITES.perennial,
-      root: [point[0], Math.max(placement.y, point[1] - size * 0.35), point[2]],
-      axis: unit(normal[0] * 0.7 + random() - 0.5, 0.9, normal[2] * 0.7 + random() - 0.5),
-      facing: unit(...facing),
+      sprite: fine ? SPRITES.boxwood : random() < 0.6 ? SPRITES.shrubB : SPRITES.shrubA,
+      root: [
+        point[0] - run[0] * size * back,
+        Math.max(placement.y + 0.008, point[1] - size * Math.max(0, rise) * 0.45),
+        point[2] - run[2] * size * back,
+      ],
+      axis,
+      facing,
       massNormal: unit(normal[0] * 0.8, 1, normal[2] * 0.8),
-      mass: 0.75,
+      mass: 0.5,
       length: size,
-      droop: 0.1,
-      foot: shade(tone, 0.4),
+      droop: flank ? 0.1 : 0.22,
+      foot: shade(tone, 0.42),
       tip: tone,
       swayFoot: 0,
-      swayTip: size * 0.06,
+      swayTip: size * 0.05,
       mirror: random() < 0.5,
       rows: 2,
       columns: 1,

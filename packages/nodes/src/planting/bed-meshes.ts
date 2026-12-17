@@ -126,8 +126,13 @@ export function bedPlants(plan: PlantingPlan): PlantWriter[] {
     const out = plantWriter()
     for (const placement of placements.slice(first, first + PLANTING_CHUNK_PLANTS))
       writePlant(out, species(placement), placement, variants[placement.species] ?? 0, share)
-    if (first === 0) writeLitter(out, plan, litter)
     chunks.push(out)
+  }
+  if (litter) {
+    // A bed with no room for a plant still has its fallen leaves.
+    const out = chunks[0] ?? plantWriter()
+    writeLitter(out, plan, litter)
+    if (!chunks.length && out.index.length) chunks.push(out)
   }
   return chunks
 }

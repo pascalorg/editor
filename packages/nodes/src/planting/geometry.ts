@@ -76,7 +76,10 @@ export function buildPlantingGeometry(
       const bodies = buildPlanting(node, ground, accept).meshes.slice(plan.groundTriangles ? 1 : 0)
       for (const [index, mesh] of plants.entries()) {
         const body = bodies[index]
-        if (!mesh.parent || !body) continue
+        if (!mesh.parent) continue
+        // Litter alone has no untextured form.
+        mesh.visible = body !== undefined
+        if (!body) continue
         mesh.geometry.dispose()
         mesh.geometry = hedgeBufferGeometry(body)
         mesh.material = hedgeMaterial()
