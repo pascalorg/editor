@@ -1,0 +1,133 @@
+import {
+  PLANTING_MAX_TRIANGLES,
+  type PlantingPlacement,
+  type PlantingPlan,
+  type PlantingSpecies,
+  plantingArea,
+  plantingBounds,
+  plantingContains,
+  plantingEdgeDistance,
+  plantingGroundGeometry,
+  plantingSurfaceHeight,
+  type Rgb,
+  randomStream,
+} from '@pascal-app/core'
+import { linearColor } from '../shared/foliage'
+import { SPRITES } from './plant-sprites'
+import { type PlantWriter, plantWriter, writeCard } from './plant-writer'
+import { plantParts, plantTriangles, writePlant } from './plants'
+
+const CHUNK_PLANTS = 64
+const MAX_LITTER = 60
+
+/** The soil surface, welded and smooth, textured in metres; and its edging, hard-edged. */
+export function bedGround(plan: PlantingPlan): { ground: PlantWriter; edging: PlantWriter } {
+  const { node, outline, ground: site } = plan.input
+  const ground = plantWriter()
+  const edging = plantWriter()
+  const welded = new Map<string, number>()
+  const base = linearColor(node.ground === 'soil' ? '#594333' : '#49392b')
+  plantingGroundGeometry(node, outline, site, (a, b, c, color, part) => {
+    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]] as const
+    const v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]] as const
+    const n: Rgb = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+    if (part === 'edging') {
+      const length = Math.hypot(...n) || 1
+      for (const p of [a, b, c]) {
+        edging.index.push(edging.position.length / 3)
+        edging.position.push(...p)
+        edging.normal.push(n[0] / length, n[1] / length, n[2] / length)
+        edging.color.push(...color)
+      }
+      return
+    }
+    const tone = color[0] / base[0]
+    for (const p of [a, b, c]) {
+      const key = `${p[0].toFixed(4)},${p[2].toFixed(4)}`
+      let index = welded.get(key)
+      if (index === undefined) {
+        index = ground.position.length / 3
+        welded.set(key, index)
+        ground.position.push(...p)
+        ground.normal.push(0, 0, 0)
+        ground.color.push(tone, tone, tone)
+        ground.uv.push(p[0], -p[2])
+      }
+      for (let k = 0; k < 3; k++)
+        ground.normal[index * 3 + k] = (ground.normal[index * 3 + k] as number) + (n[k] as number)
+      ground.index.push(index)
+    }
+  })
+  for (let i = 0; i < ground.normal.length; i += 3) {
+    const n = ground.normal.slice(i, i + 3) as Rgb
+    const length = Math.hypot(...n) || 1
+    for (let k = 0; k < 3; k++) ground.normal[i + k] = (n[k] as number) / length
+  }
+  return { ground, edging }
+}
+
+/** A few fallen leaves and twigs on the soil between the plants. */
+function writeLitter(out: PlantWriter, plan: PlantingPlan, count: number) {
+  const { node, outline, ground } = plan.input
+  const random = randomStream(node.seed + 977)
+  const bounds = plantingBounds(outline)
+  const surface = plantingSurfaceHeight(node, outline, ground)
+  for (let i = 0; i < count; i++) {
+    const x = bounds.minX + random() * (bounds.maxX - bounds.minX)
+    const z = bounds.minZ + random() * (bounds.maxZ - bounds.minZ)
+    const size = 0.22 + 0.12 * random()
+    const turn = random() * Math.PI * 2
+    const value = 0.7 + 0.5 * random()
+    if (!plantingContains(outline, x, z) || plantingEdgeDistance(outline, x, z) < size * 0.75)
+      continue
+    const y = surface(x, z)
+    if (!Number.isFinite(y)) continue
+    const axis: Rgb = [Math.cos(turn), 0, Math.sin(turn)]
+    const color: Rgb = [value, value * 0.95, value * 0.9]
+    writeCard(out, {
+      sprite: SPRITES.litter,
+      root: [x - (axis[0] * size) / 2, y + 0.014, z - (axis[2] * size) / 2],
+      axis,
+      facing: [0, 1, 0],
+      length: size,
+      foot: color,
+      tip: color,
+      swayFoot: 0,
+      swayTip: 0,
+      rows: 1,
+      columns: 1,
+    })
+  }
+}
+
+/** Position, normal, tint, atlas UV and sway of every plant, in chunks that can be culled. */
+export function bedPlants(plan: PlantingPlan): PlantWriter[] {
+  const { node, placements, outline, groundTriangles } = plan.input
+  const species = (placement: PlantingPlacement) =>
+    node.plants[placement.species] as PlantingSpecies
+  // Two species of one habit in a bed take different sprites: salvia beside delphinium.
+  const variants = node.plants.map(
+    (plant, i) => node.plants.slice(0, i).filter((other) => other.habit === plant.habit).length,
+  )
+  const litter =
+    node.ground === 'none'
+      ? 0
+      : Math.min(MAX_LITTER, Math.round(Math.abs(plantingArea(outline)) * 2.2))
+  let fixed = groundTriangles + litter * 2
+  let full = 0
+  for (const placement of placements) {
+    const parts = plantParts(species(placement), placement)
+    fixed += parts.fixed
+    full += plantTriangles({ ...parts, fixed: 0 }, 1)
+  }
+  const share = Math.min(1, Math.max(0, PLANTING_MAX_TRIANGLES - fixed) / Math.max(1, full))
+  const chunks: PlantWriter[] = []
+  for (let first = 0; first < placements.length; first += CHUNK_PLANTS) {
+    const out = plantWriter()
+    for (const placement of placements.slice(first, first + CHUNK_PLANTS))
+      writePlant(out, species(placement), placement, variants[placement.species] ?? 0, share)
+    if (first === 0) writeLitter(out, plan, litter)
+    chunks.push(out)
+  }
+  return chunks
+}

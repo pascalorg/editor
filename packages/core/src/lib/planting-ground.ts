@@ -96,7 +96,7 @@ export function plantingGroundGeometry(
   node: PlantingNode,
   outline: readonly PlantingPoint[],
   ground: GroundRead,
-  emitTriangle?: (a: Rgb, b: Rgb, c: Rgb, color: Rgb) => void,
+  emitTriangle?: (a: Rgb, b: Rgb, c: Rgb, color: Rgb, part: 'ground' | 'edging') => void,
 ): number {
   let triangles = 0
   const home = (a: Rgb, b: Rgb, c: Rgb) => {
@@ -111,10 +111,11 @@ export function plantingGroundGeometry(
       ground.regionAt((c[0] + a[0]) / 2, (c[2] + a[2]) / 2) === region
     )
   }
+  let part: 'ground' | 'edging' = 'ground'
   const emit = (a: Rgb, b: Rgb, c: Rgb, color: Rgb) => {
     if (!home(a, b, c)) return
     triangles++
-    if (emitTriangle) emitTriangle(a, b, c, color)
+    if (emitTriangle) emitTriangle(a, b, c, color, part)
   }
   if (node.ground !== 'none') {
     const color = linearColor(node.ground === 'soil' ? '#594333' : '#49392b')
@@ -148,6 +149,7 @@ export function plantingGroundGeometry(
       face(outline[a] as PlantingPoint, outline[b] as PlantingPoint, outline[c] as PlantingPoint, 2)
   }
   if (node.edging !== 'none') {
+    part = 'edging'
     const color = linearColor(node.edging === 'steel' ? '#555a55' : '#99958a')
     const thickness = node.edging === 'steel' ? 0.015 : 0.065
     const rise = node.edging === 'steel' ? 0.065 : 0.09

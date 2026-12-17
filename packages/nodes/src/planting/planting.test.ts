@@ -8,6 +8,7 @@ import {
   FLAT_GROUND,
   type GeometryContext,
   LevelNode,
+  PLANTING_MAX_TRIANGLES,
   PLANTING_SCENE_DEPENDENCY_TYPES,
   PlantingNode,
   planPlanting,
@@ -16,16 +17,17 @@ import {
   useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
-import { Mesh } from 'three'
-import { hedgeMaterial } from '../hedge/material'
+import { Mesh, type MeshStandardMaterial } from 'three'
 import {
   siteFloorplanDependencies,
   siteKindsOnChangedGround,
 } from '../shared/site-ground-invalidation'
+import { bedPlants } from './bed-meshes'
 import { plantingDefinition } from './definition'
 import { buildPlantingFloorplan } from './floorplan'
 
 import { buildPlantingGeometry } from './geometry'
+import { bedGroundMaterial, edgingMaterial, plantMaterial } from './material'
 import { plantingParametrics } from './parametrics'
 import { placePlanting } from './placement'
 import { editPlantingPlants } from './plants-panel'
@@ -62,7 +64,7 @@ const context = (node: PlantingNode, extra: AnyNode[] = []) => {
 }
 
 describe('planting render and plan adapters', () => {
-  test('merged indexed meshes use the foliage material, shadows and a body-only prefix', () => {
+  test('a bed is textured soil, edging and merged chunks of atlas plants', () => {
     const node = bed(),
       group = buildPlantingGeometry(node, context(node))
     const meshes = group.children as Mesh[]
@@ -73,17 +75,67 @@ describe('planting render and plan adapters', () => {
     expect(group.userData.planting.area).toBeCloseTo(24, 7)
     for (const mesh of meshes) {
       expect(mesh).toBeInstanceOf(Mesh)
-      expect(Object.keys(mesh.geometry.attributes).sort()).toEqual(['color', 'normal', 'position'])
-      expect(mesh.material).toBe(hedgeMaterial())
-      expect(mesh.castShadow && mesh.receiveShadow).toBe(true)
+      expect(mesh.receiveShadow).toBe(true)
       expect(mesh.geometry.boundingSphere).not.toBeNull()
-      expect(mesh.userData.plantingBodyIndexCount).toBeGreaterThan(0)
-      expect(mesh.userData.plantingBodyIndexCount).toBeLessThanOrEqual(
-        mesh.geometry.getIndex()!.count,
-      )
     }
-    const plain = buildPlantingGeometry(node, context(node), undefined, false).children[0] as Mesh
-    expect(plain.material).not.toBe(hedgeMaterial())
+    const [soil, edging, ...plants] = meshes
+    expect(soil!.material).toBe(bedGroundMaterial('mulch'))
+    expect(edging!.material).toBe(edgingMaterial('steel'))
+    expect(plants.length).toBeGreaterThan(0)
+    for (const mesh of plants) {
+      expect(mesh.material).toBe(plantMaterial())
+      expect(mesh.castShadow).toBe(true)
+    }
+    const plain = buildPlantingGeometry(node, context(node), undefined, false).children as Mesh[]
+    for (const mesh of plain) {
+      expect((mesh.material as MeshStandardMaterial).map).toBeNull()
+      expect(Object.keys(mesh.geometry.attributes).sort()).toEqual(['color', 'normal', 'position'])
+    }
+  })
+  test('every habit writes finite, unit-normal plants inside the atlas and near their crown', () => {
+    for (const habit of ['mound', 'ball', 'spike', 'tuft', 'carpet'] as const) {
+      const plant = { habit, height: 0.6, spread: 0.6, leafColor: '#5d7a3c', layer: 'mid' as const }
+      const node = bed({
+        plants: PlantingNode.parse({
+          id: 'planting_species',
+          outline,
+          plants: [plant, { ...plant, flowerColor: '#ffffff' }],
+        }).plants,
+      })
+      for (const { position, normal, color, uv, sway, index } of bedPlants(
+        planPlanting(node, FLAT_GROUND),
+      )) {
+        const count = position.length / 3
+        expect(index.length).toBeGreaterThan(0)
+        expect(index.every((i) => i >= 0 && i < count)).toBe(true)
+        expect([normal.length, color.length, uv.length, sway.length]).toEqual([
+          count * 3,
+          count * 3,
+          count * 2,
+          count,
+        ])
+        expect(position.every(Number.isFinite)).toBe(true)
+        expect(uv.every((v) => v >= 0 && v <= 1)).toBe(true)
+        expect(color.every((v) => v >= 0 && v <= 1)).toBe(true)
+        for (let i = 0; i < count; i++) {
+          const n = normal.slice(i * 3, i * 3 + 3)
+          expect(Math.abs(Math.hypot(...n) - 1)).toBeLessThan(1e-6)
+          expect(position[i * 3 + 1]!).toBeLessThan(0.6 * 1.9)
+          expect(position[i * 3 + 1]!).toBeGreaterThan(-0.12)
+        }
+      }
+    }
+  })
+  test('the fullest beds stay within the triangle budget and rebuild identically', () => {
+    for (const area of [60, 150, 400]) {
+      const node = bed({ outline: undefined, area })
+      const plan = planPlanting(node, FLAT_GROUND)
+      if (!plan.withinBudget) continue
+      const chunks = bedPlants(plan)
+      const plants = chunks.reduce((sum, chunk) => sum + chunk.index.length / 3, 0)
+      expect(plants + plan.groundTriangles).toBeLessThanOrEqual(PLANTING_MAX_TRIANGLES)
+      expect(bedPlants(plan)).toEqual(chunks)
+    }
   })
   test('plan dots are the actual accepted plants, with the same outline and selection palette', () => {
     const node = bed(),

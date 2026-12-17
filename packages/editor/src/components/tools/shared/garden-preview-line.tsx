@@ -1,12 +1,12 @@
 'use client'
 
-import { EDITOR_LAYER } from '@pascal-app/editor'
 import { useEffect, useMemo, useState } from 'react'
 import { type ColorRepresentation, NormalBlending } from 'three'
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js'
 import { Line2 } from 'three/addons/lines/webgpu/Line2.js'
 import { Fn, materialColor, materialOpacity, uv, vec4 } from 'three/tsl'
 import { Line2NodeMaterial } from 'three/webgpu'
+import { EDITOR_LAYER } from '../../../lib/constants'
 
 function createGardenPreviewMaterial() {
   const material = new Line2NodeMaterial({ blending: NormalBlending, alphaToCoverage: false })

@@ -16,7 +16,6 @@ import {
 } from '@pascal-app/core'
 import { transformPoint } from '@pascal-app/core/procedural-items'
 import { isTypingTarget, useViewer } from '@pascal-app/viewer'
-import { Line } from '@react-three/drei'
 import { type ComponentType, lazy, Suspense, useEffect, useMemo } from 'react'
 import { Matrix4, Vector3 } from 'three'
 import { create } from 'zustand'
@@ -25,7 +24,6 @@ import {
   clearPlacementSurface,
   publishPlacementSurface,
 } from '../../../lib/active-placement-surface'
-import { EDITOR_LAYER } from '../../../lib/constants'
 import {
   createDrawingFamilyController,
   type DrawingInput,
@@ -52,6 +50,7 @@ import {
   usePlacementTyping,
 } from '../../../store/use-placement-typing'
 import { visibleScene } from '../../../store/view-layout'
+import { GardenPreviewLine } from '../shared/garden-preview-line'
 import { PlacementDimensionGuides } from '../shared/placement-dimension-guides'
 import { GeometryPreview } from './family-geometry-preview'
 
@@ -478,12 +477,10 @@ export function DrawingFamilyTool({ headless = false }: { headless?: boolean }) 
             <Preview key={n.id} node={n} invalid={!preview.valid} />
           ))}
       </Suspense>
-      <Line
-        layers={EDITOR_LAYER}
-        points={closed ? [...vertices, vertices[0]!] : vertices}
+      <GardenPreviewLine
         color={preview.valid ? '#818cf8' : '#ef4444'}
         lineWidth={2}
-        raycast={() => {}}
+        points={closed ? [...vertices, vertices[0]!] : vertices}
       />
     </group>
   )

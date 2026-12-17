@@ -22,12 +22,13 @@ const STEMS = 18
 const BLADES = 28
 const SEGMENTS = 4
 
-function unit(x: number, y: number, z: number): Rgb {
+export function unit(x: number, y: number, z: number): Rgb {
   const length = Math.hypot(x, y, z) || 1
   return [x / length, y / length, z / length]
 }
 
-function shell(
+/** A point of the crown's silhouette and its outward normal; both generators fill this envelope. */
+export function shell(
   plant: PlantingSpecies,
   placement: PlantingPlacement,
   angle: number,
