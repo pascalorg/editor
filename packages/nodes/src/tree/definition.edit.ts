@@ -4,12 +4,16 @@ import type { NodeEditContribution } from '../definition-contributions'
 import { siteFloorplanDependencies } from '../shared/site-ground-invalidation'
 import { isTreePositionAllowed } from './movement'
 import { treeParametrics } from './parametrics'
+import { treeSeedOf } from './placement'
 
 export const treeEditContribution: NodeEditContribution<typeof TreeNode> = {
   snapProfile: 'item',
   placement: {
     family: 'place-on-surface',
     options: { surfaces: ['floor'], pose: 'vertical', parent: 'site' },
+    // Every planted tree grows its own shape. The seed follows the draft's id, so the
+    // ghost is the tree a click plants, and the next draft is a different one.
+    placedFields: (node, context) => (context?.moving ? {} : { seed: treeSeedOf(node.id) }),
     create: (node, nodes) => {
       if (!isTreePositionAllowed(node, node.position, nodes)) return { node }
       const result = addTree(
