@@ -78,51 +78,43 @@ export function buildPlantingGeometry(
         bufferGeometry(bed.edging),
         edgingMaterial(node.edging, node.weather),
       )
-    const chunks = bedPlants(plan)
-    // A bed of fallen leaves alone may have nothing for this atlas to draw.
-    const plants = chunks
-      .filter((data) => data.index.length)
-      .map((data, index) =>
-        add(
-          group,
-          `planting-plants-${index}`,
-          bufferGeometry(data),
-          plantMaterial('plants', node.weather),
-        ),
-      )
-    const seasonal = chunks.flatMap(({ seasonal }, index) =>
-      seasonal
-        ? [
-            add(
-              group,
-              `planting-season-${index}`,
-              bufferGeometry(seasonal),
-              plantMaterial('seasons', node.weather),
-            ),
-          ]
-        : [],
-    )
-    const snow = chunks.flatMap(({ snow }, index) =>
-      snow ? [add(group, `planting-snow-${index}`, bufferGeometry(snow), snowMaterial())] : [],
-    )
-    for (const mesh of [...plants, ...seasonal, ...snow]) mesh.visible = false
+    const plants: Mesh[] = []
+    const seasonal: Mesh[] = []
+    const snow: Mesh[] = []
+    // A chunk may have nothing for an atlas to draw, such as one of fallen leaves alone. The
+    // first mesh it does have stands in for all of it when the textures cannot be had.
+    const standIns = bedPlants(plan).map((chunk, index) => {
+      const mount = (into: Mesh[], name: string, data: PlantWriter, material: Material) => {
+        const mesh = add(group, `${name}-${index}`, bufferGeometry(data), material)
+        mesh.visible = false
+        into.push(mesh)
+        return mesh
+      }
+      const { weather } = node
+      return [
+        chunk.index.length
+          ? mount(plants, 'planting-plants', chunk, plantMaterial('plants', weather))
+          : undefined,
+        chunk.seasonal &&
+          mount(seasonal, 'planting-season', chunk.seasonal, plantMaterial('seasons', weather)),
+        chunk.snow && mount(snow, 'planting-snow', chunk.snow, snowMaterial()),
+      ].find((mesh) => mesh !== undefined)
+    })
     let plainer = false
     const fallBack = () => {
       if (plainer) return
       plainer = true
-      for (const mesh of [...seasonal, ...snow]) mesh.visible = false
+      for (const mesh of [...plants, ...seasonal, ...snow]) mesh.visible = false
       // Both builders chunk the same plants alike. The mounted meshes stay, so the renderer still
-      // owns and clears them; only what they draw changes.
+      // owns and clears them; only what they draw changes. Litter alone has no untextured form.
       const bodies = buildPlanting(node, ground, accept).meshes.slice(plan.groundTriangles ? 1 : 0)
-      for (const [index, mesh] of plants.entries()) {
-        const body = bodies[index]
-        if (!mesh.parent) continue
-        // Litter alone has no untextured form.
-        mesh.visible = body !== undefined
-        if (!body) continue
+      for (const [index, body] of bodies.entries()) {
+        const mesh = standIns[index]
+        if (!mesh?.parent) continue
         mesh.geometry.dispose()
         mesh.geometry = hedgeBufferGeometry(body)
         mesh.material = hedgeMaterial()
+        mesh.visible = true
       }
     }
     const reveal = (meshes: Mesh[]) => (state: 'ready' | 'failed') => {
