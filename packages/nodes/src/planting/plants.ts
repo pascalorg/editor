@@ -9,6 +9,7 @@ import {
 import { linearColor } from '../shared/foliage'
 import { FLOWER_GAIN, LEAF_GAIN, SOLID_UV, SPRITES, type Sprite } from './plant-sprites'
 import {
+  CLUMP_TRIANGLES,
   cross,
   DOME_TRIANGLES,
   offset,
@@ -16,12 +17,14 @@ import {
   shade,
   vertex,
   writeCard,
+  writeClump,
   writeDome,
   writeStalk,
 } from './plant-writer'
 import { shell, unit } from './planting-bodies'
 
 type Season = PlantingNode['season']
+type Weather = PlantingNode['weather']
 
 const CORE_SIDES = 9
 const CORE_ROWS = 4
@@ -40,6 +43,8 @@ export type PlantParts = {
   blooms: number
   /** Round flower heads, each a ball with loose florets around it. */
   heads: number
+  /** Pillows of snow lying on the plant. */
+  clumps: number
   fixed: number
 }
 
@@ -65,7 +70,22 @@ const sprigLength = (plant: PlantingSpecies, scale: number) => {
 const isDeciduous = (plant: PlantingSpecies) =>
   plant.habit === 'mound' && (plant.layer !== 'back' || plant.flowerColor !== undefined)
 
-/** How high and wide a plant stands in a season; its place in the bed is the mature one. */
+/** How water and snow press each habit down and out: height, then spread. */
+const PRESSED = {
+  none: undefined,
+  rain: { mound: [0.97, 1.02], ball: [1, 1], spike: [0.95, 1.04], tuft: [0.86, 1.1] },
+  snow: { mound: [0.94, 1.03], ball: [0.98, 1], spike: [0.88, 1.06], tuft: [0.66, 1.2] },
+} as const
+
+/** How high and wide a plant stands today; its place in the bed is the mature one. */
+function standing(plant: PlantingSpecies, season: Season, weather: Weather): PlantingSpecies {
+  const grown = inSeason(plant, season)
+  // A carpet has nowhere lower to go.
+  if (plant.habit === 'carpet') return grown
+  const [height, spread] = PRESSED[weather]?.[plant.habit] ?? [1, 1]
+  return { ...grown, height: grown.height * height, spread: grown.spread * spread }
+}
+
 function inSeason(plant: PlantingSpecies, season: Season): PlantingSpecies {
   const mat = isMat(plant)
   const [height, spread] = {
@@ -103,6 +123,7 @@ function seasonalParts(plant: PlantingSpecies, season: Season, parts: PlantParts
       blades: of('blades'),
       blooms: of('blooms'),
       heads: of('heads'),
+      clumps: 0,
       fixed: of('fixed'),
     }
   }
@@ -145,9 +166,25 @@ export function plantParts(
   mature: PlantingSpecies,
   placement: PlantingPlacement,
   season: Season = 'summer',
+  weather: Weather = 'none',
 ): PlantParts {
-  const plant = inSeason(mature, season)
-  return seasonalParts(plant, season, summerParts(plant, placement))
+  const plant = standing(mature, season, weather)
+  const parts = seasonalParts(plant, season, summerParts(plant, placement))
+  return weather === 'snow' ? { ...parts, clumps: clumpCount(plant, placement, parts) } : parts
+}
+
+const isBare = (plant: PlantingSpecies, parts: PlantParts) =>
+  (plant.habit === 'mound' || plant.habit === 'ball') && parts.sprigs === 0
+
+function clumpCount(plant: PlantingSpecies, placement: PlantingPlacement, parts: PlantParts) {
+  const spread = plant.spread * placement.scale
+  const between = (low: number, value: number, high: number) =>
+    Math.round(Math.min(high, Math.max(low, value)))
+  if (isMat(plant)) return between(8, spread ** 2 * 70, 80)
+  if (plant.habit === 'tuft') return between(4, spread * 10, 10)
+  if (plant.habit === 'spike') return between(10, spread * 44, 34)
+  if (isBare(plant, parts)) return parts.stems
+  return between(18, spread * (spread + plant.height) * 44, 160)
 }
 
 function summerParts(plant: PlantingSpecies, placement: PlantingPlacement): PlantParts {
@@ -155,7 +192,7 @@ function summerParts(plant: PlantingSpecies, placement: PlantingPlacement): Plan
   const height = plant.height * placement.scale
   const clamp = (low: number, value: number, high: number) =>
     Math.round(Math.min(high, Math.max(low, value)))
-  const none = { sprigs: 0, tips: 0, stems: 0, blades: 0, blooms: 0, heads: 0, fixed: 0 }
+  const none = { sprigs: 0, tips: 0, stems: 0, blades: 0, blooms: 0, heads: 0, clumps: 0, fixed: 0 }
   const flowers = plant.flowerColor ? 1 : 0
   if (plant.habit === 'tuft')
     return {
@@ -210,7 +247,8 @@ export const plantTriangles = (parts: PlantParts, share: number) =>
   STEM_TRIANGLES * Math.floor(parts.stems * share) +
   BLADE_TRIANGLES * Math.floor(parts.blades * share) +
   SPRIG_TRIANGLES * Math.floor(parts.blooms * share) +
-  HEAD_TRIANGLES * Math.floor(parts.heads * share)
+  HEAD_TRIANGLES * Math.floor(parts.heads * share) +
+  CLUMP_TRIANGLES * Math.floor(parts.clumps * share)
 
 type Plant = {
   out: PlantWriter
@@ -224,6 +262,7 @@ type Plant = {
   /** Which relative of its habit this species is, so two spikes in one bed differ. */
   variant: number
   season: Season
+  weather: Weather
 }
 
 const mix = (a: Rgb, b: Rgb, t: number): Rgb => [
@@ -231,6 +270,9 @@ const mix = (a: Rgb, b: Rgb, t: number): Rgb => [
   a[1] + (b[1] - a[1]) * t,
   a[2] + (b[2] - a[2]) * t,
 ]
+/** A flower full of water or snow hangs its head. */
+const NOD = { none: 0, rain: 0.45, snow: 0.3 } as const
+const BOW = { none: 0, rain: 0.16, snow: 0.26 } as const
 const STRAW: Rgb = [1.15, 0.82, 0.38]
 const BROWN: Rgb = [0.5, 0.34, 0.2]
 const BARK: Rgb = [0.42, 0.31, 0.22]
@@ -527,6 +569,7 @@ function blooms(self: Plant, count: number) {
       : carpet
         ? Math.min(0.11, reach * 0.2)
         : Math.min(0.16, reach * 0.34))
+  const nod = carpet ? 0 : NOD[self.weather]
   const start = random() * Math.PI * 2
   for (let i = 0; i < count; i++) {
     const t = carpet
@@ -535,7 +578,7 @@ function blooms(self: Plant, count: number) {
     const { point, normal } = crown(plant, placement, start + i * GOLDEN + random() * 0.6, t)
     const facing = unit(
       normal[0] + (random() - 0.5) * 0.5,
-      normal[1] + (carpet ? 1 : 0.35),
+      normal[1] + (carpet ? 1 : 0.35) - nod,
       normal[2] + (random() - 0.5) * 0.5,
     )
     const length = size * (0.72 + 0.45 * random())
@@ -585,7 +628,7 @@ function roundBlooms(self: Plant, count: number, branches: number) {
       : crown(plant, placement, start + i * GOLDEN + random() * 0.3, t)
     const facing = unit(
       normal[0] + (random() - 0.5) * 0.3,
-      normal[1] + 0.4,
+      normal[1] + 0.4 - NOD[self.weather],
       normal[2] + (random() - 0.5) * 0.3,
     )
     const radius = size * (0.68 + 0.62 * random())
@@ -597,6 +640,7 @@ function roundBlooms(self: Plant, count: number, branches: number) {
           placement.z + (point[2] - placement.z) * 0.86,
         ]
       : offset(point, normal, radius * 0.12)
+    centre[1] -= radius * NOD[self.weather]
     const value = 0.86 + 0.16 * random()
     // The youngest heads are still a little green.
     const young = random() < 0.25 ? 0.08 : 0.02
@@ -697,10 +741,11 @@ function flowerStem(
 ) {
   const { out, placement, random } = self
   const [dx, dz] = [Math.cos(angle), Math.sin(angle)]
+  const bent = lean + height * BOW[self.weather]
   const at = (t: number): Rgb => [
-    placement.x + dx * (foot + lean * t * t),
+    placement.x + dx * (foot + bent * t * t),
     placement.y + height * t,
-    placement.z + dz * (foot + lean * t * t),
+    placement.z + dz * (foot + bent * t * t),
   ]
   const stalkEnd = Math.max(0.1, 1 - (head * 0.88) / height)
   const green = shade(self.leaf, 0.62)
@@ -865,7 +910,8 @@ function grass(self: Plant, sprigs: number, blades: number, stems: number) {
     const ring = Math.sqrt((i + 0.5) / blades)
     const tall = height * (0.66 + 0.4 * random()) * (1 - 0.22 * ring)
     const reach = radius * (0.35 + 1.05 * ring) * (0.75 + 0.4 * random())
-    const droop = 0.18 + (season === 'winter' ? 0.62 : 0.36) * ring * random()
+    const droop =
+      0.18 + BOW[self.weather] * 0.8 + (season === 'winter' ? 0.62 : 0.36) * ring * random()
     const twist = (random() - 0.5) * 0.9
     const half = Math.min(0.0065, 0.0028 + height * 0.0022) * (0.7 + 0.6 * random()) * self.grow
     // A few blades have already turned straw-coloured, as on any living clump.
@@ -1016,6 +1062,65 @@ function carpet(self: Plant, pads: number, shoots: number) {
   }
 }
 
+/** Snow lies where a plant offers it a level: the top of a crown, the heart of a clump, a fork. */
+function snowfall(self: Plant, count: number, branches: number) {
+  const { out, plant, placement } = self
+  // Its own stream, so a plant under snow is the same plant.
+  const random = randomStream(placement.seed + 463)
+  const height = plant.height * placement.scale
+  const radius = (plant.spread * placement.scale) / 2
+  const mat = isMat(plant)
+  const low = plant.habit === 'spike' || plant.habit === 'tuft'
+  const size = mat
+    ? Math.min(0.17, radius * 0.5)
+    : low
+      ? Math.min(0.075, radius * 0.28)
+      : Math.min(0.1, 0.035 + radius * 0.1)
+  for (let i = 0; i < count; i++) {
+    const share = (i + random()) / count
+    const angle = i * GOLDEN + random() * 0.8
+    const held = branches > 0
+    let centre: Rgb
+    let up: Rgb = UP
+    if (low) {
+      const ring = Math.sqrt(share)
+      const tuft = plant.habit === 'tuft'
+      const reach = radius * (tuft ? 0.5 : 0.8) * ring
+      centre = [
+        placement.x + Math.cos(angle) * reach,
+        placement.y + height * (tuft ? 0.5 - 0.22 * ring : 0.36 - 0.24 * ring * random()),
+        placement.z + Math.sin(angle) * reach,
+      ]
+    } else {
+      const { point, normal } = held
+        ? limb(self, i % branches, branches)
+        : mat
+          ? shell(plant, placement, angle, Math.max(0, 1 - share * 0.9) ** 0.25)
+          : crown(plant, placement, angle, 0.5 + 0.49 * Math.sqrt(share))
+      const inward = held ? 0.72 + 0.2 * random() : 1
+      centre = [
+        placement.x + (point[0] - placement.x) * inward,
+        placement.y + (point[1] - placement.y) * inward + (mat ? 0.012 : 0),
+        placement.z + (point[2] - placement.z) * inward,
+      ]
+      up = held ? UP : unit(normal[0] * 0.45, normal[1] + 0.7, normal[2] * 0.45)
+    }
+    const wide = size * (0.55 + 0.75 * random()) * self.grow * (held ? 0.42 : 1)
+    const depth = wide * (mat ? 0.2 : 0.42)
+    writeClump(
+      out,
+      {
+        centre: offset(centre, up, -depth * 0.1),
+        up,
+        radius: wide,
+        depth,
+        sway: 0.018 * (centre[1] - placement.y),
+      },
+      random,
+    )
+  }
+}
+
 export function writePlant(
   out: PlantWriter,
   mature: PlantingSpecies,
@@ -1023,9 +1128,10 @@ export function writePlant(
   variant: number,
   share: number,
   season: Season = 'summer',
+  weather: Weather = 'none',
 ) {
-  const parts = plantParts(mature, placement, season)
-  const plant = inSeason(mature, season)
+  const parts = plantParts(mature, placement, season, weather)
+  const plant = standing(mature, season, weather)
   const some = (count: number) => Math.floor(count * share)
   const tone = 0.93 + 0.16 * valueNoise3(placement.seed, 3, 7, 1)
   const self: Plant = {
@@ -1038,7 +1144,10 @@ export function writePlant(
     grow: Math.min(1.8, share ** -0.45),
     variant,
     season,
+    weather,
   }
+  out.bow = plant.habit === 'carpet' ? 0 : BOW[weather]
+  if (parts.clumps) snowfall(self, some(parts.clumps), isBare(plant, parts) ? some(parts.stems) : 0)
   if (plant.habit === 'tuft')
     return grass(self, some(parts.sprigs), some(parts.blades), some(parts.stems))
   if (plant.habit === 'spike')

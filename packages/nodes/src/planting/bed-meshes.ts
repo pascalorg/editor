@@ -23,6 +23,8 @@ const MAX_LITTER = 60
 const LITTER = { spring: 0.4, summer: 1, autumn: 5, winter: 1.8 } as const
 
 /** The soil surface, welded and smooth, textured in metres; and its edging, hard-edged. */
+const SNOW_DEPTH = 0.035
+
 export function bedGround(plan: PlantingPlan): { ground: PlantWriter; edging: PlantWriter } {
   const { node, outline, ground: site } = plan.input
   const ground = plantWriter()
@@ -50,7 +52,12 @@ export function bedGround(plan: PlantingPlan): { ground: PlantWriter; edging: Pl
       if (index === undefined) {
         index = ground.position.length / 3
         welded.set(key, index)
-        ground.position.push(...p)
+        // Snow lies level with the edging and deepens inward.
+        const depth =
+          node.weather === 'snow'
+            ? SNOW_DEPTH * Math.min(1, plantingEdgeDistance(outline, p[0], p[2]) / 0.3)
+            : 0
+        ground.position.push(p[0], p[1] + depth, p[2])
         ground.normal.push(0, 0, 0)
         ground.color.push(tone, tone, tone)
         ground.uv.push(p[0], -p[2])
@@ -74,6 +81,7 @@ function writeLitter(out: PlantWriter, plan: PlantingPlan, count: number) {
   const random = randomStream(node.seed + 977)
   const bounds = plantingBounds(outline)
   const surface = plantingSurfaceHeight(node, outline, ground)
+  const lying = 0.014 + (node.weather === 'snow' ? SNOW_DEPTH : 0)
   for (let i = 0; i < count; i++) {
     const x = bounds.minX + random() * (bounds.maxX - bounds.minX)
     const z = bounds.minZ + random() * (bounds.maxZ - bounds.minZ)
@@ -91,7 +99,7 @@ function writeLitter(out: PlantWriter, plan: PlantingPlan, count: number) {
         node.season === 'autumn' || (node.season === 'winter' && i % 4 === 0)
           ? SPRITES.fallen
           : SPRITES.litter,
-      root: [x - (axis[0] * size) / 2, y + 0.014, z - (axis[2] * size) / 2],
+      root: [x - (axis[0] * size) / 2, y + lying, z - (axis[2] * size) / 2],
       axis,
       facing: [0, 1, 0],
       length: size,
@@ -119,12 +127,13 @@ export function bedPlants(plan: PlantingPlan): PlantWriter[] {
       ? 0
       : Math.round(
           Math.min(MAX_LITTER, Math.round(Math.abs(plantingArea(outline)) * 2.2)) *
-            LITTER[node.season],
+            LITTER[node.season] *
+            (node.weather === 'snow' ? 0.2 : 1),
         )
   let fixed = groundTriangles + litter * 2
   let full = 0
   for (const placement of placements) {
-    const parts = plantParts(species(placement), placement, node.season)
+    const parts = plantParts(species(placement), placement, node.season, node.weather)
     fixed += parts.fixed
     full += plantTriangles({ ...parts, fixed: 0 }, 1)
   }
@@ -140,6 +149,7 @@ export function bedPlants(plan: PlantingPlan): PlantWriter[] {
         variants[placement.species] ?? 0,
         share,
         node.season,
+        node.weather,
       )
     chunks.push(out)
   }

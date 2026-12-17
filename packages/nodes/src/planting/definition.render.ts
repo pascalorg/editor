@@ -36,6 +36,7 @@ export const plantingRenderDefinition: NodeRenderDefinition<typeof PlantingNode>
       'ground',
       'edging',
       'season',
+      'weather',
       'seed',
     ],
     drawTool: true,

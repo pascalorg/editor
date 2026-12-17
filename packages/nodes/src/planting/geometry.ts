@@ -12,7 +12,13 @@ import { hedgeBufferGeometry } from '../hedge/geometry'
 import { hedgeMaterial } from '../hedge/material'
 import { bedGround, bedPlants } from './bed-meshes'
 import { plantingContext } from './context'
-import { bedGroundMaterial, edgingMaterial, onPlantAtlasSettled, plantMaterial } from './material'
+import {
+  bedGroundMaterial,
+  edgingMaterial,
+  onPlantAtlasSettled,
+  plantMaterial,
+  snowMaterial,
+} from './material'
 import type { PlantWriter } from './plant-writer'
 import { buildPlanting } from './planting-mesh'
 
@@ -63,13 +69,23 @@ export function buildPlantingGeometry(
         group,
         'planting-ground',
         bufferGeometry(bed.ground),
-        bedGroundMaterial(node.ground),
+        bedGroundMaterial(node.ground, node.weather),
       ).castShadow = false
     if (node.edging !== 'none' && bed.edging.index.length)
-      add(group, 'planting-edging', bufferGeometry(bed.edging), edgingMaterial(node.edging))
+      add(
+        group,
+        'planting-edging',
+        bufferGeometry(bed.edging),
+        edgingMaterial(node.edging, node.weather),
+      )
     const chunks = bedPlants(plan)
     const plants = chunks.map((data, index) =>
-      add(group, `planting-plants-${index}`, bufferGeometry(data), plantMaterial()),
+      add(
+        group,
+        `planting-plants-${index}`,
+        bufferGeometry(data),
+        plantMaterial('plants', node.weather),
+      ),
     )
     const seasonal = chunks.flatMap(({ seasonal }, index) =>
       seasonal
@@ -78,17 +94,20 @@ export function buildPlantingGeometry(
               group,
               `planting-season-${index}`,
               bufferGeometry(seasonal),
-              plantMaterial('seasons'),
+              plantMaterial('seasons', node.weather),
             ),
           ]
         : [],
     )
-    for (const mesh of [...plants, ...seasonal]) mesh.visible = false
+    const snow = chunks.flatMap(({ snow }, index) =>
+      snow ? [add(group, `planting-snow-${index}`, bufferGeometry(snow), snowMaterial())] : [],
+    )
+    for (const mesh of [...plants, ...seasonal, ...snow]) mesh.visible = false
     let plainer = false
     const fallBack = () => {
       if (plainer) return
       plainer = true
-      for (const mesh of seasonal) mesh.visible = false
+      for (const mesh of [...seasonal, ...snow]) mesh.visible = false
       // Both builders chunk the same plants alike. The mounted meshes stay, so the renderer still
       // owns and clears them; only what they draw changes.
       const bodies = buildPlanting(node, ground, accept).meshes.slice(plan.groundTriangles ? 1 : 0)
@@ -107,7 +126,7 @@ export function buildPlantingGeometry(
       if (state === 'failed') fallBack()
       else if (!plainer) for (const mesh of meshes) mesh.visible = true
     }
-    onPlantAtlasSettled('plants', reveal(plants))
+    onPlantAtlasSettled('plants', reveal([...plants, ...snow]))
     if (seasonal.length) onPlantAtlasSettled('seasons', reveal(seasonal))
   }
   group.userData.planting = {

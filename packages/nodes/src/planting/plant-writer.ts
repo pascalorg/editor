@@ -13,6 +13,10 @@ export type PlantWriter = {
   index: number[]
   /** What the `seasons` atlas draws, created by the first card that needs it. */
   seasonal?: PlantWriter
+  /** Clumps of settled snow, drawn untextured. */
+  snow?: PlantWriter
+  /** How far the weather pulls a sprig's tip down, as a fraction of its length. */
+  bow?: number
 }
 
 export const plantWriter = (): PlantWriter => ({
@@ -109,6 +113,7 @@ export function writeCard(plant: PlantWriter, card: Card) {
       let p = offset(root, axis, length * v * (1 - 0.35 * droop * v))
       p = offset(p, side, s * half)
       p = offset(p, face, lift * length)
+      if (plant.bow) p[1] -= plant.bow * length * v * v
       // The surface's own slope along and across, then drawn toward the crown's normal.
       const along = 2 * droop * v
       const across = (-2 * cup * s * length) / half
@@ -194,6 +199,50 @@ export function writeDome(
       const b = a + DOME_SIDES
       out.index.push(a + k, b + k, b + next, a + k, b + next, a + next)
     }
+  }
+}
+
+const CLUMP_SIDES = 8
+/** Reach and rise of each ring; the rim is drawn under whatever the snow lies on. */
+const CLUMP_RINGS = [
+  [0.55, 0.78],
+  [1, -0.35],
+] as const
+export const CLUMP_TRIANGLES = CLUMP_SIDES * (1 + 2 * (CLUMP_RINGS.length - 1))
+const SNOW: Rgb = [0.76, 0.81, 0.89]
+
+/** Snow that has settled on something: a soft uneven pillow. Its `u` runs from middle to rim. */
+export function writeClump(
+  plant: PlantWriter,
+  clump: { centre: Rgb; up: Rgb; radius: number; depth: number; sway: number },
+  random: () => number,
+) {
+  plant.snow ??= plantWriter()
+  const out = plant.snow
+  const { centre, up, radius, depth, sway } = clump
+  const side = unit(...cross(up, Math.abs(up[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]))
+  const other = cross(side, up)
+  const turn = random() * Math.PI * 2
+  const stretch = 0.7 + 0.6 * random()
+  const first = vertex(out, offset(centre, up, depth), up, SNOW, [0, 0], sway)
+  for (const [ring, rise] of CLUMP_RINGS)
+    for (let k = 0; k < CLUMP_SIDES; k++) {
+      const angle = turn + (k * Math.PI * 2) / CLUMP_SIDES
+      const r = radius * ring * (0.72 + 0.5 * random())
+      const along = offset(
+        offset([0, 0, 0], side, Math.cos(angle) * stretch),
+        other,
+        Math.sin(angle) / stretch,
+      )
+      const p = offset(offset(centre, along, r), up, depth * rise * (0.8 + 0.4 * random()))
+      const n = unit(...offset(offset([0, 0, 0], up, 1.2 - ring * 0.5), along, ring * 0.7))
+      vertex(out, p, n, SNOW, [ring, 0], sway)
+    }
+  for (let k = 0; k < CLUMP_SIDES; k++) {
+    const next = (k + 1) % CLUMP_SIDES
+    const [a, b] = [first + 1, first + 1 + CLUMP_SIDES]
+    out.index.push(first, a + next, a + k)
+    out.index.push(a + k, a + next, b + next, a + k, b + next, b + k)
   }
 }
 

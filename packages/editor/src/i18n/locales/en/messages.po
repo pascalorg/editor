@@ -3250,6 +3250,10 @@ msgid "editor.inspector.field.wallThickness.17wn4iv"
 msgstr "Wall thickness"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.weather.sk09wz"
+msgstr "Weather"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.weathering.xdn5ut"
 msgstr "Weathering"
 
@@ -3572,6 +3576,10 @@ msgstr "Tree"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.type.1m2zofh"
 msgstr "Type"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.weather.sk09wz"
+msgstr "Weather"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.abs.132mz8b"
@@ -4034,6 +4042,10 @@ msgid "editor.inspector.option.rail.39zqc9"
 msgstr "Rail"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.rain.2q0iyb"
+msgstr "Rain"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.raised.4kyx9h"
 msgstr "Raised"
 
@@ -4140,6 +4152,10 @@ msgstr "Slope"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.sloped.lo4sh0"
 msgstr "Sloped"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.snow.1auyaa"
+msgstr "Snow"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.soil.12gbeoy"

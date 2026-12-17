@@ -103,6 +103,12 @@ export const addPlantingTool = {
       .describe(
         'Season the plants are shown in, default summer: spring shoots, autumn colour and seed heads, bare winter stems. The layout stays the same.',
       ),
+    weather: z
+      .enum(['none', 'rain', 'snow'])
+      .optional()
+      .describe(
+        'Weather on the bed, default none, apart from its season: rain leaves plants wet and bowed with puddles between them; snow covers the soil and settles on the plants.',
+      ),
     seed: z
       .number()
       .int()

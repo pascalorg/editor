@@ -8026,6 +8026,16 @@ msgstr "腰壁の高さ"
 msgid "editor.inspector.field.wallThickness.17wn4iv"
 msgstr "壁の厚さ"
 
+# Source-Hash: a1100ef1041993bd
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Weather"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.weather.sk09wz"
+msgstr "天気"
+
 # Source-Hash: ba6dea89d42791a8
 # Review: required
 # AI-Provider: anthropic
@@ -8828,6 +8838,16 @@ msgstr "樹木"
 #, fuzzy
 msgid "editor.inspector.group.type.1m2zofh"
 msgstr "種類"
+
+# Source-Hash: a1100ef1041993bd
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Weather"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.weather.sk09wz"
+msgstr "天気"
 
 # Source-Hash: c8fd17853839516f
 # Review: required
@@ -9981,6 +10001,16 @@ msgstr "垂木"
 msgid "editor.inspector.option.rail.39zqc9"
 msgstr "レール"
 
+# Source-Hash: 7ea787c8e68e6270
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Rain"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.rain.2q0iyb"
+msgstr "雨"
+
 # Source-Hash: bd50bd18e682db41
 # Review: required
 # AI-Provider: claude-code
@@ -10251,6 +10281,16 @@ msgstr "勾配"
 #, fuzzy
 msgid "editor.inspector.option.sloped.lo4sh0"
 msgstr "傾斜"
+
+# Source-Hash: be7a0942006e830c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Snow"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.snow.1auyaa"
+msgstr "雪"
 
 # Source-Hash: fa3774de133240ba
 # Review: required
