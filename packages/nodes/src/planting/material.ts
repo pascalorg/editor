@@ -179,31 +179,7 @@ function wetLeaves(material: MeshStandardNodeMaterial) {
   material.roughnessNode = materialRoughness.mul(mix(float(1), float(0.3), film))
 }
 
-/** Rings spreading from drops that fall, one a cell at a time, on standing water. */
-const ripples = Fn(() => {
-  const slope = vec2(0).toVar()
-  for (const [scale, shift] of [
-    [5.5, 0],
-    [8.3, 4.7],
-  ] as const) {
-    const at = positionGeometry.xz.mul(scale).add(shift)
-    const cell = at.floor()
-    const clock = time.mul(0.9).add(mx_cell_noise_float(vec3(cell, 2.5)).mul(9))
-    const age = clock.fract()
-    const strike = vec3(cell, clock.floor())
-    const spot = vec2(
-      mx_cell_noise_float(strike.add(0.5)),
-      mx_cell_noise_float(strike.add(19.5)),
-    ).sub(0.5)
-    const away = at.fract().sub(0.5).sub(spot.mul(0.4))
-    const far = away.length()
-    const ring = float(1).sub(smoothstep(0, 0.07, far.sub(age.mul(0.3)).abs()))
-    slope.addAssign(away.div(far.max(0.01)).mul(ring).mul(float(1).sub(age)).mul(0.5))
-  }
-  return slope
-})
-
-/** Soaked soil, with water standing where the bed is near level. */
+/** Soaked soil, with still water where the bed is near level. */
 function underRain(material: MeshStandardNodeMaterial, relief: Texture, scale: number) {
   const hollow = mx_noise_float(vec3(positionGeometry.x, 0.5, positionGeometry.z).mul(1.7))
   const pool = smoothstep(0.1, 0.15, hollow).mul(smoothstep(0.955, 0.985, normalLocal.y))
@@ -214,8 +190,7 @@ function underRain(material: MeshStandardNodeMaterial, relief: Texture, scale: n
   material.colorNode = vec4(mix(bare.rgb, mud, pool), bare.a)
   material.roughnessNode = mix(materialRoughness, float(0.04), pool)
   material.aoNode = mix(materialAO, float(1), pool)
-  const slope = ripples()
-  const water = transformNormalToView(vec3(slope.x, 1, slope.y)).normalize()
+  const water = transformNormalToView(vec3(0, 1, 0)).normalize()
   material.normalNode = mix(normalMap(texture(relief), vec2(scale)), water, pool).normalize()
 }
 
