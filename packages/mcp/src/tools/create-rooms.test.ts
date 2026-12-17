@@ -79,4 +79,44 @@ for (const policy of ['stop', 'skip'] as const) {
       await server.close()
     }
   })
+
+  test(`create_rooms keeps exact boundary wallIds when an intervening parallel room sits at z=4.19 (${policy})`, async () => {
+    const bridge = new SceneBridge()
+    bridge.setScene({}, [])
+    bridge.loadDefault()
+    const server = createPascalMcpServer({ bridge })
+    const [srv, cli] = InMemoryTransport.createLinkedPair()
+    const client = new Client({ name: 'split-room-parallel', version: '1' })
+    await Promise.all([server.connect(srv), client.connect(cli)])
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const response = await client.callTool({ name, arguments: args })
+      expect(response.isError, JSON.stringify(response.content)).toBeFalsy()
+      return response.structuredContent as Record<string, unknown>
+    }
+    try {
+      const levelId = Object.values(bridge.getNodes()).find((n) => n.type === 'level')!.id
+      const other = {
+        name: 'Other',
+        polygon: [
+          [3.5, 4.19],
+          [6, 4.19],
+          [6, 8.19],
+          [3.5, 8.19],
+        ],
+      }
+      const rooms =
+        policy === 'skip'
+          ? [living, other, kitchen, { ...living, name: 'Conflicting Living' }]
+          : [living, other, kitchen]
+      const result = await call('create_rooms', { levelId, rooms, onRefusal: policy })
+      expect(result.count).toBe(3)
+      const rLiving = (result.rooms as { wallIds: string[] }[])[0]!
+      const wall2 = await call('get_node', { id: rLiving.wallIds[2]! })
+      expect(wall2).toMatchObject({ node: { start: [6, 4], end: [3, 4] } })
+      expect(bridge.validateScene().valid).toBe(true)
+    } finally {
+      await client.close()
+      await server.close()
+    }
+  })
 }

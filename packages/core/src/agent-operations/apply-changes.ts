@@ -131,12 +131,13 @@ export function mergeSceneChanges(
     for (const material of set.materials ?? []) materials.set(material.id, material)
     for (const { id, data } of set.update ?? []) {
       const entry = created.get(id)
-      if (entry)
+      if (entry) {
+        const nextParentId = 'parentId' in data ? (data.parentId ?? undefined) : entry.parentId
         created.set(id, {
           node: patched(entry.node, data),
-          parentId: (data.parentId as string | undefined) ?? entry.parentId,
+          ...(nextParentId !== undefined ? { parentId: nextParentId as string } : {}),
         })
-      else updated.set(id, { ...updated.get(id), ...data } as Partial<AnyNode>)
+      } else updated.set(id, { ...updated.get(id), ...data } as Partial<AnyNode>)
     }
     for (const entry of set.create ?? []) created.set(entry.node.id, entry)
     for (const id of set.delete ?? []) {

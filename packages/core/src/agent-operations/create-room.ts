@@ -104,17 +104,21 @@ export function edgeProjection(a: Vec2, b: Vec2, point: readonly number[]) {
 export const wallsOn = (nodes: SceneNodes, levelId: string): WallNode[] =>
   queryNodes<WallNode>(nodes, { type: 'wall', parentId: levelId })
 
-/** The walls of the level that run along the edge a → b, both ends on its line. */
+/** The walls of the level that run along the edge a → b, exact boundaries ranked ahead of parallel neighbours. */
 export function wallsAlong(walls: WallNode[], a: Vec2, b: Vec2): WallNode[] {
-  return walls.filter((wall) => {
+  const ranked: { wall: WallNode; dist: number; order: number }[] = []
+  for (const [order, wall] of walls.entries()) {
     const start = edgeProjection(a, b, wall.start)
     const end = edgeProjection(a, b, wall.end)
-    return (
-      start.distance < EDGE_TOLERANCE &&
-      end.distance < EDGE_TOLERANCE &&
+    const dist = Math.max(start.distance, end.distance)
+    if (
+      dist < EDGE_TOLERANCE &&
       Math.min(1, Math.max(start.t, end.t)) - Math.max(0, Math.min(start.t, end.t)) > 1e-6
-    )
-  })
+    ) {
+      ranked.push({ wall, dist, order })
+    }
+  }
+  return ranked.sort((x, y) => x.dist - y.dist || x.order - y.order).map(({ wall }) => wall)
 }
 
 export function roomWallIds(walls: WallNode[], polygon: Vec2[]) {

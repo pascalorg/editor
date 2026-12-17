@@ -547,6 +547,36 @@ for (const lodPolicy of ['auto', 'preserve_thin'] as const) {
   })
 }
 
+test('a 2.4 m widened 60 mm picket balustrade (raw and subdivided) stays open at LOD2 under auto', async () => {
+  for (const subdiv of [1, 4]) {
+    const code = `export function build({ THREE: T }) {
+      const group = new T.Group()
+      const material = new T.MeshStandardMaterial()
+      function bar(x, y, w, h, d) {
+        const mesh = new T.Mesh(new T.BoxGeometry(w, h, d, ${subdiv}, ${subdiv}, ${subdiv}), material)
+        mesh.position.set(x, y, 0)
+        group.add(mesh)
+      }
+      for (const y of [.05, .95]) bar(0, y, 2.4, .1, .06)
+      for (let i = 0; i < 16; i++) bar((i - 7.5) * .15, .5, .06, .8, .045)
+      return group
+    }`
+    const result = await compileGeometryScript({ code, lodPolicy: 'auto' })
+    const { lod1, lod2 } = result.manifest.lods!
+    expect(lod2).toEqual({ kind: 'reuse', level: 1 })
+    const bytes = lod1.kind === 'mesh' ? result.sidecars![lod1.artifact]! : result.glb
+    const { scene } = await new GLTFLoader().parseAsync(bytes, '')
+    for (let i = 0; i < 15; i++) {
+      const gapX = (i - 7) * 0.15
+      const hits = new Raycaster(new Vector3(gapX, 0.5, 1), new Vector3(0, 0, -1)).intersectObject(
+        scene,
+        true,
+      )
+      expect(hits).toHaveLength(0)
+    }
+  }
+})
+
 test('a solid furniture panel below 4 m and 600 triangles still gets a box proxy', async () => {
   const result = await compileGeometryScript({
     code: `export function build({ THREE: T }) {
@@ -556,6 +586,18 @@ test('a solid furniture panel below 4 m and 600 triangles still gets a box proxy
   })
   expect(result.manifest.lods?.lod0.drawnTriangles).toBe(108)
   expect(result.manifest.lods?.lod2).toMatchObject({ kind: 'mesh', cost: { drawnTriangles: 12 } })
+})
+
+test('flat 2.4 x 1 m planes keep solid far proxies across arbitrary subdivisions', async () => {
+  for (const segs of [8, 9, 10, 12, 16, 40]) {
+    const result = await compileGeometryScript({
+      code: `export function build({ THREE: T }) {
+        return new T.Mesh(new T.PlaneGeometry(2.4, 1, ${segs}, ${segs}), new T.MeshStandardMaterial())
+      }`,
+      lodPolicy: 'auto',
+    })
+    expect(result.manifest.lods?.lod2).toMatchObject({ kind: 'mesh' })
+  }
 })
 
 test('a large transparent glazed shell reuses LOD1 instead of creating an opaque solid box at lod2', async () => {

@@ -7,6 +7,7 @@ import {
   type CreateRoomInput,
   createRoom,
   derivedSurfaces,
+  edgeProjection,
   roomDoorUpdates,
   roomLevel,
   roomWallIds,
@@ -22,10 +23,26 @@ export type CreateRoomsInput = LevelTargetInput & {
   onRefusal?: 'stop' | 'skip'
 }
 
+const LINEAGE_TOLERANCE = 1e-3
+
+function collinearSplitParts(oldWall: WallNode, createdWalls: readonly WallNode[]) {
+  return createdWalls.filter((part) => {
+    const start = edgeProjection(oldWall.start, oldWall.end, part.start)
+    const end = edgeProjection(oldWall.start, oldWall.end, part.end)
+    return (
+      Math.max(start.distance, end.distance) <= LINEAGE_TOLERANCE &&
+      Math.min(start.t, end.t) >= -LINEAGE_TOLERANCE &&
+      Math.max(start.t, end.t) <= 1 + LINEAGE_TOLERANCE &&
+      Math.min(1, Math.max(start.t, end.t)) - Math.max(0, Math.min(start.t, end.t)) > 1e-6
+    )
+  })
+}
+
 export const createRooms: AgentOperation<CreateRoomsInput> = (nodes, input, context) => {
   const level = roomLevel(nodes, input, context)
   let workingNodes = nodes
   const sets: SceneChanges[] = []
+  const replacements = new Map<string, string[]>()
   const plans: {
     result: ReturnType<typeof createRoom>['result']
     polygon: Vec2[]
@@ -43,6 +60,31 @@ export const createRooms: AgentOperation<CreateRoomsInput> = (nodes, input, cont
       continue
     }
     const { changes, result } = outcome
+    const createdWalls = (changes.create ?? [])
+      .map(({ node }) => node)
+      .filter((node): node is WallNode => isNode(node, WallNode))
+    if (createdWalls.length > 0) {
+      for (const deletedId of changes.delete ?? []) {
+        const oldWall = workingNodes[deletedId]
+        if (!isNode(oldWall, WallNode)) continue
+        const parts = collinearSplitParts(oldWall, createdWalls)
+        if (parts.length > 0) {
+          const prev = (replacements.get(oldWall.id) ?? []).filter((id) => id !== oldWall.id)
+          replacements.set(oldWall.id, [...new Set([...prev, ...parts.map((part) => part.id)])])
+        }
+      }
+      for (const { id, data } of changes.update ?? []) {
+        const oldWall = workingNodes[id]
+        if (!isNode(oldWall, WallNode) || !('start' in data || 'end' in data)) continue
+        const parts = collinearSplitParts(oldWall, createdWalls)
+        if (parts.length > 0) {
+          const prev = replacements.get(oldWall.id) ?? []
+          replacements.set(oldWall.id, [
+            ...new Set([...prev, oldWall.id, ...parts.map((part) => part.id)]),
+          ])
+        }
+      }
+    }
     const next = applySceneChanges(workingNodes, changes)
     if (!room.outdoor) pendingRoomIds.add(result.zoneId)
     workingNodes = next
@@ -55,19 +97,55 @@ export const createRooms: AgentOperation<CreateRoomsInput> = (nodes, input, cont
     plans.push({ result, polygon: room.polygon as Vec2[], foundations })
   }
 
+  const liveWallDescendants = (
+    id: string,
+    scene: SceneNodes,
+    visited = new Set<string>(),
+  ): string[] => {
+    if (visited.has(id)) return []
+    visited.add(id)
+    const direct = replacements.get(id)
+    if (!direct) return isNode(scene[id], WallNode) ? [id] : []
+    const out: string[] = []
+    for (const childId of direct) {
+      if (childId === id) {
+        if (isNode(scene[id], WallNode)) out.push(id)
+      } else {
+        for (const leaf of liveWallDescendants(childId, scene, visited)) out.push(leaf)
+      }
+    }
+    return [...new Set(out)]
+  }
+
   const summariesAt = (scene: SceneNodes) => {
     const walls = wallsOn(scene, level.id)
     return plans.map(({ result, polygon, foundations }) => {
-      const room = { ...result, wallIds: roomWallIds(walls, polygon) }
+      const fallbackWallIds = roomWallIds(walls, polygon)
+      const origWallIds = Array.isArray(result.wallIds) ? (result.wallIds as (string | null)[]) : []
+      const wallIds = polygon.map((a, i) => {
+        const origId = origWallIds[i] ?? null
+        if (!origId) return fallbackWallIds[i] ?? null
+        if (!replacements.has(origId) && isNode(scene[origId], WallNode)) return origId
+        const descendants = liveWallDescendants(origId, scene)
+          .map((id) => scene[id])
+          .filter((node): node is WallNode => isNode(node, WallNode))
+        if (descendants.length === 0) return fallbackWallIds[i] ?? null
+        const b = polygon[(i + 1) % polygon.length]!
+        return wallsAlong(descendants, a, b)[0]?.id ?? descendants[0]!.id
+      })
+      const room = { ...result, wallIds }
       if (result.construction) {
-        // A foundation receipt lists every segment raised, including both halves of a split.
-        const ids = foundations.flatMap((wall) =>
-          scene[wall.id]
-            ? [wall.id]
-            : wallsAlong(walls, wall.start, wall.end)
-                .filter((part) => part.assembly)
-                .map((part) => part.id),
-        )
+        // A foundation receipt lists every segment raised, including exact split descendants.
+        const ids = foundations.flatMap((wall) => {
+          if (isNode(scene[wall.id], WallNode) && !replacements.has(wall.id)) return [wall.id]
+          const tracked = liveWallDescendants(wall.id, scene)
+          const sourceIds =
+            tracked.length > 0 ? tracked : collinearSplitParts(wall, walls).map((part) => part.id)
+          return sourceIds.filter((id) => {
+            const node = scene[id]
+            return isNode(node, WallNode) && Boolean(node.assembly)
+          })
+        })
         room.construction = { ...result.construction, foundationWallIds: [...new Set(ids)] }
       }
       return room

@@ -232,6 +232,122 @@ test('merged creates preserve sibling order and retain malformed cycles without 
   ])
 })
 
+test('explicit parentId: null update detaches a created node instead of keeping its prior parent', () => {
+  const { create } = mergeSceneChanges([
+    {
+      create: [
+        {
+          node: LevelNode.parse({ id: 'level_child_1', parentId: 'old_parent' }),
+          parentId: 'old_parent',
+        },
+      ],
+    },
+    { update: [{ id: 'level_child_1', data: { parentId: null } }] },
+  ])
+  expect(create).toHaveLength(1)
+  expect(create[0]!.parentId).toBeUndefined()
+  expect(create[0]!.node.parentId).toBeNull()
+})
+
+test('intervening parallel room within 20 cm does not hijack split wallIds or foundationWallIds', () => {
+  const runtime = host()
+  runtime.getNodes()[level.id] = LevelNode.parse({ ...level, level: -1, baseElevation: -3 })
+  const other = {
+    name: 'Other',
+    polygon: [
+      [3.5, 4.19],
+      [6, 4.19],
+      [6, 8.19],
+      [3.5, 8.19],
+    ],
+  }
+  const outcome = AGENT_OPERATIONS.create_rooms(
+    runtime.getNodes(),
+    { rooms: [living, other, kitchen] },
+    context,
+  )
+  const settled = applyAgentOutcome(outcome, runtime)
+  for (const result of [outcome.result, settled]) {
+    const [rLiving, , rKitchen] = result.rooms as {
+      wallIds: (string | null)[]
+      construction?: { foundationWallIds: string[] }
+    }[]
+    const wall2 = runtime.getNodes()[rLiving!.wallIds[2]!]
+    expect(wall2).toMatchObject({ type: 'wall', start: [6, 4], end: [3, 4] })
+    const fIds = rLiving!.construction!.foundationWallIds
+    expect(fIds).toHaveLength(5)
+    expect(new Set<string | null>(fIds)).toEqual(
+      new Set([...rLiving!.wallIds, rKitchen!.wallIds[0]!]),
+    )
+    for (const id of fIds)
+      expect(runtime.getNodes()[id]).toMatchObject({ type: 'wall', assembly: expect.anything() })
+  }
+})
+
+test('consecutive in-place splits of a 9 m basement wall keep every segment in foundationWallIds', () => {
+  for (const order of ['left-then-right', 'right-then-left'] as const) {
+    const runtime = host()
+    runtime.getNodes()[level.id] = LevelNode.parse({ ...level, level: -1, baseElevation: -3 })
+    const hall = {
+      name: 'Great Hall',
+      polygon: [
+        [0, 0],
+        [9, 0],
+        [9, 4],
+        [0, 4],
+      ],
+    }
+    const leftAlcove = {
+      name: 'Left Alcove',
+      polygon: [
+        [0, 4],
+        [3, 4],
+        [3, 7],
+        [0, 7],
+      ],
+    }
+    const rightAlcove = {
+      name: 'Right Alcove',
+      polygon: [
+        [6, 4],
+        [9, 4],
+        [9, 7],
+        [6, 7],
+      ],
+    }
+    const rooms =
+      order === 'left-then-right'
+        ? [hall, leftAlcove, rightAlcove]
+        : [hall, rightAlcove, leftAlcove]
+    const outcome = AGENT_OPERATIONS.create_rooms(runtime.getNodes(), { rooms }, context)
+    const settled = applyAgentOutcome(outcome, runtime)
+    const nodes = runtime.getNodes()
+    const z4Walls = Object.values(nodes)
+      .filter(
+        (n): n is WallNode =>
+          n.type === 'wall' && Math.abs(n.start[1] - 4) < 1e-6 && Math.abs(n.end[1] - 4) < 1e-6,
+      )
+      .map((w) => w.id)
+    expect(z4Walls).toHaveLength(3)
+    for (const result of [outcome.result, settled]) {
+      const hallRes = (
+        result.rooms as {
+          wallIds: (string | null)[]
+          construction?: { foundationWallIds: string[] }
+        }[]
+      )[0]!
+      const fids = hallRes.construction!.foundationWallIds
+      expect(fids).toHaveLength(6)
+      for (const z4Id of z4Walls) expect(fids).toContain(z4Id)
+      for (const wid of hallRes.wallIds) {
+        expect(wid).toBeString()
+        expect(nodes[wid!]).toMatchObject({ type: 'wall' })
+      }
+      expect(fids).toContain(hallRes.wallIds[2]!)
+    }
+  }
+})
+
 test('a named room stops the entire operation and preserves the refusal details', () => {
   const runtime = host()
   const existing = applyAgentOutcome(
