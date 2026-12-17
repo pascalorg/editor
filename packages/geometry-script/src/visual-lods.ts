@@ -593,6 +593,30 @@ export async function makeVisualCandidates(
       copy.matrixWorldNeedsUpdate = true
       mid.add(copy)
       slots.add(material.name.replace(/^slot_/, ''))
+      if (instanced.isInstancedMesh && instanced.count <= 0) continue
+      if (instanced.isInstancedMesh && instanced.count > 1 && instanced.count <= 256) {
+        let baseBox: THREE.Box3
+        if (isRestrictedDrawRange) {
+          g.computeBoundingBox()
+          baseBox = g.boundingBox!
+        } else {
+          source.computeBoundingBox()
+          baseBox = source.boundingBox!
+        }
+        const instMatrix = new THREE.Matrix4()
+        for (let k = 0; k < instanced.count; k++) {
+          instanced.getMatrixAt(k, instMatrix)
+          const world = new THREE.Matrix4().multiplyMatrices(mesh.matrixWorld, instMatrix)
+          const part = new THREE.Mesh(source)
+          part.matrixWorld.copy(world)
+          pieces.push({
+            box: baseBox.clone().applyMatrix4(world),
+            material: isolatedMaterial,
+            mesh: part,
+          })
+        }
+        continue
+      }
       let box: THREE.Box3
       if (instanced.isInstancedMesh) {
         instanced.computeBoundingBox()

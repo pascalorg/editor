@@ -23,7 +23,6 @@ const _c = new THREE.Vector3()
 const _ab = new THREE.Vector3()
 const _ac = new THREE.Vector3()
 const _cross = new THREE.Vector3()
-const _corner = new THREE.Vector3()
 const _instance = new THREE.Matrix4()
 const _world = new THREE.Matrix4()
 
@@ -201,64 +200,19 @@ function principalAxes(meshes: readonly THREE.Mesh[]): EigenAxis[] | undefined {
 
 const isThinAxes = (ranked: readonly EigenAxis[]): boolean => 16 * ranked[0]!.val < ranked[1]!.val
 
-const R2_JX = 0.7548776662466927
-const R2_JY = 0.5698402909980532
-
-function boxFaceRect(
-  uAxis: THREE.Vector3,
-  vAxis: THREE.Vector3,
-  box: THREE.Box3,
-): [number, number, number, number] {
-  let bu0 = Infinity
-  let bv0 = Infinity
-  let bu1 = -Infinity
-  let bv1 = -Infinity
-  for (let corner = 0; corner < 8; corner++) {
-    _corner.set(
-      corner & 1 ? box.max.x : box.min.x,
-      corner & 2 ? box.max.y : box.min.y,
-      corner & 4 ? box.max.z : box.min.z,
-    )
-    const u = _corner.dot(uAxis)
-    const v = _corner.dot(vAxis)
-    if (u < bu0) bu0 = u
-    if (u > bu1) bu1 = u
-    if (v < bv0) bv0 = v
-    if (v > bv1) bv1 = v
-  }
-  return [bu0, bv0, bu1, bv1]
-}
-
 function boxFaceStats(
   uAxis: THREE.Vector3,
   vAxis: THREE.Vector3,
   meshes: readonly THREE.Mesh[],
   box: THREE.Box3,
-): { cov: number; maxOpenVoid: number } {
-  const [minU, minV, maxU, maxV] = boxFaceRect(uAxis, vAxis, box)
-  const spanU = maxU - minU
-  const spanV = maxV - minV
-  if (spanU <= 1e-6 || spanV <= 1e-6) return { cov: 1, maxOpenVoid: 0 }
-  const maxSpan = Math.max(spanU, spanV)
-  const cols = Math.min(64, Math.max(16, Math.round(64 * (spanU / maxSpan))))
-  const rows = Math.min(64, Math.max(16, Math.round(64 * (spanV / maxSpan))))
-  const cellU = spanU / cols
-  const cellV = spanV / rows
-  const totalCells = cols * rows
-  const sampleU = new Float64Array(totalCells)
-  const sampleV = new Float64Array(totalCells)
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const idx = r * cols + c
-      const k = idx + 1
-      sampleU[idx] = minU + (c + ((0.5 + k * R2_JX) % 1)) * cellU
-      sampleV[idx] = minV + (r + ((0.5 + k * R2_JY) % 1)) * cellV
-    }
-  }
-
-  const covered = new Uint8Array(totalCells)
-  let coveredCount = 0
+  maxRes = 192,
+): { cov: number; maxOpenVoid: number; maxEnclosedVoid: number } {
+  let minU = Infinity
+  let minV = Infinity
+  let maxU = -Infinity
+  let maxV = -Infinity
   const boxEps = 1e-4
+  const tris: number[] = []
 
   forEachDrawnTriangle(meshes, (a, b, c) => {
     if (
@@ -279,32 +233,64 @@ function boxFaceStats(
     const v2 = c.dot(vAxis)
     const cross2d = (u1 - u0) * (v2 - v0) - (v1 - v0) * (u2 - u0)
     if (Math.abs(cross2d) <= 1e-10) return false
-    const tMinU = Math.min(u0, u1, u2)
-    const tMaxU = Math.max(u0, u1, u2)
-    const tMinV = Math.min(v0, v1, v2)
-    const tMaxV = Math.max(v0, v1, v2)
-    if (tMaxU < minU || tMinU > maxU || tMaxV < minV || tMinV > maxV) return false
-    const cMin = Math.max(0, Math.floor((tMinU - minU) / cellU))
-    const cMax = Math.min(cols - 1, Math.floor((tMaxU - minU) / cellU))
-    const rMin = Math.max(0, Math.floor((tMinV - minV) / cellV))
-    const rMax = Math.min(rows - 1, Math.floor((tMaxV - minV) / cellV))
-    const tol = Math.abs(cross2d) * 1e-6
+    if (u0 < minU) minU = u0
+    if (u0 > maxU) maxU = u0
+    if (u1 < minU) minU = u1
+    if (u1 > maxU) maxU = u1
+    if (u2 < minU) minU = u2
+    if (u2 > maxU) maxU = u2
+    if (v0 < minV) minV = v0
+    if (v0 > maxV) maxV = v0
+    if (v1 < minV) minV = v1
+    if (v1 > maxV) maxV = v1
+    if (v2 < minV) minV = v2
+    if (v2 > maxV) maxV = v2
+    tris.push(u0, v0, u1, v1, u2, v2, Math.abs(cross2d) * 1e-4)
+    return false
+  })
+
+  const spanU = maxU - minU
+  const spanV = maxV - minV
+  if (spanU <= 1e-6 || spanV <= 1e-6) return { cov: 1, maxOpenVoid: 0, maxEnclosedVoid: 0 }
+  const maxSpan = Math.max(spanU, spanV)
+  const cols = Math.min(maxRes, Math.max(16, Math.round(maxRes * (spanU / maxSpan))))
+  const rows = Math.min(maxRes, Math.max(16, Math.round(maxRes * (spanV / maxSpan))))
+  const cellU = spanU / cols
+  const cellV = spanV / rows
+  const totalCells = cols * rows
+  const covered = new Uint8Array(totalCells)
+  let coveredCount = 0
+
+  for (let t = 0; t < tris.length; t += 7) {
+    const u0 = tris[t]!
+    const v0 = tris[t + 1]!
+    const u1 = tris[t + 2]!
+    const v1 = tris[t + 3]!
+    const u2 = tris[t + 4]!
+    const v2 = tris[t + 5]!
+    const tol = tris[t + 6]!
+    const cMin = Math.max(0, Math.floor((Math.min(u0, u1, u2) - minU) / cellU))
+    const cMax = Math.min(cols - 1, Math.floor((Math.max(u0, u1, u2) - minU) / cellU))
+    const rMin = Math.max(0, Math.floor((Math.min(v0, v1, v2) - minV) / cellV))
+    const rMax = Math.min(rows - 1, Math.floor((Math.max(v0, v1, v2) - minV) / cellV))
     for (let r = rMin; r <= rMax; r++) {
+      const py = minV + (r + 0.5) * cellV
       for (let col = cMin; col <= cMax; col++) {
         const idx = r * cols + col
         if (covered[idx]) continue
-        if (triangleIntersectsCell(u0, v0, u1, v1, u2, v2, sampleU[idx]!, sampleV[idx]!, tol)) {
+        const px = minU + (col + 0.5) * cellU
+        if (triangleIntersectsCell(u0, v0, u1, v1, u2, v2, px, py, tol)) {
           covered[idx] = 1
           coveredCount++
         }
       }
     }
-    return false
-  })
+  }
 
   const visited = new Uint8Array(totalCells)
   const stack: number[] = []
   let maxOpenVoid = 0
+  let maxEnclosedVoid = 0
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
       const start = r * cols + c
@@ -338,12 +324,13 @@ function boxFaceStats(
           stack.push(cur + 1)
         }
       }
+      if (!touchesTB && !touchesLR && innerCount > maxEnclosedVoid) maxEnclosedVoid = innerCount
       // Exclude two-edge corner cutouts so rotated/rounded convex shapes are not treated as openings.
       if (!(touchesTB && touchesLR) && innerCount > maxOpenVoid) maxOpenVoid = innerCount
     }
   }
 
-  return { cov: coveredCount / totalCells, maxOpenVoid }
+  return { cov: coveredCount / totalCells, maxOpenVoid, maxEnclosedVoid }
 }
 
 function thinBoxesCovered(
@@ -351,9 +338,13 @@ function thinBoxesCovered(
   vAxis: THREE.Vector3,
   meshes: readonly THREE.Mesh[],
   boxes: THREE.Box3[],
+  clusterMeshes?: readonly (readonly THREE.Mesh[])[],
 ): boolean {
-  return boxes.every((box) => {
-    const stats = boxFaceStats(uAxis, vAxis, meshes, box)
+  return boxes.every((box, i) => {
+    const cm = clusterMeshes?.[i] ?? meshes
+    const cAxes = clusterMeshes?.[i] ? principalAxes(cm) : undefined
+    const [bu, bv] = cAxes && isThinAxes(cAxes) ? [cAxes[2]!.axis, cAxes[1]!.axis] : [uAxis, vAxis]
+    const stats = boxFaceStats(bu, bv, cm, box, 192)
     return stats.cov >= 0.85 && stats.maxOpenVoid < 4
   })
 }
@@ -377,15 +368,24 @@ function hasCoverage(
   if (area < minArea) return false
   const gAxes = principalAxes(meshes)
   if (gAxes && isThinAxes(gAxes))
-    return thinBoxesCovered(gAxes[2]!.axis, gAxes[1]!.axis, meshes, boxes)
-  if (clusterMeshes) {
-    for (let i = 0; i < boxes.length; i++) {
-      const cMeshes = clusterMeshes[i]
-      if (!cMeshes || cMeshes.length < 3) continue
-      const cAxes = principalAxes(cMeshes)
-      if (!cAxes || !isThinAxes(cAxes)) continue
-      const stats = boxFaceStats(cAxes[2]!.axis, cAxes[1]!.axis, meshes, boxes[i]!)
+    return thinBoxesCovered(gAxes[2]!.axis, gAxes[1]!.axis, meshes, boxes, clusterMeshes)
+  for (let i = 0; i < boxes.length; i++) {
+    const cMeshes = clusterMeshes?.[i] ?? meshes
+    if (!cMeshes.length) continue
+    const cAxes = principalAxes(cMeshes)
+    if (!cAxes) continue
+    if (isThinAxes(cAxes)) {
+      if (cMeshes.length < 3) continue
+      const stats = boxFaceStats(cAxes[2]!.axis, cAxes[1]!.axis, cMeshes, boxes[i]!, 192)
       if (stats.cov < 0.85 || stats.maxOpenVoid >= 4) return false
+    } else {
+      if (cMeshes.length === 2) continue
+      const s0 = boxFaceStats(cAxes[2]!.axis, cAxes[1]!.axis, cMeshes, boxes[i]!, 96)
+      const s1 = boxFaceStats(cAxes[2]!.axis, cAxes[0]!.axis, cMeshes, boxes[i]!, 96)
+      const s2 = boxFaceStats(cAxes[1]!.axis, cAxes[0]!.axis, cMeshes, boxes[i]!, 96)
+      const minCov = Math.min(s0.cov, s1.cov, s2.cov)
+      const maxEnc = Math.max(s0.maxEnclosedVoid, s1.maxEnclosedVoid, s2.maxEnclosedVoid)
+      if (minCov < 0.22 || maxEnc >= 16) return false
     }
   }
   return true

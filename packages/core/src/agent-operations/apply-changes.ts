@@ -196,7 +196,10 @@ export function mergeSceneChanges(
         updated.set(id, { ...prev, ...data } as Partial<AnyNode>)
       }
     }
-    for (const entry of set.create ?? []) created.set(entry.node.id, entry)
+    for (const entry of set.create ?? []) {
+      created.set(entry.node.id, entry)
+      attachCreatedParent(entry.parentId ?? entry.node.parentId, entry.node.id)
+    }
     for (const id of set.delete ?? []) {
       if (created.has(id)) {
         dropCreated(id)

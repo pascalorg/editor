@@ -4,8 +4,9 @@ import { kitchen, living, splitRoomBatch } from '../../../../fixtures/split-room
 import { AGENT_TOOL_CONTRACTS } from '../agent-tools'
 import * as structureReconcile from '../lib/structure-reconcile'
 import { reconcileSceneStructure } from '../lib/structure-reconcile'
-import { type AnyNode, BuildingNode, generateId, LevelNode } from '../schema'
+import { type AnyNode, type AnyNodeId, BuildingNode, generateId, LevelNode } from '../schema'
 import { withIdAllocator } from '../schema/base'
+import useScene from '../store/use-scene'
 import { mergeSceneChanges } from './apply-changes'
 import { AGENT_OPERATIONS, applyAgentOutcome, applySceneChanges, type SceneChanges } from './index'
 
@@ -337,6 +338,71 @@ test('reattaching an existing child to a newly created parent restores children 
   expect(mergedSameBatchDelete.building_q).toBeUndefined()
   expect(mergedSameBatchDelete.level_c).toBeUndefined()
   expect(Boolean(mergedSameBatchDelete.level_c)).toBe(Boolean(seqSameBatchDelete.level_c))
+})
+
+test('reattaching level_c after creating level_a under building_q preserves children order in headless and useScene', () => {
+  const initial = {
+    level_c: LevelNode.parse({ id: 'level_c', parentId: null }),
+  }
+  const set1: SceneChanges = {
+    create: [{ node: BuildingNode.parse({ id: 'building_q', children: ['level_c'] }) }],
+    update: [{ id: 'level_c', data: { parentId: 'building_q' } }],
+  }
+  const set2: SceneChanges = { update: [{ id: 'level_c', data: { parentId: null } }] }
+  const set3: SceneChanges = {
+    create: [
+      { node: LevelNode.parse({ id: 'level_a', parentId: 'building_q' }), parentId: 'building_q' },
+    ],
+  }
+  const set4: SceneChanges = { update: [{ id: 'level_c', data: { parentId: 'building_q' } }] }
+
+  const sets = [set1, set2, set3, set4]
+  let seq = applySceneChanges(initial, set1)
+  for (const s of sets.slice(1)) seq = applySceneChanges(seq, s)
+  const merged = applySceneChanges(initial, mergeSceneChanges(sets))
+
+  expect((seq.building_q as BuildingNode).children).toEqual(['level_a', 'level_c'])
+  expect((merged.building_q as BuildingNode).children).toEqual(['level_a', 'level_c'])
+  expect(merged.level_c!.parentId).toBe('building_q')
+
+  const prev = useScene.getState()
+  try {
+    useScene.getState().setScene(initial as Record<AnyNodeId, AnyNode>, ['level_c' as AnyNodeId])
+    for (const s of sets) {
+      useScene.getState().applyNodeChanges({
+        ...(s.create
+          ? {
+              create: s.create.map((c) => ({
+                node: c.node,
+                parentId: c.parentId as AnyNodeId | undefined,
+              })),
+            }
+          : {}),
+        ...(s.update
+          ? { update: s.update.map((u) => ({ id: u.id as AnyNodeId, data: u.data })) }
+          : {}),
+        ...(s.delete ? { delete: s.delete as AnyNodeId[] } : {}),
+      })
+    }
+    const storeSeqChildren = (useScene.getState().nodes.building_q as BuildingNode).children
+
+    const combined = mergeSceneChanges(sets)
+    useScene.getState().setScene(initial as Record<AnyNodeId, AnyNode>, ['level_c' as AnyNodeId])
+    useScene.getState().applyNodeChanges({
+      create: combined.create.map((c) => ({
+        node: c.node,
+        parentId: c.parentId as AnyNodeId | undefined,
+      })),
+      update: combined.update.map((u) => ({ id: u.id as AnyNodeId, data: u.data })),
+      delete: combined.delete as AnyNodeId[],
+    })
+    const storeMergedChildren = (useScene.getState().nodes.building_q as BuildingNode).children
+
+    expect(storeSeqChildren).toEqual(['level_a', 'level_c'])
+    expect(storeMergedChildren).toEqual(['level_a', 'level_c'])
+  } finally {
+    useScene.getState().setScene(prev.nodes, prev.rootNodeIds)
+  }
 })
 
 test('intervening parallel room within 20 cm does not hijack split wallIds or foundationWallIds', () => {

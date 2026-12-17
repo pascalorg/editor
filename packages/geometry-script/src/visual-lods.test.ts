@@ -11,6 +11,7 @@ import {
   Vector3,
 } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { runAutoLodPass } from './asset-compiler-pipeline'
 import { compileGeometryScript } from './compile'
 import { compactDrawRange, makeVisualCandidates } from './visual-lods'
 
@@ -1037,4 +1038,225 @@ test('rotated L-corner, asymmetric 3-picket bays, and circular perforated panels
     lodPolicy: 'auto',
   })
   expect(flutedCol.manifest.lods?.lod2.kind).toBe('mesh')
+})
+
+test('merged/instanced L-corners, static GLB replays, slotted panels, and solid panel-on-feet behave correctly', async () => {
+  const { BoxGeometry, Group, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial } = await import(
+    'three'
+  )
+  const { mergeGeometries } = await import('three/addons/utils/BufferGeometryUtils.js')
+  const yAxis = new Vector3(0, 1, 0)
+
+  const cornerGeoms = (deg: number, subdiv: number) => {
+    const rad = (deg * Math.PI) / 180
+    const g = new Group()
+    g.rotation.y = rad
+    const bar = (x: number, y: number, z: number, w: number, h: number, d: number) => {
+      const m = new Mesh(new BoxGeometry(w, h, d, subdiv, subdiv, subdiv))
+      m.position.set(x, y, z)
+      g.add(m)
+    }
+    for (const y of [0.05, 0.95]) {
+      bar(0, y, -0.72, 1.5, 0.1, 0.06)
+      bar(-0.72, y, 0, 0.06, 0.1, 1.5)
+    }
+    bar(-0.72, 0.5, -0.72, 0.06, 1, 0.06)
+    bar(0.72, 0.5, -0.72, 0.06, 1, 0.06)
+    bar(-0.72, 0.5, 0.72, 0.06, 1, 0.06)
+    for (let i = 0; i < 9; i++) {
+      bar(-0.525 + i * 0.15, 0.5, -0.72, 0.06, 0.8, 0.045)
+      bar(-0.72, 0.5, -0.525 + i * 0.15, 0.045, 0.8, 0.06)
+    }
+    g.updateMatrixWorld(true)
+    const preBox = new Box3().setFromObject(g)
+    const preCenter = preBox.getCenter(new Vector3())
+    const shift = new Vector3(-preCenter.x, -preBox.min.y, -preCenter.z)
+    return { g, rad, shift }
+  }
+
+  // 1a. Merged single-mesh L-corner across angles and subdivisions
+  for (const deg of [0, 10, 15, 45]) {
+    for (const subdiv of [1, 4]) {
+      const { rad, shift } = cornerGeoms(deg, subdiv)
+      const mergedCode = `export function build({ THREE: T, lib }) {
+        const g = new T.Group(); g.rotation.y = ${rad}
+        const bar = (x, y, z, w, h, d) => {
+          const m = new T.Mesh(new T.BoxGeometry(w, h, d, ${subdiv}, ${subdiv}, ${subdiv}))
+          m.position.set(x, y, z); g.add(m)
+        }
+        for (const y of [.05, .95]) { bar(0, y, -.72, 1.5, .1, .06); bar(-.72, y, 0, .06, .1, 1.5) }
+        bar(-.72, .5, -.72, .06, 1, .06); bar(.72, .5, -.72, .06, 1, .06); bar(-.72, .5, .72, .06, 1, .06)
+        for (let i = 0; i < 9; i++) {
+          bar(-.525 + i * .15, .5, -.72, .06, .8, .045)
+          bar(-.72, .5, -.525 + i * .15, .045, .8, .06)
+        }
+        g.updateMatrixWorld(true)
+        const geos = g.getObjectsByProperty('isMesh', true).map(m => m.geometry.clone().applyMatrix4(m.matrixWorld))
+        return new T.Mesh(lib.BufferGeometryUtils.mergeGeometries(geos), new T.MeshStandardMaterial())
+      }`
+      const res = await compileGeometryScript({ code: mergedCode, lodPolicy: 'auto' })
+      expect(res.manifest.lods?.lod2).toEqual({ kind: 'reuse', level: 1 })
+      const bytes =
+        res.manifest.lods?.lod1.kind === 'mesh'
+          ? res.sidecars![res.manifest.lods.lod1.artifact]!
+          : res.glb
+      const { scene } = await new GLTFLoader().parseAsync(bytes, '')
+      const dirZ = new Vector3(0, 0, -1).applyAxisAngle(yAxis, rad)
+      const dirX = new Vector3(-1, 0, 0).applyAxisAngle(yAxis, rad)
+      for (let i = 0; i < 9; i++) {
+        const gz = new Vector3(-0.6 + i * 0.15, 0.5, 0).applyAxisAngle(yAxis, rad).add(shift)
+        const gx = new Vector3(0, 0.5, -0.6 + i * 0.15).applyAxisAngle(yAxis, rad).add(shift)
+        expect(new Raycaster(gz, dirZ).intersectObject(scene, true)).toHaveLength(0)
+        expect(new Raycaster(gx, dirX).intersectObject(scene, true)).toHaveLength(0)
+      }
+      if (deg === 10 && subdiv === 1) {
+        // Static GLB reload + runAutoLodPass replay must also keep L-corner open
+        const reloaded = (await new GLTFLoader().parseAsync(res.glb, '')).scene
+        reloaded.updateMatrixWorld(true)
+        const replay = await runAutoLodPass(reloaded, res.glb, { lodPolicy: 'auto' })
+        expect(replay?.lods.lod2).toEqual({ kind: 'reuse', level: 1 })
+      }
+    }
+  }
+
+  // 1b. InstancedMesh L-corner across angles
+  for (const deg of [0, 10, 15]) {
+    const { g, rad, shift } = cornerGeoms(deg, 1)
+    const parts = g.getObjectsByProperty('isMesh', true) as InstanceType<typeof Mesh>[]
+    const im = new InstancedMesh(new BoxGeometry(1, 1, 1), new MeshStandardMaterial(), parts.length)
+    const mat = new Matrix4()
+    const scaleMat = new Matrix4()
+    parts.forEach((p, idx) => {
+      if (!p.geometry.boundingBox) p.geometry.computeBoundingBox()
+      const box = p.geometry.boundingBox!
+      const sz = box.getSize(new Vector3())
+      scaleMat.makeScale(sz.x, sz.y, sz.z)
+      mat.multiplyMatrices(p.matrixWorld, scaleMat)
+      im.setMatrixAt(idx, mat)
+    })
+    im.instanceMatrix.needsUpdate = true
+    const instGroup = new Group()
+    instGroup.add(im)
+    const [, far] = await makeVisualCandidates([im], new Box3().setFromObject(g))
+    expect(far).toMatchObject({ reuse: true, reason: 'sparse' })
+    const instCode = `export function build({ THREE: T }) {
+      const g = new T.Group(); g.rotation.y = ${rad}
+      const dims = []
+      for (const y of [.05, .95]) { dims.push([0, y, -.72, 1.5, .1, .06], [-.72, y, 0, .06, .1, 1.5]) }
+      dims.push([-.72, .5, -.72, .06, 1, .06], [.72, .5, -.72, .06, 1, .06], [-.72, .5, .72, .06, 1, .06])
+      for (let i = 0; i < 9; i++) {
+        dims.push([-.525 + i * .15, .5, -.72, .06, .8, .045], [-.72, .5, -.525 + i * .15, .045, .8, .06])
+      }
+      const im = new T.InstancedMesh(new T.BoxGeometry(1, 1, 1), new T.MeshStandardMaterial(), dims.length)
+      const m = new T.Matrix4()
+      dims.forEach(([x, y, z, w, h, d], idx) => {
+        m.makeScale(w, h, d); m.setPosition(x, y, z); im.setMatrixAt(idx, m)
+      })
+      im.instanceMatrix.needsUpdate = true
+      g.add(im); return g
+    }`
+    const instRes = await compileGeometryScript({ code: instCode, lodPolicy: 'auto' })
+    expect(instRes.manifest.lods?.lod2).toEqual({ kind: 'reuse', level: 1 })
+    const { scene: iScene } = await new GLTFLoader().parseAsync(instRes.glb, '')
+    iScene.updateMatrixWorld(true)
+    const dirZ = new Vector3(0, 0, -1).applyAxisAngle(yAxis, rad)
+    for (let i = 0; i < 9; i++) {
+      const gz = new Vector3(-0.6 + i * 0.15, 0.5, 0).applyAxisAngle(yAxis, rad)
+      expect(new Raycaster(gz, dirZ).intersectObject(iScene, true)).toHaveLength(0)
+      const hz = new Vector3(-0.525 + i * 0.15, 0.5, 0).applyAxisAngle(yAxis, rad)
+      expect(new Raycaster(hz, dirZ).intersectObject(iScene, true)).not.toBeEmpty()
+    }
+  }
+
+  // 1c. Static GLB replay of louvre bench keeps gaps open
+  const benchRes = await compileGeometryScript({
+    code: `export function build({ THREE: T }) {
+      const g = new T.Group(), m = new T.MeshStandardMaterial()
+      for (const x of [-.75, 0, .75]) {
+        for (const z of [-.2, .2]) {
+          const leg = new T.Mesh(new T.CylinderGeometry(.025, .02, .44, 16, 4), m)
+          leg.position.set(x, .22, z); g.add(leg)
+        }
+      }
+      for (let i = 0; i < 18; i++) {
+        const slat = new T.Mesh(new T.CylinderGeometry(.011, .011, 1.8, 12, 2), m)
+        slat.rotation.z = Math.PI / 2; slat.position.set(0, .45, -.24 + (i / 17) * .48); g.add(slat)
+      }
+      return g
+    }`,
+    lodPolicy: 'auto',
+  })
+  const benchLoaded = (await new GLTFLoader().parseAsync(benchRes.glb, '')).scene
+  benchLoaded.updateMatrixWorld(true)
+  const benchReplay = await runAutoLodPass(benchLoaded, benchRes.glb, { lodPolicy: 'auto' })
+  expect(benchReplay?.lods.lod2).toEqual({ kind: 'reuse', level: 1 })
+  expect(mergeGeometries).toBeDefined()
+
+  // 2. Repeated 25 mm vertical slots (0 & 10 deg), single 30 mm slot, and 40 mm circular hole
+  for (const deg of [0, 10]) {
+    const rad = (deg * Math.PI) / 180
+    const slots = Array.from({ length: 11 }, (_, i) => [(i - 5) * 0.15, 0.025, 0.1, 0.9] as const)
+    const slottedCode = `export function build({ THREE: T }) {
+      const s = new T.Shape()
+      s.moveTo(-1.2, 0); s.lineTo(1.2, 0); s.lineTo(1.2, 1); s.lineTo(-1.2, 1); s.closePath()
+      for (const [cx, w, y0, y1] of ${JSON.stringify(slots)}) {
+        const h = new T.Path(); h.moveTo(cx - w / 2, y0); h.lineTo(cx + w / 2, y0)
+        h.lineTo(cx + w / 2, y1); h.lineTo(cx - w / 2, y1); h.closePath(); s.holes.push(h)
+      }
+      const m = new T.Mesh(new T.ExtrudeGeometry(s, { depth: .06, bevelEnabled: false }), new T.MeshStandardMaterial())
+      m.rotation.y = ${rad}; return m
+    }`
+    const res = await compileGeometryScript({ code: slottedCode, lodPolicy: 'auto' })
+    expect(res.manifest.lods?.lod2).toEqual({ kind: 'reuse', level: 1 })
+    const bytes =
+      res.manifest.lods?.lod1.kind === 'mesh'
+        ? res.sidecars![res.manifest.lods.lod1.artifact]!
+        : res.glb
+    const { scene } = await new GLTFLoader().parseAsync(bytes, '')
+    const dir = new Vector3(0, 0, -1).applyAxisAngle(yAxis, rad)
+    for (const [cx] of slots) {
+      for (const y of [0.2, 0.35, 0.5, 0.65, 0.8]) {
+        const o = new Vector3(cx, y, 1).applyAxisAngle(yAxis, rad)
+        expect(new Raycaster(o, dir).intersectObject(scene, true)).toHaveLength(0)
+      }
+      const hit = new Vector3(cx + 0.075, 0.5, 1).applyAxisAngle(yAxis, rad)
+      expect(new Raycaster(hit, dir).intersectObject(scene, true)).not.toBeEmpty()
+    }
+  }
+
+  for (const [kind, extra] of [
+    [
+      'slot30',
+      'const h = new T.Path(); h.moveTo(-.015, .1); h.lineTo(.015, .1); h.lineTo(.015, .9); h.lineTo(-.015, .9); h.closePath(); s.holes.push(h)',
+    ],
+    [
+      'hole40',
+      'const h = new T.Path(); h.absarc(0, .5, .04, 0, Math.PI * 2, true); s.holes.push(h)',
+    ],
+  ] as const) {
+    const res = await compileGeometryScript({
+      code: `export function build({ THREE: T }) {
+        const s = new T.Shape(); s.moveTo(-1.2, 0); s.lineTo(1.2, 0); s.lineTo(1.2, 1); s.lineTo(-1.2, 1); s.closePath()
+        ${extra}
+        return new T.Mesh(new T.ExtrudeGeometry(s, { depth: .06, bevelEnabled: false, curveSegments: 24 }), new T.MeshStandardMaterial())
+      }`,
+      lodPolicy: 'auto',
+    })
+    expect(res.manifest.lods?.lod2, kind).toEqual({ kind: 'reuse', level: 1 })
+  }
+
+  // 3. Solid panel standing ON TOP of 260 mm feet at Y = 5 deg retains 36t solid mesh proxy
+  const panelOnFeet = await compileGeometryScript({
+    code: `export function build({ THREE: T }) {
+      const g = new T.Group(), m = new T.MeshStandardMaterial()
+      g.rotation.y = ${(5 * Math.PI) / 180}
+      const p = new T.Mesh(new T.BoxGeometry(2.4, 1, .06, 3, 3, 3), m); p.position.set(0, .53, 0); g.add(p)
+      for (const x of [-1.1, 1.1]) {
+        const f = new T.Mesh(new T.BoxGeometry(.12, .03, .26), m); f.position.set(x, .015, 0); g.add(f)
+      }
+      return g
+    }`,
+    lodPolicy: 'auto',
+  })
+  expect(panelOnFeet.manifest.lods?.lod2).toMatchObject({ kind: 'mesh' })
 })
