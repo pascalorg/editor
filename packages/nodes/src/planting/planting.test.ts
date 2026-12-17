@@ -204,6 +204,38 @@ describe('planting render and plan adapters', () => {
     expect(plan.placements).toHaveLength(0)
     expect(bedPlants(plan)).toHaveLength(1)
   })
+  test('fallen leaves lie on the soil in any weather, and draw no empty mesh', () => {
+    const plants = [{ habit: 'spike' } as PlantingNode['plants'][number]]
+    const litterHeights = (weather: PlantingNode['weather']) => {
+      const node = bed({ season: 'autumn', weather, plants })
+      const alone = bedPlants(planPlanting(node, FLAT_GROUND, () => false))[0]!.seasonal!
+      // Litter is written last, so it ends the first chunk.
+      return bedPlants(planPlanting(node, FLAT_GROUND))[0]!
+        .seasonal!.position.slice(-alone.position.length)
+        .filter((_, i) => i % 3 === 1)
+    }
+    expect(litterHeights('rain')).toEqual(litterHeights('none'))
+
+    const node = bed({ season: 'autumn' })
+    const building = BuildingNode.parse({ id: 'building_paved', parentId: site.id })
+    const level = LevelNode.parse({ id: 'level_paved', parentId: building.id, level: 0 })
+    const paving = SlabNode.parse({
+      id: 'slab_paved',
+      parentId: level.id,
+      polygon: [
+        [-8, -8],
+        [8, -8],
+        [8, 8],
+        [-8, 8],
+      ],
+      metadata: { flatwork: 'walk' },
+    })
+    const group = buildPlantingGeometry(node, context(node, [building, level, paving]))
+    expect(group.userData.planting.plants).toBe(0)
+    const names = group.children.map((mesh) => mesh.name)
+    expect(names).toContain('planting-season-0')
+    expect(names).not.toContain('planting-plants-0')
+  })
 
   test('the budget counts exactly the triangles each habit writes', () => {
     const plan = planPlanting(bed(), FLAT_GROUND)

@@ -79,14 +79,17 @@ export function buildPlantingGeometry(
         edgingMaterial(node.edging, node.weather),
       )
     const chunks = bedPlants(plan)
-    const plants = chunks.map((data, index) =>
-      add(
-        group,
-        `planting-plants-${index}`,
-        bufferGeometry(data),
-        plantMaterial('plants', node.weather),
-      ),
-    )
+    // A bed of fallen leaves alone may have nothing for this atlas to draw.
+    const plants = chunks
+      .filter((data) => data.index.length)
+      .map((data, index) =>
+        add(
+          group,
+          `planting-plants-${index}`,
+          bufferGeometry(data),
+          plantMaterial('plants', node.weather),
+        ),
+      )
     const seasonal = chunks.flatMap(({ seasonal }, index) =>
       seasonal
         ? [

@@ -81,6 +81,8 @@ function writeLitter(out: PlantWriter, plan: PlantingPlan, count: number) {
   const random = randomStream(node.seed + 977)
   const bounds = plantingBounds(outline)
   const surface = plantingSurfaceHeight(node, outline, ground)
+  // Already flat on the soil, so nothing weighs it down further.
+  out.bow = 0
   const lying = 0.014 + (node.weather === 'snow' ? SNOW_DEPTH : 0)
   for (let i = 0; i < count; i++) {
     const x = bounds.minX + random() * (bounds.maxX - bounds.minX)
