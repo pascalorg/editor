@@ -152,13 +152,29 @@ export function mergeSceneChanges(
           node: patched(entry.node, data),
           ...(nextParentId !== undefined ? { parentId: nextParentId as string } : {}),
         })
-      } else updated.set(id, { ...updated.get(id), ...data } as Partial<AnyNode>)
+      } else {
+        const prev = updated.get(id)
+        if ('parentId' in data && data.parentId !== undefined) {
+          if (typeof prev?.parentId === 'string' && prev.parentId !== data.parentId) {
+            detachCreatedParent(prev.parentId, id)
+          }
+          for (const [parentId, parentEntry] of [...created]) {
+            if (parentId !== data.parentId && childrenOf(parentEntry.node)?.includes(id)) {
+              detachCreatedParent(parentId, id)
+            }
+          }
+        }
+        updated.set(id, { ...prev, ...data } as Partial<AnyNode>)
+      }
     }
     for (const entry of set.create ?? []) created.set(entry.node.id, entry)
     for (const id of set.delete ?? []) {
       if (created.has(id)) {
         dropCreated(id)
         continue
+      }
+      for (const [parentId, parentEntry] of [...created]) {
+        if (childrenOf(parentEntry.node)?.includes(id)) detachCreatedParent(parentId, id)
       }
       updated.delete(id)
       deleted.add(id)

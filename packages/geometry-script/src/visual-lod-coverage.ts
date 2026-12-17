@@ -80,6 +80,12 @@ function forEachDrawnTriangle(
   }
 }
 
+const WORLD_AXES = [
+  new THREE.Vector3(1, 0, 0),
+  new THREE.Vector3(0, 1, 0),
+  new THREE.Vector3(0, 0, 1),
+] as const
+
 function symmetricEigenAxes(
   xx: number,
   xy: number,
@@ -87,7 +93,7 @@ function symmetricEigenAxes(
   yy: number,
   yz: number,
   zz: number,
-): [THREE.Vector3, THREE.Vector3, THREE.Vector3] {
+): { val: number; axis: THREE.Vector3 }[] {
   const a = [
     [xx, xy, xz],
     [xy, yy, yz],
@@ -137,14 +143,15 @@ function symmetricEigenAxes(
       v[row]![q] = s * vp + c * vq
     }
   }
-  return [
-    new THREE.Vector3(v[0]![0]!, v[1]![0]!, v[2]![0]!).normalize(),
-    new THREE.Vector3(v[0]![1]!, v[1]![1]!, v[2]![1]!).normalize(),
-    new THREE.Vector3(v[0]![2]!, v[1]![2]!, v[2]![2]!).normalize(),
-  ]
+  return [0, 1, 2]
+    .map((k) => ({
+      val: Math.max(0, a[k]![k]!),
+      axis: new THREE.Vector3(v[0]![k]!, v[1]![k]!, v[2]![k]!).normalize(),
+    }))
+    .sort((u, w) => u.val - w.val)
 }
 
-// Principal axes of drawn triangles keep rotated thin openwork aligned to its broad face.
+// Area-weighted RMS principal axes detect thin openwork even alongside protruded feet/brackets.
 function thinFaceAxes(meshes: THREE.Mesh[]): [THREE.Vector3, THREE.Vector3] | undefined {
   let totalArea = 0
   let mx = 0
@@ -184,7 +191,7 @@ function thinFaceAxes(meshes: THREE.Mesh[]): [THREE.Vector3, THREE.Vector3] | un
     const cx = (px + qx + rx) / 3
     const cy = (py + qy + ry) / 3
     const cz = (pz + qz + rz) / 3
-    const w = area / 12
+    const w = area / (12 * totalArea)
     xx += w * (px * px + qx * qx + rx * rx + 9 * cx * cx)
     xy += w * (px * py + qx * qy + rx * ry + 9 * cx * cy)
     xz += w * (px * pz + qx * qz + rx * rz + 9 * cx * cz)
@@ -193,73 +200,46 @@ function thinFaceAxes(meshes: THREE.Mesh[]): [THREE.Vector3, THREE.Vector3] | un
     zz += w * (pz * pz + qz * qz + rz * rz + 9 * cz * cz)
   })
 
-  const axes = symmetricEigenAxes(xx, xy, xz, yy, yz, zz)
-  let min0 = Infinity
-  let min1 = Infinity
-  let min2 = Infinity
-  let max0 = -Infinity
-  let max1 = -Infinity
-  let max2 = -Infinity
-  const [ax0, ax1, ax2] = axes
-  forEachDrawnTriangle(meshes, (a, b, c) => {
-    for (const pt of [a, b, c]) {
-      const p0 = pt.dot(ax0)
-      const p1 = pt.dot(ax1)
-      const p2 = pt.dot(ax2)
-      if (p0 < min0) min0 = p0
-      if (p0 > max0) max0 = p0
-      if (p1 < min1) min1 = p1
-      if (p1 > max1) max1 = p1
-      if (p2 < min2) min2 = p2
-      if (p2 > max2) max2 = p2
-    }
-  })
-  const ranked = [
-    { axis: ax0, span: max0 - min0 },
-    { axis: ax1, span: max1 - min1 },
-    { axis: ax2, span: max2 - min2 },
-  ].sort((u, v) => u.span - v.span)
-  if (4 * ranked[0]!.span < ranked[1]!.span) return [ranked[2]!.axis, ranked[1]!.axis]
+  const ranked = symmetricEigenAxes(xx, xy, xz, yy, yz, zz)
+  if (16 * ranked[0]!.val < ranked[1]!.val) return [ranked[2]!.axis, ranked[1]!.axis]
 }
 
 const R2_JX = 0.7548776662466927
 const R2_JY = 0.5698402909980532
 
-function thinOccupancyCovered(
+function boxFaceRect(
+  uAxis: THREE.Vector3,
+  vAxis: THREE.Vector3,
+  box: THREE.Box3,
+): [number, number, number, number] {
+  let bu0 = Infinity
+  let bv0 = Infinity
+  let bu1 = -Infinity
+  let bv1 = -Infinity
+  for (let corner = 0; corner < 8; corner++) {
+    _corner.set(
+      corner & 1 ? box.max.x : box.min.x,
+      corner & 2 ? box.max.y : box.min.y,
+      corner & 4 ? box.max.z : box.min.z,
+    )
+    const u = _corner.dot(uAxis)
+    const v = _corner.dot(vAxis)
+    if (u < bu0) bu0 = u
+    if (u > bu1) bu1 = u
+    if (v < bv0) bv0 = v
+    if (v > bv1) bv1 = v
+  }
+  return [bu0, bv0, bu1, bv1]
+}
+
+function boxFaceCovered(
   uAxis: THREE.Vector3,
   vAxis: THREE.Vector3,
   meshes: THREE.Mesh[],
-  boxes: THREE.Box3[],
+  box: THREE.Box3,
+  minRatio = 0.85,
 ): boolean {
-  let minU = Infinity
-  let minV = Infinity
-  let maxU = -Infinity
-  let maxV = -Infinity
-  const boxRects: [number, number, number, number][] = []
-  for (const box of boxes) {
-    let bu0 = Infinity
-    let bv0 = Infinity
-    let bu1 = -Infinity
-    let bv1 = -Infinity
-    for (let corner = 0; corner < 8; corner++) {
-      _corner.set(
-        corner & 1 ? box.max.x : box.min.x,
-        corner & 2 ? box.max.y : box.min.y,
-        corner & 4 ? box.max.z : box.min.z,
-      )
-      const u = _corner.dot(uAxis)
-      const v = _corner.dot(vAxis)
-      if (u < bu0) bu0 = u
-      if (u > bu1) bu1 = u
-      if (v < bv0) bv0 = v
-      if (v > bv1) bv1 = v
-    }
-    minU = Math.min(minU, bu0)
-    minV = Math.min(minV, bv0)
-    maxU = Math.max(maxU, bu1)
-    maxV = Math.max(maxV, bv1)
-    boxRects.push([bu0, bv0, bu1, bv1])
-  }
+  const [minU, minV, maxU, maxV] = boxFaceRect(uAxis, vAxis, box)
   const spanU = maxU - minU
   const spanV = maxV - minV
   if (spanU <= 1e-6 || spanV <= 1e-6) return true
@@ -268,42 +248,34 @@ function thinOccupancyCovered(
   const rows = Math.min(64, Math.max(16, Math.round(64 * (spanV / maxSpan))))
   const cellU = spanU / cols
   const cellV = spanV / rows
-  const boxEpsU = cellU * 1e-4
-  const boxEpsV = cellV * 1e-4
-
   const totalCells = cols * rows
   const sampleU = new Float64Array(totalCells)
   const sampleV = new Float64Array(totalCells)
-  const inProxy = new Uint8Array(totalCells)
-  let proxyCells = 0
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
       const idx = r * cols + c
       const k = idx + 1
-      const jx = (0.5 + k * R2_JX) % 1
-      const jy = (0.5 + k * R2_JY) % 1
-      const u = minU + (c + jx) * cellU
-      const v = minV + (r + jy) * cellV
-      sampleU[idx] = u
-      sampleV[idx] = v
-      if (
-        boxRects.some(
-          ([u0, v0, u1, v1]) =>
-            u >= u0 - boxEpsU && u <= u1 + boxEpsU && v >= v0 - boxEpsV && v <= v1 + boxEpsV,
-        )
-      ) {
-        inProxy[idx] = 1
-        proxyCells++
-      }
+      sampleU[idx] = minU + (c + ((0.5 + k * R2_JX) % 1)) * cellU
+      sampleV[idx] = minV + (r + ((0.5 + k * R2_JY) % 1)) * cellV
     }
   }
-  if (proxyCells === 0) return true
 
   const covered = new Uint8Array(totalCells)
-  let coveredInProxy = 0
-  const minRequired = Math.ceil(proxyCells * 0.7)
+  let coveredCount = 0
+  const minRequired = Math.ceil(totalCells * minRatio)
+  const boxEps = 1e-4
 
   forEachDrawnTriangle(meshes, (a, b, c) => {
+    if (
+      Math.max(a.x, b.x, c.x) < box.min.x - boxEps ||
+      Math.min(a.x, b.x, c.x) > box.max.x + boxEps ||
+      Math.max(a.y, b.y, c.y) < box.min.y - boxEps ||
+      Math.min(a.y, b.y, c.y) > box.max.y + boxEps ||
+      Math.max(a.z, b.z, c.z) < box.min.z - boxEps ||
+      Math.min(a.z, b.z, c.z) > box.max.z + boxEps
+    ) {
+      return false
+    }
     const u0 = a.dot(uAxis)
     const v0 = a.dot(vAxis)
     const u1 = b.dot(uAxis)
@@ -312,28 +284,54 @@ function thinOccupancyCovered(
     const v2 = c.dot(vAxis)
     const cross2d = (u1 - u0) * (v2 - v0) - (v1 - v0) * (u2 - u0)
     if (Math.abs(cross2d) <= 1e-10) return false
-    const cMin = Math.max(0, Math.floor((Math.min(u0, u1, u2) - minU) / cellU))
-    const cMax = Math.min(cols - 1, Math.floor((Math.max(u0, u1, u2) - minU) / cellU))
-    const rMin = Math.max(0, Math.floor((Math.min(v0, v1, v2) - minV) / cellV))
-    const rMax = Math.min(rows - 1, Math.floor((Math.max(v0, v1, v2) - minV) / cellV))
+    const tMinU = Math.min(u0, u1, u2)
+    const tMaxU = Math.max(u0, u1, u2)
+    const tMinV = Math.min(v0, v1, v2)
+    const tMaxV = Math.max(v0, v1, v2)
+    if (tMaxU < minU || tMinU > maxU || tMaxV < minV || tMinV > maxV) return false
+    const cMin = Math.max(0, Math.floor((tMinU - minU) / cellU))
+    const cMax = Math.min(cols - 1, Math.floor((tMaxU - minU) / cellU))
+    const rMin = Math.max(0, Math.floor((tMinV - minV) / cellV))
+    const rMax = Math.min(rows - 1, Math.floor((tMaxV - minV) / cellV))
     const tol = Math.abs(cross2d) * 1e-6
     for (let r = rMin; r <= rMax; r++) {
       for (let col = cMin; col <= cMax; col++) {
         const idx = r * cols + col
-        if (covered[idx] || !inProxy[idx]) continue
+        if (covered[idx]) continue
         if (triangleIntersectsCell(u0, v0, u1, v1, u2, v2, sampleU[idx]!, sampleV[idx]!, tol)) {
           covered[idx] = 1
-          coveredInProxy++
-          if (coveredInProxy >= minRequired) return true
+          coveredCount++
+          if (coveredCount >= minRequired) return true
         }
       }
     }
     return false
   })
-  return coveredInProxy >= minRequired
+  return coveredCount >= minRequired
 }
 
-function hasCoverage(meshes: THREE.Mesh[], boxes: THREE.Box3[]) {
+function thinBoxesCovered(
+  uAxis: THREE.Vector3,
+  vAxis: THREE.Vector3,
+  meshes: THREE.Mesh[],
+  boxes: THREE.Box3[],
+): boolean {
+  const areas = boxes.map((box) => {
+    const [u0, v0, u1, v1] = boxFaceRect(uAxis, vAxis, box)
+    return Math.max(0, u1 - u0) * Math.max(0, v1 - v0)
+  })
+  const totalArea = areas.reduce((sum, area) => sum + area, 0)
+  return boxes.every((box, i) => {
+    if (totalArea > 1e-12 && areas[i]! < totalArea * 0.1) return true
+    return boxFaceCovered(uAxis, vAxis, meshes, box, 0.85)
+  })
+}
+
+function hasCoverage(
+  meshes: THREE.Mesh[],
+  boxes: THREE.Box3[],
+  boxPieceCounts?: readonly number[],
+) {
   let proxyArea = 0
   for (const box of boxes) {
     const { x, y, z } = box.getSize(_a)
@@ -347,10 +345,31 @@ function hasCoverage(meshes: THREE.Mesh[], boxes: THREE.Box3[]) {
   })
   if (area < minArea) return false
   const faceAxes = thinFaceAxes(meshes)
-  return faceAxes ? thinOccupancyCovered(faceAxes[0], faceAxes[1], meshes, boxes) : true
+  if (faceAxes) return thinBoxesCovered(faceAxes[0], faceAxes[1], meshes, boxes)
+  if (boxPieceCounts) {
+    for (let i = 0; i < boxes.length; i++) {
+      if ((boxPieceCounts[i] ?? 0) < 3) continue
+      const box = boxes[i]!
+      const { x, y, z } = box.getSize(_a)
+      const ranked = [
+        { axis: WORLD_AXES[0], span: x },
+        { axis: WORLD_AXES[1], span: y },
+        { axis: WORLD_AXES[2], span: z },
+      ].sort((u, v) => u.span - v.span)
+      if (4 * ranked[0]!.span < ranked[1]!.span) {
+        if (!boxFaceCovered(ranked[2]!.axis, ranked[1]!.axis, meshes, box, 0.85)) return false
+      }
+    }
+  }
+  return true
 }
 
-export function proxyReuseReason(meshes: THREE.Mesh[], size: THREE.Vector3, boxes: THREE.Box3[]) {
+export function proxyReuseReason(
+  meshes: THREE.Mesh[],
+  size: THREE.Vector3,
+  boxes: THREE.Box3[],
+  boxPieceCounts?: readonly number[],
+) {
   const hasTransparent = meshes.some((mesh) => {
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
     return mats.some((m) =>
@@ -370,5 +389,5 @@ export function proxyReuseReason(meshes: THREE.Mesh[], size: THREE.Vector3, boxe
     meshes.reduce((n, mesh) => n + drawnTriangleCount(mesh), 0) <= 600
   )
     return 'sparse'
-  if (!hasCoverage(meshes, boxes)) return 'sparse'
+  if (!hasCoverage(meshes, boxes, boxPieceCounts)) return 'sparse'
 }

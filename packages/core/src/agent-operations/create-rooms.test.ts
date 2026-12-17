@@ -276,6 +276,31 @@ test('explicit parentId: null detach removes child from newly created parent chi
   expect(Boolean(afterMergedDelete.level_c)).toBe(Boolean(afterSequentialDelete.level_c))
 })
 
+test('explicit parentId: null detach removes an existing child from a newly created parent children list', () => {
+  const initial = {
+    level_c: LevelNode.parse({ id: 'level_c', parentId: null }),
+  }
+  const set1: SceneChanges = {
+    create: [{ node: BuildingNode.parse({ id: 'building_q', children: ['level_c'] }) }],
+    update: [{ id: 'level_c', data: { parentId: 'building_q' } }],
+  }
+  const set2: SceneChanges = { update: [{ id: 'level_c', data: { parentId: null } }] }
+
+  const sequentialAfter = applySceneChanges(applySceneChanges(initial, set1), set2)
+  const mergedAfter = applySceneChanges(initial, mergeSceneChanges([set1, set2]))
+
+  expect((mergedAfter.building_q as BuildingNode).children).toEqual([])
+  expect((mergedAfter.building_q as BuildingNode).children).toEqual(
+    (sequentialAfter.building_q as BuildingNode).children,
+  )
+  expect(mergedAfter.level_c!.parentId).toBeNull()
+
+  const afterMergedDelete = applySceneChanges(mergedAfter, { delete: ['building_q'] })
+  const afterSequentialDelete = applySceneChanges(sequentialAfter, { delete: ['building_q'] })
+  expect(Boolean(afterMergedDelete.level_c)).toBe(true)
+  expect(Boolean(afterMergedDelete.level_c)).toBe(Boolean(afterSequentialDelete.level_c))
+})
+
 test('intervening parallel room within 20 cm does not hijack split wallIds or foundationWallIds', () => {
   const runtime = host()
   runtime.getNodes()[level.id] = LevelNode.parse({ ...level, level: -1, baseElevation: -3 })

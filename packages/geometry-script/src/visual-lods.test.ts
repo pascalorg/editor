@@ -636,6 +636,168 @@ test('rotated 60 mm picket balustrades and periodic horizontal louvers stay open
   }
 })
 
+test('postless louvers, 15-deg tilted louvers, 260 mm-foot pickets, and L-corner balustrades stay open at LOD2', async () => {
+  const yAxis = new Vector3(0, 1, 0)
+  for (const deg of [0, 5]) {
+    for (const subdiv of [1, 4]) {
+      const rad = (deg * Math.PI) / 180
+      const rotLine = deg ? `group.rotation.y = ${rad}` : ''
+
+      // 1. 60/100 mm horizontal louvers WITHOUT side posts (mounted at y=0..0.96 -> y+0.02 shift)
+      const postlessCode = `export function build({ THREE: T }) {
+        const group = new T.Group(); ${rotLine}
+        const m = new T.MeshStandardMaterial()
+        for (let i = 0; i < 10; i++) {
+          const b = new T.Mesh(new T.BoxGeometry(2.4, .06, .045, ${subdiv}, ${subdiv}, ${subdiv}), m)
+          b.position.y = .05 + .1 * i
+          group.add(b)
+        }
+        return group
+      }`
+      const postlessRes = await compileGeometryScript({ code: postlessCode, lodPolicy: 'auto' })
+      expect(postlessRes.manifest.lods?.lod2).toEqual({ kind: 'reuse', level: 1 })
+      const pBytes =
+        postlessRes.manifest.lods?.lod1.kind === 'mesh'
+          ? postlessRes.sidecars![postlessRes.manifest.lods.lod1.artifact]!
+          : postlessRes.glb
+      const { scene: pScene } = await new GLTFLoader().parseAsync(pBytes, '')
+      const dir = new Vector3(0, 0, -1).applyAxisAngle(yAxis, rad)
+      for (let i = 0; i < 9; i++) {
+        const origin = new Vector3(0, 0.08 + i * 0.1, 1).applyAxisAngle(yAxis, rad)
+        expect(new Raycaster(origin, dir).intersectObject(pScene, true)).toHaveLength(0)
+      }
+      for (let i = 0; i < 10; i++) {
+        const hitOrigin = new Vector3(0, 0.03 + i * 0.1, 1).applyAxisAngle(yAxis, rad)
+        expect(new Raycaster(hitOrigin, dir).intersectObject(pScene, true)).not.toBeEmpty()
+      }
+
+      // 2. 60/100 mm louvers WITH posts, blades tilted 15 deg around X
+      const tiltRad = (15 * Math.PI) / 180
+      const tiltCode = `export function build({ THREE: T }) {
+        const group = new T.Group(); ${rotLine}
+        const m = new T.MeshStandardMaterial()
+        for (const x of [-1.17, 1.17]) {
+          const p = new T.Mesh(new T.BoxGeometry(.06, 1, .06, ${subdiv}, ${subdiv}, ${subdiv}), m)
+          p.position.set(x, .5, 0)
+          group.add(p)
+        }
+        for (let i = 0; i < 10; i++) {
+          const b = new T.Mesh(new T.BoxGeometry(2.4, .06, .045, ${subdiv}, ${subdiv}, ${subdiv}), m)
+          b.position.y = .05 + .1 * i
+          b.rotation.x = ${tiltRad}
+          group.add(b)
+        }
+        return group
+      }`
+      const tiltRes = await compileGeometryScript({ code: tiltCode, lodPolicy: 'auto' })
+      expect(tiltRes.manifest.lods?.lod2).toEqual({ kind: 'reuse', level: 1 })
+      const tBytes =
+        tiltRes.manifest.lods?.lod1.kind === 'mesh'
+          ? tiltRes.sidecars![tiltRes.manifest.lods.lod1.artifact]!
+          : tiltRes.glb
+      const { scene: tScene } = await new GLTFLoader().parseAsync(tBytes, '')
+      for (let i = 0; i < 9; i++) {
+        const origin = new Vector3(0, 0.1 + i * 0.1, 1).applyAxisAngle(yAxis, rad)
+        expect(new Raycaster(origin, dir).intersectObject(tScene, true)).toHaveLength(0)
+      }
+      for (let i = 0; i < 10; i++) {
+        const hitOrigin = new Vector3(0, 0.05 + i * 0.1, 1).applyAxisAngle(yAxis, rad)
+        expect(new Raycaster(hitOrigin, dir).intersectObject(tScene, true)).not.toBeEmpty()
+      }
+
+      // 3. 60 mm pickets WITH two 260 mm-deep feet
+      const feetCode = `export function build({ THREE: T }) {
+        const group = new T.Group(); ${rotLine}
+        const m = new T.MeshStandardMaterial()
+        function bar(x, y, z, w, h, d) {
+          const mesh = new T.Mesh(new T.BoxGeometry(w, h, d, ${subdiv}, ${subdiv}, ${subdiv}), m)
+          mesh.position.set(x, y, z)
+          group.add(mesh)
+        }
+        for (const y of [.05, .95]) bar(0, y, 0, 2.4, .1, .06)
+        for (let i = 0; i < 16; i++) bar((i - 7.5) * .15, .5, 0, .06, .8, .045)
+        for (const x of [-1.1, 1.1]) bar(x, .015, 0, .12, .03, .26)
+        return group
+      }`
+      const feetRes = await compileGeometryScript({ code: feetCode, lodPolicy: 'auto' })
+      expect(feetRes.manifest.lods?.lod2).toEqual({ kind: 'reuse', level: 1 })
+      const fBytes =
+        feetRes.manifest.lods?.lod1.kind === 'mesh'
+          ? feetRes.sidecars![feetRes.manifest.lods.lod1.artifact]!
+          : feetRes.glb
+      const { scene: fScene } = await new GLTFLoader().parseAsync(fBytes, '')
+      for (let i = 0; i < 15; i++) {
+        const origin = new Vector3((i - 7) * 0.15, 0.5, 1).applyAxisAngle(yAxis, rad)
+        expect(new Raycaster(origin, dir).intersectObject(fScene, true)).toHaveLength(0)
+      }
+      for (let i = 0; i < 16; i++) {
+        const hitOrigin = new Vector3((i - 7.5) * 0.15, 0.5, 1).applyAxisAngle(yAxis, rad)
+        expect(new Raycaster(hitOrigin, dir).intersectObject(fScene, true)).not.toBeEmpty()
+      }
+    }
+  }
+
+  // 4. L-shaped corner balustrade (60 mm pickets along both wings)
+  const cornerCode = `export function build({ THREE: T }) {
+    const group = new T.Group()
+    const m = new T.MeshStandardMaterial()
+    function bar(x, y, z, w, h, d) {
+      const mesh = new T.Mesh(new T.BoxGeometry(w, h, d), m)
+      mesh.position.set(x, y, z)
+      group.add(mesh)
+    }
+    for (const y of [.05, .95]) {
+      bar(0, y, -.72, 1.5, .1, .06)
+      bar(-.72, y, 0, .06, .1, 1.5)
+    }
+    bar(-.72, .5, -.72, .06, 1, .06)
+    bar(.72, .5, -.72, .06, 1, .06)
+    bar(-.72, .5, .72, .06, 1, .06)
+    for (let i = 0; i < 9; i++) {
+      bar(-.525 + i * .15, .5, -.72, .06, .8, .045)
+      bar(-.72, .5, -.525 + i * .15, .045, .8, .06)
+    }
+    return group
+  }`
+  const cornerRes = await compileGeometryScript({ code: cornerCode, lodPolicy: 'auto' })
+  expect(cornerRes.manifest.lods?.lod2).toEqual({ kind: 'reuse', level: 1 })
+  const cBytes =
+    cornerRes.manifest.lods?.lod1.kind === 'mesh'
+      ? cornerRes.sidecars![cornerRes.manifest.lods.lod1.artifact]!
+      : cornerRes.glb
+  const { scene: cScene } = await new GLTFLoader().parseAsync(cBytes, '')
+  for (let i = 0; i < 9; i++) {
+    expect(
+      new Raycaster(new Vector3(-0.6 + i * 0.15, 0.5, 0), new Vector3(0, 0, -1)).intersectObject(
+        cScene,
+        true,
+      ),
+    ).toHaveLength(0)
+    expect(
+      new Raycaster(new Vector3(0, 0.5, -0.6 + i * 0.15), new Vector3(-1, 0, 0)).intersectObject(
+        cScene,
+        true,
+      ),
+    ).toHaveLength(0)
+  }
+
+  // 5. Solid panel with 260 mm-deep feet retains solid far mesh proxy
+  const solidFeetRes = await compileGeometryScript({
+    code: `export function build({ THREE: T }) {
+      const g = new T.Group(), m = new T.MeshStandardMaterial()
+      const panel = new T.Mesh(new T.BoxGeometry(2.4, 1, .06, 3, 3, 3), m)
+      panel.position.set(0, .5, 0); g.add(panel)
+      for (const x of [-1.1, 1.1]) {
+        const foot = new T.Mesh(new T.BoxGeometry(.12, .03, .26), m)
+        foot.position.set(x, .015, 0); g.add(foot)
+      }
+      return g
+    }`,
+    lodPolicy: 'auto',
+  })
+  expect(solidFeetRes.manifest.lods?.lod2.kind).toBe('mesh')
+})
+
 test('a solid furniture panel below 4 m and 600 triangles still gets a box proxy', async () => {
   const result = await compileGeometryScript({
     code: `export function build({ THREE: T }) {

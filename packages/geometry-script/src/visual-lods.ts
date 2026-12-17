@@ -617,6 +617,7 @@ export async function makeVisualCandidates(
   }
   const ordered = pieces.sort((a, b) => volume(b.box) - volume(a.box))
   const boxes = ordered.slice(0, 4).map((p) => p.box.clone())
+  const boxPieceCounts = boxes.map(() => 1)
   for (const piece of ordered.slice(4)) {
     let best = 0,
       delta = Infinity
@@ -628,8 +629,9 @@ export async function makeVisualCandidates(
       }
     })
     boxes[best]!.union(piece.box)
+    boxPieceCounts[best]!++
   }
-  const reason = proxyReuseReason(meshes, size, boxes)
+  const reason = proxyReuseReason(meshes, size, boxes, boxPieceCounts)
   if (reason) {
     return [
       { root: mid, slots: [...slots] },
