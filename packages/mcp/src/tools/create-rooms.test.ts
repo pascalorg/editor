@@ -1,0 +1,82 @@
+import { expect, test } from 'bun:test'
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
+import type { AnyNode } from '@pascal-app/core/schema'
+import { kitchen, living, splitRoomBatch } from '../../../../fixtures/split-room'
+import { SceneBridge } from '../bridge/scene-bridge'
+import { createPascalMcpServer } from '../server'
+
+// Compare authored and derived geometry in the same frame, independent of minted ids.
+function geometry(bridge: SceneBridge) {
+  const nodes: Record<string, AnyNode> = bridge.getNodes()
+  const shapes: string[] = []
+  for (const node of Object.values(nodes)) {
+    if (node.parentId) expect(nodes[node.parentId]).toBeDefined()
+    const { type } = node
+    if (type === 'wall') {
+      shapes.push(JSON.stringify([type, node.start, node.end, node.height, node.thickness]))
+    } else if (type === 'door' || type === 'window') {
+      const wall = nodes[node.parentId!]
+      if (wall?.type !== 'wall') throw Error('Missing opening host')
+      expect(wall.children).toContain(node.id)
+      shapes.push(
+        JSON.stringify([
+          type,
+          wall.start,
+          wall.end,
+          node.position,
+          node.rotation,
+          node.width,
+          node.height,
+        ]),
+      )
+    } else if (type === 'zone' || type === 'slab' || type === 'ceiling') {
+      shapes.push(JSON.stringify([type, node.polygon, node.holes]))
+    }
+  }
+  return shapes.sort()
+}
+
+for (const policy of ['stop', 'skip'] as const) {
+  test(`create_rooms splits a wall with two openings in one undo step (${policy})`, async () => {
+    const bridge = new SceneBridge()
+    bridge.setScene({}, [])
+    bridge.loadDefault()
+    const server = createPascalMcpServer({ bridge })
+    const [srv, cli] = InMemoryTransport.createLinkedPair()
+    const client = new Client({ name: 'split-room', version: '1' })
+    await Promise.all([server.connect(srv), client.connect(cli)])
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const response = await client.callTool({ name, arguments: args })
+      expect(response.isError, JSON.stringify(response.content)).toBeFalsy()
+      return response.structuredContent as Record<string, unknown>
+    }
+    try {
+      const levelId = Object.values(bridge.getNodes()).find((n) => n.type === 'level')!.id
+      const before = bridge.exportJSON()
+      const result = await call('create_rooms', { levelId, ...splitRoomBatch(policy) })
+      expect(result).toMatchObject({
+        count: 2,
+        rooms: [
+          { doorIds: [expect.any(String)], windowIds: [expect.any(String)] },
+          { windowIds: [expect.any(String)] },
+        ],
+      })
+      if (policy === 'skip')
+        expect(result.skipped).toMatchObject([{ index: 2, code: 'room_named_by_person' }])
+      for (const { wallIds } of result.rooms as { wallIds: string[] }[]) {
+        expect(wallIds).toHaveLength(4)
+        for (const id of wallIds)
+          expect(await call('get_node', { id })).toMatchObject({ node: { id, type: 'wall' } })
+      }
+      expect(bridge.validateScene().valid).toBe(true)
+      const batch = geometry(bridge)
+      expect(await call('undo', { steps: 1 })).toMatchObject({ undone: 1 })
+      expect(bridge.exportJSON()).toEqual(before)
+      for (const room of [living, kitchen]) await call('create_room', { levelId, ...room })
+      expect(batch).toEqual(geometry(bridge))
+    } finally {
+      await client.close()
+      await server.close()
+    }
+  })
+}

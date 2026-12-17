@@ -81,6 +81,32 @@ export function applySceneChanges(
   ])
 }
 
+type Creation = NonNullable<SceneChanges['create']>[number]
+
+// Folding a reparent into a create can leave an opening ahead of its new wall. Defer only
+// blocked entries, releasing siblings in insertion order as soon as their parent is emitted.
+function parentFirst(pending: Map<string, Creation>) {
+  const stack = [...pending.values()].reverse()
+  const waiting = new Map<string, Creation[]>()
+  const ordered: Creation[] = []
+  while (stack.length) {
+    const entry = stack.pop()!
+    const parent = entry.parentId ?? entry.node.parentId
+    if (parent && pending.has(parent)) {
+      const siblings = waiting.get(parent) ?? []
+      siblings.push(entry)
+      waiting.set(parent, siblings)
+      continue
+    }
+    ordered.push(entry)
+    pending.delete(entry.node.id)
+    const children = waiting.get(entry.node.id)
+    if (children) for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]!)
+  }
+  // Preserve malformed cycles in input order for the host to diagnose.
+  return pending.size ? ordered.concat([...pending.values()]) : ordered
+}
+
 /**
  * Several operations' changes, in order, as one set that lands the scene where applying them one
  * by one does — whether a surface applies creates, updates or deletes first: a batch is one undo
@@ -90,7 +116,7 @@ export function applySceneChanges(
 export function mergeSceneChanges(
   sets: readonly SceneChanges[],
 ): Required<Omit<SceneChanges, 'materials'>> & Pick<SceneChanges, 'materials'> {
-  const created = new Map<string, { node: AnyNode; parentId?: string }>()
+  const created = new Map<string, Creation>()
   const updated = new Map<string, Partial<AnyNode>>()
   const deleted = new Set<string>()
   const collections: Record<string, Collection | null> = {}
@@ -123,8 +149,7 @@ export function mergeSceneChanges(
     }
   }
   return {
-    ...(materials.size ? { materials: [...materials.values()] } : {}),
-    create: [...created.values()],
+    create: parentFirst(created),
     update: [...updated].map(([id, data]) => ({ id, data })),
     delete: [...deleted],
     collections,

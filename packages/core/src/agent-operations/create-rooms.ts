@@ -9,9 +9,13 @@ import {
   derivedSurfaces,
   roomDoorUpdates,
   roomLevel,
+  roomWallIds,
+  wallsAlong,
+  wallsOn,
 } from './create-room'
 import type { LevelTargetInput } from './level-target'
-import type { AgentOperation, SceneChanges } from './types'
+import type { Vec2 } from './plan-geometry'
+import type { AgentOperation, SceneChanges, SceneNodes } from './types'
 
 export type CreateRoomsInput = LevelTargetInput & {
   rooms: Omit<CreateRoomInput, keyof LevelTargetInput>[]
@@ -22,7 +26,11 @@ export const createRooms: AgentOperation<CreateRoomsInput> = (nodes, input, cont
   const level = roomLevel(nodes, input, context)
   let workingNodes = nodes
   const sets: SceneChanges[] = []
-  const summaries: ReturnType<typeof createRoom>['result'][] = []
+  const plans: {
+    result: ReturnType<typeof createRoom>['result']
+    polygon: Vec2[]
+    foundations: WallNode[]
+  }[] = []
   const skipped: { index: number; name: string; code: string; message: string }[] = []
   const pendingRoomIds = new Set<string>()
   for (const [index, room] of input.rooms.entries()) {
@@ -39,10 +47,33 @@ export const createRooms: AgentOperation<CreateRoomsInput> = (nodes, input, cont
     if (!room.outdoor) pendingRoomIds.add(result.zoneId)
     workingNodes = next
     sets.push(changes)
-    summaries.push(result)
+    // A rename can reuse a zone with a different starting corner. Keep each successful
+    // request's own edges, even when two requests name the same zone.
+    const foundations = (result.construction?.foundationWallIds ?? [])
+      .map((id) => next[id])
+      .filter((wall): wall is WallNode => isNode(wall, WallNode))
+    plans.push({ result, polygon: room.polygon as Vec2[], foundations })
   }
 
-  const report = (rooms: typeof summaries) => ({
+  const summariesAt = (scene: SceneNodes) => {
+    const walls = wallsOn(scene, level.id)
+    return plans.map(({ result, polygon, foundations }) => {
+      const room = { ...result, wallIds: roomWallIds(walls, polygon) }
+      if (result.construction) {
+        // A foundation receipt lists every segment raised, including both halves of a split.
+        const ids = foundations.flatMap((wall) =>
+          scene[wall.id]
+            ? [wall.id]
+            : wallsAlong(walls, wall.start, wall.end)
+                .filter((part) => part.assembly)
+                .map((part) => part.id),
+        )
+        room.construction = { ...result.construction, foundationWallIds: [...new Set(ids)] }
+      }
+      return room
+    })
+  }
+  const report = (rooms: ReturnType<typeof summariesAt>) => ({
     ok: true,
     levelId: level.id,
     count: rooms.length,
@@ -55,9 +86,10 @@ export const createRooms: AgentOperation<CreateRoomsInput> = (nodes, input, cont
     changes.create.flatMap(({ node }) => (isNode(node, WallNode) ? [node.id] : [])),
   )
   return {
-    result: report(summaries),
+    result: report(summariesAt(workingNodes)),
     changes,
     afterReconcile(derived) {
+      const summaries = summariesAt(derived)
       const zones = summaries
         .map(({ zoneId }) => derived[zoneId])
         .filter((zone): zone is ZoneNode => isNode(zone, ZoneNode) && zone.hasCeiling !== false)

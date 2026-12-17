@@ -1,10 +1,12 @@
 import { expect, mock, spyOn, test } from 'bun:test'
 import { z } from 'zod'
+import { kitchen, living, splitRoomBatch } from '../../../../fixtures/split-room'
 import { AGENT_TOOL_CONTRACTS } from '../agent-tools'
 import * as structureReconcile from '../lib/structure-reconcile'
 import { reconcileSceneStructure } from '../lib/structure-reconcile'
 import { type AnyNode, BuildingNode, generateId, LevelNode } from '../schema'
 import { withIdAllocator } from '../schema/base'
+import { mergeSceneChanges } from './apply-changes'
 import { AGENT_OPERATIONS, applyAgentOutcome, applySceneChanges, type SceneChanges } from './index'
 
 function room(name: string, x: number, z: number) {
@@ -145,6 +147,89 @@ test('one reconciliation plus any door updates yields the same floor and room re
 
 test('a host writing into the same node map preserves the original shared door facings', () => {
   expect(build(true, true)).toEqual(build(false))
+})
+
+for (const policy of ['stop', 'skip'] as const) {
+  test(`a T-junction creates replacement walls before their openings (${policy})`, () => {
+    const runtime = host()
+    const outcome = AGENT_OPERATIONS.create_rooms(
+      runtime.getNodes(),
+      splitRoomBatch(policy),
+      context,
+    )
+    const available = new Set(Object.keys(runtime.getNodes()))
+    for (const { node, parentId } of outcome.changes!.create!) {
+      expect(available.has(parentId ?? node.parentId!)).toBe(true)
+      available.add(node.id)
+    }
+    const settled = applyAgentOutcome(outcome, runtime)
+    for (const { rooms } of [outcome.result, settled]) {
+      const [first, second] = rooms as { wallIds: string[] }[]
+      expect(first!.wallIds).toHaveLength(4)
+      expect(second!.wallIds).toHaveLength(4)
+      for (const id of [...first!.wallIds, ...second!.wallIds])
+        expect(runtime.getNodes()[id]?.type).toBe('wall')
+      expect(runtime.getNodes()[first!.wallIds[2]!]).toMatchObject({ start: [6, 4], end: [3, 4] })
+      expect(runtime.getNodes()[second!.wallIds[0]!]).toMatchObject({ start: [3, 4], end: [0, 4] })
+    }
+  })
+}
+
+test('a split foundation keeps both segments, and each rename keeps its own input edge order', () => {
+  const runtime = host()
+  runtime.getNodes()[level.id] = LevelNode.parse({ ...level, level: -1, baseElevation: -3 })
+  const polygon = [...living.polygon.slice(2), ...living.polygon.slice(0, 2)]
+  const rooms = [
+    living,
+    { name: 'Lounge', polygon, rename: true },
+    kitchen,
+    {
+      ...room('Patio', 6, 0),
+      outdoor: true,
+    },
+  ]
+  const outcome = AGENT_OPERATIONS.create_rooms(runtime.getNodes(), { rooms }, context)
+  const settled = applyAgentOutcome(outcome, runtime)
+  for (const result of [outcome.result, settled]) {
+    const [first, rename, neighbour, patio] = result.rooms as {
+      zoneId: string
+      wallIds: (string | null)[]
+      construction?: { foundationWallIds: string[] }
+    }[]
+    const edges = first!.wallIds
+    expect(rename!.zoneId).toBe(first!.zoneId)
+    expect(rename!.wallIds).toEqual([...edges.slice(2), ...edges.slice(0, 2)])
+    expect(patio!.wallIds).toEqual([null, null, null, edges[1]!])
+    const ids = first!.construction!.foundationWallIds
+    expect(ids).toHaveLength(5)
+    expect(new Set<string | null>(ids)).toEqual(new Set([...edges, neighbour!.wallIds[0]!]))
+    for (const id of ids)
+      expect(runtime.getNodes()[id]).toMatchObject({ type: 'wall', assembly: expect.anything() })
+  }
+})
+
+test('merged creates preserve sibling order and retain malformed cycles without looping', () => {
+  const entry = (id: string, parentId?: string) => ({ node: LevelNode.parse({ id, parentId }) })
+  const { create } = mergeSceneChanges([
+    {
+      create: [
+        entry('level_first', 'level_parent'),
+        entry('level_other'),
+        entry('level_parent'),
+        entry('level_last', 'level_parent'),
+        entry('level_a', 'level_b'),
+        entry('level_b', 'level_a'),
+      ],
+    },
+  ])
+  expect(create.map(({ node }) => node.id)).toEqual([
+    'level_other',
+    'level_parent',
+    'level_first',
+    'level_last',
+    'level_a',
+    'level_b',
+  ])
 })
 
 test('a named room stops the entire operation and preserves the refusal details', () => {

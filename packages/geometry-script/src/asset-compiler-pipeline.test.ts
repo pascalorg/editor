@@ -78,6 +78,34 @@ test('invalid primary and secondary UVs are healed while authored channels stay 
   }
 })
 
+for (const mapping of ['missing', 'degenerate', 'authored'] as const) {
+  test(`tangents follow ${mapping} UV0 through projection and GLB export`, async () => {
+    const geometry = new THREE.PlaneGeometry(2, 1)
+    geometry.computeTangents()
+    const tangent = geometry.getAttribute('tangent')
+    const values = Array.from(tangent.array)
+    if (mapping === 'missing') geometry.deleteAttribute('uv')
+    if (mapping === 'degenerate') geometry.getAttribute('uv').array.fill(0)
+    const mesh = new THREE.Mesh(geometry)
+    const { glb } = await compileAssetPipeline(mesh, { autoLod: false })
+    const [attrs] = attributes(glb)
+    expect(attrs!.TEXCOORD_0).toBeDefined()
+    runAutoUvPass(mesh)
+    expect(hasDegenerateUvs(mesh.geometry)).toBe(false)
+    expect(geometry.getAttribute('tangent')).toBe(tangent)
+    if (mapping === 'authored') {
+      expect(mesh.geometry.getAttribute('tangent')).toBe(tangent)
+      expect(Array.from(tangent.array)).toEqual(values)
+      expect(attrs!.TANGENT).toBeDefined()
+      const [decoded] = await readMeshes(glb)
+      expect(Array.from(decoded!.geometry.getAttribute('tangent').array)).toEqual(values)
+    } else {
+      expect(mesh.geometry.hasAttribute('tangent')).toBe(false)
+      expect(attrs!.TANGENT).toBeUndefined()
+    }
+  })
+}
+
 test('indexed corners and non-indexed instances project each face on its own metric plane', async () => {
   for (const indexed of [true, false]) {
     const source = new THREE.BufferGeometry()
@@ -248,7 +276,10 @@ test('disconnected curved components get a reduced mid with both material slots'
   for (const mesh of meshes) {
     const { geometry: g } = mesh
     const uv = g.getAttribute('uv')
-    const at = (i: number) => new THREE.Vector2().fromBufferAttribute(uv, g.index!.getX(i))
+    const at = (i: number) => {
+      const vertex = g.index!.getX(i)
+      return new THREE.Vector2(uv.getX(vertex), uv.getY(vertex))
+    }
     let collapsed = 0
     for (let i = 0; i < g.index!.count; i += 3) {
       const area = at(i + 1)

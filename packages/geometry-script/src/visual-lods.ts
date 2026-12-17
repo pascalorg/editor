@@ -3,6 +3,9 @@ import { MeshoptSimplifier } from 'meshoptimizer/simplifier'
 import * as THREE from 'three'
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { reducedPrimitive } from './primitive-geometry'
+import { drawRangeWindow, proxyReuseReason } from './visual-lod-coverage'
+
+export { drawRangeWindow }
 
 type Primitive = {
   mode?: number
@@ -115,23 +118,6 @@ function components(indices: Uint32Array, positionRemap: Uint32Array) {
     group.push(indices[i]!, indices[i + 1]!, indices[i + 2]!)
   }
   return groups.values()
-}
-
-export function drawRangeWindow(source: THREE.BufferGeometry): {
-  start: number
-  end: number
-  total: number
-  restricted: boolean
-} {
-  const pos = source.getAttribute('position')
-  const total = source.index ? source.index.count : (pos?.count ?? 0)
-  const start = Math.max(0, Math.floor(source.drawRange.start))
-  const rawEnd =
-    source.drawRange.count === Infinity
-      ? total
-      : start + Math.max(0, Math.floor(source.drawRange.count))
-  const end = Math.min(total, rawEnd)
-  return { start, end, total, restricted: start > 0 || end < total }
 }
 
 function compactAttribute(
@@ -542,49 +528,6 @@ type Candidate = {
   reason?: 'sparse' | 'transparent'
 }
 
-const _a = new THREE.Vector3()
-const _b = new THREE.Vector3()
-const _c = new THREE.Vector3()
-const _instance = new THREE.Matrix4()
-const _world = new THREE.Matrix4()
-
-function drawnTriangleCount(mesh: THREE.Mesh): number {
-  const { start, end } = drawRangeWindow(mesh.geometry)
-  const instanced = mesh as THREE.InstancedMesh
-  return Math.floor((end - start) / 3) * (instanced.isInstancedMesh ? instanced.count : 1)
-}
-
-/** World-space drawn surface area, stopping once it reaches `limit`. */
-function drawnSurfaceArea(meshes: THREE.Mesh[], limit: number): number {
-  let area = 0
-  for (const mesh of meshes) {
-    const geometry = mesh.geometry
-    const position = geometry.getAttribute('position')
-    if (!position) continue
-    const index = geometry.index
-    const { start, end } = drawRangeWindow(geometry)
-    const instanced = mesh as THREE.InstancedMesh
-    const instances = instanced.isInstancedMesh ? instanced.count : 1
-    for (let k = 0; k < instances; k++) {
-      if (instanced.isInstancedMesh) {
-        instanced.getMatrixAt(k, _instance)
-        _world.multiplyMatrices(mesh.matrixWorld, _instance)
-      } else _world.copy(mesh.matrixWorld)
-      for (let i = start; i + 2 < end; i += 3) {
-        const i0 = index ? index.getX(i) : i
-        const i1 = index ? index.getX(i + 1) : i + 1
-        const i2 = index ? index.getX(i + 2) : i + 2
-        _a.fromBufferAttribute(position, i0).applyMatrix4(_world)
-        _b.fromBufferAttribute(position, i1).applyMatrix4(_world)
-        _c.fromBufferAttribute(position, i2).applyMatrix4(_world)
-        area += 0.5 * _b.sub(_a).cross(_c.sub(_a)).length()
-      }
-      if (area >= limit) return area
-    }
-  }
-  return area
-}
-
 export async function makeVisualCandidates(
   meshes: THREE.Mesh[],
   bounds: THREE.Box3,
@@ -686,41 +629,12 @@ export async function makeVisualCandidates(
     })
     boxes[best]!.union(piece.box)
   }
-  // Large open, sparse, or transparent structures (lattice trusses, curved glass shells, airfoils)
-  // would turn their box union into an opaque solid block; such far tiers reuse LOD1 instead.
-  const hasTransparent = meshes.some((mesh) => {
-    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-    return mats.some((m) =>
-      Boolean(
-        m &&
-          (m.transparent ||
-            m.opacity < 1 ||
-            m.alphaTest > 0 ||
-            (m as THREE.MeshPhysicalMaterial).transmission > 0),
-      ),
-    )
-  })
-  if (hasTransparent || Math.max(size.x, size.y, size.z) >= 4) {
-    const totalTris = meshes.reduce((n, mesh) => n + drawnTriangleCount(mesh), 0)
-    const proxyArea = boxes.reduce((n, box) => {
-      const s = box.getSize(new THREE.Vector3())
-      return n + 2 * (s.x * s.y + s.y * s.z + s.z * s.x)
-    }, 0)
-    if (
-      hasTransparent ||
-      totalTris <= 600 ||
-      drawnSurfaceArea(meshes, proxyArea / 2.5) * 2.5 < proxyArea
-    ) {
-      return [
-        { root: mid, slots: [...slots] },
-        {
-          root: new THREE.Group(),
-          slots: [],
-          reuse: true,
-          reason: hasTransparent ? 'transparent' : 'sparse',
-        },
-      ]
-    }
+  const reason = proxyReuseReason(meshes, size, boxes)
+  if (reason) {
+    return [
+      { root: mid, slots: [...slots] },
+      { root: new THREE.Group(), slots: [], reuse: true, reason },
+    ]
   }
   const primary = ordered[0]!.material as THREE.MeshStandardMaterial
   const material = new THREE.MeshStandardMaterial({ color: primary.color ?? 0xffffff })

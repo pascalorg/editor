@@ -88,6 +88,8 @@ function metricScale(mesh: THREE.Mesh) {
 
 function project(source: THREE.BufferGeometry, scale: THREE.Vector3) {
   let geometry = copyLayout(source)
+  // The authored tangent frame belongs to the UV0 mapping being replaced.
+  geometry.deleteAttribute('tangent')
   if (!geometry.hasAttribute('normal')) geometry.computeVertexNormals()
   const pos = geometry.getAttribute('position')
   const index = geometry.index

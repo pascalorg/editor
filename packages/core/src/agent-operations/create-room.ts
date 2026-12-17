@@ -101,12 +101,12 @@ export function edgeProjection(a: Vec2, b: Vec2, point: readonly number[]) {
   }
 }
 
-const wallsOn = (nodes: SceneNodes, levelId: string) =>
+export const wallsOn = (nodes: SceneNodes, levelId: string): WallNode[] =>
   queryNodes<WallNode>(nodes, { type: 'wall', parentId: levelId })
 
 /** The walls of the level that run along the edge a → b, both ends on its line. */
-function wallsAlong(nodes: SceneNodes, levelId: string, a: Vec2, b: Vec2) {
-  return wallsOn(nodes, levelId).filter((wall) => {
+export function wallsAlong(walls: WallNode[], a: Vec2, b: Vec2): WallNode[] {
+  return walls.filter((wall) => {
     const start = edgeProjection(a, b, wall.start)
     const end = edgeProjection(a, b, wall.end)
     return (
@@ -117,13 +117,19 @@ function wallsAlong(nodes: SceneNodes, levelId: string, a: Vec2, b: Vec2) {
   })
 }
 
+export function roomWallIds(walls: WallNode[], polygon: Vec2[]) {
+  return polygon.map(
+    (a, i) => wallsAlong(walls, a, polygon[(i + 1) % polygon.length]!)[0]?.id ?? null,
+  )
+}
+
 /**
  * Where on which wall a point of a polygon edge falls: by position among the walls of the room's
  * own level, never by the id a wall had — walls split and join, and the floor below has walls on
  * the same line.
  */
 function wallAt(nodes: SceneNodes, levelId: string, a: Vec2, b: Vec2, point: Vec2) {
-  for (const wall of wallsAlong(nodes, levelId, a, b)) {
+  for (const wall of wallsAlong(wallsOn(nodes, levelId), a, b)) {
     const { t } = edgeProjection(wall.start, wall.end, point)
     if (t >= -1e-6 && t <= 1 + 1e-6) return { wallId: wall.id, t: Math.min(1, Math.max(0, t)) }
   }
@@ -190,7 +196,11 @@ export function createRoom(
   pendingRoomIds?: ReadonlySet<string>,
 ): AgentOperationOutcome & {
   changes: SceneChanges
-  result: { zoneId: string; doorIds: string[] }
+  result: {
+    zoneId: string
+    doorIds: string[]
+    construction?: { foundationWallIds: string[] }
+  }
 } {
   const level = roomLevel(nodes, input, context)
   const polygon = input.polygon as Vec2[]
@@ -295,9 +305,7 @@ export function createRoom(
   const doorIds = place('door', input.doors)
   const windowIds = place('window', input.windows)
 
-  const wallIds = polygon.map(
-    (a, i) => wallsAlong(scene, level.id, a, polygon[(i + 1) % polygon.length]!)[0]?.id ?? null,
-  )
+  const wallIds = roomWallIds(wallsOn(scene, level.id), polygon)
   const reusedWalls = wallIds.filter((id) => id && nodes[id]).length
   // the room and the walls it raised, their mitred bands: what crosses the lot line
   const raised = new Set(

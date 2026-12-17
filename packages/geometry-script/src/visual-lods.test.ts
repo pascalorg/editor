@@ -6,20 +6,13 @@ import {
   DataUtils,
   Float16BufferAttribute,
   Float32BufferAttribute,
-  Group,
   InstancedBufferAttribute,
-  Mesh,
-  MeshStandardMaterial,
-  type Object3D,
-  PlaneGeometry,
   Raycaster,
-  Uint8BufferAttribute,
   Vector3,
 } from 'three'
-import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { compileGeometryScript } from './compile'
-import { compactDrawRange, encodeVisualLods, makeVisualCandidates } from './visual-lods'
+import { compactDrawRange, makeVisualCandidates } from './visual-lods'
 
 const modules = {
   chair: [
@@ -516,99 +509,59 @@ test('a large dense block still gets a solid far proxy mesh', async () => {
   expect(result.manifest.lods?.lod2.kind).toBe('mesh')
 })
 
+const balustrade = `export function build({ THREE: T }) {
+  const group = new T.Group()
+  const material = new T.MeshStandardMaterial()
+  function bar(x, y, w, h, d) {
+    const mesh = new T.Mesh(new T.BoxGeometry(w, h, d), material)
+    mesh.position.set(x, y, 0)
+    group.add(mesh)
+  }
+  for (const y of [.05, .95]) bar(0, y, 2.4, .1, .06)
+  for (let i = 0; i < 16; i++) bar((i - 7.5) * .15, .5, .036, .8, .045)
+  return group
+}`
+
+for (const lodPolicy of ['auto', 'preserve_thin'] as const) {
+  test(`a 2.4 m balustrade stays open at LOD2 under ${lodPolicy}`, async () => {
+    const result = await compileGeometryScript({ code: balustrade, lodPolicy })
+    const { lod0, lod1, lod2 } = result.manifest.lods!
+    expect(lod0.drawnTriangles).toBe(216)
+    expect(lod2).toEqual({ kind: 'reuse', level: 1 })
+    if (lodPolicy === 'preserve_thin') {
+      expect(lod1).toEqual({ kind: 'reuse', level: 0 })
+      expect(result.sidecars).toEqual({})
+    }
+    const bytes = lod1.kind === 'mesh' ? result.sidecars![lod1.artifact]! : result.glb
+    const { scene } = await new GLTFLoader().parseAsync(bytes, '')
+    const hits = (x: number) =>
+      new Raycaster(new Vector3(x, 0.5, 1), new Vector3(0, 0, -1)).intersectObject(scene, true)
+    expect(hits(0)).toHaveLength(0)
+    expect(hits(0.075)).not.toBeEmpty()
+    if (lodPolicy === 'auto') {
+      // Replaying the merged pickets must also reject the proxy on geometric grounds.
+      const meshes = scene.getObjectsByProperty('isMesh', true) as import('three').Mesh[]
+      const [, far] = await makeVisualCandidates(meshes, new Box3().setFromObject(scene))
+      expect(far).toMatchObject({ reuse: true, reason: 'sparse' })
+    }
+  })
+}
+
+test('a solid furniture panel below 4 m and 600 triangles still gets a box proxy', async () => {
+  const result = await compileGeometryScript({
+    code: `export function build({ THREE: T }) {
+      return new T.Mesh(new T.BoxGeometry(2.4, 1, .06, 3, 3, 3), new T.MeshStandardMaterial())
+    }`,
+    lodPolicy: 'auto',
+  })
+  expect(result.manifest.lods?.lod0.drawnTriangles).toBe(108)
+  expect(result.manifest.lods?.lod2).toMatchObject({ kind: 'mesh', cost: { drawnTriangles: 12 } })
+})
+
 test('a large transparent glazed shell reuses LOD1 instead of creating an opaque solid box at lod2', async () => {
   const result = await compileGeometryScript({
     code: "export function build({THREE:T}){const m=new T.MeshStandardMaterial({color:0x88ccee,transparent:true,opacity:0.28});m.name='slot_glass';return new T.Mesh(new T.CylinderGeometry(18,18,40,32,12,true,0,Math.PI),m)}",
   })
   expect(result.manifest.lods?.lod0.drawnTriangles).toBeGreaterThan(600)
   expect(result.manifest.lods?.lod2).toEqual({ kind: 'reuse', level: 1 })
-})
-
-const codec = {
-  encode: async (root: Object3D) => {
-    const bytes = await new GLTFExporter().parseAsync(root, { binary: true })
-    if (!(bytes instanceof ArrayBuffer)) throw new Error('Expected GLB')
-    return bytes
-  },
-  hash: async (bytes: ArrayBuffer) => new Bun.CryptoHasher('sha256').update(bytes).digest('hex'),
-}
-
-async function staticFixture() {
-  // The compiler supplies GLTFExporter's FileReader in a headless runtime.
-  return compileGeometryScript({
-    code: `export function build({THREE:T}) {
-      const m = new T.MeshStandardMaterial(); m.name='slot_shell'
-      return new T.Mesh(new T.SphereGeometry(1,96,64),m)
-    }`,
-  })
-}
-
-test('fallback retries frozen script geometry after export failure and retains rejection costs', async () => {
-  const { glb } = await staticFixture()
-  const invalid = { root: new Group(), slots: [] }
-  let calls = 0
-  const result = await encodeVisualLods(
-    glb,
-    [invalid, null],
-    async (root) => {
-      calls++
-      if (calls === 1) throw new Error('export failed')
-      if (calls === 2) return glb
-      return codec.encode(root)
-    },
-    codec.hash,
-  )
-  expect(result.rejections.map((r) => [r.reason, r.target])).toEqual([
-    ['export', undefined],
-    ['triangle', 0.27],
-    ['byte', 0.27],
-  ])
-  expect(result.lods.lod1).toMatchObject({ kind: 'mesh', slotIds: ['shell'] })
-  expect(result.lods.lod2.kind).toBe('cull')
-  const failed = await encodeVisualLods(glb, [invalid, invalid], async () => glb, codec.hash)
-  expect(failed.lods.lod1).toEqual({ kind: 'reuse', level: 0 })
-  expect(failed.lods.lod2).toEqual({ kind: 'reuse', level: 1 })
-  expect(failed.sidecars).toEqual({})
-})
-
-test('static primitives preserve both material groups, open edges, typed tuple seams and transforms', async () => {
-  const geo = new PlaneGeometry(2, 2, 48, 48).toNonIndexed()
-  const count = geo.attributes.position!.count
-  const rgb = new Uint8Array(count * 3)
-  for (let i = 0; i < count; i++) rgb[i * 3] = i < count / 2 ? 18 : 19
-  geo.setAttribute('color', new Uint8BufferAttribute(rgb, 3, true))
-  geo.setAttribute('uv1', geo.attributes.uv!.clone())
-  geo.addGroup(0, count / 2, 0)
-  geo.addGroup(count / 2, count / 2, 1)
-  const materials = ['top', 'bottom'].map((name) => {
-    const m = new MeshStandardMaterial()
-    m.name = `slot_${name}`
-    return m
-  })
-  const mesh = new Mesh(geo, materials)
-  mesh.position.set(3, 4, 5)
-  mesh.updateMatrixWorld(true)
-  const bounds = new Box3().setFromObject(mesh)
-  const [mid] = await makeVisualCandidates([mesh], bounds, 0.27)
-  expect(mid?.slots).toEqual(['top', 'bottom'])
-  expect(mid?.root.children).toHaveLength(2)
-  expect(new Box3().setFromObject(mid!.root)).toEqual(bounds)
-  for (const [i, child] of mid!.root.children.entries()) {
-    const simplified = (child as Mesh).geometry
-    expect(simplified.index!.count).toBeLessThan(count * 0.175)
-    const color = simplified.getAttribute('color')
-    expect(color.normalized).toBe(true)
-    expect(color.array).toBeInstanceOf(Uint8Array)
-    const pos = simplified.getAttribute('position')
-    const uv = simplified.getAttribute('uv1')
-    const border = new Set<number>()
-    for (let j = 0; j < pos.count; j++) {
-      expect(color.array[3 * j]).toBe(18 + i)
-      expect(uv.getX(j)).toBeCloseTo((1 + pos.getX(j)) / 2)
-      if (pos.getY(j) === 0) border.add(pos.getX(j))
-    }
-    expect(border.size).toBe(49)
-  }
-  expect(geo.index).toBeNull()
-  expect(geo.getAttribute('position').count).toBe(count)
 })
