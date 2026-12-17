@@ -1,4 +1,5 @@
 import {
+  PLANTING_CHUNK_PLANTS,
   PLANTING_MAX_TRIANGLES,
   type PlantingPlacement,
   type PlantingPlan,
@@ -17,7 +18,6 @@ import { SPRITES } from './plant-sprites'
 import { type PlantWriter, plantWriter, writeCard } from './plant-writer'
 import { plantParts, plantTriangles, writePlant } from './plants'
 
-const CHUNK_PLANTS = 64
 const MAX_LITTER = 60
 
 /** The soil surface, welded and smooth, textured in metres; and its edging, hard-edged. */
@@ -122,9 +122,9 @@ export function bedPlants(plan: PlantingPlan): PlantWriter[] {
   }
   const share = Math.min(1, Math.max(0, PLANTING_MAX_TRIANGLES - fixed) / Math.max(1, full))
   const chunks: PlantWriter[] = []
-  for (let first = 0; first < placements.length; first += CHUNK_PLANTS) {
+  for (let first = 0; first < placements.length; first += PLANTING_CHUNK_PLANTS) {
     const out = plantWriter()
-    for (const placement of placements.slice(first, first + CHUNK_PLANTS))
+    for (const placement of placements.slice(first, first + PLANTING_CHUNK_PLANTS))
       writePlant(out, species(placement), placement, variants[placement.species] ?? 0, share)
     if (first === 0) writeLitter(out, plan, litter)
     chunks.push(out)

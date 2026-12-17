@@ -86,7 +86,7 @@ export function plantParts(plant: PlantingSpecies, placement: PlantingPlacement)
 const SPRIG_TRIANGLES = 8
 const TIP_TRIANGLES = 4
 const STEM_TRIANGLES = 2 * 4 + 2 * 3 * 2
-const BLADE_TRIANGLES = (BLADE_ROWS - 1) * 2 + 1
+const BLADE_TRIANGLES = (BLADE_ROWS - 2) * 2 + 1
 
 export const plantTriangles = (parts: PlantParts, share: number) =>
   parts.fixed +

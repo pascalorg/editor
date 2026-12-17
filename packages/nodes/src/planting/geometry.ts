@@ -40,18 +40,6 @@ function add(group: Group, name: string, geometry: BufferGeometry, material: Mat
   return mesh
 }
 
-/** Leaf-shaped geometry that needs no texture: the untextured view, and a missing atlas. */
-function addUntextured(
-  group: Group,
-  input: ReturnType<typeof buildPlanting>,
-  material: Material,
-  plantsOnly = false,
-) {
-  const skip = plantsOnly && input.plan.groundTriangles > 0 ? 1 : 0
-  for (const [index, data] of input.meshes.slice(skip).entries())
-    add(group, `planting-body-${index}`, hedgeBufferGeometry(data), material)
-}
-
 /** A bed in Site metres: textured soil, its edging, and plants of atlas sprigs on real stems. */
 export function buildPlantingGeometry(
   node: PlantingNode,
@@ -65,7 +53,9 @@ export function buildPlantingGeometry(
   const plan = planPlanting(node, ground, accept)
   if (!textures) {
     plain ??= new MeshStandardNodeMaterial({ color: '#b9c4ae', roughness: 0.95, side: DoubleSide })
-    addUntextured(group, buildPlanting(node, ground, accept), plain)
+    // Leaf-shaped geometry needs no texture to read as plants.
+    for (const [index, data] of buildPlanting(node, ground, accept).meshes.entries())
+      add(group, `planting-body-${index}`, hedgeBufferGeometry(data), plain)
   } else if (plan.withinBudget) {
     const bed = bedGround(plan)
     if (node.ground !== 'none' && bed.ground.index.length)
@@ -81,16 +71,16 @@ export function buildPlantingGeometry(
       add(group, `planting-plants-${index}`, bufferGeometry(data), plantMaterial()),
     )
     onPlantAtlasFailure(() => {
-      // The renderer may have moved the meshes into its own group, or dropped them since.
-      const parent = plants[0]?.parent
-      if (!parent) return
-      for (const mesh of plants) {
-        mesh.removeFromParent()
+      // Both builders chunk the same plants alike. The mounted meshes stay, so the renderer still
+      // owns and clears them; only what they draw changes.
+      const bodies = buildPlanting(node, ground, accept).meshes.slice(plan.groundTriangles ? 1 : 0)
+      for (const [index, mesh] of plants.entries()) {
+        const body = bodies[index]
+        if (!mesh.parent || !body) continue
         mesh.geometry.dispose()
+        mesh.geometry = hedgeBufferGeometry(body)
+        mesh.material = hedgeMaterial()
       }
-      const bodies = new Group()
-      addUntextured(bodies, buildPlanting(node, ground, accept), hedgeMaterial(), true)
-      parent.add(...bodies.children)
     })
   }
   group.userData.planting = {

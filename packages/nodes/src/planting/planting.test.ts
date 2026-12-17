@@ -30,6 +30,8 @@ import { buildPlantingGeometry } from './geometry'
 import { bedGroundMaterial, edgingMaterial, plantMaterial } from './material'
 import { plantingParametrics } from './parametrics'
 import { placePlanting } from './placement'
+import { plantWriter } from './plant-writer'
+import { plantParts, plantTriangles, writePlant } from './plants'
 import { editPlantingPlants } from './plants-panel'
 
 const plantingsOnChangedScene = (
@@ -125,6 +127,17 @@ describe('planting render and plan adapters', () => {
         }
       }
     }
+  })
+  test('the budget counts exactly the triangles each habit writes', () => {
+    const plan = planPlanting(bed(), FLAT_GROUND)
+    for (const habit of ['mound', 'ball', 'spike', 'tuft', 'carpet'] as const)
+      for (const share of [1, 0.4]) {
+        const plant = { ...plan.input.node.plants[0]!, habit, flowerColor: '#ffffff' }
+        const placement = plan.placements[0]!
+        const out = plantWriter()
+        writePlant(out, plant, placement, 0, share)
+        expect(out.index.length / 3).toBe(plantTriangles(plantParts(plant, placement), share))
+      }
   })
   test('the fullest beds stay within the triangle budget and rebuild identically', () => {
     for (const area of [60, 150, 400]) {
