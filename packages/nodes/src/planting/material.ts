@@ -29,30 +29,37 @@ import {
 } from 'three/tsl'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 
-type MapSet = 'plants' | 'mulch' | 'soil'
+type PlantAtlas = 'plants' | 'seasons'
+type MapSet = PlantAtlas | 'mulch' | 'soil'
 type TextureState = 'pending' | 'ready' | 'failed'
 const MAPS = ['basecolor', 'normal', 'orm'] as const
-const RELIEF = { plants: 1.9, mulch: 1.3, soil: 1.3 } as const
+const RELIEF = { plants: 1.9, seasons: 1.9, mulch: 1.3, soil: 1.3 } as const
 
 const library = new Map<MapSet, { material: MeshStandardNodeMaterial; state: TextureState }>()
-const waiting = new Set<() => void>()
+type Settled = (state: 'ready' | 'failed') => void
+const waiting = { plants: new Set<Settled>(), seasons: new Set<Settled>() }
+const isAtlas = (set: MapSet): set is PlantAtlas => set === 'plants' || set === 'seasons'
 // A capture or bake taken before the atlas lands would show a bare bed.
 const pending = pendingSceneWork('planting-textures')
 
-/** Runs once if the atlas cannot be had, so a bed falls back instead of staying bare. */
-export function onPlantAtlasFailure(fallback: () => void) {
-  const { state } = textured('plants')
-  if (state === 'pending') waiting.add(fallback)
-  else if (state === 'failed') fallback()
+/**
+ * Runs once, now or when the atlas has landed or cannot be had. Without its cutout a sprig is a
+ * solid rectangle, so a bed hides its meshes until then. Hiding the material instead would outlast
+ * the wait on a selected bed, which draws with a copy of it.
+ */
+export function onPlantAtlasSettled(atlas: PlantAtlas, settled: Settled) {
+  const { state } = textured(atlas)
+  if (state === 'pending') waiting[atlas].add(settled)
+  else settled(state)
 }
 
-function settle(set: MapSet, state: TextureState) {
+function settle(set: MapSet, state: 'ready' | 'failed') {
   const entry = library.get(set)
   if (!entry) return
   if (entry.state !== 'pending') return
   entry.state = state
   pending.set([...library.values()].some((other) => other.state === 'pending'))
-  if (set !== 'plants') {
+  if (!isAtlas(set)) {
     if (state === 'failed') {
       const { material } = entry
       material.map = material.normalMap = material.roughnessMap = material.aoMap = null
@@ -60,9 +67,8 @@ function settle(set: MapSet, state: TextureState) {
       material.needsUpdate = true
     }
   } else {
-    entry.material.visible = state === 'ready'
-    if (state === 'failed') for (const fallback of waiting) fallback()
-    waiting.clear()
+    for (const settled of waiting[set]) settled(state)
+    waiting[set].clear()
   }
   requestShadowUpdate()
   requestViewerFrame('planting-textures')
@@ -84,7 +90,7 @@ function loadMaps(set: MapSet, material: MeshStandardNodeMaterial): Texture[] {
     )
     loaded.colorSpace = map === 'basecolor' ? SRGBColorSpace : NoColorSpace
     loaded.anisotropy = 8
-    if (set !== 'plants') loaded.wrapS = loaded.wrapT = RepeatWrapping
+    if (!isAtlas(set)) loaded.wrapS = loaded.wrapT = RepeatWrapping
     loaded.name = `${material.name}-${map}`
     return loaded
   })
@@ -134,7 +140,7 @@ const windPosition = Fn((builder) => {
 function textured(set: MapSet) {
   const made = library.get(set)
   if (made) return made
-  const plants = set === 'plants'
+  const plants = isAtlas(set)
   const material = new MeshStandardNodeMaterial({
     vertexColors: true,
     roughness: 1,
@@ -144,8 +150,6 @@ function textured(set: MapSet) {
   material.name = `planting-${set}`
   const entry = { material, state: 'pending' as TextureState }
   library.set(set, entry)
-  // Without its cutout a sprig is a solid rectangle: draw nothing until the maps are in.
-  material.visible = !plants
   // Headless builds (MCP, tests) have no image decoding and want geometry only.
   if (typeof document === 'undefined' || typeof document.createElementNS !== 'function')
     return entry
@@ -164,7 +168,7 @@ function textured(set: MapSet) {
   return entry
 }
 
-export const plantMaterial = () => textured('plants').material
+export const plantMaterial = (atlas: PlantAtlas = 'plants') => textured(atlas).material
 export const bedGroundMaterial = (ground: 'mulch' | 'soil') => textured(ground).material
 
 const edgings = new Map<'steel' | 'stone', MeshStandardNodeMaterial>()

@@ -97,6 +97,12 @@ export const addPlantingTool = {
       .enum(['none', 'steel', 'stone'])
       .optional()
       .describe('Outline edging, default steel.'),
+    season: z
+      .enum(['spring', 'summer', 'autumn', 'winter'])
+      .optional()
+      .describe(
+        'Season the plants are shown in, default summer: spring shoots, autumn colour and seed heads, bare winter stems. The layout stays the same.',
+      ),
     seed: z
       .number()
       .int()

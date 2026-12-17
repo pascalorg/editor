@@ -117,6 +117,8 @@ export const PlantingNode = BaseNode.extend({
   pattern: z.enum(['drifts', 'mixed', 'rows']).default('drifts'),
   ground: z.enum(['soil', 'mulch', 'none']).default('mulch'),
   edging: z.enum(['none', 'steel', 'stone']).default('steel'),
+  /** Changes how every plant looks, never where it stands. */
+  season: z.enum(['spring', 'summer', 'autumn', 'winter']).default('summer'),
   seed: z.number().int().min(-2147483648).max(2147483647).default(1),
   gen: z.literal(1).default(1),
 })
@@ -135,7 +137,7 @@ export const PlantingNode = BaseNode.extend({
       ctx.addIssue({ code: 'custom', path: [node.outline ? 'outline' : 'area'], message: problem })
   })
   .describe(
-    'Planting bed on Site ground: a simple outline in Site XZ metres, or an area in square metres around center. 1 to 8 species describe habit, height, spread, spacing, share, back/mid/edge layer and leaf/optional flower colours. The seen side is +Z. Pattern drifts, mixed or rows; soil/mulch/none ground; none/steel/stone edging. Seed fixes the layout. No per-plant nodes.',
+    'Planting bed on Site ground: a simple outline in Site XZ metres, or an area in square metres around center. 1 to 8 species describe habit, height, spread, spacing, share, back/mid/edge layer and leaf/optional flower colours. The seen side is +Z. Pattern drifts, mixed or rows; soil/mulch/none ground; none/steel/stone edging. Season spring, summer, autumn or winter changes foliage, flowers and form, not the layout. Seed fixes the layout. No per-plant nodes.',
   )
 
 export type PlantingNode = z.infer<typeof PlantingNode>

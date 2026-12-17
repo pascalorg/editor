@@ -19,6 +19,8 @@ import { type PlantWriter, plantWriter, writeCard } from './plant-writer'
 import { plantParts, plantTriangles, writePlant } from './plants'
 
 const MAX_LITTER = 60
+/** Autumn drops the leaves; by spring most have rotted in or been raked up. */
+const LITTER = { spring: 0.4, summer: 1, autumn: 5, winter: 1.8 } as const
 
 /** The soil surface, welded and smooth, textured in metres; and its edging, hard-edged. */
 export function bedGround(plan: PlantingPlan): { ground: PlantWriter; edging: PlantWriter } {
@@ -85,7 +87,10 @@ function writeLitter(out: PlantWriter, plan: PlantingPlan, count: number) {
     const axis: Rgb = [Math.cos(turn), 0, Math.sin(turn)]
     const color: Rgb = [value, value * 0.95, value * 0.9]
     writeCard(out, {
-      sprite: SPRITES.litter,
+      sprite:
+        node.season === 'autumn' || (node.season === 'winter' && i % 4 === 0)
+          ? SPRITES.fallen
+          : SPRITES.litter,
       root: [x - (axis[0] * size) / 2, y + 0.014, z - (axis[2] * size) / 2],
       axis,
       facing: [0, 1, 0],
@@ -112,11 +117,14 @@ export function bedPlants(plan: PlantingPlan): PlantWriter[] {
   const litter =
     node.ground === 'none'
       ? 0
-      : Math.min(MAX_LITTER, Math.round(Math.abs(plantingArea(outline)) * 2.2))
+      : Math.round(
+          Math.min(MAX_LITTER, Math.round(Math.abs(plantingArea(outline)) * 2.2)) *
+            LITTER[node.season],
+        )
   let fixed = groundTriangles + litter * 2
   let full = 0
   for (const placement of placements) {
-    const parts = plantParts(species(placement), placement)
+    const parts = plantParts(species(placement), placement, node.season)
     fixed += parts.fixed
     full += plantTriangles({ ...parts, fixed: 0 }, 1)
   }
@@ -125,14 +133,21 @@ export function bedPlants(plan: PlantingPlan): PlantWriter[] {
   for (let first = 0; first < placements.length; first += PLANTING_CHUNK_PLANTS) {
     const out = plantWriter()
     for (const placement of placements.slice(first, first + PLANTING_CHUNK_PLANTS))
-      writePlant(out, species(placement), placement, variants[placement.species] ?? 0, share)
+      writePlant(
+        out,
+        species(placement),
+        placement,
+        variants[placement.species] ?? 0,
+        share,
+        node.season,
+      )
     chunks.push(out)
   }
   if (litter) {
     // A bed with no room for a plant still has its fallen leaves.
     const out = chunks[0] ?? plantWriter()
     writeLitter(out, plan, litter)
-    if (!chunks.length && out.index.length) chunks.push(out)
+    if (!chunks.length && (out.index.length || out.seasonal)) chunks.push(out)
   }
   return chunks
 }

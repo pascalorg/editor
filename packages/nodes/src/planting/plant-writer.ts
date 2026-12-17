@@ -1,5 +1,5 @@
 import type { Rgb } from '@pascal-app/core'
-import { SOLID_UV, type Sprite, spriteAspect, spriteUV } from './plant-sprites'
+import { isSeasonal, SOLID_UV, type Sprite, spriteAspect, spriteUV } from './plant-sprites'
 import { unit } from './planting-bodies'
 
 /** Growing arrays: how many cards a crown takes depends on its size, habit and the bed's budget. */
@@ -11,6 +11,8 @@ export type PlantWriter = {
   /** How far wind carries the vertex, in metres at full gust. */
   sway: number[]
   index: number[]
+  /** What the `seasons` atlas draws, created by the first card that needs it. */
+  seasonal?: PlantWriter
 }
 
 export const plantWriter = (): PlantWriter => ({
@@ -21,6 +23,12 @@ export const plantWriter = (): PlantWriter => ({
   sway: [],
   index: [],
 })
+
+function writerFor(out: PlantWriter, sprite: Sprite): PlantWriter {
+  if (!isSeasonal(sprite)) return out
+  out.seasonal ??= plantWriter()
+  return out.seasonal
+}
 
 const clamp = (value: number) => Math.min(1, Math.max(0, value))
 export const shade = (color: Rgb, by: number): Rgb => [color[0] * by, color[1] * by, color[2] * by]
@@ -80,7 +88,8 @@ export const cardTriangles = (card: Pick<Card, 'rows' | 'columns'>) =>
   2 * (card.rows ?? 2) * (card.columns ?? 2)
 
 /** One sprig, bent along its stem and cupped across it, so no card reads as a flat sheet. */
-export function writeCard(out: PlantWriter, card: Card) {
+export function writeCard(plant: PlantWriter, card: Card) {
+  const out = writerFor(plant, card.sprite)
   const { sprite, root, axis, facing, length, droop = 0, cup = 0, mass = 0.55 } = card
   const { rows = 2, columns = 2 } = card
   let side = cross(axis, facing)
@@ -138,7 +147,7 @@ const DOME_WRAP = 1.95
 
 /** A round flower head: the sprite wrapped over a ball, its outline tucked underneath. */
 export function writeDome(
-  out: PlantWriter,
+  plant: PlantWriter,
   head: {
     sprite: Sprite
     centre: Rgb
@@ -152,6 +161,7 @@ export function writeDome(
   },
 ) {
   const { sprite, centre, facing, radius, random } = head
+  const out = writerFor(plant, sprite)
   const side = unit(...cross(facing, Math.abs(facing[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]))
   const up = cross(side, facing)
   const first = out.sway.length

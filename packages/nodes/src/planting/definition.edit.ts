@@ -28,6 +28,7 @@ export const plantingEditContribution: NodeEditContribution<typeof PlantingNode>
           pattern: node.pattern,
           ground: node.ground,
           edging: node.edging,
+          season: node.season,
         },
         { activeLevelId: null },
       )

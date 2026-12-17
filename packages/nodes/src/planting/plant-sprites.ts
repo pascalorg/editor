@@ -1,7 +1,10 @@
 /**
- * The 4 x 4 plant atlas in `/material/planting/`: column, row from the top, then the opaque crop
+ * The 4 x 4 plant atlases in `/material/planting/`: column, row from the top, then the opaque crop
  * of the cell as left, right, bottom, top. Leaf cells average 0.5 linear luminance and flower
  * cells 0.76, so a leaf tint divided by that average comes out as the colour the owner picked.
+ *
+ * Rows 4 to 7 are the `seasons` atlas, fetched only by a bed outside summer. Its spring sprig and
+ * bud spike take a tint like the leaf cells; the rest keep the colours they dried or turned to.
  */
 export type Sprite = readonly [number, number, number, number, number, number]
 
@@ -24,6 +27,22 @@ export const SPRITES = {
   carpetB: [1, 3, 0.014, 0.986, 0.021, 0.979],
   grass: [2, 3, 0.016, 0.965, 0.012, 0.963],
   litter: [3, 3, 0.014, 0.986, 0.033, 0.967],
+  springSprig: [0, 4, 0.332, 0.672, 0.012, 0.986],
+  autumnSprig: [1, 4, 0.141, 0.861, 0.016, 0.984],
+  bareTwig: [2, 4, 0.053, 0.949, 0.012, 0.986],
+  witheredSprig: [3, 4, 0.148, 0.838, 0.012, 0.986],
+  budSpike: [0, 5, 0.43, 0.566, 0.012, 0.986],
+  seedSpikeA: [1, 5, 0.422, 0.584, 0.012, 0.984],
+  seedSpikeB: [2, 5, 0.391, 0.607, 0.012, 0.986],
+  dryPlume: [3, 5, 0.24, 0.742, 0.012, 0.982],
+  driedHead: [0, 6, 0.014, 0.986, 0.02, 0.982],
+  driedBract: [1, 6, 0.016, 0.986, 0.018, 0.982],
+  alliumSeed: [2, 6, 0.021, 0.982, 0.016, 0.984],
+  budTwig: [3, 6, 0.074, 0.928, 0.012, 0.984],
+  dormantMat: [0, 7, 0.014, 0.986, 0.035, 0.955],
+  bronzeSprig: [1, 7, 0.158, 0.842, 0.012, 0.986],
+  dryGrass: [2, 7, 0.018, 0.969, 0.012, 0.963],
+  fallen: [3, 7, 0.014, 0.984, 0.037, 0.963],
 } as const satisfies Record<string, Sprite>
 
 export const LEAF_GAIN = 1 / 0.5
@@ -34,10 +53,13 @@ export const FLOWER_GAIN = 0.86
 export const spriteAspect = ([, , left, right, bottom, top]: Sprite) =>
   (right - left) / (top - bottom)
 
+/** Whether a sprite is drawn from the `seasons` atlas, so in a mesh of its own. */
+export const isSeasonal = (sprite: Sprite) => sprite[1] >= 4
+
 export function spriteUV([column, row, left, right, bottom, top]: Sprite, u: number, v: number) {
   return [
     (column + left + (right - left) * u) / 4,
-    (3 - row + bottom + (top - bottom) * v) / 4,
+    (3 - (row % 4) + bottom + (top - bottom) * v) / 4,
   ] as const
 }
 

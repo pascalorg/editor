@@ -5469,6 +5469,16 @@ msgstr "Масштаб"
 msgid "editor.inspector.field.seamDetail.197za48"
 msgstr "Вид шва"
 
+# Source-Hash: ff74f2c8fc64aa3a
+# Review: required
+# AI-Provider: cursor-agent
+# AI-Model: claude-opus-5-5
+# English: "Season"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.season.5t5ldk"
+msgstr "Сезон"
+
 # Source-Hash: c5defa463b46241a
 # Review: required
 # AI-Provider: cursor-agent
@@ -6385,6 +6395,16 @@ msgstr "Повторение"
 msgid "editor.inspector.group.return.1klrjrz"
 msgstr "Обратка"
 
+# Source-Hash: ff74f2c8fc64aa3a
+# Review: required
+# AI-Provider: cursor-agent
+# AI-Model: claude-opus-5-5
+# English: "Season"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.season.5t5ldk"
+msgstr "Сезон"
+
 # Source-Hash: 83909f82446ee9c3
 # Review: human
 # English: "Settings"
@@ -6551,6 +6571,16 @@ msgstr "Авто"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.automatic.r122ro"
 msgstr "Автоматически"
+
+# Source-Hash: d181c54ad41c5858
+# Review: required
+# AI-Provider: cursor-agent
+# AI-Model: claude-opus-5-5
+# English: "Autumn"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.autumn.3bhdtf"
+msgstr "Осень"
 
 # Source-Hash: 7ceade8f25b58fe9
 # Review: human
@@ -7582,6 +7612,16 @@ msgstr "Разведённый"
 msgid "editor.inspector.option.spreading.is7i8y"
 msgstr "Раскидистое"
 
+# Source-Hash: 36a83e12c87eb96a
+# Review: required
+# AI-Provider: cursor-agent
+# AI-Model: claude-opus-5-5
+# English: "Spring"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.spring.1ng89l8"
+msgstr "Весна"
+
 # Source-Hash: 39287346366fc206
 # Review: human
 # English: "Square"
@@ -7677,6 +7717,16 @@ msgstr "Прямой"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.strap.14q0ps9"
 msgstr "Хомут"
+
+# Source-Hash: 0ccbd59008f8e62c
+# Review: required
+# AI-Provider: cursor-agent
+# AI-Model: claude-opus-5-5
+# English: "Summer"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.summer.ikvmtw"
+msgstr "Лето"
 
 # Source-Hash: b45f382a67d6c0eb
 # Review: human
@@ -7815,6 +7865,16 @@ msgstr "Выветренный"
 #, fuzzy
 msgid "editor.inspector.option.weeping.1kqivx8"
 msgstr "Плакучее"
+
+# Source-Hash: 9da21b5019bd861a
+# Review: required
+# AI-Provider: cursor-agent
+# AI-Model: claude-opus-5-5
+# English: "Winter"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.winter.2zyib0"
+msgstr "Зима"
 
 # Source-Hash: 00249876bb37079f
 # Review: human

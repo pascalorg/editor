@@ -7293,6 +7293,16 @@ msgstr "Proporzione"
 msgid "editor.inspector.field.seamDetail.197za48"
 msgstr "Dettaglio giunto"
 
+# Source-Hash: ff74f2c8fc64aa3a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Season"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.season.5t5ldk"
+msgstr "Stagione"
+
 # Source-Hash: c5defa463b46241a
 # Review: required
 # AI-Provider: claude-code
@@ -8517,6 +8527,16 @@ msgstr "Ripetizione"
 msgid "editor.inspector.group.return.1klrjrz"
 msgstr "Ritorno"
 
+# Source-Hash: ff74f2c8fc64aa3a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Season"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.season.5t5ldk"
+msgstr "Stagione"
+
 # Source-Hash: 83909f82446ee9c3
 # Review: required
 # AI-Provider: claude-code
@@ -8746,6 +8766,16 @@ msgstr "Auto"
 #, fuzzy
 msgid "editor.inspector.option.automatic.r122ro"
 msgstr "Automatico"
+
+# Source-Hash: d181c54ad41c5858
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Autumn"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.autumn.3bhdtf"
+msgstr "Autunno"
 
 # Source-Hash: 7ceade8f25b58fe9
 # Review: required
@@ -10155,6 +10185,16 @@ msgstr "Diffuso"
 msgid "editor.inspector.option.spreading.is7i8y"
 msgstr "Espansa"
 
+# Source-Hash: 36a83e12c87eb96a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Spring"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.spring.1ng89l8"
+msgstr "Primavera"
+
 # Source-Hash: 39287346366fc206
 # Review: required
 # AI-Provider: claude-code
@@ -10274,6 +10314,16 @@ msgstr "Dritta"
 #, fuzzy
 msgid "editor.inspector.option.strap.14q0ps9"
 msgstr "Staffa"
+
+# Source-Hash: 0ccbd59008f8e62c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Summer"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.summer.ikvmtw"
+msgstr "Estate"
 
 # Source-Hash: b45f382a67d6c0eb
 # Review: required
@@ -10454,6 +10504,16 @@ msgstr "Erosa"
 #, fuzzy
 msgid "editor.inspector.option.weeping.1kqivx8"
 msgstr "Piangente"
+
+# Source-Hash: 9da21b5019bd861a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Winter"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.winter.2zyib0"
+msgstr "Inverno"
 
 # Source-Hash: 00249876bb37079f
 # Review: required

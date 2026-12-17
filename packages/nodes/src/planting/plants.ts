@@ -1,4 +1,5 @@
 import {
+  type PlantingNode,
   type PlantingPlacement,
   type PlantingSpecies,
   type Rgb,
@@ -19,6 +20,8 @@ import {
   writeStalk,
 } from './plant-writer'
 import { shell, unit } from './planting-bodies'
+
+type Season = PlantingNode['season']
 
 const CORE_SIDES = 9
 const CORE_ROWS = 4
@@ -58,7 +61,96 @@ const sprigLength = (plant: PlantingSpecies, scale: number) => {
   return Math.min(0.34, Math.max(0.07, reach * 0.33))
 }
 
-export function plantParts(plant: PlantingSpecies, placement: PlantingPlacement): PlantParts {
+/** A leafy mound drops its leaves, unless it is the bed's evergreen backdrop. */
+const isDeciduous = (plant: PlantingSpecies) =>
+  plant.habit === 'mound' && (plant.layer !== 'back' || plant.flowerColor !== undefined)
+
+/** How high and wide a plant stands in a season; its place in the bed is the mature one. */
+function inSeason(plant: PlantingSpecies, season: Season): PlantingSpecies {
+  const mat = isMat(plant)
+  const [height, spread] = {
+    spring: {
+      mound: isDeciduous(plant) ? [0.84, 0.9] : [1, 1],
+      ball: [1, 1],
+      spike: [0.6, 0.85],
+      tuft: [0.48, 0.75],
+      carpet: [1, 1],
+    },
+    summer: { mound: [1, 1], ball: [1, 1], spike: [1, 1], tuft: [1, 1], carpet: [1, 1] },
+    autumn: { mound: [1, 1], ball: [1, 1], spike: [0.96, 1], tuft: [1, 1], carpet: [1, 1] },
+    winter: {
+      mound: isDeciduous(plant) ? [0.94, 0.94] : [0.97, 0.97],
+      ball: [0.98, 0.98],
+      spike: [0.88, 0.95],
+      tuft: [0.86, 1.1],
+      // A raised carpet is clothed like a shrub and must not cross back into a mat.
+      carpet: mat ? [0.72, 0.96] : [1, 1],
+    },
+  }[season][plant.habit] as [number, number]
+  return { ...plant, height: plant.height * height, spread: plant.spread * spread }
+}
+
+/** Counts against summer's, in the order sprigs, tips, stems, blades, blooms, heads. */
+function seasonalParts(plant: PlantingSpecies, season: Season, parts: PlantParts): PlantParts {
+  if (season === 'summer') return parts
+  const { habit } = plant
+  const scaled = (by: Partial<PlantParts>): PlantParts => {
+    const of = (key: keyof PlantParts) => Math.round(parts[key] * (by[key] ?? 1))
+    return {
+      sprigs: of('sprigs'),
+      tips: of('tips'),
+      stems: of('stems'),
+      blades: of('blades'),
+      blooms: of('blooms'),
+      heads: of('heads'),
+      fixed: of('fixed'),
+    }
+  }
+  if (habit === 'tuft')
+    return season === 'spring'
+      ? scaled({ stems: 0, blades: 0.85 })
+      : season === 'winter'
+        ? scaled({ stems: 0.7, blades: 0.75 })
+        : parts
+  if (habit === 'spike')
+    return season === 'spring'
+      ? scaled({ stems: 0.6, tips: 0.6 })
+      : season === 'winter'
+        ? scaled({ sprigs: 0.6, stems: 0.75, tips: 0.35 })
+        : scaled({ sprigs: 0.85, tips: 0.7 })
+  if (isMat(plant))
+    return season === 'spring'
+      ? parts
+      : season === 'winter'
+        ? scaled({ tips: 0.5, blooms: 0 })
+        : scaled({ tips: 0.9, blooms: 0 })
+  if (!isDeciduous(plant))
+    return scaled({
+      blooms: season === 'spring' ? 1 : season === 'autumn' ? 0.3 : 0,
+      heads: season === 'spring' ? 1 : 0,
+    })
+  const limbs = Math.round(Math.min(34, Math.max(9, plant.spread * 34)))
+  if (season === 'winter')
+    return {
+      ...scaled({ sprigs: 0, blooms: 0, fixed: 0 }),
+      stems: limbs,
+      heads: Math.min(limbs, Math.round(parts.heads * 0.3)),
+    }
+  return season === 'spring'
+    ? { ...scaled({ sprigs: 0.8, blooms: 0.6, heads: 0.3 }), stems: Math.round(limbs * 0.4) }
+    : scaled({ sprigs: 0.85, blooms: 0, heads: 0.85 })
+}
+
+export function plantParts(
+  mature: PlantingSpecies,
+  placement: PlantingPlacement,
+  season: Season = 'summer',
+): PlantParts {
+  const plant = inSeason(mature, season)
+  return seasonalParts(plant, season, summerParts(plant, placement))
+}
+
+function summerParts(plant: PlantingSpecies, placement: PlantingPlacement): PlantParts {
   const spread = plant.spread * placement.scale
   const height = plant.height * placement.scale
   const clamp = (low: number, value: number, high: number) =>
@@ -131,7 +223,55 @@ type Plant = {
   grow: number
   /** Which relative of its habit this species is, so two spikes in one bed differ. */
   variant: number
+  season: Season
 }
+
+const mix = (a: Rgb, b: Rgb, t: number): Rgb => [
+  a[0] + (b[0] - a[0]) * t,
+  a[1] + (b[1] - a[1]) * t,
+  a[2] + (b[2] - a[2]) * t,
+]
+const STRAW: Rgb = [1.15, 0.82, 0.38]
+const BROWN: Rgb = [0.5, 0.34, 0.2]
+const BARK: Rgb = [0.42, 0.31, 0.22]
+const FROST: Rgb = [1, 1, 1]
+
+/** The owner's leaf colour as the season turns it. */
+function seasonalLeaf(plant: PlantingSpecies, season: Season, leaf: Rgb): Rgb {
+  if (season === 'summer') return leaf
+  if (season === 'spring') return [leaf[0] * 1.28, leaf[1] * 1.26, leaf[2] * 0.8]
+  const autumn = season === 'autumn'
+  if (plant.habit === 'tuft') return mix(leaf, STRAW, autumn ? 0.62 : 0.92)
+  if (plant.habit === 'spike')
+    return autumn ? mix(leaf, shade(STRAW, 0.55), 0.4) : mix(leaf, BROWN, 0.85)
+  if (plant.habit === 'carpet') return mix(leaf, BROWN, autumn ? 0.2 : 0.5)
+  if (isDeciduous(plant)) return mix(leaf, BROWN, autumn ? 0.5 : 1)
+  if (autumn) return mix(leaf, STRAW, 0.05)
+  const grey = leaf[0] * 0.2126 + leaf[1] * 0.7152 + leaf[2] * 0.0722
+  return shade(mix(leaf, [grey * 1.05, grey, grey * 0.95], 0.35), 0.82)
+}
+
+/** A sprite that kept its own colours only takes light, and a little of its neighbours' mood. */
+function ownTone({ random, season, placement }: Plant, exposure: number, range = 0): Rgb {
+  const value = (0.4 + 0.42 * exposure) * (0.84 + 0.32 * random())
+  const mood = (valueNoise3(placement.seed, 8, 2, 5) + random() - 1) * range
+  const faded = season === 'winter' ? 0.9 : 1
+  return [
+    value * (1 + Math.min(0, mood) * 0.5),
+    value * (1 - Math.max(0, mood) * 0.9),
+    value * (1 - Math.abs(mood) * 0.7) * faded,
+  ]
+}
+
+/** Small evergreen leaves burn toward burgundy in the cold, never bright orange. */
+function bronzeTone(self: Plant, exposure: number): Rgb {
+  const own = ownTone(self, exposure)
+  return [own[0] * 0.78, own[1] * 0.66, own[2] * 0.8]
+}
+
+/** Rime on the outermost growth. */
+const rimed = ({ season }: Plant, tone: Rgb, by = 0.1): Rgb =>
+  season === 'winter' ? mix(tone, FROST, by) : tone
 
 /** One sprig's own green: mostly value, a little warm or cool, and paler fresh growth outside. */
 function leafTone({ leaf, random }: Plant, exposure: number): Rgb {
@@ -225,7 +365,26 @@ function shrub(self: Plant, count: number) {
   const { out, plant, placement, random } = self
   const ball = plant.habit === 'ball'
   const broad = !ball && plant.layer !== 'back'
-  writeCore(self, ball ? 0.86 : 0.76)
+  const deciduous = isDeciduous(plant)
+  const { season } = self
+  // Young leaves are too few to hide much of an interior.
+  writeCore(self, ball ? 0.86 : deciduous && season === 'spring' ? 0.5 : 0.76)
+  // How much of the crown is this season's own growth.
+  const turned =
+    season === 'spring'
+      ? deciduous
+        ? 0.8
+        : 0.2
+      : deciduous && season === 'autumn'
+        ? 1
+        : ball
+          ? season === 'winter'
+            ? 0.24
+            : season === 'autumn'
+              ? 0.1
+              : 0
+          : 0
+  const growing = season === 'spring' ? SPRITES.springSprig : SPRITES.autumnSprig
   const length = sprigLength(plant, placement.scale) * self.grow
   const sprites: readonly Sprite[] = ball
     ? [SPRITES.boxwood]
@@ -247,7 +406,16 @@ function shrub(self: Plant, count: number) {
     )
     const exposure = (inner ? 0.1 : 0.45) + 0.5 * t * (0.7 + 0.3 * random())
     // Broad leaves lie in tiers, so the lower ones sit in the shade of those above.
-    const tone = shade(leafTone(self, exposure), broad ? (inner ? 0.42 : 0.5 + 0.22 * t) : 1)
+    const seasonal = turned > 0 && random() < turned
+    const kept = seasonal && season !== 'spring'
+    const tone = shade(
+      kept
+        ? ball
+          ? bronzeTone(self, exposure)
+          : ownTone(self, exposure, 0.75)
+        : leafTone(self, exposure),
+      broad ? (inner ? 0.42 : (seasonal ? 0.66 : 0.5) + 0.22 * t) : 1,
+    )
     const root = offset(
       offset(point, normal, -size * (inner ? 0.3 : ball ? 0.22 : 0.06)),
       axis,
@@ -256,7 +424,11 @@ function shrub(self: Plant, count: number) {
     root[1] = Math.max(placement.y + 0.005, root[1])
     const sway = 0.018 * (point[1] - placement.y) * (ball ? 0.3 : 1)
     writeCard(out, {
-      sprite: sprites[Math.floor(random() * sprites.length)] as Sprite,
+      sprite: seasonal
+        ? ball && kept
+          ? SPRITES.bronzeSprig
+          : growing
+        : (sprites[Math.floor(random() * sprites.length)] as Sprite),
       root,
       axis,
       facing: normal,
@@ -266,11 +438,77 @@ function shrub(self: Plant, count: number) {
       droop: (broad ? 0.22 : 0.1) + 0.2 * random(),
       cup: 0.05 + 0.07 * random(),
       foot: shade(tone, 0.42),
-      tip: tone,
+      tip: rimed(self, tone, 0.06),
       swayFoot: sway * 0.5,
       swayTip: sway + size * 0.05,
       mirror: random() < 0.5,
     })
+  }
+}
+
+/** Where a leafless shrub's branches end, and so where its old flower heads still hang. */
+function limb({ plant, placement }: Plant, i: number, count: number) {
+  const t = 0.34 + 0.6 * Math.sqrt((i + 0.5) / count)
+  return crown(plant, placement, (placement.seed % 7) + i * GOLDEN, t)
+}
+
+/** The branches themselves: a stalk from the base, then a fan of twigs crossed on itself. */
+function limbs(self: Plant, count: number) {
+  const { out, placement, random, season } = self
+  for (let i = 0; i < count; i++) {
+    const { point } = limb(self, i, count)
+    const foot: Rgb = [
+      placement.x + (point[0] - placement.x) * 0.12,
+      placement.y,
+      placement.z + (point[2] - placement.z) * 0.12,
+    ]
+    const at = (t: number): Rgb => [
+      // Branches leave the ground steeply and arch outward.
+      foot[0] + (point[0] - foot[0]) * t ** 1.5,
+      foot[1] + (point[1] - foot[1]) * t,
+      foot[2] + (point[2] - foot[2]) * t ** 1.5,
+    ]
+    const fork = at(0.36 + 0.12 * random())
+    const reach: Rgb = [point[0] - fork[0], point[1] - fork[1], point[2] - fork[2]]
+    const length = Math.hypot(...reach) * (0.95 + 0.2 * random())
+    const tone = shade(BARK, 0.8 + 0.4 * random())
+    const sway = 0.02 * (fork[1] - placement.y)
+    writeStalk(
+      out,
+      [foot, at(0.2), fork],
+      Math.min(0.006, 0.002 + length * 0.007),
+      shade(tone, 0.6),
+      tone,
+      sway,
+    )
+    const axis = unit(...reach)
+    const turn = random() * Math.PI
+    const side = unit(...cross(axis, Math.abs(axis[1]) < 0.9 ? UP : [1, 0, 0]))
+    const other = cross(side, axis)
+    const bark = shade([1, 0.9, 0.82], 0.34 + 0.2 * random())
+    for (const quarter of [0, Math.PI / 2]) {
+      const [c, s] = [Math.cos(turn + quarter), Math.sin(turn + quarter)]
+      writeCard(out, {
+        sprite: season === 'spring' ? SPRITES.budTwig : SPRITES.bareTwig,
+        root: offset(fork, axis, -length * 0.04),
+        axis,
+        facing: unit(
+          side[0] * c + other[0] * s,
+          side[1] * c + other[1] * s,
+          side[2] * c + other[2] * s,
+        ),
+        massNormal: unit(axis[0], axis[1] + 0.6, axis[2]),
+        length,
+        droop: 0.06,
+        foot: shade(bark, 0.7),
+        tip: rimed(self, bark, 0.15),
+        swayFoot: sway,
+        swayTip: sway + length * 0.04,
+        mirror: random() < 0.5,
+        rows: 2,
+        columns: 1,
+      })
+    }
   }
 }
 
@@ -328,36 +566,62 @@ function blooms(self: Plant, count: number) {
 }
 
 /** Hydrangea heads: full balls of florets nested in the leaves, no two quite the same age. */
-function roundBlooms(self: Plant, count: number) {
-  const { out, plant, placement, random } = self
+function roundBlooms(self: Plant, count: number, branches: number) {
+  const { out, plant, placement, random, season } = self
+  const dried = season === 'autumn' || season === 'winter'
   const flower = self.flower as Rgb
   const reach = plant.spread * placement.scale
-  const size = self.grow * Math.min(0.1, Math.max(0.03, reach * 0.135))
+  const size =
+    self.grow *
+    Math.min(0.1, Math.max(0.03, reach * 0.135)) *
+    // Still opening in spring, shrunken by winter.
+    { spring: 0.6, summer: 1, autumn: 0.9, winter: 0.62 }[season]
   const start = random() * Math.PI * 2
   for (let i = 0; i < count; i++) {
     const t = 0.3 + 0.66 * Math.sqrt((i + 0.2 + 0.6 * random()) / count)
-    const { point, normal } = crown(plant, placement, start + i * GOLDEN + random() * 0.3, t)
+    const held = season === 'winter' && branches > 0
+    const { point, normal } = held
+      ? limb(self, Math.floor(((i + random()) * branches) / count), branches)
+      : crown(plant, placement, start + i * GOLDEN + random() * 0.3, t)
     const facing = unit(
       normal[0] + (random() - 0.5) * 0.3,
       normal[1] + 0.4,
       normal[2] + (random() - 0.5) * 0.3,
     )
     const radius = size * (0.68 + 0.62 * random())
-    const centre = offset(point, normal, radius * 0.12)
+    // On a bare shrub the head sits down among the twig tips that carry it.
+    const centre: Rgb = held
+      ? [
+          placement.x + (point[0] - placement.x) * 0.86,
+          placement.y + (point[1] - placement.y) * 0.9,
+          placement.z + (point[2] - placement.z) * 0.86,
+        ]
+      : offset(point, normal, radius * 0.12)
     const value = 0.86 + 0.16 * random()
     // The youngest heads are still a little green.
     const young = random() < 0.25 ? 0.08 : 0.02
-    const tone: Rgb = [
+    const fresh: Rgb = [
       flower[0] * value * (1 - young),
       flower[1] * value,
       flower[2] * value * (1 - young * 1.5),
     ]
+    const petals = Math.max(...flower, 0.01)
+    const tone = dried
+      ? // A dried head keeps a memory of the colour it was.
+        mix(
+          ownTone(self, 0.8),
+          shade(flower, (0.62 * value) / petals),
+          season === 'autumn' ? 0.4 : 0.15,
+        )
+      : season === 'spring'
+        ? mix(fresh, shade(self.leaf, 0.9), 0.55)
+        : fresh
     const sway = 0.022 * (point[1] - placement.y)
     writeDome(out, {
-      sprite: SPRITES.cluster,
+      sprite: dried ? SPRITES.driedHead : SPRITES.cluster,
       centre,
       facing,
-      radius,
+      radius: dried ? radius * 0.8 : radius,
       turn: random() * Math.PI * 2,
       crown: tone,
       rim: [tone[0] * 0.5, tone[1] * 0.56, tone[2] * 0.46],
@@ -382,16 +646,18 @@ function roundBlooms(self: Plant, count: number) {
           Math.sin(polar) * Math.sin(around),
         ),
       )
-      const length = radius * (0.42 + 0.18 * random())
+      // Papery bracts curl every way and leave the ball ragged.
+      const length = radius * ((dried ? 0.58 : 0.42) + 0.18 * random())
+      const ruffle = dried ? 1.7 : 0.7
       const tilt = unit(
-        outward[0] + (random() - 0.5) * 0.7,
-        outward[1] + (random() - 0.5) * 0.7,
-        outward[2] + (random() - 0.5) * 0.7,
+        outward[0] + (random() - 0.5) * ruffle,
+        outward[1] + (random() - 0.5) * ruffle,
+        outward[2] + (random() - 0.5) * ruffle,
       )
       const axis = growth(tilt, random() * Math.PI * 2, 0, random)
       const petal = shade(tone, (0.98 - 0.2 * (polar / 1.5)) * (0.92 + 0.12 * random()))
       writeCard(out, {
-        sprite: SPRITES.floret,
+        sprite: dried ? SPRITES.driedBract : SPRITES.floret,
         root: offset(
           offset(offset(centre, outward, radius * 1.04), facing, -0.2 * radius * Math.cos(polar)),
           axis,
@@ -412,6 +678,10 @@ function roundBlooms(self: Plant, count: number) {
     }
   }
 }
+
+/** Perennial leaves give out from autumn on, and by winter none is left green. */
+const isWithered = ({ season, random }: Plant, autumn: number) =>
+  season === 'winter' || (season === 'autumn' && random() < autumn)
 
 /** A flower held on its own stalk: two crossed cards, so it has a body from every side. */
 function flowerStem(
@@ -448,9 +718,10 @@ function flowerStem(
     const t = stalkEnd * (0.3 + (0.6 * (i + random() * 0.7)) / leaves)
     const spin = i * 2.2 + angle + random()
     const size = Math.min(0.16, height * 0.2) * (1.15 - 0.5 * t) * (0.8 + 0.4 * random())
-    const tone = leafTone(self, 0.4 + 0.4 * t)
+    const withered = isWithered(self, 0.6)
+    const tone = withered ? ownTone(self, 0.3 + 0.4 * t) : leafTone(self, 0.4 + 0.4 * t)
     writeCard(out, {
-      sprite: SPRITES.salvia,
+      sprite: withered ? SPRITES.witheredSprig : SPRITES.salvia,
       root: at(t),
       axis: unit(Math.cos(spin), 0.75, Math.sin(spin)),
       facing: unit(-Math.cos(spin) * 0.6, 1, -Math.sin(spin) * 0.6),
@@ -479,8 +750,9 @@ function flowerStem(
       massNormal: unit(dx * 0.5, 0.8, dz * 0.5),
       mass: 0.6,
       length: head,
-      broad: sprite === SPRITES.plume ? 0.6 : 1,
-      foot: shade(headColor, 0.72),
+      broad: sprite === SPRITES.plume || sprite === SPRITES.dryPlume ? 0.6 : 1,
+      // Colour starts at the top of a spike and works down; the lowest buds are still green.
+      foot: sprite === SPRITES.budSpike ? shade(self.leaf, 0.6) : shade(headColor, 0.72),
       tip: headColor,
       swayFoot: sway * stalkEnd * stalkEnd,
       swayTip: sway,
@@ -492,8 +764,10 @@ function flowerStem(
 }
 
 function spike(self: Plant, sprigs: number, stems: number, tips: number) {
-  const { out, plant, placement, random } = self
-  writeCore(self, 0.62)
+  const { out, plant, placement, random, season } = self
+  const winter = season === 'winter'
+  const seeding = winter || season === 'autumn'
+  writeCore(self, winter ? 0.42 : 0.62)
   const height = plant.height * placement.scale
   const reach = (plant.spread * placement.scale) / 2
   for (let i = 0; i < sprigs; i++) {
@@ -501,12 +775,14 @@ function spike(self: Plant, sprigs: number, stems: number, tips: number) {
     const angle = i * GOLDEN + random() * 0.4
     const [dx, dz] = [Math.cos(angle), Math.sin(angle)]
     const size = Math.min(height * 0.52, reach * 1.25) * (0.72 + 0.45 * random()) * self.grow
-    const lean = 0.2 + 0.85 * ring * (0.7 + 0.5 * random())
+    // Winter lays the dead leaves out on the ground.
+    const lean = (winter ? 0.7 : 0.2) + (winter ? 1.9 : 0.85) * ring * (0.7 + 0.5 * random())
     const axis = unit(dx * lean, 1, dz * lean)
-    const tone = leafTone(self, 0.25 + 0.6 * ring)
+    const withered = isWithered(self, 0.3 + 0.3 * ring)
+    const tone = withered ? ownTone(self, 0.1 + 0.6 * ring) : leafTone(self, 0.25 + 0.6 * ring)
     const outward = unit(dx, 0.35 + (1 - ring), dz)
     writeCard(out, {
-      sprite: SPRITES.salvia,
+      sprite: withered ? SPRITES.witheredSprig : SPRITES.salvia,
       root: [
         placement.x + dx * reach * 0.62 * ring,
         placement.y + 0.002 + height * 0.07 * (1 - ring) * random(),
@@ -526,39 +802,49 @@ function spike(self: Plant, sprigs: number, stems: number, tips: number) {
     })
   }
   const kind = self.variant % 3
-  const sprite = [SPRITES.spikeA, SPRITES.spikeB, SPRITES.allium][kind] as Sprite
+  const sprite = (
+    seeding
+      ? [SPRITES.seedSpikeA, SPRITES.seedSpikeB, SPRITES.alliumSeed]
+      : season === 'spring'
+        ? [SPRITES.budSpike, SPRITES.budSpike, SPRITES.allium]
+        : [SPRITES.spikeA, SPRITES.spikeB, SPRITES.allium]
+  )[kind] as Sprite
   for (let i = 0; i < stems; i++) {
     const ring = Math.sqrt((i + 0.4) / stems)
     const tall = height * (1 - 0.3 * ring * random()) * (0.86 + 0.14 * random())
     const head = kind === 2 ? Math.min(0.13, reach * 0.42) : tall * (0.4 + 0.1 * random())
-    const color = self.flower ?? shade(self.leaf, 0.8)
+    const picked = self.flower ?? shade(self.leaf, 0.8)
+    const color: Rgb = seeding ? [0.6, 0.53, 0.47] : picked
     const value = 0.82 + 0.26 * random()
     flowerStem(
       self,
       sprite,
       i * GOLDEN + random() * 0.5,
       reach * 0.42 * ring,
-      reach * (0.18 + 0.5 * ring) * (0.7 + 0.5 * random()),
+      reach * (0.18 + (winter ? 0.95 : 0.5) * ring) * (0.7 + 0.5 * random()),
       tall,
       head,
       [color[0] * value * (0.92 + 0.16 * random()), color[1] * value, color[2] * value],
-      Math.floor(tips / Math.max(1, stems)),
+      Math.floor(((i + 1) * tips) / stems) - Math.floor((i * tips) / stems),
     )
   }
 }
 
 /** Real arching blades: a tapered strip each, all leaving one crown. */
 function grass(self: Plant, sprigs: number, blades: number, stems: number) {
-  const { out, plant, placement, random } = self
+  const { out, plant, placement, random, season } = self
+  const dry = season === 'autumn' || season === 'winter'
   const height = plant.height * placement.scale
   const radius = (plant.spread * placement.scale) / 2
   for (let i = 0; i < sprigs; i++) {
     const angle = i * GOLDEN + random() * 0.6
     const [dx, dz] = [Math.cos(angle), Math.sin(angle)]
     const size = height * (0.5 + 0.2 * random())
-    const tone = leafTone(self, 0.3)
+    // Spring grows through what is left of last year's clump.
+    const old = season !== 'summer' && (dry || i % 2 === 0)
+    const tone = old ? ownTone(self, 0.7) : leafTone(self, 0.3)
     writeCard(out, {
-      sprite: SPRITES.grass,
+      sprite: old ? SPRITES.dryGrass : SPRITES.grass,
       root: [placement.x + dx * radius * 0.08, placement.y, placement.z + dz * radius * 0.08],
       axis: unit(dx * 0.22, 1, dz * 0.22),
       facing: unit(dx + (random() - 0.5), 0.1, dz + (random() - 0.5)),
@@ -579,13 +865,13 @@ function grass(self: Plant, sprigs: number, blades: number, stems: number) {
     const ring = Math.sqrt((i + 0.5) / blades)
     const tall = height * (0.66 + 0.4 * random()) * (1 - 0.22 * ring)
     const reach = radius * (0.35 + 1.05 * ring) * (0.75 + 0.4 * random())
-    const droop = 0.18 + 0.36 * ring * random()
+    const droop = 0.18 + (season === 'winter' ? 0.62 : 0.36) * ring * random()
     const twist = (random() - 0.5) * 0.9
     const half = Math.min(0.0065, 0.0028 + height * 0.0022) * (0.7 + 0.6 * random()) * self.grow
     // A few blades have already turned straw-coloured, as on any living clump.
-    const straw = random() < 0.1
+    const straw = random() < (season === 'spring' ? 0 : 0.1)
     const base = leafTone(self, 0.4 + 0.5 * ring)
-    const tone: Rgb = straw ? [base[1] * 1.25, base[1] * 0.98, base[2] * 1.5] : base
+    const tone = rimed(self, straw ? [base[1] * 1.25, base[1] * 0.98, base[2] * 1.5] : base)
     const first = out.sway.length
     const startX = placement.x + dx * radius * 0.16 * ring
     const startZ = placement.z + dz * radius * 0.16 * ring
@@ -621,21 +907,24 @@ function grass(self: Plant, sprigs: number, blades: number, stems: number) {
     const value = 0.62 + 0.24 * random()
     flowerStem(
       self,
-      SPRITES.plume,
+      dry ? SPRITES.dryPlume : SPRITES.plume,
       i * GOLDEN + random() * 0.6,
       radius * 0.08,
       radius * (0.25 + 0.75 * ring),
       tall,
       Math.min(0.42, tall * 0.3),
-      shade(self.flower as Rgb, value),
+      dry
+        ? mix(shade(FROST, value * 0.95), self.flower as Rgb, 0.2)
+        : shade(self.flower as Rgb, value),
     )
   }
 }
 
-/** Rosettes laid over a low dome like shingles, each tilted its own way. */
 /** Low trailing shoots laid over one another, close enough that the mat has no soil showing. */
 function carpet(self: Plant, pads: number, shoots: number) {
-  const { out, plant, placement, random } = self
+  const { out, plant, placement, random, season } = self
+  const dormant = season === 'winter'
+  const bronzed = dormant ? 0.55 : season === 'autumn' ? 0.26 : 0
   writeCore(self, 0.7, 0.5)
   // Equal shares of the mat's plan area; an even step in height would leave the flat top bare.
   const over = (share: number, angle: number) =>
@@ -653,9 +942,9 @@ function carpet(self: Plant, pads: number, shoots: number) {
       placement.y + Math.max(0.014, (point[1] - placement.y) * 0.68),
       placement.z + (point[2] - placement.z) * reach,
     ]
-    const tone = shade(leafTone(self, 0.2), 0.42)
+    const tone = dormant ? ownTone(self, 0.3) : shade(leafTone(self, 0.2), 0.42)
     writeCard(out, {
-      sprite: SPRITES.carpetA,
+      sprite: dormant ? SPRITES.dormantMat : SPRITES.carpetA,
       root: offset(centre, axis, -size / 2),
       axis,
       facing,
@@ -694,9 +983,17 @@ function carpet(self: Plant, pads: number, shoots: number) {
     const axis = unit(run[0], rise, run[2])
     const roll = (random() - 0.5) * 0.7
     const facing = unit(-run[0] * rise - run[2] * roll, 1, -run[2] * rise + run[0] * roll)
-    const tone = shade(leafTone(self, (flank ? 0.1 : 0.3) + 0.6 * random()), 0.78)
+    const bronze = bronzed > 0 && random() < bronzed
+    const exposure = (flank ? 0.1 : 0.3) + 0.6 * random()
+    const tone = shade(bronze ? bronzeTone(self, exposure) : leafTone(self, exposure), 0.78)
     writeCard(out, {
-      sprite: fine ? SPRITES.boxwood : random() < 0.6 ? SPRITES.shrubB : SPRITES.shrubA,
+      sprite: bronze
+        ? SPRITES.bronzeSprig
+        : fine
+          ? SPRITES.boxwood
+          : random() < 0.6
+            ? SPRITES.shrubB
+            : SPRITES.shrubA,
       root: [
         point[0] - run[0] * size * back,
         Math.max(placement.y + 0.008, point[1] - size * Math.max(0, rise) * 0.45),
@@ -721,12 +1018,14 @@ function carpet(self: Plant, pads: number, shoots: number) {
 
 export function writePlant(
   out: PlantWriter,
-  plant: PlantingSpecies,
+  mature: PlantingSpecies,
   placement: PlantingPlacement,
   variant: number,
   share: number,
+  season: Season = 'summer',
 ) {
-  const parts = plantParts(plant, placement)
+  const parts = plantParts(mature, placement, season)
+  const plant = inSeason(mature, season)
   const some = (count: number) => Math.floor(count * share)
   const tone = 0.93 + 0.16 * valueNoise3(placement.seed, 3, 7, 1)
   const self: Plant = {
@@ -734,18 +1033,23 @@ export function writePlant(
     plant,
     placement,
     random: randomStream(placement.seed + 211),
-    leaf: shade(linearColor(plant.leafColor), LEAF_GAIN * tone),
+    leaf: seasonalLeaf(plant, season, shade(linearColor(plant.leafColor), LEAF_GAIN * tone)),
     flower: plant.flowerColor ? shade(linearColor(plant.flowerColor), FLOWER_GAIN) : null,
     grow: Math.min(1.8, share ** -0.45),
     variant,
+    season,
   }
   if (plant.habit === 'tuft')
     return grass(self, some(parts.sprigs), some(parts.blades), some(parts.stems))
   if (plant.habit === 'spike')
     return spike(self, some(parts.sprigs), some(parts.stems), some(parts.tips))
   if (isMat(plant)) carpet(self, some(parts.sprigs), some(parts.tips))
-  else shrub(self, some(parts.sprigs))
-  if (!self.flower) return
-  if (parts.heads) roundBlooms(self, some(parts.heads))
-  else blooms(self, some(parts.blooms))
+  else {
+    const branches = some(parts.stems)
+    if (parts.sprigs) shrub(self, some(parts.sprigs))
+    limbs(self, branches)
+    if (parts.heads) roundBlooms(self, some(parts.heads), branches)
+  }
+  if (!self.flower || parts.heads) return
+  blooms(self, some(parts.blooms))
 }

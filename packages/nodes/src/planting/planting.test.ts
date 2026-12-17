@@ -30,7 +30,7 @@ import { buildPlantingGeometry } from './geometry'
 import { bedGroundMaterial, edgingMaterial, plantMaterial } from './material'
 import { plantingParametrics } from './parametrics'
 import { placePlanting } from './placement'
-import { plantWriter } from './plant-writer'
+import { type PlantWriter, plantWriter } from './plant-writer'
 import { plantParts, plantTriangles, writePlant } from './plants'
 import { editPlantingPlants, withHabit } from './plants-panel'
 
@@ -65,6 +65,10 @@ const context = (node: PlantingNode, extra: AnyNode[] = []) => {
   } as unknown as GeometryContext
 }
 
+const everyLook = (['mound', 'ball', 'spike', 'tuft', 'carpet'] as const).flatMap((habit) =>
+  (['spring', 'summer', 'autumn', 'winter'] as const).map((season) => [habit, season] as const),
+)
+
 describe('planting render and plan adapters', () => {
   test('a bed is textured soil, edging and merged chunks of atlas plants', () => {
     const node = bed(),
@@ -95,9 +99,10 @@ describe('planting render and plan adapters', () => {
     }
   })
   test('every habit writes finite, unit-normal plants inside the atlas and near their crown', () => {
-    for (const habit of ['mound', 'ball', 'spike', 'tuft', 'carpet'] as const) {
+    for (const [habit, season] of everyLook) {
       const plant = { habit, height: 0.6, spread: 0.6, leafColor: '#5d7a3c', layer: 'mid' as const }
       const node = bed({
+        season,
         plants: PlantingNode.parse({
           id: 'planting_species',
           outline,
@@ -106,7 +111,7 @@ describe('planting render and plan adapters', () => {
       })
       for (const { position, normal, color, uv, sway, index } of bedPlants(
         planPlanting(node, FLAT_GROUND),
-      )) {
+      ).flatMap((chunk) => [chunk, ...(chunk.seasonal ? [chunk.seasonal] : [])])) {
         const count = position.length / 3
         expect(index.length).toBeGreaterThan(0)
         expect(index.every((i) => i >= 0 && i < count)).toBe(true)
@@ -128,6 +133,33 @@ describe('planting render and plan adapters', () => {
       }
     }
   })
+  test('a season changes how the plants look and never where they stand', () => {
+    const summer = planPlanting(bed(), FLAT_GROUND)
+    const top = (writers: PlantWriter[]) =>
+      writers
+        .flatMap((writer) => [writer, ...(writer.seasonal ? [writer.seasonal] : [])])
+        .reduce((most, { position }) => {
+          for (let i = 1; i < position.length; i += 3) most = Math.max(most, position[i]!)
+          return most
+        }, 0)
+    expect(bedPlants(summer).every((chunk) => chunk.seasonal === undefined)).toBe(true)
+    for (const season of ['spring', 'autumn', 'winter'] as const) {
+      const plan = planPlanting(bed({ season }), FLAT_GROUND)
+      expect(plan.placements).toEqual(summer.placements)
+      expect(bedPlants(plan).some((chunk) => chunk.seasonal?.index.length)).toBe(true)
+      const group = buildPlantingGeometry(bed({ season }), context(bed({ season })))
+      const materials = (group.children as Mesh[]).map((mesh) => mesh.material)
+      expect(materials).toContain(plantMaterial('seasons'))
+    }
+    const grass = { habit: 'tuft', height: 1 } as PlantingNode['plants'][number]
+    const heightIn = (season: PlantingNode['season']) =>
+      top(bedPlants(planPlanting(bed({ season, plants: [grass] }), FLAT_GROUND)))
+    expect(heightIn('spring')).toBeLessThan(heightIn('summer') * 0.7)
+  })
+  test('a bed saved before seasons opens in summer', () => {
+    const { season: _season, ...saved } = bed()
+    expect(PlantingNode.parse(saved).season).toBe('summer')
+  })
   test('a shrub turned into a carpet lies low, and comes back as a shrub', () => {
     const shrub = bed().plants[0]!
     const carpet = withHabit(shrub, 'carpet')
@@ -146,7 +178,7 @@ describe('planting render and plan adapters', () => {
 
   test('the budget counts exactly the triangles each habit writes', () => {
     const plan = planPlanting(bed(), FLAT_GROUND)
-    for (const habit of ['mound', 'ball', 'spike', 'tuft', 'carpet'] as const)
+    for (const [habit, season] of everyLook)
       for (const [share, height] of [
         [1, 0.12],
         [0.4, 0.12],
@@ -155,17 +187,28 @@ describe('planting render and plan adapters', () => {
         const plant = { ...plan.input.node.plants[0]!, habit, height, flowerColor: '#ffffff' }
         const placement = plan.placements[0]!
         const out = plantWriter()
-        writePlant(out, plant, placement, 0, share)
-        expect(out.index.length / 3).toBe(plantTriangles(plantParts(plant, placement), share))
+        writePlant(out, plant, placement, 0, share, season)
+        expect((out.index.length + (out.seasonal?.index.length ?? 0)) / 3).toBe(
+          plantTriangles(plantParts(plant, placement, season), share),
+        )
       }
   })
   test('the fullest beds stay within the triangle budget and rebuild identically', () => {
-    for (const area of [60, 150, 400]) {
-      const node = bed({ outline: undefined, area })
+    for (const [area, season] of [
+      [60, 'summer'],
+      [150, 'spring'],
+      [150, 'autumn'],
+      [400, 'winter'],
+      [400, 'summer'],
+    ] as const) {
+      const node = bed({ outline: undefined, area, season })
       const plan = planPlanting(node, FLAT_GROUND)
       if (!plan.withinBudget) continue
       const chunks = bedPlants(plan)
-      const plants = chunks.reduce((sum, chunk) => sum + chunk.index.length / 3, 0)
+      const plants = chunks.reduce(
+        (sum, chunk) => sum + (chunk.index.length + (chunk.seasonal?.index.length ?? 0)) / 3,
+        0,
+      )
       expect(plants + plan.groundTriangles).toBeLessThanOrEqual(PLANTING_MAX_TRIANGLES)
       expect(bedPlants(plan)).toEqual(chunks)
     }
@@ -314,6 +357,7 @@ describe('planting registration and editing surfaces', () => {
       'area',
       'pattern',
       'seed',
+      'season',
       'ground',
       'edging',
     ])

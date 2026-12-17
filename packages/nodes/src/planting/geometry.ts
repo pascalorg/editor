@@ -12,7 +12,7 @@ import { hedgeBufferGeometry } from '../hedge/geometry'
 import { hedgeMaterial } from '../hedge/material'
 import { bedGround, bedPlants } from './bed-meshes'
 import { plantingContext } from './context'
-import { bedGroundMaterial, edgingMaterial, onPlantAtlasFailure, plantMaterial } from './material'
+import { bedGroundMaterial, edgingMaterial, onPlantAtlasSettled, plantMaterial } from './material'
 import type { PlantWriter } from './plant-writer'
 import { buildPlanting } from './planting-mesh'
 
@@ -67,10 +67,28 @@ export function buildPlantingGeometry(
       ).castShadow = false
     if (node.edging !== 'none' && bed.edging.index.length)
       add(group, 'planting-edging', bufferGeometry(bed.edging), edgingMaterial(node.edging))
-    const plants = bedPlants(plan).map((data, index) =>
+    const chunks = bedPlants(plan)
+    const plants = chunks.map((data, index) =>
       add(group, `planting-plants-${index}`, bufferGeometry(data), plantMaterial()),
     )
-    onPlantAtlasFailure(() => {
+    const seasonal = chunks.flatMap(({ seasonal }, index) =>
+      seasonal
+        ? [
+            add(
+              group,
+              `planting-season-${index}`,
+              bufferGeometry(seasonal),
+              plantMaterial('seasons'),
+            ),
+          ]
+        : [],
+    )
+    for (const mesh of [...plants, ...seasonal]) mesh.visible = false
+    let plainer = false
+    const fallBack = () => {
+      if (plainer) return
+      plainer = true
+      for (const mesh of seasonal) mesh.visible = false
       // Both builders chunk the same plants alike. The mounted meshes stay, so the renderer still
       // owns and clears them; only what they draw changes.
       const bodies = buildPlanting(node, ground, accept).meshes.slice(plan.groundTriangles ? 1 : 0)
@@ -84,7 +102,13 @@ export function buildPlantingGeometry(
         mesh.geometry = hedgeBufferGeometry(body)
         mesh.material = hedgeMaterial()
       }
-    })
+    }
+    const reveal = (meshes: Mesh[]) => (state: 'ready' | 'failed') => {
+      if (state === 'failed') fallBack()
+      else if (!plainer) for (const mesh of meshes) mesh.visible = true
+    }
+    onPlantAtlasSettled('plants', reveal(plants))
+    if (seasonal.length) onPlantAtlasSettled('seasons', reveal(seasonal))
   }
   group.userData.planting = {
     triangles: group.children.reduce(
