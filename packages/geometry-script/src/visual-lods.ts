@@ -535,7 +535,7 @@ export async function makeVisualCandidates(
 ): Promise<(Candidate | null)[]> {
   const mid = new THREE.Group()
   const slots = new Set<string>()
-  const pieces: { box: THREE.Box3; material: THREE.Material }[] = []
+  const pieces: { box: THREE.Box3; material: THREE.Material; mesh: THREE.Mesh }[] = []
   await MeshoptSimplifier.ready
   const simplifiedCache = new Map<THREE.BufferGeometry, THREE.BufferGeometry>()
   const materialCopies = new Map<THREE.Material, THREE.Material>()
@@ -604,7 +604,20 @@ export async function makeVisualCandidates(
         source.computeBoundingBox()
         box = source.boundingBox!
       }
-      pieces.push({ box: box.clone().applyMatrix4(mesh.matrixWorld), material: isolatedMaterial })
+      const pieceMesh =
+        source === mesh.geometry
+          ? mesh
+          : (() => {
+              const part = instanced.isInstancedMesh ? instanced.clone(false) : new THREE.Mesh()
+              part.geometry = source
+              part.matrixWorld.copy(mesh.matrixWorld)
+              return part
+            })()
+      pieces.push({
+        box: box.clone().applyMatrix4(mesh.matrixWorld),
+        material: isolatedMaterial,
+        mesh: pieceMesh,
+      })
     }
   }
   const size = bounds.getSize(new THREE.Vector3())
@@ -617,7 +630,7 @@ export async function makeVisualCandidates(
   }
   const ordered = pieces.sort((a, b) => volume(b.box) - volume(a.box))
   const boxes = ordered.slice(0, 4).map((p) => p.box.clone())
-  const boxPieceCounts = boxes.map(() => 1)
+  const clusterMeshes = ordered.slice(0, 4).map((p) => [p.mesh])
   for (const piece of ordered.slice(4)) {
     let best = 0,
       delta = Infinity
@@ -629,9 +642,9 @@ export async function makeVisualCandidates(
       }
     })
     boxes[best]!.union(piece.box)
-    boxPieceCounts[best]!++
+    clusterMeshes[best]!.push(piece.mesh)
   }
-  const reason = proxyReuseReason(meshes, size, boxes, boxPieceCounts)
+  const reason = proxyReuseReason(meshes, size, boxes, clusterMeshes)
   if (reason) {
     return [
       { root: mid, slots: [...slots] },

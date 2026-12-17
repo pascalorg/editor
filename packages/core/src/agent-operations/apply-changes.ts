@@ -130,12 +130,34 @@ export function mergeSceneChanges(
       node: { ...parentEntry.node, children: children.filter((c) => c !== childId) } as AnyNode,
     })
   }
+  const attachCreatedParent = (parentId: string | null | undefined, childId: string) => {
+    const parentEntry = parentId ? created.get(parentId) : undefined
+    const children = parentEntry ? childrenOf(parentEntry.node) : null
+    if (!parentEntry || !children || children.includes(childId)) return
+    created.set(parentEntry.node.id, {
+      ...parentEntry,
+      node: { ...parentEntry.node, children: [...children, childId] } as AnyNode,
+    })
+  }
   const dropCreated = (id: string) => {
     const entry = created.get(id)
     detachCreatedParent(entry?.parentId ?? entry?.node.parentId, id)
     created.delete(id)
+    for (const childId of childrenOf(entry?.node) ?? []) {
+      if (created.has(childId)) dropCreated(childId)
+      else {
+        updated.delete(childId)
+        deleted.add(childId)
+      }
+    }
     for (const [childId, childEntry] of [...created])
       if ((childEntry.parentId ?? childEntry.node.parentId) === id) dropCreated(childId)
+    for (const [uid, udata] of [...updated]) {
+      if (udata.parentId === id) {
+        updated.delete(uid)
+        deleted.add(uid)
+      }
+    }
   }
   for (const set of sets) {
     Object.assign(collections, set.collections)
@@ -147,6 +169,12 @@ export function mergeSceneChanges(
         const nextParentId = 'parentId' in data ? (data.parentId ?? undefined) : entry.parentId
         if ('parentId' in data && data.parentId !== undefined && data.parentId !== prevParentId) {
           detachCreatedParent(prevParentId, id)
+          for (const [parentId, parentEntry] of [...created]) {
+            if (parentId !== data.parentId && childrenOf(parentEntry.node)?.includes(id)) {
+              detachCreatedParent(parentId, id)
+            }
+          }
+          if (typeof data.parentId === 'string') attachCreatedParent(data.parentId, id)
         }
         created.set(id, {
           node: patched(entry.node, data),
@@ -163,6 +191,7 @@ export function mergeSceneChanges(
               detachCreatedParent(parentId, id)
             }
           }
+          if (typeof data.parentId === 'string') attachCreatedParent(data.parentId, id)
         }
         updated.set(id, { ...prev, ...data } as Partial<AnyNode>)
       }

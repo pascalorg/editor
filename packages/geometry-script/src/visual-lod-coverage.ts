@@ -51,7 +51,7 @@ function triangleIntersectsCell(
 }
 
 function forEachDrawnTriangle(
-  meshes: THREE.Mesh[],
+  meshes: readonly THREE.Mesh[],
   visit: (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3) => boolean | void,
 ) {
   for (const mesh of meshes) {
@@ -80,11 +80,7 @@ function forEachDrawnTriangle(
   }
 }
 
-const WORLD_AXES = [
-  new THREE.Vector3(1, 0, 0),
-  new THREE.Vector3(0, 1, 0),
-  new THREE.Vector3(0, 0, 1),
-] as const
+type EigenAxis = { val: number; axis: THREE.Vector3 }
 
 function symmetricEigenAxes(
   xx: number,
@@ -93,7 +89,7 @@ function symmetricEigenAxes(
   yy: number,
   yz: number,
   zz: number,
-): { val: number; axis: THREE.Vector3 }[] {
+): EigenAxis[] {
   const a = [
     [xx, xy, xz],
     [xy, yy, yz],
@@ -151,8 +147,8 @@ function symmetricEigenAxes(
     .sort((u, w) => u.val - w.val)
 }
 
-// Area-weighted RMS principal axes detect thin openwork even alongside protruded feet/brackets.
-function thinFaceAxes(meshes: THREE.Mesh[]): [THREE.Vector3, THREE.Vector3] | undefined {
+// Area-weighted RMS principal axes detect thin shapes and per-wing orientation under any rotation.
+function principalAxes(meshes: readonly THREE.Mesh[]): EigenAxis[] | undefined {
   let totalArea = 0
   let mx = 0
   let my = 0
@@ -200,9 +196,10 @@ function thinFaceAxes(meshes: THREE.Mesh[]): [THREE.Vector3, THREE.Vector3] | un
     zz += w * (pz * pz + qz * qz + rz * rz + 9 * cz * cz)
   })
 
-  const ranked = symmetricEigenAxes(xx, xy, xz, yy, yz, zz)
-  if (16 * ranked[0]!.val < ranked[1]!.val) return [ranked[2]!.axis, ranked[1]!.axis]
+  return symmetricEigenAxes(xx, xy, xz, yy, yz, zz)
 }
+
+const isThinAxes = (ranked: readonly EigenAxis[]): boolean => 16 * ranked[0]!.val < ranked[1]!.val
 
 const R2_JX = 0.7548776662466927
 const R2_JY = 0.5698402909980532
@@ -232,17 +229,16 @@ function boxFaceRect(
   return [bu0, bv0, bu1, bv1]
 }
 
-function boxFaceCovered(
+function boxFaceStats(
   uAxis: THREE.Vector3,
   vAxis: THREE.Vector3,
-  meshes: THREE.Mesh[],
+  meshes: readonly THREE.Mesh[],
   box: THREE.Box3,
-  minRatio = 0.85,
-): boolean {
+): { cov: number; maxOpenVoid: number } {
   const [minU, minV, maxU, maxV] = boxFaceRect(uAxis, vAxis, box)
   const spanU = maxU - minU
   const spanV = maxV - minV
-  if (spanU <= 1e-6 || spanV <= 1e-6) return true
+  if (spanU <= 1e-6 || spanV <= 1e-6) return { cov: 1, maxOpenVoid: 0 }
   const maxSpan = Math.max(spanU, spanV)
   const cols = Math.min(64, Math.max(16, Math.round(64 * (spanU / maxSpan))))
   const rows = Math.min(64, Math.max(16, Math.round(64 * (spanV / maxSpan))))
@@ -262,7 +258,6 @@ function boxFaceCovered(
 
   const covered = new Uint8Array(totalCells)
   let coveredCount = 0
-  const minRequired = Math.ceil(totalCells * minRatio)
   const boxEps = 1e-4
 
   forEachDrawnTriangle(meshes, (a, b, c) => {
@@ -301,36 +296,72 @@ function boxFaceCovered(
         if (triangleIntersectsCell(u0, v0, u1, v1, u2, v2, sampleU[idx]!, sampleV[idx]!, tol)) {
           covered[idx] = 1
           coveredCount++
-          if (coveredCount >= minRequired) return true
         }
       }
     }
     return false
   })
-  return coveredCount >= minRequired
+
+  const visited = new Uint8Array(totalCells)
+  const stack: number[] = []
+  let maxOpenVoid = 0
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const start = r * cols + c
+      if (covered[start] || visited[start]) continue
+      visited[start] = 1
+      stack.push(start)
+      let innerCount = 0
+      let touchesTB = false
+      let touchesLR = false
+      while (stack.length) {
+        const cur = stack.pop()!
+        const cr = Math.floor(cur / cols)
+        const cc = cur % cols
+        if (cr === 0 || cr === rows - 1) touchesTB = true
+        if (cc === 0 || cc === cols - 1) touchesLR = true
+        if (cr > 0 && cr < rows - 1 && cc > 0 && cc < cols - 1) innerCount++
+        if (cr > 0 && !covered[cur - cols] && !visited[cur - cols]) {
+          visited[cur - cols] = 1
+          stack.push(cur - cols)
+        }
+        if (cr + 1 < rows && !covered[cur + cols] && !visited[cur + cols]) {
+          visited[cur + cols] = 1
+          stack.push(cur + cols)
+        }
+        if (cc > 0 && !covered[cur - 1] && !visited[cur - 1]) {
+          visited[cur - 1] = 1
+          stack.push(cur - 1)
+        }
+        if (cc + 1 < cols && !covered[cur + 1] && !visited[cur + 1]) {
+          visited[cur + 1] = 1
+          stack.push(cur + 1)
+        }
+      }
+      // Exclude two-edge corner cutouts so rotated/rounded convex shapes are not treated as openings.
+      if (!(touchesTB && touchesLR) && innerCount > maxOpenVoid) maxOpenVoid = innerCount
+    }
+  }
+
+  return { cov: coveredCount / totalCells, maxOpenVoid }
 }
 
 function thinBoxesCovered(
   uAxis: THREE.Vector3,
   vAxis: THREE.Vector3,
-  meshes: THREE.Mesh[],
+  meshes: readonly THREE.Mesh[],
   boxes: THREE.Box3[],
 ): boolean {
-  const areas = boxes.map((box) => {
-    const [u0, v0, u1, v1] = boxFaceRect(uAxis, vAxis, box)
-    return Math.max(0, u1 - u0) * Math.max(0, v1 - v0)
-  })
-  const totalArea = areas.reduce((sum, area) => sum + area, 0)
-  return boxes.every((box, i) => {
-    if (totalArea > 1e-12 && areas[i]! < totalArea * 0.1) return true
-    return boxFaceCovered(uAxis, vAxis, meshes, box, 0.85)
+  return boxes.every((box) => {
+    const stats = boxFaceStats(uAxis, vAxis, meshes, box)
+    return stats.cov >= 0.85 && stats.maxOpenVoid < 4
   })
 }
 
 function hasCoverage(
-  meshes: THREE.Mesh[],
+  meshes: readonly THREE.Mesh[],
   boxes: THREE.Box3[],
-  boxPieceCounts?: readonly number[],
+  clusterMeshes?: readonly (readonly THREE.Mesh[])[],
 ) {
   let proxyArea = 0
   for (const box of boxes) {
@@ -344,31 +375,27 @@ function hasCoverage(
     return area >= minArea
   })
   if (area < minArea) return false
-  const faceAxes = thinFaceAxes(meshes)
-  if (faceAxes) return thinBoxesCovered(faceAxes[0], faceAxes[1], meshes, boxes)
-  if (boxPieceCounts) {
+  const gAxes = principalAxes(meshes)
+  if (gAxes && isThinAxes(gAxes))
+    return thinBoxesCovered(gAxes[2]!.axis, gAxes[1]!.axis, meshes, boxes)
+  if (clusterMeshes) {
     for (let i = 0; i < boxes.length; i++) {
-      if ((boxPieceCounts[i] ?? 0) < 3) continue
-      const box = boxes[i]!
-      const { x, y, z } = box.getSize(_a)
-      const ranked = [
-        { axis: WORLD_AXES[0], span: x },
-        { axis: WORLD_AXES[1], span: y },
-        { axis: WORLD_AXES[2], span: z },
-      ].sort((u, v) => u.span - v.span)
-      if (4 * ranked[0]!.span < ranked[1]!.span) {
-        if (!boxFaceCovered(ranked[2]!.axis, ranked[1]!.axis, meshes, box, 0.85)) return false
-      }
+      const cMeshes = clusterMeshes[i]
+      if (!cMeshes || cMeshes.length < 3) continue
+      const cAxes = principalAxes(cMeshes)
+      if (!cAxes || !isThinAxes(cAxes)) continue
+      const stats = boxFaceStats(cAxes[2]!.axis, cAxes[1]!.axis, meshes, boxes[i]!)
+      if (stats.cov < 0.85 || stats.maxOpenVoid >= 4) return false
     }
   }
   return true
 }
 
 export function proxyReuseReason(
-  meshes: THREE.Mesh[],
+  meshes: readonly THREE.Mesh[],
   size: THREE.Vector3,
   boxes: THREE.Box3[],
-  boxPieceCounts?: readonly number[],
+  clusterMeshes?: readonly (readonly THREE.Mesh[])[],
 ) {
   const hasTransparent = meshes.some((mesh) => {
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
@@ -389,5 +416,5 @@ export function proxyReuseReason(
     meshes.reduce((n, mesh) => n + drawnTriangleCount(mesh), 0) <= 600
   )
     return 'sparse'
-  if (!hasCoverage(meshes, boxes, boxPieceCounts)) return 'sparse'
+  if (!hasCoverage(meshes, boxes, clusterMeshes)) return 'sparse'
 }

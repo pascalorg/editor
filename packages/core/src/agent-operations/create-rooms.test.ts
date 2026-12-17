@@ -301,6 +301,44 @@ test('explicit parentId: null detach removes an existing child from a newly crea
   expect(Boolean(afterMergedDelete.level_c)).toBe(Boolean(afterSequentialDelete.level_c))
 })
 
+test('reattaching an existing child to a newly created parent restores children link and deletion cascade', () => {
+  const initial = {
+    level_c: LevelNode.parse({ id: 'level_c', parentId: null }),
+  }
+  const set1: SceneChanges = {
+    create: [{ node: BuildingNode.parse({ id: 'building_q', children: ['level_c'] }) }],
+    update: [{ id: 'level_c', data: { parentId: 'building_q' } }],
+  }
+  const set2: SceneChanges = { update: [{ id: 'level_c', data: { parentId: null } }] }
+  const set3: SceneChanges = { update: [{ id: 'level_c', data: { parentId: 'building_q' } }] }
+
+  const sequentialAfter = applySceneChanges(
+    applySceneChanges(applySceneChanges(initial, set1), set2),
+    set3,
+  )
+  const mergedAfter = applySceneChanges(initial, mergeSceneChanges([set1, set2, set3]))
+
+  expect((mergedAfter.building_q as BuildingNode).children).toEqual(['level_c'])
+  expect((mergedAfter.building_q as BuildingNode).children).toEqual(
+    (sequentialAfter.building_q as BuildingNode).children,
+  )
+  expect(mergedAfter.level_c!.parentId).toBe('building_q')
+
+  const afterMergedDelete = applySceneChanges(mergedAfter, { delete: ['building_q'] })
+  const afterSequentialDelete = applySceneChanges(sequentialAfter, { delete: ['building_q'] })
+  expect(Boolean(afterMergedDelete.level_c)).toBe(false)
+  expect(Boolean(afterMergedDelete.level_c)).toBe(Boolean(afterSequentialDelete.level_c))
+
+  const seqSameBatchDelete = applySceneChanges(sequentialAfter, { delete: ['building_q'] })
+  const mergedSameBatchDelete = applySceneChanges(
+    initial,
+    mergeSceneChanges([set1, set2, set3, { delete: ['building_q'] }]),
+  )
+  expect(mergedSameBatchDelete.building_q).toBeUndefined()
+  expect(mergedSameBatchDelete.level_c).toBeUndefined()
+  expect(Boolean(mergedSameBatchDelete.level_c)).toBe(Boolean(seqSameBatchDelete.level_c))
+})
+
 test('intervening parallel room within 20 cm does not hijack split wallIds or foundationWallIds', () => {
   const runtime = host()
   runtime.getNodes()[level.id] = LevelNode.parse({ ...level, level: -1, baseElevation: -3 })
