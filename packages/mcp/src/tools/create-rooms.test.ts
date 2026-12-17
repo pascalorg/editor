@@ -119,4 +119,74 @@ for (const policy of ['stop', 'skip'] as const) {
       await server.close()
     }
   })
+
+  test(`create_rooms resolves exact boundary wall for outdoor terrace before parallel snap in WTE and WET order (${policy})`, async () => {
+    const west = {
+      name: 'West',
+      polygon: [
+        [0, 0],
+        [2.8, 0],
+        [2.8, 4],
+        [0, 4],
+      ],
+    }
+    const terrace = {
+      name: 'Terrace',
+      outdoor: true,
+      polygon: [
+        [0, 4.19],
+        [6, 4.19],
+        [6, 7.19],
+        [0, 7.19],
+      ],
+    }
+    const east = {
+      name: 'East',
+      polygon: [
+        [3.2, 0],
+        [6, 0],
+        [6, 4.19],
+        [3.2, 4.19],
+      ],
+    }
+    for (const order of ['WTE', 'WET'] as const) {
+      const bridge = new SceneBridge()
+      bridge.setScene({}, [])
+      bridge.loadDefault()
+      const server = createPascalMcpServer({ bridge })
+      const [srv, cli] = InMemoryTransport.createLinkedPair()
+      const client = new Client({ name: `split-room-order-${order}`, version: '1' })
+      await Promise.all([server.connect(srv), client.connect(cli)])
+      try {
+        const levelId = Object.values(bridge.getNodes()).find((n) => n.type === 'level')!.id
+        const baseRooms = order === 'WTE' ? [west, terrace, east] : [west, east, terrace]
+        const rooms =
+          policy === 'skip' ? [...baseRooms, { ...west, name: 'Conflicting West' }] : baseRooms
+        const response = await client.callTool({
+          name: 'create_rooms',
+          arguments: { levelId, rooms, onRefusal: policy },
+        })
+        expect(response.isError, JSON.stringify(response.content)).toBeFalsy()
+        const result = response.structuredContent as {
+          count: number
+          rooms: { wallIds: string[] }[]
+        }
+        expect(result.count).toBe(3)
+        const terraceIdx = order === 'WTE' ? 1 : 2
+        const edge0Id = result.rooms[terraceIdx]!.wallIds[0]!
+        const nodeRes = await client.callTool({ name: 'get_node', arguments: { id: edge0Id } })
+        expect(nodeRes.isError).toBeFalsy()
+        expect(nodeRes.structuredContent).toMatchObject({
+          node: { id: edge0Id, start: [6, 4.19], end: [3.2, 4.19] },
+        })
+        expect(bridge.validateScene().valid).toBe(true)
+        const before = bridge.exportJSON()
+        expect(before).toBeDefined()
+        await client.callTool({ name: 'undo', arguments: { steps: 1 } })
+      } finally {
+        await client.close()
+        await server.close()
+      }
+    }
+  })
 }

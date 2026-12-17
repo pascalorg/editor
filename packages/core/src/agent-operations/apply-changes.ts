@@ -121,10 +121,21 @@ export function mergeSceneChanges(
   const deleted = new Set<string>()
   const collections: Record<string, Collection | null> = {}
   const materials = new Map<string, SceneMaterial>()
+  const detachCreatedParent = (parentId: string | null | undefined, childId: string) => {
+    const parentEntry = parentId ? created.get(parentId) : undefined
+    const children = parentEntry ? childrenOf(parentEntry.node) : null
+    if (!parentEntry || !children?.includes(childId)) return
+    created.set(parentEntry.node.id, {
+      ...parentEntry,
+      node: { ...parentEntry.node, children: children.filter((c) => c !== childId) } as AnyNode,
+    })
+  }
   const dropCreated = (id: string) => {
+    const entry = created.get(id)
+    detachCreatedParent(entry?.parentId ?? entry?.node.parentId, id)
     created.delete(id)
-    for (const [childId, entry] of [...created])
-      if ((entry.parentId ?? entry.node.parentId) === id) dropCreated(childId)
+    for (const [childId, childEntry] of [...created])
+      if ((childEntry.parentId ?? childEntry.node.parentId) === id) dropCreated(childId)
   }
   for (const set of sets) {
     Object.assign(collections, set.collections)
@@ -132,7 +143,11 @@ export function mergeSceneChanges(
     for (const { id, data } of set.update ?? []) {
       const entry = created.get(id)
       if (entry) {
+        const prevParentId = entry.parentId ?? entry.node.parentId
         const nextParentId = 'parentId' in data ? (data.parentId ?? undefined) : entry.parentId
+        if ('parentId' in data && data.parentId !== undefined && data.parentId !== prevParentId) {
+          detachCreatedParent(prevParentId, id)
+        }
         created.set(id, {
           node: patched(entry.node, data),
           ...(nextParentId !== undefined ? { parentId: nextParentId as string } : {}),

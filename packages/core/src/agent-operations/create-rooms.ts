@@ -38,6 +38,13 @@ function collinearSplitParts(oldWall: WallNode, createdWalls: readonly WallNode[
   })
 }
 
+function edgeDistance(a: Vec2, b: Vec2, wall: WallNode) {
+  return Math.max(
+    edgeProjection(a, b, wall.start).distance,
+    edgeProjection(a, b, wall.end).distance,
+  )
+}
+
 export const createRooms: AgentOperation<CreateRoomsInput> = (nodes, input, context) => {
   const level = roomLevel(nodes, input, context)
   let workingNodes = nodes
@@ -123,15 +130,31 @@ export const createRooms: AgentOperation<CreateRoomsInput> = (nodes, input, cont
       const fallbackWallIds = roomWallIds(walls, polygon)
       const origWallIds = Array.isArray(result.wallIds) ? (result.wallIds as (string | null)[]) : []
       const wallIds = polygon.map((a, i) => {
-        const origId = origWallIds[i] ?? null
-        if (!origId) return fallbackWallIds[i] ?? null
-        if (!replacements.has(origId) && isNode(scene[origId], WallNode)) return origId
-        const descendants = liveWallDescendants(origId, scene)
-          .map((id) => scene[id])
-          .filter((node): node is WallNode => isNode(node, WallNode))
-        if (descendants.length === 0) return fallbackWallIds[i] ?? null
         const b = polygon[(i + 1) % polygon.length]!
-        return wallsAlong(descendants, a, b)[0]?.id ?? descendants[0]!.id
+        const origId = origWallIds[i] ?? null
+        const tracked = (() => {
+          if (!origId) return undefined
+          if (!replacements.has(origId) && isNode(scene[origId], WallNode)) return scene[origId]
+          const descendants = liveWallDescendants(origId, scene)
+            .map((id) => scene[id])
+            .filter((node): node is WallNode => isNode(node, WallNode))
+          return descendants.length > 0
+            ? (wallsAlong(descendants, a, b)[0] ?? descendants[0])
+            : undefined
+        })()
+        const fallbackId = fallbackWallIds[i] ?? null
+        const fallback =
+          fallbackId && isNode(scene[fallbackId], WallNode) ? scene[fallbackId] : undefined
+        if (!tracked) return fallback?.id ?? null
+        const trackedDist = edgeDistance(a, b, tracked)
+        if (
+          trackedDist > LINEAGE_TOLERANCE &&
+          fallback &&
+          edgeDistance(a, b, fallback) + LINEAGE_TOLERANCE < trackedDist
+        ) {
+          return fallback.id
+        }
+        return tracked.id
       })
       const room = { ...result, wallIds }
       if (result.construction) {

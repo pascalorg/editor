@@ -249,6 +249,33 @@ test('explicit parentId: null update detaches a created node instead of keeping 
   expect(create[0]!.node.parentId).toBeNull()
 })
 
+test('explicit parentId: null detach removes child from newly created parent children so parent deletion spares it', () => {
+  const mkParent = (children: string[]) => ({
+    node: LevelNode.parse({ id: 'level_p', children }),
+  })
+  const mkChild = () => ({
+    node: LevelNode.parse({ id: 'level_c', parentId: 'level_p' }),
+    parentId: 'level_p',
+  })
+  const set1: SceneChanges = { create: [mkParent(['level_c']), mkChild()] }
+  const set2: SceneChanges = { update: [{ id: 'level_c', data: { parentId: null } }] }
+
+  const sequentialAfter = applySceneChanges(applySceneChanges({}, set1), set2)
+  const mergedChanges = mergeSceneChanges([set1, set2])
+  const mergedAfter = applySceneChanges({}, mergedChanges)
+
+  expect((mergedAfter.level_p as LevelNode).children).toEqual([])
+  expect(mergedAfter.level_c!.parentId).toBeNull()
+  expect((mergedAfter.level_p as LevelNode).children).toEqual(
+    (sequentialAfter.level_p as LevelNode).children,
+  )
+
+  const afterMergedDelete = applySceneChanges(mergedAfter, { delete: ['level_p'] })
+  const afterSequentialDelete = applySceneChanges(sequentialAfter, { delete: ['level_p'] })
+  expect(Boolean(afterMergedDelete.level_c)).toBe(true)
+  expect(Boolean(afterMergedDelete.level_c)).toBe(Boolean(afterSequentialDelete.level_c))
+})
+
 test('intervening parallel room within 20 cm does not hijack split wallIds or foundationWallIds', () => {
   const runtime = host()
   runtime.getNodes()[level.id] = LevelNode.parse({ ...level, level: -1, baseElevation: -3 })
@@ -344,6 +371,59 @@ test('consecutive in-place splits of a 9 m basement wall keep every segment in f
         expect(nodes[wid!]).toMatchObject({ type: 'wall' })
       }
       expect(fids).toContain(hallRes.wallIds[2]!)
+    }
+  }
+})
+
+test('outdoor terrace edge selects later exact boundary wall over earlier parallel snap regardless of order', () => {
+  const west = {
+    name: 'West',
+    polygon: [
+      [0, 0],
+      [2.8, 0],
+      [2.8, 4],
+      [0, 4],
+    ],
+  }
+  for (const zGap of [4.19, 4.12]) {
+    const terrace = {
+      name: 'Terrace',
+      outdoor: true,
+      polygon: [
+        [0, zGap],
+        [6, zGap],
+        [6, zGap + 3],
+        [0, zGap + 3],
+      ],
+    }
+    const east = {
+      name: 'East',
+      polygon: [
+        [3.2, 0],
+        [6, 0],
+        [6, zGap],
+        [3.2, zGap],
+      ],
+    }
+    for (const onRefusal of ['stop', 'skip'] as const) {
+      for (const order of ['WTE', 'WET'] as const) {
+        const runtime = host()
+        const rooms = order === 'WTE' ? [west, terrace, east] : [west, east, terrace]
+        const outcome = AGENT_OPERATIONS.create_rooms(
+          runtime.getNodes(),
+          { rooms, onRefusal },
+          context,
+        )
+        const settled = applyAgentOutcome(outcome, runtime)
+        const nodes = runtime.getNodes()
+        for (const result of [outcome.result, settled]) {
+          const terraceRes = (result.rooms as { name?: string; wallIds: (string | null)[] }[]).find(
+            (r, idx) => rooms[idx]?.name === 'Terrace',
+          )!
+          const edge0Wall = nodes[terraceRes.wallIds[0]!]
+          expect(edge0Wall).toMatchObject({ type: 'wall', start: [6, zGap], end: [3.2, zGap] })
+        }
+      }
     }
   }
 })
