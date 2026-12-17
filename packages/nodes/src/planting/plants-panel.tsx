@@ -31,6 +31,17 @@ export function editPlantingPlants(
   return true
 }
 
+const CARPET_HEIGHT = 0.12
+
+/** A groundcover is ankle high and a shrub is not, so crossing between them brings a height along. */
+export function withHabit(plant: Species, habit: Species['habit']): Species {
+  const low = Math.min(plant.height, CARPET_HEIGHT)
+  if (habit === 'carpet') return { ...plant, habit, height: low }
+  if (plant.habit === 'carpet' && plant.height <= plant.spread * 0.5)
+    return { ...plant, habit, height: Math.max(plant.height, Math.min(0.9, plant.spread)) }
+  return { ...plant, habit }
+}
+
 function SpeciesNumber({
   id,
   index,
@@ -112,7 +123,7 @@ function SpeciesRow({ node, plant, index }: { node: PlantingNode; plant: Species
       </legend>
       <SelectControl
         label={i18n._({ id: 'node.planting.plants.habit', message: 'Habit' })}
-        onChange={(habit) => update({ habit })}
+        onChange={(habit) => update(withHabit(plant, habit))}
         options={[
           {
             value: 'mound',

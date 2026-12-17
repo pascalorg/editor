@@ -36,10 +36,17 @@ export type PlantParts = {
   fixed: number
 }
 
+/** A carpet raised past half its width has flanks like a shrub's, and is clothed like one. */
+const isMat = (plant: PlantingSpecies) =>
+  plant.habit === 'carpet' && plant.height <= plant.spread * 0.5
+
+const shootLength = (plant: PlantingSpecies) =>
+  Math.min(0.18, 0.04 + plant.height * 0.4 + plant.spread * 0.04)
+
 const sprigLength = (plant: PlantingSpecies, scale: number) => {
   const reach = Math.min(plant.spread, plant.height * 1.4) * scale
   if (plant.habit === 'ball') return Math.min(0.17, Math.max(0.05, reach * 0.2))
-  if (plant.habit === 'carpet') return Math.min(0.24, plant.spread * scale * 0.36)
+  if (isMat(plant)) return Math.min(0.24, plant.spread * scale * 0.36)
   return Math.min(0.34, Math.max(0.07, reach * 0.33))
 }
 
@@ -57,12 +64,16 @@ export function plantParts(plant: PlantingSpecies, placement: PlantingPlacement)
       blades: clamp(60, spread * 190, 190),
       stems: flowers * clamp(5, spread * 14, 14),
     }
-  if (plant.habit === 'carpet')
+  if (isMat(plant))
     return {
       ...none,
-      sprigs: clamp(8, spread * 20, 24),
-      tips: clamp(40, spread * 170 + height * 300, 260),
-      blooms: flowers * clamp(6, spread * 24, 24),
+      sprigs: clamp(8, (1.7 * spread ** 2) / sprigLength(plant, placement.scale) ** 2, 90),
+      tips: clamp(
+        40,
+        (4 * Math.PI * spread * (spread / 4 + height)) / shootLength(plant) ** 2,
+        900,
+      ),
+      blooms: flowers * clamp(6, spread ** 2 * 37, 70),
       fixed: CORE_TRIANGLES,
     }
   if (plant.habit === 'spike')
@@ -249,7 +260,7 @@ function shrub(self: Plant, count: number) {
 function blooms(self: Plant, count: number) {
   const { out, plant, placement, random } = self
   const flower = self.flower as Rgb
-  const carpet = plant.habit === 'carpet'
+  const carpet = isMat(plant)
   const small = carpet || plant.layer === 'edge' || plant.height < 0.35
   const sprite =
     plant.habit === 'ball' ? SPRITES.daisy : small ? SPRITES.fivePetal : SPRITES.cluster
@@ -559,7 +570,7 @@ function carpet(self: Plant, pads: number, shoots: number) {
     })
   }
   const fine = self.variant % 2 === 1
-  const base = Math.min(0.15, 0.055 + plant.height * 0.5) * (fine ? 0.85 : 1)
+  const base = shootLength(plant) * (fine ? 0.85 : 1)
   const hanging = Math.round(
     (shoots * 2 * plant.height) / (2 * plant.height + plant.spread * placement.scale),
   )
@@ -633,7 +644,7 @@ export function writePlant(
     return grass(self, some(parts.sprigs), some(parts.blades), some(parts.stems))
   if (plant.habit === 'spike')
     return spike(self, some(parts.sprigs), some(parts.stems), some(parts.tips))
-  if (plant.habit === 'carpet') carpet(self, some(parts.sprigs), some(parts.tips))
+  if (isMat(plant)) carpet(self, some(parts.sprigs), some(parts.tips))
   else shrub(self, some(parts.sprigs))
   if (self.flower) blooms(self, some(parts.blooms))
 }

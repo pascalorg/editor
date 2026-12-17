@@ -32,7 +32,7 @@ import { plantingParametrics } from './parametrics'
 import { placePlanting } from './placement'
 import { plantWriter } from './plant-writer'
 import { plantParts, plantTriangles, writePlant } from './plants'
-import { editPlantingPlants } from './plants-panel'
+import { editPlantingPlants, withHabit } from './plants-panel'
 
 const plantingsOnChangedScene = (
   nodes: Record<string, AnyNode>,
@@ -128,6 +128,14 @@ describe('planting render and plan adapters', () => {
       }
     }
   })
+  test('a shrub turned into a carpet lies low, and comes back as a shrub', () => {
+    const shrub = bed().plants[0]!
+    const carpet = withHabit(shrub, 'carpet')
+    expect(carpet).toMatchObject({ habit: 'carpet', spread: shrub.spread })
+    expect(carpet.height).toBeLessThan(0.2)
+    expect(withHabit(carpet, 'mound').height).toBeGreaterThan(0.5)
+  })
+
   test('a bed whose plants are all rejected keeps its fallen leaves', () => {
     const plan = planPlanting(bed(), FLAT_GROUND, () => false)
     expect(plan.placements).toHaveLength(0)
@@ -137,8 +145,12 @@ describe('planting render and plan adapters', () => {
   test('the budget counts exactly the triangles each habit writes', () => {
     const plan = planPlanting(bed(), FLAT_GROUND)
     for (const habit of ['mound', 'ball', 'spike', 'tuft', 'carpet'] as const)
-      for (const share of [1, 0.4]) {
-        const plant = { ...plan.input.node.plants[0]!, habit, flowerColor: '#ffffff' }
+      for (const [share, height] of [
+        [1, 0.12],
+        [0.4, 0.12],
+        [1, 1.5],
+      ] as const) {
+        const plant = { ...plan.input.node.plants[0]!, habit, height, flowerColor: '#ffffff' }
         const placement = plan.placements[0]!
         const out = plantWriter()
         writePlant(out, plant, placement, 0, share)
