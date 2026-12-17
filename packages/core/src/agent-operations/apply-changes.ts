@@ -112,6 +112,10 @@ function parentFirst(pending: Map<string, Creation>) {
  * by one does — whether a surface applies creates, updates or deletes first: a batch is one undo
  * step. Updates to a node the batch created are folded into its creation, and a node created then
  * deleted never appears; updates only reach nodes that existed before, deletes come last.
+ * Because `SceneChanges` is a flat `{ create, update, delete }` bag applied updates-before-creates
+ * without initial scene state, detaching and reattaching an already-existing child around a newly
+ * created sibling on an already-existing parent preserves membership and `parentId` but not the
+ * intermediate `children` permutation (reordering on batch-created parents is preserved).
  */
 export function mergeSceneChanges(
   sets: readonly SceneChanges[],

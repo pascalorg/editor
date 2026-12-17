@@ -232,7 +232,10 @@ const rings = `export function build({ THREE: T, lib }) {
   return group
 }`
 
-async function checkTiers(result: Awaited<ReturnType<typeof compileGeometryScript>>) {
+async function checkTiers(
+  result: Awaited<ReturnType<typeof compileGeometryScript>>,
+  expectedFar: 'mesh' | 'reuse' = 'mesh',
+) {
   const { GeometryArtifactManifest } = await import('@pascal-app/core/schema')
   const { lod0, lod1, lod2 } = GeometryArtifactManifest.parse(result.manifest).lods!
   expect(lod0.drawnTriangles).toBeGreaterThan(2500)
@@ -241,7 +244,8 @@ async function checkTiers(result: Awaited<ReturnType<typeof compileGeometryScrip
     new THREE.Vector3(...result.manifest.bounds.max),
   )
   const tolerance = 0.04 * base.getSize(new THREE.Vector3()).length()
-  for (const tier of [lod1, lod2]) {
+  const meshTiers = expectedFar === 'mesh' ? [lod1, lod2] : [lod1]
+  for (const tier of meshTiers) {
     expect(tier.kind).toBe('mesh')
     if (tier.kind !== 'mesh') throw new Error('Missing tier')
     const bytes = result.sidecars![tier.artifact]!
@@ -264,11 +268,14 @@ async function checkTiers(result: Awaited<ReturnType<typeof compileGeometryScrip
       }
     }
   }
+  if (expectedFar === 'reuse') {
+    expect(lod2).toEqual({ kind: 'reuse', level: 1 })
+  }
 }
 
 test('disconnected curved components get a reduced mid with both material slots', async () => {
   const result = await compileGeometryScript({ code: rings })
-  await checkTiers(result)
+  await checkTiers(result, 'reuse')
   const mid = result.manifest.lods!.lod1
   if (mid.kind !== 'mesh') throw new Error('Missing tier')
   expect(mid.slotIds.sort()).toEqual(['front', 'sides'])
