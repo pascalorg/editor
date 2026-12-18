@@ -1,5 +1,7 @@
 import { consumeWork, segmentFreeOf2DTris, type WorkBudget } from './visual-lod-intersections'
 
+import { addSpan, mergeSpans } from './visual-lod-intervals'
+
 export { collectFeatureScanCoords, collectLocalFeatureScanCoords } from './visual-lod-axes'
 
 const PHI = 0.6180339887498949
@@ -189,7 +191,10 @@ export function evalScanlines(
   const spanA = maxA - minA
   const spanB = maxB - minB
   const scanCount = lines.length
-  const buckets: number[][] = Array.from({ length: scanCount }, () => [])
+  const buckets: [number, number][][] = Array.from({ length: scanCount }, () => [])
+  const mergeEps = Math.min(2e-4, 1e-4 * spanA)
+  // Keep the work limit independent of how many spans coalesce.
+  const spanCounts = new Uint32Array(scanCount)
   const epsB = 1e-9 * spanB
   const minSegA = Math.min(1e-6, 1e-7 * spanA)
 
@@ -240,7 +245,10 @@ export function evalScanlines(
       }
       const lo = Math.max(minA, rawLo)
       const hi = Math.min(maxA, rawHi)
-      if (hi > lo + minSegA) buckets[k]!.push(lo, hi)
+      if (hi > lo + minSegA) {
+        spanCounts[k]!++
+        addSpan(buckets[k]!, lo, hi, mergeEps)
+      }
     }
     pendingOps += 1 + (k - k0)
     if (pendingOps >= 4096) {
@@ -250,37 +258,17 @@ export function evalScanlines(
   }
   if (pendingOps > 0 && consumeWork(workBudget, pendingOps, true)) return null
 
-  const mergeEps = Math.min(2e-4, 1e-4 * spanA)
-  const merged: [number, number][][] = []
   let mergeOps = 0
   for (let k = 0; k < scanCount; k++) {
-    const raw = buckets[k]!
-    mergeOps += 1 + (raw.length >> 1)
-    if ((k & 63) === 0 && mergeOps > 0) {
+    mergeOps += 1 + spanCounts[k]!
+    if ((k & 63) === 0) {
       if (consumeWork(workBudget, mergeOps, true)) return null
       mergeOps = 0
     }
-    if (!raw.length) {
-      merged.push([])
-      continue
-    }
-    const pairs: [number, number][] = []
-    for (let i = 0; i < raw.length; i += 2) pairs.push([raw[i]!, raw[i + 1]!])
-    pairs.sort((p, q) => p[0] - q[0])
-    const out: [number, number][] = [pairs[0]!]
-    for (let i = 1; i < pairs.length; i++) {
-      const last = out[out.length - 1]!
-      const cur = pairs[i]!
-      if (cur[0] <= last[1] + mergeEps) {
-        if (cur[1] > last[1]) last[1] = cur[1]
-      } else {
-        out.push(cur)
-      }
-    }
-    merged.push(out)
+    mergeSpans(buckets[k]!, mergeEps)
   }
   if (mergeOps > 0 && consumeWork(workBudget, mergeOps, true)) return null
-  return merged
+  return buckets
 }
 
 export function aggregateScanlines(
