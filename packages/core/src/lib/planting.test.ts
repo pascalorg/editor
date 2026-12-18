@@ -13,6 +13,7 @@ import {
   plantingCentroid,
   plantingContains,
   plantingEdgeDistance,
+  plantingGroundGeometry,
   plantingOrganicOutline,
   plantingSeenDepth,
   plantingSimple,
@@ -551,6 +552,59 @@ describe('planting meshes and budget', () => {
     expect(plan.estimate.triangles).toBeLessThanOrEqual(PLANTING_MAX_TRIANGLES)
     expect(plan.area).toBeCloseTo(2500, 6)
   })
+})
+
+describe('planting edging', () => {
+  // Every free edge of the rim must be its foot; an open joint leaves free edges higher up.
+  const openEdges = (outline: Point[], edging: 'steel' | 'stone') => {
+    const edges = new Map<string, { count: number; foot: boolean }>()
+    let outward = true
+    const rise = edging === 'steel' ? 0.065 : 0.09
+    plantingGroundGeometry(bed({ edging }), outline, FLAT_GROUND, (a, b, c, _color, part) => {
+      if (part !== 'edging') return
+      const up = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2])
+      if ([a, b, c].every((p) => Math.abs(p[1] - rise) < 1e-9) && up <= 0) outward = false
+      for (const [p, q] of [
+        [a, b],
+        [b, c],
+        [c, a],
+      ] as const) {
+        const key = [p, q]
+          .map((v) => v.map((n) => (Math.round(n * 1e6) / 1e6 + 0).toFixed(6)).join())
+          .sort()
+          .join('|')
+        const edge = edges.get(key) ?? { count: 0, foot: p[1] < 0 && q[1] < 0 }
+        edge.count++
+        edges.set(key, edge)
+      }
+    })
+    expect(edges.size).toBeGreaterThan(0)
+    expect(outward).toBe(true)
+    return [...edges.values()].filter((edge) => !edge.foot && edge.count !== 2).length
+  }
+  const spike: Point[] = [
+    [0, 0],
+    [4, 0.3],
+    [4, -0.3],
+  ]
+  const bay: Point[] = [
+    [0, 0],
+    [4, 0],
+    [4, 3],
+    [2, 1.5],
+    [0, 3],
+  ]
+  for (const edging of ['steel', 'stone'] as const)
+    for (const [name, outline] of [
+      ['curve', plantingOrganicOutline(rectangle, 19)],
+      ['square corners', rectangle],
+      ['sharp point', spike],
+      ['inward corner', bay],
+    ] as const)
+      test(`${edging} has no gap between its pieces around a ${name}, either way round`, () => {
+        expect(openEdges([...outline], edging)).toBe(0)
+        expect(openEdges([...outline].reverse(), edging)).toBe(0)
+      })
 })
 
 describe('planting scene inputs', () => {
