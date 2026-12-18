@@ -179,10 +179,14 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      # Run the CPU-bound geometry fixtures before the parallel workspace suite.
-      # Turbo reuses this result below. Keep all test and runtime deadlines intact.
-      - name: Test geometry on an idle runner
-        run: bunx turbo run test --filter=@pascal-app/geometry-script
+      # Keep the geometry, incremental daylight and port-link timing checks
+      # off competing workers. Turbo reuses their results in the full run below.
+      - name: Run timing-sensitive suites serially
+        run: >-
+          bunx turbo run test --concurrency=1
+          --filter=@pascal-app/geometry-script
+          --filter=@pascal-app/core
+          --filter=@pascal-app/viewer
 
       - name: Test
         run: bun run test

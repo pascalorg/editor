@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from 'bun:test'
 import { SiteNode, useInteractive, useScene } from '@pascal-app/core'
 import { act, create } from '@react-three/test-renderer'
-import { Color } from 'three'
+import { Box3, Color } from 'three'
 import { DaylightAtmosphere } from '../../components/viewer/daylight-atmosphere'
 import {
   type SceneAtmosphereSource,
@@ -69,6 +69,18 @@ beforeEach(() => {
   const clock = spyOn(performance, 'now').mockImplementation(() => timestamp)
   setSystemTime(day)
   useScene.setState({ nodes: {}, rootNodeIds: [] })
+  // The frame loop can meter the last committed rooms before the empty scene's
+  // asynchronous rebuild completes. Start both sources from the same scene.
+  daylightRooms.build({
+    bounds: new Box3(),
+    levels: [],
+    zones: [],
+    covers: [],
+    walls: [],
+    openings: [],
+    lamps: [],
+    virtualLampsOn: false,
+  })
   useViewer.setState({
     daylightSite: { northRotation: 0, ...location },
     timeOfDay: 'golden',
