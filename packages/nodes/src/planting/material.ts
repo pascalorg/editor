@@ -27,7 +27,6 @@ import {
   mix,
   mx_cell_noise_float,
   mx_noise_float,
-  mx_noise_vec3,
   normalLocal,
   normalMap,
   positionGeometry,
@@ -46,6 +45,7 @@ import {
   vertexColor,
 } from 'three/tsl'
 import { MeshBasicNodeMaterial, MeshStandardNodeMaterial, type Node } from 'three/webgpu'
+import { filmNoise, grainNoise, raggedNoise } from './weather-noise'
 
 /**
  * Opt-in experiment (`?prepass`, or `?prepass=<pixels>` for the cutoff): plants first lay down their depth with a cheap cutout shader, then shade
@@ -140,12 +140,11 @@ function loadMaps(set: MapSet): Maps {
 const beads = Fn(() => {
   const at = uv().mul(260)
   const cell = at.floor()
-  const jitter = vec2(
-    mx_cell_noise_float(vec3(cell, 1.5)),
-    mx_cell_noise_float(vec3(cell, 7.5)),
-  ).sub(0.5)
+  // One draw a cell, stretched into three: where its drop stands, and how large it is.
+  const draw = mx_cell_noise_float(cell)
+  const jitter = vec2(draw, draw.mul(61).fract()).sub(0.5)
   const away = at.fract().sub(0.5).sub(jitter.mul(0.4))
-  const size = mx_cell_noise_float(vec3(cell, 3.5)).mul(0.42).sub(0.14).max(0.001)
+  const size = draw.mul(977).fract().mul(0.42).sub(0.14).max(0.001)
   const near = float(1).sub(smoothstep(0.25, 0.9, fwidth(at).length()))
   return away
     .div(size)
@@ -156,10 +155,8 @@ const beads = Fn(() => {
 
 /** Snow on whatever faces the sky, broken up so leaves and soil show at its edge. */
 const snowCover = (from: number, to: number) => {
-  const ragged = mx_noise_float(positionGeometry.mul(9))
-    .mul(0.3)
-    .add(mx_noise_float(positionGeometry.mul(38)).mul(0.22))
-  return smoothstep(from, to, normalLocal.y.add(ragged))
+  const { broad, fine } = raggedNoise(positionGeometry, 9, 38)
+  return smoothstep(from, to, normalLocal.y.add(broad.mul(0.3)).add(fine.mul(0.22)))
 }
 const SNOW_TINT = vec3(0.74, 0.79, 0.87)
 
@@ -186,7 +183,8 @@ function wetLeaves(material: MeshStandardNodeMaterial) {
       .mul(petal),
     bare.a,
   )
-  const film = smoothstep(0.12, 0.42, mx_noise_float(vec3(uv().mul(70), positionGeometry.y.mul(6))))
+  // Height moves the streaks along, so the sprigs of one sprite are not all wet alike.
+  const film = filmNoise(uv().mul(70).add(positionGeometry.y.mul(6)))
   material.roughnessNode = materialRoughness.mul(mix(float(1), float(0.3), film))
 }
 
@@ -360,12 +358,11 @@ export function snowMaterial() {
     snow.name = 'planting-snow'
     snow.positionNode = windPosition()
     // The rim breaks up like thawing snow instead of ending in a clean edge.
-    const ragged = mx_noise_float(positionGeometry.mul(34))
-      .mul(0.34)
-      .add(mx_noise_float(positionGeometry.mul(95)).mul(0.2))
+    const { broad, fine } = raggedNoise(positionGeometry, 34, 95)
+    const ragged = broad.mul(0.34).add(fine.mul(0.2))
     snow.opacityNode = smoothstep(0.2, 0.4, float(0.95).sub(uv().x).add(ragged))
-    const grain = mx_noise_vec3(positionGeometry.mul(45)).mul(0.22)
-    snow.normalNode = transformNormalToView(normalLocal.add(grain)).normalize()
+    const grain = grainNoise(positionGeometry, 45).mul(0.22)
+    snow.normalNode = transformNormalToView(normalLocal.add(vec3(grain.x, 0, grain.y))).normalize()
   }
   return snow
 }

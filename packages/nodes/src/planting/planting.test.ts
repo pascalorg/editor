@@ -37,6 +37,7 @@ import { writePlantCopy } from './plant-prototypes'
 import { type PlantWriter, plantWriter } from './plant-writer'
 import { plantParts, plantTriangles, writePlant } from './plants'
 import { editPlantingPlants, plantLabels, withHabit } from './plants-panel'
+import { weatherNoiseTexels } from './weather-noise'
 
 const plantingsOnChangedScene = (
   nodes: Record<string, AnyNode>,
@@ -187,6 +188,28 @@ describe('planting render and plan adapters', () => {
       expect(materials(rain)).toContain(bedGroundMaterial('mulch', 'rain'))
       expect(materials(rain)).not.toContain(snowMaterial())
       expect(materials(snow)).toContain(snowMaterial())
+    }
+  })
+  test('the weather noise repeats without a seam and is centred, so it fades to nothing afar', () => {
+    const size = 256
+    const texels = weatherNoiseTexels()
+    expect(texels).toHaveLength(size * size * 4)
+    const at = (x: number, y: number, channel: number) => texels[(y * size + x) * 4 + channel]!
+    for (const channel of [0, 1, 2, 3]) {
+      let inside = 0
+      let seam = 0
+      let sum = 0
+      for (let y = 0; y < size; y++)
+        for (let x = 0; x < size; x++) {
+          sum += at(x, y, channel)
+          const step = Math.abs(at(x, y, channel) - at((x + 1) % size, y, channel))
+          const down = Math.abs(at(y, x, channel) - at(y, (x + 1) % size, channel))
+          if (x === size - 1) seam = Math.max(seam, step, down)
+          else inside = Math.max(inside, step, down)
+        }
+      expect(inside).toBeGreaterThan(0)
+      expect(seam).toBeLessThanOrEqual(inside)
+      if (channel !== 2) expect(Math.abs(sum / size ** 2 - 127.5)).toBeLessThan(4)
     }
   })
   test('a bed saved before seasons and weather opens in a dry summer', () => {
