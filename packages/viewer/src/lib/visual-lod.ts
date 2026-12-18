@@ -1,6 +1,7 @@
 import type { ItemNode } from '@pascal-app/core'
 import type { ManifestLodsV1 } from '@pascal-app/core/schema'
 import { Box3, type Camera, Euler, Frustum, Matrix4, Quaternion, Vector3 } from 'three'
+import { shadowReachesView } from './visual-lod-shadow'
 
 export type VisualLevel = 0 | 1 | 2
 export function itemVisualBounds(node: ItemNode) {
@@ -56,7 +57,7 @@ export function projectedLevel(
   logicalHeight: number,
   previous: VisualLevel,
 ): VisualLevel {
-  if (!boundsInView(local, matrix, camera)) return 2
+  if (!boundsInView(local, matrix, camera) && !shadowReachesView(camera, frustum, world)) return 2
   let low = Infinity,
     high = -Infinity
   for (const x of [world.min.x, world.max.x])
