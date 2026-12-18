@@ -14,9 +14,10 @@ import {
   randomStream,
 } from '@pascal-app/core'
 import { linearColor } from '../shared/foliage'
+import { writePlantCopy } from './plant-prototypes'
 import { SPRITES } from './plant-sprites'
 import { type PlantWriter, plantWriter, writeCard } from './plant-writer'
-import { plantParts, plantTriangles, writePlant } from './plants'
+import { plantParts, plantTriangles } from './plants'
 
 const MAX_LITTER = 60
 /** Autumn drops the leaves; by spring most have rotted in or been raked up. */
@@ -144,7 +145,7 @@ export function bedPlants(plan: PlantingPlan): PlantWriter[] {
   for (let first = 0; first < placements.length; first += PLANTING_CHUNK_PLANTS) {
     const out = plantWriter()
     for (const placement of placements.slice(first, first + PLANTING_CHUNK_PLANTS))
-      writePlant(
+      writePlantCopy(
         out,
         species(placement),
         placement,
