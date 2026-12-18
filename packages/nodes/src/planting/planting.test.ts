@@ -30,6 +30,7 @@ import { bedGroundMaterial, edgingMaterial, plantMaterial, snowMaterial } from '
 import { plantingParametrics } from './parametrics'
 import { placePlanting } from './placement'
 import { largestFirst } from './plant-detail'
+import { writePlantCopy } from './plant-prototypes'
 import { type PlantWriter, plantWriter } from './plant-writer'
 import { plantParts, plantTriangles, writePlant } from './plants'
 import { editPlantingPlants, withHabit } from './plants-panel'
@@ -644,5 +645,26 @@ describe('planting detail by size on screen', () => {
         }
       }
     }
+  })
+})
+
+describe('shared plant shapes', () => {
+  test('back mounds keep their seeded stature, apart from their spread scale', () => {
+    const base = PlantingNode.parse({ id: 'planting_stature', area: 4 }).plants[0]!
+    const species = { ...base, layer: 'back' as const, habit: 'mound' as const }
+    const top = (seed: number, scale: number) => {
+      const out = plantWriter()
+      const at = { x: 0, y: 0, z: 0, species: 0, layer: species.layer, radius: 0, scale, seed }
+      writePlantCopy(out, species, at, 0, 1, 'summer', 'none')
+      let y = 0
+      for (let i = 1; i < out.position.length; i += 3) y = Math.max(y, out.position[i]!)
+      return y
+    }
+    // Both seeds use the same shared shape (seed % 3), but `shell` gives them 0.8 and 1.2 statures.
+    const low = 3
+    const tall = 0xffffff00
+    expect(top(tall, 1) / top(low, 1)).toBeCloseTo(1.2 / 0.8, 1)
+    // Spread scale widens a crown; it does not raise its top.
+    expect(top(low, 1.15) / top(low, 0.85)).toBeCloseTo(1, 3)
   })
 })

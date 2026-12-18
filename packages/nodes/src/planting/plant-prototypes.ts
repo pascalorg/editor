@@ -1,5 +1,6 @@
 import type { PlantingNode, PlantingPlacement, PlantingSpecies } from '@pascal-app/core'
 import { type PlantWriter, plantWriter } from './plant-writer'
+import { plantStature } from './planting-bodies'
 import { writePlant } from './plants'
 
 type Season = PlantingNode['season']
@@ -12,7 +13,9 @@ const SHARE_STEP = 0.8
 /** Enough looks for a large garden; past it the cache starts over rather than growing. */
 const LIBRARY_LIMIT = 512
 
-const library = new Map<string, PlantWriter>()
+type Prototype = { writer: PlantWriter; stature: number }
+
+const library = new Map<string, Prototype>()
 
 /** The largest step of the ladder at or below `share`, so a bed never draws over its budget. */
 export function shareLevel(share: number): number {
@@ -40,41 +43,38 @@ function plantPrototype(
   weather: Weather,
   share: number,
   slot: number,
-): PlantWriter {
+): Prototype {
   const look = JSON.stringify([species, variant, season, weather, share])
   const key = `${look}#${slot}`
   let prototype = library.get(key)
   if (prototype) return prototype
   if (library.size >= LIBRARY_LIMIT) library.clear()
-  prototype = plantWriter()
-  writePlant(
-    prototype,
-    species,
-    {
-      x: 0,
-      y: 0,
-      z: 0,
-      species: 0,
-      layer: species.layer,
-      radius: 0,
-      scale: 1,
-      seed: (hash(look) + slot * 7919) >>> 0,
-    },
-    variant,
-    share,
-    season,
-    weather,
-  )
+  const placement = {
+    x: 0,
+    y: 0,
+    z: 0,
+    species: 0,
+    layer: species.layer,
+    radius: 0,
+    scale: 1,
+    seed: (hash(look) + slot * 7919) >>> 0,
+  }
+  const writer = plantWriter()
+  writePlant(writer, species, placement, variant, share, season, weather)
+  prototype = { writer, stature: plantStature(species, placement) }
   library.set(key, prototype)
   return prototype
 }
 
-function copy(out: PlantWriter, from: PlantWriter, placement: PlantingPlacement) {
+/** `rise` scales heights, which follow a plant's own stature rather than its spread scale. */
+function copy(out: PlantWriter, from: PlantWriter, placement: PlantingPlacement, rise: number) {
   const turn = fraction(placement.seed, 0x51) * Math.PI * 2
   const cos = Math.cos(turn)
   const sin = Math.sin(turn)
   const { x, y, z, scale } = placement
   const tint = 0.92 + 0.16 * fraction(placement.seed, 0xa7)
+  // Normals of a shape stretched by (scale, rise, scale) lean by scale / rise.
+  const lean = scale / rise
   const base = out.position.length / 3
   const { position, normal, color } = from
   for (let i = 0; i < position.length; i += 3) {
@@ -82,12 +82,14 @@ function copy(out: PlantWriter, from: PlantWriter, placement: PlantingPlacement)
     const pz = position[i + 2] as number
     out.position.push(
       x + (cos * px + sin * pz) * scale,
-      y + (position[i + 1] as number) * scale,
+      y + (position[i + 1] as number) * rise,
       z + (cos * pz - sin * px) * scale,
     )
     const nx = normal[i] as number
     const nz = normal[i + 2] as number
-    out.normal.push(cos * nx + sin * nz, normal[i + 1] as number, cos * nz - sin * nx)
+    const ny = (normal[i + 1] as number) * lean
+    const length = lean === 1 ? 1 : Math.hypot(nx, ny, nz) || 1
+    out.normal.push((cos * nx + sin * nz) / length, ny / length, (cos * nz - sin * nx) / length)
     out.color.push(
       Math.min(1, (color[i] as number) * tint),
       Math.min(1, (color[i + 1] as number) * tint),
@@ -111,13 +113,15 @@ export function writePlantCopy(
 ) {
   const slot = (placement.seed >>> 0) % PROTOTYPE_SEEDS
   const prototype = plantPrototype(species, variant, season, weather, shareLevel(share), slot)
-  copy(out, prototype, placement)
-  if (prototype.seasonal) {
+  const { writer } = prototype
+  const rise = plantStature(species, placement) / prototype.stature
+  copy(out, writer, placement, rise)
+  if (writer.seasonal) {
     out.seasonal ??= plantWriter()
-    copy(out.seasonal, prototype.seasonal, placement)
+    copy(out.seasonal, writer.seasonal, placement, rise)
   }
-  if (prototype.snow) {
+  if (writer.snow) {
     out.snow ??= plantWriter()
-    copy(out.snow, prototype.snow, placement)
+    copy(out.snow, writer.snow, placement, rise)
   }
 }

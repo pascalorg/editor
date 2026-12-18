@@ -28,6 +28,17 @@ export function unit(x: number, y: number, z: number): Rgb {
 }
 
 /** A point of the crown's silhouette and its outward normal; both generators fill this envelope. */
+/** How much of its species' height a plant reaches. */
+export function plantStature(
+  plant: Pick<PlantingSpecies, 'layer' | 'habit'>,
+  placement: Pick<PlantingPlacement, 'scale' | 'seed'>,
+): number {
+  // Neighbouring crowns share a spread scale to touch, not a uniform top elevation.
+  return plant.layer === 'back' && plant.habit === 'mound'
+    ? 0.8 + 0.4 * ((placement.seed >>> 8) / 0xffffff)
+    : placement.scale
+}
+
 export function shell(
   plant: PlantingSpecies,
   placement: PlantingPlacement,
@@ -39,12 +50,8 @@ export function shell(
   // Spread names the mature crown, not an exclusion disk around a shrunken body.
   // Leave a small allowance for the cards that finish the approximately half-spread shell.
   const radius = plant.spread * placement.scale * (plant.habit === 'carpet' ? 0.48 : 0.46)
-  // Neighbouring crowns share a spread scale to touch, not a uniform top elevation.
-  const stature =
-    plant.layer === 'back' && plant.habit === 'mound'
-      ? 0.8 + 0.4 * ((placement.seed >>> 8) / 0xffffff)
-      : placement.scale
-  const height = plant.height * stature * (plant.habit === 'spike' ? 0.38 : 1)
+  const height =
+    plant.height * plantStature(plant, placement) * (plant.habit === 'spike' ? 0.38 : 1)
   const ball = plant.habit === 'ball'
   const vertical = ball ? -0.82 + t * 1.82 : t
   // A carpet keeps a broad, low shoulder instead of reading as a scaled shrub.
