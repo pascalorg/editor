@@ -7,6 +7,7 @@ import {
   Group,
   type Material,
   Mesh,
+  type Scene,
 } from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 import { hedgeBufferGeometry } from '../hedge/geometry'
@@ -107,16 +108,23 @@ export function buildPlantingGeometry(
           depth.visible = false
           drawBySize(depth, levels.counts)
           mesh.add(depth)
-          const shaded = material
+          let over: Material | undefined
           let near = false
-          drawBySize(mesh, levels.counts, (pixels, camera) => {
-            // Shadow maps look through their own cameras.
-            if (!(camera as Camera & { isPerspectiveCamera?: boolean }).isPerspectiveCamera) return
-            const next = pixels >= PLANT_PREPASS_PIXELS * (near ? 0.8 : 1)
-            if (next === near) return
-            near = next
-            depth.visible = near
-            mesh.material = near ? plantOverDepth(shaded) : shaded
+          drawBySize(mesh, levels.counts, (pixels, camera, scene) => {
+            const drawn = mesh.material as Material
+            // Only the view decides: shadow maps of every light draw with an override material,
+            // and other materials, such as a selection highlight, belong to whoever set them.
+            const ours = drawn === material || drawn === over
+            const view =
+              (camera as Camera & { isPerspectiveCamera?: boolean }).isPerspectiveCamera === true &&
+              !(scene as Scene).overrideMaterial
+            if (ours && view) {
+              near = pixels >= PLANT_PREPASS_PIXELS * (near ? 0.8 : 1)
+              over ??= plantOverDepth(material)
+              mesh.material = near ? over : material
+            }
+            // The twin follows what is drawn, so a highlight copied from either stays whole.
+            depth.visible = (mesh.material as Material).depthWrite === false
           })
         } else drawBySize(mesh, levels.counts)
         mesh.visible = false

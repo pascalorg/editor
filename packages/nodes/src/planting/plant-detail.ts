@@ -1,4 +1,4 @@
-import type { BufferGeometry, Camera, Mesh, Object3D, Vector3 } from 'three'
+import type { BufferGeometry, Camera, Mesh, Object3D, Scene, Vector3 } from 'three'
 
 /**
  * Share of each sprite's card area drawn at each size on screen, finest first: past each radius in
@@ -84,20 +84,20 @@ type Drawing = { getRenderTarget(): Target; domElement: { height: number } }
 export function drawBySize(
   mesh: Mesh,
   counts: readonly number[],
-  onSize?: (pixels: number, camera: Camera) => void,
+  onSize?: (pixels: number, camera: Camera, scene: Scene) => void,
 ) {
   const sorted = mesh.geometry
   const sphere = sorted.boundingSphere
   if (!sphere) return
   const full = (geometry: BufferGeometry) => geometry.setDrawRange(0, Number.POSITIVE_INFINITY)
-  mesh.onBeforeRender = (renderer, _scene, camera, geometry) => {
+  mesh.onBeforeRender = (renderer, scene, camera, geometry) => {
     // A stand-in geometry swapped in later has no levels.
     if (geometry !== sorted) return
     const drawing = renderer as unknown as Drawing
     const pixels = sizeOnScreen(mesh, sphere.center, camera, drawing, sphere.radius)
     const level = LEVELS.findIndex((at) => pixels >= at.pixels)
     geometry.setDrawRange(0, counts[level] ?? Number.POSITIVE_INFINITY)
-    onSize?.(pixels, camera)
+    onSize?.(pixels, camera, scene as Scene)
   }
   mesh.onAfterRender = (_renderer, _scene, _camera, geometry) => full(geometry)
 }
