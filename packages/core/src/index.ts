@@ -649,6 +649,9 @@ export {
 } from './lib/planting-scatter'
 export {
   PLANTING_SCENE_DEPENDENCY_TYPES,
+  type PlantingSiteInputs,
+  plantingBedInputs,
+  plantingSiteInputs,
   resolvePlantingAccept,
   resolvePlantingGround,
 } from './lib/planting-scene'
