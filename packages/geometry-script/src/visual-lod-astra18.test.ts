@@ -307,12 +307,13 @@ test('Astra #18 P1-2 & P1-3: angled backing-plate intersections expose 2-4mm dia
   }
 })
 
-test('Astra #18 P1-4 & A1: split non-uniform/open InstancedMeshes stay <5s while rings keeps 1,100t LOD1', async () => {
-  for (const [split, openEnded] of [
-    [true, false],
-    [false, false],
-    [true, true],
-  ] as const) {
+test.each([
+  [true, false],
+  [false, false],
+  [true, true],
+] as const)(
+  'instanced posts compile in under 5 s with split=%p and openEnded=%p',
+  async (split, openEnded) => {
     const t0 = performance.now()
     const res = await compileGeometryScript({
       code: makePostsCode(split, openEnded),
@@ -321,8 +322,10 @@ test('Astra #18 P1-4 & A1: split non-uniform/open InstancedMeshes stay <5s while
     const dt = performance.now() - t0
     expect(dt).toBeLessThan(5000)
     expect(res.manifest.lods?.lod2).toEqual({ kind: 'reuse', level: 1 })
-  }
+  },
+)
 
+test('both groups of rings share the 1,100-triangle LOD1 mesh with LOD2', async () => {
   const rings = `export function build({ THREE: T, lib }) {
     const group = new T.Group()
     for (let j = 0; j < 2; j++) {

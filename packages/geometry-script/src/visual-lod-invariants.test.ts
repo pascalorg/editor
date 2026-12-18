@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 import {
   CylinderGeometry,
   DoubleSide,
@@ -121,7 +121,7 @@ test('P1-1: InstancedMesh preserves all 135 openings regardless of scale order o
   }
 })
 
-test('P1-2: partial 75% solid backing never exempts exposed oblique tunnels', async () => {
+describe('a plate backing 75% of the panel leaves the exposed oblique tunnels open', () => {
   const makePartialCode = (
     holeHalf: number,
     shear: number,
@@ -166,27 +166,30 @@ test('P1-2: partial 75% solid backing never exempts exposed oblique tunnels', as
     return rays
   }
 
-  for (const [holeHalf, shear, merged, unmod, big] of [
+  test.each([
     [0.002, 0.2, true, false, false],
     [0.002, 0.2, false, false, false],
     [0.006, 0.4, true, false, false],
     [0.002, 0.2, true, true, false],
     [0.002, 0.2, true, false, true],
-  ] as const) {
-    const res = await compileGeometryScript({
-      code: makePartialCode(holeHalf, shear, merged, unmod, big),
-      lodPolicy: 'auto',
-    })
-    expect(res.manifest.lods?.lod2.kind).toBe('reuse')
-    const rays = raysFor(shear, unmod)
-    expect(rays.length).toBe(unmod ? 24 : 126)
-    for (const tier of ['lod0', 'lod1', 'lod2'] as const) {
-      expect(countBlocked(await tierScene(res, tier), rays)).toBe(0)
-    }
-  }
+  ] as const)(
+    'half-width %f, shear %f, merged=%p, original grid=%p, large hole=%p',
+    async (holeHalf, shear, merged, unmod, big) => {
+      const res = await compileGeometryScript({
+        code: makePartialCode(holeHalf, shear, merged, unmod, big),
+        lodPolicy: 'auto',
+      })
+      expect(res.manifest.lods?.lod2.kind).toBe('reuse')
+      const rays = raysFor(shear, unmod)
+      expect(rays.length).toBe(unmod ? 24 : 126)
+      for (const tier of ['lod0', 'lod1', 'lod2'] as const) {
+        expect(countBlocked(await tierScene(res, tier), rays)).toBe(0)
+      }
+    },
+  )
 })
 
-test('P1-3: multi-material groups and split open boundaries preserve oblique tunnels across scales & GLB reload', async () => {
+describe('oblique tunnels remain open across material groups, scales and GLB reload', () => {
   const obDir = new Vector3(0.2, 0, 1).normalize()
   const baseRays: [Vector3, Vector3][] = []
   for (let r = 0; r < 6; r++) {
@@ -221,41 +224,46 @@ test('P1-3: multi-material groups and split open boundaries preserve oblique tun
       const m = new T.Mesh(g, [mat, inner]); m.scale.setScalar(${scaleB}); return m
     }`
 
-  for (const [steps, scaleA, scaleB, splitGroup] of [
+  test.each([
     [2, 1 / 16, 16, false],
     [2, 1, 1, false],
     [2, 1000, 1, false],
     [4, 1, 1, false],
     [2, 1, 1, true],
-  ] as const) {
-    const res = await compileGeometryScript({
-      code: makeMultiMatCode(steps, scaleA, scaleB, splitGroup),
-      lodPolicy: 'auto',
-    })
-    expect(res.manifest.lods?.lod2).toEqual({ kind: 'reuse', level: 1 })
-    const factor = scaleA * scaleB
-    const rays: [Vector3, Vector3][] =
-      factor === 1 ? baseRays : baseRays.map(([o, d]) => [o.clone().multiplyScalar(factor), d])
-    for (const tier of ['lod0', 'lod1', 'lod2'] as const) {
-      expect(countBlocked(await tierScene(res, tier), rays)).toBe(0)
-    }
-    if (steps === 2 && scaleA === 1 && !splitGroup) {
-      const exporter = new GLTFExporter()
-      const encode = (root: Object3D) =>
-        new Promise<ArrayBuffer>((resolve, reject) =>
-          exporter.parse(root, (b) => resolve(b as ArrayBuffer), reject, { binary: true }),
+  ] as const)(
+    '%i steps, geometry scale %f, mesh scale %f, separate groups=%p',
+    async (steps, scaleA, scaleB, splitGroup) => {
+      const res = await compileGeometryScript({
+        code: makeMultiMatCode(steps, scaleA, scaleB, splitGroup),
+        lodPolicy: 'auto',
+      })
+      expect(res.manifest.lods?.lod2).toEqual({ kind: 'reuse', level: 1 })
+      const factor = scaleA * scaleB
+      const rays: [Vector3, Vector3][] =
+        factor === 1 ? baseRays : baseRays.map(([o, d]) => [o.clone().multiplyScalar(factor), d])
+      for (const tier of ['lod0', 'lod1', 'lod2'] as const) {
+        expect(countBlocked(await tierScene(res, tier), rays)).toBe(0)
+      }
+      if (steps === 2 && scaleA === 1 && !splitGroup) {
+        const exporter = new GLTFExporter()
+        const encode = (root: Object3D) =>
+          new Promise<ArrayBuffer>((resolve, reject) =>
+            exporter.parse(root, (b) => resolve(b as ArrayBuffer), reject, { binary: true }),
+          )
+        const reloaded = await encodeVisualLods(
+          res.glb,
+          [],
+          encode,
+          async (b) => `h_${b.byteLength}`,
+          [],
         )
-      const reloaded = await encodeVisualLods(
-        res.glb,
-        [],
-        encode,
-        async (b) => `h_${b.byteLength}`,
-        [],
-      )
-      expect(reloaded.lods.lod2).toEqual({ kind: 'reuse', level: 1 })
-    }
-  }
+        expect(reloaded.lods.lod2).toEqual({ kind: 'reuse', level: 1 })
+      }
+    },
+  )
+})
 
+test('solid panels with molding keep a mesh proxy for grouped and separate materials', async () => {
   const solidMoldingMultiGroup = await compileGeometryScript({
     code: `export function build({ THREE: T, lib }) {
       const panel = new T.BoxGeometry(2.4, 1, 0.06, 3, 3, 3).toNonIndexed()
@@ -369,7 +377,7 @@ test('P1-4: child order never overwrites shared world matrix during opening rayc
   expect(countBlocked(await tierScene(solidControl, 'lod0'), cylRays, 0.62)).toBe(64)
 })
 
-test('Astra #13 P1: non-uniform 1/5000+5000, tiny 1e-6 scale, 1000/512 Gram collision, 8-pt T-junction seams & detached backing', async () => {
+test('a 5,000-fold scale compensation preserves the six tunnels with and without instancing', async () => {
   const obDir = new Vector3(0.2, 0, 1).normalize()
   const col6Rays: [Vector3, Vector3][] = Array.from({ length: 6 }, (_, r) => [
     new Vector3(0, 0.5 + (r - 2.5) * 0.12, 0).addScaledVector(obDir, -0.2),
@@ -395,7 +403,10 @@ test('Astra #13 P1: non-uniform 1/5000+5000, tiny 1e-6 scale, 1000/512 Gram coll
     for (const tier of ['lod0', 'lod1', 'lod2'] as const)
       expect(countBlocked(await tierScene(res, tier), col6Rays)).toBe(0)
   }
+})
 
+describe('oblique tunnels through scaled and subdivided meshes', () => {
+  const obDir = new Vector3(0.2, 0, 1).normalize()
   const ob126Rays: [Vector3, Vector3][] = []
   for (let r = 0; r < 6; r++)
     for (let c = 0; c < 21; c++)
@@ -403,8 +414,9 @@ test('Astra #13 P1: non-uniform 1/5000+5000, tiny 1e-6 scale, 1000/512 Gram coll
         new Vector3(-0.8 + c * 0.08, 0.2 + r * 0.12, 0).addScaledVector(obDir, -0.2),
         obDir,
       ])
-  const tinyComp = await compileGeometryScript({
-    code: `export function build({ THREE: T }) {
+  test('a 1e-6 mesh scale preserves all 126 holes', async () => {
+    const tinyComp = await compileGeometryScript({
+      code: `export function build({ THREE: T }) {
       const s = new T.Shape(); s.moveTo(-1, -0.5); s.lineTo(1, -0.5); s.lineTo(1, 0.5); s.lineTo(-1, 0.5); s.closePath()
       for (let r = 0; r < 6; r++) for (let c = 0; c < 21; c++) {
         const x = -0.8 + c * 0.08, y = -0.3 + r * 0.12, h = new T.Path()
@@ -415,17 +427,54 @@ test('Astra #13 P1: non-uniform 1/5000+5000, tiny 1e-6 scale, 1000/512 Gram coll
       g.scale(1e6, 1e6, 1e6); const m = new T.MeshStandardMaterial(); m.name = 'slot_metal'
       const mesh = new T.Mesh(g, m); mesh.scale.setScalar(1e-6); return mesh
     }`,
-    lodPolicy: 'auto',
+      lodPolicy: 'auto',
+    })
+    for (const tier of ['lod0', 'lod1', 'lod2'] as const)
+      expect(countBlocked(await tierScene(tinyComp, tier), ob126Rays)).toBe(0)
   })
-  for (const tier of ['lod0', 'lod1', 'lod2'] as const)
-    expect(countBlocked(await tierScene(tinyComp, tier), ob126Rays)).toBe(0)
 
-  const bigRays: [Vector3, Vector3][] = []
-  for (let i = 0; i < 15; i++)
-    for (let j = 0; j < 9; j++)
-      bigRays.push([new Vector3(0.19 + i * 0.065, 0.14 + j * 0.09, 0.5), new Vector3(0, 0, -1)])
-  const small8 = [0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85]
-  for (const localScale of [512, 1000]) {
+  test.each([
+    [2, 'multi'],
+    [2, 'separate'],
+    [8, 'multi'],
+  ] as const)(
+    'eight-point seams keep all openings at %i steps with %s groups',
+    async (steps, mode) => {
+      const res = await compileGeometryScript({
+        code: `export function build({ THREE: T }) {
+        const s = new T.Shape(); s.moveTo(-1, -0.5); s.lineTo(1, -0.5); s.lineTo(1, 0.5); s.lineTo(-1, 0.5); s.closePath()
+        for (let r = 0; r < 6; r++) for (let c = 0; c < 21; c++) {
+          const x = -0.8 + c * 0.08, y = -0.3 + r * 0.12, d = 0.002, h = new T.Path()
+          h.moveTo(x - d, y - d); h.lineTo(x, y - d); h.lineTo(x + d, y - d); h.lineTo(x + d, y); h.lineTo(x + d, y + d); h.lineTo(x, y + d); h.lineTo(x - d, y + d); h.lineTo(x - d, y); h.closePath()
+          s.holes.push(h)
+        }
+        const g = new T.ExtrudeGeometry(s, { depth: 0.04, bevelEnabled: false, steps: ${steps} })
+        const pos = g.getAttribute('position'); for (let i = 0; i < pos.count; i++) pos.setX(i, pos.getX(i) + 0.2 * (pos.getZ(i) - 0.02)); pos.needsUpdate = true
+        const mat = new T.MeshStandardMaterial(); mat.name = 'slot_metal'; const inner = new T.MeshStandardMaterial(); inner.name = 'slot_inner'
+        if ('${mode}' === 'separate') {
+          const caps = g.clone(); caps.clearGroups(); caps.setDrawRange(g.groups[0].start, g.groups[0].count)
+          const walls = g.clone(); walls.clearGroups(); walls.setDrawRange(g.groups[1].start, g.groups[1].count)
+          const grp = new T.Group(); grp.add(new T.Mesh(caps, mat), new T.Mesh(walls, inner)); return grp
+        }
+        return new T.Mesh(g, [mat, inner])
+      }`,
+        lodPolicy: 'auto',
+      })
+      expect(res.manifest.lods?.lod2.kind).toBe('reuse')
+      for (const tier of ['lod0', 'lod1', 'lod2'] as const)
+        expect(countBlocked(await tierScene(res, tier), ob126Rays)).toBe(0)
+    },
+  )
+})
+
+test.each([512, 1000])(
+  'instance order preserves holes with a local scale of %i',
+  async (localScale) => {
+    const bigRays: [Vector3, Vector3][] = []
+    for (let i = 0; i < 15; i++)
+      for (let j = 0; j < 9; j++)
+        bigRays.push([new Vector3(0.19 + i * 0.065, 0.14 + j * 0.09, 0.5), new Vector3(0, 0, -1)])
+    const small8 = [0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85]
     for (const ks of [
       [16, ...small8],
       [...small8, 16],
@@ -452,38 +501,10 @@ test('Astra #13 P1: non-uniform 1/5000+5000, tiny 1e-6 scale, 1000/512 Gram coll
       for (const tier of ['lod0', 'lod1', 'lod2'] as const)
         expect(countBlocked(await tierScene(res, tier), bigRays)).toBe(0)
     }
-  }
+  },
+)
 
-  for (const [steps, mode] of [
-    [2, 'multi'],
-    [2, 'separate'],
-    [8, 'multi'],
-  ] as const) {
-    const res = await compileGeometryScript({
-      code: `export function build({ THREE: T }) {
-        const s = new T.Shape(); s.moveTo(-1, -0.5); s.lineTo(1, -0.5); s.lineTo(1, 0.5); s.lineTo(-1, 0.5); s.closePath()
-        for (let r = 0; r < 6; r++) for (let c = 0; c < 21; c++) {
-          const x = -0.8 + c * 0.08, y = -0.3 + r * 0.12, d = 0.002, h = new T.Path()
-          h.moveTo(x - d, y - d); h.lineTo(x, y - d); h.lineTo(x + d, y - d); h.lineTo(x + d, y); h.lineTo(x + d, y + d); h.lineTo(x, y + d); h.lineTo(x - d, y + d); h.lineTo(x - d, y); h.closePath()
-          s.holes.push(h)
-        }
-        const g = new T.ExtrudeGeometry(s, { depth: 0.04, bevelEnabled: false, steps: ${steps} })
-        const pos = g.getAttribute('position'); for (let i = 0; i < pos.count; i++) pos.setX(i, pos.getX(i) + 0.2 * (pos.getZ(i) - 0.02)); pos.needsUpdate = true
-        const mat = new T.MeshStandardMaterial(); mat.name = 'slot_metal'; const inner = new T.MeshStandardMaterial(); inner.name = 'slot_inner'
-        if ('${mode}' === 'separate') {
-          const caps = g.clone(); caps.clearGroups(); caps.setDrawRange(g.groups[0].start, g.groups[0].count)
-          const walls = g.clone(); walls.clearGroups(); walls.setDrawRange(g.groups[1].start, g.groups[1].count)
-          const grp = new T.Group(); grp.add(new T.Mesh(caps, mat), new T.Mesh(walls, inner)); return grp
-        }
-        return new T.Mesh(g, [mat, inner])
-      }`,
-      lodPolicy: 'auto',
-    })
-    expect(res.manifest.lods?.lod2.kind).toBe('reuse')
-    for (const tier of ['lod0', 'lod1', 'lod2'] as const)
-      expect(countBlocked(await tierScene(res, tier), ob126Rays)).toBe(0)
-  }
-
+test('a detached backing leaves the slanted holes open for both material sides', async () => {
   const p14Dir = new Vector3(0.24, 0, 1).normalize()
   const p14Rays: [Vector3, Vector3][] = Array.from({ length: 6 }, (_, r) => [
     new Vector3(0.492, 0.2 + r * 0.12, -0.019).addScaledVector(p14Dir, -0.2),

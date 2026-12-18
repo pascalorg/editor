@@ -231,7 +231,7 @@ test('periodic narrow slits (81x10mm, 41x12mm, horizontal, 1x10mm, 2D grid) neve
   }
 })
 
-test('effective LOD2 preserves heavy subdivided slots, perpendicular instances, ShapeGeometry holes, and 5 mm phase-shift pairs', async () => {
+test('effective LOD2 preserves heavy subdivided slots and perpendicular instances', async () => {
   const { BoxGeometry, Group, InstancedMesh, Matrix4, MeshStandardMaterial } = await import('three')
 
   // 1a. Heavy subdivided 81x10mm (steps: 3, 2,624t -> LOD1 must not seal openings)
@@ -309,8 +309,10 @@ test('effective LOD2 preserves heavy subdivided slots, perpendicular instances, 
       ).toHaveLength(0)
     }
   }
+})
 
-  // 1c. Heavy 21x6 5mm square hole grid (steps: 4, 5,100t) & ShapeGeometry 21x6 r=4mm circular holes (6,556t)
+test('effective LOD2 preserves square and circular holes in dense panels', async () => {
+  const negZ = new Vector3(0, 0, -1)
   for (const code of [
     `export function build({ THREE: T }) {
       const s = new T.Shape(); s.moveTo(-1.2, 0); s.lineTo(1.2, 0); s.lineTo(1.2, 1); s.lineTo(-1.2, 1); s.closePath()
@@ -341,8 +343,9 @@ test('effective LOD2 preserves heavy subdivided slots, perpendicular instances, 
       }
     }
   }
+})
 
-  // 2a. Phase-shift pair: 2.88m 81x5mm @ 30mm (centered & +5mm) across 0, 5, 10, 37 deg
+test('effective LOD2 preserves 5 mm slots and holes across phase shifts and rotations', async () => {
   for (const deg of [0, 5, 10, 37]) {
     const rad = (deg * Math.PI) / 180
     const dir = new Vector3(0, 0, -1).applyAxisAngle(yAxis, rad)
@@ -397,7 +400,7 @@ test('effective LOD2 preserves heavy subdivided slots, perpendicular instances, 
       [0, 0],
       [10, 3],
       [20, 5],
-    ]) {
+    ] as const) {
       const origin = new Vector3((i - 10) * 0.1, 0.15 + shiftY + j * 0.14, 1).applyAxisAngle(
         yAxis,
         rad,

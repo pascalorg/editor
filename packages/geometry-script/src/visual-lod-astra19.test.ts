@@ -227,10 +227,11 @@ test('Astra #19 P1-2: sweep-line intersection & fail-closed faceStats catch rota
   expect(sphereRes.manifest.lods?.lod2.kind).toBe('mesh')
 })
 
-test('Astra #19 P2-1: preservesSolidComponents uses spatial grid up to 4096 comps and retains 4mm tabs above 512 comps', async () => {
-  const openRays = [radialRay(0, 96, 0.549), radialRay(0, 96, 0.576)]
-  const tabRays = [radialRay(0, 96, 0.5625, 0.4), radialRay(48, 96, 0.5625, 0.4)]
-  for (const extraCount of [509, 510, 800]) {
+test.each([509, 510, 800])(
+  'the 4 mm tabs survive among %i extra components',
+  async (extraCount) => {
+    const openRays = [radialRay(0, 96, 0.549), radialRay(0, 96, 0.576)]
+    const tabRays = [radialRay(0, 96, 0.5625, 0.4), radialRay(48, 96, 0.5625, 0.4)]
     const res = await compileGeometryScript({
       code: makeTabsGridCode(0.004, extraCount),
       lodPolicy: 'auto',
@@ -242,17 +243,18 @@ test('Astra #19 P2-1: preservesSolidComponents uses spatial grid up to 4096 comp
       expect(blockedCount(scene, openRays)).toBe(0)
       expect(blockedCount(scene, tabRays)).toBe(2)
     }
-  }
-})
+  },
+)
 
-test('Astra #19 P1-3 & A1: 32-batch x 32-transform instanced cylinders stay <3s while rings keeps 1,100t LOD1', async () => {
-  for (const [batches, variant, variation, segs, rows, scaleStep] of [
-    [32, 'open', 32, 64, 8, 0.0002],
-    [32, 'open', 33, 64, 8, 0.0002],
-    [4, 'mixed', 32, 64, 8, 0.0002],
-    [4, 'open', 32, 96, 8, 0.0002],
-    [32, 'open', 32, 64, 8, 0.02],
-  ] as const) {
+test.each([
+  [32, 'open', 32, 64, 8, 0.0002],
+  [32, 'open', 33, 64, 8, 0.0002],
+  [4, 'mixed', 32, 64, 8, 0.0002],
+  [4, 'open', 32, 96, 8, 0.0002],
+  [32, 'open', 32, 64, 8, 0.02],
+] as const)(
+  '%i batches of %s cylinders with %i transforms, %i segments, %i rows and scale step %f compile in under 3 s',
+  async (batches, variant, variation, segs, rows, scaleStep) => {
     const t0 = performance.now()
     const res = await compileGeometryScript({
       code: makeBatchedGridCode(batches, variant, variation, segs, rows, scaleStep),
@@ -260,8 +262,10 @@ test('Astra #19 P1-3 & A1: 32-batch x 32-transform instanced cylinders stay <3s 
     })
     expect(performance.now() - t0).toBeLessThan(3000)
     expect(res.manifest.lods?.lod2).toEqual({ kind: 'reuse', level: 1 })
-  }
+  },
+)
 
+test('batched rings retain both material slots and 1,100 triangles at LOD1', async () => {
   const rings = `export function build({ THREE: T, lib }) {
     const group = new T.Group()
     for (let j = 0; j < 2; j++) {

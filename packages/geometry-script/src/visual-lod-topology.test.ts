@@ -73,8 +73,9 @@ test('LOD1 and LOD2 preserve 135/135 and 270/270 small 12mm holes beside a large
   }
 })
 
-test('3x3m panel with 1152-subdivided borders and 21x21 5mm holes resists phase aliasing at LOD2', async () => {
-  for (const shift of [0, 0.002]) {
+test.each([0, 0.002])(
+  'all 441 holes of the panel with 1,152 border segments stay open at a shift of %f m',
+  async (shift) => {
     const code = `export function build({ THREE: T, lib }) {
       const s = new T.Shape()
       s.moveTo(-1.375, -1.375); s.lineTo(1.375, -1.375); s.lineTo(1.375, 1.375); s.lineTo(-1.375, 1.375); s.closePath()
@@ -107,8 +108,8 @@ test('3x3m panel with 1152-subdivided borders and 21x21 5mm holes resists phase 
     const s2 = await tierScene(res, 'lod2')
     expect(countBlocked(s1, rays)).toBe(0)
     expect(countBlocked(s2, rays)).toBe(0)
-  }
-})
+  },
+)
 
 test('curved perforated cylinder (capped) and open 180-deg arch preserve all radial holes through LOD2', async () => {
   const cylCode = `export function build({ THREE: T }) {

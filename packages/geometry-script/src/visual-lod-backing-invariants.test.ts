@@ -216,12 +216,13 @@ test('Astra #14/#15 P1-2: Float32-distinct Gram cases and near-collinear instanc
   }
 })
 
-test('Astra #14/#15 P1-3: stitched drift (0.65, 5000, -3250) and 640-seg traversal reversal preserve openings', async () => {
-  for (const [shear, wzScale, wzTrans, meshZScale, meshZPos, pts8] of [
-    [0.55192, 1 / 5, 0, 5, 0, false],
-    [0.75, 1 / 5000, 0.1, 5000, -500, true],
-    [0.75, 1 / 5000, 0.65, 5000, -3250, true],
-  ] as const) {
+test.each([
+  [0.55192, 1 / 5, 0, 5, 0, false],
+  [0.75, 1 / 5000, 0.1, 5000, -500, true],
+  [0.75, 1 / 5000, 0.65, 5000, -3250, true],
+] as const)(
+  'stitched tunnels survive shear %f, wall Z %f + %f, mesh Z %f + %f and octagon=%p',
+  async (shear, wzScale, wzTrans, meshZScale, meshZPos, pts8) => {
     const obDir = new Vector3(shear, 0, 1).normalize()
     const rays: [Vector3, Vector3][] = []
     for (let r = 0; r < 6; r++)
@@ -263,8 +264,10 @@ test('Astra #14/#15 P1-3: stitched drift (0.65, 5000, -3250) and 640-seg travers
       expect(countBlocked(sc, rays)).toBe(0)
       expect(countBlocked(sc, solidCtrl)).toBe(1)
     }
-  }
+  },
+)
 
+test('both traversal orders keep the openings between 640-segment cylinder edges', async () => {
   const cylHoles: [Vector3, Vector3][] = [0, 16, 32, 48].map((x) => {
     const th = ((x + 0.5) / 64) * Math.PI * 2
     return [

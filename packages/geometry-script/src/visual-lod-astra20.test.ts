@@ -168,8 +168,9 @@ test('Astra #20 P1-3 (2 instances): 48 overlapping cylinders stay bounded and de
   expect(st?.lods?.lod2).toEqual(res.manifest.lods?.lod2)
 }, 15_000)
 
-test('Astra #20 P2-1: preservesSolidComponents rejects missing rotated/concave components with nearby pin', () => {
-  for (const extraCount of [63, 511, 4094, 4095]) {
+test.each([63, 511, 4094, 4095])(
+  'a nearby pin cannot replace the rotated tab among %i extra components',
+  (extraCount) => {
     const rest = Array.from({ length: extraCount }, (_, i) =>
       new BoxGeometry(0.004, 0.004, 0.002).translate(
         0.02 + (i % 64) * 0.011,
@@ -187,9 +188,10 @@ test('Astra #20 P2-1: preservesSolidComponents rejects missing rotated/concave c
       expect(preservesMeshOpenings(srcA, dropped)).toBe(false)
       expect(preservesMeshOpenings(srcB, kept)).toBe(extraCount <= 4094)
     }
-  }
+  },
+)
 
-  // Concave L-bracket with a disjoint pin seated inside the hollow of the L's OBB
+test('a pin inside the bounding box cannot replace a concave L-bracket', () => {
   const s = new Shape()
   s.moveTo(0, 0)
   s.lineTo(0.01, 0)
