@@ -156,13 +156,65 @@ export function namedPreset(id: PlantingPresetId, names: Record<PlantingPresetId
   return { ...plantingPreset(id), name: names[id] }
 }
 
-function SpeciesName({ value, onCommit }: { value?: string; onCommit: (name?: string) => void }) {
+function automaticName(plant: Species, i18n: I18n): string {
+  const flowers = plant.flowerColor !== undefined
+  switch (plant.habit) {
+    case 'ball':
+      return i18n._({ id: 'node.planting.plants.auto.ball', message: 'Clipped ball' })
+    case 'spike':
+      return flowers
+        ? i18n._({ id: 'node.planting.plants.auto.spike', message: 'Flower spikes' })
+        : i18n._({ id: 'node.planting.plants.auto.leafySpike', message: 'Leafy spikes' })
+    case 'tuft':
+      return i18n._({ id: 'node.planting.plants.auto.tuft', message: 'Ornamental grass' })
+    case 'carpet':
+      return flowers
+        ? i18n._({
+            id: 'node.planting.plants.auto.floweringCarpet',
+            message: 'Flowering groundcover',
+          })
+        : i18n._({ id: 'node.planting.plants.auto.carpet', message: 'Groundcover' })
+    default:
+      return flowers
+        ? i18n._({ id: 'node.planting.plants.auto.floweringMound', message: 'Flowering shrub' })
+        : i18n._({ id: 'node.planting.plants.auto.mound', message: 'Leafy shrub' })
+  }
+}
+
+/**
+ * What each plant is called in the panel: the owner's name for it, or one that describes it. A
+ * described name is never saved, so it follows the plant's form and the reader's language.
+ */
+export function plantLabels(plants: readonly Species[], i18n: I18n): string[] {
+  const taken = new Set(plants.flatMap(({ name }) => (name ? [name] : [])))
+  return plants.map((plant) => {
+    if (plant.name) return plant.name
+    const base = automaticName(plant, i18n)
+    let label = base
+    for (let number = 2; taken.has(label); number++) label = `${base} ${number}`
+    taken.add(label)
+    return label
+  })
+}
+
+function SpeciesName({
+  value,
+  label,
+  onCommit,
+}: {
+  value?: string
+  label: string
+  onCommit: (name?: string) => void
+}) {
   const i18n = usePascalI18n()
-  const [draft, setDraft] = useState(value ?? '')
-  useEffect(() => setDraft(value ?? ''), [value])
+  const [draft, setDraft] = useState(label)
+  useEffect(() => setDraft(label), [label])
   const commit = () => {
-    const next = draft.trim().slice(0, 60) || undefined
+    const typed = draft.trim().slice(0, 60)
+    // Emptied, or left as it was: an unnamed plant keeps its automatic name.
+    const next = typed === label ? value : typed || undefined
     if (next !== value) onCommit(next)
+    else setDraft(label)
   }
   return (
     <label className="flex items-center justify-between gap-2 text-xs">
@@ -174,9 +226,8 @@ function SpeciesName({ value, onCommit }: { value?: string; onCommit: (name?: st
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === 'Enter') event.currentTarget.blur()
-          if (event.key === 'Escape') setDraft(value ?? '')
+          if (event.key === 'Escape') setDraft(label)
         }}
-        placeholder={i18n._({ id: 'node.planting.plants.unnamed', message: 'Unnamed' })}
         value={draft}
       />
     </label>
@@ -187,11 +238,13 @@ function SpeciesRow({
   node,
   plant,
   index,
+  label,
   count,
 }: {
   node: PlantingNode
   plant: Species
   index: number
+  label: string
   count?: number
 }) {
   const i18n = usePascalI18n()
@@ -202,12 +255,7 @@ function SpeciesRow({
   return (
     <fieldset className="space-y-2 rounded-lg border border-border p-3">
       <legend className="px-1 text-xs font-medium">
-        {plant.name ??
-          i18n._({
-            id: 'node.planting.plants.plant',
-            message: 'Plant {number}',
-            values: { number: index + 1 },
-          })}
+        {label}
         {count !== undefined &&
           i18n._({
             id: 'node.planting.plants.count',
@@ -216,6 +264,7 @@ function SpeciesRow({
           })}
       </legend>
       <SpeciesName
+        label={label}
         onCommit={(name) =>
           editPlantingPlants(node.id, (plants) =>
             plants.map((entry, at) => {
@@ -373,6 +422,7 @@ export default function PlantingPlantsPanel({ node }: { node: PlantingNode }) {
   const facts = usePlantingFacts(planting)
   const presets = presetNames(i18n)
   const mixes = mixNames(i18n)
+  const labels = plantLabels(planting.plants, i18n)
   const full = planting.plants.length >= PLANTING_LIMITS.maxSpecies
   return (
     <PanelSection title={i18n._({ id: 'node.planting.plants.title', message: 'Plants' })}>
@@ -407,6 +457,7 @@ export default function PlantingPlantsPanel({ node }: { node: PlantingNode }) {
             count={facts.bySpecies[index]?.count}
             index={index}
             key={`${planting.id}-${index}`}
+            label={labels[index] as string}
             node={planting}
             plant={plant}
           />

@@ -31029,6 +31029,86 @@ msgstr "添加植物"
 msgid "node.planting.plants.addFromLibrary"
 msgstr "从库中添加"
 
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# Source-Hash: 83f0beaaef8f6407
+# Review: required
+# English: "Clipped ball"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.auto.ball"
+msgstr "修剪球"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# Source-Hash: cbad8fe2dc5555b7
+# Review: required
+# English: "Groundcover"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.auto.carpet"
+msgstr "地被植物"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# Source-Hash: af53bfed70545509
+# Review: required
+# English: "Flowering groundcover"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.auto.floweringCarpet"
+msgstr "开花地被植物"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# Source-Hash: d7c124d0cf6babc2
+# Review: required
+# English: "Flowering shrub"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.auto.floweringMound"
+msgstr "开花灌木"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# Source-Hash: 7a40705912758adb
+# Review: required
+# English: "Leafy spikes"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.auto.leafySpike"
+msgstr "叶穗"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# Source-Hash: 825f9dca5de358d8
+# Review: required
+# English: "Leafy shrub"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.auto.mound"
+msgstr "观叶灌木"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# Source-Hash: b040f40dbdd3bcfd
+# Review: required
+# English: "Flower spikes"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.auto.spike"
+msgstr "花穗"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# Source-Hash: 074c1f9c9d9bb726
+# Review: required
+# English: "Ornamental grass"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.auto.tuft"
+msgstr "观赏草"
+
 # Source-Hash: c23fafeb7c5f92b1
 # Review: required
 # AI-Provider: claude-code
@@ -31224,17 +31304,6 @@ msgstr "使用组合"
 msgid "node.planting.plants.name"
 msgstr "名称"
 
-# Source-Hash: e29c1c7319695de8
-# Review: required
-# AI-Provider: anthropic
-# AI-Model: claude-opus-5-5
-# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
-# English: "Plant {number}"
-#: packages/nodes/src/planting/plants-panel.tsx
-#, fuzzy
-msgid "node.planting.plants.plant"
-msgstr "植物 {number}"
-
 # Source-Hash: cba96f4ea5bb84e6
 # Review: required
 # AI-Provider: anthropic
@@ -31299,16 +31368,6 @@ msgstr "植物"
 #, fuzzy
 msgid "node.planting.plants.total"
 msgstr "此花坛中有 {count, plural, other {# 株}}植物"
-
-# Source-Hash: 27910d800eee79c7
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-5
-# English: "Unnamed"
-#: packages/nodes/src/planting/plants-panel.tsx
-#, fuzzy
-msgid "node.planting.plants.unnamed"
-msgstr "未命名"
 
 # Source-Hash: b701801b1de7c247
 # Review: required

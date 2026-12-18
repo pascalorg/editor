@@ -23228,6 +23228,86 @@ msgstr "Добавить растение"
 msgid "node.planting.plants.addFromLibrary"
 msgstr "Добавить из библиотеки"
 
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# Source-Hash: 83f0beaaef8f6407
+# Review: required
+# English: "Clipped ball"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.auto.ball"
+msgstr "Стриженый шар"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# Source-Hash: cbad8fe2dc5555b7
+# Review: required
+# English: "Groundcover"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.auto.carpet"
+msgstr "Почвопокровное"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# Source-Hash: af53bfed70545509
+# Review: required
+# English: "Flowering groundcover"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.auto.floweringCarpet"
+msgstr "Цветущее почвопокровное"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# Source-Hash: d7c124d0cf6babc2
+# Review: required
+# English: "Flowering shrub"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.auto.floweringMound"
+msgstr "Цветущий кустарник"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# Source-Hash: 7a40705912758adb
+# Review: required
+# English: "Leafy spikes"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.auto.leafySpike"
+msgstr "Лиственные колосья"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# Source-Hash: 825f9dca5de358d8
+# Review: required
+# English: "Leafy shrub"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.auto.mound"
+msgstr "Лиственный кустарник"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# Source-Hash: b040f40dbdd3bcfd
+# Review: required
+# English: "Flower spikes"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.auto.spike"
+msgstr "Цветочные колосья"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# Source-Hash: 074c1f9c9d9bb726
+# Review: required
+# English: "Ornamental grass"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.auto.tuft"
+msgstr "Декоративный злак"
+
 # Source-Hash: c23fafeb7c5f92b1
 # Review: required
 # AI-Provider: claude-code
@@ -23408,16 +23488,6 @@ msgstr "Использовать набор"
 msgid "node.planting.plants.name"
 msgstr "Название"
 
-# Source-Hash: e29c1c7319695de8
-# Review: required
-# AI-Provider: cursor-agent
-# AI-Model: claude-opus-5-5
-# English: "Plant {number}"
-#: packages/nodes/src/planting/plants-panel.tsx
-#, fuzzy
-msgid "node.planting.plants.plant"
-msgstr "Растение {number}"
-
 # Source-Hash: cba96f4ea5bb84e6
 # Review: required
 # AI-Provider: cursor-agent
@@ -23477,16 +23547,6 @@ msgstr "Растения"
 #, fuzzy
 msgid "node.planting.plants.total"
 msgstr "{count, plural, one {# растение} few {# растения} many {# растений} other {# растения}} в этом цветнике"
-
-# Source-Hash: 27910d800eee79c7
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-5
-# English: "Unnamed"
-#: packages/nodes/src/planting/plants-panel.tsx
-#, fuzzy
-msgid "node.planting.plants.unnamed"
-msgstr "Без названия"
 
 # Source-Hash: b701801b1de7c247
 # Review: required

@@ -58,7 +58,9 @@ function plantPrototype(
   share: number,
   slot: number,
 ): Prototype {
-  const look = JSON.stringify([species, variant, season, weather, share])
+  // The name is only a label: renaming a plant must not reshape it.
+  const { name: _name, ...shape } = species
+  const look = JSON.stringify([shape, variant, season, weather, share])
   const key = `${look}#${slot}`
   let prototype = library.get(key)
   if (prototype) return prototype

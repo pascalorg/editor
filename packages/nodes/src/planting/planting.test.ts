@@ -4,6 +4,7 @@ import {
   type AnyNodeId,
   BuildingNode,
   clearSceneHistory,
+  createI18n,
   createSceneApi,
   FLAT_GROUND,
   type GeometryContext,
@@ -13,6 +14,7 @@ import {
   PlantingNode,
   planPlanting,
   plantingClearance,
+  plantingPreset,
   SiteNode,
   SlabNode,
   useLiveNodeOverrides,
@@ -34,7 +36,7 @@ import { largestFirst } from './plant-detail'
 import { writePlantCopy } from './plant-prototypes'
 import { type PlantWriter, plantWriter } from './plant-writer'
 import { plantParts, plantTriangles, writePlant } from './plants'
-import { editPlantingPlants, withHabit } from './plants-panel'
+import { editPlantingPlants, plantLabels, withHabit } from './plants-panel'
 
 const plantingsOnChangedScene = (
   nodes: Record<string, AnyNode>,
@@ -199,6 +201,29 @@ describe('planting render and plan adapters', () => {
     expect(withHabit(carpet, 'mound').height).toBeGreaterThan(0.5)
     const narrow = withHabit({ ...shrub, spread: 0.2 }, 'carpet')
     expect(withHabit(narrow, 'mound').height).toBeGreaterThan(narrow.height)
+  })
+  test('an unnamed plant is called after its form, told apart from its like, until it is named', () => {
+    const { name: _name, ...spike } = plantingPreset('lavender')
+    const i18n = createI18n()
+    expect(plantLabels([spike, spike, { ...spike, name: 'Lavender' }], i18n)).toEqual([
+      'Flower spikes',
+      'Flower spikes 2',
+      'Lavender',
+    ])
+    expect(plantLabels([{ ...spike, habit: 'tuft' }], i18n)).toEqual(['Ornamental grass'])
+    // A name the owner gave is never handed to another plant.
+    expect(plantLabels([spike, { ...spike, name: 'Flower spikes' }], i18n)).toEqual([
+      'Flower spikes 2',
+      'Flower spikes',
+    ])
+    expect(new Set(plantLabels(bed().plants, i18n)).size).toBe(bed().plants.length)
+  })
+  test('renaming a plant changes neither its shape nor its place', () => {
+    const drawn = (name: string) =>
+      bedPlants(
+        planPlanting(bed({ plants: [{ ...plantingPreset('lavender'), name }] }), FLAT_GROUND),
+      ).map((chunk) => chunk.position)
+    expect(drawn('Hidcote')).toEqual(drawn('Lavender'))
   })
 
   test('a bed whose plants are all rejected keeps its fallen leaves', () => {

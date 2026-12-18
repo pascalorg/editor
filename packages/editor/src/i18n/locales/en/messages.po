@@ -12567,6 +12567,38 @@ msgid "node.planting.plants.addFromLibrary"
 msgstr "Add from library"
 
 #: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.plants.auto.ball"
+msgstr "Clipped ball"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.plants.auto.carpet"
+msgstr "Groundcover"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.plants.auto.floweringCarpet"
+msgstr "Flowering groundcover"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.plants.auto.floweringMound"
+msgstr "Flowering shrub"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.plants.auto.leafySpike"
+msgstr "Leafy spikes"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.plants.auto.mound"
+msgstr "Leafy shrub"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.plants.auto.spike"
+msgstr "Flower spikes"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.plants.auto.tuft"
+msgstr "Ornamental grass"
+
+#: packages/nodes/src/planting/plants-panel.tsx
 msgid "node.planting.plants.count"
 msgstr " · {count, plural, one {# plant} other {# plants}}"
 
@@ -12639,10 +12671,6 @@ msgid "node.planting.plants.name"
 msgstr "Name"
 
 #: packages/nodes/src/planting/plants-panel.tsx
-msgid "node.planting.plants.plant"
-msgstr "Plant {number}"
-
-#: packages/nodes/src/planting/plants-panel.tsx
 msgid "node.planting.plants.remove"
 msgstr "Remove plant"
 
@@ -12665,10 +12693,6 @@ msgstr "Plants"
 #: packages/nodes/src/planting/plants-panel.tsx
 msgid "node.planting.plants.total"
 msgstr "{count, plural, one {# plant} other {# plants}} in this bed"
-
-#: packages/nodes/src/planting/plants-panel.tsx
-msgid "node.planting.plants.unnamed"
-msgstr "Unnamed"
 
 #: packages/nodes/src/planting/plants-panel.tsx
 msgid "node.planting.preset.blueFescue"
