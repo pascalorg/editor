@@ -25,11 +25,11 @@ import {
 import { bedPlants } from './bed-meshes'
 import { plantingDefinition } from './definition'
 import { buildPlantingFloorplan } from './floorplan'
-
 import { buildPlantingGeometry } from './geometry'
 import { bedGroundMaterial, edgingMaterial, plantMaterial, snowMaterial } from './material'
 import { plantingParametrics } from './parametrics'
 import { placePlanting } from './placement'
+import { largestFirst } from './plant-detail'
 import { type PlantWriter, plantWriter } from './plant-writer'
 import { plantParts, plantTriangles, writePlant } from './plants'
 import { editPlantingPlants, withHabit } from './plants-panel'
@@ -576,5 +576,34 @@ describe('planting dependency invalidation', () => {
     const removed = { ...nodes }
     delete removed[slab.id]
     expect(plantingsOnChangedScene(removed, first.parts).dirty).toEqual([node.id])
+  })
+})
+
+describe('planting detail by size on screen', () => {
+  test('coarser levels draw a prefix of the same triangles, fewer of them, each sprite kept', () => {
+    const [chunk] = bedPlants(planPlanting(bed(), FLAT_GROUND))
+    const { index, counts } = largestFirst(chunk!.position, chunk!.uv, chunk!.index)
+    const triangles = (list: readonly number[]) => {
+      const keys: string[] = []
+      for (let i = 0; i < list.length; i += 3) keys.push(`${list[i]},${list[i + 1]},${list[i + 2]}`)
+      return keys.sort()
+    }
+    expect(triangles(index)).toEqual(triangles(chunk!.index))
+    expect(counts[0]).toBe(index.length)
+    for (let level = 1; level < counts.length; level++) {
+      expect(counts[level]! % 3).toBe(0)
+      expect(counts[level]!).toBeLessThan(counts[level - 1]!)
+    }
+    expect(counts.at(-1)!).toBeLessThan(index.length / 2)
+    // Flowers and leaves alike survive the coarsest level: every sprite drawn at all still is.
+    const uv = chunk!.uv
+    const cells = (list: readonly number[]) =>
+      new Set(
+        Array.from({ length: list.length / 3 }, (_, t) => {
+          const at = list[t * 3]! * 2
+          return `${Math.floor(uv[at]! * 4)},${Math.floor(uv[at + 1]! * 4)}`
+        }),
+      )
+    expect(cells(index.slice(0, counts.at(-1)))).toEqual(cells(index))
   })
 })

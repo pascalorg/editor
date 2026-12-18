@@ -19,6 +19,7 @@ import {
   plantMaterial,
   snowMaterial,
 } from './material'
+import { drawBySize, largestFirst } from './plant-detail'
 import type { PlantWriter } from './plant-writer'
 import { buildPlanting } from './planting-mesh'
 
@@ -85,7 +86,10 @@ export function buildPlantingGeometry(
     // first mesh it does have stands in for all of it when the textures cannot be had.
     const standIns = bedPlants(plan).map((chunk, index) => {
       const mount = (into: Mesh[], name: string, data: PlantWriter, material: Material) => {
-        const mesh = add(group, `${name}-${index}`, bufferGeometry(data), material)
+        const levels = largestFirst(data.position, data.uv, data.index)
+        const geometry = bufferGeometry({ ...data, index: levels.index })
+        const mesh = add(group, `${name}-${index}`, geometry, material)
+        drawBySize(mesh, levels.counts)
         mesh.visible = false
         into.push(mesh)
         return mesh
