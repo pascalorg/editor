@@ -2186,6 +2186,10 @@ msgid "editor.inspector.field.branchAngle.v56zme"
 msgstr "Branch angle"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.branchDensity.118x2dt"
+msgstr "Branch density"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.cabHeight.1yn34mk"
 msgstr "Cab height"
 
@@ -2640,6 +2644,14 @@ msgstr "Lantern top scale"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.leafColor.103kjmm"
 msgstr "Leaf color"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.leafDensity.1y0r4ht"
+msgstr "Leaf density"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.leafScale.1n5lc0f"
+msgstr "Leaf scale"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.leafSize.nq3bxi"
@@ -3226,6 +3238,14 @@ msgid "editor.inspector.field.transitionWidth.rtgz3m"
 msgstr "Transition width"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.trunk.10dj5lp"
+msgstr "Trunk"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.trunkThickness.1u4kvbj"
+msgstr "Trunk thickness"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.vaneCount.55vtye"
 msgstr "Vane count"
 
@@ -3610,6 +3630,10 @@ msgid "editor.inspector.option.basePlate.17fcg8k"
 msgstr "Base plate"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.birch.1xutuyp"
+msgstr "Birch"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.boards.u14hig"
 msgstr "Boards"
 
@@ -3958,6 +3982,10 @@ msgid "editor.inspector.option.none.deku7v"
 msgstr "None"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.oak.30bb4i"
+msgstr "Oak"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.omit.okcs7w"
 msgstr "Omit"
 
@@ -3974,8 +4002,16 @@ msgid "editor.inspector.option.oval.1jiqzxx"
 msgstr "Oval"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.pear.f9cr65"
+msgstr "Pear"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.picket.zyeoy1"
 msgstr "Picket"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.pine.yvrloj"
+msgstr "Pine"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.pointed.effedk"
@@ -4276,6 +4312,10 @@ msgstr "Weathered"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.weeping.1kqivx8"
 msgstr "Weeping"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.willow.13evnn"
+msgstr "Willow"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.wye.14vupc8"

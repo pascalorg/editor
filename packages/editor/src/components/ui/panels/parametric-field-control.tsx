@@ -21,6 +21,8 @@ interface ParametricFieldControlProps {
   onCommit?: (patch: Partial<AnyNode>) => void
   /** A slider gesture or typed value was abandoned; the caller drops its preview. */
   onCancel?: () => void
+  /** The selected node's type, for field names that differ by kind. */
+  nodeKind?: string
 }
 
 const RAD_TO_DEG = 180 / Math.PI
@@ -39,6 +41,7 @@ export function ParametricFieldControl({
   onChange,
   onCommit,
   onCancel,
+  nodeKind,
 }: ParametricFieldControlProps) {
   const i18n = usePascalI18n()
   const key = String(field.key)
@@ -53,6 +56,7 @@ export function ParametricFieldControl({
             max={resolvedMaxProp}
             min={resolvedMinProp}
             mixed={mixed}
+            nodeKind={nodeKind}
             onCancel={onCancel}
             onChange={onChange}
             onCommit={onCommit}
@@ -83,7 +87,7 @@ export function ParametricFieldControl({
         }
         return (
           <SliderControl
-            label={i18n._(inspectorFieldDescriptor(key))}
+            label={i18n._(inspectorFieldDescriptor(key, nodeKind))}
             max={max !== undefined ? max * RAD_TO_DEG : undefined}
             min={min !== undefined ? min * RAD_TO_DEG : undefined}
             mixed={mixed}
@@ -106,7 +110,7 @@ export function ParametricFieldControl({
       const precision = precisionForStep(step)
       return (
         <SliderControl
-          label={i18n._(inspectorFieldDescriptor(key))}
+          label={i18n._(inspectorFieldDescriptor(key, nodeKind))}
           max={max}
           min={min}
           mixed={mixed}
@@ -127,7 +131,7 @@ export function ParametricFieldControl({
       return (
         <ToggleControl
           checked={checked}
-          label={i18n._(inspectorFieldDescriptor(key))}
+          label={i18n._(inspectorFieldDescriptor(key, nodeKind))}
           mixed={mixed}
           onChange={(next) => {
             const patch = { [key]: next } as Partial<AnyNode>
@@ -157,7 +161,7 @@ export function ParametricFieldControl({
       }
       return (
         <div className="flex items-center justify-between px-3 py-2">
-          <span className="text-foreground/80 text-xs">{i18n._(inspectorFieldDescriptor(key))}</span>
+          <span className="text-foreground/80 text-xs">{i18n._(inspectorFieldDescriptor(key, nodeKind))}</span>
           <select
             className="rounded-md border border-border/50 bg-black/4 dark:bg-[#2C2C2E] px-2 py-1 text-foreground text-xs focus:outline-none focus:ring-1 focus:ring-foreground/30"
             onChange={(e) => apply(e.target.value)}
@@ -179,7 +183,7 @@ export function ParametricFieldControl({
     }
 
     case 'text': {
-      const label = i18n._(inspectorFieldDescriptor(key))
+      const label = i18n._(inspectorFieldDescriptor(key, nodeKind))
       const text = mixed
         ? i18n._({ id: 'editor.panels.mixed', message: 'Mixed' })
         : typeof value === 'string'
@@ -215,7 +219,7 @@ export function ParametricFieldControl({
       }
       return (
         <div className="flex items-center justify-between px-3 py-2">
-          <span className="text-foreground/80 text-xs">{i18n._(inspectorFieldDescriptor(key))}</span>
+          <span className="text-foreground/80 text-xs">{i18n._(inspectorFieldDescriptor(key, nodeKind))}</span>
           <div className="flex items-center gap-2">
             <input
               className="h-6 w-8 cursor-pointer rounded border border-border/50 bg-transparent"

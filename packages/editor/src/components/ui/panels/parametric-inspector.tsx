@@ -478,6 +478,7 @@ function FieldRenderer({ field, nodeId, onUpdate }: FieldRendererProps) {
     const n = s.nodes[nodeId]
     return n ? (visibleIf?.(n as AnyNode) ?? true) && (appliesTo?.(n as AnyNode) ?? true) : false
   })
+  const nodeKind = useScene((s) => s.nodes[nodeId]?.type)
   const resolvedBounds = useScene(
     useShallow((s) => {
       if (field.kind !== 'number') return { min: undefined, max: undefined }
@@ -542,6 +543,7 @@ function FieldRenderer({ field, nodeId, onUpdate }: FieldRendererProps) {
       field={field}
       max={resolvedBounds.max}
       min={resolvedBounds.min}
+      nodeKind={nodeKind}
       onCancel={isContinuous ? clearPreview : undefined}
       onChange={isContinuous ? preview : onUpdate}
       onCommit={isContinuous ? commit : undefined}
@@ -612,6 +614,7 @@ function TargetFieldRenderer({
     },
     [clearPreview, nodeId, target, context],
   )
+  const nodeKind = useScene((s) => s.nodes[nodeId]?.type)
   const isIntentTopField = useScene((s) => {
     if (context.subId !== null) return false
     const node = s.nodes[nodeId]
@@ -657,6 +660,7 @@ function TargetFieldRenderer({
       min={resolvedBounds.min}
       onCancel={clearPreview}
       onChange={preview}
+      nodeKind={nodeKind}
       onCommit={commit}
       value={value}
     />

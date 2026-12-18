@@ -5376,6 +5376,14 @@ msgstr "Estilo de ménsula"
 msgid "editor.inspector.field.branchAngle.v56zme"
 msgstr "Ángulo de derivación"
 
+# Source-Hash: 4c894d728180523b
+# Review: required
+# English: "Branch density"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.branchDensity.118x2dt"
+msgstr "Densidad de ramas"
+
 # Source-Hash: dec709f1f9c714ee
 # Review: required
 # AI-Provider: claude-code
@@ -6511,6 +6519,22 @@ msgstr "Escala superior de la linterna"
 #, fuzzy
 msgid "editor.inspector.field.leafColor.103kjmm"
 msgstr "Color de las hojas"
+
+# Source-Hash: dfbd1dc9b74e9139
+# Review: required
+# English: "Leaf density"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.leafDensity.1y0r4ht"
+msgstr "Densidad de hojas"
+
+# Source-Hash: e336d4489a3450b5
+# Review: required
+# English: "Leaf scale"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.leafScale.1n5lc0f"
+msgstr "Escala de hojas"
 
 # Source-Hash: 5a8eef541e013b50
 # Review: required
@@ -7966,6 +7990,22 @@ msgstr "Modo de transición"
 msgid "editor.inspector.field.transitionWidth.rtgz3m"
 msgstr "Ancho de transición"
 
+# Source-Hash: 1167fec594ed49e2
+# Review: required
+# English: "Trunk"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.trunk.10dj5lp"
+msgstr "Tronco"
+
+# Source-Hash: eac64c206a7c5f5e
+# Review: required
+# English: "Trunk thickness"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.trunkThickness.1u4kvbj"
+msgstr "Grosor del tronco"
+
 # Source-Hash: 812d27902509339f
 # Review: required
 # AI-Provider: claude-code
@@ -8919,6 +8959,14 @@ msgstr "Banda"
 msgid "editor.inspector.option.basePlate.17fcg8k"
 msgstr "Placa base"
 
+# Source-Hash: 2e35df9f51f659f1
+# Review: required
+# English: "Birch"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.birch.1xutuyp"
+msgstr "Abedul"
+
 # Source-Hash: 19ae2360207ecf5a
 # Review: required
 # AI-Provider: claude-code
@@ -9791,6 +9839,14 @@ msgstr "Multitronco"
 msgid "editor.inspector.option.none.deku7v"
 msgstr "Ninguno"
 
+# Source-Hash: 2622a785456608c0
+# Review: required
+# English: "Oak"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.oak.30bb4i"
+msgstr "Roble"
+
 # Source-Hash: 7b6e4a6b86ba5112
 # Review: required
 # AI-Provider: claude-code
@@ -9831,6 +9887,14 @@ msgstr "Estante abierto"
 msgid "editor.inspector.option.oval.1jiqzxx"
 msgstr "Óvalo"
 
+# Source-Hash: 9c7957ed641f6c33
+# Review: required
+# English: "Pear"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.pear.f9cr65"
+msgstr "Peral"
+
 # Source-Hash: 9295ddc2805b21e2
 # Review: required
 # AI-Provider: claude-code
@@ -9840,6 +9904,14 @@ msgstr "Óvalo"
 #, fuzzy
 msgid "editor.inspector.option.picket.zyeoy1"
 msgstr "Estacas"
+
+# Source-Hash: f651cd41557013b2
+# Review: required
+# English: "Pine"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.pine.yvrloj"
+msgstr "Pino"
 
 # Source-Hash: 180ffb8b75c977aa
 # Review: required
@@ -10592,6 +10664,14 @@ msgstr "Erosionado"
 #, fuzzy
 msgid "editor.inspector.option.weeping.1kqivx8"
 msgstr "Llorón"
+
+# Source-Hash: 1dc3d1c917a62f49
+# Review: required
+# English: "Willow"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.willow.13evnn"
+msgstr "Sauce"
 
 # Source-Hash: 00249876bb37079f
 # Review: required

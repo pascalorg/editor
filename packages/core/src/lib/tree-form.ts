@@ -1,8 +1,21 @@
-import type { TREE_FORMS } from '../schema/nodes/tree-limits'
+import {
+  type TREE_BARKS,
+  TREE_DEFAULT_BRANCH_DENSITY,
+  type TREE_FORMS,
+  TREE_LEAF_SCALE,
+  TREE_TRUNK_THICKNESS,
+} from '../schema/nodes/tree-limits'
 import type { Rgb } from './color-rgb'
 
-export { TREE_FORMS } from '../schema/nodes/tree-limits'
+export {
+  TREE_BARKS,
+  TREE_DEFAULT_BRANCH_DENSITY,
+  TREE_FORMS,
+  TREE_LEAF_SCALE,
+  TREE_TRUNK_THICKNESS,
+} from '../schema/nodes/tree-limits'
 export type TreeForm = (typeof TREE_FORMS)[number]
+export type TreeBark = (typeof TREE_BARKS)[number]
 export const TREE_MAX_TRIANGLES = 12_000
 export const TREE_FAR_MAX_TRIANGLES = 600
 
@@ -12,11 +25,25 @@ export type TreeParameters = {
   spreadM: number
   foliage: string
   density: number
+  /** 0 sparse, 0.5 the habit's natural branching, 1 dense. */
+  branchDensity: number
+  /** Multiplier on leaf sprig size; 1 natural. */
+  leafScale: number
+  /** Multiplier on trunk and branch thickness; 1 natural. */
+  trunkThickness: number
   seed: number
   gen: 1
 }
 
-export type TreeInput = Omit<TreeParameters, 'spreadM'> & { spreadM?: number }
+export type TreeInput = Omit<
+  TreeParameters,
+  'spreadM' | 'branchDensity' | 'leafScale' | 'trunkThickness'
+> & {
+  spreadM?: number
+  branchDensity?: number
+  leafScale?: number
+  trunkThickness?: number
+}
 
 type Habit = {
   spread: number
@@ -98,7 +125,13 @@ export function defaultTreeSpread(form: TreeForm, heightM: number): number {
 }
 
 export function resolveTreeParameters(input: TreeInput): TreeParameters {
-  return { ...input, spreadM: input.spreadM ?? defaultTreeSpread(input.form, input.heightM) }
+  return {
+    ...input,
+    spreadM: input.spreadM ?? defaultTreeSpread(input.form, input.heightM),
+    branchDensity: input.branchDensity ?? TREE_DEFAULT_BRANCH_DENSITY,
+    leafScale: input.leafScale ?? TREE_LEAF_SCALE.default,
+    trunkThickness: input.trunkThickness ?? TREE_TRUNK_THICKNESS.default,
+  }
 }
 
 export type TreeMesh = {

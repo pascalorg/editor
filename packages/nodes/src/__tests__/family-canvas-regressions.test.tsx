@@ -1275,6 +1275,25 @@ for (const mode of ['stacked', 'exploded'] as const)
     }
   })
 
+test('each planted tree keeps its ghost shape and the next one differs', async () => {
+  const c = await canvasTool('tree', 'mound', false, false, [2, 0, 1])
+  const seeds = spyOn(nodeRegistry.get('tree')!, 'geometry')
+  try {
+    for (const x of [2, 8, 14]) {
+      const at: Point = [x, groundHeightAt(c.site, x, 1), 1]
+      await c.send('pointermove', at)
+      const ghost = (seeds.mock.calls.at(-1)![0] as { seed: number }).seed
+      await c.click(at)
+      expect((useScene.document.byKind('tree').at(-1) as { seed: number }).seed).toBe(ghost)
+    }
+    const planted = useScene.document.byKind('tree') as { seed: number }[]
+    expect(planted).toHaveLength(3)
+    expect(new Set(planted.map((node) => node.seed)).size).toBe(3)
+  } finally {
+    seeds.mockRestore()
+  }
+})
+
 for (const moving of [false, true])
   for (const fromSlab of [false, true])
     test(`tree ${moving ? 'move' : 'placement'} ghost matches committed base from ${fromSlab ? 'raised slab to mound' : 'mound to raised slab'}`, async () => {

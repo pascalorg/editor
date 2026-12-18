@@ -16,6 +16,50 @@ export function treeStemCount(input: Pick<TreeParameters, 'form' | 'seed'>): num
   return habit.stems + Math.floor(hash3(input.seed, 1, 2, 3) * (habit.stemVariation + 1))
 }
 
+/** Above the habit's natural branching, extra wood may grow only this far, so the
+ * rest of the triangle budget still clothes the crown in leaves. */
+const TREE_DENSE_WOOD_BUDGET = 7000
+
+function branchCounts(form: TreeParameters['form'], factor: number) {
+  const pine = form === 'conifer'
+  return {
+    /** Primary limbs per stem. A single broadleaf stem needs its three majors plus one. */
+    scaffolds: Math.max(pine ? 5 : 4, Math.round(TREE_HABITS[form].scaffolds * factor)),
+    /** Twigs along each limb. */
+    twigs: Math.max(1, Math.round((pine ? 6 : 4) * factor)),
+    /** Sprays along each broadleaf twig. */
+    sprays: Math.max(1, Math.min(3, Math.round(3 * factor))),
+  }
+}
+
+/** Near-level wood triangles: leader shoots per stem plus each limb with its twigs. */
+export function treeWoodTriangles(
+  form: TreeParameters['form'],
+  stems: number,
+  counts: { scaffolds: number; twigs: number; sprays: number },
+): number {
+  const pine = form === 'conifer'
+  const perLimb = pine ? 24 + counts.twigs * 12 : 72 + counts.twigs * (24 + counts.sprays * 12)
+  return stems * (144 + (pine ? 13 : 6) * 12) + stems * counts.scaffolds * perLimb
+}
+
+/** Limb counts for the requested branch density. At the default density every habit
+ * keeps its natural counts, so existing trees grow exactly as before. */
+export function treeBranching(input: Pick<TreeParameters, 'form' | 'seed' | 'branchDensity'>) {
+  const density = input.branchDensity
+  const stems = treeStemCount(input)
+  let factor = density <= 0.5 ? 0.4 + 1.2 * density : 1 + 0.8 * (density - 0.5)
+  let counts = branchCounts(input.form, factor)
+  // Denser than natural backs off toward the natural counts until the wood fits.
+  const natural = treeWoodTriangles(input.form, stems, branchCounts(input.form, 1))
+  const budget = Math.max(TREE_DENSE_WOOD_BUDGET, natural)
+  while (factor > 1 && treeWoodTriangles(input.form, stems, counts) > budget) {
+    factor = Math.max(1, factor - 0.05)
+    counts = branchCounts(input.form, factor)
+  }
+  return { ...counts, stems }
+}
+
 export function treeUnit(x: number, y: number, z: number): Rgb {
   const length = Math.sqrt(x * x + y * y + z * z)
   return length < 1e-10 ? [0, 1, 0] : [x / length, y / length, z / length]
@@ -128,7 +172,8 @@ function growBough(
   const random = randomStream(seed)
   const pine = input.form === 'conifer'
   const droop = TREE_HABITS[input.form].pendulous
-  const count = pine ? 6 : depth === 1 ? 4 : 3
+  const shape = treeBranching(input)
+  const count = depth === 1 || pine ? shape.twigs : shape.sprays
   for (let i = 0; i < count; i++) {
     const base = pine ? 0.06 : 0.34
     const t = base + ((1 - base) * (i + random() * 0.7)) / count
@@ -187,7 +232,9 @@ function growStem(tree: TreeSkeleton, input: TreeParameters, stem: number, stems
   const height = habit.leader * h * (stems > 1 ? 0.88 + 0.12 * random() : 1)
   const top: Rgb = [lx * lean, height, lz * lean]
   const baseRadius =
-    Math.min(r * 0.14, h * (stems > 1 ? 0.012 : pine ? 0.016 : 0.023)) * (0.9 + 0.2 * random())
+    Math.min(r * 0.14, h * (stems > 1 ? 0.012 : pine ? 0.016 : 0.023)) *
+    (0.9 + 0.2 * random()) *
+    input.trunkThickness
   const trunk = limb(root, top, [-lz * lean * 0.53, 0, lx * lean * 0.53], baseRadius, 0.025, 9, 8)
   tree.trunks.push(trunk)
   const forks: { branch: TreeBranch; dx: number; dz: number }[] = []
@@ -197,16 +244,19 @@ function growStem(tree: TreeSkeleton, input: TreeParameters, stem: number, stems
   let whorlStart = 0
   let whorlEnd = 0
   let whorlHeight = 0
-  for (let i = 0; i < habit.scaffolds; i++) {
+  const scaffolds = treeBranching(input).scaffolds
+  // Pine whorls come in pairs of growth seasons, ten boughs per pair.
+  const pineTiers = Math.max(1, Math.ceil(scaffolds / 5))
+  for (let i = 0; i < scaffolds; i++) {
     const seed = hashSeed(input.seed, stem, i, 11)
     if (pine) {
       if (i === whorlEnd) {
         tier++
         whorlStart = i
         whorlEnd = tier % 2 === 0 ? i + 3 + Math.floor(random() * 5) : (tier + 1) * 5
-        whorlHeight = (tier + 0.12 + random() * 0.68) / 8
+        whorlHeight = (tier + 0.12 + random() * 0.68) / pineTiers
       }
-      const t = whorlHeight + (random() - 0.5) * 0.045
+      const t = Math.min(1, whorlHeight + (random() - 0.5) * 0.045)
       const turn =
         rotation + tier * 0.381966 + (i - whorlStart + random() * 0.56) / (whorlEnd - whorlStart)
       const [dx, dz] = treeCircle(turn)
@@ -246,7 +296,7 @@ function growStem(tree: TreeSkeleton, input: TreeParameters, stem: number, stems
     const major = stems === 1 && i < 3
     const t = major
       ? 0.28 + random() * 0.32
-      : (i - (stems === 1 ? 3 : 0) + random()) / (habit.scaffolds - (stems === 1 ? 3 : 0))
+      : (i - (stems === 1 ? 3 : 0) + random()) / (scaffolds - (stems === 1 ? 3 : 0))
     const turn = rotation + i * 0.381966 + (random() - 0.5) * 0.12
     const [dx, dz] = treeCircle(turn)
     const base = habit.clear + habit.rise * (weeping ? 0.86 : 0.58)
