@@ -7,6 +7,7 @@ import {
 } from '@pascal-app/viewer'
 import {
   DoubleSide,
+  type Material,
   NoColorSpace,
   RepeatWrapping,
   SRGBColorSpace,
@@ -44,7 +45,17 @@ import {
   vec4,
   vertexColor,
 } from 'three/tsl'
-import { MeshStandardNodeMaterial, type Node } from 'three/webgpu'
+import { MeshBasicNodeMaterial, MeshStandardNodeMaterial, type Node } from 'three/webgpu'
+
+/**
+ * Opt-in experiment (`?prepass`, or `?prepass=<pixels>` for the cutoff): plants first lay down their depth with a cheap cutout shader, then shade
+ * only the nearest leaf at each pixel, so stacked cards are not each lit in full.
+ */
+const prepassParam =
+  typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('prepass')
+export const PLANT_PREPASS = prepassParam !== null
+/** Beds whose bounding sphere's radius is at least this many pixels on screen get the pre-pass. */
+export const PLANT_PREPASS_PIXELS = Number(prepassParam) || 60
 
 type PlantAtlas = 'plants' | 'seasons'
 type MapSet = PlantAtlas | 'mulch' | 'soil'
@@ -301,6 +312,37 @@ function textured(set: MapSet, weather: Weather) {
 
 export const plantMaterial = (atlas: PlantAtlas = 'plants', weather: Weather = 'none') =>
   textured(atlas, weather)
+const overDepth = new WeakMap<Material, Material>()
+/** The shaded plants over a pre-pass's depth, so they need not write it again. */
+export function plantOverDepth(material: Material) {
+  let twin = overDepth.get(material)
+  if (!twin) {
+    twin = material.clone()
+    twin.name = `${material.name}-over-depth`
+    twin.depthWrite = false
+    overDepth.set(material, twin)
+  }
+  return twin
+}
+
+const depthOnly = new Map<PlantAtlas, MeshBasicNodeMaterial>()
+/** The plants' depth alone, cut out by the atlas and moved by the same wind. */
+export function plantDepthMaterial(atlas: PlantAtlas = 'plants') {
+  let material = depthOnly.get(atlas)
+  if (!material) {
+    material = new MeshBasicNodeMaterial({ side: DoubleSide, alphaTest: 0.32, colorWrite: false })
+    material.name = `planting-${atlas}-depth`
+    material.map = mapsOf(atlas).maps?.[0] ?? null
+    material.positionNode = windPosition()
+    // Just behind the shaded pass, so a leaf always passes its own depth.
+    material.polygonOffset = true
+    material.polygonOffsetFactor = 1
+    material.polygonOffsetUnits = 1
+    depthOnly.set(atlas, material)
+  }
+  return material
+}
+
 export const bedGroundMaterial = (ground: 'mulch' | 'soil', weather: Weather = 'none') =>
   textured(ground, weather)
 

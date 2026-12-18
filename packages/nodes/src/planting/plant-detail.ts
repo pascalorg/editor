@@ -81,7 +81,11 @@ type Drawing = { getRenderTarget(): Target; domElement: { height: number } }
  * draws it: a shadow map picks by its own resolution. Between draws the whole geometry stands,
  * so picking and export see every triangle.
  */
-export function drawBySize(mesh: Mesh, counts: readonly number[]) {
+export function drawBySize(
+  mesh: Mesh,
+  counts: readonly number[],
+  onSize?: (pixels: number, camera: Camera) => void,
+) {
   const sorted = mesh.geometry
   const sphere = sorted.boundingSphere
   if (!sphere) return
@@ -93,6 +97,7 @@ export function drawBySize(mesh: Mesh, counts: readonly number[]) {
     const pixels = sizeOnScreen(mesh, sphere.center, camera, drawing, sphere.radius)
     const level = LEVELS.findIndex((at) => pixels >= at.pixels)
     geometry.setDrawRange(0, counts[level] ?? Number.POSITIVE_INFINITY)
+    onSize?.(pixels, camera)
   }
   mesh.onAfterRender = (_renderer, _scene, _camera, geometry) => full(geometry)
 }

@@ -1,6 +1,7 @@
 import { type GeometryContext, type PlantingNode, planPlanting } from '@pascal-app/core'
 import {
   BufferGeometry,
+  type Camera,
   DoubleSide,
   Float32BufferAttribute,
   Group,
@@ -16,7 +17,11 @@ import {
   bedGroundMaterial,
   edgingMaterial,
   onPlantAtlasSettled,
+  PLANT_PREPASS,
+  PLANT_PREPASS_PIXELS,
+  plantDepthMaterial,
   plantMaterial,
+  plantOverDepth,
   snowMaterial,
 } from './material'
 import { drawBySize, largestFirst } from './plant-detail'
@@ -89,7 +94,31 @@ export function buildPlantingGeometry(
         const levels = largestFirst(data.position, data.uv, data.index)
         const geometry = bufferGeometry({ ...data, index: levels.index })
         const mesh = add(group, `${name}-${index}`, geometry, material)
-        drawBySize(mesh, levels.counts)
+        const atlas =
+          name === 'planting-plants' ? 'plants' : name === 'planting-season' ? 'seasons' : null
+        if (PLANT_PREPASS && atlas) {
+          // `?prepass`: near beds get a depth-only twin, drawn first, and shade over its depth;
+          // far ones, where cards seldom stack, draw once as before. A child, so it shows and
+          // hides with the mesh. The switch lands on the next frame, and either way is whole.
+          const depth = new Mesh(geometry, plantDepthMaterial(atlas))
+          depth.name = `${name}-depth-${index}`
+          depth.renderOrder = -1
+          depth.raycast = () => {}
+          depth.visible = false
+          drawBySize(depth, levels.counts)
+          mesh.add(depth)
+          const shaded = material
+          let near = false
+          drawBySize(mesh, levels.counts, (pixels, camera) => {
+            // Shadow maps look through their own cameras.
+            if (!(camera as Camera & { isPerspectiveCamera?: boolean }).isPerspectiveCamera) return
+            const next = pixels >= PLANT_PREPASS_PIXELS * (near ? 0.8 : 1)
+            if (next === near) return
+            near = next
+            depth.visible = near
+            mesh.material = near ? plantOverDepth(shaded) : shaded
+          })
+        } else drawBySize(mesh, levels.counts)
         mesh.visible = false
         into.push(mesh)
         return mesh
@@ -118,6 +147,7 @@ export function buildPlantingGeometry(
         mesh.geometry.dispose()
         mesh.geometry = hedgeBufferGeometry(body)
         mesh.material = hedgeMaterial()
+        for (const twin of [...mesh.children]) mesh.remove(twin)
         mesh.visible = true
       }
     }
