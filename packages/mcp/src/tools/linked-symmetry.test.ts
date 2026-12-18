@@ -83,6 +83,72 @@ describe('MCP mega-structure linked levels and symmetry/array tools', () => {
     expect(bridge.exportJSON()).toEqual(before)
   })
 
+  test('reopen preserves linked room reads, a single undo restores the link and only one sibling detaches', async () => {
+    await client.listTools()
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const result = await client.callTool({ name, arguments: args })
+      expect(result.isError, JSON.stringify(result)).toBeFalsy()
+      return result.structuredContent as Record<string, unknown>
+    }
+    function reopen(snapshot: string) {
+      bridge.setScene({}, [])
+      bridge.loadJSON(snapshot)
+      bridge.clearHistory()
+    }
+    const levelId = bridge.findNodes({ type: 'level' })[0]!.id
+    const original = await call('create_room', {
+      levelId,
+      name: 'Study',
+      polygon: [
+        [0, 0],
+        [6, 0],
+        [6, 4],
+        [0, 4],
+      ],
+      doors: [{ wallIndex: 0, t: 0.3 }],
+      windows: [{ wallIndex: 1, t: 0.5 }],
+    })
+    const { createdLevelIds } = await call('duplicate_level', { levelId, count: 2, mode: 'linked' })
+    const [linked, sibling] = createdLevelIds as [string, string]
+    const read = async (id: string, isLinked: boolean) => {
+      for (const name of ['get_walls', 'get_zones', 'get_level_summary']) {
+        const result = await call(name, { levelId: id })
+        expect(result.levelId).toBe(id)
+        expect(result.prototypeLevelId).toBe(isLinked ? levelId : undefined)
+        if (name !== 'get_zones') expect(result.walls).toHaveLength(4)
+        if (name !== 'get_walls') {
+          const rooms = result.zones as { id: string; name: string }[]
+          expect(rooms).toHaveLength(1)
+          expect(rooms[0]!.name).toBe('Study')
+          if (isLinked) expect(rooms[0]!.id).toBe(original.zoneId)
+          else expect(rooms[0]!.id).not.toBe(original.zoneId)
+        }
+      }
+    }
+    reopen(JSON.stringify(bridge.exportJSON()))
+    await read(linked, true)
+    await read(sibling, true)
+    const snapshot = bridge.exportJSON()
+    expect(snapshot.nodes[linked]!).toMatchObject({
+      children: [],
+      instanceOf: { prototype: { target: levelId } },
+    })
+    await call('detach_level_instance', { levelId: linked })
+    await read(linked, false)
+    const detached = JSON.stringify(bridge.exportJSON())
+    expect(bridge.undo(1)).toBe(1)
+    expect(bridge.exportJSON()).toEqual(snapshot)
+    await read(linked, true)
+    reopen(detached)
+    await read(linked, false)
+    await read(sibling, true)
+    for (const type of ['door', 'window'] as const) {
+      const openings = bridge.findNodes({ type })
+      expect(openings).toHaveLength(2)
+      expect(new Set(openings.map((o) => o.parentId)).size).toBe(2)
+    }
+  })
+
   test('mirror_nodes and array_nodes execute cleanly through MCP', async () => {
     const level = bridge.findNodes({ type: 'level' })[0]!
     const wall = WallNode.parse({ start: [1, 0], end: [5, 0] })

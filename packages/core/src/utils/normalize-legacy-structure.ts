@@ -35,25 +35,22 @@ export function normalizeLegacyStructure(source: Record<string, unknown>): Recor
       changed = true
       continue
     }
-    // Legacy documentation-only zones have no boundary. Preserve their metadata
-    // as an empty generic zone instead of feeding an absent ring to topology.
-    if (
-      node?.type === 'zone' &&
-      node.polygon === undefined &&
-      (node.spaceRole === undefined || node.spaceRole === 'generic') &&
-      node.autoFromWalls !== true
-    ) {
-      nodes[id] = {
-        ...node,
-        name: typeof node.name === 'string' ? node.name : 'Zone',
-        polygon: [],
+    if (node?.type === 'zone') {
+      // Documentation-only zones have no ring. Keep their metadata without
+      // inventing a room boundary for topology.
+      const needsRing =
+        node.polygon === undefined &&
+        (node.spaceRole === undefined || node.spaceRole === 'generic') &&
+        node.autoFromWalls !== true
+      if (needsRing || typeof node.name !== 'string') {
+        const fallback = node.spaceRole === 'room' ? 'Room' : 'Zone'
+        nodes[id] = {
+          ...node,
+          name: typeof node.name === 'string' ? node.name : fallback,
+          ...(needsRing ? { polygon: [] } : {}),
+        }
+        changed = true
       }
-      changed = true
-      continue
-    }
-    if (node?.type === 'zone' && typeof node.name !== 'string') {
-      nodes[id] = { ...node, name: node.spaceRole === 'room' ? 'Room' : 'Zone' }
-      changed = true
       continue
     }
     if (node?.type !== 'wall' || !Object.hasOwn(node, 'assemblyLayers')) continue
