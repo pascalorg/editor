@@ -439,12 +439,12 @@ export function createDocumentFacade(
       }
     },
   }
-  const store = Object.assign(
-    ((selector = (value: SceneState) => value) => useStore(api, selector)) as UseBoundStore<
-      StoreApi<SceneState>
-    >,
-    api,
-  ) as DocumentSceneStore
+  // Fast Refresh wraps inline hook calls in a signature function that returns
+  // undefined in Turbopack workers. Keep the callable store out of that wrapper.
+  const readBoundStore = useStore
+  const boundStore = ((selector = (value: SceneState) => value) =>
+    readBoundStore(api, selector)) as UseBoundStore<StoreApi<SceneState>>
+  const store = Object.assign(boundStore, api) as DocumentSceneStore
   store.subscribeChanges = (listener) => {
     const wrapped = (next: SceneState, previous: SceneState) => {
       const ids = activeSceneCommitNodeIds()
