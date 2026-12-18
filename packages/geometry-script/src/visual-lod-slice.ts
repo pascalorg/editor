@@ -191,7 +191,8 @@ function scanlineMergedIntervals(
   epsB: number,
 ): [number, number][] {
   const spanA = s.maxA - s.minA
-  const mergeEps = 1e-4 * spanA
+  const mergeEps = Math.min(2e-4, 1e-4 * spanA)
+  const minSegA = Math.min(1e-6, 1e-7 * spanA)
   const pairs: [number, number][] = []
   for (let t = 0; t < layer.flush.length; t += 6) {
     const a0 = layer.flush[t]!,
@@ -204,7 +205,7 @@ function scanlineMergedIntervals(
     const [rawLo, rawHi] = triSpanAtLine(a0, b0, a1, b1, a2, b2, lineB, epsB)
     const lo = Math.max(s.minA, rawLo),
       hi = Math.min(s.maxA, rawHi)
-    if (hi > lo + 1e-7 * spanA) pairs.push([lo, hi])
+    if (hi > lo + minSegA) pairs.push([lo, hi])
   }
   for (const segs of layer.slices) {
     const cross: number[] = []
@@ -219,7 +220,7 @@ function scanlineMergedIntervals(
     for (let i = 0; i + 1 < cross.length; i += 2) {
       const lo = Math.max(s.minA, cross[i]!),
         hi = Math.min(s.maxA, cross[i + 1]!)
-      if (hi > lo + 1e-7 * spanA) pairs.push([lo, hi])
+      if (hi > lo + minSegA) pairs.push([lo, hi])
     }
   }
   if (!pairs.length) return []
@@ -271,20 +272,20 @@ function planeSealsApertures(
 ): boolean {
   const spanA = s.maxA - s.minA,
     epsB = 1e-9 * (s.maxB - s.minB),
-    rimTol = Math.max(1e-5, 2e-5 * spanA)
+    sealTol = Math.min(5e-4, Math.max(1e-5, 2e-5 * spanA))
   for (const { b, g0, g1 } of apertures) {
     const compMerged = scanlineMergedIntervals(comp, b, s, epsB)
-    const touchesG0 = compMerged.some(([lo, hi]) => lo <= g0 + rimTol && hi >= g0 - rimTol)
-    const touchesG1 = compMerged.some(([lo, hi]) => lo <= g1 + rimTol && hi >= g1 - rimTol)
+    const touchesG0 = compMerged.some(([lo, hi]) => lo <= g0 + sealTol && hi >= g0 - sealTol)
+    const touchesG1 = compMerged.some(([lo, hi]) => lo <= g1 + sealTol && hi >= g1 - sealTol)
     if (!touchesG0 || !touchesG1) return false
     const merged = scanlineMergedIntervals(combined, b, s, epsB)
     let coveredUntil = g0
     for (const [lo, hi] of merged) {
-      if (lo > coveredUntil + s.minGap) return false
+      if (lo > coveredUntil + sealTol) return false
       if (hi > coveredUntil) coveredUntil = hi
-      if (coveredUntil >= g1 - s.minGap) break
+      if (coveredUntil >= g1 - sealTol) break
     }
-    if (g1 - coveredUntil >= s.minGap) return false
+    if (g1 - coveredUntil > sealTol) return false
   }
   return true
 }
@@ -483,7 +484,7 @@ export function isFaceSealedByBacking(
     : baseCompTopo
   const compWorld = compUseWorld ? undefined : compMesh.matrixWorld
   const compClosed = compTopo.boundaryEdgeCount === 0 && compTopo.nonManifoldEdges === 0
-  const minGap = Math.max(0.001, 2.5e-4 * Math.max(spanU, spanV))
+  const minGap = 0.001
   const strictEps = 1e-6 * spanN
   const spanH: AxisSpan = { minA: minU, maxA: maxU, minB: minV, maxB: maxV, minGap }
   const spanVAxis: AxisSpan = { minA: minV, maxA: maxV, minB: minU, maxB: maxU, minGap }

@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { isNonUniformMatrix, matrixMaxScale } from './visual-lod-axes'
+import { holeProbeSealedBySolid } from './visual-lod-loop-seal'
 import {
   drawRangeWindow,
   extractMeshTopology,
@@ -86,13 +87,14 @@ function segmentHitsAnyTri(
   dz: number,
   tris: Float64Array,
 ): boolean {
-  const eps = 1e-6
-  const sMinX = Math.min(ox, ox + dx) - eps
-  const sMaxX = Math.max(ox, ox + dx) + eps
-  const sMinY = Math.min(oy, oy + dy) - eps
-  const sMaxY = Math.max(oy, oy + dy) + eps
-  const sMinZ = Math.min(oz, oz + dz) - eps
-  const sMaxZ = Math.max(oz, oz + dz) + eps
+  const aabbEps = 1e-6
+  const baryEps = 1e-10
+  const sMinX = Math.min(ox, ox + dx) - aabbEps
+  const sMaxX = Math.max(ox, ox + dx) + aabbEps
+  const sMinY = Math.min(oy, oy + dy) - aabbEps
+  const sMaxY = Math.max(oy, oy + dy) + aabbEps
+  const sMinZ = Math.min(oz, oz + dz) - aabbEps
+  const sMaxZ = Math.max(oz, oz + dz) + aabbEps
 
   for (let i = 0; i < tris.length; i += 9) {
     const ax = tris[i]!,
@@ -130,16 +132,49 @@ function segmentHitsAnyTri(
       ty = oy - ay,
       tz = oz - az
     const u = (tx * px + ty * py + tz * pz) * invDet
-    if (u < -eps || u > 1 + eps) continue
+    if (u < -baryEps || u > 1 + baryEps) continue
     const qx = ty * e1z - tz * e1y
     const qy = tz * e1x - tx * e1z
     const qz = tx * e1y - ty * e1x
     const v = (dx * qx + dy * qy + dz * qz) * invDet
-    if (v < -eps || u + v > 1 + eps) continue
+    if (v < -baryEps || u + v > 1 + baryEps) continue
     const t = (e2x * qx + e2y * qy + e2z * qz) * invDet
     if (t >= 0 && t <= 1) return true
   }
   return false
+}
+
+function isHoleSealedBySolidTris(
+  p: LoopProbe,
+  world: THREE.Matrix4 | undefined,
+  normal: THREE.Vector3,
+  flushTol: number,
+  scaledDiam: number,
+  solidTris: Float64Array,
+  scratchPt: THREE.Vector3,
+): boolean {
+  const pts = p.samples?.length ? p.samples : ([[p.cx, p.cy, p.cz]] as const)
+  for (const [sx, sy, sz] of pts) {
+    scratchPt.set(sx, sy, sz)
+    if (world) scratchPt.applyMatrix4(world)
+    if (
+      !segmentHitsAnyTri(
+        scratchPt.x - flushTol * normal.x,
+        scratchPt.y - flushTol * normal.y,
+        scratchPt.z - flushTol * normal.z,
+        2 * flushTol * normal.x,
+        2 * flushTol * normal.y,
+        2 * flushTol * normal.z,
+        solidTris,
+      )
+    ) {
+      return false
+    }
+  }
+  return (
+    !p.loopPts?.length ||
+    holeProbeSealedBySolid(p.loopPts, world, normal, solidTris, flushTol, scaledDiam)
+  )
 }
 
 export function preservesTopologicalOpenings(
@@ -155,33 +190,30 @@ export function preservesTopologicalOpenings(
   const probes = rawProbes.filter((p) => p.diam >= 0.002 && (p.isNotch || p.area > 1e-6))
   if (probes.length > 0) {
     const srcTris = collectTransformedTris(sourceGeo, matrix)
-    const clearProbes: {
-      ox: number
-      oy: number
-      oz: number
-      dx: number
-      dy: number
-      dz: number
-    }[] = []
+    const clearProbes: [number, number, number, number, number, number][] = []
     const occludedHoles: LoopProbe[] = []
     for (const p of probes) {
       const h = Math.max(0.004, Math.min(0.06, 0.35 * p.diam))
-      const ox = p.cx - h * p.nx
-      const oy = p.cy - h * p.ny
-      const oz = p.cz - h * p.nz
-      const dx = 2 * h * p.nx
-      const dy = 2 * h * p.ny
-      const dz = 2 * h * p.nz
-      if (!segmentHitsAnyTri(ox, oy, oz, dx, dy, dz, srcTris)) {
-        clearProbes.push({ ox, oy, oz, dx, dy, dz })
-      } else if (!p.isNotch) {
-        occludedHoles.push(p)
+      const dx = 2 * h * p.nx,
+        dy = 2 * h * p.ny,
+        dz = 2 * h * p.nz
+      const pts = p.samples?.length ? p.samples : ([[p.cx, p.cy, p.cz]] as const)
+      let anyClear = false
+      for (const [sx, sy, sz] of pts) {
+        const ox = sx - h * p.nx,
+          oy = sy - h * p.ny,
+          oz = sz - h * p.nz
+        if (!segmentHitsAnyTri(ox, oy, oz, dx, dy, dz, srcTris)) {
+          clearProbes.push([ox, oy, oz, dx, dy, dz])
+          anyClear = true
+        }
       }
+      if (!anyClear && !p.isNotch) occludedHoles.push(p)
     }
     if (clearProbes.length > 0) {
       const candTris = collectTransformedTris(candGeo, matrix)
-      for (const q of clearProbes) {
-        if (segmentHitsAnyTri(q.ox, q.oy, q.oz, q.dx, q.dy, q.dz, candTris)) return false
+      for (const [ox, oy, oz, dx, dy, dz] of clearProbes) {
+        if (segmentHitsAnyTri(ox, oy, oz, dx, dy, dz, candTris)) return false
       }
     }
     if (occludedHoles.length > 0) {
@@ -194,19 +226,12 @@ export function preservesTopologicalOpenings(
         : null
       const srcSolidTris = srcSolid ? collectWorldTris([srcSolid]) : null
       if (!srcSolidTris) return false
-      const flushTol = Math.max(2e-4, 2.5e-5 * srcTopo.diag)
+      const flushTol = Math.min(0.002, Math.max(2e-4, 2.5e-5 * srcTopo.diag))
+      const sNorm = new THREE.Vector3(),
+        sPt = new THREE.Vector3()
       for (const p of occludedHoles) {
-        if (
-          !segmentHitsAnyTri(
-            p.cx - flushTol * p.nx,
-            p.cy - flushTol * p.ny,
-            p.cz - flushTol * p.nz,
-            2 * flushTol * p.nx,
-            2 * flushTol * p.ny,
-            2 * flushTol * p.nz,
-            srcSolidTris,
-          )
-        ) {
+        sNorm.set(p.nx, p.ny, p.nz)
+        if (!isHoleSealedBySolidTris(p, undefined, sNorm, flushTol, p.diam, srcSolidTris, sPt)) {
           return false
         }
       }
@@ -377,8 +402,17 @@ export function hasUnbackedTopologicalOpenings(
   const world = new THREE.Matrix4()
   const unitWorld = new THREE.Matrix4()
   const nMat = new THREE.Matrix3()
-  const pt = new THREE.Vector3()
-  const normal = new THREE.Vector3()
+  const pt = new THREE.Vector3(),
+    normal = new THREE.Vector3(),
+    samplePt = new THREE.Vector3()
+  const t0 = performance.now()
+
+  const needsWorldTopo = (worldMat: THREE.Matrix4, scale: number, baseTopo: MeshTopology) =>
+    isNonUniformMatrix(worldMat) ||
+    scale < 1e-4 ||
+    scale > 1e4 ||
+    baseTopo.diag < 1e-4 ||
+    baseTopo.diag > 1e4
 
   for (const mesh of cMeshes) {
     const baseTopo = getCachedTopology(mesh.geometry, topoCache)
@@ -389,20 +423,15 @@ export function hasUnbackedTopologicalOpenings(
     let order: { k: number; scale: number; useWorld: boolean }[] | undefined
     if (instanced.isInstancedMesh && instanceCount > 1) {
       order = []
+      let useWorldCount = 0
       for (let k = 0; k < instanceCount; k++) {
         instanced.getMatrixAt(k, instance)
         world.multiplyMatrices(mesh.matrixWorld, instance)
         const scale = matrixMaxScale(world)
         if (!Number.isFinite(scale) || !(scale > 0)) continue
-        const useWorld =
-          isNonUniformMatrix(world) ||
-          scale < 1e-4 ||
-          scale > 1e4 ||
-          baseTopo.diag < 1e-4 ||
-          baseTopo.diag > 1e4
-        if (!useWorld && baseTopo.holeProbes.length === 0 && baseTopo.manifoldGenus === 0) {
-          continue
-        }
+        const useWorld = needsWorldTopo(world, scale, baseTopo)
+        if (!useWorld && baseTopo.holeProbes.length === 0 && baseTopo.manifoldGenus === 0) continue
+        if (useWorld && ++useWorldCount > 32) return true
         order.push({ k, scale, useWorld })
       }
       if (!order.length) continue
@@ -411,6 +440,7 @@ export function hasUnbackedTopologicalOpenings(
 
     const runCount = order ? order.length : instanceCount
     for (let idx = 0; idx < runCount; idx++) {
+      if (idx > 0 && performance.now() - t0 > 1500) return true
       const k = order ? order[idx]!.k : idx
       if (instanced.isInstancedMesh) {
         instanced.getMatrixAt(k, instance)
@@ -421,16 +451,8 @@ export function hasUnbackedTopologicalOpenings(
       const scale = order ? order[idx]!.scale : matrixMaxScale(world)
       if (!Number.isFinite(scale) || !(scale > 0)) continue
 
-      const useWorld = order
-        ? order[idx]!.useWorld
-        : isNonUniformMatrix(world) ||
-          scale < 1e-4 ||
-          scale > 1e4 ||
-          baseTopo.diag < 1e-4 ||
-          baseTopo.diag > 1e4
-      if (!useWorld && baseTopo.holeProbes.length === 0 && baseTopo.manifoldGenus === 0) {
-        continue
-      }
+      const useWorld = order ? order[idx]!.useWorld : needsWorldTopo(world, scale, baseTopo)
+      if (!useWorld && baseTopo.holeProbes.length === 0 && baseTopo.manifoldGenus === 0) continue
       const topo = useWorld ? extractMeshTopology(mesh.geometry, world) : baseTopo
       const effScale = useWorld ? 1 : scale
       if (topo.diag * effScale <= 1e-6) continue
@@ -438,20 +460,20 @@ export function hasUnbackedTopologicalOpenings(
       let solidBacking: THREE.Mesh[] | undefined
       if (topo.holeProbes.length > 0) {
         if (!useWorld) {
-          const invS = 1 / effScale
+          const sInv = 1 / effScale
           const we = world.elements
           unitWorld.set(
-            we[0]! * invS,
-            we[4]! * invS,
-            we[8]! * invS,
+            we[0]! * sInv,
+            we[4]! * sInv,
+            we[8]! * sInv,
             0,
-            we[1]! * invS,
-            we[5]! * invS,
-            we[9]! * invS,
+            we[1]! * sInv,
+            we[5]! * sInv,
+            we[9]! * sInv,
             0,
-            we[2]! * invS,
-            we[6]! * invS,
-            we[10]! * invS,
+            we[2]! * sInv,
+            we[6]! * sInv,
+            we[10]! * sInv,
             0,
             0,
             0,
@@ -463,7 +485,7 @@ export function hasUnbackedTopologicalOpenings(
         const areaScale = effScale * effScale
         const scaledTotalArea = topo.totalArea * areaScale
         const scaledDiag = topo.diag * effScale
-        const flushTol = Math.max(2e-4, 2.5e-5 * scaledDiag)
+        const flushTol = Math.min(0.002, Math.max(2e-4, 2.5e-5 * scaledDiag))
         let solidTris: Float64Array | null | undefined
 
         const unbacked: UnbackedLoop[] = []
@@ -496,14 +518,14 @@ export function hasUnbackedTopologicalOpenings(
           const h = Math.max(0.001, Math.min(0.06, 0.35 * scaledDiam))
           if (
             !solidTris ||
-            !segmentHitsAnyTri(
-              pt.x - flushTol * normal.x,
-              pt.y - flushTol * normal.y,
-              pt.z - flushTol * normal.z,
-              2 * flushTol * normal.x,
-              2 * flushTol * normal.y,
-              2 * flushTol * normal.z,
+            !isHoleSealedBySolidTris(
+              p,
+              useWorld ? undefined : world,
+              normal,
+              flushTol,
+              scaledDiam,
               solidTris,
+              samplePt,
             )
           ) {
             unbacked.push({

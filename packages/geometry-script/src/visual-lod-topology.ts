@@ -148,12 +148,16 @@ export function extractMeshTopology(
   const cz = 0.5 * (minZ + maxZ)
   const invDiag = 1 / diag
   const unitInvQ = 1e6
-  const unitAreaEps = 1e-14
-  const unitLenEps = 1e-9
+  const unitAreaEps = 1e-20
+  const unitLenEps = 1e-12
+  const tx = me ? me[12]! : 0
+  const ty = me ? me[13]! : 0
+  const tz = me ? me[14]! : 0
 
   const vMap = new Map<string, number>()
   const coords: number[] = []
   const uCoords: number[] = []
+  const vertTols: number[] = []
   const vertRemap = new Int32Array(pos.count).fill(-1)
   const getV = (vi: number) => {
     const existing = vertRemap[vi]!
@@ -167,13 +171,19 @@ export function extractMeshTopology(
     const ux = (x - cx) * invDiag
     const uy = (y - cy) * invDiag
     const uz = (z - cz) * invDiag
-    const key = `${Math.round(ux * unitInvQ)},${Math.round(uy * unitInvQ)},${Math.round(uz * unitInvQ)}`
+    const nx0 = x === 0 ? 0 : x
+    const ny0 = y === 0 ? 0 : y
+    const nz0 = z === 0 ? 0 : z
+    const key = `${nx0},${ny0},${nz0}`
     let id = vMap.get(key)
     if (id === undefined) {
       id = coords.length / 3
       vMap.set(key, id)
       coords.push(x, y, z)
       uCoords.push(ux, uy, uz)
+      vertTols.push(
+        Math.min(5e-7, Math.max(1e-9, 4.8e-7 * Math.hypot(x - tx, y - ty, z - tz) * invDiag)),
+      )
     }
     vertRemap[vi] = id
     return id
@@ -292,6 +302,7 @@ export function extractMeshTopology(
       [...graph.bAdj.keys()],
       1,
       unitInvQ,
+      vertTols,
     )
     if (weldedTris) graph = buildEdgeGraph(weldedTris, 1e-20)
   }
@@ -303,6 +314,7 @@ export function extractMeshTopology(
       [...graph.bAdj.keys()],
       1,
       unitInvQ,
+      vertTols,
     )
     if (!splitTris) break
     graph = buildEdgeGraph(splitTris, 1e-20)
@@ -334,6 +346,11 @@ export function extractMeshTopology(
     Boolean(matrix),
     diag,
   )
+  const scalePt = ([x, y, z]: [number, number, number]): [number, number, number] => [
+    cx + x * diag,
+    cy + y * diag,
+    cz + z * diag,
+  ]
   const scaleProbe = (p: LoopProbe): LoopProbe => ({
     ...p,
     cx: cx + p.cx * diag,
@@ -341,6 +358,8 @@ export function extractMeshTopology(
     cz: cz + p.cz * diag,
     diam: p.diam * diag,
     area: p.area * diag * diag,
+    samples: p.samples?.map(scalePt),
+    loopPts: p.loopPts?.map(scalePt),
   })
   const holeProbes = unitLoops.holeProbes.map(scaleProbe)
   const notchProbes = unitLoops.notchProbes.map(scaleProbe)

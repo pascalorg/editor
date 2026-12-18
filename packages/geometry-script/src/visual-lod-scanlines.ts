@@ -178,7 +178,7 @@ export function buildScanCoords(
   }
   raw.sort((x, y) => x - y)
 
-  const dedupEps = 1e-4 * spanB
+  const dedupEps = Math.min(1e-4, 1e-4 * spanB)
   let edges: number[] = []
   for (let i = 0; i < raw.length; i++) {
     const v = raw[i]!
@@ -255,12 +255,31 @@ export function evalScanlines(
   minB: number,
   maxB: number,
   lines: Float64Array,
-): [number, number][][] {
+): [number, number][][]
+export function evalScanlines(
+  tris: readonly number[],
+  minA: number,
+  maxA: number,
+  minB: number,
+  maxB: number,
+  lines: Float64Array,
+  deadlineMs: number | undefined,
+): [number, number][][] | null
+export function evalScanlines(
+  tris: readonly number[],
+  minA: number,
+  maxA: number,
+  minB: number,
+  maxB: number,
+  lines: Float64Array,
+  deadlineMs?: number,
+): [number, number][][] | null {
   const spanA = maxA - minA
   const spanB = maxB - minB
   const scanCount = lines.length
   const buckets: number[][] = Array.from({ length: scanCount }, () => [])
   const epsB = 1e-9 * spanB
+  const minSegA = Math.min(1e-6, 1e-7 * spanA)
 
   const lowerBound = (val: number) => {
     let lo = 0
@@ -274,6 +293,7 @@ export function evalScanlines(
   }
 
   for (let t = 0; t < tris.length; t += 6) {
+    if (deadlineMs && t > 0 && t % 24576 === 0 && performance.now() > deadlineMs) return null
     const a0 = tris[t]!
     const b0 = tris[t + 1]!
     const a1 = tris[t + 2]!
@@ -286,11 +306,11 @@ export function evalScanlines(
       const [rawLo, rawHi] = triSpanAtLine(a0, b0, a1, b1, a2, b2, lines[k]!, epsB)
       const lo = Math.max(minA, rawLo)
       const hi = Math.min(maxA, rawHi)
-      if (hi > lo + 1e-7 * spanA) buckets[k]!.push(lo, hi)
+      if (hi > lo + minSegA) buckets[k]!.push(lo, hi)
     }
   }
 
-  const mergeEps = 1e-4 * spanA
+  const mergeEps = Math.min(2e-4, 1e-4 * spanA)
   const merged: [number, number][][] = []
   for (let k = 0; k < scanCount; k++) {
     const raw = buckets[k]!
@@ -324,12 +344,16 @@ export function aggregateScanlines(
   span: number,
   minGap: number,
   checkEnclosed: boolean,
+  deadlineMs?: number,
 ) {
   const epsA = 1e-9 * span
   let cov = 0
   let gap = 0
   let enc = 0
   for (let k = 0; k < merged.length; k++) {
+    if (deadlineMs && (k & 15) === 0 && performance.now() > deadlineMs) {
+      return { cov: 0, gap: 1, enc: 1 }
+    }
     const ivs = merged[k]!
     const lineCoord = lines[k]!
     const wLine = weights[k]!
@@ -341,7 +365,11 @@ export function aggregateScanlines(
       if (w >= minGap) {
         const gapContrib = (w / span) * wLine
         gap += gapContrib
-        if (checkEnclosed && hasMaterialBothSides(tris, 0.5 * (gLo + gHi), lineCoord, epsA)) {
+        if (
+          checkEnclosed &&
+          enc < 0.002 &&
+          hasMaterialBothSides(tris, 0.5 * (gLo + gHi), lineCoord, epsA)
+        ) {
           enc += gapContrib
         }
       }

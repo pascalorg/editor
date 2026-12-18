@@ -76,6 +76,7 @@ export function faceStats(
   clipBox?: THREE.Box3,
   checkEnclosed = false,
   topoCache?: Map<THREE.BufferGeometry, MeshTopology>,
+  deadlineMs?: number,
 ): { cov: number; gapFrac: number; encFrac: number } {
   let minU = Infinity
   let maxU = -Infinity
@@ -106,12 +107,19 @@ export function faceStats(
   if (spanU <= 1e-6 || spanV <= 1e-6) return { cov: 1, gapFrac: 0, encFrac: 0 }
 
   // Include only flush/intersecting solids in the bounds slab so detached backing cannot hide oblique paths.
+  if (deadlineMs && performance.now() > deadlineMs) return { cov: 0, gapFrac: 1, encFrac: 1 }
   const padN =
     coverMeshes === boundsMeshes ? Infinity : Math.max(1e-4, 1e-5 * Math.max(spanU, spanV, spanN))
   const clipCoverToBox = Boolean(clipBox && coverMeshes === boundsMeshes)
   const trisUV: number[] = []
   const trisVU: number[] = []
+  let triSeen = 0
+  let timedOut = false
   forEachDrawnTriangle(coverMeshes, (a, b, c) => {
+    if (deadlineMs && (++triSeen & 4095) === 0 && performance.now() > deadlineMs) {
+      timedOut = true
+      return true
+    }
     if (clipCoverToBox && clipBox && !triangleOverlapsBox(a, b, c, clipBox)) return false
     const parts =
       padN < Infinity
@@ -138,6 +146,9 @@ export function faceStats(
     }
     return false
   })
+  if (timedOut || (deadlineMs && performance.now() > deadlineMs)) {
+    return { cov: 0, gapFrac: 1, encFrac: 1 }
+  }
 
   const { featU, featV } = collectFeatureScanCoords(
     coverMeshes,
@@ -156,9 +167,11 @@ export function faceStats(
   )
   const hCoords = buildScanCoords(trisUV, minV, maxV, featV)
   const vCoords = buildScanCoords(trisVU, minU, maxU, featU)
-  const hMerged = evalScanlines(trisUV, minU, maxU, minV, maxV, hCoords.lines)
-  const vMerged = evalScanlines(trisVU, minV, maxV, minU, maxU, vCoords.lines)
-  const minGap = Math.max(0.001, 2.5e-4 * Math.max(spanU, spanV))
+  const hMerged = evalScanlines(trisUV, minU, maxU, minV, maxV, hCoords.lines, deadlineMs)
+  if (!hMerged) return { cov: 0, gapFrac: 1, encFrac: 1 }
+  const vMerged = evalScanlines(trisVU, minV, maxV, minU, maxU, vCoords.lines, deadlineMs)
+  if (!vMerged) return { cov: 0, gapFrac: 1, encFrac: 1 }
+  const minGap = 0.001
   const hStats = aggregateScanlines(
     hCoords.lines,
     hCoords.weights,
@@ -167,6 +180,7 @@ export function faceStats(
     spanU,
     minGap,
     checkEnclosed,
+    deadlineMs,
   )
   const vStats = aggregateScanlines(
     vCoords.lines,
@@ -176,6 +190,7 @@ export function faceStats(
     spanV,
     minGap,
     checkEnclosed,
+    deadlineMs,
   )
 
   return {
@@ -193,8 +208,19 @@ export function thinCovered(
   coverMeshes: readonly THREE.Mesh[],
   clipBox?: THREE.Box3,
   topoCache?: Map<THREE.BufferGeometry, MeshTopology>,
+  deadlineMs?: number,
 ): boolean {
-  const stats = faceStats(uAxis, vAxis, nAxis, boundsMeshes, coverMeshes, clipBox, true, topoCache)
+  const stats = faceStats(
+    uAxis,
+    vAxis,
+    nAxis,
+    boundsMeshes,
+    coverMeshes,
+    clipBox,
+    true,
+    topoCache,
+    deadlineMs,
+  )
   return stats.cov >= THIN_MIN_COV && stats.gapFrac < THIN_MAX_GAP && stats.encFrac === 0
 }
 
@@ -221,7 +247,7 @@ export function countMeshEnclosedOpenings(
       faceEnclosed.push(0)
       continue
     }
-    const minGap = Math.max(0.001, 2.5e-4 * Math.max(proj.spanU, proj.spanV))
+    const minGap = 0.001
     const { featU, featV } = collectLocalFeatureScanCoords(uAxis, vAxis, compTopo)
     const h = faceOpeningSealedRatio(
       proj.uv,

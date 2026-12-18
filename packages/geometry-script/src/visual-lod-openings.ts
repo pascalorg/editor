@@ -77,7 +77,7 @@ function checkProjectedOpenings(
     const vAxis = axes[iv]!.axis
     const proj = projectTransformedPair(srcGeo, candGeo, matrix, uAxis, vAxis, clipBox)
     if (!proj) continue
-    const minGap = Math.max(0.001, 2.5e-4 * Math.max(proj.spanU, proj.spanV))
+    const minGap = 0.001
     const { featU, featV } = collectLocalFeatureScanCoords(uAxis, vAxis, srcTopo, clipBox)
     for (const [sTris, cTris, minA, maxA, minB, maxB, events] of [
       [proj.srcUV, proj.candUV, proj.minU, proj.maxU, proj.minV, proj.maxV, featV],
@@ -111,7 +111,12 @@ export function preservesMeshOpenings(
   candidate: THREE.Mesh,
   sourceGeometry: THREE.BufferGeometry = source.geometry,
 ): boolean {
-  for (const matrix of meshRepresentativeMatrices(source)) {
+  const reps = meshRepresentativeMatrices(source)
+  if (!reps) return false
+  const t0 = performance.now()
+  for (let ri = 0; ri < reps.length; ri++) {
+    if (ri > 0 && performance.now() - t0 > 1500) return false
+    const matrix = reps[ri]!
     const axes = computePrincipalAxes((v) =>
       forEachTransformedDrawnTriangle(sourceGeometry, matrix, v),
     )

@@ -1,3 +1,5 @@
+import { sampleLoopInterior2D, type Vec3Tuple } from './visual-lod-loop-seal'
+
 export type LoopProbe = {
   cx: number
   cy: number
@@ -8,6 +10,8 @@ export type LoopProbe = {
   area: number
   diam: number
   isNotch: boolean
+  samples?: Vec3Tuple[]
+  loopPts?: Vec3Tuple[]
 }
 
 export type BoundaryEdge = {
@@ -181,23 +185,33 @@ export function classifyBoundaryLoops(
     if (cur !== target || verts.length < 3) continue
 
     const m = verts.length
-    let cx = 0,
-      cy = 0,
-      cz = 0
-    for (const v of verts) {
-      cx += coords[3 * v]!
-      cy += coords[3 * v + 1]!
-      cz += coords[3 * v + 2]!
-    }
-    cx /= m
-    cy /= m
-    cz /= m
+    const r0 = verts[0]!
+    const rx0 = coords[3 * r0]!,
+      ry0 = coords[3 * r0 + 1]!,
+      rz0 = coords[3 * r0 + 2]!
     let nx = 0,
       ny = 0,
-      nz = 0,
-      turnNum = 0,
-      perim = 0,
-      maxR = 0
+      nz = 0
+    for (let i = 0; i < m; i++) {
+      const v0 = verts[i]!,
+        v1 = verts[(i + 1) % m]!
+      const ax = coords[3 * v0]! - rx0,
+        ay = coords[3 * v0 + 1]! - ry0,
+        az = coords[3 * v0 + 2]! - rz0
+      const bx = coords[3 * v1]! - rx0,
+        by = coords[3 * v1 + 1]! - ry0,
+        bz = coords[3 * v1 + 2]! - rz0
+      nx += ay * bz - az * by
+      ny += az * bx - ax * bz
+      nz += ax * by - ay * bx
+    }
+    const nLen = Math.hypot(nx, ny, nz)
+    if (!(nLen > 0)) continue
+    const unx = nx / nLen,
+      uny = ny / nLen,
+      unz = nz / nLen
+    let turnNum = 0,
+      perim = 0
     for (let i = 0; i < m; i++) {
       const v0 = verts[i]!,
         v1 = verts[(i + 1) % m]!,
@@ -205,59 +219,71 @@ export function classifyBoundaryLoops(
       const x0 = coords[3 * v0]!,
         y0 = coords[3 * v0 + 1]!,
         z0 = coords[3 * v0 + 2]!
-      const x1 = coords[3 * v1]!,
-        y1 = coords[3 * v1 + 1]!,
-        z1 = coords[3 * v1 + 2]!
-      const ox = coords[3 * opp]!,
-        oy = coords[3 * opp + 1]!,
-        oz = coords[3 * opp + 2]!
-      const r0 = Math.hypot(x0 - cx, y0 - cy, z0 - cz)
-      if (r0 > maxR) maxR = r0
-      nx += (y0 - cy) * (z1 - cz) - (z0 - cz) * (y1 - cy)
-      ny += (z0 - cz) * (x1 - cx) - (x0 - cx) * (z1 - cz)
-      nz += (x0 - cx) * (y1 - cy) - (y0 - cy) * (x1 - cx)
-      const ex = x1 - x0,
-        ey = y1 - y0,
-        ez = z1 - z0,
+      const ex = coords[3 * v1]! - x0,
+        ey = coords[3 * v1 + 1]! - y0,
+        ez = coords[3 * v1 + 2]! - z0,
         elen = Math.hypot(ex, ey, ez)
-      if (elen > lenEps) {
-        const dot = perpAlign(
-          ox,
-          oy,
-          oz,
-          cx,
-          cy,
-          cz,
-          0.5 * (x0 + x1),
-          0.5 * (y0 + y1),
-          0.5 * (z0 + z1),
-          ex / elen,
-          ey / elen,
-          ez / elen,
-          lenEps,
-        )
-        if (dot !== null) {
-          turnNum += dot * elen
-          perim += elen
-        }
+      if (elen <= lenEps) continue
+      const tx = ex / elen,
+        ty = ey / elen,
+        tz = ez / elen
+      const ix = uny * tz - unz * ty,
+        iy = unz * tx - unx * tz,
+        iz = unx * ty - uny * tx
+      const iLen = Math.hypot(ix, iy, iz)
+      let wx = coords[3 * opp]! - x0,
+        wy = coords[3 * opp + 1]! - y0,
+        wz = coords[3 * opp + 2]! - z0
+      const wd = wx * tx + wy * ty + wz * tz
+      wx -= wd * tx
+      wy -= wd * ty
+      wz -= wd * tz
+      const wLen = Math.hypot(wx, wy, wz)
+      if (iLen > lenEps && wLen > lenEps) {
+        turnNum += ((wx * ix + wy * iy + wz * iz) / (wLen * iLen)) * elen
+        perim += elen
       }
     }
-    const nLen = Math.hypot(nx, ny, nz)
     const area = 0.5 * nLen
-    const diam = 2 * maxR
     const turn = perim > 0 ? turnNum / perim : 0
-    if (turn < -0.25 && area > minArea && diam >= minDiam && nLen > 0) {
-      holeProbes.push({
-        cx,
-        cy,
-        cz,
-        nx: nx / nLen,
-        ny: ny / nLen,
-        nz: nz / nLen,
-        area,
-        diam,
-        isNotch: false,
-      })
+    if (turn < -0.25) {
+      const cornerVerts: number[] = []
+      for (let i = 0; i < m; i++) {
+        if (
+          !isCollinear3(
+            coords,
+            verts[(i - 1 + m) % m]!,
+            verts[i]!,
+            verts[(i + 1) % m]!,
+            lenEps,
+            true,
+          )
+        ) {
+          cornerVerts.push(verts[i]!)
+        }
+      }
+      const keptVerts = cornerVerts.length >= 3 ? cornerVerts : verts
+      const loopPts: Vec3Tuple[] = keptVerts.map((v) => [
+        coords[3 * v]!,
+        coords[3 * v + 1]!,
+        coords[3 * v + 2]!,
+      ])
+      const sampled = sampleLoopInterior2D(loopPts, [unx, uny, unz])
+      if (area > minArea && sampled.diam >= minDiam) {
+        holeProbes.push({
+          cx: sampled.cx,
+          cy: sampled.cy,
+          cz: sampled.cz,
+          nx: unx,
+          ny: uny,
+          nz: unz,
+          area,
+          diam: sampled.diam,
+          isNotch: false,
+          samples: sampled.samples,
+          loopPts,
+        })
+      }
     } else if (turn >= -0.25 && verts.length >= 4) {
       appendNotchProbes(verts, loopEdges, coords, minDiam, lenEps, notchProbes)
     }
@@ -317,10 +343,11 @@ export function weldBoundaryVertices(
   bVerts: readonly number[],
   diag: number,
   invQ: number,
+  vertTols?: readonly number[],
 ): number[] | null {
   if (bVerts.length < 2) return null
-  const weldTol = boundaryWeldTol(diag, invQ)
-  const weldTol2 = weldTol * weldTol
+  const defaultTol = boundaryWeldTol(diag, invQ)
+  const tolOf = (v: number) => (vertTols ? (vertTols[v] ?? defaultTol) : defaultTol)
   const sorted = [...bVerts].sort(
     (u, v) =>
       coords[3 * u]! - coords[3 * v]! ||
@@ -328,6 +355,7 @@ export function weldBoundaryVertices(
       coords[3 * u + 2]! - coords[3 * v + 2]! ||
       u - v,
   )
+  const sweepTol = vertTols ? sorted.reduce((acc, v) => Math.max(acc, tolOf(v)), 0) : defaultTol
   const bSet = new Set(bVerts)
   const triAdj = new Map<number, Set<number>>()
   const addTriAdj = (u: number, v: number) => {
@@ -357,6 +385,7 @@ export function weldBoundaryVertices(
   const rank = new Map<number, number>()
   const parent = new Map<number, number>()
   const cBox = new Map<number, [number, number, number, number, number, number]>()
+  const cTol = new Map<number, number>()
   const members = new Map<number, number[]>()
   for (let i = 0; i < sorted.length; i++) {
     const v = sorted[i]!
@@ -366,6 +395,7 @@ export function weldBoundaryVertices(
     rank.set(v, i)
     parent.set(v, v)
     cBox.set(v, [vx, vx, vy, vy, vz, vz])
+    cTol.set(v, tolOf(v))
     members.set(v, [v])
   }
   const find = (x: number): number => {
@@ -387,16 +417,19 @@ export function weldBoundaryVertices(
     for (let j = i + 1; j < sorted.length; j++) {
       const v = sorted[j]!
       const vx = coords[3 * v]!
-      if (vx - ux > weldTol) break
+      if (vx - ux > sweepTol) break
+      const pairTol = Math.min(tolOf(u), tolOf(v))
+      if (vx - ux > pairTol) continue
       const vy = coords[3 * v + 1]!
-      if (Math.abs(vy - uy) > weldTol) continue
+      if (Math.abs(vy - uy) > pairTol) continue
       const vz = coords[3 * v + 2]!
-      if (Math.abs(vz - uz) > weldTol) continue
+      if (Math.abs(vz - uz) > pairTol) continue
       const ru = find(u)
       const rv = find(v)
       if (ru === rv) continue
       const bu = cBox.get(ru)!,
         bv = cBox.get(rv)!
+      const mergeTol = Math.min(cTol.get(ru)!, cTol.get(rv)!)
       const minX = Math.min(bu[0], bv[0]),
         maxX = Math.max(bu[1], bv[1])
       const minY = Math.min(bu[2], bv[2]),
@@ -406,7 +439,7 @@ export function weldBoundaryVertices(
       const dx = maxX - minX,
         dy = maxY - minY,
         dz = maxZ - minZ
-      if (dx * dx + dy * dy + dz * dz > weldTol2) continue
+      if (dx * dx + dy * dy + dz * dz > mergeTol * mergeTol) continue
       const mu = members.get(ru)!,
         mv = members.get(rv)!
       let edgeConflict = false
@@ -425,6 +458,7 @@ export function weldBoundaryVertices(
       const [keep, drop] = rank.get(ru)! < rank.get(rv)! ? [ru, rv] : [rv, ru]
       parent.set(drop, keep)
       cBox.set(keep, [minX, maxX, minY, maxY, minZ, maxZ])
+      cTol.set(keep, mergeTol)
       members.get(keep)!.push(...members.get(drop)!)
       members.delete(drop)
       merged = true
@@ -455,10 +489,12 @@ export function splitBoundaryTJunctions(
   bVerts: readonly number[],
   diag: number,
   invQ: number,
+  vertTols?: readonly number[],
 ): number[] | null {
   if (!bEdges.length || bVerts.length < 3) return null
-  const weldTol = boundaryWeldTol(diag, invQ)
-  const weldTol2 = weldTol * weldTol
+  const defaultTol = boundaryWeldTol(diag, invQ)
+  const tolOf = (v: number) => (vertTols ? (vertTols[v] ?? defaultTol) : defaultTol)
+  const maxWTol = vertTols ? bVerts.reduce((acc, v) => Math.max(acc, tolOf(v)), 0) : defaultTol
   const sortedVerts = [...bVerts].sort((u, v) => coords[3 * u]! - coords[3 * v]!)
 
   const lowerBoundX = (xVal: number) => {
@@ -487,13 +523,15 @@ export function splitBoundaryTJunctions(
       ez = bz - az
     const len2 = ex * ex + ey * ey + ez * ez
     const len = Math.sqrt(len2)
-    if (len <= 2 * weldTol) continue
-    const minX = Math.min(ax, bx) - weldTol
-    const maxX = Math.max(ax, bx) + weldTol
-    const minY = Math.min(ay, by) - weldTol
-    const maxY = Math.max(ay, by) + weldTol
-    const minZ = Math.min(az, bz) - weldTol
-    const maxZ = Math.max(az, bz) + weldTol
+    const edgeTol = Math.max(tolOf(lo), tolOf(hi))
+    if (len <= 2 * edgeTol) continue
+    const searchTol = Math.max(edgeTol, maxWTol)
+    const minX = Math.min(ax, bx) - searchTol
+    const maxX = Math.max(ax, bx) + searchTol
+    const minY = Math.min(ay, by) - searchTol
+    const maxY = Math.max(ay, by) + searchTol
+    const minZ = Math.min(az, bz) - searchTol
+    const maxZ = Math.max(az, bz) + searchTol
 
     const hits: { w: number; t: number }[] = []
     for (let idx = lowerBoundX(minX); idx < sortedVerts.length; idx++) {
@@ -505,12 +543,13 @@ export function splitBoundaryTJunctions(
       if (wy < minY || wy > maxY) continue
       const wz = coords[3 * w + 2]!
       if (wz < minZ || wz > maxZ) continue
+      const tol = Math.max(edgeTol, tolOf(w))
       const t = ((wx - ax) * ex + (wy - ay) * ey + (wz - az) * ez) / len2
-      if (t * len <= weldTol || (1 - t) * len <= weldTol) continue
+      if (t * len <= tol || (1 - t) * len <= tol) continue
       const px = ax + t * ex - wx
       const py = ay + t * ey - wy
       const pz = az + t * ez - wz
-      if (px * px + py * py + pz * pz <= weldTol2) hits.push({ w, t })
+      if (px * px + py * py + pz * pz <= tol * tol) hits.push({ w, t })
     }
     if (hits.length) {
       hits.sort((p, q) => p.t - q.t)

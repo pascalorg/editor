@@ -117,6 +117,8 @@ export function matrixMaxScale(m: THREE.Matrix4): number {
   return Math.max(l0, l1, l2)
 }
 
+export const MAX_OPENING_REPS = 32
+
 type RepEntry = {
   mat: THREE.Matrix4
   linearKey: string
@@ -124,9 +126,10 @@ type RepEntry = {
   midL: number
   minL: number
   exactIsoOrtho: boolean
+  nearIsoOrtho: boolean
 }
 
-function linearMatrixKey(m: THREE.Matrix4): string {
+export function linearMatrixKey(m: THREE.Matrix4): string {
   const e = m.elements
   const n = (v: number) => (v === 0 ? 0 : v)
   return `${n(e[0]!)},${n(e[1]!)},${n(e[2]!)},${n(e[4]!)},${n(e[5]!)},${n(e[6]!)},${n(e[8]!)},${n(e[9]!)},${n(e[10]!)}`
@@ -137,7 +140,13 @@ function measureMatrixRep(m: THREE.Matrix4): Omit<RepEntry, 'mat'> | null {
   const [minL, midL, maxL] = [l0, l1, l2].sort((a, b) => a - b) as [number, number, number]
   if (!Number.isFinite(maxL) || !(maxL > 0)) return null
   const exactIsoOrtho = l0 === l1 && l1 === l2 && c01 === 0 && c02 === 0 && c12 === 0
-  return { linearKey: linearMatrixKey(m), maxL, midL, minL, exactIsoOrtho }
+  const nearIsoOrtho =
+    exactIsoOrtho ||
+    (minL >= maxL * (1 - 1e-6) &&
+      Math.abs(c01) <= 1e-6 &&
+      Math.abs(c02) <= 1e-6 &&
+      Math.abs(c12) <= 1e-6)
+  return { linearKey: linearMatrixKey(m), maxL, midL, minL, exactIsoOrtho, nearIsoOrtho }
 }
 
 function compareRep(u: RepEntry, v: RepEntry): number {
@@ -146,14 +155,19 @@ function compareRep(u: RepEntry, v: RepEntry): number {
   )
 }
 
-/** Keep the largest exact isotropic-orthogonal instance and preserve exact 3x3 uniqueness otherwise. */
-export function meshRepresentativeMatrices(mesh: THREE.Mesh): THREE.Matrix4[] {
+/** Collapse Float32 isotropic/orthogonal rotations into one conservative envelope and cap distinct matrices. */
+export function meshRepresentativeMatrices(
+  mesh: THREE.Mesh,
+  maxReps = MAX_OPENING_REPS,
+): THREE.Matrix4[] | null {
   const instanced = mesh as THREE.InstancedMesh
   if (!instanced.isInstancedMesh || instanced.count <= 0) {
     const s = matrixMaxScale(mesh.matrixWorld)
     return !Number.isFinite(s) || !(s > 0) ? [new THREE.Matrix4()] : [mesh.matrixWorld.clone()]
   }
-  let bestIso: RepEntry | null = null
+  let bestIsoScale = 0
+  let bestIsoExact: RepEntry | null = null
+  let sawApproxIso = false
   const exactMap = new Map<string, RepEntry>()
   const instMatrix = new THREE.Matrix4()
   const world = new THREE.Matrix4()
@@ -162,19 +176,42 @@ export function meshRepresentativeMatrices(mesh: THREE.Mesh): THREE.Matrix4[] {
     world.multiplyMatrices(mesh.matrixWorld, instMatrix)
     const measured = measureMatrixRep(world)
     if (!measured) continue
-    if (measured.exactIsoOrtho) {
+    if (measured.nearIsoOrtho) {
+      const effMax = measured.exactIsoOrtho ? measured.maxL : measured.maxL * (1 + 2e-6)
+      if (!measured.exactIsoOrtho) sawApproxIso = true
+      if (effMax > bestIsoScale) bestIsoScale = effMax
       if (
-        !bestIso ||
-        measured.maxL > bestIso.maxL ||
-        (measured.maxL === bestIso.maxL && measured.linearKey < bestIso.linearKey)
+        measured.exactIsoOrtho &&
+        (!bestIsoExact ||
+          measured.maxL > bestIsoExact.maxL ||
+          (measured.maxL === bestIsoExact.maxL && measured.linearKey < bestIsoExact.linearKey))
       ) {
-        bestIso = { mat: world.clone(), ...measured }
+        bestIsoExact = { mat: world.clone(), ...measured }
       }
     } else if (!exactMap.has(measured.linearKey)) {
+      if (exactMap.size + (bestIsoScale > 0 ? 1 : 0) >= maxReps) return null
       exactMap.set(measured.linearKey, { mat: world.clone(), ...measured })
     }
   }
-  const out = [...(bestIso ? [bestIso] : []), ...exactMap.values()]
+  let isoEntry: RepEntry | null = null
+  if (bestIsoScale > 0) {
+    if (!sawApproxIso && bestIsoExact && bestIsoExact.maxL >= bestIsoScale) {
+      isoEntry = bestIsoExact
+    } else {
+      const mat = new THREE.Matrix4().makeScale(bestIsoScale, bestIsoScale, bestIsoScale)
+      isoEntry = {
+        mat,
+        linearKey: linearMatrixKey(mat),
+        maxL: bestIsoScale,
+        midL: bestIsoScale,
+        minL: bestIsoScale,
+        exactIsoOrtho: true,
+        nearIsoOrtho: true,
+      }
+    }
+  }
+  const out = [...(isoEntry ? [isoEntry] : []), ...exactMap.values()]
+  if (out.length > maxReps) return null
   if (!out.length) return [new THREE.Matrix4()]
   out.sort(compareRep)
   return out.map((entry) => entry.mat)
