@@ -107,6 +107,14 @@ export function buildPlantingGeometry(
           depth.raycast = () => {}
           depth.visible = false
           drawBySize(depth, levels.counts)
+          // Drawn just before the mesh, the twin checks what the mesh draws in this very pass:
+          // a highlight copied from the over-depth material keeps it, while a pass that swaps in
+          // its own material, such as the id capture, draws none of it.
+          const sized = depth.onBeforeRender
+          depth.onBeforeRender = function (this: Mesh, ...args) {
+            sized.apply(this, args)
+            if ((mesh.material as Material).depthWrite !== false) args[3].setDrawRange(0, 0)
+          }
           mesh.add(depth)
           let over: Material | undefined
           let near = false
@@ -122,9 +130,8 @@ export function buildPlantingGeometry(
               near = pixels >= PLANT_PREPASS_PIXELS * (near ? 0.8 : 1)
               over ??= plantOverDepth(material)
               mesh.material = near ? over : material
+              depth.visible = near
             }
-            // The twin follows what is drawn, so a highlight copied from either stays whole.
-            depth.visible = (mesh.material as Material).depthWrite === false
           })
         } else drawBySize(mesh, levels.counts)
         mesh.visible = false
