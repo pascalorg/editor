@@ -351,6 +351,7 @@ export {
 export { DragBoundingBox } from './components/tools/shared/drag-bounding-box'
 export { getFloorStackPreviewPosition } from './components/tools/shared/floor-stack-preview'
 export { useFreshPlacementVisibility } from './components/tools/shared/fresh-placement-visibility'
+export { GardenPreviewLine } from './components/tools/shared/garden-preview-line'
 export {
   type HorizontalConstructionPlane,
   publishHorizontalConstructionPlane,

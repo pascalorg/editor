@@ -12,6 +12,14 @@ import { hashSeed, randomStream, valueNoise3 } from './seeded-noise'
 
 /** Additional scene clearance; radius encloses the mature crown as well as its spacing disk. */
 export type PlantingAccept = (x: number, z: number, radius: number) => boolean
+/**
+ * How far from its centre a plant keeps scene obstacles and ground breaks: its spacing disk, or
+ * its widest lobe, leaf tips and flower lift at the maximum seeded scale.
+ */
+export function plantingClearance(plant: Pick<PlantingSpecies, 'spacing' | 'spread'>): number {
+  return Math.max(plant.spacing / 2, plant.spread * 1.15 * 0.8)
+}
+
 export type PlantingPlacement = {
   x: number
   z: number
@@ -250,9 +258,8 @@ export function scatterPlanting(
         }
       }
     }
-    // Includes the widest lobe, leaf tips and flower lift at the maximum seeded scale.
     // Crown overlap is allowed between plants, never across paving or a ground break.
-    const crownRadius = Math.max(radius, plant.spread * 1.15 * 0.8)
+    const crownRadius = plantingClearance(plant)
     if (!clear || (accept && !accept(x, z, crownRadius))) continue
     const scale = origin
       ? Math.max(0.85, Math.min(1.15, origin.scale * (0.94 + random() * 0.12)))

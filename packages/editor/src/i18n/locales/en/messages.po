@@ -3006,6 +3006,10 @@ msgid "editor.inspector.field.seamDetail.197za48"
 msgstr "Seam detail"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.season.5t5ldk"
+msgstr "Season"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.seed.1lu3q30"
 msgstr "Seed"
 
@@ -3244,6 +3248,10 @@ msgstr "Wall skirt height"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.wallThickness.17wn4iv"
 msgstr "Wall thickness"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.weather.sk09wz"
+msgstr "Weather"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.weathering.xdn5ut"
@@ -3502,6 +3510,10 @@ msgid "editor.inspector.group.return.1klrjrz"
 msgstr "Return"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.season.5t5ldk"
+msgstr "Season"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.settings.ktdb8o"
 msgstr "Settings"
 
@@ -3566,6 +3578,10 @@ msgid "editor.inspector.group.type.1m2zofh"
 msgstr "Type"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.weather.sk09wz"
+msgstr "Weather"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.abs.132mz8b"
 msgstr "Abs"
 
@@ -3592,6 +3608,10 @@ msgstr "Auto"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.automatic.r122ro"
 msgstr "Automatic"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.autumn.3bhdtf"
+msgstr "Autumn"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.back.1hzmxtu"
@@ -4022,6 +4042,10 @@ msgid "editor.inspector.option.rail.39zqc9"
 msgstr "Rail"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.rain.2q0iyb"
+msgstr "Rain"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.raised.4kyx9h"
 msgstr "Raised"
 
@@ -4130,6 +4154,10 @@ msgid "editor.inspector.option.sloped.lo4sh0"
 msgstr "Sloped"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.snow.1auyaa"
+msgstr "Snow"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.soil.12gbeoy"
 msgstr "Soil"
 
@@ -4156,6 +4184,10 @@ msgstr "Spread"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.spreading.is7i8y"
 msgstr "Spreading"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.spring.1ng89l8"
+msgstr "Spring"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.square.1xl1lk6"
@@ -4204,6 +4236,10 @@ msgstr "Straight"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.strap.14q0ps9"
 msgstr "Strap"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.summer.ikvmtw"
+msgstr "Summer"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.supply.1oy2zwu"
@@ -4276,6 +4312,10 @@ msgstr "Weathered"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.weeping.1kqivx8"
 msgstr "Weeping"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.winter.2zyib0"
+msgstr "Winter"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.wye.14vupc8"
@@ -12499,8 +12539,68 @@ msgid "node.planting.label"
 msgstr "Planting bed"
 
 #: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.mix.cottage"
+msgstr "Cottage"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.mix.formal"
+msgstr "Formal"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.mix.mediterranean"
+msgstr "Mediterranean"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.mix.prairie"
+msgstr "Prairie"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.mix.shade"
+msgstr "Shade"
+
+#: packages/nodes/src/planting/plants-panel.tsx
 msgid "node.planting.plants.add"
 msgstr "Add plant"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.plants.addFromLibrary"
+msgstr "Add from library"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.plants.auto.ball"
+msgstr "Clipped ball"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.plants.auto.carpet"
+msgstr "Groundcover"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.plants.auto.floweringCarpet"
+msgstr "Flowering groundcover"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.plants.auto.floweringMound"
+msgstr "Flowering shrub"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.plants.auto.leafySpike"
+msgstr "Leafy spikes"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.plants.auto.mound"
+msgstr "Leafy shrub"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.plants.auto.spike"
+msgstr "Flower spikes"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.plants.auto.tuft"
+msgstr "Ornamental grass"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.plants.count"
+msgstr " · {count, plural, one {# plant} other {# plants}}"
 
 #: packages/nodes/src/planting/plants-panel.tsx
 msgid "node.planting.plants.flowerColour"
@@ -12563,8 +12663,12 @@ msgid "node.planting.plants.leafColour"
 msgstr "Leaf color"
 
 #: packages/nodes/src/planting/plants-panel.tsx
-msgid "node.planting.plants.plant"
-msgstr "Plant {number}"
+msgid "node.planting.plants.mix"
+msgstr "Use a mix"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.plants.name"
+msgstr "Name"
 
 #: packages/nodes/src/planting/plants-panel.tsx
 msgid "node.planting.plants.remove"
@@ -12585,6 +12689,82 @@ msgstr "Spread"
 #: packages/nodes/src/planting/plants-panel.tsx
 msgid "node.planting.plants.title"
 msgstr "Plants"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.plants.total"
+msgstr "{count, plural, one {# plant} other {# plants}} in this bed"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.blueFescue"
+msgstr "Blue fescue"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.box"
+msgstr "Box ball"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.catmint"
+msgstr "Catmint"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.coneflower"
+msgstr "Coneflower"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.fern"
+msgstr "Fern"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.fountainGrass"
+msgstr "Fountain grass"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.foxglove"
+msgstr "Foxglove"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.geranium"
+msgstr "Hardy geranium"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.hosta"
+msgstr "Hosta"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.hydrangea"
+msgstr "Hydrangea"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.lavender"
+msgstr "Lavender"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.periwinkle"
+msgstr "Periwinkle"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.reedGrass"
+msgstr "Feather reed grass"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.rose"
+msgstr "Shrub rose"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.rosemary"
+msgstr "Rosemary"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.rudbeckia"
+msgstr "Black-eyed Susan"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.salvia"
+msgstr "Salvia"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.thyme"
+msgstr "Creeping thyme"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.proceduralItem.description"

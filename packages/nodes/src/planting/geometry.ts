@@ -1,14 +1,59 @@
-import type { GeometryContext, PlantingNode } from '@pascal-app/core'
-import { DoubleSide, Group, Mesh } from 'three'
+import { type GeometryContext, type PlantingNode, planPlanting } from '@pascal-app/core'
+import {
+  BufferGeometry,
+  type Camera,
+  DoubleSide,
+  Float32BufferAttribute,
+  Group,
+  type Material,
+  Mesh,
+  type Scene,
+} from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 import { hedgeBufferGeometry } from '../hedge/geometry'
 import { hedgeMaterial } from '../hedge/material'
+import { bedGround, bedPlants } from './bed-meshes'
 import { plantingContext } from './context'
+import {
+  bedGroundMaterial,
+  edgingMaterial,
+  onPlantAtlasSettled,
+  PLANT_PREPASS,
+  PLANT_PREPASS_PIXELS,
+  plantDepthMaterial,
+  plantMaterial,
+  plantOverDepth,
+  snowMaterial,
+} from './material'
+import { drawBySize, largestFirst } from './plant-detail'
+import type { PlantWriter } from './plant-writer'
 import { buildPlanting } from './planting-mesh'
 
 let plain: MeshStandardNodeMaterial | undefined
 
-/** Merged core meshes in Site metres, using the foliage writer's existing GPU adapter. */
+function bufferGeometry(data: PlantWriter): BufferGeometry {
+  const geometry = new BufferGeometry()
+  geometry.setAttribute('position', new Float32BufferAttribute(data.position, 3))
+  geometry.setAttribute('normal', new Float32BufferAttribute(data.normal, 3))
+  geometry.setAttribute('color', new Float32BufferAttribute(data.color, 3))
+  if (data.uv.length) geometry.setAttribute('uv', new Float32BufferAttribute(data.uv, 2))
+  if (data.sway.length) geometry.setAttribute('plantSway', new Float32BufferAttribute(data.sway, 1))
+  geometry.setIndex(data.index)
+  geometry.computeBoundingBox()
+  geometry.computeBoundingSphere()
+  return geometry
+}
+
+function add(group: Group, name: string, geometry: BufferGeometry, material: Material) {
+  const mesh = new Mesh(geometry, material)
+  mesh.name = name
+  mesh.castShadow = true
+  mesh.receiveShadow = true
+  group.add(mesh)
+  return mesh
+}
+
+/** A bed in Site metres: textured soil, its edging, and plants of atlas sprigs on real stems. */
 export function buildPlantingGeometry(
   node: PlantingNode,
   ctx?: Partial<GeometryContext>,
@@ -18,20 +63,121 @@ export function buildPlantingGeometry(
   const group = new Group()
   group.name = 'planting-geometry'
   const { ground, accept } = plantingContext(node, ctx)
-  const { plan, meshes } = buildPlanting(node, ground, accept)
-  if (!textures)
+  const plan = planPlanting(node, ground, accept)
+  if (!textures) {
     plain ??= new MeshStandardNodeMaterial({ color: '#b9c4ae', roughness: 0.95, side: DoubleSide })
-  const material = textures ? hedgeMaterial() : (plain as MeshStandardNodeMaterial)
-  meshes.forEach((data, index) => {
-    const mesh = new Mesh(hedgeBufferGeometry(data), material)
-    mesh.name = `planting-body-${index}`
-    mesh.castShadow = true
-    mesh.receiveShadow = true
-    mesh.userData.plantingBodyIndexCount = data.bodyIndexCount
-    group.add(mesh)
-  })
+    // Leaf-shaped geometry needs no texture to read as plants.
+    for (const [index, data] of buildPlanting(node, ground, accept).meshes.entries())
+      add(group, `planting-body-${index}`, hedgeBufferGeometry(data), plain)
+  } else if (plan.withinBudget) {
+    const bed = bedGround(plan)
+    if (node.ground !== 'none' && bed.ground.index.length)
+      add(
+        group,
+        'planting-ground',
+        bufferGeometry(bed.ground),
+        bedGroundMaterial(node.ground, node.weather),
+      ).castShadow = false
+    if (node.edging !== 'none' && bed.edging.index.length)
+      add(
+        group,
+        'planting-edging',
+        bufferGeometry(bed.edging),
+        edgingMaterial(node.edging, node.weather),
+      )
+    const plants: Mesh[] = []
+    const seasonal: Mesh[] = []
+    const snow: Mesh[] = []
+    // A chunk may have nothing for an atlas to draw, such as one of fallen leaves alone. The
+    // first mesh it does have stands in for all of it when the textures cannot be had.
+    const standIns = bedPlants(plan).map((chunk, index) => {
+      const mount = (into: Mesh[], name: string, data: PlantWriter, material: Material) => {
+        const levels = largestFirst(data.position, data.uv, data.index)
+        const geometry = bufferGeometry({ ...data, index: levels.index })
+        const mesh = add(group, `${name}-${index}`, geometry, material)
+        const atlas =
+          name === 'planting-plants' ? 'plants' : name === 'planting-season' ? 'seasons' : null
+        if (PLANT_PREPASS && atlas) {
+          // `?prepass`: near beds get a depth-only twin, drawn first, and shade over its depth;
+          // far ones, where cards seldom stack, draw once as before. A child, so it shows and
+          // hides with the mesh. The switch lands on the next frame, and either way is whole.
+          const depth = new Mesh(geometry, plantDepthMaterial(atlas))
+          depth.name = `${name}-depth-${index}`
+          depth.renderOrder = -1
+          depth.raycast = () => {}
+          depth.visible = false
+          drawBySize(depth, levels.counts)
+          // Drawn just before the mesh, the twin checks what the mesh draws in this very pass:
+          // a highlight copied from the over-depth material keeps it, while a pass that swaps in
+          // its own material, such as the id capture, draws none of it.
+          const sized = depth.onBeforeRender
+          depth.onBeforeRender = function (this: Mesh, ...args) {
+            sized.apply(this, args)
+            if ((mesh.material as Material).depthWrite !== false) args[3].setDrawRange(0, 0)
+          }
+          mesh.add(depth)
+          let over: Material | undefined
+          let near = false
+          drawBySize(mesh, levels.counts, (pixels, camera, scene) => {
+            const drawn = mesh.material as Material
+            // Only the view decides: shadow maps of every light draw with an override material,
+            // and other materials, such as a selection highlight, belong to whoever set them.
+            const ours = drawn === material || drawn === over
+            const view =
+              (camera as Camera & { isPerspectiveCamera?: boolean }).isPerspectiveCamera === true &&
+              !(scene as Scene).overrideMaterial
+            if (ours && view) {
+              near = pixels >= PLANT_PREPASS_PIXELS * (near ? 0.8 : 1)
+              over ??= plantOverDepth(material)
+              mesh.material = near ? over : material
+              depth.visible = near
+            }
+          })
+        } else drawBySize(mesh, levels.counts)
+        mesh.visible = false
+        into.push(mesh)
+        return mesh
+      }
+      const { weather } = node
+      return [
+        chunk.index.length
+          ? mount(plants, 'planting-plants', chunk, plantMaterial('plants', weather))
+          : undefined,
+        chunk.seasonal &&
+          mount(seasonal, 'planting-season', chunk.seasonal, plantMaterial('seasons', weather)),
+        chunk.snow && mount(snow, 'planting-snow', chunk.snow, snowMaterial()),
+      ].find((mesh) => mesh !== undefined)
+    })
+    let plainer = false
+    const fallBack = () => {
+      if (plainer) return
+      plainer = true
+      for (const mesh of [...plants, ...seasonal, ...snow]) mesh.visible = false
+      // Both builders chunk the same plants alike. The mounted meshes stay, so the renderer still
+      // owns and clears them; only what they draw changes. Litter alone has no untextured form.
+      const bodies = buildPlanting(node, ground, accept).meshes.slice(plan.groundTriangles ? 1 : 0)
+      for (const [index, body] of bodies.entries()) {
+        const mesh = standIns[index]
+        if (!mesh?.parent) continue
+        mesh.geometry.dispose()
+        mesh.geometry = hedgeBufferGeometry(body)
+        mesh.material = hedgeMaterial()
+        for (const twin of [...mesh.children]) mesh.remove(twin)
+        mesh.visible = true
+      }
+    }
+    const reveal = (meshes: Mesh[]) => (state: 'ready' | 'failed') => {
+      if (state === 'failed') fallBack()
+      else if (!plainer) for (const mesh of meshes) mesh.visible = true
+    }
+    onPlantAtlasSettled('plants', reveal([...plants, ...snow]))
+    if (seasonal.length) onPlantAtlasSettled('seasons', reveal(seasonal))
+  }
   group.userData.planting = {
-    triangles: plan.estimate.triangles,
+    triangles: group.children.reduce(
+      (sum, mesh) => sum + ((mesh as Mesh).geometry.getIndex()?.count ?? 0) / 3,
+      0,
+    ),
     gen: plan.gen,
     area: plan.area,
     plants: plan.placements.length,

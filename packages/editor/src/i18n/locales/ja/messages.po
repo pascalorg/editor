@@ -7420,6 +7420,16 @@ msgstr "縮尺"
 msgid "editor.inspector.field.seamDetail.197za48"
 msgstr "継ぎ目の詳細"
 
+# Source-Hash: ff74f2c8fc64aa3a
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Season"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.season.5t5ldk"
+msgstr "季節"
+
 # Source-Hash: c5defa463b46241a
 # Review: required
 # AI-Provider: anthropic
@@ -8015,6 +8025,16 @@ msgstr "腰壁の高さ"
 #, fuzzy
 msgid "editor.inspector.field.wallThickness.17wn4iv"
 msgstr "壁の厚さ"
+
+# Source-Hash: a1100ef1041993bd
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Weather"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.weather.sk09wz"
+msgstr "天気"
 
 # Source-Hash: ba6dea89d42791a8
 # Review: required
@@ -8650,6 +8670,16 @@ msgstr "繰り返し"
 msgid "editor.inspector.group.return.1klrjrz"
 msgstr "還気"
 
+# Source-Hash: ff74f2c8fc64aa3a
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Season"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.season.5t5ldk"
+msgstr "季節"
+
 # Source-Hash: 83909f82446ee9c3
 # Review: required
 # AI-Provider: claude-code
@@ -8809,6 +8839,16 @@ msgstr "樹木"
 msgid "editor.inspector.group.type.1m2zofh"
 msgstr "種類"
 
+# Source-Hash: a1100ef1041993bd
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Weather"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.weather.sk09wz"
+msgstr "天気"
+
 # Source-Hash: c8fd17853839516f
 # Review: required
 # AI-Provider: claude-code
@@ -8878,6 +8918,16 @@ msgstr "自動"
 #, fuzzy
 msgid "editor.inspector.option.automatic.r122ro"
 msgstr "自動"
+
+# Source-Hash: d181c54ad41c5858
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Autumn"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.autumn.3bhdtf"
+msgstr "秋"
 
 # Source-Hash: 7ceade8f25b58fe9
 # Review: required
@@ -9951,6 +10001,16 @@ msgstr "垂木"
 msgid "editor.inspector.option.rail.39zqc9"
 msgstr "レール"
 
+# Source-Hash: 7ea787c8e68e6270
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Rain"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.rain.2q0iyb"
+msgstr "雨"
+
 # Source-Hash: bd50bd18e682db41
 # Review: required
 # AI-Provider: claude-code
@@ -10222,6 +10282,16 @@ msgstr "勾配"
 msgid "editor.inspector.option.sloped.lo4sh0"
 msgstr "傾斜"
 
+# Source-Hash: be7a0942006e830c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Snow"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.snow.1auyaa"
+msgstr "雪"
+
 # Source-Hash: fa3774de133240ba
 # Review: required
 # AI-Provider: anthropic
@@ -10290,6 +10360,16 @@ msgstr "広がり"
 #, fuzzy
 msgid "editor.inspector.option.spreading.is7i8y"
 msgstr "開張型"
+
+# Source-Hash: 36a83e12c87eb96a
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Spring"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.spring.1ng89l8"
+msgstr "春"
 
 # Source-Hash: 39287346366fc206
 # Review: required
@@ -10414,6 +10494,16 @@ msgstr "直進"
 #, fuzzy
 msgid "editor.inspector.option.strap.14q0ps9"
 msgstr "バンド"
+
+# Source-Hash: 0ccbd59008f8e62c
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Summer"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.summer.ikvmtw"
+msgstr "夏"
 
 # Source-Hash: b45f382a67d6c0eb
 # Review: required
@@ -10592,6 +10682,16 @@ msgstr "風化"
 #, fuzzy
 msgid "editor.inspector.option.weeping.1kqivx8"
 msgstr "枝垂れ"
+
+# Source-Hash: 9da21b5019bd861a
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Winter"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.winter.2zyib0"
+msgstr "冬"
 
 # Source-Hash: 00249876bb37079f
 # Review: required
@@ -30858,6 +30958,56 @@ msgstr "土またはマルチの上に段状の植物を配した有機的な植
 msgid "node.planting.label"
 msgstr "植栽帯"
 
+# Source-Hash: 8832567db9e8720f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Cottage"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.mix.cottage"
+msgstr "コテージ"
+
+# Source-Hash: e230df6786a713e8
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Formal"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.mix.formal"
+msgstr "フォーマル"
+
+# Source-Hash: 142bcb2841f423c5
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Mediterranean"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.mix.mediterranean"
+msgstr "地中海風"
+
+# Source-Hash: 923a8603ed720df9
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Prairie"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.mix.prairie"
+msgstr "プレーリー"
+
+# Source-Hash: 12574264459c045b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Shade"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.mix.shade"
+msgstr "日陰"
+
 # Source-Hash: 4d58f6ce90b44de9
 # Review: required
 # AI-Provider: anthropic
@@ -30868,6 +31018,106 @@ msgstr "植栽帯"
 #, fuzzy
 msgid "node.planting.plants.add"
 msgstr "植物を追加"
+
+# Source-Hash: 3693a7618ae9add7
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Add from library"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.addFromLibrary"
+msgstr "ライブラリから追加"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# Source-Hash: 83f0beaaef8f6407
+# Review: required
+# English: "Clipped ball"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.auto.ball"
+msgstr "玉仕立て"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# Source-Hash: cbad8fe2dc5555b7
+# Review: required
+# English: "Groundcover"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.auto.carpet"
+msgstr "グラウンドカバー"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# Source-Hash: af53bfed70545509
+# Review: required
+# English: "Flowering groundcover"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.auto.floweringCarpet"
+msgstr "花の咲くグラウンドカバー"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# Source-Hash: d7c124d0cf6babc2
+# Review: required
+# English: "Flowering shrub"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.auto.floweringMound"
+msgstr "花の咲く低木"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# Source-Hash: 7a40705912758adb
+# Review: required
+# English: "Leafy spikes"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.auto.leafySpike"
+msgstr "葉の穂"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# Source-Hash: 825f9dca5de358d8
+# Review: required
+# English: "Leafy shrub"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.auto.mound"
+msgstr "葉の茂る低木"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# Source-Hash: b040f40dbdd3bcfd
+# Review: required
+# English: "Flower spikes"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.auto.spike"
+msgstr "花穂"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# Source-Hash: 074c1f9c9d9bb726
+# Review: required
+# English: "Ornamental grass"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.auto.tuft"
+msgstr "観賞用グラス"
+
+# Source-Hash: c23fafeb7c5f92b1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: " · {count, plural, one {# plant} other {# plants}}"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.count"
+msgstr " · {count, plural, other {#株}}"
 
 # Source-Hash: 7f0aeaa21a4db5dd
 # Review: required
@@ -31034,16 +31284,25 @@ msgstr "中間"
 msgid "node.planting.plants.leafColour"
 msgstr "葉の色"
 
-# Source-Hash: e29c1c7319695de8
+# Source-Hash: 42d8da76e463894f
 # Review: required
-# AI-Provider: anthropic
+# AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
-# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
-# English: "Plant {number}"
+# English: "Use a mix"
 #: packages/nodes/src/planting/plants-panel.tsx
 #, fuzzy
-msgid "node.planting.plants.plant"
-msgstr "植物 {number}"
+msgid "node.planting.plants.mix"
+msgstr "ミックスを使用"
+
+# Source-Hash: 6cc5df35f0338e23
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Name"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.name"
+msgstr "名前"
 
 # Source-Hash: cba96f4ea5bb84e6
 # Review: required
@@ -31099,6 +31358,196 @@ msgstr "広がり"
 #, fuzzy
 msgid "node.planting.plants.title"
 msgstr "植物"
+
+# Source-Hash: 5ad060bddcad5fb3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "{count, plural, one {# plant} other {# plants}} in this bed"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.total"
+msgstr "この花壇に{count, plural, other {#株}}"
+
+# Source-Hash: b701801b1de7c247
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Blue fescue"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.blueFescue"
+msgstr "ブルーフェスク"
+
+# Source-Hash: 9aa3471480f2e098
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Box ball"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.box"
+msgstr "ツゲの玉仕立て"
+
+# Source-Hash: ad1aeac83ed7ae24
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Catmint"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.catmint"
+msgstr "キャットミント"
+
+# Source-Hash: e2de7883ab695c24
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Coneflower"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.coneflower"
+msgstr "エキナセア"
+
+# Source-Hash: 7736cd0892c76ae6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Fern"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.fern"
+msgstr "シダ"
+
+# Source-Hash: 9ca8873db091d547
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Fountain grass"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.fountainGrass"
+msgstr "ペニセタム"
+
+# Source-Hash: 5db9041c35875228
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Foxglove"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.foxglove"
+msgstr "ジギタリス"
+
+# Source-Hash: 4598653602e49007
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Hardy geranium"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.geranium"
+msgstr "宿根ゲラニウム"
+
+# Source-Hash: 26a000698da19ac9
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Hosta"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.hosta"
+msgstr "ギボウシ"
+
+# Source-Hash: b2d86673a410ac0b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Hydrangea"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.hydrangea"
+msgstr "アジサイ"
+
+# Source-Hash: bf807fc549de866c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Lavender"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.lavender"
+msgstr "ラベンダー"
+
+# Source-Hash: 2ab4a84f2d870002
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Periwinkle"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.periwinkle"
+msgstr "ツルニチニチソウ"
+
+# Source-Hash: 9de1b3903817caba
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Feather reed grass"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.reedGrass"
+msgstr "カラマグロスティス"
+
+# Source-Hash: a41b8e067be6ece6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Shrub rose"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.rose"
+msgstr "シュラブローズ"
+
+# Source-Hash: 9a858ed4871ce7e6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Rosemary"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.rosemary"
+msgstr "ローズマリー"
+
+# Source-Hash: 29e0c43f51d7ce90
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Black-eyed Susan"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.rudbeckia"
+msgstr "ルドベキア"
+
+# Source-Hash: 2447b093830271c8
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Salvia"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.salvia"
+msgstr "サルビア"
+
+# Source-Hash: 476662c2577ef106
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Creeping thyme"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.thyme"
+msgstr "クリーピングタイム"
 
 # Source-Hash: 0efe82436b915f6d
 # Review: required

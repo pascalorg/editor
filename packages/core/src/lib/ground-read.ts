@@ -43,6 +43,8 @@ type Nodes = Readonly<Record<string, AnyNode>>
 type Support = {
   slab: SlabNode
   top: number
+  /** Null for a slab on the Site itself, whose plan is already in Site metres. */
+  building: BuildingNode | null
   toLocal: (x: number, z: number) => readonly [number, number]
 }
 
@@ -59,18 +61,8 @@ export function resolveGroundSlab(node: SlabNode, nodes: Nodes): SlabNode {
   return { ...slab, polygon }
 }
 
-/**
- * Main's persisted Site ground plus ground-storey slabs, never upper floors or roofs.
- * The flat fallback matches the Site renderer; an existing single-grid terrain keeps its shape.
- * A future terrain source only needs to supply GroundRead, not change either generator.
- */
-export function resolveSiteGround(siteId: string | null | undefined, nodes: Nodes): GroundRead {
-  const site = siteId ? nodes[siteId] : undefined
-  if (site?.type !== 'site') return FLAT_GROUND
-  const field = persistedTerrainFieldOf(site)
-  const terrain: GroundRead = {
-    heightAt: field ? (x, z) => heightAt(field, x, z) : () => FLAT_GROUND_Y,
-  }
+/** Ground-storey and Site slabs that can carry the ground, highest first. */
+export function siteGroundSupports(site: AnyNode, nodes: Nodes): Support[] {
   const supports: Support[] = []
   const addSlabs = (parentId: string, building: BuildingNode | null, base: number) => {
     const toLocal = levelFrame(building)
@@ -78,7 +70,7 @@ export function resolveSiteGround(siteId: string | null | undefined, nodes: Node
       if (node.type !== 'slab' || node.recessed || node.polygon.length < 3) continue
       const slab = resolveGroundSlab(node, nodes)
       const top = base + slab.elevation
-      if (Number.isFinite(top)) supports.push({ slab, top, toLocal })
+      if (Number.isFinite(top)) supports.push({ slab, top, building, toLocal })
     }
   }
   addSlabs(site.id, null, 0)
@@ -92,8 +84,23 @@ export function resolveSiteGround(siteId: string | null | undefined, nodes: Node
     const base = levelPlaneWorldY(scene, ground.id)
     if (base !== null) addSlabs(ground.id, building, base)
   }
+  return supports.sort((a, b) => b.top - a.top || a.slab.id.localeCompare(b.slab.id))
+}
+
+/**
+ * Main's persisted Site ground plus ground-storey slabs, never upper floors or roofs.
+ * The flat fallback matches the Site renderer; an existing single-grid terrain keeps its shape.
+ * A future terrain source only needs to supply GroundRead, not change either generator.
+ */
+export function resolveSiteGround(siteId: string | null | undefined, nodes: Nodes): GroundRead {
+  const site = siteId ? nodes[siteId] : undefined
+  if (site?.type !== 'site') return FLAT_GROUND
+  const field = persistedTerrainFieldOf(site)
+  const terrain: GroundRead = {
+    heightAt: field ? (x, z) => heightAt(field, x, z) : () => FLAT_GROUND_Y,
+  }
+  const supports = siteGroundSupports(site, nodes)
   if (!supports.length) return terrain
-  supports.sort((a, b) => b.top - a.top || a.slab.id.localeCompare(b.slab.id))
   const contains = (ring: [number, number][], x: number, z: number) =>
     pointInPolygon(x, z, ring) || pointOnPolygonBoundary(x, z, ring)
   const supportAt = (x: number, z: number, floor: number) =>

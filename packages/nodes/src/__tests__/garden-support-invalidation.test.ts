@@ -16,6 +16,7 @@ import {
   ZoneNode,
 } from '@pascal-app/core'
 import { builtinPlugin } from '@pascal-app/nodes'
+import { plantingBedsReached } from '../planting/context'
 import { siteKindsOnChangedGround } from '../shared/site-ground-invalidation'
 
 const hedgesOnChangedGround = (
@@ -210,4 +211,37 @@ test('moving a ground-sampling anchor dirties that tree without rebuilding its n
       initial.parts,
     ).dirty,
   ).toEqual([])
+})
+
+test('a ground edit rebuilds the planting beds near it and leaves distant beds built', () => {
+  const far = PlantingNode.parse({
+    ...planting,
+    id: 'planting_far_support',
+    outline: ring.map(([x, z]) => [x + 40, z] as [number, number]),
+  })
+  const garden = { ...nodes, [far.id]: far } as Record<AnyNodeId, AnyNode>
+  const narrowed = (after: Record<AnyNodeId, AnyNode>, previous: Map<string, unknown[]>) =>
+    siteKindsOnChangedGround(after, previous, 'planting', PLANTING_SCENE_DEPENDENCY_TYPES, {
+      affected: plantingBedsReached,
+      before: garden,
+    })
+  const initial = narrowed(garden, new Map())
+  const changes: AnyNode[] = [
+    { ...wall, thickness: 0.5 },
+    { ...cutter, position: [7, 0, 5] },
+  ]
+  for (const changed of changes)
+    expect(narrowed({ ...garden, [changed.id]: changed }, initial.parts).dirty).toEqual([
+      planting.id,
+    ])
+  // The room's own floor height leaves the slab top, and so the ground, where it was.
+  const raised = { ...zone, floor: { ...zone.floor, elevation: 0.6 } }
+  expect(narrowed({ ...garden, [zone.id]: raised }, initial.parts).dirty).toEqual([])
+  const movedSite = { ...site, terrain: undefined, name: 'Renamed site' }
+  expect(narrowed({ ...garden, [site.id]: movedSite }, initial.parts).dirty).toEqual([])
+  const farWall = { ...wall, start: [40, 10], end: [40, 0] } as AnyNode
+  expect(narrowed({ ...garden, [wall.id]: farWall }, initial.parts).dirty).toEqual([
+    planting.id,
+    far.id,
+  ])
 })

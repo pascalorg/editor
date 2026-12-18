@@ -4,6 +4,7 @@ import {
   CursorSphere,
   clearPlacementSurface,
   EDITOR_LAYER,
+  GardenPreviewLine,
   publishPlacementSurface,
   TOOL_DRAFT_FILL_OPACITY,
   TOOL_INVALID_COLOR,
@@ -18,7 +19,6 @@ import {
   Vector2,
   Vector3,
 } from 'three'
-import { GardenPreviewLine } from './garden-preview-line'
 
 type Point = [number, number]
 type Ground = { heightAt: (x: number, z: number) => number }
