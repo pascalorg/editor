@@ -123,7 +123,7 @@ type RepEntry = {
   maxL: number
   midL: number
   minL: number
-  uniformOrtho: boolean
+  exactIsoOrtho: boolean
 }
 
 function linearMatrixKey(m: THREE.Matrix4): string {
@@ -132,15 +132,12 @@ function linearMatrixKey(m: THREE.Matrix4): string {
   return `${n(e[0]!)},${n(e[1]!)},${n(e[2]!)},${n(e[4]!)},${n(e[5]!)},${n(e[6]!)},${n(e[8]!)},${n(e[9]!)},${n(e[10]!)}`
 }
 
-function measureMatrixRep(m: THREE.Matrix4, localDiag = 1): Omit<RepEntry, 'mat'> | null {
-  const { l0, l1, l2, c01, c02, c12, detNorm } = matrixColumns(m)
+function measureMatrixRep(m: THREE.Matrix4): Omit<RepEntry, 'mat'> | null {
+  const { l0, l1, l2, c01, c02, c12 } = matrixColumns(m)
   const [minL, midL, maxL] = [l0, l1, l2].sort((a, b) => a - b) as [number, number, number]
   if (!Number.isFinite(maxL) || !(maxL > 0)) return null
-  const maxCos = Math.max(Math.abs(c01), Math.abs(c02), Math.abs(c12))
-  const devWorld = (maxL - minL + 2 * maxL * maxCos) * localDiag
-  const uniformOrtho =
-    minL >= (1 - 1e-5) * maxL && maxCos <= 1e-5 && detNorm >= 0.9999 && devWorld <= 1e-5
-  return { linearKey: linearMatrixKey(m), maxL, midL, minL, uniformOrtho }
+  const exactIsoOrtho = l0 === l1 && l1 === l2 && c01 === 0 && c02 === 0 && c12 === 0
+  return { linearKey: linearMatrixKey(m), maxL, midL, minL, exactIsoOrtho }
 }
 
 function compareRep(u: RepEntry, v: RepEntry): number {
@@ -149,44 +146,35 @@ function compareRep(u: RepEntry, v: RepEntry): number {
   )
 }
 
-/** Deduplicate uniform-orthogonal instances by Pareto scale and keep exact linear 3x3 uniqueness otherwise. */
+/** Keep the largest exact isotropic-orthogonal instance and preserve exact 3x3 uniqueness otherwise. */
 export function meshRepresentativeMatrices(mesh: THREE.Mesh): THREE.Matrix4[] {
   const instanced = mesh as THREE.InstancedMesh
   if (!instanced.isInstancedMesh || instanced.count <= 0) {
     const s = matrixMaxScale(mesh.matrixWorld)
     return !Number.isFinite(s) || !(s > 0) ? [new THREE.Matrix4()] : [mesh.matrixWorld.clone()]
   }
-  let localDiag = 1
-  if (mesh.geometry.getAttribute('position')?.count) {
-    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox()
-    const bb = mesh.geometry.boundingBox
-    if (bb) {
-      const d = Math.hypot(bb.max.x - bb.min.x, bb.max.y - bb.min.y, bb.max.z - bb.min.z)
-      if (Number.isFinite(d) && d > 0) localDiag = d
-    }
-  }
-  const uniformReps: RepEntry[] = []
+  let bestIso: RepEntry | null = null
   const exactMap = new Map<string, RepEntry>()
   const instMatrix = new THREE.Matrix4()
   const world = new THREE.Matrix4()
   for (let k = 0; k < instanced.count; k++) {
     instanced.getMatrixAt(k, instMatrix)
     world.multiplyMatrices(mesh.matrixWorld, instMatrix)
-    const measured = measureMatrixRep(world, localDiag)
+    const measured = measureMatrixRep(world)
     if (!measured) continue
-    if (measured.uniformOrtho) {
-      if (uniformReps.some((r) => r.minL >= measured.minL && r.maxL >= measured.maxL)) continue
-      for (let i = uniformReps.length - 1; i >= 0; i--) {
-        if (measured.minL >= uniformReps[i]!.minL && measured.maxL >= uniformReps[i]!.maxL) {
-          uniformReps.splice(i, 1)
-        }
+    if (measured.exactIsoOrtho) {
+      if (
+        !bestIso ||
+        measured.maxL > bestIso.maxL ||
+        (measured.maxL === bestIso.maxL && measured.linearKey < bestIso.linearKey)
+      ) {
+        bestIso = { mat: world.clone(), ...measured }
       }
-      uniformReps.push({ mat: world.clone(), ...measured })
     } else if (!exactMap.has(measured.linearKey)) {
       exactMap.set(measured.linearKey, { mat: world.clone(), ...measured })
     }
   }
-  const out = [...uniformReps, ...exactMap.values()]
+  const out = [...(bestIso ? [bestIso] : []), ...exactMap.values()]
   if (!out.length) return [new THREE.Matrix4()]
   out.sort(compareRep)
   return out.map((entry) => entry.mat)

@@ -159,8 +159,8 @@ export function classifyBoundaryLoops(
   const holeProbes: LoopProbe[] = []
   const notchProbes: LoopProbe[] = []
   const scaleToReal = diag > 0 ? realDiag / diag : 1
-  const minDiam = hasMatrix ? 0.002 / scaleToReal : 1e-4 * diag
-  const minArea = hasMatrix ? 1e-6 / (scaleToReal * scaleToReal) : 1e-9 * diag * diag
+  const minDiam = hasMatrix ? 0.002 / scaleToReal : lenEps
+  const minArea = hasMatrix ? 1e-6 / (scaleToReal * scaleToReal) : 0
 
   for (const se of bEdges) {
     if (se.used) continue
@@ -246,7 +246,7 @@ export function classifyBoundaryLoops(
     const area = 0.5 * nLen
     const diam = 2 * maxR
     const turn = perim > 0 ? turnNum / perim : 0
-    if (turn < -0.25 && area > minArea && diam >= minDiam && nLen > 1e-12 * diag * diag) {
+    if (turn < -0.25 && area > minArea && diam >= minDiam && nLen > 0) {
       holeProbes.push({
         cx,
         cy,
@@ -328,7 +328,16 @@ export function weldBoundaryVertices(
       coords[3 * u + 2]! - coords[3 * v + 2]! ||
       u - v,
   )
-  const triEdgeSet = new Set<string>()
+  const bSet = new Set(bVerts)
+  const triAdj = new Map<number, Set<number>>()
+  const addTriAdj = (u: number, v: number) => {
+    let su = triAdj.get(u)
+    if (!su) {
+      su = new Set()
+      triAdj.set(u, su)
+    }
+    su.add(v)
+  }
   for (let i = 0; i + 2 < dedupTris.length; i += 3) {
     const a = dedupTris[i]!,
       b = dedupTris[i + 1]!,
@@ -338,13 +347,17 @@ export function weldBoundaryVertices(
       [b, c],
       [c, a],
     ] as const) {
-      triEdgeSet.add(e0 < e1 ? `${e0}:${e1}` : `${e1}:${e0}`)
+      if (bSet.has(e0) && bSet.has(e1)) {
+        addTriAdj(e0, e1)
+        addTriAdj(e1, e0)
+      }
     }
   }
 
   const rank = new Map<number, number>()
   const parent = new Map<number, number>()
   const cBox = new Map<number, [number, number, number, number, number, number]>()
+  const members = new Map<number, number[]>()
   for (let i = 0; i < sorted.length; i++) {
     const v = sorted[i]!
     const vx = coords[3 * v]!,
@@ -353,6 +366,7 @@ export function weldBoundaryVertices(
     rank.set(v, i)
     parent.set(v, v)
     cBox.set(v, [vx, vx, vy, vy, vz, vz])
+    members.set(v, [v])
   }
   const find = (x: number): number => {
     let cur = x
@@ -378,7 +392,6 @@ export function weldBoundaryVertices(
       if (Math.abs(vy - uy) > weldTol) continue
       const vz = coords[3 * v + 2]!
       if (Math.abs(vz - uz) > weldTol) continue
-      if (triEdgeSet.has(u < v ? `${u}:${v}` : `${v}:${u}`)) continue
       const ru = find(u)
       const rv = find(v)
       if (ru === rv) continue
@@ -394,9 +407,26 @@ export function weldBoundaryVertices(
         dy = maxY - minY,
         dz = maxZ - minZ
       if (dx * dx + dy * dy + dz * dz > weldTol2) continue
+      const mu = members.get(ru)!,
+        mv = members.get(rv)!
+      let edgeConflict = false
+      for (const a of mu) {
+        const adj = triAdj.get(a)
+        if (!adj) continue
+        for (const b of mv) {
+          if (adj.has(b)) {
+            edgeConflict = true
+            break
+          }
+        }
+        if (edgeConflict) break
+      }
+      if (edgeConflict) continue
       const [keep, drop] = rank.get(ru)! < rank.get(rv)! ? [ru, rv] : [rv, ru]
       parent.set(drop, keep)
       cBox.set(keep, [minX, maxX, minY, maxY, minZ, maxZ])
+      members.get(keep)!.push(...members.get(drop)!)
+      members.delete(drop)
       merged = true
     }
   }

@@ -180,11 +180,10 @@ export function preservesMeshOpenings(
           if (!compCheck.ok) return false
           if (comp.genus >= 1 && compCheck.maxEnclosed < comp.genus && !hasHiddenGenus) {
             if (solidMesh === undefined) {
-              solidMesh = buildComponentMesh(
-                srcTopo,
-                undefined,
-                (idx) => srcTopo.components[idx]!.genus === 0,
-              )
+              solidMesh = buildComponentMesh(srcTopo, undefined, (idx) => {
+                const c = srcTopo.components[idx]!
+                return c.closed && c.genus === 0
+              })
             }
             const compMesh = solidMesh
               ? buildComponentMesh(srcTopo, undefined, (idx) => idx === ci)
@@ -249,7 +248,14 @@ function crossMeshHasIncreasedGenus(
   const srcTopo = extractMeshTopology(srcGeo)
   let sumIndividualGenus = 0
   for (const e of entries) sumIndividualGenus += e.totalGenus
-  return srcTopo.manifoldGenus > sumIndividualGenus ? { srcGeo } : null
+  if (srcTopo.manifoldGenus > sumIndividualGenus) return { srcGeo }
+  if (
+    srcTopo.boundaryEdgeCount > 0 &&
+    srcTopo.holeProbes.some((p) => p.diam >= 0.002 && p.area > 1e-6)
+  ) {
+    return { srcGeo }
+  }
+  return null
 }
 
 /** Verify simplified material groups and stitched open-boundary meshes preserve topology together. */

@@ -4,6 +4,7 @@ import {
   drawRangeWindow,
   extractMeshTopology,
   getCachedTopology,
+  type LoopProbe,
   type MeshTopology,
 } from './visual-lod-topology'
 
@@ -148,9 +149,10 @@ export function preservesTopologicalOpenings(
   srcTopo: MeshTopology,
   requireGenusPreserve: boolean,
 ): boolean {
-  const probes = srcTopo.notchProbes.length
+  const rawProbes = srcTopo.notchProbes.length
     ? [...srcTopo.holeProbes, ...srcTopo.notchProbes]
     : srcTopo.holeProbes
+  const probes = rawProbes.filter((p) => p.diam >= 0.002 && (p.isNotch || p.area > 1e-6))
   if (probes.length > 0) {
     const srcTris = collectTransformedTris(sourceGeo, matrix)
     const clearProbes: {
@@ -161,6 +163,7 @@ export function preservesTopologicalOpenings(
       dy: number
       dz: number
     }[] = []
+    const occludedHoles: LoopProbe[] = []
     for (const p of probes) {
       const h = Math.max(0.004, Math.min(0.06, 0.35 * p.diam))
       const ox = p.cx - h * p.nx
@@ -171,12 +174,41 @@ export function preservesTopologicalOpenings(
       const dz = 2 * h * p.nz
       if (!segmentHitsAnyTri(ox, oy, oz, dx, dy, dz, srcTris)) {
         clearProbes.push({ ox, oy, oz, dx, dy, dz })
+      } else if (!p.isNotch) {
+        occludedHoles.push(p)
       }
     }
     if (clearProbes.length > 0) {
       const candTris = collectTransformedTris(candGeo, matrix)
       for (const q of clearProbes) {
         if (segmentHitsAnyTri(q.ox, q.oy, q.oz, q.dx, q.dy, q.dz, candTris)) return false
+      }
+    }
+    if (occludedHoles.length > 0) {
+      const isClosedSolid = (ci: number) => {
+        const c = srcTopo.components[ci]!
+        return c.closed && c.genus === 0
+      }
+      const srcSolid = srcTopo.components.some((c) => c.closed && c.genus === 0)
+        ? buildComponentMesh(srcTopo, undefined, isClosedSolid)
+        : null
+      const srcSolidTris = srcSolid ? collectWorldTris([srcSolid]) : null
+      if (!srcSolidTris) return false
+      const flushTol = Math.max(2e-4, 2.5e-5 * srcTopo.diag)
+      for (const p of occludedHoles) {
+        if (
+          !segmentHitsAnyTri(
+            p.cx - flushTol * p.nx,
+            p.cy - flushTol * p.ny,
+            p.cz - flushTol * p.nz,
+            2 * flushTol * p.nx,
+            2 * flushTol * p.ny,
+            2 * flushTol * p.nz,
+            srcSolidTris,
+          )
+        ) {
+          return false
+        }
       }
     }
   }
@@ -227,30 +259,33 @@ export function collectSolidBackingMeshes(
   allMeshes: readonly THREE.Mesh[],
   topoCache: Map<THREE.BufferGeometry, MeshTopology>,
 ): THREE.Mesh[] {
+  const isClosedSolid = (c: { closed: boolean; genus: number }) => c.closed && c.genus === 0
   const out: THREE.Mesh[] = []
-  if (sourceTopo.components.some((c) => c.genus === 0)) {
+  if (sourceTopo.components.some(isClosedSolid)) {
     const selfSolid = buildComponentMesh(
       sourceTopo,
       sourceWorldBaked ? undefined : sourceWorld,
-      (ci) => sourceTopo.components[ci]!.genus === 0,
+      (ci) => isClosedSolid(sourceTopo.components[ci]!),
     )
     if (selfSolid) out.push(selfSolid)
   }
   for (const other of allMeshes) {
     if (other === sourceMesh) continue
     const otherTopo = getCachedTopology(other.geometry, topoCache)
-    if (otherTopo.manifoldGenus === 0) {
+    if (
+      otherTopo.boundaryEdgeCount === 0 &&
+      otherTopo.nonManifoldEdges === 0 &&
+      otherTopo.manifoldGenus === 0
+    ) {
       out.push(other)
       continue
     }
-    if (!otherTopo.components.some((c) => c.genus === 0)) continue
+    if (!otherTopo.components.some(isClosedSolid)) continue
     const inst = other as THREE.InstancedMesh
     if (inst.isInstancedMesh) {
       if (inst.count <= 0) continue
-      const localSolid = buildComponentMesh(
-        otherTopo,
-        undefined,
-        (ci) => otherTopo.components[ci]!.genus === 0,
+      const localSolid = buildComponentMesh(otherTopo, undefined, (ci) =>
+        isClosedSolid(otherTopo.components[ci]!),
       )
       if (localSolid) {
         const instSolid = new THREE.InstancedMesh(localSolid.geometry, undefined, inst.count)
@@ -259,10 +294,8 @@ export function collectSolidBackingMeshes(
         out.push(instSolid)
       }
     } else {
-      const solidPart = buildComponentMesh(
-        otherTopo,
-        other.matrixWorld,
-        (ci) => otherTopo.components[ci]!.genus === 0,
+      const solidPart = buildComponentMesh(otherTopo, other.matrixWorld, (ci) =>
+        isClosedSolid(otherTopo.components[ci]!),
       )
       if (solidPart) out.push(solidPart)
     }
@@ -402,8 +435,8 @@ export function hasUnbackedTopologicalOpenings(
       const effScale = useWorld ? 1 : scale
       if (topo.diag * effScale <= 1e-6) continue
 
+      let solidBacking: THREE.Mesh[] | undefined
       if (topo.holeProbes.length > 0) {
-        allTris ??= collectWorldTris(allMeshes)
         if (!useWorld) {
           const invS = 1 / effScale
           const we = world.elements
@@ -430,8 +463,11 @@ export function hasUnbackedTopologicalOpenings(
         const areaScale = effScale * effScale
         const scaledTotalArea = topo.totalArea * areaScale
         const scaledDiag = topo.diag * effScale
+        const flushTol = Math.max(2e-4, 2.5e-5 * scaledDiag)
+        let solidTris: Float64Array | null | undefined
 
         const unbacked: UnbackedLoop[] = []
+        let backedBySolidCount = 0
         for (const p of topo.holeProbes) {
           const scaledDiam = p.diam * effScale
           const scaledArea = p.area * areaScale
@@ -446,16 +482,28 @@ export function hasUnbackedTopologicalOpenings(
           const nl = normal.length()
           if (!Number.isFinite(nl) || !(nl > 0)) continue
           normal.divideScalar(nl)
+          if (solidTris === undefined) {
+            solidBacking = collectSolidBackingMeshes(
+              mesh,
+              world,
+              topo,
+              useWorld,
+              allMeshes,
+              topoCache,
+            )
+            solidTris = solidBacking.length ? collectWorldTris(solidBacking) : null
+          }
           const h = Math.max(0.001, Math.min(0.06, 0.35 * scaledDiam))
           if (
+            !solidTris ||
             !segmentHitsAnyTri(
-              pt.x - h * normal.x,
-              pt.y - h * normal.y,
-              pt.z - h * normal.z,
-              2 * h * normal.x,
-              2 * h * normal.y,
-              2 * h * normal.z,
-              allTris,
+              pt.x - flushTol * normal.x,
+              pt.y - flushTol * normal.y,
+              pt.z - flushTol * normal.z,
+              2 * flushTol * normal.x,
+              2 * flushTol * normal.y,
+              2 * flushTol * normal.z,
+              solidTris,
             )
           ) {
             unbacked.push({
@@ -469,18 +517,30 @@ export function hasUnbackedTopologicalOpenings(
               diam: scaledDiam,
               h,
             })
+          } else {
+            backedBySolidCount++
           }
         }
-        if (
-          unbacked.length > 0 &&
-          !isExemptLathePoles(mesh, unbacked, scaledTotalArea, scaledDiag, allTris, isThinMesh)
-        ) {
-          return true
+        if (unbacked.length > 0) {
+          allTris ??= collectWorldTris(allMeshes)
+          if (
+            !isExemptLathePoles(mesh, unbacked, scaledTotalArea, scaledDiag, allTris, isThinMesh)
+          ) {
+            return true
+          }
+        }
+        if (backedBySolidCount > 0 && solidBacking && isThinMesh(mesh)) {
+          const openMesh = buildComponentMesh(
+            topo,
+            useWorld ? undefined : world,
+            (ci) => !topo.components[ci]!.closed,
+          )
+          if (openMesh && !isGenusComponentBacked(openMesh, 1, solidBacking)) return true
         }
       }
 
       if (topo.manifoldGenus >= 1) {
-        const solidBacking = collectSolidBackingMeshes(
+        solidBacking ??= collectSolidBackingMeshes(
           mesh,
           world,
           topo,

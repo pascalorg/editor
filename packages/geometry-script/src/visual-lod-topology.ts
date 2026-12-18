@@ -36,6 +36,7 @@ export type MeshComponent = {
   maxZ: number
   genus: number
   triCount: number
+  closed: boolean
 }
 
 export type MeshTopology = {
@@ -147,7 +148,7 @@ export function extractMeshTopology(
   const cz = 0.5 * (minZ + maxZ)
   const invDiag = 1 / diag
   const unitInvQ = 1e6
-  const unitAreaEps = 1e-11
+  const unitAreaEps = 1e-14
   const unitLenEps = 1e-9
 
   const vMap = new Map<string, number>()
@@ -456,6 +457,7 @@ export function extractMeshTopology(
       maxZ: -Infinity,
       genus: g,
       triCount: F,
+      closed: !pinch && pBEdges.length === 0,
     }
     for (const t of triList) {
       triComp[t] = ci

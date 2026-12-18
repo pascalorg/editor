@@ -182,32 +182,31 @@ function hasSliceMaterialBothSides(
 
 type EnclosedGap = { b: number; g0: number; g1: number }
 type AxisSpan = { minA: number; maxA: number; minB: number; maxB: number; minGap: number }
+type SliceLayer = { flush: readonly number[]; slices: readonly (readonly number[])[] }
 
 function scanlineMergedIntervals(
-  flushTris: readonly number[],
-  sliceSegs: readonly (readonly number[])[],
+  layer: SliceLayer,
   lineB: number,
-  minA: number,
-  maxA: number,
-  spanA: number,
+  s: AxisSpan,
   epsB: number,
 ): [number, number][] {
+  const spanA = s.maxA - s.minA
   const mergeEps = 1e-4 * spanA
   const pairs: [number, number][] = []
-  for (let t = 0; t < flushTris.length; t += 6) {
-    const a0 = flushTris[t]!,
-      b0 = flushTris[t + 1]!,
-      a1 = flushTris[t + 2]!,
-      b1 = flushTris[t + 3]!,
-      a2 = flushTris[t + 4]!,
-      b2 = flushTris[t + 5]!
+  for (let t = 0; t < layer.flush.length; t += 6) {
+    const a0 = layer.flush[t]!,
+      b0 = layer.flush[t + 1]!,
+      a1 = layer.flush[t + 2]!,
+      b1 = layer.flush[t + 3]!,
+      a2 = layer.flush[t + 4]!,
+      b2 = layer.flush[t + 5]!
     if (lineB < Math.min(b0, b1, b2) - epsB || lineB > Math.max(b0, b1, b2) + epsB) continue
     const [rawLo, rawHi] = triSpanAtLine(a0, b0, a1, b1, a2, b2, lineB, epsB)
-    const lo = Math.max(minA, rawLo),
-      hi = Math.min(maxA, rawHi)
+    const lo = Math.max(s.minA, rawLo),
+      hi = Math.min(s.maxA, rawHi)
     if (hi > lo + 1e-7 * spanA) pairs.push([lo, hi])
   }
-  for (const segs of sliceSegs) {
+  for (const segs of layer.slices) {
     const cross: number[] = []
     for (let i = 0; i < segs.length; i += 4) {
       const a0 = segs[i]!,
@@ -218,8 +217,8 @@ function scanlineMergedIntervals(
     }
     cross.sort((x, y) => x - y)
     for (let i = 0; i + 1 < cross.length; i += 2) {
-      const lo = Math.max(minA, cross[i]!),
-        hi = Math.min(maxA, cross[i + 1]!)
+      const lo = Math.max(s.minA, cross[i]!),
+        hi = Math.min(s.maxA, cross[i + 1]!)
       if (hi > lo + 1e-7 * spanA) pairs.push([lo, hi])
     }
   }
@@ -237,8 +236,7 @@ function scanlineMergedIntervals(
 }
 
 function appendEnclosedGaps(
-  flushTris: readonly number[],
-  sliceSegs: readonly (readonly number[])[],
+  layer: SliceLayer,
   s: AxisSpan,
   featB: readonly number[],
   seen: Set<string>,
@@ -248,10 +246,10 @@ function appendEnclosedGaps(
     spanB = s.maxB - s.minB
   if (spanA <= 1e-6 || spanB <= 1e-6) return
   const epsB = 1e-9 * spanB
-  const { lines } = buildScanCoords(flushTris, s.minB, s.maxB, featB)
+  const { lines } = buildScanCoords(layer.flush, s.minB, s.maxB, featB)
   for (let k = 0; k < lines.length; k++) {
     const lineB = lines[k]!
-    const merged = scanlineMergedIntervals(flushTris, sliceSegs, lineB, s.minA, s.maxA, spanA, epsB)
+    const merged = scanlineMergedIntervals(layer, lineB, s, epsB)
     for (let j = 0; j + 1 < merged.length; j++) {
       const g0 = merged[j]![1],
         g1 = merged[j + 1]![0]
@@ -267,14 +265,19 @@ function appendEnclosedGaps(
 
 function planeSealsApertures(
   apertures: readonly EnclosedGap[],
-  flushTris: readonly number[],
-  sliceSegs: readonly (readonly number[])[],
+  comp: SliceLayer,
+  combined: SliceLayer,
   s: AxisSpan,
 ): boolean {
   const spanA = s.maxA - s.minA,
-    epsB = 1e-9 * (s.maxB - s.minB)
+    epsB = 1e-9 * (s.maxB - s.minB),
+    rimTol = Math.max(1e-5, 2e-5 * spanA)
   for (const { b, g0, g1 } of apertures) {
-    const merged = scanlineMergedIntervals(flushTris, sliceSegs, b, s.minA, s.maxA, spanA, epsB)
+    const compMerged = scanlineMergedIntervals(comp, b, s, epsB)
+    const touchesG0 = compMerged.some(([lo, hi]) => lo <= g0 + rimTol && hi >= g0 - rimTol)
+    const touchesG1 = compMerged.some(([lo, hi]) => lo <= g1 + rimTol && hi >= g1 - rimTol)
+    if (!touchesG0 || !touchesG1) return false
+    const merged = scanlineMergedIntervals(combined, b, s, epsB)
     let coveredUntil = g0
     for (const [lo, hi] of merged) {
       if (lo > coveredUntil + s.minGap) return false
@@ -286,16 +289,11 @@ function planeSealsApertures(
   return true
 }
 
-function evalPlaneScanStats(
-  flushTris: readonly number[],
-  sliceSegs: readonly (readonly number[])[],
-  s: AxisSpan,
-  featB: readonly number[],
-) {
+function evalPlaneScanStats(layer: SliceLayer, s: AxisSpan, featB: readonly number[]) {
   const spanA = s.maxA - s.minA,
     spanB = s.maxB - s.minB
   if (spanA <= 1e-6 || spanB <= 1e-6) return { cov: 1, gap: 0, enc: 0 }
-  const { lines, weights } = buildScanCoords(flushTris, s.minB, s.maxB, featB)
+  const { lines, weights } = buildScanCoords(layer.flush, s.minB, s.maxB, featB)
   const epsA = 1e-9 * spanA,
     epsB = 1e-9 * spanB
   let cov = 0,
@@ -304,7 +302,7 @@ function evalPlaneScanStats(
   for (let k = 0; k < lines.length; k++) {
     const lineB = lines[k]!,
       wLine = weights[k]!
-    const merged = scanlineMergedIntervals(flushTris, sliceSegs, lineB, s.minA, s.maxA, spanA, epsB)
+    const merged = scanlineMergedIntervals(layer, lineB, s, epsB)
     for (const [lo, hi] of merged) cov += ((hi - lo) / spanA) * wLine
     for (let j = 0; j + 1 < merged.length; j++) {
       const gw = merged[j + 1]![0] - merged[j]![1]
@@ -312,7 +310,7 @@ function evalPlaneScanStats(
         const gapContrib = (gw / spanA) * wLine
         gap += gapContrib
         const midA = 0.5 * (merged[j]![1] + merged[j + 1]![0])
-        if (hasSliceMaterialBothSides(flushTris, sliceSegs, midA, lineB, epsA, epsB)) {
+        if (hasSliceMaterialBothSides(layer.flush, layer.slices, midA, lineB, epsA, epsB)) {
           enc += gapContrib
         }
       }
@@ -407,7 +405,7 @@ function collectClosedBackingInstances(
       const clonedWorld = useWorld ? undefined : world.clone()
       for (let bi = 0; bi < bmTopo.components.length; bi++) {
         const comp = bmTopo.components[bi]!
-        if (comp.genus !== 0) continue
+        if (!comp.closed || comp.genus !== 0) continue
         const [bMinN, bMaxN] = componentNormalSpan(comp, clonedWorld, nAxis)
         if (bMinN > minInterior && bMinN < maxInterior) candidates.push(bMinN)
         if (bMaxN > minInterior && bMaxN < maxInterior) candidates.push(bMaxN)
@@ -416,36 +414,6 @@ function collectClosedBackingInstances(
     }
   }
   return closed
-}
-
-function collectCompPlaneData(
-  compMesh: THREE.Mesh,
-  compTopo: MeshTopology,
-  compClosed: boolean,
-  compWorld: THREE.Matrix4 | undefined,
-  axes: PlaneAxes,
-  bounds: PlaneBounds,
-  nPlane: number,
-  pad: number,
-) {
-  const flushUV: number[] = [],
-    flushVU: number[] = [],
-    featU: number[] = [],
-    featV: number[] = [],
-    uvSlices: number[][] = [],
-    vuSlices: number[][] = []
-  if (compClosed && pad < Infinity) {
-    for (let ci = 0; ci < compTopo.components.length; ci++) {
-      const s = sliceClosedComponent(compTopo, ci, compWorld, axes, nPlane, bounds, featU, featV)
-      if (s) {
-        uvSlices.push(s.uvSegs)
-        vuSlices.push(s.vuSegs)
-      }
-    }
-  } else {
-    appendFlushSlabTris([compMesh], axes, nPlane, pad, bounds, flushUV, flushVU, featU, featV)
-  }
-  return { flushUV, flushVU, featU, featV, uvSlices, vuSlices }
 }
 
 /** Validate that at least one 3D cross-section plane physically seals every aperture against flush or straddling backing solids. */
@@ -485,8 +453,8 @@ export function isFaceSealedByBacking(
 
   const axes: PlaneAxes = { uAxis, vAxis, nAxis }
   const bounds: PlaneBounds = { minU, maxU, minV, maxV }
-  const epsN = Math.min(Math.max(1e-4, 1e-5 * Math.max(spanU, spanV, spanN)), 0.05 * spanN)
-  const flushPad = 2.5 * epsN
+  const epsN = Math.min(Math.max(1e-5, 2e-6 * Math.max(spanU, spanV, spanN)), 0.02 * spanN)
+  const flushPad = 2 * epsN
   const rawPlanes = [minN + epsN, maxN - epsN, 0.5 * (minN + maxN)]
   const closedBackings = collectClosedBackingInstances(
     solidBackingMeshes,
@@ -520,14 +488,41 @@ export function isFaceSealedByBacking(
   const spanH: AxisSpan = { minA: minU, maxA: maxU, minB: minV, maxB: maxV, minGap }
   const spanVAxis: AxisSpan = { minA: minV, maxA: maxV, minB: minU, maxB: maxU, minGap }
 
+  const collectComp = (nS: number, pad: number) => {
+    const flushUV: number[] = [],
+      flushVU: number[] = [],
+      featU: number[] = [],
+      featV: number[] = [],
+      uvSlices: number[][] = [],
+      vuSlices: number[][] = []
+    if (compClosed && pad < Infinity) {
+      for (let ci = 0; ci < compTopo.components.length; ci++) {
+        const s = sliceClosedComponent(compTopo, ci, compWorld, axes, nS, bounds, featU, featV)
+        if (s) {
+          uvSlices.push(s.uvSegs)
+          vuSlices.push(s.vuSegs)
+        }
+      }
+    } else {
+      appendFlushSlabTris([compMesh], axes, nS, pad, bounds, flushUV, flushVU, featU, featV)
+    }
+    return { flushUV, flushVU, featU, featV, uvSlices, vuSlices }
+  }
+
   const aperturesH: EnclosedGap[] = [],
     aperturesV: EnclosedGap[] = []
   const seenH = new Set<string>(),
     seenV = new Set<string>()
   const recordApertures = (nS: number, pad: number) => {
-    const d = collectCompPlaneData(compMesh, compTopo, compClosed, compWorld, axes, bounds, nS, pad)
-    appendEnclosedGaps(d.flushUV, d.uvSlices, spanH, d.featV, seenH, aperturesH)
-    appendEnclosedGaps(d.flushVU, d.vuSlices, spanVAxis, d.featU, seenV, aperturesV)
+    const d = collectComp(nS, pad)
+    appendEnclosedGaps({ flush: d.flushUV, slices: d.uvSlices }, spanH, d.featV, seenH, aperturesH)
+    appendEnclosedGaps(
+      { flush: d.flushVU, slices: d.vuSlices },
+      spanVAxis,
+      d.featU,
+      seenV,
+      aperturesV,
+    )
   }
   recordApertures(0.5 * (minN + maxN), Infinity)
   for (const t of [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1]) {
@@ -536,16 +531,9 @@ export function isFaceSealedByBacking(
   if (!aperturesH.length && !aperturesV.length) return false
 
   for (const nPlane of planes) {
-    const { flushUV, flushVU, featU, featV, uvSlices, vuSlices } = collectCompPlaneData(
-      compMesh,
-      compTopo,
-      compClosed,
-      compWorld,
-      axes,
-      bounds,
-      nPlane,
-      flushPad,
-    )
+    const { flushUV, flushVU, featU, featV, uvSlices, vuSlices } = collectComp(nPlane, flushPad)
+    const compH: SliceLayer = { flush: flushUV.slice(), slices: uvSlices.slice() }
+    const compV: SliceLayer = { flush: flushVU.slice(), slices: vuSlices.slice() }
     appendFlushSlabTris(
       solidBackingMeshes,
       axes,
@@ -574,14 +562,16 @@ export function isFaceSealedByBacking(
         vuSlices.push(s.vuSegs)
       }
     }
-    const hStats = evalPlaneScanStats(flushUV, uvSlices, spanH, featV)
-    const vStats = evalPlaneScanStats(flushVU, vuSlices, spanVAxis, featU)
+    const combH: SliceLayer = { flush: flushUV, slices: uvSlices }
+    const combV: SliceLayer = { flush: flushVU, slices: vuSlices }
+    const hStats = evalPlaneScanStats(combH, spanH, featV)
+    const vStats = evalPlaneScanStats(combV, spanVAxis, featU)
     if (
       Math.min(hStats.cov, vStats.cov) >= THIN_MIN_COV &&
       Math.max(hStats.gap, vStats.gap) < THIN_MAX_GAP &&
       Math.max(hStats.enc, vStats.enc) === 0 &&
-      planeSealsApertures(aperturesH, flushUV, uvSlices, spanH) &&
-      planeSealsApertures(aperturesV, flushVU, vuSlices, spanVAxis)
+      planeSealsApertures(aperturesH, compH, combH, spanH) &&
+      planeSealsApertures(aperturesV, compV, combV, spanVAxis)
     ) {
       return true
     }

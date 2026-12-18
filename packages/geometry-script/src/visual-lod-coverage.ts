@@ -115,7 +115,10 @@ function hasStitchedOpenBoundaryGenus(
     }
     return false
   }
-  if (combinedTopo.boundaryEdgeCount > 0 && combinedTopo.holeProbes.length > 0) {
+  if (
+    combinedTopo.boundaryEdgeCount > 0 &&
+    combinedTopo.holeProbes.some((p) => p.diam >= 0.002 && p.area > 1e-6)
+  ) {
     if (!backingMeshes.length) return true
     const combinedMesh = new THREE.Mesh(combinedGeo)
     return !isGenusComponentBacked(combinedMesh, 1, backingMeshes, topoCache)
