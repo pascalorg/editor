@@ -15,6 +15,55 @@ export type UnbackedLoop = {
   loopPts?: readonly Vec3Tuple[]
 }
 
+function sortedAngles(coords2d: readonly [number, number][]): number[] {
+  return coords2d.map(([u, v]) => Math.atan2(v, u)).sort((p, q) => p - q)
+}
+
+function isUniformAngularSpacing(angles: readonly number[], expectedCount: number): boolean {
+  if (angles.length !== expectedCount || expectedCount < 3) return false
+  const step = (2 * Math.PI) / expectedCount
+  const minGap = 0.75 * step
+  const maxGap = 1.25 * step
+  for (let i = 0; i < angles.length; i++) {
+    const gap =
+      i + 1 < angles.length ? angles[i + 1]! - angles[i]! : angles[0]! + 2 * Math.PI - angles[i]!
+    if (gap < minGap || gap > maxGap) return false
+  }
+  return true
+}
+
+function minCircDist(a: number, b: number): number {
+  const d = Math.abs(a - b)
+  return d > Math.PI ? 2 * Math.PI - d : d
+}
+
+function matchesPoleMeridians(
+  ringAngles: readonly number[],
+  poleAngles: readonly number[],
+  tol: number,
+  expectedPerPole: number,
+): boolean {
+  const hits = new Int32Array(poleAngles.length)
+  for (let i = 0; i < ringAngles.length; i++) {
+    const ra = ringAngles[i]!
+    let bestIdx = -1
+    let bestDist = Infinity
+    for (let pi = 0; pi < poleAngles.length; pi++) {
+      const d = minCircDist(ra, poleAngles[pi]!)
+      if (d < bestDist) {
+        bestDist = d
+        bestIdx = pi
+      }
+    }
+    if (bestIdx < 0 || bestDist > tol) return false
+    hits[bestIdx]!++
+  }
+  for (let pi = 0; pi < hits.length; pi++) {
+    if (hits[pi] !== expectedPerPole) return false
+  }
+  return true
+}
+
 function axisBasis(nx: number, ny: number, nz: number): [Vec3Tuple, Vec3Tuple] {
   const rx = Math.abs(nx) < 0.9 ? 1 : 0
   const ry = Math.abs(nx) < 0.9 ? 0 : 1
@@ -54,6 +103,7 @@ export function isExemptLathePoles(
     dz: number,
     tris: Float64Array,
   ) => boolean,
+  exemptPolePolys?: Vec3Tuple[][],
 ): boolean {
   if (isThinMesh(mesh) || unbacked.length === 0 || unbacked.length > 2) return false
   let openCompIdx = -1
@@ -151,9 +201,11 @@ export function isExemptLathePoles(
 
   const loopCentroids: Vec3Tuple[] = []
   const loopCounts: number[] = []
+  const worldLoopPts: Vec3Tuple[][] = []
   for (const loop of unbacked) {
     if (!loop.loopPts || loop.loopPts.length < 12) return false
     const pts = toWorldPts(loop.loopPts)
+    worldLoopPts.push(pts)
     const [uAx, vAx] = axisBasis(loop.nx, loop.ny, loop.nz)
     const o = pts[0]!
     let minW = Infinity,
@@ -201,6 +253,8 @@ export function isExemptLathePoles(
     const meanR = sumR / uvs.length
     if (!(meanR > 0) || maxR - minR > 0.02 * meanR) return false
     if (!(perim > 0) || (4 * Math.PI * loop.area) / (perim * perim) < 0.95) return false
+    const loopAngles = sortedAngles(uvs.map(([u, v]) => [u - cu, v - cv]))
+    if (!isUniformAngularSpacing(loopAngles, pts.length)) return false
   }
 
   const a = unbacked[0]!
@@ -263,6 +317,25 @@ export function isExemptLathePoles(
   }
 
   const [uAx, vAx] = axisBasis(axX, axY, axZ)
+  const poleCount = loopCounts[0]!
+  const poleStep = (2 * Math.PI) / poleCount
+  const meridianTol = 0.15 * poleStep
+  const projectLoopAngles = (pts: readonly Vec3Tuple[]) =>
+    sortedAngles(
+      pts.map(([px, py, pz]) => {
+        const dx = px - ox
+        const dy = py - oy
+        const dz = pz - oz
+        return [dx * uAx[0] + dy * uAx[1] + dz * uAx[2], dx * vAx[0] + dy * vAx[1] + dz * vAx[2]]
+      }),
+    )
+  const poleAngles = projectLoopAngles(worldLoopPts[0]!)
+  if (
+    worldLoopPts.length === 2 &&
+    !matchesPoleMeridians(projectLoopAngles(worldLoopPts[1]!), poleAngles, meridianTol, 1)
+  ) {
+    return false
+  }
   const minRingR = 0.015 * openDiag
   const vKeyEps = Math.max(1e-7, 1e-5 * openDiag)
   const seenVerts = new Set<string>()
@@ -303,7 +376,6 @@ export function isExemptLathePoles(
   }
   if (unbacked.length === 2 && (!nearMinCap || !nearMaxCap)) return false
 
-  const poleCount = loopCounts[0]!
   let totalRings = 0
   let exactMatches = 0
   verts.sort((p, q) => p.h - q.h)
@@ -324,15 +396,37 @@ export function isExemptLathePoles(
       let sumU = 0,
         sumV = 0,
         sumR = 0
+      const ringAngles: number[] = []
       for (let k = ri; k < rj; k++) {
-        sumU += slice[k]!.u
-        sumV += slice[k]!.v
-        sumR += slice[k]!.r
+        const pt = slice[k]!
+        sumU += pt.u
+        sumV += pt.v
+        sumR += pt.r
+        ringAngles.push(Math.atan2(pt.v, pt.u))
       }
       if (Math.hypot(sumU / count, sumV / count) > 0.03 * (sumR / count)) return false
+      ringAngles.sort((p, q) => p - q)
+      if (count === poleCount) {
+        if (
+          !isUniformAngularSpacing(ringAngles, poleCount) ||
+          !matchesPoleMeridians(ringAngles, poleAngles, meridianTol, 1)
+        ) {
+          return false
+        }
+      } else {
+        const halfAligned =
+          isUniformAngularSpacing(ringAngles, 2 * poleCount) &&
+          poleAngles.every((pa) => ringAngles.some((ra) => minCircDist(ra, pa) <= meridianTol))
+        const doubledAtPoles = matchesPoleMeridians(ringAngles, poleAngles, meridianTol, 2)
+        if (!halfAligned && !doubledAtPoles) return false
+      }
       ri = rj
     }
     si = sj
   }
-  return exactMatches > 0 && exactMatches * 2 >= totalRings
+  if (!(exactMatches > 0 && exactMatches * 2 >= totalRings)) return false
+  if (exemptPolePolys) {
+    for (const pts of worldLoopPts) exemptPolePolys.push(pts)
+  }
+  return true
 }

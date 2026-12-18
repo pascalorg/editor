@@ -18,7 +18,7 @@ import { extractMeshTopology, getCachedTopology, type MeshTopology } from './vis
 export const THIN_MIN_COV = 0.74
 export const THIN_MAX_GAP = 0.001
 export const SOLID_MIN_COV = 0.22
-export const SOLID_MAX_ENC = 0.002
+export const SOLID_MAX_ENC = 0
 
 type PlaneAxes = {
   uAxis: THREE.Vector3

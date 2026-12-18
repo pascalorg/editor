@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { drawRangeWindow } from './visual-lod-topology'
+import { drawRangeWindow, getCachedTopology, type MeshTopology } from './visual-lod-topology'
 
 export type TriVisitor = (
   a: THREE.Vector3,
@@ -455,3 +455,97 @@ export const principalAxes = (meshes: readonly THREE.Mesh[]) =>
 
 export const isThinAxes = (ranked: readonly EigenAxis[]): boolean =>
   16 * ranked[0]!.val < ranked[1]!.val
+
+export function collectFeatureScanCoords(
+  coverMeshes: readonly THREE.Mesh[],
+  uAxis: THREE.Vector3,
+  vAxis: THREE.Vector3,
+  nAxis: THREE.Vector3,
+  minU: number,
+  maxU: number,
+  minV: number,
+  maxV: number,
+  minN: number,
+  maxN: number,
+  padN: number,
+  clipBox?: THREE.Box3,
+  topoCache?: Map<THREE.BufferGeometry, MeshTopology>,
+): { featU: number[]; featV: number[] } {
+  const featU: number[] = []
+  const featV: number[] = []
+  const eps = 1e-4
+  const pt = new THREE.Vector3()
+  const instance = new THREE.Matrix4()
+  const world = new THREE.Matrix4()
+  for (const mesh of coverMeshes) {
+    const topo = getCachedTopology(mesh.geometry, topoCache)
+    if (!topo.featureVertexIds.length) continue
+    const instanced = mesh as THREE.InstancedMesh
+    const instances = instanced.isInstancedMesh ? instanced.count : 1
+    for (let k = 0; k < instances; k++) {
+      if (instanced.isInstancedMesh) {
+        instanced.getMatrixAt(k, instance)
+        world.multiplyMatrices(mesh.matrixWorld, instance)
+      } else {
+        world.copy(mesh.matrixWorld)
+      }
+      for (let i = 0; i < topo.featureVertexIds.length; i++) {
+        const vi = topo.featureVertexIds[i]!
+        pt.set(topo.coords[3 * vi]!, topo.coords[3 * vi + 1]!, topo.coords[3 * vi + 2]!)
+        pt.applyMatrix4(world)
+        if (
+          clipBox &&
+          (pt.x < clipBox.min.x - eps ||
+            pt.x > clipBox.max.x + eps ||
+            pt.y < clipBox.min.y - eps ||
+            pt.y > clipBox.max.y + eps ||
+            pt.z < clipBox.min.z - eps ||
+            pt.z > clipBox.max.z + eps)
+        ) {
+          continue
+        }
+        if (padN < Infinity) {
+          const n = pt.dot(nAxis)
+          if (n < minN - padN || n > maxN + padN) continue
+        }
+        const u = pt.dot(uAxis)
+        const v = pt.dot(vAxis)
+        if (u < minU - eps || u > maxU + eps || v < minV - eps || v > maxV + eps) continue
+        featU.push(Math.min(maxU, Math.max(minU, u)))
+        featV.push(Math.min(maxV, Math.max(minV, v)))
+      }
+    }
+  }
+  return { featU, featV }
+}
+
+export function collectLocalFeatureScanCoords(
+  uAxis: THREE.Vector3,
+  vAxis: THREE.Vector3,
+  topo: MeshTopology,
+  clipBox?: THREE.Box3,
+): { featU: number[]; featV: number[] } {
+  const featU: number[] = []
+  const featV: number[] = []
+  const eps = 1e-4
+  for (let i = 0; i < topo.featureVertexIds.length; i++) {
+    const vi = topo.featureVertexIds[i]!
+    const x = topo.coords[3 * vi]!
+    const y = topo.coords[3 * vi + 1]!
+    const z = topo.coords[3 * vi + 2]!
+    if (
+      clipBox &&
+      (x < clipBox.min.x - eps ||
+        x > clipBox.max.x + eps ||
+        y < clipBox.min.y - eps ||
+        y > clipBox.max.y + eps ||
+        z < clipBox.min.z - eps ||
+        z > clipBox.max.z + eps)
+    ) {
+      continue
+    }
+    featU.push(x * uAxis.x + y * uAxis.y + z * uAxis.z)
+    featV.push(x * vAxis.x + y * vAxis.y + z * vAxis.z)
+  }
+  return { featU, featV }
+}

@@ -1,4 +1,4 @@
-import type * as THREE from 'three'
+import * as THREE from 'three'
 import {
   clipTriToSlab,
   type EigenAxis,
@@ -8,7 +8,12 @@ import {
   type TriVisitor,
   triangleOverlapsBox,
 } from './visual-lod-axes'
-import { append2DSegmentIntersections } from './visual-lod-intersections'
+import {
+  append2DSegmentIntersections,
+  consumeWork,
+  type Vec3Tuple,
+  type WorkBudget,
+} from './visual-lod-intersections'
 import {
   aggregateScanlines,
   buildScanCoords,
@@ -77,7 +82,8 @@ export function faceStats(
   clipBox?: THREE.Box3,
   checkEnclosed = false,
   topoCache?: Map<THREE.BufferGeometry, MeshTopology>,
-  deadlineMs?: number,
+  workBudget?: WorkBudget,
+  exemptPolePolys?: readonly (readonly Vec3Tuple[])[],
 ): { cov: number; gapFrac: number; encFrac: number } {
   let minU = Infinity
   let maxU = -Infinity
@@ -108,31 +114,24 @@ export function faceStats(
   if (spanU <= 1e-6 || spanV <= 1e-6) return { cov: 1, gapFrac: 0, encFrac: 0 }
 
   // Include only flush/intersecting solids in the bounds slab so detached backing cannot hide oblique paths.
-  if (deadlineMs && performance.now() > deadlineMs) return { cov: 0, gapFrac: 1, encFrac: 1 }
+  if (consumeWork(workBudget, 0, true)) return { cov: 0, gapFrac: 1, encFrac: 1 }
   const padN =
     coverMeshes === boundsMeshes ? Infinity : Math.max(1e-4, 1e-5 * Math.max(spanU, spanV, spanN))
   const clipCoverToBox = Boolean(clipBox && coverMeshes === boundsMeshes)
   const trisUV: number[] = []
   const trisVU: number[] = []
-  let triSeen = 0
-  let timedOut = false
-  forEachDrawnTriangle(coverMeshes, (a, b, c) => {
-    if (deadlineMs && (++triSeen & 4095) === 0 && performance.now() > deadlineMs) {
-      timedOut = true
-      return true
-    }
-    if (clipCoverToBox && clipBox && !triangleOverlapsBox(a, b, c, clipBox)) return false
+  const pushProjectedSlab = (pa: THREE.Vector3, pb: THREE.Vector3, pc: THREE.Vector3) => {
     const parts =
       padN < Infinity
-        ? clipTriToSlab(a, b, c, nAxis, minN - padN, maxN + padN)
-        : [[a, b, c] as const]
-    for (const [pa, pb, pc] of parts) {
-      const u0 = pa.dot(uAxis),
-        v0 = pa.dot(vAxis)
-      const u1 = pb.dot(uAxis),
-        v1 = pb.dot(vAxis)
-      const u2 = pc.dot(uAxis),
-        v2 = pc.dot(vAxis)
+        ? clipTriToSlab(pa, pb, pc, nAxis, minN - padN, maxN + padN)
+        : ([[pa, pb, pc]] as const)
+    for (const [ta, tb, tc] of parts) {
+      const u0 = ta.dot(uAxis),
+        v0 = ta.dot(vAxis),
+        u1 = tb.dot(uAxis),
+        v1 = tb.dot(vAxis),
+        u2 = tc.dot(uAxis),
+        v2 = tc.dot(vAxis)
       if (
         Math.max(u0, u1, u2) < minU ||
         Math.min(u0, u1, u2) > maxU ||
@@ -145,10 +144,43 @@ export function faceStats(
       trisUV.push(u0, v0, u1, v1, u2, v2)
       trisVU.push(v0, u0, v1, u1, v2, u2)
     }
+  }
+  let triSeen = 0
+  let timedOut = false
+  forEachDrawnTriangle(coverMeshes, (a, b, c) => {
+    triSeen++
+    if ((triSeen & 4095) === 0 && consumeWork(workBudget, 4096 * 8, true)) {
+      timedOut = true
+      return true
+    }
+    if (clipCoverToBox && clipBox && !triangleOverlapsBox(a, b, c, clipBox)) return false
+    pushProjectedSlab(a, b, c)
     return false
   })
-  if (timedOut || (deadlineMs && performance.now() > deadlineMs)) {
+  if (timedOut || consumeWork(workBudget, (triSeen & 4095) * 8, true)) {
     return { cov: 0, gapFrac: 1, encFrac: 1 }
+  }
+  if (exemptPolePolys?.length) {
+    const cVec = new THREE.Vector3(),
+      va = new THREE.Vector3(),
+      vb = new THREE.Vector3()
+    for (const poly of exemptPolePolys) {
+      if (poly.length < 3) continue
+      let cx = 0,
+        cy = 0,
+        cz = 0
+      for (const [px, py, pz] of poly) {
+        cx += px
+        cy += py
+        cz += pz
+      }
+      cVec.set(cx / poly.length, cy / poly.length, cz / poly.length)
+      for (let i = 0; i < poly.length; i++) {
+        const [ax, ay, az] = poly[i]!
+        const [bx, by, bz] = poly[(i + 1) % poly.length]!
+        pushProjectedSlab(cVec, va.set(ax, ay, az), vb.set(bx, by, bz))
+      }
+    }
   }
 
   const { featU, featV } = collectFeatureScanCoords(
@@ -180,16 +212,16 @@ export function faceStats(
         featU,
         featV,
         4096,
-        deadlineMs,
+        workBudget,
       ))
   ) {
     return { cov: 0, gapFrac: 1, encFrac: 1 }
   }
   const hCoords = buildScanCoords(trisUV, minV, maxV, featV)
   const vCoords = buildScanCoords(trisVU, minU, maxU, featU)
-  const hMerged = evalScanlines(trisUV, minU, maxU, minV, maxV, hCoords.lines, deadlineMs)
+  const hMerged = evalScanlines(trisUV, minU, maxU, minV, maxV, hCoords.lines, workBudget)
   if (!hMerged) return { cov: 0, gapFrac: 1, encFrac: 1 }
-  const vMerged = evalScanlines(trisVU, minV, maxV, minU, maxU, vCoords.lines, deadlineMs)
+  const vMerged = evalScanlines(trisVU, minV, maxV, minU, maxU, vCoords.lines, workBudget)
   if (!vMerged) return { cov: 0, gapFrac: 1, encFrac: 1 }
   const minGap = 0.001
   const hStats = aggregateScanlines(
@@ -197,21 +229,25 @@ export function faceStats(
     hCoords.weights,
     hMerged,
     trisUV,
-    spanU,
+    minU,
+    maxU,
     minGap,
     checkEnclosed,
-    deadlineMs,
+    workBudget,
   )
+  if (workBudget?.exhausted) return { cov: 0, gapFrac: 1, encFrac: 1 }
   const vStats = aggregateScanlines(
     vCoords.lines,
     vCoords.weights,
     vMerged,
     trisVU,
-    spanV,
+    minV,
+    maxV,
     minGap,
     checkEnclosed,
-    deadlineMs,
+    workBudget,
   )
+  if (workBudget?.exhausted) return { cov: 0, gapFrac: 1, encFrac: 1 }
 
   return {
     cov: Math.min(hStats.cov, vStats.cov),
@@ -228,7 +264,7 @@ export function thinCovered(
   coverMeshes: readonly THREE.Mesh[],
   clipBox?: THREE.Box3,
   topoCache?: Map<THREE.BufferGeometry, MeshTopology>,
-  deadlineMs?: number,
+  workBudget?: WorkBudget,
 ): boolean {
   const stats = faceStats(
     uAxis,
@@ -239,7 +275,7 @@ export function thinCovered(
     clipBox,
     true,
     topoCache,
-    deadlineMs,
+    workBudget,
   )
   return stats.cov >= THIN_MIN_COV && stats.gapFrac < THIN_MAX_GAP && stats.encFrac === 0
 }
@@ -248,7 +284,8 @@ export function countMeshEnclosedOpenings(
   compMesh: THREE.Mesh,
   axes: readonly EigenAxis[],
   thin: boolean,
-): { maxEnclosed: number; faceEnclosed: number[] } {
+  workBudget?: WorkBudget,
+): { maxEnclosed: number; faceEnclosed: number[]; timedOut: boolean } {
   const pairs: readonly [number, number][] = thin
     ? [[2, 1]]
     : [
@@ -280,7 +317,9 @@ export function countMeshEnclosedOpenings(
       false,
       featV,
       true,
+      workBudget,
     )
+    if (h.timedOut) return { maxEnclosed: 0, faceEnclosed, timedOut: true }
     const v = faceOpeningSealedRatio(
       proj.vu,
       [],
@@ -292,12 +331,14 @@ export function countMeshEnclosedOpenings(
       false,
       featU,
       true,
+      workBudget,
     )
+    if (v.timedOut) return { maxEnclosed: 0, faceEnclosed, timedOut: true }
     const enclosed = Math.max(h.enclosedOpenCompCount, v.enclosedOpenCompCount)
     faceEnclosed.push(enclosed)
     if (enclosed > maxEnclosed) maxEnclosed = enclosed
   }
-  return { maxEnclosed, faceEnclosed }
+  return { maxEnclosed, faceEnclosed, timedOut: false }
 }
 
 /** Reject solid backing unless a 3D cross-section plane physically seals every interior tunnel against flush or straddling backing solids. */
@@ -306,13 +347,19 @@ export function isGenusComponentBacked(
   compGenus: number,
   solidBackingMeshes: readonly THREE.Mesh[],
   topoCache: Map<THREE.BufferGeometry, MeshTopology>,
+  workBudget?: WorkBudget,
 ): boolean {
   if (!solidBackingMeshes.length) return false
   const axes = principalAxes([compMesh])
   if (!axes) return true
   const thin = isThinAxes(axes)
-  const { maxEnclosed, faceEnclosed } = countMeshEnclosedOpenings(compMesh, axes, thin)
-  if (maxEnclosed < compGenus) return false
+  const { maxEnclosed, faceEnclosed, timedOut } = countMeshEnclosedOpenings(
+    compMesh,
+    axes,
+    thin,
+    workBudget,
+  )
+  if (timedOut || maxEnclosed < compGenus) return false
 
   const combined = [compMesh, ...solidBackingMeshes]
   if (thin) {
@@ -340,8 +387,18 @@ export function isGenusComponentBacked(
         return false
       }
     } else {
-      const stats = faceStats(uAxis, vAxis, nAxis, [compMesh], combined, undefined, true, topoCache)
-      if (stats.cov < SOLID_MIN_COV || stats.encFrac >= SOLID_MAX_ENC) return false
+      const stats = faceStats(
+        uAxis,
+        vAxis,
+        nAxis,
+        [compMesh],
+        combined,
+        undefined,
+        true,
+        topoCache,
+        workBudget,
+      )
+      if (stats.cov < SOLID_MIN_COV || stats.encFrac > SOLID_MAX_ENC) return false
     }
   }
   return true

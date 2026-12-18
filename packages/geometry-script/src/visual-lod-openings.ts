@@ -11,15 +11,17 @@ import {
   meshRepresentativeMatrices,
   triangleOverlapsBox,
 } from './visual-lod-axes'
+import { preservesSolidComponents } from './visual-lod-components'
 import {
   collectProjectedTris,
   isGenusComponentBacked,
   meshBoundaryStats,
   type WorldTopoBudget,
 } from './visual-lod-coverage'
+import { consumeWork, createWorkBudget, type WorkBudget } from './visual-lod-intersections'
 import { buildComponentMesh, preservesTopologicalOpenings } from './visual-lod-raycheck'
 import { collectLocalFeatureScanCoords, faceOpeningSealedRatio } from './visual-lod-scanlines'
-import { extractMeshTopology, type MeshTopology } from './visual-lod-topology'
+import { drawRangeWindow, extractMeshTopology, type MeshTopology } from './visual-lod-topology'
 
 function projectTransformedPair(
   srcGeo: THREE.BufferGeometry,
@@ -66,6 +68,7 @@ function checkProjectedOpenings(
   checkAggRatio: boolean,
   trackEnclosed: boolean,
   clipBox?: THREE.Box3,
+  workBudget?: WorkBudget,
 ): { ok: boolean; maxEnclosed: number } {
   const pairs: readonly [number, number][] = thin
     ? [[2, 1]]
@@ -76,17 +79,21 @@ function checkProjectedOpenings(
       ]
   let maxEnclosed = 0
   for (const [iu, iv] of pairs) {
+    if (consumeWork(workBudget, 0, true)) return { ok: false, maxEnclosed }
     const uAxis = axes[iu]!.axis
     const vAxis = axes[iv]!.axis
     const proj = projectTransformedPair(srcGeo, candGeo, matrix, uAxis, vAxis, clipBox)
     if (!proj) continue
+    if (consumeWork(workBudget, ((proj.srcUV.length + proj.candUV.length) / 6) * 20, true)) {
+      return { ok: false, maxEnclosed }
+    }
     const minGap = 0.001
     const { featU, featV } = collectLocalFeatureScanCoords(uAxis, vAxis, srcTopo, clipBox)
     for (const [sTris, cTris, minA, maxA, minB, maxB, events] of [
       [proj.srcUV, proj.candUV, proj.minU, proj.maxU, proj.minV, proj.maxV, featV],
       [proj.srcVU, proj.candVU, proj.minV, proj.maxV, proj.minU, proj.maxU, featU],
     ] as const) {
-      const { srcOpen, sealedRatio, sealedCompCount, enclosedOpenCompCount } =
+      const { srcOpen, sealedRatio, sealedCompCount, enclosedOpenCompCount, timedOut } =
         faceOpeningSealedRatio(
           sTris,
           cTris,
@@ -98,8 +105,13 @@ function checkProjectedOpenings(
           !thin,
           events,
           trackEnclosed,
+          workBudget,
         )
-      if ((checkAggRatio && srcOpen >= 0.001 && sealedRatio > 0.18) || sealedCompCount > 0) {
+      if (
+        timedOut ||
+        (checkAggRatio && srcOpen >= 0.001 && sealedRatio > 0.18) ||
+        sealedCompCount > 0
+      ) {
         return { ok: false, maxEnclosed }
       }
       if (enclosedOpenCompCount > maxEnclosed) maxEnclosed = enclosedOpenCompCount
@@ -108,146 +120,17 @@ function checkProjectedOpenings(
   return { ok: true, maxEnclosed }
 }
 
-type CompEntry = {
-  minX: number
-  maxX: number
-  minY: number
-  maxY: number
-  minZ: number
-  maxZ: number
-  need: number
-  seen: Set<string>
-}
-
-function preservesSolidComponents(
-  srcTopo: MeshTopology,
-  candGeo: THREE.BufferGeometry,
-  matrix: THREE.Matrix4,
-): boolean {
-  const eps = 1e-5
-  const qEps = Math.max(1e-7, 1e-6 * srcTopo.diag)
-  const ptKey = (p: THREE.Vector3) =>
-    `${Math.round(p.x / qEps)},${Math.round(p.y / qEps)},${Math.round(p.z / qEps)}`
-  const comps: CompEntry[] = []
-  for (const comp of srcTopo.components) {
-    if (comp.triCount < 4) continue
-    if (Math.hypot(comp.maxX - comp.minX, comp.maxY - comp.minY, comp.maxZ - comp.minZ) < 0.002) {
-      continue
-    }
-    comps.push({
-      minX: comp.minX - eps,
-      maxX: comp.maxX + eps,
-      minY: comp.minY - eps,
-      maxY: comp.maxY + eps,
-      minZ: comp.minZ - eps,
-      maxZ: comp.maxZ + eps,
-      need: comp.closed ? 4 : 1,
-      seen: new Set(),
-    })
-  }
-  if (!comps.length) return true
-  if (comps.length > 4096) return false
-
-  let activeCount = comps.length
-  const useGrid = comps.length > 64
-  const cellSize = Math.max(0.02, Math.min(2.0, 0.05 * srcTopo.diag))
-  const large: CompEntry[] = useGrid ? [] : comps
-  const buckets = useGrid ? new Map<string, CompEntry[]>() : null
-  if (buckets) {
-    for (const c of comps) {
-      if (
-        c.maxX - c.minX > 2 * cellSize ||
-        c.maxY - c.minY > 2 * cellSize ||
-        c.maxZ - c.minZ > 2 * cellSize
-      ) {
-        large.push(c)
-        continue
-      }
-      const x0 = Math.floor(c.minX / cellSize),
-        x1 = Math.floor(c.maxX / cellSize)
-      const y0 = Math.floor(c.minY / cellSize),
-        y1 = Math.floor(c.maxY / cellSize)
-      const z0 = Math.floor(c.minZ / cellSize),
-        z1 = Math.floor(c.maxZ / cellSize)
-      for (let ix = x0; ix <= x1; ix++) {
-        for (let iy = y0; iy <= y1; iy++) {
-          for (let iz = z0; iz <= z1; iz++) {
-            const key = `${ix},${iy},${iz}`
-            let list = buckets.get(key)
-            if (!list) {
-              list = []
-              buckets.set(key, list)
-            }
-            list.push(c)
-          }
-        }
-      }
-    }
-  }
-
-  forEachTransformedDrawnTriangle(candGeo, matrix, (a, b, c) => {
-    const cx = (a.x + b.x + c.x) / 3
-    const cy = (a.y + b.y + c.y) / 3
-    const cz = (a.z + b.z + c.z) / 3
-    let triKey: string | undefined
-    let degenerate = false
-    const checkList = (list: CompEntry[] | undefined): boolean => {
-      if (!list) return false
-      for (let i = list.length - 1; i >= 0; i--) {
-        const r = list[i]!
-        if (r.need <= 0) {
-          list[i] = list[list.length - 1]!
-          list.pop()
-          continue
-        }
-        if (
-          cx < r.minX ||
-          cx > r.maxX ||
-          cy < r.minY ||
-          cy > r.maxY ||
-          cz < r.minZ ||
-          cz > r.maxZ
-        ) {
-          continue
-        }
-        if (!triKey) {
-          const ks = [ptKey(a), ptKey(b), ptKey(c)].sort()
-          if (ks[0] === ks[1] || ks[1] === ks[2]) {
-            degenerate = true
-            return false
-          }
-          triKey = `${ks[0]}|${ks[1]}|${ks[2]}`
-        }
-        if (r.seen.has(triKey)) continue
-        r.seen.add(triKey)
-        if (--r.need <= 0) {
-          activeCount--
-          list[i] = list[list.length - 1]!
-          list.pop()
-          if (activeCount <= 0) return true
-        }
-      }
-      return false
-    }
-    if (checkList(large) || degenerate || activeCount <= 0) return activeCount <= 0
-    if (buckets) {
-      const key = `${Math.floor(cx / cellSize)},${Math.floor(cy / cellSize)},${Math.floor(cz / cellSize)}`
-      checkList(buckets.get(key))
-    }
-    return activeCount <= 0
-  })
-  return activeCount === 0
-}
-
 type SceneOpeningBudget = {
   lastMs: number
+  cumulativeOps: number
   cumulativeMs: number
   multiRepCount: number
   multiRepMeshes: WeakSet<THREE.Mesh>
 }
 
 const SCENE_OPENING_BUDGETS = new WeakMap<THREE.Object3D, SceneOpeningBudget>()
-const SCENE_OPENING_TIME_MS = 800
+const SCENE_OPENING_MAX_OPS = 20_000_000
+const SCENE_OPENING_TIME_MS = 1_500
 
 function rootAncestor(obj: THREE.Object3D): THREE.Object3D {
   let cur = obj
@@ -261,6 +144,7 @@ function getSceneOpeningBudget(source: THREE.Mesh, now: number): SceneOpeningBud
   if (!budget || now - budget.lastMs > 5000) {
     budget = {
       lastMs: now,
+      cumulativeOps: 0,
       cumulativeMs: 0,
       multiRepCount: 0,
       multiRepMeshes: new WeakSet(),
@@ -278,7 +162,12 @@ export function preservesMeshOpenings(
 ): boolean {
   const callT0 = performance.now()
   const budget = getSceneOpeningBudget(source, callT0)
-  if (budget.cumulativeMs >= SCENE_OPENING_TIME_MS) return false
+  if (
+    budget.cumulativeOps >= SCENE_OPENING_MAX_OPS ||
+    budget.cumulativeMs >= SCENE_OPENING_TIME_MS
+  ) {
+    return false
+  }
   const reps = meshRepresentativeMatrices(source)
   if (!reps) return false
   if (reps.length > 1 && !budget.multiRepMeshes.has(source)) {
@@ -286,20 +175,32 @@ export function preservesMeshOpenings(
     budget.multiRepMeshes.add(source)
     budget.multiRepCount += reps.length
   }
+  const workBudget = createWorkBudget(
+    Math.max(0, SCENE_OPENING_MAX_OPS - budget.cumulativeOps),
+    Math.max(0, SCENE_OPENING_TIME_MS - budget.cumulativeMs),
+  )
   try {
     for (let ri = 0; ri < reps.length; ri++) {
-      if (budget.cumulativeMs + (performance.now() - callT0) >= SCENE_OPENING_TIME_MS) {
-        return false
-      }
+      if (consumeWork(workBudget, 0, true)) return false
       const matrix = reps[ri]!
       const axes = computePrincipalAxes((v) =>
         forEachTransformedDrawnTriangle(sourceGeometry, matrix, v),
       )
       if (!axes) continue
       const thin = isThinAxes(axes)
+      const rawSrcRange = drawRangeWindow(sourceGeometry)
+      const rawSrcTris = Math.floor((rawSrcRange.end - rawSrcRange.start) / 3)
+      if (consumeWork(workBudget, rawSrcTris * 200, true)) return false
       const srcTopo = extractMeshTopology(sourceGeometry, matrix)
       if (
-        !preservesTopologicalOpenings(sourceGeometry, candidate.geometry, matrix, srcTopo, false)
+        !preservesTopologicalOpenings(
+          sourceGeometry,
+          candidate.geometry,
+          matrix,
+          srcTopo,
+          false,
+          workBudget,
+        )
       ) {
         return false
       }
@@ -313,22 +214,40 @@ export function preservesMeshOpenings(
         thin,
         true,
         singleGenus,
+        undefined,
+        workBudget,
       )
       if (!globalCheck.ok) return false
       if (singleGenus && (!thin || globalCheck.maxEnclosed < srcTopo.manifoldGenus)) {
         if (
-          !preservesTopologicalOpenings(sourceGeometry, candidate.geometry, matrix, srcTopo, true)
+          !preservesTopologicalOpenings(
+            sourceGeometry,
+            candidate.geometry,
+            matrix,
+            srcTopo,
+            true,
+            workBudget,
+          )
         ) {
           return false
         }
       }
       if (srcTopo.components.length >= 2) {
-        if (!preservesSolidComponents(srcTopo, candidate.geometry, matrix)) return false
+        if (!preservesSolidComponents(srcTopo, candidate.geometry, matrix, workBudget)) {
+          return false
+        }
         const scanAll = srcTopo.components.length <= 64
         const genusCount = scanAll ? 0 : srcTopo.components.filter((c) => c.genus >= 1).length
         if (!scanAll && genusCount > 256) {
           if (
-            !preservesTopologicalOpenings(sourceGeometry, candidate.geometry, matrix, srcTopo, true)
+            !preservesTopologicalOpenings(
+              sourceGeometry,
+              candidate.geometry,
+              matrix,
+              srcTopo,
+              true,
+              workBudget,
+            )
           ) {
             return false
           }
@@ -338,9 +257,11 @@ export function preservesMeshOpenings(
           const emptyCache = new Map<THREE.BufferGeometry, MeshTopology>()
           const compBox = new THREE.Box3()
           const pad = Math.min(1e-3, 1e-3 * srcTopo.diag)
+          const srcTriCost = srcTopo.dedupTris.length / 3
           for (let ci = 0; ci < srcTopo.components.length; ci++) {
             const comp = srcTopo.components[ci]!
             if (comp.triCount < 4 || (!scanAll && comp.genus < 1)) continue
+            if (consumeWork(workBudget, srcTriCost, true)) return false
             compBox.min.set(comp.minX - pad, comp.minY - pad, comp.minZ - pad)
             compBox.max.set(comp.maxX + pad, comp.maxY + pad, comp.maxZ + pad)
             const cAxes = computePrincipalAxes((v) =>
@@ -359,6 +280,7 @@ export function preservesMeshOpenings(
               false,
               comp.genus >= 1,
               compBox,
+              workBudget,
             )
             if (!compCheck.ok) return false
             if (comp.genus >= 1 && compCheck.maxEnclosed < comp.genus && !hasHiddenGenus) {
@@ -374,7 +296,7 @@ export function preservesMeshOpenings(
               if (
                 !compMesh ||
                 !solidMesh ||
-                !isGenusComponentBacked(compMesh, comp.genus, [solidMesh], emptyCache)
+                !isGenusComponentBacked(compMesh, comp.genus, [solidMesh], emptyCache, workBudget)
               ) {
                 hasHiddenGenus = true
               }
@@ -382,7 +304,14 @@ export function preservesMeshOpenings(
           }
           if (
             hasHiddenGenus &&
-            !preservesTopologicalOpenings(sourceGeometry, candidate.geometry, matrix, srcTopo, true)
+            !preservesTopologicalOpenings(
+              sourceGeometry,
+              candidate.geometry,
+              matrix,
+              srcTopo,
+              true,
+              workBudget,
+            )
           ) {
             return false
           }
@@ -392,6 +321,7 @@ export function preservesMeshOpenings(
     return true
   } finally {
     const end = performance.now()
+    budget.cumulativeOps += workBudget.ops
     budget.cumulativeMs += end - callT0
     budget.lastMs = end
   }
@@ -470,7 +400,7 @@ export function enforceStitchedOpenings(entries: readonly MidOpeningEntry[]): vo
   const worldBudget: WorldTopoBudget = {
     used: 0,
     limit: MAX_OPENING_REPS,
-    deadlineMs: performance.now() + 400,
+    deadlineMs: performance.now() + 600,
   }
   const openEntries: {
     entry: MidOpeningEntry
@@ -524,7 +454,7 @@ export function preservesStitchedOpenings(
   const worldBudget: WorldTopoBudget = {
     used: 0,
     limit: MAX_OPENING_REPS,
-    deadlineMs: performance.now() + 400,
+    deadlineMs: performance.now() + 600,
   }
   const openIdx: {
     idx: number

@@ -2,6 +2,32 @@ import type * as THREE from 'three'
 
 export type Vec3Tuple = [number, number, number]
 
+export type WorkBudget = {
+  ops: number
+  maxOps: number
+  deadlineMs: number
+  exhausted: boolean
+}
+
+export function createWorkBudget(maxOps: number, timeoutMs: number): WorkBudget {
+  return { ops: 0, maxOps, deadlineMs: performance.now() + timeoutMs, exhausted: false }
+}
+
+export function consumeWork(
+  budget: WorkBudget | undefined,
+  delta: number,
+  checkClock = false,
+): boolean {
+  if (!budget) return false
+  if (budget.exhausted) return true
+  budget.ops += delta
+  if (budget.ops > budget.maxOps || (checkClock && performance.now() > budget.deadlineMs)) {
+    budget.exhausted = true
+    return true
+  }
+  return false
+}
+
 type Seg2D = {
   u0: number
   v0: number
@@ -109,7 +135,7 @@ export function append2DSegmentIntersections(
   featU: number[],
   featV: number[],
   maxSegs = 4096,
-  deadlineMs?: number,
+  workBudget?: WorkBudget,
 ): boolean {
   const span = Math.max(maxU - minU, maxV - minV, 1e-6)
   const qEps = Math.min(1e-6, 1e-7 * span)
@@ -137,8 +163,13 @@ export function append2DSegmentIntersections(
     rec.count += forward ? 1 : -1
   }
 
+  let pendingTriOps = 0
   for (let t = 0, triIdx = 0; t < trisUV.length; t += 6, triIdx++) {
-    if (deadlineMs && (triIdx & 4095) === 0 && performance.now() > deadlineMs) return false
+    pendingTriOps++
+    if ((triIdx & 4095) === 0 && pendingTriOps > 0) {
+      if (consumeWork(workBudget, pendingTriOps, true)) return false
+      pendingTriOps = 0
+    }
     const u0 = trisUV[t]!
     const v0 = trisUV[t + 1]!
     let u1 = trisUV[t + 2]!
@@ -170,6 +201,7 @@ export function append2DSegmentIntersections(
     addHalfEdge(u1, v1, k1, u2, v2, k2)
     addHalfEdge(u2, v2, k2, u0, v0, k0)
   }
+  if (pendingTriOps > 0 && consumeWork(workBudget, pendingTriOps, true)) return false
 
   const seenSegs = new Set<string>()
   let segs: Seg2D[] = []
@@ -216,6 +248,7 @@ export function append2DSegmentIntersections(
   const paramEps = 1e-6
   const maxPairs = 250_000
   let pairChecks = 0
+  let pendingPairOps = 0
 
   for (let i = 0; i < segs.length; i++) {
     const a = segs[i]!
@@ -228,7 +261,11 @@ export function append2DSegmentIntersections(
       if (b.minU > a.maxU + cTol) break
       if (a.maxV < b.minV - cTol || a.minV > b.maxV + cTol) continue
       if (++pairChecks > maxPairs) return false
-      if (deadlineMs && (pairChecks & 4095) === 0 && performance.now() > deadlineMs) return false
+      pendingPairOps++
+      if ((pairChecks & 4095) === 0) {
+        if (consumeWork(workBudget, pendingPairOps, true)) return false
+        pendingPairOps = 0
+      }
       const d2u = b.u1 - b.u0
       const d2v = b.v1 - b.v0
       const l2 = Math.hypot(d2u, d2v)
@@ -249,6 +286,7 @@ export function append2DSegmentIntersections(
       }
     }
   }
+  if (pendingPairOps > 0 && consumeWork(workBudget, pendingPairOps, true)) return false
   return true
 }
 
@@ -333,4 +371,92 @@ export function apertureOverlapBox(
     Math.max(minV, v0 - pad),
     Math.min(maxV, v1 + pad),
   ]
+}
+
+function ptInTri2D(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+): boolean {
+  const c0 = (bx - ax) * (py - ay) - (by - ay) * (px - ax)
+  const c1 = (cx - bx) * (py - by) - (cy - by) * (px - bx)
+  const c2 = (ax - cx) * (py - cy) - (ay - cy) * (px - cx)
+  return (
+    (c0 >= -1e-12 && c1 >= -1e-12 && c2 >= -1e-12) || (c0 <= 1e-12 && c1 <= 1e-12 && c2 <= 1e-12)
+  )
+}
+
+function segsCross2D(
+  p0x: number,
+  p0y: number,
+  p1x: number,
+  p1y: number,
+  q0x: number,
+  q0y: number,
+  q1x: number,
+  q1y: number,
+): boolean {
+  const d1x = p1x - p0x,
+    d1y = p1y - p0y
+  const d2x = q1x - q0x,
+    d2y = q1y - q0y
+  const denom = d1x * d2y - d1y * d2x
+  const rx = q0x - p0x,
+    ry = q0y - p0y
+  if (Math.abs(denom) <= 1e-14) {
+    if (Math.abs(rx * d1y - ry * d1x) > 1e-12 * Math.hypot(d1x, d1y)) return false
+    return (
+      Math.max(p0x, p1x) >= Math.min(q0x, q1x) - 1e-12 &&
+      Math.min(p0x, p1x) <= Math.max(q0x, q1x) + 1e-12 &&
+      Math.max(p0y, p1y) >= Math.min(q0y, q1y) - 1e-12 &&
+      Math.min(p0y, p1y) <= Math.max(q0y, q1y) + 1e-12
+    )
+  }
+  const t = (rx * d2y - ry * d2x) / denom
+  const s = (rx * d1y - ry * d1x) / denom
+  return t >= -1e-9 && t <= 1 + 1e-9 && s >= -1e-9 && s <= 1 + 1e-9
+}
+
+export function segmentFreeOf2DTris(
+  a0: number,
+  b0: number,
+  a1: number,
+  b1: number,
+  tris: readonly number[],
+): boolean {
+  const sMinA = Math.min(a0, a1) - 1e-9
+  const sMaxA = Math.max(a0, a1) + 1e-9
+  const sMinB = Math.min(b0, b1) - 1e-9
+  const sMaxB = Math.max(b0, b1) + 1e-9
+  for (let t = 0; t < tris.length; t += 6) {
+    const x0 = tris[t]!,
+      y0 = tris[t + 1]!
+    const x1 = tris[t + 2]!,
+      y1 = tris[t + 3]!
+    const x2 = tris[t + 4]!,
+      y2 = tris[t + 5]!
+    if (
+      Math.max(x0, x1, x2) < sMinA ||
+      Math.min(x0, x1, x2) > sMaxA ||
+      Math.max(y0, y1, y2) < sMinB ||
+      Math.min(y0, y1, y2) > sMaxB
+    ) {
+      continue
+    }
+    if (
+      ptInTri2D(a0, b0, x0, y0, x1, y1, x2, y2) ||
+      ptInTri2D(a1, b1, x0, y0, x1, y1, x2, y2) ||
+      segsCross2D(a0, b0, a1, b1, x0, y0, x1, y1) ||
+      segsCross2D(a0, b0, a1, b1, x1, y1, x2, y2) ||
+      segsCross2D(a0, b0, a1, b1, x2, y2, x0, y0)
+    ) {
+      return false
+    }
+  }
+  return true
 }

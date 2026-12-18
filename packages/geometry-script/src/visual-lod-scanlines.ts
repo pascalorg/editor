@@ -1,101 +1,8 @@
-import * as THREE from 'three'
-import { getCachedTopology, type MeshTopology } from './visual-lod-topology'
+import { consumeWork, segmentFreeOf2DTris, type WorkBudget } from './visual-lod-intersections'
+
+export { collectFeatureScanCoords, collectLocalFeatureScanCoords } from './visual-lod-axes'
 
 const PHI = 0.6180339887498949
-
-export function collectFeatureScanCoords(
-  coverMeshes: readonly THREE.Mesh[],
-  uAxis: THREE.Vector3,
-  vAxis: THREE.Vector3,
-  nAxis: THREE.Vector3,
-  minU: number,
-  maxU: number,
-  minV: number,
-  maxV: number,
-  minN: number,
-  maxN: number,
-  padN: number,
-  clipBox?: THREE.Box3,
-  topoCache?: Map<THREE.BufferGeometry, MeshTopology>,
-): { featU: number[]; featV: number[] } {
-  const featU: number[] = []
-  const featV: number[] = []
-  const eps = 1e-4
-  const pt = new THREE.Vector3()
-  const instance = new THREE.Matrix4()
-  const world = new THREE.Matrix4()
-  for (const mesh of coverMeshes) {
-    const topo = getCachedTopology(mesh.geometry, topoCache)
-    if (!topo.featureVertexIds.length) continue
-    const instanced = mesh as THREE.InstancedMesh
-    const instances = instanced.isInstancedMesh ? instanced.count : 1
-    for (let k = 0; k < instances; k++) {
-      if (instanced.isInstancedMesh) {
-        instanced.getMatrixAt(k, instance)
-        world.multiplyMatrices(mesh.matrixWorld, instance)
-      } else {
-        world.copy(mesh.matrixWorld)
-      }
-      for (let i = 0; i < topo.featureVertexIds.length; i++) {
-        const vi = topo.featureVertexIds[i]!
-        pt.set(topo.coords[3 * vi]!, topo.coords[3 * vi + 1]!, topo.coords[3 * vi + 2]!)
-        pt.applyMatrix4(world)
-        if (
-          clipBox &&
-          (pt.x < clipBox.min.x - eps ||
-            pt.x > clipBox.max.x + eps ||
-            pt.y < clipBox.min.y - eps ||
-            pt.y > clipBox.max.y + eps ||
-            pt.z < clipBox.min.z - eps ||
-            pt.z > clipBox.max.z + eps)
-        ) {
-          continue
-        }
-        if (padN < Infinity) {
-          const n = pt.dot(nAxis)
-          if (n < minN - padN || n > maxN + padN) continue
-        }
-        const u = pt.dot(uAxis)
-        const v = pt.dot(vAxis)
-        if (u < minU - eps || u > maxU + eps || v < minV - eps || v > maxV + eps) continue
-        featU.push(Math.min(maxU, Math.max(minU, u)))
-        featV.push(Math.min(maxV, Math.max(minV, v)))
-      }
-    }
-  }
-  return { featU, featV }
-}
-
-export function collectLocalFeatureScanCoords(
-  uAxis: THREE.Vector3,
-  vAxis: THREE.Vector3,
-  topo: MeshTopology,
-  clipBox?: THREE.Box3,
-): { featU: number[]; featV: number[] } {
-  const featU: number[] = []
-  const featV: number[] = []
-  const eps = 1e-4
-  for (let i = 0; i < topo.featureVertexIds.length; i++) {
-    const vi = topo.featureVertexIds[i]!
-    const x = topo.coords[3 * vi]!
-    const y = topo.coords[3 * vi + 1]!
-    const z = topo.coords[3 * vi + 2]!
-    if (
-      clipBox &&
-      (x < clipBox.min.x - eps ||
-        x > clipBox.max.x + eps ||
-        y < clipBox.min.y - eps ||
-        y > clipBox.max.y + eps ||
-        z < clipBox.min.z - eps ||
-        z > clipBox.max.z + eps)
-    ) {
-      continue
-    }
-    featU.push(x * uAxis.x + y * uAxis.y + z * uAxis.z)
-    featV.push(x * vAxis.x + y * vAxis.y + z * vAxis.z)
-  }
-  return { featU, featV }
-}
 
 export function triSpanAtLine(
   a0: number,
@@ -268,7 +175,7 @@ export function evalScanlines(
   minB: number,
   maxB: number,
   lines: Float64Array,
-  deadlineMs: number | undefined,
+  workBudget: WorkBudget | undefined,
 ): [number, number][][] | null
 export function evalScanlines(
   tris: readonly number[],
@@ -277,7 +184,7 @@ export function evalScanlines(
   minB: number,
   maxB: number,
   lines: Float64Array,
-  deadlineMs?: number,
+  workBudget?: WorkBudget,
 ): [number, number][][] | null {
   const spanA = maxA - minA
   const spanB = maxB - minB
@@ -297,8 +204,8 @@ export function evalScanlines(
     return lo
   }
 
+  let pendingOps = 0
   for (let t = 0; t < tris.length; t += 6) {
-    if (deadlineMs && t > 0 && t % 24576 === 0 && performance.now() > deadlineMs) return null
     const a0 = tris[t]!
     const b0 = tris[t + 1]!
     const a1 = tris[t + 2]!
@@ -307,18 +214,52 @@ export function evalScanlines(
     const b2 = tris[t + 5]!
     const tMinB = Math.min(b0, b1, b2)
     const tMaxB = Math.max(b0, b1, b2)
-    for (let k = lowerBound(tMinB - epsB); k < scanCount && lines[k]! <= tMaxB + epsB; k++) {
-      const [rawLo, rawHi] = triSpanAtLine(a0, b0, a1, b1, a2, b2, lines[k]!, epsB)
+    const k0 = lowerBound(tMinB - epsB)
+    let k = k0
+    for (; k < scanCount && lines[k]! <= tMaxB + epsB; k++) {
+      const lineB = lines[k]!
+      let rawLo = Infinity
+      let rawHi = -Infinity
+      for (let e = 0; e < 3; e++) {
+        const xa = e === 0 ? a0 : e === 1 ? a1 : a2
+        const ya = e === 0 ? b0 : e === 1 ? b1 : b2
+        const xb = e === 0 ? a1 : e === 1 ? a2 : a0
+        const yb = e === 0 ? b1 : e === 1 ? b2 : b0
+        if (Math.abs(ya - yb) <= epsB) {
+          if (Math.abs(ya - lineB) <= epsB) {
+            if (xa < rawLo) rawLo = xa
+            if (xa > rawHi) rawHi = xa
+            if (xb < rawLo) rawLo = xb
+            if (xb > rawHi) rawHi = xb
+          }
+        } else if ((ya - lineB) * (yb - lineB) <= 0) {
+          const x = xa + ((lineB - ya) / (yb - ya)) * (xb - xa)
+          if (x < rawLo) rawLo = x
+          if (x > rawHi) rawHi = x
+        }
+      }
       const lo = Math.max(minA, rawLo)
       const hi = Math.min(maxA, rawHi)
       if (hi > lo + minSegA) buckets[k]!.push(lo, hi)
     }
+    pendingOps += 1 + (k - k0)
+    if (pendingOps >= 4096) {
+      if (consumeWork(workBudget, pendingOps, true)) return null
+      pendingOps = 0
+    }
   }
+  if (pendingOps > 0 && consumeWork(workBudget, pendingOps, true)) return null
 
   const mergeEps = Math.min(2e-4, 1e-4 * spanA)
   const merged: [number, number][][] = []
+  let mergeOps = 0
   for (let k = 0; k < scanCount; k++) {
     const raw = buckets[k]!
+    mergeOps += 1 + (raw.length >> 1)
+    if ((k & 63) === 0 && mergeOps > 0) {
+      if (consumeWork(workBudget, mergeOps, true)) return null
+      mergeOps = 0
+    }
     if (!raw.length) {
       merged.push([])
       continue
@@ -338,6 +279,7 @@ export function evalScanlines(
     }
     merged.push(out)
   }
+  if (mergeOps > 0 && consumeWork(workBudget, mergeOps, true)) return null
   return merged
 }
 
@@ -346,38 +288,147 @@ export function aggregateScanlines(
   weights: Float64Array,
   merged: readonly (readonly [number, number][])[],
   tris: readonly number[],
-  span: number,
+  minA: number,
+  maxA: number,
   minGap: number,
   checkEnclosed: boolean,
-  deadlineMs?: number,
+  workBudget?: WorkBudget,
 ) {
+  const span = maxA - minA
+  if (span <= 1e-6) return { cov: 1, gap: 0, enc: 0 }
   const epsA = 1e-9 * span
+  const edgeEps = Math.min(1e-4, 1e-4 * span)
+  const minVoid = Math.min(1e-6, 1e-7 * span)
   let cov = 0
   let gap = 0
   let enc = 0
+
+  const parent: number[] = [0]
+  const find = (x: number): number => {
+    let cur = x
+    while (parent[cur] !== cur) {
+      parent[cur] = parent[parent[cur]!]!
+      cur = parent[cur]!
+    }
+    return cur
+  }
+  const unite = (a: number, b: number) => {
+    const ra = find(a)
+    const rb = find(b)
+    if (ra !== rb) parent[ra] = rb
+  }
+  const addNode = () => {
+    const id = parent.length
+    parent.push(id)
+    return id
+  }
+
+  const rows: { id: number; lo: number; hi: number }[][] = []
+  let prevRow: { id: number; lo: number; hi: number }[] = []
+  const interiorGaps: { id: number; contrib: number }[] = []
+
   for (let k = 0; k < merged.length; k++) {
-    if (deadlineMs && (k & 15) === 0 && performance.now() > deadlineMs) {
+    if ((k & 15) === 0 && consumeWork(workBudget, 16, true)) {
       return { cov: 0, gap: 1, enc: 1 }
     }
     const ivs = merged[k]!
     const lineCoord = lines[k]!
     const wLine = weights[k]!
     for (const [lo, hi] of ivs) cov += ((hi - lo) / span) * wLine
-    for (let j = 0; j + 1 < ivs.length; j++) {
-      const gLo = ivs[j]![1]
-      const gHi = ivs[j + 1]![0]
-      const w = gHi - gLo
-      if (w >= minGap) {
-        const gapContrib = (w / span) * wLine
-        gap += gapContrib
-        if (
-          checkEnclosed &&
-          enc < 0.002 &&
-          hasMaterialBothSides(tris, 0.5 * (gLo + gHi), lineCoord, epsA)
-        ) {
-          enc += gapContrib
-        }
+
+    const curRow: { id: number; lo: number; hi: number }[] = []
+    if (!checkEnclosed) {
+      for (let j = 0; j + 1 < ivs.length; j++) {
+        const w = ivs[j + 1]![0] - ivs[j]![1]
+        if (w >= minGap) gap += (w / span) * wLine
       }
+      continue
+    }
+
+    if (!ivs.length) {
+      const id = addNode()
+      unite(id, 0)
+      curRow.push({ id, lo: minA, hi: maxA })
+    } else {
+      if (ivs[0]![0] - minA > minVoid) {
+        const id = addNode()
+        unite(id, 0)
+        curRow.push({ id, lo: minA, hi: ivs[0]![0] })
+      }
+      for (let j = 0; j + 1 < ivs.length; j++) {
+        const gLo = ivs[j]![1]
+        const gHi = ivs[j + 1]![0]
+        const w = gHi - gLo
+        if (w >= minGap) gap += (w / span) * wLine
+        if (w <= minVoid) continue
+        const id = addNode()
+        curRow.push({ id, lo: gLo, hi: gHi })
+        if (
+          gLo <= minA + edgeEps ||
+          gHi >= maxA - edgeEps ||
+          ((k === 0 || k === merged.length - 1) &&
+            !hasMaterialBothSides(tris, 0.5 * (gLo + gHi), lineCoord, epsA))
+        ) {
+          unite(id, 0)
+        }
+        if (w >= minGap) interiorGaps.push({ id, contrib: (w / span) * wLine })
+      }
+      const tailLo = ivs[ivs.length - 1]![1]
+      if (maxA - tailLo > minVoid) {
+        const id = addNode()
+        unite(id, 0)
+        curRow.push({ id, lo: tailLo, hi: maxA })
+      }
+    }
+
+    for (const g of curRow) {
+      for (const pg of prevRow) {
+        if (Math.min(g.hi, pg.hi) >= Math.max(g.lo, pg.lo) - edgeEps) unite(g.id, pg.id)
+      }
+    }
+    rows.push(curRow)
+    prevRow = curRow
+  }
+
+  if (checkEnclosed) {
+    const extRoot = find(0)
+    if (interiorGaps.some((g) => find(g.id) !== extRoot)) {
+      const triOps = tris.length / 6
+      for (let pass = 0; pass < 4; pass++) {
+        let changed = false
+        const fwd = pass % 2 === 0
+        for (let step = 0; step < rows.length; step++) {
+          const k = fwd ? step : rows.length - 1 - step
+          const row = rows[k]!
+          for (const g of row) {
+            if (find(g.id) === find(0)) continue
+            const gMid = 0.5 * (g.lo + g.hi)
+            for (const nk of [k - 1, k + 1]) {
+              if (nk < 0 || nk >= rows.length) continue
+              const nRow = rows[nk]!
+              for (const ng of nRow) {
+                if (find(ng.id) !== find(0)) continue
+                const inset = 0.1 * (ng.hi - ng.lo)
+                const tA = Math.min(ng.hi - inset, Math.max(ng.lo + inset, gMid))
+                if (Math.abs(tA - gMid) > 16 * Math.abs(lines[nk]! - lines[k]!) + 0.05 * span)
+                  continue
+                if (consumeWork(workBudget, triOps, true)) return { cov: 0, gap: 1, enc: 1 }
+                if (segmentFreeOf2DTris(gMid, lines[k]!, tA, lines[nk]!, tris)) {
+                  unite(g.id, 0)
+                  changed = true
+                  break
+                }
+              }
+              if (find(g.id) === find(0)) break
+            }
+          }
+        }
+        if (!changed) break
+      }
+    }
+    const finalExt = find(0)
+    for (const { id, contrib } of interiorGaps) {
+      if (find(id) !== finalExt) enc += contrib
     }
   }
   return { cov, gap, enc }
@@ -417,27 +468,34 @@ export function faceOpeningSealedRatio(
   checkEnclosed: boolean,
   eventCoords?: readonly number[],
   trackEnclosed = false,
+  workBudget?: WorkBudget,
 ): {
   srcOpen: number
   sealedRatio: number
   sealedCompCount: number
   maxCompSealedRatio: number
   enclosedOpenCompCount: number
+  timedOut: boolean
 } {
+  const timedOutResult = {
+    srcOpen: 0,
+    sealedRatio: 0,
+    sealedCompCount: 0,
+    maxCompSealedRatio: 0,
+    enclosedOpenCompCount: 0,
+    timedOut: true,
+  }
   const spanA = maxA - minA
   if (spanA <= 1e-6 || maxB - minB <= 1e-6) {
-    return {
-      srcOpen: 0,
-      sealedRatio: 0,
-      sealedCompCount: 0,
-      maxCompSealedRatio: 0,
-      enclosedOpenCompCount: 0,
-    }
+    return { ...timedOutResult, timedOut: false }
   }
   const { lines, weights } = buildScanCoords(srcTris, minB, maxB, eventCoords)
-  const srcIvs = evalScanlines(srcTris, minA, maxA, minB, maxB, lines)
-  const candIvs = evalScanlines(candTris, minA, maxA, minB, maxB, lines)
+  const srcIvs = evalScanlines(srcTris, minA, maxA, minB, maxB, lines, workBudget)
+  if (!srcIvs) return timedOutResult
+  const candIvs = evalScanlines(candTris, minA, maxA, minB, maxB, lines, workBudget)
+  if (!candIvs) return timedOutResult
   const epsA = 1e-9 * spanA
+  const triOps = srcTris.length / 6
   let srcOpen = 0
   let sealed = 0
 
@@ -459,6 +517,7 @@ export function faceOpeningSealedRatio(
 
   let prevRow: ScanGap[] = []
   for (let k = 0; k < lines.length; k++) {
+    if ((k & 15) === 0 && consumeWork(workBudget, 16, true)) return timedOutResult
     const ivs = srcIvs[k]!
     const cIvs = candIvs[k]!
     const lineCoord = lines[k]!
@@ -469,10 +528,11 @@ export function faceOpeningSealedRatio(
       const gHi = ivs[j + 1]![0]
       const gw = gHi - gLo
       if (gw < minGap) continue
-      const enclosed =
-        checkEnclosed || trackEnclosed
-          ? hasMaterialBothSides(srcTris, 0.5 * (gLo + gHi), lineCoord, epsA)
-          : false
+      let enclosed = false
+      if (checkEnclosed || trackEnclosed) {
+        if (consumeWork(workBudget, triOps, true)) return timedOutResult
+        enclosed = hasMaterialBothSides(srcTris, 0.5 * (gLo + gHi), lineCoord, epsA)
+      }
       if (checkEnclosed && !enclosed) {
         continue
       }
@@ -530,5 +590,6 @@ export function faceOpeningSealedRatio(
     sealedCompCount,
     maxCompSealedRatio,
     enclosedOpenCompCount,
+    timedOut: false,
   }
 }

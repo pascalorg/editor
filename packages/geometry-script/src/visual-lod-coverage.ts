@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import {
   drawnTriangleCount,
+  type EigenAxis,
   forEachDrawnTriangle,
   isNonUniformMatrix,
   isThinAxes,
@@ -17,6 +18,12 @@ import {
   SOLID_MIN_COV,
   thinCovered,
 } from './visual-lod-backing'
+import {
+  consumeWork,
+  createWorkBudget,
+  type Vec3Tuple,
+  type WorkBudget,
+} from './visual-lod-intersections'
 import {
   buildComponentMesh,
   collectSolidBackingMeshes,
@@ -116,10 +123,14 @@ export function meshBoundaryStats(
 function hasStitchedOpenBoundaryGenus(
   meshes: readonly THREE.Mesh[],
   topoCache: Map<THREE.BufferGeometry, MeshTopology>,
-  deadlineMs?: number,
+  workBudget?: WorkBudget,
 ): boolean {
   const openMeshes: THREE.Mesh[] = []
-  const worldBudget: WorldTopoBudget = { used: 0, limit: MAX_OPENING_REPS, deadlineMs }
+  const worldBudget: WorldTopoBudget = {
+    used: 0,
+    limit: MAX_OPENING_REPS,
+    deadlineMs: workBudget?.deadlineMs,
+  }
   let sumIndividualGenus = 0
   let openTris = 0
   for (const m of meshes) {
@@ -159,7 +170,10 @@ function hasStitchedOpenBoundaryGenus(
       const compGenus = combinedTopo.components[ci]!.genus
       if (compGenus < 1) continue
       const compMesh = buildComponentMesh(combinedTopo, undefined, (idx) => idx === ci)
-      if (compMesh && !isGenusComponentBacked(compMesh, compGenus, backingMeshes, topoCache)) {
+      if (
+        compMesh &&
+        !isGenusComponentBacked(compMesh, compGenus, backingMeshes, topoCache, workBudget)
+      ) {
         return true
       }
     }
@@ -171,7 +185,7 @@ function hasStitchedOpenBoundaryGenus(
   ) {
     if (!backingMeshes.length) return true
     const combinedMesh = new THREE.Mesh(combinedGeo)
-    return !isGenusComponentBacked(combinedMesh, 1, backingMeshes, topoCache)
+    return !isGenusComponentBacked(combinedMesh, 1, backingMeshes, topoCache, workBudget)
   }
   return false
 }
@@ -181,18 +195,25 @@ function solidClusterCovered(
   allMeshes: readonly THREE.Mesh[],
   topoCache: Map<THREE.BufferGeometry, MeshTopology>,
   clipBox?: THREE.Box3,
-  deadlineMs?: number,
+  workBudget?: WorkBudget,
+  precomputedAxes?: EigenAxis[],
 ): boolean {
-  const cAxes = principalAxes(cMeshes)
+  if (!clipBox) {
+    const cDrawn = cMeshes.reduce((n, m) => n + drawnTriangleCount(m), 0)
+    if (cDrawn > 250_000) return false
+  }
+  const cAxes = precomputedAxes ?? principalAxes(cMeshes)
   if (!cAxes) return true
+  const exemptPolePolys: Vec3Tuple[][] = []
   if (
     hasUnbackedTopologicalOpenings(
       cMeshes,
       allMeshes,
       topoCache,
       isThinMesh,
-      (cm, g, backing) => isGenusComponentBacked(cm, g, backing, topoCache),
-      deadlineMs,
+      (cm, g, backing) => isGenusComponentBacked(cm, g, backing, topoCache, workBudget),
+      workBudget,
+      exemptPolePolys,
     )
   ) {
     return false
@@ -207,7 +228,7 @@ function solidClusterCovered(
         allMeshes,
         clipBox,
         topoCache,
-        deadlineMs,
+        workBudget,
       )
     ) {
       return true
@@ -227,45 +248,67 @@ function solidClusterCovered(
     }
     return false
   }
-  if (deadlineMs && performance.now() > deadlineMs) return false
+  if (consumeWork(workBudget, 0, true)) return false
+  let clusterCover = cMeshes
+  if (cMeshes !== allMeshes && !clipBox && cMeshes.length > 2) {
+    const cSet = new Set(cMeshes)
+    const cBox = new THREE.Box3()
+    const tmpBox = new THREE.Box3()
+    for (const cm of cMeshes) {
+      tmpBox.setFromObject(cm)
+      cBox.union(tmpBox)
+    }
+    cBox.expandByScalar(1e-4)
+    const expanded: THREE.Mesh[] = [...cMeshes]
+    for (const other of allMeshes) {
+      if (cSet.has(other)) continue
+      tmpBox.setFromObject(other)
+      if (cBox.containsBox(tmpBox)) expanded.push(other)
+    }
+    if (expanded.length > cMeshes.length) clusterCover = expanded
+  }
+  const poles = exemptPolePolys.length ? exemptPolePolys : undefined
   const s0 = faceStats(
     cAxes[2]!.axis,
     cAxes[1]!.axis,
     cAxes[0]!.axis,
     cMeshes,
-    cMeshes,
+    clusterCover,
     clipBox,
     true,
     topoCache,
-    deadlineMs,
+    workBudget,
+    poles,
   )
-  if (s0.cov < SOLID_MIN_COV || s0.encFrac >= SOLID_MAX_ENC) return false
+  if (s0.cov < SOLID_MIN_COV || s0.encFrac > SOLID_MAX_ENC) return false
   const s1 = faceStats(
     cAxes[2]!.axis,
     cAxes[0]!.axis,
     cAxes[1]!.axis,
     cMeshes,
-    cMeshes,
+    clusterCover,
     clipBox,
     true,
     topoCache,
-    deadlineMs,
+    workBudget,
+    poles,
   )
-  if (s1.cov < SOLID_MIN_COV || s1.encFrac >= SOLID_MAX_ENC) return false
+  if (s1.cov < SOLID_MIN_COV || s1.encFrac > SOLID_MAX_ENC) return false
   const s2 = faceStats(
     cAxes[1]!.axis,
     cAxes[0]!.axis,
     cAxes[2]!.axis,
     cMeshes,
-    cMeshes,
+    clusterCover,
     clipBox,
     true,
     topoCache,
-    deadlineMs,
+    workBudget,
+    poles,
   )
   return (
     Math.min(s0.cov, s1.cov, s2.cov) >= SOLID_MIN_COV &&
-    Math.max(s0.encFrac, s1.encFrac, s2.encFrac) < SOLID_MAX_ENC
+    Math.max(s0.encFrac, s1.encFrac, s2.encFrac) <= SOLID_MAX_ENC
   )
 }
 
@@ -277,10 +320,10 @@ function thinBoxesCovered(
   boxes: THREE.Box3[],
   topoCache: Map<THREE.BufferGeometry, MeshTopology>,
   clusterMeshes?: readonly (readonly THREE.Mesh[])[],
-  deadlineMs?: number,
+  workBudget?: WorkBudget,
 ): boolean {
   return boxes.every((box, i) => {
-    if (deadlineMs && performance.now() > deadlineMs) return false
+    if (consumeWork(workBudget, 0, true)) return false
     const cm = clusterMeshes?.[i] ?? meshes
     const clipBox = clusterMeshes?.[i] ? undefined : box
     if (
@@ -289,8 +332,9 @@ function thinBoxesCovered(
         meshes,
         topoCache,
         isThinMesh,
-        (compMesh, g, backing) => isGenusComponentBacked(compMesh, g, backing, topoCache),
-        deadlineMs,
+        (compMesh, g, backing) =>
+          isGenusComponentBacked(compMesh, g, backing, topoCache, workBudget),
+        workBudget,
       )
     ) {
       return false
@@ -300,7 +344,7 @@ function thinBoxesCovered(
       cAxes && isThinAxes(cAxes)
         ? [cAxes[2]!.axis, cAxes[1]!.axis, cAxes[0]!.axis]
         : [uAxis, vAxis, nAxis]
-    return thinCovered(bu, bv, bn, cm, meshes, clipBox, topoCache, deadlineMs)
+    return thinCovered(bu, bv, bn, cm, meshes, clipBox, topoCache, workBudget)
   })
 }
 
@@ -309,7 +353,9 @@ function hasCoverage(
   boxes: THREE.Box3[],
   clusterMeshes?: readonly (readonly THREE.Mesh[])[],
 ) {
-  const deadlineMs = performance.now() + 600
+  const totalDrawnTris = meshes.reduce((n, m) => n + drawnTriangleCount(m), 0)
+  if (totalDrawnTris > 250_000 * Math.max(1, boxes.length)) return false
+  const workBudget = createWorkBudget(12_000_000, 2_000)
   const sizeVec = new THREE.Vector3()
   const ab = new THREE.Vector3()
   const ac = new THREE.Vector3()
@@ -336,14 +382,14 @@ function hasCoverage(
       meshes,
       topoCache,
       isThinMesh,
-      (cm, g, backing) => isGenusComponentBacked(cm, g, backing, topoCache),
-      deadlineMs,
+      (cm, g, backing) => isGenusComponentBacked(cm, g, backing, topoCache, workBudget),
+      workBudget,
     )
   ) {
     return false
   }
-  if (hasStitchedOpenBoundaryGenus(meshes, topoCache, deadlineMs)) return false
-  if (performance.now() > deadlineMs) return false
+  if (hasStitchedOpenBoundaryGenus(meshes, topoCache, workBudget)) return false
+  if (consumeWork(workBudget, 0, true)) return false
 
   const gAxes = principalAxes(meshes)
   if (gAxes && isThinAxes(gAxes)) {
@@ -355,18 +401,27 @@ function hasCoverage(
       boxes,
       topoCache,
       clusterMeshes,
-      deadlineMs,
+      workBudget,
     )
   }
   for (let i = 0; i < boxes.length; i++) {
-    if (performance.now() > deadlineMs) return false
+    if (consumeWork(workBudget, 0, true)) return false
     const cMeshes = clusterMeshes?.[i] ?? meshes
     if (!cMeshes.length) continue
     const clipBox = clusterMeshes?.[i] ? undefined : boxes[i]
     if (cMeshes.length === 2) {
-      if (!cMeshes.every((m) => solidClusterCovered([m], meshes, topoCache, clipBox, deadlineMs)))
+      if (!cMeshes.every((m) => solidClusterCovered([m], meshes, topoCache, clipBox, workBudget)))
         return false
-    } else if (!solidClusterCovered(cMeshes, meshes, topoCache, clipBox, deadlineMs)) {
+    } else if (
+      !solidClusterCovered(
+        cMeshes,
+        meshes,
+        topoCache,
+        clipBox,
+        workBudget,
+        cMeshes === meshes && !clipBox ? gAxes : undefined,
+      )
+    ) {
       return false
     }
   }
