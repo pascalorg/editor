@@ -1,5 +1,6 @@
 import { levelGradeStanding } from '../lib/grade-standing'
 import { groundSeat } from '../lib/ground-seat'
+import { resolveLinkedLevelPrototype } from '../lib/level-instance'
 import type { AnyNode, AnyNodeId } from '../schema'
 import { levelRole, levelsOf, queryNodes } from './scene-queries'
 import type { AgentOperation } from './types'
@@ -22,8 +23,18 @@ export const listLevels: AgentOperation = (nodes, _input, context) => {
         ]
       : []
   })
-  const levels = levelsOf(nodes).map((level) => {
+  const allLevels = levelsOf(nodes)
+  const linkedInstanceCounts = new Map<string, number>()
+  for (const level of allLevels) {
+    if (!level.instanceOf) continue
+    const resolved = resolveLinkedLevelPrototype(nodes, level)
+    const protoId = resolved?.prototype.id ?? level.instanceOf.prototype.target
+    linkedInstanceCounts.set(protoId, (linkedInstanceCounts.get(protoId) ?? 0) + 1)
+  }
+
+  const levels = allLevels.map((level) => {
     const { role, metadataRole, referenceLevelId } = levelRole(nodes, level)
+    const linkedInstanceCount = linkedInstanceCounts.get(level.id) ?? 0
     return {
       id: level.id,
       name: level.name,
@@ -38,6 +49,8 @@ export const listLevels: AgentOperation = (nodes, _input, context) => {
       gradeStanding: levelGradeStanding(nodes as Record<AnyNodeId, AnyNode>, level.id),
       isGroundLevel: groundLevels.some((ground) => ground.levelId === level.id),
       isActive: level.id === context.activeLevelId,
+      ...(level.instanceOf ? { instanceOf: level.instanceOf } : {}),
+      ...(linkedInstanceCount > 0 ? { linkedInstanceCount } : {}),
     }
   })
   const occupiedStoryCount = levels.filter((level) => level.isOccupiedStory).length

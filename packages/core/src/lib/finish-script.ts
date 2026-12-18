@@ -1,12 +1,16 @@
-import type {
-  AnyNode,
-  CompiledGeometryScript,
-  GeometryScriptParamValue,
-  WallFaceScript,
-  WallNode,
-  ZoneFloorScript,
+import { isNode } from '../runtime/node-queries'
+import {
+  type AnyNode,
+  CeilingNode,
+  type CompiledGeometryScript,
+  type GeometryScriptParamValue,
+  type WallFaceScript,
+  type WallNode,
+  type ZoneFloorScript,
+  type ZoneNode,
 } from '../schema'
 import type { WallFace } from '../schema/nodes/wall'
+import { ceilingScriptInputs, ceilingScriptInputsKey } from './ceiling-surface'
 import {
   type FloorScriptInputs,
   floorScriptInputs,
@@ -24,18 +28,29 @@ import {
 type SceneNodes = Readonly<Record<string, AnyNode>>
 
 /**
- * A finish a script builds for its host: a room's floor (`nodeId` a zone), a standalone slab's
- * surface (`nodeId` a slab) or one face of a wall (`nodeId` a wall, with `face`).
+ * A finish a script builds for its host: a room's floor (`nodeId` a zone), a room's ceiling
+ * (`nodeId` a zone, `surface: 'ceiling'`), a standalone slab's surface (`nodeId` a slab), a manual
+ * ceiling's underside (`nodeId` a ceiling, `surface: 'ceiling'`), or one face of a wall (`nodeId`
+ * a wall, with `face`).
  */
-export type FinishScriptTarget = { nodeId: string; face?: WallFace }
+export type FinishScriptTarget = { nodeId: string; face?: WallFace; surface?: 'floor' | 'ceiling' }
 export type FinishScriptInputs = FloorScriptInputs | WallFaceScriptInputs
 type FinishScript = ZoneFloorScript | WallFaceScript
 
 function finishScriptsOf(node: AnyNode): (FinishScriptTarget & { script: FinishScript })[] {
-  if (node.type === 'zone')
-    return node.floor?.script ? [{ nodeId: node.id, script: node.floor.script }] : []
+  if (node.type === 'zone') {
+    const entries: (FinishScriptTarget & { script: FinishScript })[] = []
+    if (node.floor?.script) entries.push({ nodeId: node.id, script: node.floor.script })
+    if (node.ceiling?.script)
+      entries.push({ nodeId: node.id, surface: 'ceiling', script: node.ceiling.script })
+    return entries
+  }
   if (node.type === 'slab')
     return node.surfaceScript ? [{ nodeId: node.id, script: node.surfaceScript }] : []
+  if (isNode(node, CeilingNode))
+    return node.surfaceScript
+      ? [{ nodeId: node.id, surface: 'ceiling', script: node.surfaceScript }]
+      : []
   if (node.type !== 'wall') return []
   return (['a', 'b'] as const).flatMap((face) => {
     const script = node.finishScripts?.[face]
@@ -46,12 +61,16 @@ function finishScriptsOf(node: AnyNode): (FinishScriptTarget & { script: FinishS
 /** What a finish script is built for now, with its key; null when its host has nothing to build on. */
 function currentInputs(
   nodes: SceneNodes,
-  { nodeId, face }: FinishScriptTarget,
+  { nodeId, face, surface }: FinishScriptTarget,
   script: FinishScript,
 ): { inputs: FinishScriptInputs; key: string } | null {
   if (face) {
     const inputs = wallFaceScriptInputs(nodes, nodeId, face, script as WallFaceScript)
     return inputs && { inputs, key: wallFaceScriptInputsKey(inputs) }
+  }
+  if (surface === 'ceiling' || isNode(nodes[nodeId], CeilingNode)) {
+    const inputs = ceilingScriptInputs(nodes, nodeId)
+    return inputs && { inputs, key: ceilingScriptInputsKey(inputs) }
   }
   const inputs =
     nodes[nodeId]?.type === 'slab'
@@ -98,7 +117,11 @@ export type FinishScriptHost = {
 }
 
 export type FinishScriptRefresh = {
-  rebuilt: (FinishScriptTarget & { script: FinishScript })[]
+  rebuilt: (FinishScriptTarget & {
+    script: FinishScript
+    sourceScript?: string
+    sourceParams?: Record<string, GeometryScriptParamValue>
+  })[]
   failed: (FinishScriptTarget & { error: string })[]
 }
 
@@ -116,6 +139,8 @@ export async function refreshFinishScripts(
         const compiled = await host.build({ ...target, code, params: script.params, inputs })
         refresh.rebuilt.push({
           ...target,
+          sourceScript: script.script,
+          sourceParams: script.params,
           script: target.face
             ? wallFaceScriptRecord(
                 compiled,
@@ -146,13 +171,34 @@ export function finishScriptWrites(
   rebuilt: FinishScriptRefresh['rebuilt'],
 ): { id: string; data: Partial<AnyNode> }[] {
   const writes = new Map<string, Partial<AnyNode>>()
-  for (const { script, ...target } of rebuilt) {
+  for (const { script, sourceScript, sourceParams, ...target } of rebuilt) {
     const node = nodes[target.nodeId]
-    const held = node && finishScriptsOf(node).find((entry) => entry.face === target.face)
+    const held =
+      node &&
+      finishScriptsOf(node).find(
+        (entry) => entry.face === target.face && entry.surface === target.surface,
+      )
     if (!held || currentInputs(nodes, target, held.script)?.key !== script.inputs) continue
+    if (sourceScript !== undefined && held.script.script !== sourceScript) continue
+    if (
+      sourceParams !== undefined &&
+      JSON.stringify(held.script.params) !== JSON.stringify(sourceParams)
+    )
+      continue
     if (node.type === 'zone') {
-      writes.set(node.id, { floor: { ...node.floor, script: script as ZoneFloorScript } })
-    } else if (node.type === 'slab') {
+      const earlier = writes.get(node.id) as Pick<ZoneNode, 'floor' | 'ceiling'> | undefined
+      if (target.surface === 'ceiling') {
+        writes.set(node.id, {
+          ...earlier,
+          ceiling: { ...node.ceiling, script: script as ZoneFloorScript },
+        })
+      } else {
+        writes.set(node.id, {
+          ...earlier,
+          floor: { ...node.floor, script: script as ZoneFloorScript },
+        })
+      }
+    } else if (node.type === 'slab' || isNode(node, CeilingNode)) {
       writes.set(node.id, { surfaceScript: script as ZoneFloorScript })
     } else if (node.type === 'wall' && target.face) {
       const earlier = writes.get(node.id) as Pick<WallNode, 'finishScripts'> | undefined

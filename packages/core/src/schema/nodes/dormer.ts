@@ -2,7 +2,7 @@ import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
 import { MaterialSchema } from '../material'
-import { getRoofSegmentSurfaceY, type RoofSegmentNode, RoofType } from './roof-segment'
+import { RoofType } from './roof-segment'
 import { WindowNode } from './window'
 
 export type DormerSurfaceMaterialRole = 'top' | 'side' | 'wall'
@@ -76,6 +76,8 @@ export const DormerNode = BaseNode.extend({
   roofType: RoofType.default('gable'),
   roofHeight: z.number().default(DORMER_DEFAULTS.ROOF_HEIGHT),
   shedHighSide: z.enum(['back', 'front']).default('back'),
+  // Roof-junction flashing. Opt-in so stored dormers keep their authored wall-to-roof finish.
+  flashing: z.boolean().optional(),
 
   // Height of the hung wall (the "skirt") that extends below the eave
   // into the host roof — this is the wall area the window opening is
@@ -236,36 +238,6 @@ export function getDormerWallHorizontalBoundsAtHeight(
 
   const max = Math.max(-halfWidth, crossing)
   return { min: -halfWidth, max }
-}
-
-const DORMER_WINDOW_CENTER_MIN_CLEARANCE = 0.01
-
-export function getDormerExposedFaces(
-  dormer: Pick<DormerNode, 'depth' | 'position' | 'rotation' | 'wallSkirtHeight' | 'windowOffsetY'>,
-  hostSegment: RoofSegmentNode,
-): { front: boolean; back: boolean } {
-  const halfDepth = dormer.depth / 2
-  const [dormerX, dormerY, dormerZ] = dormer.position
-  const faceDX = halfDepth * Math.sin(dormer.rotation)
-  const faceDZ = halfDepth * Math.cos(dormer.rotation)
-  const windowCenterY = dormerY - dormer.wallSkirtHeight / 2 + dormer.windowOffsetY
-  const clears = (faceX: number, faceZ: number) =>
-    windowCenterY - getRoofSegmentSurfaceY(hostSegment, faceX, faceZ) >
-    DORMER_WINDOW_CENTER_MIN_CLEARANCE
-
-  return {
-    front: clears(dormerX + faceDX, dormerZ + faceDZ),
-    back: clears(dormerX - faceDX, dormerZ - faceDZ),
-  }
-}
-
-export function getDormerDefaultWindowFace(
-  dormer: Pick<DormerNode, 'depth' | 'position' | 'rotation' | 'wallSkirtHeight' | 'windowOffsetY'>,
-  hostSegment?: RoofSegmentNode,
-): Extract<DormerWallFace, 'front' | 'back'> {
-  if (!hostSegment) return 'front'
-  const exposed = getDormerExposedFaces(dormer, hostSegment)
-  return !exposed.front && exposed.back ? 'back' : 'front'
 }
 
 export function createDormerDefaultWindow(

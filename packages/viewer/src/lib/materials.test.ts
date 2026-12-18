@@ -1,9 +1,17 @@
 // @ts-expect-error — bun:test is provided by the Bun runtime; viewer does not
 // depend on @types/bun so the import type is unresolved at compile time.
 import { describe, expect, test } from 'bun:test'
-import { DoorNode, MaterialProperties, type MaterialSchema, WindowNode } from '@pascal-app/core'
+import {
+  DoorNode,
+  MaterialProperties,
+  type MaterialSchema,
+  OPTICAL_PBR_PRESET_IDS,
+  resolveOpticalMaterialProperties,
+  WindowNode,
+} from '@pascal-app/core'
 import { doorStyleLook } from '@pascal-app/core/building'
 import {
+  Color,
   FrontSide,
   Mesh,
   MeshPhysicalMaterial,
@@ -13,7 +21,11 @@ import {
   Texture,
   TextureLoader,
 } from 'three'
-import { MeshLambertNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'
+import {
+  MeshLambertNodeMaterial,
+  MeshPhysicalNodeMaterial,
+  MeshStandardNodeMaterial,
+} from 'three/webgpu'
 import {
   createMaterial as createSceneMaterial,
   materialCastsShadow,
@@ -433,4 +445,75 @@ test('late albedoMap assignment on a transparent material still invalidates sett
   } finally {
     TextureLoader.prototype.loadAsync = original
   }
+})
+
+describe('Tier-4 physical materials', () => {
+  test('constructs MeshPhysicalNodeMaterial for all Tier-4 optical presets with forwarded physical properties and separated cache entries', () => {
+    const plain = createMaterial(
+      { properties: MaterialProperties.parse({ color: '#5b2c36', roughness: 0.9, metalness: 0 }) },
+      'rendered',
+    )
+    expect(plain).toBeInstanceOf(MeshStandardNodeMaterial)
+    expect(plain).not.toBeInstanceOf(MeshPhysicalNodeMaterial)
+
+    for (const id of OPTICAL_PBR_PRESET_IDS) {
+      const properties = resolveOpticalMaterialProperties(id)
+      const mat = createMaterial({ properties }, 'rendered')
+      expect(mat).toBeInstanceOf(MeshPhysicalNodeMaterial)
+      const physical = mat as MeshPhysicalNodeMaterial
+      expect(mat).not.toBe(plain)
+      if (id === 'velvet') {
+        expect(physical.sheen).toBeCloseTo(properties.sheen ?? 0, 5)
+        expect(physical.sheenColor).toBeInstanceOf(Color)
+        expect(`#${physical.sheenColor.getHexString()}`).toBe(properties.sheenColor)
+      }
+      if (id === 'brushed_metal') {
+        expect(physical.anisotropy).toBeCloseTo(properties.anisotropy ?? 0, 5)
+      }
+      if (id === 'polished_marble') {
+        expect(physical.clearcoat).toBeCloseTo(properties.clearcoat ?? 0, 5)
+      }
+      if (id === 'nacre') {
+        expect(physical.iridescence).toBeCloseTo(properties.iridescence ?? 0, 5)
+        expect(physical.iridescenceThicknessMinimum).toBe(properties.iridescenceThicknessMinimum)
+        expect(physical.iridescenceThicknessMaximum).toBe(properties.iridescenceThicknessMaximum)
+      }
+    }
+  })
+
+  test('library presets with physical mapProperties construct MeshPhysicalNodeMaterial and forward them', () => {
+    const mat = createMaterialFromPreset(
+      {
+        maps: {},
+        mapProperties: {
+          color: '#224466',
+          clearcoat: 0.8,
+          clearcoatRoughness: 0.12,
+          sheen: 0.5,
+          sheenColor: '#aabbcc',
+          iridescence: 0.6,
+          iridescenceIOR: 1.4,
+          iridescenceThicknessMinimum: 120,
+          iridescenceThicknessMaximum: 480,
+          specularColor: '#ffeedd',
+          attenuationColor: '#112233',
+          dispersion: 0.4,
+        },
+      } as never,
+      'rendered',
+    )
+    expect(mat).toBeInstanceOf(MeshPhysicalNodeMaterial)
+    const physical = mat as MeshPhysicalNodeMaterial
+    expect(physical.clearcoat).toBeCloseTo(0.8, 5)
+    expect(physical.clearcoatRoughness).toBeCloseTo(0.12, 5)
+    expect(physical.sheen).toBeCloseTo(0.5, 5)
+    expect(`#${physical.sheenColor.getHexString()}`).toBe('#aabbcc')
+    expect(physical.iridescence).toBeCloseTo(0.6, 5)
+    expect(physical.iridescenceIOR).toBeCloseTo(1.4, 5)
+    expect(physical.iridescenceThicknessMinimum).toBe(120)
+    expect(physical.iridescenceThicknessMaximum).toBe(480)
+    expect(`#${physical.specularColor.getHexString()}`).toBe('#ffeedd')
+    expect(`#${physical.attenuationColor.getHexString()}`).toBe('#112233')
+    expect(physical.dispersion).toBeCloseTo(0.4, 5)
+  })
 })

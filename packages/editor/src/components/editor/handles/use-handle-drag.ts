@@ -67,6 +67,7 @@ export type HandleDragMoveContext = {
 type HandleDragSession = {
   move: (context: HandleDragMoveContext) => Partial<AnyNode> | null
   related?: () => ReadonlyArray<readonly [AnyNodeId, Partial<AnyNode>]>
+  prepareCommit?: (patch: Partial<AnyNode>) => (() => void) | null
   commit?: (patch: Partial<AnyNode>) => void
   markDirty?: boolean
   onBegin?: () => void
@@ -302,11 +303,13 @@ export function startHandleDrag(
           intersectPlane,
         }),
       commit: session.commit,
+      prepareCommit: session.prepareCommit,
       related: session.related,
       onCancel: session.onCancel,
     },
     {
       nodeId,
+      onCommit: session.prepareCommit ? () => sfxEmitter.emit('sfx:item-place') : undefined,
       onEnd: cleanup,
       ownsScope:
         scopeAfter !== scopeBefore && scopeAfter.kind !== 'idle'
@@ -320,7 +323,7 @@ export function startHandleDrag(
     if (moveFrame !== 0) window.cancelAnimationFrame?.(moveFrame)
     flushMove()
     swallowNextClick()
-    sfxEmitter.emit('sfx:item-place')
+    if (!session.prepareCommit) sfxEmitter.emit('sfx:item-place')
     gesture.commit()
   }
 

@@ -18,6 +18,7 @@ export type CompilerPrimitive = {
   geometryHash: string
   material: Material
   matrix: Matrix4
+  visualLevel?: 0 | 1 | 2
   animated?: boolean
   repeated?: boolean
 }

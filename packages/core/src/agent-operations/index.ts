@@ -1,20 +1,24 @@
 import { AGENT_TOOL_CONTRACTS, BATCHABLE_TOOLS } from '../agent-tools'
 import { inOneGo } from '../lib/steps'
 import { addColumn } from './add-column'
+import { addDormer } from './add-dormer'
 import { addFence } from './add-fence'
 import { addLevel } from './add-level'
 import { addObjectInBatch } from './add-object'
+import { addRoofElement } from './add-roof-element'
 import { addWall } from './add-wall'
 import { viewAssets } from './asset-views'
 import { createBatchSteps } from './batch'
 import { addCornerWindow } from './corner-window'
 import { createRoof } from './create-roof'
 import { createRoom } from './create-room'
+import { createRooms } from './create-rooms'
 import { createStair } from './create-stair'
 import { deleteNode } from './delete-node'
 import { designBrief, gatedByBrief } from './design-brief'
 import { placeDesign, validateDesignOperation } from './designs'
-import { duplicateLevel } from './duplicate-level'
+import { dressRoom } from './dress-room'
+import { detachLevelInstance, duplicateLevel } from './duplicate-level'
 import { duplicateNode } from './duplicate-node'
 import { findByType } from './find-by-type'
 import { furnishRoom } from './furnish-room'
@@ -23,6 +27,7 @@ import { addHedge } from './hedge'
 import { getLevelSummary, getWalls, getZones } from './level-reads'
 import { listLevels } from './list-levels'
 import { mergeWindowsOperation } from './merge-windows'
+import { arrayNodes, mirrorNodes } from './move-duplicate'
 import { moveNode } from './move-node'
 import { moveRoofsToRoofLevel } from './move-roofs'
 import { paint } from './paint'
@@ -42,6 +47,8 @@ import { addTree } from './tree'
 import type { AgentOperation, AgentOperationSteps, AgentOperations } from './types'
 import { createUnit, listUnits, setUnitMembers } from './units'
 import { verifyScene, verifySceneSteps } from './verify-scene'
+import { addDoorInBatch, addWindowInBatch } from './wall-opening'
+import { setWallTrim } from './wall-skirting'
 import { setWallType } from './wall-type'
 import './robot-checks'
 import './rock-checks'
@@ -52,9 +59,11 @@ import './usage-checks'
 export { inOneGo, type Steps } from '../lib/steps'
 export * from './achieved'
 export * from './add-column'
+export * from './add-dormer'
 export * from './add-fence'
 export * from './add-level'
 export * from './add-object'
+export * from './add-roof-element'
 export * from './add-wall'
 export * from './apply-changes'
 export * from './apply-outcome'
@@ -66,12 +75,14 @@ export * from './catalog-asset'
 export * from './collections'
 export * from './corner-window'
 export * from './create-roof'
-export * from './create-room'
+export { type CreateRoomInput, createRoom, edgeProjection } from './create-room'
+export * from './create-rooms'
 export * from './create-stair'
 export * from './delete-node'
 export * from './design-brief'
 export * from './designs'
 export * from './door-clearance'
+export * from './dress-room'
 export * from './duplicate-level'
 export * from './duplicate-node'
 export * from './find-by-type'
@@ -90,6 +101,7 @@ export * from './list-levels'
 export * from './material-preset'
 export * from './material-refs'
 export * from './merge-windows'
+export * from './move-duplicate'
 export * from './move-node'
 export * from './move-plan'
 export * from './move-roofs'
@@ -102,6 +114,7 @@ export * from './point-context'
 export * from './project-files'
 export * from './rock'
 export * from './roof-writes'
+export * from './room-ceiling-script'
 export { ROOM_CHECK_CODES } from './room-checks'
 export * from './room-floor-script'
 export { type RoomReading, readRooms } from './room-readings'
@@ -121,6 +134,7 @@ export * from './tree'
 export * from './types'
 export * from './units'
 export * from './verify-scene'
+export * from './wall-face-regions'
 export * from './wall-face-script'
 export * from './wall-object-observations'
 export * from './wall-opening'
@@ -128,6 +142,8 @@ export * from './wall-skirting'
 export * from './wall-type'
 
 const SINGLE_OPERATIONS = {
+  add_dormer: addDormer,
+  add_roof_element: addRoofElement,
   measure_stair: measureStairOperation,
   fit_stair: fitStair,
   list_levels: listLevels,
@@ -136,6 +152,7 @@ const SINGLE_OPERATIONS = {
   get_walls: getWalls,
   get_zones: getZones,
   duplicate_level: duplicateLevel,
+  detach_level_instance: detachLevelInstance,
   set_ground_level: setGroundLevel,
   verify_scene: verifyScene,
   validate_design: validateDesignOperation,
@@ -144,6 +161,8 @@ const SINGLE_OPERATIONS = {
   design_brief: designBrief,
   add_wall: addWall,
   set_wall_type: setWallType,
+  set_wall_trim: setWallTrim,
+  dress_room: dressRoom,
   add_fence: addFence,
   add_hedge: addHedge,
   add_planting: addPlanting,
@@ -162,8 +181,11 @@ const SINGLE_OPERATIONS = {
   delete_node: deleteNode,
   move_node: moveNode,
   duplicate_node: duplicateNode,
+  mirror_nodes: mirrorNodes,
+  array_nodes: arrayNodes,
   find_by_type: findByType,
   create_room: createRoom,
+  create_rooms: createRooms,
   furnish_room: gatedByBrief('furnish_room', furnishRoom),
   paint,
   place_in_room: gatedByBrief('place_in_room', placeInRoom),
@@ -180,11 +202,19 @@ const SINGLE_OPERATIONS = {
 
 // add_object is no single operation: its host compiles the module first, so it exists here only as
 // the batch's call, which places what the host built.
-const BATCH_OPERATIONS = { ...SINGLE_OPERATIONS, add_object: addObjectInBatch }
+const BATCH_OPERATIONS = {
+  ...SINGLE_OPERATIONS,
+  add_object: addObjectInBatch,
+  add_door: addDoorInBatch,
+  add_window: addWindowInBatch,
+}
 
-const BATCHED_OPERATIONS = Object.fromEntries(
-  BATCHABLE_TOOLS.map((name) => [name, BATCH_OPERATIONS[name]]),
-) as Record<(typeof BATCHABLE_TOOLS)[number], AgentOperation<never>>
+export const BATCHED_OPERATIONS = Object.freeze(
+  Object.fromEntries(BATCHABLE_TOOLS.map((name) => [name, BATCH_OPERATIONS[name]])) as Record<
+    (typeof BATCHABLE_TOOLS)[number],
+    AgentOperation<never>
+  >,
+)
 
 const STEPPED_OPERATIONS = { verify_scene: verifySceneSteps }
 const batchSteps = createBatchSteps(BATCHED_OPERATIONS, AGENT_TOOL_CONTRACTS, STEPPED_OPERATIONS)

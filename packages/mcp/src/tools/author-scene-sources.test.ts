@@ -71,8 +71,19 @@ describe('author_scene sources (MCP)', () => {
   const files = new Map<string, string>()
   const host: GeometryScriptHost = {
     compile: async ({ code, inputs }) => {
-      const { glb, ...compiled } = await compileGeometryScript({ code, inputs })
-      return { ...compiled, glb: new Uint8Array(glb) }
+      const {
+        glb,
+        sidecars,
+        geometry: _geometry,
+        ...compiled
+      } = await compileGeometryScript({ code, inputs })
+      return {
+        ...compiled,
+        sidecars: Object.fromEntries(
+          Object.entries(sidecars ?? {}).map(([hash, data]) => [hash, new Uint8Array(data)]),
+        ),
+        glb: new Uint8Array(glb),
+      }
     },
     storeArtifact: async ({ sha256, bytes }) => {
       artifacts.set(sha256, bytes)

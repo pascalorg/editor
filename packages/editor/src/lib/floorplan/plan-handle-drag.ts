@@ -151,6 +151,7 @@ export function startPlanHandleDrag({
   let move: (input: PlanHandleInput) => Partial<AnyNode> | null
   let overrideId: AnyNodeId
   let commit: ((patch: Partial<AnyNode>) => void) | undefined
+  let prepareCommit: ((patch: Partial<AnyNode>) => (() => void) | null) | undefined
   let related: (() => ReadonlyArray<readonly [AnyNodeId, Partial<AnyNode>]>) | undefined
   let label = RESIZE_HANDLE_DRAG_LABEL
 
@@ -171,6 +172,7 @@ export function startPlanHandleDrag({
     }
     overrideId = drag.overrideId
     commit = drag.commit
+    prepareCommit = drag.prepareCommit
     related = drag.related
   } else if (descriptor.kind === 'angle') {
     if (descriptor.rotationPlane === 'node-normal') return null
@@ -179,6 +181,7 @@ export function startPlanHandleDrag({
     const drag = createAngleDrag({ descriptor, initialNode, nodeId, sceneApi })
     move = ({ planPoint: p, modifiers: m }) => drag.move(sweep(bearing(pivot, p)), m)
     overrideId = drag.overrideId
+    prepareCommit = drag.prepareCommit
     if (descriptor.shape === 'rotate') label = ROTATE_HANDLE_DRAG_LABEL
   } else if (descriptor.kind === 'point') {
     if (descriptor.mover || descriptor.plane === 'node-normal') return null
@@ -209,7 +212,7 @@ export function startPlanHandleDrag({
   } as const
   useInteractionScope.getState().begin(scope)
   return runHandleGesture<PlanHandleInput>(
-    { move, commit, overrideId, related },
+    { move, commit, prepareCommit, overrideId, related },
     {
       nodeId,
       ownsScope: scopeMatcher(scope),

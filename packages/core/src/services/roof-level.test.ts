@@ -44,11 +44,27 @@ import {
 } from './roof-level'
 import {
   isRoofOnStoreyWalls,
-  planRoofsOffStorey,
+  planRoofsOffStorey as planRoofMigration,
   roofsKeptOverStorey,
-  seatRoofs,
+  seatRoofs as seatRoofProposal,
 } from './roof-move'
 import { getLevelElevations } from './storey'
+
+// Positive controls must fail loudly on refusal, not silently skip their assertions.
+function planRoofsOffStorey(...args: Parameters<typeof planRoofMigration>) {
+  const result = planRoofMigration(...args)
+  if (result && 'kind' in result) throw new Error('Unexpected migration refusal')
+  return result
+}
+
+function seatRoofs<C extends Parameters<typeof seatRoofProposal>[1]>(
+  nodes: Parameters<typeof seatRoofProposal>[0],
+  changes: C,
+) {
+  const result = seatRoofProposal(nodes, changes)
+  if ('kind' in result) throw new Error('Unexpected seating refusal')
+  return result
+}
 
 // One rule for every roof writer (a roof made on the ground floor's level blocks the exploded
 // view): a roof lives on the level directly above the storey whose walls carry it, and over the top
@@ -1332,5 +1348,115 @@ describe('seatRoofs', () => {
       expect(after.wall_u0).toBeUndefined()
       expect(roofLevelOf(after, 'roof_wing')).toMatchObject({ serves: true, holder: { level: 1 } })
     }
+  })
+})
+
+describe('roofLevelAbove & seatRoofs shared host refusals', () => {
+  test('refuses storey_without_building when a storey has no valid building', () => {
+    const base = house({ id: 'level_g', content: 'walls' })
+    const orphanNodes = {
+      ...base,
+      level_g: { ...(base.level_g as LevelNode), parentId: null },
+    }
+    expect(roofLevelAbove(orphanNodes, 'level_g')).toEqual({
+      kind: 'refuse',
+      code: 'storey_without_building',
+    })
+    expect(planRoofLevel(orphanNodes, 'level_g', 2)).toEqual({
+      kind: 'refuse',
+      code: 'storey_without_building',
+    })
+  })
+
+  test('refuses storey_above when footprint overlaps a built upper storey, including linked instances', () => {
+    const nodes = wingStoreys()
+    const overlapping = [
+      [
+        [2, 1],
+        [8, 1],
+        [8, 6],
+        [2, 6],
+      ] as [number, number][],
+    ]
+    expect(roofLevelAbove(nodes, 'level_g', overlapping)).toEqual({
+      kind: 'refuse',
+      code: 'storey_above',
+      storeyAboveId: 'level_1',
+    })
+    expect(
+      seatRoofProposal(nodes, {
+        create: created(
+          ...roof('roof_bad', 'level_g', { position: [5, TOP, 4] }, { width: 10, depth: 8 }),
+        ),
+      }),
+    ).toEqual({
+      kind: 'refuse',
+      code: 'storey_above',
+      storeyAboveId: 'level_1',
+    })
+
+    // Disjoint lower-wing footprint is accepted onto level_1.
+    const disjoint = [
+      [
+        [10, 0],
+        [16, 0],
+        [16, 8],
+        [10, 8],
+      ] as [number, number][],
+    ]
+    expect(roofLevelAbove(nodes, 'level_g', disjoint)).toMatchObject({
+      kind: 'storey',
+      level: { id: 'level_1' },
+    })
+
+    // Linked upper instance transformed by rotation/mirror also blocks overlapping lower roof.
+    const proto = LevelNode.parse({
+      id: 'level_proto',
+      parentId: 'building_h',
+      level: 0,
+      height: 2.5,
+      children: ['zone_proto'],
+    })
+    const protoZone = ZoneNode.parse({
+      id: 'zone_proto',
+      parentId: 'level_proto',
+      name: 'Upper',
+      polygon: [
+        [0, 0],
+        [6, 0],
+        [6, 4],
+        [0, 4],
+      ],
+    })
+    const linkedUpper = LevelNode.parse({
+      id: 'level_linked_upper',
+      parentId: 'building_h',
+      level: 1,
+      height: 2.5,
+      instanceOf: { prototype: { kind: 'node', target: proto.id }, mirrorAxis: 'x' },
+    })
+    const linkedScene: Record<string, AnyNode> = {
+      building_h: BuildingNode.parse({
+        id: 'building_h',
+        children: ['level_proto', 'level_linked_upper'],
+      }),
+      [proto.id]: proto,
+      [protoZone.id]: protoZone,
+      [linkedUpper.id]: linkedUpper,
+    }
+    expect(
+      roofLevelAbove(linkedScene, 'level_proto', [
+        [
+          [-5, 0.5],
+          [-1, 0.5],
+          [-1, 3.5],
+          [-5, 3.5],
+        ],
+      ]),
+    ).toEqual({
+      kind: 'refuse',
+      code: 'storey_above',
+      storeyAboveId: 'level_linked_upper',
+    })
   })
 })

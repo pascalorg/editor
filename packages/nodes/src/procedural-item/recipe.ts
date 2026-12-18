@@ -7,6 +7,7 @@ import {
   usesPartTree,
 } from '@pascal-app/core/procedural-items/kernel'
 import {
+  Box3,
   BoxGeometry,
   BufferGeometry,
   CylinderGeometry,
@@ -195,7 +196,7 @@ function faceFrameUvs(geometry: BufferGeometry) {
 }
 // The evaluated section, centred in its box, extruded along z over size[2]. A bevel shrinks the
 // outline by its size, then bevels back out, so the box does not grow.
-function extrudeSource(shape: Evaluation['shapes'][number]): BufferGeometry {
+function extrudeSource(shape: Evaluation['shapes'][number], tier: ProceduralTier): BufferGeometry {
   const { outer, holes } = sectionRings(shape.section!)
   const outline = new Shape(outer.map(([x, y]) => new Vector2(x, y)))
   outline.holes = holes.map((hole) => new Path(hole.map(([x, y]) => new Vector2(x, y))))
@@ -209,7 +210,7 @@ function extrudeSource(shape: Evaluation['shapes'][number]): BufferGeometry {
     bevelThickness: bevel,
     bevelSize: bevel,
     bevelOffset: -bevel,
-    bevelSegments: 2,
+    bevelSegments: tier ? 1 : 2,
   })
   geometry.translate(0, 0, -depth / 2)
   return geometry
@@ -231,26 +232,45 @@ function revolveSource(shape: Evaluation['shapes'][number]): BufferGeometry {
   outer.dispose()
   return both
 }
-export function buildProceduralRecipe(node: ProceduralItemNode): BuiltItem {
+export type ProceduralTier = 0 | 1 | 2
+export function buildProceduralRecipe(
+  node: ProceduralItemNode,
+  tier: ProceduralTier = 0,
+): BuiltItem {
   const start = performance.now(),
     evaluation = evaluateRecipe(node.recipe, node.parameters)
   const bySlot = new Map<
     string,
     { geometries: BufferGeometry[]; ranges: Batch['ranges']; faces: number }
   >()
-  for (const shape of evaluation.shapes) {
+  const collectFarBoxes = tier === 2 && !evaluation.motions.length && !evaluation.lights.length
+  const farShapeBoxes: Array<{
+    box: Box3
+    slot: string
+    partId: string
+    shapeId: string
+    volume: number
+  }> = []
+  let totalFaces = 0
+  for (const original of evaluation.shapes) {
+    const shape =
+      tier && (original.primitive === 'cylinder' || original.primitive === 'revolve')
+        ? { ...original, segments: Math.min(original.segments ?? 24, tier === 1 ? 12 : 4) }
+        : original
     const [w, h, d] = shape.size
     const source =
       shape.primitive === 'roundedBox'
-        ? new RoundedBoxGeometry(w, h, d, 2, shape.radius)
+        ? tier === 2
+          ? new BoxGeometry(w, h, d)
+          : new RoundedBoxGeometry(w, h, d, tier === 1 ? 1 : 2, shape.radius)
         : shape.primitive === 'cylinder'
           ? cylinderSource(shape)
           : shape.primitive === 'extrude'
-            ? extrudeSource(shape)
+            ? extrudeSource(shape, tier)
             : shape.primitive === 'revolve'
               ? revolveSource(shape)
               : shape.primitive === 'ellipsoid'
-                ? new SphereGeometry(0.5, 24, 16)
+                ? new SphereGeometry(0.5, [24, 12, 4][tier], [16, 8, 2][tier])
                 : new BoxGeometry(w, h, d)
     if (shape.primitive === 'cylinder' || shape.primitive === 'ellipsoid') source.scale(w, h, d)
     const geometry = source.index ? source.toNonIndexed() : source
@@ -278,12 +298,178 @@ export function buildProceduralRecipe(node: ProceduralItemNode): BuiltItem {
         new Vector3(1, 1, 1),
       ),
     )
+    const faces = geometry.getAttribute('position').count / 3
+    totalFaces += faces
+    if (collectFarBoxes) {
+      geometry.computeBoundingBox()
+      const box = geometry.boundingBox?.clone() ?? new Box3()
+      const size = box.getSize(new Vector3())
+      farShapeBoxes.push({
+        box,
+        slot: shape.slot,
+        partId: shape.partId,
+        shapeId: shape.id,
+        volume: Math.max(size.x, 1e-4) * Math.max(size.y, 1e-4) * Math.max(size.z, 1e-4),
+      })
+    }
     const key = JSON.stringify([shape.motionGroup ?? null, shape.slot])
     const entry = bySlot.get(key) ?? { geometries: [], ranges: [], faces: 0 }
     entry.geometries.push(geometry)
-    entry.faces += geometry.getAttribute('position').count / 3
+    entry.faces += faces
     entry.ranges.push({ end: entry.faces, partId: shape.partId, shapeId: shape.id })
     bySlot.set(key, entry)
+  }
+  if (collectFarBoxes && farShapeBoxes.length > 0 && (bySlot.size > 1 || totalFaces > 48)) {
+    for (const entry of bySlot.values()) {
+      for (const g of entry.geometries) g.dispose()
+    }
+    const boxSize = new Vector3()
+    const boxCenter = new Vector3()
+    const tmpBox = new Box3()
+    const boxVolume = (b: Box3) => {
+      b.getSize(boxSize)
+      return boxSize.x * boxSize.y * boxSize.z
+    }
+    const items = farShapeBoxes.map((item) => ({ box: item.box.clone(), solidVol: item.volume }))
+    // Only collapse compact abutting pieces (>=55% solid) so open bays and leg voids stay open.
+    while (items.length > 4) {
+      let bestI = -1
+      let bestJ = -1
+      let bestAdded = Infinity
+      let bestUnionVol = 0
+      for (let i = 0; i < items.length; i++) {
+        const a = items[i]!
+        for (let j = i + 1; j < items.length; j++) {
+          const b = items[j]!
+          const uVol = boxVolume(tmpBox.copy(a.box).union(b.box))
+          const solid = a.solidVol + b.solidVol
+          if (solid < 0.55 * uVol) continue
+          const added = uVol - solid
+          if (added < bestAdded) {
+            bestAdded = added
+            bestI = i
+            bestJ = j
+            bestUnionVol = uVol
+          }
+        }
+      }
+      if (bestI < 0) break
+      const target = items[bestI]!
+      target.box.union(items[bestJ]!.box)
+      target.solidVol = Math.min(bestUnionVol, target.solidVol + items[bestJ]!.solidVol)
+      items.splice(bestJ, 1)
+    }
+    let selected = items
+    if (items.length > 4) {
+      let gMinX = Infinity,
+        gMinY = Infinity,
+        gMinZ = Infinity
+      let gMaxX = -Infinity,
+        gMaxY = -Infinity,
+        gMaxZ = -Infinity
+      for (const item of items) {
+        gMinX = Math.min(gMinX, item.box.min.x)
+        gMinY = Math.min(gMinY, item.box.min.y)
+        gMinZ = Math.min(gMinZ, item.box.min.z)
+        gMaxX = Math.max(gMaxX, item.box.max.x)
+        gMaxY = Math.max(gMaxY, item.box.max.y)
+        gMaxZ = Math.max(gMaxZ, item.box.max.z)
+      }
+      const midY = (gMinY + gMaxY) * 0.5
+      const eps = 1e-4
+      const annotated = items.map((item) => {
+        let mask = 0
+        if (item.box.min.x <= gMinX + eps) mask |= 1
+        if (item.box.max.x >= gMaxX - eps) mask |= 2
+        if (item.box.min.y <= gMinY + eps) mask |= 4
+        if (item.box.max.y >= gMaxY - eps) mask |= 8
+        if (item.box.min.z <= gMinZ + eps) mask |= 16
+        if (item.box.max.z >= gMaxZ - eps) mask |= 32
+        const outerBias = Math.abs((item.box.min.y + item.box.max.y) * 0.5 - midY)
+        return { item, mask, outerBias }
+      })
+      const chosen: typeof annotated = []
+      let covered = 0
+      const remaining = [...annotated]
+      while (chosen.length < 4 && remaining.length > 0) {
+        let bestIdx = 0
+        let bestGain = -1
+        for (let i = 0; i < remaining.length; i++) {
+          const cand = remaining[i]!
+          let newBits = cand.mask & ~covered
+          let gain = 0
+          while (newBits) {
+            gain += newBits & 1
+            newBits >>= 1
+          }
+          const best = remaining[bestIdx]!
+          if (
+            gain > bestGain ||
+            (gain === bestGain &&
+              (cand.item.solidVol > best.item.solidVol ||
+                (cand.item.solidVol === best.item.solidVol &&
+                  (cand.outerBias > best.outerBias ||
+                    (cand.outerBias === best.outerBias &&
+                      cand.item.box.max.y > best.item.box.max.y)))))
+          ) {
+            bestGain = gain
+            bestIdx = i
+          }
+        }
+        const [picked] = remaining.splice(bestIdx, 1)
+        chosen.push(picked!)
+        covered |= picked!.mask
+      }
+      selected = chosen.map((entry) => entry.item)
+    }
+    const ordered = [...farShapeBoxes].sort((a, b) => b.volume - a.volume)
+    const slotVolume = new Map<string, number>()
+    for (const piece of ordered) {
+      slotVolume.set(piece.slot, (slotVolume.get(piece.slot) ?? 0) + piece.volume)
+    }
+    const primarySlot =
+      [...slotVolume.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? ordered[0]!.slot
+    const primary = ordered.find((item) => item.slot === primarySlot) ?? ordered[0]!
+    const nonEmptyClusters = selected.map((entry) => entry.box).filter((box) => !box.isEmpty())
+    const proxyGeometries = (
+      nonEmptyClusters.length
+        ? nonEmptyClusters
+        : [new Box3(new Vector3(...evaluation.min), new Vector3(...evaluation.max))]
+    ).map((box) => {
+      box.getSize(boxSize)
+      box.getCenter(boxCenter)
+      const raw = new BoxGeometry(
+        Math.max(boxSize.x, 1e-4),
+        Math.max(boxSize.y, 1e-4),
+        Math.max(boxSize.z, 1e-4),
+      )
+      const g = raw.toNonIndexed()
+      raw.dispose()
+      g.translate(boxCenter.x, boxCenter.y, boxCenter.z)
+      return g
+    })
+    const proxy =
+      proxyGeometries.length === 1 ? proxyGeometries[0]! : mergeGeometries(proxyGeometries, false)
+    if (proxyGeometries.length > 1) {
+      for (const g of proxyGeometries) g.dispose()
+    }
+    if (!proxy) throw new Error('Unable to build procedural far-tier geometry')
+    faceFrameUvs(proxy)
+    proxy.computeBoundingBox()
+    proxy.computeBoundingSphere()
+    const proxyFaces = proxy.getAttribute('position').count / 3
+    return {
+      batches: [
+        {
+          slot: primary.slot,
+          geometry: proxy,
+          ranges: [{ end: proxyFaces, partId: primary.partId, shapeId: primary.shapeId }],
+        },
+      ],
+      evaluation,
+      milliseconds: performance.now() - start,
+      triangles: proxyFaces,
+    }
   }
   // Joint trees split into many groups; idle, they draw as one mesh per slot instead.
   let rest: Batch[] | undefined

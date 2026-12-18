@@ -311,6 +311,13 @@ export function collectBatchCandidate(
   const levelId = resolveLevelId(node, batchable, nodes)
   if (!levelId) return null
   if (
+    node.type === 'procedural-item' &&
+    useScene.document
+      .byKind('level')
+      .some((level) => level.type === 'level' && level.instanceOf?.prototype.target === levelId)
+  )
+    return null
+  if (
     batchable.excluded?.(node) ||
     isSlotPaintPreviewActive(nodeId) ||
     isLegacyIntentFollowerPreviewActive(nodeId)

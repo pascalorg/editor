@@ -3,6 +3,7 @@
 import {
   type AnimationEffect,
   type AnyNodeId,
+  artifactUrl,
   deriveSlotId,
   type GeometryContext,
   getScaledDimensions,
@@ -21,6 +22,7 @@ import {
   useRegistry,
   useScene,
 } from '@pascal-app/core'
+import { proceduralSlotColor } from '@pascal-app/core/procedural-items'
 import {
   type ColorPreset,
   catalogLightSource,
@@ -30,18 +32,25 @@ import {
   ErrorBoundary,
   getViewerConfig,
   glassMaterial,
+  itemVisualBounds,
+  lod0Locked,
   materialCastsShadow,
   NodeRenderer,
   notifyRoomMaterialsChanged,
+  projectedLevel,
   type RenderShading,
+  registerVisualOwner,
   resolveCdnUrl,
   resolveMaterialRef,
+  resolveSlotDefaultMaterial,
   ScriptedClips,
   stampPascalTextureRef,
   useClipActions,
   useItemLightPool,
   useNodeEvents,
   useViewer,
+  type VisualLevel,
+  visualArtifact,
 } from '@pascal-app/viewer'
 import { useAnimations } from '@react-three/drei'
 import { Clone } from '@react-three/drei/core/Clone'
@@ -70,6 +79,7 @@ import {
   getUnavailableItemAsset,
   ItemGLTFLoader,
 } from './model-loader'
+import { UnusedModels } from './unused-models'
 
 type MutableMaterial = Material & {
   depthTest?: boolean
@@ -173,17 +183,23 @@ const clampGeometryGroups = (mesh: Mesh, matCount: number): void => {
   }
 }
 
+function usesFarSidecar(node: ItemNode) {
+  const far = node.source?.manifest.lods?.lod2
+  return far?.kind === 'mesh' && node.asset.src === artifactUrl(far.artifact)
+}
 const resolveItemMaterial = (
   authoredMaterial: Material,
   slotId: string | null,
   curatedRef: string | undefined,
   {
+    flatProxy,
     colorPreset,
     nodeSlots,
     sceneMaterials,
     shading,
     textures,
   }: {
+    flatProxy: boolean
     colorPreset: ColorPreset
     nodeSlots: ItemNode['slots']
     sceneMaterials: SceneMaterials
@@ -193,6 +209,16 @@ const resolveItemMaterial = (
 ): Material => {
   // Monochrome (textures off): collapse to the themed furnishing clay colour.
   if (!textures) return createSurfaceRoleMaterial('furnishing', colorPreset)
+  if (flatProxy) {
+    const color =
+      (
+        authoredMaterial as Material & { color?: { getHexString: () => string } }
+      ).color?.getHexString() ?? 'ffffff'
+    return resolveSlotDefaultMaterial(
+      proceduralSlotColor(slotId ? nodeSlots?.[slotId] : undefined, '#' + color, sceneMaterials),
+      shading,
+    )
+  }
   // Authored material names do not opt an asset into a Pascal preset.
   if (slotId != null) {
     const override = resolveMaterialRef(nodeSlots?.[slotId], sceneMaterials, shading)
@@ -453,6 +479,140 @@ const ModelWithRetry = ({
   )
 }
 
+function TierModel({
+  node,
+  group,
+  setSettled,
+}: {
+  node: ItemNode
+  group: RefObject<Group>
+  setSettled: (value: boolean) => void
+}) {
+  const source = node.source!
+  const lods = source.manifest.lods!
+  const get = useThree((state) => state.get)
+  const [present, setPresent] = useState<string | null | undefined>()
+  const [baseFailed, setBaseFailed] = useState(false)
+  const failedSidecars = useRef(new Set<string>()).current
+  const tier = useRef<VisualLevel>(0)
+  const bounds = useMemo(() => itemVisualBounds(node), [node])
+  const request = useRef<{ hash: string | null; promise: Promise<void> } | null>(null)
+  const commit = useRef<{ hash: string | null; done: () => void } | null>(null)
+  const change = useCallback(
+    (hash: string | null) => {
+      if (request.current?.hash === hash) return request.current.promise
+      commit.current?.done()
+      commit.current = null
+      const ticket = { hash, promise: Promise.resolve() }
+      request.current = ticket
+      ticket.promise = (async () => {
+        try {
+          if (hash) {
+            const url = resolveCdnUrl(artifactUrl(hash))
+            if (!url) throw new Error('Unresolved visual artifact')
+            const release = retainItemModel(
+              url,
+              hash === source.artifact ? lods.lod0.geometryBytes : undefined,
+            )
+            let model: GLTF | undefined
+            try {
+              model = await readItemModel(url, get().gl)
+              if (getUnavailableItemAsset(model)) throw new Error('Unavailable visual artifact')
+              if (request.current !== ticket || displayed.current === hash) return
+              if (hash === source.artifact) setBaseFailed(false)
+              await new Promise<void>((resolve) => {
+                commit.current = { hash, done: resolve }
+                setPresent(hash)
+              })
+            } finally {
+              release(model)
+            }
+            return
+          }
+          if (request.current !== ticket) return
+          if (displayed.current === hash) return
+          await new Promise<void>((resolve) => {
+            commit.current = { hash, done: resolve }
+            setPresent(hash)
+          })
+        } catch (error) {
+          if (request.current === ticket) request.current = null
+          throw error
+        }
+      })()
+      return ticket.promise
+    },
+    [get, source.artifact, lods],
+  )
+  const displayed = useRef<string | null | undefined>(undefined)
+  const settled = useCallback(
+    (ok: boolean) => {
+      setSettled(ok)
+      if (ok) {
+        displayed.current = present
+        if (commit.current?.hash === present) commit.current?.done()
+      }
+    },
+    [setSettled, present],
+  )
+  const markBaseFailedSettled = useCallback(() => setSettled(true), [setSettled])
+  const select = () => {
+    if (!group.current || baseFailed) return
+    const { camera, size } = get()
+    group.current.updateWorldMatrix(true, false)
+    const level = lod0Locked()
+      ? 0
+      : projectedLevel(bounds, group.current.matrixWorld, camera, size.height, tier.current)
+    tier.current = level
+    const desired = visualArtifact(lods, source.artifact, level)
+    const hash = desired && failedSidecars.has(desired) ? source.artifact : desired
+    void change(hash).catch(() => {
+      if (hash && hash !== source.artifact) {
+        failedSidecars.add(hash)
+        void change(source.artifact).catch(() => setBaseFailed(true))
+      } else {
+        setBaseFailed(true)
+      }
+    })
+  }
+  useFrame(select)
+  useLayoutEffect(() => {
+    setBaseFailed(false)
+  }, [source.artifact])
+  useLayoutEffect(() => {
+    const off = registerVisualOwner(
+      () => change(source.artifact),
+      () => get().invalidate(),
+    )
+    return () => {
+      off()
+      request.current = null
+      commit.current?.done()
+    }
+  }, [change, source.artifact, get])
+  useLayoutEffect(() => {
+    if (present === null) settled(true)
+  }, [present, settled])
+  const view = useMemo(
+    () => (present ? { ...node, asset: { ...node.asset, src: artifactUrl(present) } } : null),
+    [node, present],
+  )
+  if (baseFailed) {
+    const baseUrl = resolveCdnUrl(artifactUrl(source.artifact)) || ''
+    return (
+      <group>
+        <UnavailableItemModel
+          events={true}
+          markSettled={markBaseFailedSettled}
+          node={node}
+          url={baseUrl}
+        />
+      </group>
+    )
+  }
+  return <group>{view ? <ModelWithRetry node={view} setSettled={settled} /> : null}</group>
+}
+
 const ItemBody = ({ node }: { node: ItemNode }) => {
   const ref = useRef<Group>(null!)
 
@@ -481,7 +641,16 @@ const ItemBody = ({ node }: { node: ItemNode }) => {
         <ClearPreviewModel node={node} />
       ) : (
         <>
-          <ModelWithRetry key={node.asset.src ?? 'no-src'} node={node} setSettled={setSettled} />
+          {node.source?.manifest.lods &&
+          !node.source.manifest.animations.length &&
+          !node.source.manifest.lights.length &&
+          !node.source.manifest.cutout &&
+          !node.source.manifest.collider &&
+          !node.asset.interactive ? (
+            <TierModel group={ref} node={node} setSettled={setSettled} />
+          ) : (
+            <ModelWithRetry key={node.asset.src ?? 'no-src'} node={node} setSettled={setSettled} />
+          )}
           {node.children?.map((childId) => (
             <NodeRenderer key={childId} nodeId={childId as AnyNodeId} />
           ))}
@@ -701,6 +870,7 @@ const LoadedModelRenderer = ({
     })
 
     const materialOptions = {
+      flatProxy: usesFarSidecar(node),
       colorPreset,
       nodeSlots: node.slots,
       sceneMaterials,
@@ -949,17 +1119,37 @@ export const ScriptedModel = ({
 
 export default ItemRenderer
 
+// Keep unused full-detail models warm until their combined geometry and texture budget is full.
+const unusedFullDetail = new UnusedModels(64 * 1024 * 1024)
+function modelTextureBytes(source: GLTF) {
+  const textures = new Set<Texture>()
+  source.scene.traverse((obj) => {
+    const mesh = obj as Mesh
+    if (!mesh.isMesh) return
+    for (const material of [mesh.material].flat())
+      for (const value of Object.values(material)) if (value instanceof Texture) textures.add(value)
+  })
+  let bytes = 0
+  for (const tex of textures) {
+    const image = tex.image as { width?: number; height?: number } | null
+    bytes += (image?.width ?? 0) * (image?.height ?? 0) * 6
+  }
+  return bytes
+}
+
 const itemModelConsumers = new Map<
   string,
-  { count: number; source?: GLTF; timer?: ReturnType<typeof setTimeout> }
+  { count: number; fullDetailBytes?: number; source?: GLTF; timer?: ReturnType<typeof setTimeout> }
 >()
 
-function retainItemModel(url: string): (source?: GLTF) => void {
+function retainItemModel(url: string, fullDetailBytes?: number): (source?: GLTF) => void {
+  unusedFullDetail.take(url)
   let entry = itemModelConsumers.get(url)
   if (!entry) {
     entry = { count: 0 }
     itemModelConsumers.set(url, entry)
   }
+  if (fullDetailBytes !== undefined) entry.fullDetailBytes = fullDetailBytes
   if (entry.timer) clearTimeout(entry.timer)
   entry.count++
   let released = false
@@ -970,20 +1160,25 @@ function retainItemModel(url: string): (source?: GLTF) => void {
     if (--entry.count) return
     entry.timer = setTimeout(() => {
       if (entry.count || itemModelConsumers.get(url) !== entry) return
-      itemModelConsumers.delete(url)
-      useLoader.clear(ItemGLTFLoader, url)
-      const resources = new Set<{ dispose(): void }>()
-      entry.source?.scene.traverse((object) => {
-        const mesh = object as Mesh
-        if (!mesh.isMesh) return
-        resources.add(mesh.geometry)
-        for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
-          resources.add(material)
-          for (const value of Object.values(material))
-            if (value instanceof Texture) resources.add(value)
-        }
-      })
-      for (const resource of resources) resource.dispose()
+      const dispose = () => {
+        itemModelConsumers.delete(url)
+        useLoader.clear(ItemGLTFLoader, url)
+        const resources = new Set<{ dispose(): void }>()
+        entry.source?.scene.traverse((object) => {
+          const mesh = object as Mesh
+          if (!mesh.isMesh) return
+          resources.add(mesh.geometry)
+          for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+            resources.add(material)
+            for (const value of Object.values(material))
+              if (value instanceof Texture) resources.add(value)
+          }
+        })
+        for (const resource of resources) resource.dispose()
+      }
+      if (entry.fullDetailBytes !== undefined && entry.source)
+        unusedFullDetail.hold(url, entry.fullDetailBytes + modelTextureBytes(entry.source), dispose)
+      else dispose()
     }, 0)
   }
 }
@@ -1015,7 +1210,12 @@ export async function loadCompiledItem(
   }
   const url = resolveCdnUrl(node.asset.src)
   if (!url) return null
-  const release = retainItemModel(url)
+  const release = retainItemModel(
+    url,
+    node.source && node.asset.src === artifactUrl(node.source.artifact)
+      ? node.source.manifest.lods?.lod0.geometryBytes
+      : undefined,
+  )
   let gltf: GLTF
   try {
     gltf = await readItemModel(url, appearance.renderer)
@@ -1078,6 +1278,7 @@ export async function loadCompiledItem(
       const materials = authored.map((material, index) =>
         resolveItemMaterial(material, slots[index]!, curatedRefFromMaterial(material), {
           ...appearance,
+          flatProxy: usesFarSidecar(node),
           nodeSlots: node.slots,
           sceneMaterials: ctx.materials ?? {},
         }),

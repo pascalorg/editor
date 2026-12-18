@@ -25,7 +25,7 @@ export function deleteLevelWithFallbackSelection(levelId: AnyNodeId) {
 
   useScene.getState().deleteNode(levelId)
 
-  if (isSelectedLevel) {
+  if (isSelectedLevel && !useScene.getState().nodes[levelId]) {
     useViewer.getState().setSelection({ levelId: nextLevelId })
   }
 }

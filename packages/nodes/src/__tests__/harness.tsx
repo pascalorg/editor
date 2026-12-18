@@ -393,6 +393,7 @@ export {
   settleCompiledFrames,
   syncCompiledFrames,
 } from '../../../viewer/src/lib/compiled-frame-sync'
+export { acquireLod0Lock } from '../../../viewer/src/lib/visual-lod'
 export { snapLevelsToTruePositions } from '../../../viewer/src/systems/level/level-utils'
 
 /** Family drafts stay outside the document, including while changing hosts. */

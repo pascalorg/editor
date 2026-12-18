@@ -5,6 +5,7 @@ import {
   type CeilingNode,
   type CeilingSurfaceCell,
   ceilingCapLift,
+  ceilingOrnaments,
   ceilingPaintRegions,
   computeCeilingSurfaceCells,
   getEffectiveCutterNode,
@@ -26,6 +27,11 @@ import { subscribeLiveOverrideChanges } from '../../lib/live-override-changes'
 import { notifyNodeGeometryRebuilt } from '../geometry/geometry-rebuild-notifications'
 import { mergeSurfaceHolePolygons } from '../surface-hole-geometry'
 import {
+  buildCeilingFrameGeometry,
+  buildCeilingMedallionGeometry,
+  resolveMedallionCenter,
+} from './ceiling-ornament-geometry'
+import {
   buildPlainCeilingGeometry,
   CEILING_CAP_MESH,
   CEILING_REGION_MESH,
@@ -36,12 +42,21 @@ import {
 
 export { CEILING_CAP_MESH, CEILING_REGION_MESH, generateCeilingGeometry }
 
+/** Name of the sculpted plaster medallion (rosace) child mesh on a ceiling. */
+export const CEILING_MEDALLION_MESH = 'ceiling-medallion'
+
+/** Name of the swept moulded ceiling frame (cadre / caissons) child mesh on a ceiling. */
+export const CEILING_FRAME_MESH = 'ceiling-frame'
+
 /**
  * The material a ceiling draws a region finish with. The ceiling's renderer
  * owns materials (theme, textures, scene materials) and leaves this on the
  * registered mesh; the system builds geometry and asks it.
  */
 export type CeilingRegionMaterial = (finish: CeilingSurfaceCell['finish']) => THREE.Material
+
+/** The FrontSide plaster/finish material resolver for sculpted ceiling medallions and frames. */
+export type CeilingOrnamentMaterial = (finish: string | undefined) => THREE.Material
 
 type SceneNodes = ReturnType<typeof useScene.getState>['nodes']
 
@@ -156,14 +171,9 @@ export function updateCeilingGeometry(
   extraHoles: Array<Array<[number, number]>> = [],
   nodes: SceneNodes = useScene.document.view().nodes,
 ) {
+  const allHoles = [...mergeSurfaceHolePolygons(node.holes || []), ...extraHoles]
   const regions = node.polygon.length >= 3 ? ceilingPaintRegions(node, nodes) : []
-  const cells = regions.length
-    ? computeCeilingSurfaceCells(
-        node.polygon,
-        [...mergeSurfaceHolePolygons(node.holes || []), ...extraHoles],
-        regions,
-      )
-    : null
+  const cells = regions.length ? computeCeilingSurfaceCells(node.polygon, allHoles, regions) : null
 
   const plain = buildPlainCeilingGeometry({
     node,
@@ -186,10 +196,10 @@ export function updateCeilingGeometry(
   }
   mesh.userData.paintRole = CEILING_SURFACE_ROLE
   mesh.userData.__ceilingGeometryHash = plain.geometryHash
-
   const regionParts = plain.parts.filter((part) => part.partId !== CEILING_SURFACE_ROLE)
   const regionCells = (cells ?? []).filter((cell) => cell.role !== CEILING_SURFACE_ROLE)
   syncCeilingRegionMeshes(mesh, regionCells, regionParts)
+  syncCeilingOrnamentMeshes(node, mesh, allHoles, nodes)
 
   // Full un-split geometry for the optional top cap and lazy ceiling-grid overlay.
   // When no painted regions partition the underside, `mesh.geometry` IS already
@@ -299,6 +309,60 @@ function syncCeilingRegionMeshes(
     surplus.removeFromParent()
     changed = true
   }
-
   return changed
+}
+
+function syncSingleOrnamentMesh(
+  parent: THREE.Mesh,
+  name: string,
+  geometry: THREE.BufferGeometry | null,
+  finish: string | undefined,
+) {
+  const existing = parent.children.find(
+    (child): child is THREE.Mesh => (child as THREE.Mesh).isMesh && child.name === name,
+  )
+  if (!geometry) {
+    if (existing) {
+      existing.geometry.dispose()
+      existing.removeFromParent()
+    }
+    return
+  }
+  const resolve = parent.userData.ceilingOrnamentMaterial as CeilingOrnamentMaterial | undefined
+  let child = existing
+  if (!child) {
+    child = new THREE.Mesh()
+    child.name = name
+    child.castShadow = true
+    child.receiveShadow = true
+    parent.add(child)
+  } else {
+    child.geometry.dispose()
+  }
+  child.geometry = geometry
+  child.userData.ornamentFinish = finish
+  child.userData.__fromGeometry = true
+  child.material = resolve?.(finish) ?? (parent.material as THREE.Material)
+}
+
+function syncCeilingOrnamentMeshes(
+  node: CeilingNode,
+  mesh: THREE.Mesh,
+  holes: readonly (readonly [number, number][])[],
+  nodes: SceneNodes,
+) {
+  const ornaments = node.polygon.length >= 3 ? ceilingOrnaments(node, nodes) : {}
+  const medallionCenter = ornaments.medallion
+    ? resolveMedallionCenter(node.polygon, holes, ornaments.medallion)
+    : null
+  const medallionGeom =
+    ornaments.medallion && medallionCenter
+      ? buildCeilingMedallionGeometry(ornaments.medallion, medallionCenter)
+      : null
+  syncSingleOrnamentMesh(mesh, CEILING_MEDALLION_MESH, medallionGeom, ornaments.medallion?.finish)
+
+  const frameGeom = ornaments.frame
+    ? buildCeilingFrameGeometry(node.polygon, holes, ornaments.frame)
+    : null
+  syncSingleOrnamentMesh(mesh, CEILING_FRAME_MESH, frameGeom, ornaments.frame?.finish)
 }

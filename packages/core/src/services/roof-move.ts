@@ -1,5 +1,6 @@
 import { applySceneChanges } from '../agent-operations/apply-changes'
 import type { SceneChanges, SceneNodes } from '../agent-operations/types'
+import { turnPlanPoint } from '../lib/building-footprint'
 import { getLevelDisplayName } from '../lib/level-name'
 import { roofFaceShapes } from '../registry/roofs'
 import { queryNodes } from '../runtime/node-queries'
@@ -14,7 +15,14 @@ import {
 } from '../schema'
 import { resolveRoofElevation, roofWallTop } from '../systems/roof/roof-elevation'
 import { segmentBearing } from './roof-bearing'
-import { coveredStoreyId, planRoofLevel, type RoofLevelPlan, servesAsRoofLevel } from './roof-level'
+import {
+  coveredStoreyId,
+  planRoofLevel,
+  type RoofHostFootprint,
+  type RoofHostRefusal,
+  type RoofLevelPlan,
+  servesAsRoofLevel,
+} from './roof-level'
 import { getLevelBelow, getLevelElevations, type LevelElevation } from './storey'
 
 /**
@@ -84,7 +92,7 @@ export function isRoofOnStoreyWalls(nodes: Nodes, roofId: string): boolean {
 }
 
 export type RoofMove = {
-  plan: RoofLevelPlan
+  plan: Exclude<RoofLevelPlan, RoofHostRefusal>
   changes: Required<Pick<SceneChanges, 'create' | 'update'>>
 }
 
@@ -94,7 +102,46 @@ export type RoofMove = {
  * following where the follow there reads the storey's walls, at the height it gives; elsewhere (over
  * a support level or a level still to be built) it keeps its height instead.
  */
-function planRoofMove(nodes: Nodes, storeyId: string, roofs: RoofNode[]): RoofMove {
+function roofsFootprint(nodes: Nodes, roofs: RoofNode[]): RoofHostFootprint {
+  const rings: [number, number][][] = []
+  for (const roof of roofs) {
+    for (const face of roofFaceShapes(roof, nodes)) {
+      if (face.outline.length >= 3) rings.push(face.outline)
+    }
+    const roofYaw = roof.rotation ?? 0
+    for (const segment of segmentsOf(nodes, roof)) {
+      if (!(segment.width > 0 && segment.depth > 0)) continue
+      const hw = segment.width / 2
+      const hd = segment.depth / 2
+      const segYaw = segment.rotation ?? 0
+      const corners: [number, number][] = [
+        [-hw, -hd],
+        [hw, -hd],
+        [hw, hd],
+        [-hw, hd],
+      ]
+      rings.push(
+        corners.map(([cx, cz]) => {
+          const [sx, sz] = turnPlanPoint(cx, cz, segYaw)
+          const [rx, rz] = turnPlanPoint(
+            segment.position[0] + sx,
+            segment.position[2] + sz,
+            roofYaw,
+          )
+          return [roof.position[0] + rx, roof.position[2] + rz]
+        }),
+      )
+    }
+  }
+  return rings
+}
+
+function planRoofMove(
+  nodes: Nodes,
+  storeyId: string,
+  roofs: RoofNode[],
+  checkFootprint = false,
+): RoofMove | RoofHostRefusal {
   const segmentRise = (segment: RoofSegmentNode) =>
     (segment.wallHeight ?? 0) + getActiveRoofHeight(segment)
   // How high each of a roof's segments and faces tops out over its container.
@@ -109,7 +156,9 @@ function planRoofMove(nodes: Nodes, storeyId: string, roofs: RoofNode[]): RoofMo
       ...roofFaceShapes(roof, nodes).map((face) => face.high - face.low),
     ]),
   )
-  const planned = planRoofLevel(nodes, storeyId, rise)
+  const footprint = checkFootprint ? roofsFootprint(nodes, roofs) : undefined
+  const planned = planRoofLevel(nodes, storeyId, rise, footprint?.length ? footprint : undefined)
+  if (planned.kind === 'refuse') return planned
   const made = planned.kind === 'roof' ? planned.create : null
   const declares = planned.kind === 'roof' ? planned.update : []
   const ids = roofs.map((roof) => roof.id)
@@ -163,7 +212,10 @@ function planRoofMove(nodes: Nodes, storeyId: string, roofs: RoofNode[]): RoofMo
  * each goes to the level the rule gives it, standing where it stood (`planRoofMove`). Null when the
  * storey holds no such roof. Pure: one set of changes, so one undo step.
  */
-export function planRoofsOffStorey(nodes: Nodes, storeyId: string): RoofMove | null {
+export function planRoofsOffStorey(
+  nodes: Nodes,
+  storeyId: string,
+): RoofMove | RoofHostRefusal | null {
   const storey = nodes[storeyId]
   if (storey?.type !== 'level') return null
   const roofs = storey.children
@@ -297,7 +349,7 @@ export type RoofSeat = {
  * move planned on the scene with the earlier ones applied, so one write makes one roof level per
  * building. Null when no roof needs it.
  */
-export function planRoofSeats(before: Nodes, after: Nodes): RoofSeat | null {
+export function planRoofSeats(before: Nodes, after: Nodes): RoofSeat | RoofHostRefusal | null {
   const byStorey = new Map<string, RoofNode[]>()
   for (const node of queryNodes<RoofNode>(after as SceneNodes, { type: 'roof' })) {
     if (!node.parentId) continue
@@ -317,11 +369,14 @@ export function planRoofSeats(before: Nodes, after: Nodes): RoofSeat | null {
   const update: RoofSeat['changes']['update'] = []
   const notes: string[] = []
   for (const [storeyId, roofs] of byStorey) {
-    const { plan, changes } = planRoofMove(
+    const move = planRoofMove(
       scene,
       storeyId,
       roofs.map((roof) => scene[roof.id] as RoofNode),
+      true,
     )
+    if ('kind' in move) return move
+    const { plan, changes } = move
     scene = applySceneChanges(scene, changes)
     create.push(...changes.create)
     update.push(...changes.update)
@@ -368,7 +423,7 @@ type NodeChanges = {
 export function seatRoofs<C extends NodeChanges>(
   nodes: Nodes,
   changes: C,
-): { changes: C; notes: string[] } {
+): { changes: C; notes: string[] } | RoofHostRefusal {
   const parsed = (changes.create ?? []).map(({ node, parentId }) => {
     const result = parseNode(node)
     return { node: result.success ? result.data : node, parentId }
@@ -382,6 +437,7 @@ export function seatRoofs<C extends NodeChanges>(
     }),
   )
   if (!seat) return { changes, notes: [] }
+  if ('kind' in seat) return seat
   const written = new Map<string, Record<string, unknown>>(
     seat.changes.update.map(({ id, data }) => [id, data]),
   )

@@ -2,6 +2,7 @@ import { levelBuildingId } from '../building/level-duplication'
 import { levelGradeStanding } from '../lib/grade-standing'
 import { groundSeat } from '../lib/ground-seat'
 import { hierarchyCycleErrors } from '../lib/hierarchy'
+import { resolveLinkedLevelPrototype } from '../lib/level-instance'
 import { getLevelDisplayName } from '../lib/level-name'
 import { HIDDEN_SITE_NOTE } from '../lib/node-visibility'
 import { wallSupportForNodes } from '../lib/opening-floor-datum'
@@ -391,12 +392,33 @@ export const verifySceneSteps: AgentOperationSteps<VerifySceneInput | undefined>
 
   // A roof level holds the roof, no rooms.
   const rooms = new Map<string, RoomFinding[]>()
+  const protoRoomCache = new Map<string, { spaces: number; issues: RoomFinding[] }>()
   const levels = levelsOf(nodes).map((level) => {
+    const resolvedLink = level.instanceOf ? resolveLinkedLevelPrototype(nodes, level) : null
     const content = contentCounts(onLevel(level.id))
+    const effectiveContent = resolvedLink
+      ? contentCounts(onLevel(resolvedLink.prototype.id))
+      : content
     const { role, metadataRole, referenceLevelId } = levelRole(nodes, level)
     const levelName = getLevelDisplayName(level)
+    let protoFound: { spaces: number; issues: RoomFinding[] } | null = null
+    if (resolvedLink && role !== 'roof') {
+      protoFound = protoRoomCache.get(resolvedLink.prototype.id) ?? null
+      if (!protoFound) {
+        protoFound = roomFindings(
+          nodes,
+          resolvedLink.prototype.id,
+          getLevelDisplayName(resolvedLink.prototype),
+        )
+        protoRoomCache.set(resolvedLink.prototype.id, protoFound)
+      }
+    }
     const found =
-      role === 'roof' ? { spaces: 0, issues: [] } : roomFindings(nodes, level.id, levelName)
+      role === 'roof'
+        ? { spaces: 0, issues: [] }
+        : protoFound
+          ? { spaces: protoFound.spaces, issues: [] }
+          : roomFindings(nodes, level.id, levelName)
     rooms.set(level.id, found.issues)
     const unreadIds = unreadOn.get(level.id)
     return {
@@ -409,10 +431,14 @@ export const verifySceneSteps: AgentOperationSteps<VerifySceneInput | undefined>
       isSupportLevel: role !== 'occupied',
       referenceLevelId,
       isActive: level.id === context.activeLevelId,
-      isEmpty: Object.values(content).every((count) => count === 0),
-      content,
+      isEmpty: Object.values(effectiveContent).every((count) => count === 0),
+      content: effectiveContent,
+      ...(level.instanceOf ? { instanceOf: level.instanceOf } : {}),
       /** The spaces its walls and separators enclose. */
       spaces: found.spaces,
+      ...(resolvedLink && protoFound && protoFound.issues.length > 0
+        ? { inheritedFromPrototypeId: resolvedLink.prototype.id }
+        : {}),
       /** Nodes on it its schema rejects: its counts leave them out, its findings wait for them. */
       ...(unreadIds && { unread: unreadIds }),
     }

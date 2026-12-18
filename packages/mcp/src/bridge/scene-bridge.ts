@@ -3,6 +3,7 @@ import './node-shims'
 import {
   applyStructureReconciliation,
   assertDerivedNodeWrites,
+  findSurvivingLinkedDependents,
   HIDDEN_SITE_NOTE,
   hierarchyCycleErrors,
   type NodeDeletionPlan,
@@ -582,6 +583,21 @@ export class SceneBridge {
         createOps.delete(patch.id)
         pluginCreateInputs.delete(patch.id)
         updateOps.delete(patch.id)
+      }
+    }
+    if (deleteIds.size > 0) {
+      const preDeleteNodes = patchedNodes(nodes, createOps, updateOps, new Set())
+      const allDeleted = new Set<string>(deleteIds)
+      for (const id of deleteIds) {
+        for (const descId of this._collectDescendants(id)) {
+          allDeleted.add(descId)
+        }
+      }
+      const dependents = findSurvivingLinkedDependents(preDeleteNodes, allDeleted)
+      if (dependents.length > 0) {
+        throw new Error(
+          `Refusing to delete level referenced by surviving linked level instance(s): ${dependents.map((d) => d.id).join(', ')}`,
+        )
       }
     }
     // Plan the entire deletion selection before applying anything. Interleaved

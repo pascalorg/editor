@@ -60,6 +60,7 @@ self.addEventListener('message', async (event: MessageEvent<Request>) => {
     post({ id, ok: true, output }, [
       ...new Set([
         output.glb,
+        ...Object.values(output.sidecars ?? {}),
         ...(output.geometry ? collectGeometryTransferables(output.geometry) : []),
       ]),
     ])

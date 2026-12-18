@@ -8,22 +8,26 @@ import {
 } from '../agent-tools/view-scene'
 import { levelGradeStanding } from '../lib/grade-standing'
 import { buildingGroundBox, levelGroundBox, terrainBetweenEyeAndBox } from '../lib/ground-window'
+import { resolveLinkedLevelPrototype, transformLinkedLevelPoint } from '../lib/level-instance'
 import { distanceToSegment } from '../lib/room-topology-index'
 import { buildingStreet } from '../lib/site-placement'
 import { roofFaceOf, roofFaceShapes } from '../registry/roofs'
-import type {
-  AnyNode,
-  AnyNodeId,
-  ColumnNode,
-  FenceNode,
+import { isNode } from '../runtime/node-queries'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  BuildingNode,
+  type ColumnNode,
+  type FenceNode,
+  getActiveRoofHeight,
   ItemNode,
-  LevelNode,
+  type LevelNode,
   RoofNode,
-  SlabNode,
-  StairNode,
+  SiteNode,
+  type SlabNode,
+  type StairNode,
   WallNode,
 } from '../schema'
-import { getActiveRoofHeight } from '../schema'
 import { coveredStoreyId, isCeilingGeometry, isRoofGeometry } from '../services/roof-level'
 import { EXPLODED_GAP, getLevelElevations } from '../services/storey'
 import { stairFootprintAABB } from '../systems/stair/stair-footprint'
@@ -712,7 +716,8 @@ export function sceneViewBounds(
       target.id === node.id ||
       target.id === level.id ||
       level.id === coveredByTarget ||
-      (target.type === 'building' && level.parentId === target.id)
+      (target.type === 'building' && level.parentId === target.id) ||
+      (isNode(target, SiteNode) && nodes[level.parentId ?? '']?.parentId === target.id)
     if (!inTarget) continue
     const at = standingOf(nodes, level.id)
     if (node.type === 'wall')
@@ -735,6 +740,97 @@ export function sceneViewBounds(
         upToStoreyTop(level.id, at)
     }
   }
+  const transformBoxByLinkedInstance = (
+    box: SceneViewBox,
+    rotationDeg: number,
+    mirrorAxis: 'none' | 'x' | 'z',
+  ): SceneViewBox => {
+    if (!rotationDeg && mirrorAxis === 'none') return box
+    const corners: Pt[] = [
+      [box.min[0], box.min[2]],
+      [box.max[0], box.min[2]],
+      [box.max[0], box.max[2]],
+      [box.min[0], box.max[2]],
+    ].map(([x, z]) => transformLinkedLevelPoint(x!, z!, rotationDeg, mirrorAxis))
+    return {
+      min: [
+        Math.min(...corners.map((c) => c[0])),
+        box.min[1],
+        Math.min(...corners.map((c) => c[1])),
+      ],
+      max: [
+        Math.max(...corners.map((c) => c[0])),
+        box.max[1],
+        Math.max(...corners.map((c) => c[1])),
+      ],
+    }
+  }
+
+  // Include linked levels by projecting their prototype level's geometry to the linked baseY
+  // with rotationDeg & mirrorAxis applied, so targeting a linked level, building, or site frames
+  // tall towers cleanly without `nothing_to_view`.
+  const linkedLevelsInTarget = queryNodes<LevelNode>(nodes, { type: 'level' }).filter((level) => {
+    if (!level.instanceOf) return false
+    return (
+      !target ||
+      target.id === level.id ||
+      level.id === coveredByTarget ||
+      (isNode(target, BuildingNode) && level.parentId === target.id) ||
+      (isNode(target, SiteNode) && nodes[level.parentId ?? '']?.parentId === target.id)
+    )
+  })
+  if (linkedLevelsInTarget.length > 0) {
+    const childrenByLevel = new Map<string, AnyNode[]>()
+    const protoIds = new Set<string>()
+    const resolvedLinks = linkedLevelsInTarget.flatMap((linked) => {
+      const resolved = resolveLinkedLevelPrototype(nodes, linked)
+      if (!resolved) return []
+      protoIds.add(resolved.prototype.id)
+      return [{ linked, ...resolved }]
+    })
+    if (protoIds.size > 0) {
+      // biome-ignore lint/plugin: linked level bounds inspect prototype children uniformly
+      for (const node of Object.values(nodes)) {
+        if (!node.parentId || !protoIds.has(node.parentId)) continue
+        const bucket = childrenByLevel.get(node.parentId) ?? []
+        bucket.push(node)
+        childrenByLevel.set(node.parentId, bucket)
+      }
+      for (const { linked, prototype, rotationDeg, mirrorAxis } of resolvedLinks) {
+        const at = standingOf(nodes, linked.id)
+        const linkedBaseY = baseOf(linked.id)
+        for (const node of childrenByLevel.get(prototype.id) ?? []) {
+          if (isNode(node, WallNode)) {
+            outlines.push({
+              points: [node.start, node.end].map(([x, z]) =>
+                onSite(transformLinkedLevelPoint(x, z, rotationDeg, mirrorAxis), at),
+              ),
+              levelId: linked.id,
+            })
+          } else if (isNode(node, ItemNode)) {
+            const box = transformBoxByLinkedInstance(
+              itemBox(node, linkedBaseY),
+              rotationDeg,
+              mirrorAxis,
+            )
+            ;(isRoofGeometry(node) ? roofs : held).push(placedBox(box, at))
+          } else if (node.type.includes(':')) {
+            upToStoreyTop(linked.id, at)
+          } else {
+            const rawBox = levelChildBox(nodes, node, linkedBaseY)
+            if (rawBox) {
+              const box = transformBoxByLinkedInstance(rawBox, rotationDeg, mirrorAxis)
+              ;(isNode(node, RoofNode) ? roofs : held).push(placedBox(box, at))
+            }
+            if (isNode(node, RoofNode) && ((node as RoofNode).children ?? []).some(unreadFace)) {
+              upToStoreyTop(linked.id, at)
+            }
+          }
+        }
+      }
+    }
+  }
+
   const upTo = (box: SceneViewBox): SceneViewBox =>
     pluginTop > box.max[1] ? { min: box.min, max: [box.max[0], pluginTop, box.max[2]] } : box
   if (!outlines.length && (held.length || roofs.length)) return upTo(union([...held, ...roofs]))

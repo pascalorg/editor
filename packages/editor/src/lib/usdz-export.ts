@@ -23,6 +23,7 @@ export async function exportSceneToUsdz(
   options: UsdzExportOptions = {},
 ): Promise<Uint8Array<ArrayBuffer>> {
   const textureUtils = createExportTextureUtils()
+  const abortController = new AbortController()
   const preparation = preparePortableSceneFromViewer(
     sceneGroup,
     nodes,
@@ -33,6 +34,7 @@ export async function exportSceneToUsdz(
       textureUtils,
     },
     'usdz',
+    abortController.signal,
   )
   // Assigned inside the raced closure, so plain `let`s narrow to `never` in
   // the `finally`.
@@ -59,6 +61,7 @@ export async function exportSceneToUsdz(
       'USDZ',
       () => {
         run.abandoned = true
+        abortController.abort(new Error('USDZ export timed out'))
       },
     )
   } finally {

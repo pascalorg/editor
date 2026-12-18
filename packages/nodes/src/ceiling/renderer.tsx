@@ -3,9 +3,12 @@
 import {
   type AnyNodeId,
   CEILING_DRAW_OFFSET,
+  CEILING_SCRIPT_DROP,
   CEILING_SLOT_DEFAULT_COLOR,
   type CeilingNode,
+  ceilingOrnaments,
   ceilingPaintRegions,
+  ceilingSurfaceScript,
   resolveCeilingHeight,
   resolveMaterial,
   useLiveTransforms,
@@ -15,7 +18,10 @@ import {
 } from '@pascal-app/core'
 import {
   CEILING_CAP_MESH,
+  CEILING_FRAME_MESH,
+  CEILING_MEDALLION_MESH,
   CEILING_REGION_MESH,
+  type CeilingOrnamentMaterial,
   type CeilingRegionMaterial,
   createSurfaceRoleMaterial,
   NodeRenderer,
@@ -27,12 +33,15 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import type { BufferGeometry, Mesh } from 'three'
 import { BackSide, FrontSide } from 'three/webgpu'
+import { FinishScriptModel } from '../shared/finish-script-model'
 import { createPlaceholderGeometry } from '../shared/placeholder-geometry'
 import {
+  CEILING_ORNAMENT_DEFAULT_COLOR,
   ceilingColorFromRef,
   getCeilingCapMaterial,
   getCeilingMaterials,
   resolveCeilingFinish,
+  resolveCeilingOrnamentFinish,
 } from './materials'
 
 function createEmptyGeometry() {
@@ -157,11 +166,43 @@ export const CeilingRenderer = ({ node }: { node: CeilingNode }) => {
     },
     [textures, sceneMaterials, shading, materials],
   )
+  // Sculpted medallions and ceiling frames have downward FrontSide normals.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: dynamic library registration changes finish resolution
+  const defaultOrnamentMaterial = useMemo(() => {
+    if (!textures) return createSurfaceRoleMaterial('ceiling', colorPreset, FrontSide, sceneTheme)
+    return (
+      resolveCeilingOrnamentFinish(node.slots?.surface, sceneMaterials, shading) ??
+      resolveCeilingOrnamentFinish(node.materialPreset, sceneMaterials, shading) ??
+      resolveCeilingOrnamentFinish(node.material, sceneMaterials, shading) ??
+      resolveCeilingOrnamentFinish(CEILING_ORNAMENT_DEFAULT_COLOR, sceneMaterials, shading)!
+    )
+  }, [
+    textures,
+    libraryMaterialsVersion,
+    colorPreset,
+    sceneTheme,
+    sceneMaterials,
+    shading,
+    node.slots?.surface,
+    node.materialPreset,
+    node.material,
+  ])
+  const ornamentMaterial = useCallback<CeilingOrnamentMaterial>(
+    (finish) => {
+      if (!textures) return defaultOrnamentMaterial
+      return (
+        resolveCeilingOrnamentFinish(finish, sceneMaterials, shading) ?? defaultOrnamentMaterial
+      )
+    },
+    [textures, sceneMaterials, shading, defaultOrnamentMaterial],
+  )
   useLayoutEffect(() => {
     const mesh = ref.current
     if (!mesh) return
     mesh.userData.ceilingRegionMaterial = regionMaterial
+    mesh.userData.ceilingRegionMaterial = regionMaterial
     mesh.userData.ceilingTopMaterial = materials.topMaterial
+    mesh.userData.ceilingOrnamentMaterial = ornamentMaterial
     const activeGrid = mesh.getObjectByName('ceiling-grid') as Mesh | undefined
     if (activeGrid && !activeGrid.userData.__pascalCeilingGridBaseMaterial) {
       activeGrid.material = materials.topMaterial
@@ -171,12 +212,15 @@ export const CeilingRenderer = ({ node }: { node: CeilingNode }) => {
       if (child.name === CEILING_REGION_MESH) {
         ;(child as Mesh).material = regionMaterial(child.userData.finish)
         repainted = true
+      } else if (child.name === CEILING_MEDALLION_MESH || child.name === CEILING_FRAME_MESH) {
+        ;(child as Mesh).material = ornamentMaterial(child.userData.ornamentFinish)
+        repainted = true
       }
     // A batched copy keeps the old material until the ceiling is rebuilt.
     if (repainted) useScene.getState().markDirty(node.id as AnyNodeId)
-  }, [node.id, regionMaterial, materials.topMaterial])
+  }, [node.id, regionMaterial, ornamentMaterial, materials.topMaterial])
 
-  // An automatic ceiling's regions live on its room: a repaint there rebuilds it.
+  // An automatic ceiling's regions and ornaments live on its room: edits there rebuild it.
   const regionsKey = useSceneNodeSelector((nodes) =>
     JSON.stringify(ceilingPaintRegions(node, nodes)),
   )
@@ -186,31 +230,50 @@ export const CeilingRenderer = ({ node }: { node: CeilingNode }) => {
     builtRegionsKey.current = regionsKey
     useScene.getState().markDirty(node.id as AnyNodeId)
   }, [node.id, regionsKey])
+  const ornamentsKey = useScene((s) => JSON.stringify(ceilingOrnaments(node, s.nodes)))
+  const builtOrnamentsKey = useRef(ornamentsKey)
+  useEffect(() => {
+    if (builtOrnamentsKey.current === ornamentsKey) return
+    builtOrnamentsKey.current = ornamentsKey
+    useScene.getState().markDirty(node.id as AnyNodeId)
+  }, [node.id, ornamentsKey])
+
+  const surfaceScript = useScene((s) => ceilingSurfaceScript(node, s.nodes))
 
   return (
-    <mesh
-      castShadow
-      geometry={placeholderGeometry}
-      material={materials.bottomMaterial}
-      position={position}
-      receiveShadow
-      ref={ref}
-      visible={node.visible !== false}
-      {...handlers}
-    >
-      {showTop && (
-        <mesh
-          geometry={placeholderGeometry}
-          material={materials.capMaterial}
-          name={CEILING_CAP_MESH}
-          raycast={noopRaycast}
-          receiveShadow
-        />
-      )}
-      {(node.children ?? []).map((childId) => (
-        <NodeRenderer key={childId} nodeId={childId} />
-      ))}
-    </mesh>
+    <>
+      <mesh
+        castShadow
+        geometry={placeholderGeometry}
+        material={materials.bottomMaterial}
+        position={position}
+        receiveShadow
+        ref={ref}
+        visible={node.visible !== false}
+        {...handlers}
+      >
+        {showTop && (
+          <mesh
+            geometry={placeholderGeometry}
+            material={materials.capMaterial}
+            name={CEILING_CAP_MESH}
+            raycast={noopRaycast}
+            receiveShadow
+          />
+        )}
+        {(node.children ?? []).map((childId) => (
+          <NodeRenderer key={childId} nodeId={childId} />
+        ))}
+      </mesh>
+      {surfaceScript ? (
+        <group
+          position={[position[0], ceilingY - CEILING_SCRIPT_DROP, position[2]]}
+          visible={node.visible !== false}
+        >
+          <FinishScriptModel ownerId={node.id} parentId={node.parentId} script={surfaceScript} />
+        </group>
+      ) : null}
+    </>
   )
 }
 

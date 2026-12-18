@@ -6,7 +6,7 @@ import {
   useLiveTransforms,
   useScene,
 } from '@pascal-app/core'
-import { useFrame } from '@react-three/fiber'
+import { useFrame, useThree } from '@react-three/fiber'
 import { type RefObject, useEffect, useMemo, useRef } from 'react'
 import type {
   AmbientLight,
@@ -25,6 +25,7 @@ import { SHADOW_ONLY_LAYER } from '../../lib/layers'
 import { pendingPerfWork } from '../../lib/perf-pending-work'
 import { clearShadowPendingWork, requestShadowUpdate } from '../../lib/shadow-cache'
 import { registerSkyLights } from '../../lib/underground-ambiance'
+import { setLodShadowLight } from '../../lib/visual-lod-shadow'
 import { viewerShadowSignature } from '../../lib/xray'
 import useViewer, { groundVeiled } from '../../store/use-viewer'
 import { hasPendingRoofMerges } from '../../systems/roof/roof-system'
@@ -117,6 +118,7 @@ function UndergroundFill({ lightRef }: { lightRef: RefObject<DirectionalLight | 
 export function Lights() {
   const theme = useViewer((state) => state.sceneAppearance)
   const shadows = useViewer((state) => state.shadows)
+  const camera = useThree((state) => state.camera)
   const veiled = useViewer(groundVeiled)
   // The eye's fill is mounted once, and stays: adding or taking away a light changes every lit
   // material's shader (a runtime compile that lagged the switch to a basement), so it is there
@@ -136,6 +138,8 @@ export function Lights() {
   // The daylight look lights with one key (sun, or moon at night) and the sky environment only:
   // no moon slot, hemisphere or ambient light (each light costs every material's shader).
   const daylight = isDaylightAtmosphere(atmosphere)
+  const keyCastsShadow =
+    !SHADOWS_DISABLED && (Boolean(atmosphere) || Boolean(theme.lights[0]?.castShadow))
   const lightSlots = useMemo(
     () =>
       Array.from(
@@ -237,11 +241,7 @@ export function Lights() {
     // Fit the single key-light shadow frustum to the BUILDING geometry rather
     // than the camera. The source controls its direction; only its distance and
     // frustum extents are derived here.
-    const canRefit =
-      shadows &&
-      !SHADOWS_DISABLED &&
-      !sourceCamera &&
-      (Boolean(atmosphere) || Boolean(theme.lights[0]?.castShadow))
+    const canRefit = shadows && keyCastsShadow && !sourceCamera
     if (!canRefit) pendingRefit.set(false)
     if (shadows) {
       const dirty =
@@ -528,9 +528,6 @@ export function Lights() {
     initialized.current = true
   }, -1)
 
-  const keyCastsShadow =
-    !SHADOWS_DISABLED && (atmosphere ? true : Boolean(theme.lights[0]?.castShadow))
-
   return (
     <>
       {lightSlots.map((index) => {
@@ -552,6 +549,7 @@ export function Lights() {
             }
             ref={(light) => {
               lightRefs.current[index] = light
+              if (index === 0) setLodShadowLight(camera, shadows ? light : null)
             }}
             shadow-bias={SHADOW_DEPTH_BIAS}
             shadow-mapSize={[1024, 1024]}

@@ -1,7 +1,7 @@
 import { levelBoundaries } from '../intent/graph'
-import { hasNodeQueries, queryNodes } from '../runtime/node-queries'
+import { hasNodeQueries, isNode, queryNodes } from '../runtime/node-queries'
 import { editRecord, recordEdits } from '../runtime/record-edits'
-import type { AnyNode, AnyNodeId } from '../schema'
+import { type AnyNode, type AnyNodeId, CeilingNode, SlabNode, type ZoneNode } from '../schema'
 import { floorFootprintSupportClass } from './floor-foundation-datum'
 import { createFloorOpeningIndex } from './floor-opening-intent'
 import type { FloorPlatePreviewCache } from './floor-plates'
@@ -140,6 +140,12 @@ export function reconcileSceneStructure({
     const children = levelChildren(draft, levelId)
     const previousChildren = previousNodes ? levelChildren(previousNodes, levelId) : []
     const plates = children.filter((node) => node.type === 'slab')
+    // A retired plate may have merged into another automatic carrier without losing floor intent.
+    const carried = new Set(
+      plates.flatMap((plate) =>
+        plate.boundary === 'auto' ? surfaceIntentZoneIds(plate, plates) : [],
+      ),
+    )
     for (const surface of previousChildren) {
       if (
         (surface.type !== 'ceiling' && surface.type !== 'slab') ||
@@ -149,6 +155,7 @@ export function reconcileSceneStructure({
         continue
       // The rooms it was the floor or ceiling of: a porch on a plate of its own keeps its floor.
       for (const id of surfaceIntentZoneIds(surface, plates)) {
+        if (isNode(surface, SlabNode) && carried.has(id)) continue
         const zone = id ? draft[id] : undefined
         if (zone?.type === 'zone')
           draft[zone.id] = {
@@ -318,4 +325,21 @@ export function reconcileSceneStructure({
     ),
     levelMetrics,
   }
+}
+
+/**
+ * Returns whether the structure kernel can derive an automatic ceiling for `zone`
+ * (`hasCeiling !== false` and enclosing walls form a room face).
+ */
+export function canDeriveRoomCeiling(nodes: SceneNodes, zone: ZoneNode): boolean {
+  if (zone.hasCeiling === false || !zone.parentId || zone.polygon.length < 3) return false
+  let scratchSeq = 0
+  const reconciled = reconcileSceneStructure({
+    nodes,
+    levelIds: [zone.parentId],
+    mintId: (kind) => `${kind}_scratch_${scratchSeq++}`,
+  })
+  return Object.values(reconciled.nodes).some(
+    (node) => isNode(node, CeilingNode) && node.zoneId === zone.id,
+  )
 }

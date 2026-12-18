@@ -3,6 +3,7 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  artifactUrl,
   createElementTransformResolver,
   findLevelAncestorId,
   getEffectiveNode,
@@ -26,7 +27,7 @@ import {
 import { geometryBufferHash, type JsonValue } from '@pascal-app/core/geometry'
 import type { EventHandlers, ThreeEvent } from '@react-three/fiber'
 import { useLayoutEffect, useMemo } from 'react'
-import { Matrix4, Vector3 } from 'three'
+import { type Box3, Matrix4, Vector3 } from 'three'
 import type { ViewerEngine } from '../../engine'
 import type { CompilerPrimitive } from '../../engine/compiler/types'
 import { createNodeEventHandlers } from '../../hooks/use-node-events'
@@ -49,6 +50,14 @@ import { pendingPerfWork } from '../../lib/perf-pending-work'
 import { materialForGeometrySlot } from '../../lib/plain-geometry'
 import { markPureRaycast } from '../../lib/pure-raycast'
 import { sceneMaskIgnoring } from '../../lib/scene-visibility'
+import {
+  itemVisualBounds,
+  lod0Locked,
+  projectedLevel,
+  registerVisualOwner,
+  type VisualLevel,
+  visualArtifact,
+} from '../../lib/visual-lod'
 import useViewer from '../../store/use-viewer'
 import { levelVisibilityKey } from '../../systems/level/level-utils'
 import { SectionGroup } from './section-group'
@@ -69,6 +78,16 @@ export function canCompileNode(node: AnyNode, engine?: ViewerEngine): boolean {
   )
     return false
   const parent = node.parentId ? useScene.document.get(node.parentId as AnyNodeId) : undefined
+  if (
+    node.type === 'item' &&
+    node.source?.manifest.lods &&
+    useScene.document
+      .byKind('level')
+      .some(
+        (level) => level.type === 'level' && level.instanceOf?.prototype.target === node.parentId,
+      )
+  )
+    return false
   if (parent && parent.type !== 'level') return false
   // Floor lifts are not yet compiler dependencies. Keep the existing floor owner in charge.
   if (useScene.document.byKind('slab').length) return false
@@ -149,13 +168,44 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
       {
         node: AnyNode
         release: () => void
+        artifact?: string | null
         version: number
         primitives: CompilerPrimitive[]
         world: Matrix4
         materials: unknown
       }
     >()
+    const selections = new Map<
+      AnyNodeId,
+      {
+        node: AnyNode
+        bounds: Box3
+        world: Matrix4
+        storeyId: string
+        level: VisualLevel
+        hash: string | null
+      }
+    >()
+    let captureLoadError: Error | undefined
+    const display = new Matrix4()
+    function select(entry: NonNullable<ReturnType<typeof selections.get>>) {
+      const node = entry.node
+      if (node.type !== 'item' || !node.source?.manifest.lods) return
+      const storey = engine.compiler.storeys.get(entry.storeyId)
+      const posed = storey ? display.multiplyMatrices(storey.matrix, entry.world) : entry.world
+      entry.level = lod0Locked()
+        ? 0
+        : projectedLevel(
+            entry.bounds,
+            posed,
+            engine.camera,
+            engine.viewportSize.height,
+            entry.level,
+          )
+      entry.hash = visualArtifact(node.source.manifest.lods, node.source.artifact, entry.level)
+    }
     const clearAssets = () => {
+      selections.clear()
       for (const asset of assets.values()) asset.release()
       assets.clear()
     }
@@ -273,6 +323,82 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
           }
           for (const ref of Object.values('slots' in node ? (node.slots ?? {}) : {}))
             if (ref.startsWith('scene:')) dependencies.push(`material:${ref.slice(6)}`)
+          if (node.type === 'item' && node.source?.manifest.lods) {
+            const world = compiledAssetMatrix(node, context(node))
+            const entry = {
+              node,
+              bounds: itemVisualBounds(node),
+              storeyId: findLevelAncestorId(node.id, document.view().nodes) ?? '',
+              world,
+              level: selections.get(node.id)?.level ?? 0,
+              hash: null as string | null,
+            }
+            select(entry)
+            selections.set(node.id, entry)
+            if (
+              cached?.node === node &&
+              cached.artifact === entry.hash &&
+              cached.version === appearanceVersion &&
+              cached.materials === document.view().materials &&
+              cached.world.equals(world)
+            )
+              return { primitives: cached.primitives, dependencies }
+            const current = node
+            const version = appearanceVersion
+            const materials = document.view().materials
+            const requestedHash = entry.hash,
+              requestedLevel = entry.level
+            const load = async () => {
+              const loaded = entry.hash
+                ? await nodeRegistry
+                    .get(current.type)!
+                    .compiledAsset!.load(
+                      { ...current, asset: { ...current.asset, src: artifactUrl(entry.hash) } },
+                      context(current),
+                    )
+                : null
+              if (disposed || selections.get(current.id) !== entry) {
+                loaded?.release()
+                return { primitives: [], dependencies }
+              }
+              if (requestedHash && !loaded) {
+                if (lod0Locked() && requestedLevel === 0)
+                  captureLoadError = new Error('Cannot load LOD0 for ' + current.id)
+                engine.compiler.setIslandNode(current.id)
+                engine.documentCompiler?.invalidateNode(current.id)
+                return { primitives: [], dependencies }
+              }
+              const primitives = loaded
+                ? compileAssetPrimitives(
+                    loaded.root,
+                    current,
+                    entry.storeyId,
+                    world,
+                    requestedLevel,
+                  )
+                : []
+              cached?.release()
+              assets.set(current.id, {
+                node: current,
+                artifact: requestedHash,
+                world,
+                materials,
+                version,
+                primitives,
+                release: loaded?.release ?? (() => {}),
+              })
+              return { primitives, dependencies }
+            }
+            return load().catch((error) => {
+              if (disposed || selections.get(current.id) !== entry)
+                return { primitives: [], dependencies }
+              if (lod0Locked() && requestedLevel === 0)
+                captureLoadError = new Error('Cannot load LOD0 for ' + current.id, { cause: error })
+              engine.compiler.setIslandNode(current.id)
+              engine.documentCompiler?.invalidateNode(current.id)
+              throw error
+            })
+          }
           if (
             cached?.node === node &&
             cached.version === appearanceVersion &&
@@ -691,8 +817,25 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
       engine.compiler.syncFrames(changedStoreys)
     }
     const pending = pendingPerfWork('compiler')
+    const updateTiers = () => {
+      for (const [id, entry] of selections) {
+        const previous = entry.hash
+        select(entry)
+        if (previous !== entry.hash) engine.documentCompiler?.invalidateNode(id)
+      }
+    }
+    const unregisterLod = registerVisualOwner(
+      async () => {
+        captureLoadError = undefined
+        updateTiers()
+        await engine.documentCompiler?.settle()
+        if (captureLoadError) throw captureLoadError
+      },
+      () => engine.requestFrame('compiler-asset'),
+    )
     const sync = engine.onFrame('compile', () => {
       syncFrames()
+      updateTiers()
       pending.set((engine.documentCompiler?.pendingCount ?? 0) > 0)
     })
     const stopSync = registerCompiledFrameSync({
@@ -711,6 +854,7 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
         if (!document.get(id)) {
           assets.get(id)?.release()
           assets.delete(id)
+          selections.delete(id)
           pendingAssets.delete(id)
           builtFrames.delete(id)
         }
@@ -725,6 +869,7 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
       }
     })
     return () => {
+      unregisterLod()
       disposed = true
       stopCensus()
       stopPlainReader()

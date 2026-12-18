@@ -782,6 +782,8 @@ test.each([
   const settle = spyOn(viewer, 'settleCompiledFrames').mockRejectedValue(
     new Error('pending compiler sentinel'),
   )
+  const lod0 = Promise.withResolvers<void>()
+  const unregister = viewer.registerVisualOwner(() => lod0.promise)
   const failures: unknown[] = []
   const failed = (failure: unknown) => {
     failures.push(failure)
@@ -800,11 +802,18 @@ test.each([
       requestId: 'compiler-wait',
       ...options,
     })
+    for (let i = 0; i < 10 && !viewer.lod0Locked(); i++) await Promise.resolve()
+    expect(viewer.lod0Locked()).toBe(true)
+    expect(settle).not.toHaveBeenCalled()
+    lod0.resolve()
     // The request queue and failure delivery are promise-based; no frame or real timer is needed.
     for (let i = 0; i < 30 && !failures.length; i++) await Promise.resolve()
     expect(settle).toHaveBeenCalledTimes(1)
     expect(failures).toEqual([expect.objectContaining({ error: 'pending compiler sentinel' })])
+    expect(viewer.lod0Locked()).toBe(false)
   } finally {
+    lod0.resolve()
+    unregister()
     await renderer.unmount()
     emitter.off('snapshot:capture-failed', failed)
     pipeline.mockRestore()

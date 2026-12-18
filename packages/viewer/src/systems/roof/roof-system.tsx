@@ -41,6 +41,7 @@ export {
   clipGeometryBySegmentTrim,
   getRoofOuterSurfaceFrameAtPoint,
   getRoofSegmentBrushes,
+  getRoofSegmentHostSolid,
   mapRoofGroupMaterialIndex,
   ROOF_MATERIAL_SLOT_COUNT,
   remapRoofShellFaces,

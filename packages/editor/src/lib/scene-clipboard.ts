@@ -2,12 +2,14 @@ import {
   AnyNode,
   type AnyNodeId,
   ancestorOfKind,
+  CeilingNode,
   collectionIdsOf,
   generateId,
   generateSceneMaterialId,
   getArtifactStore,
   isDerivedNode,
   isElementNode,
+  isNode,
   isNodeDuplicable,
   isStoreyContent,
   type LevelNode,
@@ -503,14 +505,22 @@ export async function pasteSystemEditorClipboardToLevel(
 function artifactHashes(node: AnyNode): string[] {
   const sources =
     node.type === 'zone'
-      ? [node.floor?.script]
-      : node.type === 'slab'
+      ? [node.floor?.script, node.ceiling?.script]
+      : node.type === 'slab' || isNode(node, CeilingNode)
         ? [node.surfaceScript]
         : node.type === 'wall'
           ? [node.finishScripts?.a, node.finishScripts?.b]
           : ['source' in node ? node.source : undefined]
   return sources.flatMap((source) =>
-    typeof source === 'object' && source?.kind === 'script' ? [source.script, source.artifact] : [],
+    typeof source === 'object' && source?.kind === 'script'
+      ? [
+          source.script,
+          source.artifact,
+          ...[source.manifest.lods?.lod1, source.manifest.lods?.lod2].flatMap((t) =>
+            t?.kind === 'mesh' ? [t.artifact] : [],
+          ),
+        ]
+      : [],
   )
 }
 
@@ -691,7 +701,7 @@ function applyClipboardPayloadToLevel(
 
   const sourceIds = new Map([...idMap].map(([source, copy]) => [copy, source]))
   // A roof pasted onto the walls that carry it goes to the level above them, in the paste itself.
-  const { changes } = seatRoofs(scene.nodes, {
+  const seated = seatRoofs(scene.nodes, {
     create: pastedNodes.map((node) => ({
       node,
       parentId: (node.parentId as AnyNodeId | null) ?? undefined,
@@ -701,6 +711,8 @@ function applyClipboardPayloadToLevel(
       }),
     })),
   })
+  if ('kind' in seated) return null
+  const { changes } = seated
   runAsSingleSceneHistoryStep(useScene, () => {
     for (const material of materialsToCreate) scene.addSceneMaterial(material)
     scene.applyNodeChanges(changes)

@@ -1,8 +1,28 @@
 import type { SceneNodes } from '../agent-operations/types'
+import { resolveLinkedLevelPrototype } from '../lib/level-instance'
 import { getDefaultLevelName, getLevelDisplayName } from '../lib/level-name'
+import { type PlanTransformOp, transformPlanPoint, transformRing } from '../lib/plan-node-transform'
+import {
+  area,
+  containsPoint,
+  distanceToBoundary,
+  intersection,
+  union,
+} from '../lib/polygon-boolean'
+import { detectSpacesForLevel } from '../lib/space-detection'
 import { nodeRegistry, roofFaceShapes } from '../registry'
-import { queryNodes } from '../runtime/node-queries'
-import { type AnyNode, LevelNode, type RoofNode } from '../schema'
+import { isNode, queryNodes } from '../runtime/node-queries'
+import {
+  type AnyNode,
+  BuildingNode,
+  LevelNode,
+  type RoofNode,
+  SeparatorNode,
+  SlabNode,
+  WallNode,
+  ZoneNode,
+} from '../schema'
+import { getWallThickness } from '../systems/wall/wall-footprint'
 import { getLevelElevations } from './storey'
 
 /**
@@ -115,24 +135,26 @@ function stackOf(nodes: Nodes, levelId: string, side: 'below' | 'above'): LevelN
     .filter((node): node is LevelNode => node?.type === 'level')
 }
 
+/** Proposed roof regions in the covered storey's plan, in metres. */
+export type RoofHostFootprint = readonly (readonly (readonly [number, number])[])[]
+
+export type RoofHostRefusal =
+  | { kind: 'refuse'; code: 'storey_above'; storeyAboveId: string; nodeId?: string | null }
+  | { kind: 'refuse'; code: 'storey_without_building' }
+
+/** The building's roof level, created first when absent, updated when undeclared. */
+export type RoofLevelPlacement = {
+  kind: 'roof'
+  levelId: string
+  create: LevelNode | null
+  update: { id: string; data: Partial<LevelNode> }[]
+  /** The covered storey's floor from the target level's floor (m, negative). */
+  storeyOffset: number
+}
+
 export type RoofLevelPlan =
   /** A storey stands above: it takes a roof over part of the storey below. */
-  (
-    | { kind: 'storey'; levelId: string }
-    /** The building's roof level, `create`d first when it has none, `update`d when undeclared. */
-    | {
-        kind: 'roof'
-        levelId: string
-        create: LevelNode | null
-        update: { id: string; data: Partial<LevelNode> }[]
-      }
-  ) & {
-    /**
-     * The storey's floor from the target level's, once the plan is written (m, negative): a roof
-     * measured from the storey's floor sits its container this high on the target level.
-     */
-    storeyOffset: number
-  }
+  { kind: 'storey'; levelId: string; storeyOffset: number } | RoofLevelPlacement | RoofHostRefusal
 
 /** How far `storeyId`'s floor sits from `levelId`'s (m): negative, the storey being below. */
 function storeyOffsetTo(nodes: Nodes, storeyId: string, levelId: string): number {
@@ -141,7 +163,7 @@ function storeyOffsetTo(nodes: Nodes, storeyId: string, levelId: string): number
 }
 
 /** A level reused as the roof level, declared when it was not. */
-function roofLevelPlan(nodes: Nodes, storeyId: string, level: LevelNode): RoofLevelPlan {
+function roofLevelPlan(nodes: Nodes, storeyId: string, level: LevelNode): RoofLevelPlacement {
   return {
     kind: 'roof',
     levelId: level.id,
@@ -172,15 +194,142 @@ function roofLevelPlan(nodes: Nodes, storeyId: string, level: LevelNode): RoofLe
  * every support level: the roof level there; the empty level directly above when it is the only
  * one; else none yet (`level` null). Reads only, so a panel can ask on every store change.
  */
+function overlapsBuiltUpperStorey(
+  nodes: Nodes,
+  upper: LevelNode,
+  proposed: ReturnType<typeof union>,
+): string | null | undefined {
+  const linked = upper.instanceOf ? resolveLinkedLevelPrototype(nodes, upper) : null
+  const ops: PlanTransformOp[] = []
+  if (linked) {
+    if (linked.mirrorAxis !== 'none') {
+      ops.push({ kind: 'mirror', axis: linked.mirrorAxis, axisCoord: 0 })
+    }
+    if (linked.rotationDeg !== 0) {
+      ops.push({ kind: 'rotate', angleDeg: linked.rotationDeg, center: [0, 0] })
+    }
+  }
+  const sources: { level: LevelNode; applyOps: boolean }[] = linked
+    ? [
+        { level: linked.prototype, applyOps: ops.length > 0 },
+        { level: upper, applyOps: false },
+      ]
+    : [{ level: upper, applyOps: false }]
+
+  for (const { level, applyOps } of sources) {
+    const toPoint = (pt: readonly [number, number]): [number, number] => {
+      let cur: [number, number] = [pt[0], pt[1]]
+      if (applyOps) for (const op of ops) cur = transformPlanPoint(cur, op)
+      return cur
+    }
+    const toRing = (ring: ReadonlyArray<readonly [number, number]>): [number, number][] => {
+      let cur = ring.map(([x, z]): [number, number] => [x, z])
+      if (applyOps) for (const op of ops) cur = transformRing(cur, op)
+      return cur
+    }
+
+    const children = childrenOf(nodes, level)
+    const polygons: [number, number][][] = []
+    const boundaries: (WallNode | SeparatorNode)[] = []
+    const walls: WallNode[] = []
+
+    for (const child of children) {
+      if ((isNode(child, ZoneNode) || isNode(child, SlabNode)) && child.polygon.length >= 3) {
+        polygons.push(toRing(child.polygon))
+      } else if (isNode(child, WallNode)) {
+        boundaries.push(child)
+        walls.push(child)
+      } else if (isNode(child, SeparatorNode)) {
+        boundaries.push(child)
+      }
+    }
+
+    if (boundaries.length >= 3) {
+      for (const space of detectSpacesForLevel(level.id, boundaries).spaces) {
+        if (!space.isExterior && space.polygon.length >= 3) {
+          polygons.push(toRing(space.polygon))
+        }
+      }
+    }
+
+    for (const polygon of polygons) {
+      if (area(intersection(proposed, polygon)) > 1e-2) {
+        return null
+      }
+    }
+
+    for (const wall of walls) {
+      const a = toPoint(wall.start)
+      const b = toPoint(wall.end)
+      const halfThickness = getWallThickness(wall) / 2
+      for (const t of [0.25, 0.5, 0.75]) {
+        const pt: [number, number] = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+        if (
+          containsPoint(proposed, pt) &&
+          distanceToBoundary(proposed, pt) > halfThickness + 0.02
+        ) {
+          return wall.id
+        }
+      }
+    }
+  }
+
+  return undefined
+}
+
 export function roofLevelAbove(
   nodes: Nodes,
   storeyId: string,
-): { kind: 'storey'; level: LevelNode } | { kind: 'roof'; level: LevelNode | null } {
+  footprint?: RoofHostFootprint,
+):
+  | { kind: 'storey'; level: LevelNode }
+  | { kind: 'roof'; level: LevelNode | null }
+  | RoofHostRefusal {
+  const storey = nodes[storeyId]
+  if (isNode(storey, LevelNode)) {
+    const missingDeclaredBuilding =
+      Boolean(storey.parentId) && !isNode(nodes[storey.parentId!], BuildingNode)
+    const unparentedInBuildingScene =
+      !storey.parentId &&
+      queryNodes<BuildingNode>(nodes as SceneNodes, { type: 'building' }).length > 0
+    if (missingDeclaredBuilding || unparentedInBuildingScene) {
+      return { kind: 'refuse', code: 'storey_without_building' }
+    }
+  }
   const above = stackOf(nodes, storeyId, 'above')
   const isPlain = (level: LevelNode) => !servesAsRoofLevel(nodes, level) && !isSupportLevel(level)
-  // The roof stands on the storey directly above, an empty one still to be built included.
-  if (above.some((level) => isPlain(level) && level.children.length > 0))
-    return { kind: 'storey', level: above.find(isPlain)! }
+  const directAbove = above.find(isPlain)
+  // The roof stands on the storey directly above, an empty one still to be built included,
+  // unless that direct upper storey has built content overlapping the proposed footprint.
+  if (
+    directAbove &&
+    above.some(
+      (level) => isPlain(level) && (level.children.length > 0 || Boolean(level.instanceOf)),
+    )
+  ) {
+    if (
+      (directAbove.children.length > 0 || Boolean(directAbove.instanceOf)) &&
+      footprint &&
+      footprint.length > 0
+    ) {
+      const proposedRings = footprint
+        .filter((ring) => ring.length >= 3)
+        .map((ring) => ring.map(([x, z]): [number, number] => [x, z]))
+      if (proposedRings.length > 0) {
+        const proposed = union(proposedRings)
+        const hit = overlapsBuiltUpperStorey(nodes, directAbove, proposed)
+        if (hit !== undefined) {
+          return {
+            kind: 'refuse',
+            code: 'storey_above',
+            storeyAboveId: directAbove.id,
+            ...(hit ? { nodeId: hit } : {}),
+          }
+        }
+      }
+    }
+    return { kind: 'storey', level: directAbove }
+  }
   const top = above.filter((level) => !servesAsRoofLevel(nodes, level)).at(-1)
   const roofLevel = above.find(
     (level) => servesAsRoofLevel(nodes, level) && (!top || level.level > top.level),
@@ -196,10 +345,16 @@ export function roofLevelAbove(
  * (the roof's rise over its eaves) on top. Pure: the caller writes the plan in the same step as the
  * roof.
  */
-export function planRoofLevel(nodes: Nodes, storeyId: string, roofHeight: number): RoofLevelPlan {
+export function planRoofLevel(
+  nodes: Nodes,
+  storeyId: string,
+  roofHeight: number,
+  footprint?: RoofHostFootprint,
+): RoofLevelPlan {
   const storey = nodes[storeyId]
   if (storey?.type !== 'level') throw Error(`${storeyId} is not a level`)
-  const target = roofLevelAbove(nodes, storeyId)
+  const target = roofLevelAbove(nodes, storeyId, footprint)
+  if (target.kind === 'refuse') return target
   if (target.kind === 'storey')
     return {
       kind: 'storey',
@@ -237,7 +392,9 @@ function storeyUnder(nodes: Nodes, level: LevelNode): string {
   return (
     below.find(
       (other) =>
-        !servesAsRoofLevel(nodes, other) && !isSupportLevel(other) && other.children.length > 0,
+        !servesAsRoofLevel(nodes, other) &&
+        !isSupportLevel(other) &&
+        (other.children.length > 0 || Boolean(other.instanceOf)),
     ) ??
     below[0] ??
     level

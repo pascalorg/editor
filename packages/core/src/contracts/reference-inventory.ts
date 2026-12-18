@@ -532,6 +532,14 @@ const baseReferences: readonly ExistingReference[] = [
     note: 'The level at grade, the ground line of the stack. A level of another building, or a deleted one, is no ground level: the line is read off the elevations again (`groundLevelOf`).',
   }),
   row({
+    kind: 'level',
+    path: 'instanceOf.prototype.target',
+    ...policy('node', 'host', 'drop', 'strip'),
+    targetKinds: ['level'],
+    remaps: ['clone-scene-graph'],
+    note: 'Prototype level a linked storey instances; deleting the prototype refuses while linked instances remain, and whole-graph clone remaps it.',
+  }),
+  row({
     kind: 'lean-to-extension',
     path: 'hostSlabId',
     ...policy('node', 'host', 'drop', 'strip'),
@@ -1026,6 +1034,8 @@ const baseNonReferences: readonly { kind: string; path: string; reason: string }
       'source.manifest.params[].id',
       'source.manifest.parts[].id',
       'source.manifest.slots[].id',
+      'source.manifest.lods.lod1.slotIds[]',
+      'source.manifest.lods.lod2.slotIds[]',
       'source.params.*',
       'source.params.@key',
     ].map((path) => ({
@@ -1115,7 +1125,9 @@ const baseNonReferences: readonly { kind: string; path: string; reason: string }
       ['door', 'source'],
       ['column', 'source'],
       ['zone', 'floor.script'],
+      ['zone', 'ceiling.script'],
       ['slab', 'surfaceScript'],
+      ['ceiling', 'surfaceScript'],
       ['wall', 'finishScripts.a'],
       ['wall', 'finishScripts.b'],
     ] as const
@@ -1124,6 +1136,12 @@ const baseNonReferences: readonly { kind: string; path: string; reason: string }
       kind,
       path: `${source}.manifest.${list}[].id`,
       reason: "Defines a key in a scripted node's compiled manifest, read from its script.",
+    })),
+    ...(['lod1', 'lod2'] as const).map((tier) => ({
+      kind,
+      path: `${source}.manifest.lods.${tier}.slotIds[]`,
+      reason:
+        "Names material slots retained by a visual LOD tier in a scripted node's compiled manifest.",
     })),
     { kind, path: `${source}.params.@key`, reason: 'Script parameter name.' },
     { kind, path: `${source}.params.*`, reason: 'Script parameter value.' },
@@ -1166,6 +1184,18 @@ const baseNonReferences: readonly { kind: string; path: string; reason: string }
     { kind: '*', path: `${prefix}.reference.parameters.@key`, reason: 'Feature parameter name.' },
     { kind: '*', path: `${prefix}.reference.parameters.*`, reason: 'Feature parameter value.' },
   ]),
+  {
+    kind: 'level',
+    path: 'instanceOf.prototype.partId',
+    reason:
+      'Unused optional Reference slot; linked levels reference a whole level node via prototype.target.',
+  },
+  {
+    kind: 'level',
+    path: 'instanceOf.prototype.placementId',
+    reason:
+      'Unused optional Reference slot; linked levels reference a whole level node via prototype.target.',
+  },
 ]
 
 // ─── metadata.* ───────────────────────────────────────────────────────────
@@ -1349,6 +1379,7 @@ export const METADATA_NON_REFERENCES: readonly { path: string; reason: string }[
   ...described('Flag, enum, number or tag; names nothing.', [
     'annotationObstacle',
     'annotationRole',
+    'attic',
     'autoGutter',
     'autoGutterSide',
     'autoRidgeVent',

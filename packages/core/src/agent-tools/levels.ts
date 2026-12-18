@@ -77,15 +77,15 @@ export const duplicateLevelTool = {
   name: 'duplicate_level',
   title: 'Duplicate level',
   description:
-    'Copy a level with everything on it, as the editor does: fresh ids, internal links kept, and units whose rooms are all on that level copied too; plan references, scans and spawn points stay behind. The copy goes above the original (or below it) and the floors past it move up one.',
+    "Duplicate a level above or below the original. In 'copy' mode (default for 1 floor, max 12), materializes independent cloned nodes with fresh ids and remapped links (skipping scans, guides and spawn points). In 'linked' mode (default when count > 1, up to 200), creates lightweight instanced levels referencing the root prototype with zero duplicated child nodes, optional per-floor rotationStepDeg and mirrorAxis / mirrorAlternating, shifting higher floors (including any roof level) up cleanly. Note: linked levels store schema/CoW state without duplicated child meshes in this viewer; call detach_level_instance or use mode: 'copy' to materialize geometry for immediate display.",
   input: {
     levelId: NodeId.optional().describe(
-      'The level to copy, by an id list_levels returned. Default: the floor the person is viewing.',
+      'The level to duplicate, by an id list_levels returned. Default: the floor the person is viewing.',
     ),
     position: z
       .enum(['above', 'below'])
       .optional()
-      .describe('Where the copy goes: above the original (default) or below it.'),
+      .describe('Where the created floor(s) go: above the original (default) or below it.'),
     name: z
       .string()
       .min(1)
@@ -98,8 +98,60 @@ export const duplicateLevelTool = {
       .enum(['everything', 'structure', 'structure-materials', 'structure-furniture'])
       .optional()
       .describe(
-        'What to copy, as in the editor: everything (default); structure (walls, zones, slabs, ceilings, roofs, stairs, doors, windows) without materials; structure with its materials; or structure and furniture.',
+        'What to copy in copy mode: everything (default); structure (walls, zones, slabs, ceilings, roofs, stairs, doors, windows) without materials; structure with its materials; or structure and furniture.',
       ),
+    mode: z
+      .enum(['copy', 'linked'])
+      .optional()
+      .describe(
+        "Duplication mode: 'copy' materializes independent nodes (default when count is omitted or 1); 'linked' creates lightweight instanced levels referencing the prototype with zero duplicated child nodes (default when count > 1).",
+      ),
+    count: z
+      .number()
+      .int()
+      .min(1)
+      .max(200)
+      .optional()
+      .describe('Number of levels to create (1–200 in linked mode; 1–12 in copy mode). Default 1.'),
+    rotationStepDeg: z
+      .number()
+      .finite()
+      .optional()
+      .describe(
+        'Per-floor cumulative Y rotation step in degrees for linked instances (e.g. 5 for a twisting tower). Default 0.',
+      ),
+    mirrorAxis: z
+      .enum(['none', 'x', 'z'])
+      .optional()
+      .describe(
+        "Optional plan mirror axis ('none', 'x', or 'z') applied to linked instances. Default 'none'.",
+      ),
+    mirrorAlternating: z
+      .boolean()
+      .optional()
+      .describe(
+        'When true with mirrorAxis x or z, alternate mirroring across created floors (odd steps mirrored, even steps unmirrored). Default false.',
+      ),
+    namePrefix: z
+      .string()
+      .min(1)
+      .max(80)
+      .optional()
+      .describe(
+        'Optional name prefix for multi-floor duplication (e.g. "Typical Floor" -> "Typical Floor 1", "Typical Floor 2", ...).',
+      ),
+  },
+}
+
+export const detachLevelInstanceTool = {
+  name: 'detach_level_instance',
+  title: 'Detach level instance',
+  description:
+    'Materialize one linked level instance into an independent editable storey (copy-on-write): clones its prototype subtree with fresh ids, applies its rotationDeg and mirrorAxis transform to the cloned geometry, and clears instanceOf. Sibling linked levels remain linked to the prototype.',
+  input: {
+    levelId: NodeId.optional().describe(
+      'The linked level id from list_levels to detach. Default: the floor the person is viewing.',
+    ),
   },
 }
 

@@ -11,6 +11,7 @@ import {
 } from '@pascal-app/core'
 import { sceneViewInterior } from '@pascal-app/core/agent-operations'
 import {
+  acquireLod0Lock,
   computeHeroFraming,
   createSnapshotPipeline,
   GRID_LAYER,
@@ -822,6 +823,7 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
           if (pose && isTabHidden()) throw new Error(HIDDEN_TAB)
           // a sheet's capture runs frames by hand in a scene set up for the
           // picture: the viewport keeps its last frame meanwhile
+          const releaseLod = await acquireLod0Lock()
           const releaseLiveFrame = pose ? holdLiveFrame(HOLD_MAX_MS) : null
 
           try {
@@ -1352,6 +1354,7 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
               'The snapshot host never took the frame.',
             )
           } finally {
+            releaseLod()
             releaseLiveFrame?.()
             // a sheet capture (transparent ground, ink edges, an orthographic
             // camera) sets the environment the live viewer shares; put the

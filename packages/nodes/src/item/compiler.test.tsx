@@ -13,6 +13,7 @@ import { act, create } from '@react-three/test-renderer'
 import { useRef } from 'react'
 import { BoxGeometry, Group, Mesh, MeshStandardMaterial } from 'three'
 import {
+  acquireLod0Lock,
   createTestEngine,
   installMountedScene,
   CompiledNodeChildren as NodeChildren,
@@ -52,21 +53,22 @@ function item() {
     },
   })
 }
-async function fixture() {
+async function fixture(node = item()) {
+  const urls: string[] = []
   const loads: ReturnType<typeof Promise.withResolvers<Loaded>>[] = []
   registerNode({
     ...itemRenderDefinition,
     renderer: { kind: 'parametric', module: async () => ({ default: island }) },
     compiledAsset: {
       ...itemRenderDefinition.compiledAsset!,
-      load: () => {
+      load: (view) => {
+        urls.push(view.asset.src)
         const request = Promise.withResolvers<Loaded>()
         loads.push(request)
         return request.promise
       },
     },
   })
-  const node = item()
   useScene.setState({ nodes: { [node.id]: node }, rootNodeIds: [node.id] })
   const { engine } = await createTestEngine({ paused: true, externalLoop: true })
   const renderer = await create(
@@ -82,6 +84,7 @@ async function fixture() {
     engine,
     renderer,
     loads,
+    urls,
     async dispose() {
       await renderer.unmount()
       await engine.dispose()
@@ -300,5 +303,60 @@ test('a material revision invalidates a pending load even when the item row is u
     expect(f.engine.compiler.identity.nodes.has(f.node.id)).toBe(true)
   } finally {
     await f.dispose()
+  }
+})
+
+test('compiled cold load selects a sidecar and the capture lock awaits the LOD0 page', async () => {
+  jest.useRealTimers()
+  const base = 'a'.repeat(64),
+    far = 'b'.repeat(64)
+  const cost = {
+    storedBytes: 1024,
+    geometryBytes: 128,
+    drawGroups: 1,
+    drawnTriangles: 12,
+    storedTriangles: 12,
+  }
+  const node = ItemNode.parse({
+    ...item(),
+    position: [0, 0, -500],
+    source: {
+      kind: 'script',
+      artifact: base,
+      script: 'c'.repeat(64),
+      manifest: {
+        triangles: 1200,
+        bounds: { min: [-0.1, 0, -0.1], max: [0.1, 0.2, 0.1] },
+        lods: {
+          version: 1,
+          generatorVersion: 1,
+          lod0: cost,
+          lod1: { kind: 'reuse', level: 0 },
+          lod2: { kind: 'mesh', artifact: far, slotIds: [], cost },
+        },
+      },
+    },
+  })
+  const f = await fixture(node)
+  try {
+    expect(f.urls).toEqual(['artifact://' + far])
+    await complete(f, 0, asset())
+    await act(async () => {
+      await f.engine.documentCompiler!.settle()
+    })
+    expect(f.engine.compiler.identity.nodes.has(node.id)).toBe(true)
+    const lock = acquireLod0Lock()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(f.urls).toEqual(['artifact://' + far, 'artifact://' + base])
+    expect(f.engine.compiler.identity.nodes.has(node.id)).toBe(true)
+    f.loads[1]!.resolve(asset())
+    const release = await lock
+    expect(
+      [...f.engine.compiler.identity.slots.values()].every((s) => s.primitive.visualLevel === 0),
+    ).toBe(true)
+    release()
+  } finally {
+    await f.dispose()
+    jest.useFakeTimers()
   }
 })

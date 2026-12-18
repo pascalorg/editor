@@ -141,3 +141,15 @@ export function indexedNodeRecord(
   })
   return nodes
 }
+
+type BuiltinNodeSchema<T extends AnyNode = AnyNode> = {
+  shape: { type: { unwrap: () => { value: T['type'] } } }
+}
+
+/** Narrow a scene node using its Zod schema's own type discriminator. */
+export function isNode<S extends BuiltinNodeSchema>(
+  node: AnyNode | null | undefined,
+  schema: S,
+): node is Extract<AnyNode, { type: ReturnType<S['shape']['type']['unwrap']>['value'] }> {
+  return node != null && node.type === schema.shape.type.unwrap().value
+}

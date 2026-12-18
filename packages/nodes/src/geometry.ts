@@ -49,6 +49,8 @@ import {
   type PlainGeometryRegistry,
   type PlainGeometryResult,
 } from '@pascal-app/core/geometry'
+import type { ProceduralItemNode } from '@pascal-app/core/procedural-items'
+import { type VisualLevel, visualArtifact } from '@pascal-app/viewer/geometry'
 import { Euler, Matrix4, Quaternion, Vector3 } from 'three'
 import { buildPlainBeamGeometry } from './beam/plain-geometry'
 import { buildPlainBlockGeometry } from './block/plain-geometry'
@@ -473,6 +475,7 @@ export function registerPlainGeometryBuilders(registry: PlainGeometryRegistry): 
 export function createBuiltinGeometryBuilder(
   nodes: Readonly<Record<string, AnyNode>>,
   scriptGeometry: ReadonlyMap<string, PlainGeometryResult> = new Map(),
+  visualLevel?: (node: AnyNode) => VisualLevel,
 ) {
   const registry = createPlainGeometryRegistry()
   registerPlainGeometryBuilders(registry)
@@ -529,7 +532,27 @@ export function createBuiltinGeometryBuilder(
   }
   const buildNode = (node: AnyNode): PlainGeometryResult | undefined => {
     if (isScriptedNode(node)) {
-      const result = scriptGeometry.get(node.source.artifact)
+      const { artifact, manifest } = node.source
+      const tier =
+        node.type === 'item' &&
+        !node.asset.interactive &&
+        !manifest.animations.length &&
+        !manifest.lights.length &&
+        !manifest.cutout &&
+        !manifest.collider
+          ? visualLevel?.(node)
+          : 0
+      const hash = tier && manifest.lods ? visualArtifact(manifest.lods, artifact, tier) : artifact
+      if (hash === null)
+        return {
+          parts: [],
+          materialSlots: [],
+          bounds: geometryBounds([]),
+          geometryHash: artifact + '-culled',
+          detail: 'low',
+          depsVersion: 'visual',
+        }
+      const result = scriptGeometry.get(hash) ?? scriptGeometry.get(artifact)
       if (!result) return undefined
       if (node.type !== 'item') return result
       const asset = new Matrix4().compose(
@@ -546,6 +569,20 @@ export function createBuiltinGeometryBuilder(
         ),
       }))
       return { ...result, parts, bounds: geometryBounds(parts) }
+    }
+    if (visualLevel && node.type === 'procedural-item') {
+      const item = node as unknown as ProceduralItemNode
+      const tier =
+        item.recipe.parts.some((part) => part.light) || item.recipe.joints?.length
+          ? 0
+          : visualLevel(node)
+      return buildPlainProceduralGeometry({
+        node: item,
+        tier,
+        detail: 'high',
+        depsVersion: 'visual',
+        deps: {},
+      })
     }
     // The parent shell already contains these segments; independent/painted ones draw separately.
     if (

@@ -225,6 +225,7 @@ test('a room ceiling made manual keeps its painted parts on itself', () => {
     callback(0)
     return 0
   }
+  globalThis.cancelAnimationFrame ??= () => {}
   try {
     useScene.setState({ nodes, readOnly: false } as never)
     useScene.getState().detachDerivedNode(ceiling.id as AnyNodeId, { polygon: rect(0, 0, 6, 4) })
@@ -232,6 +233,62 @@ test('a room ceiling made manual keeps its painted parts on itself', () => {
     expect(detached.boundary).toBeUndefined()
     expect(detached.regions?.map((region) => region.id)).toEqual(['band', 'corner'])
     expect(ceilingPaintRegions(detached, useScene.getState().nodes)).toEqual(detached.regions!)
+  } finally {
+    useScene.setState(saved, true)
+  }
+})
+
+test('a room ceiling made manual transfers surfaceScript, medallion and frame while respecting explicit overrides', () => {
+  const { nodes, zoneId } = paintedRoom()
+  const ceiling = ceilings(nodes).find((node) => node.zoneId === zoneId)!
+  const zone = nodes[zoneId] as ZoneNode
+  const withOrnaments: SceneNodes = {
+    ...nodes,
+    [zoneId]: {
+      ...zone,
+      ceiling: {
+        ...zone.ceiling,
+        medallion: { enabled: true, style: 'haussmann-acanthe', diameter: 1.0, relief: 0.04 },
+        frame: {
+          enabled: true,
+          style: 'haussmann-cadre',
+          inset: 0.4,
+          width: 0.08,
+          relief: 0.03,
+          notchedCorners: true,
+        },
+        script: {
+          artifact: 'a'.repeat(64),
+          script: 'b'.repeat(64),
+          language: 'three',
+          mount: 'floor',
+          params: {},
+          inputs: 'key_ceiling',
+          manifest: {
+            bounds: { min: [0, -0.05, 0], max: [6, 0, 4] },
+            slots: [{ id: 'plaster' }],
+            triangles: 12,
+          },
+        } as never,
+      },
+    },
+  }
+  const saved = useScene.getState()
+  globalThis.requestAnimationFrame ??= (callback: FrameRequestCallback) => {
+    callback(0)
+    return 0
+  }
+  globalThis.cancelAnimationFrame ??= () => {}
+  try {
+    useScene.setState({ nodes: withOrnaments, readOnly: false } as never)
+    useScene.getState().detachDerivedNode(ceiling.id as AnyNodeId, {
+      polygon: rect(0, 0, 6, 4),
+      frame: undefined,
+    })
+    const detached = useScene.getState().nodes[ceiling.id as AnyNodeId] as CeilingNode
+    expect(detached.medallion?.style).toBe('haussmann-acanthe')
+    expect(detached.surfaceScript?.artifact).toBe('a'.repeat(64))
+    expect(detached.frame).toBeUndefined()
   } finally {
     useScene.setState(saved, true)
   }

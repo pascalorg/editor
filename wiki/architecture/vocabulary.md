@@ -5,7 +5,7 @@
 Canonical field names and their meanings. Status describes the current schema: adopted,
 kept with a reason, to-fix with a reason, or to-add when the proposed field does not exist yet.
 
-Rows: 144 (116 adopted, 17 kept, 10 to-fix, 1 to-add).
+Rows: 145 (117 adopted, 17 kept, 10 to-fix, 1 to-add).
 
 The gate covers every direct field of BaseNode, ElementBaseShape, ElementTypeNode, SiteNode,
 BuildingNode, LevelNode, StructuralGridNode, ZoneNode and UnitNode. Inherited BaseNode fields
@@ -132,6 +132,7 @@ Regenerate with `bun scripts/generate-vocabulary.ts`; check with
 | Storey order | level.level | spatial |  |  | Story index | adopted |  |
 | Storey floor-to-floor height | level.height | spatial |  |  | Height to next | adopted |  |
 | Storey stack offset | level.baseElevation | spatial |  | Elevation | Elevation | kept | An additive Y offset above the computed stack, not an absolute elevation; changing storey height lifts the storeys above (packages/core/src/schema/nodes/level.ts:88). |
+| Linked storey prototype reference | level.instanceOf | spatial |  |  |  | adopted | Uses the shared Reference schema to link a storey instance to its prototype level with optional plan rotation and mirror axis. |
 | Grid axis start | structural-grid.start | spatial |  |  |  | adopted |  |
 | Grid axis end | structural-grid.end | spatial |  |  |  | adopted |  |
 | Grid axis identifier | structural-grid.label | spatial |  |  |  | adopted |  |

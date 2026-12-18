@@ -85,7 +85,7 @@ npx @pascal-app/cli editor --foreground --no-open
 ## The web editor runtime
 
 The npm package carries the CLI and the MCP service only: about 1.7 MiB compressed and
-8.5 MiB installed. The web editor itself—the Next.js server, its static assets, and the
+6.8 MiB installed. The web editor itself—the Next.js server, its static assets, and the
 bundled item and plugin libraries—is published as one archive per CLI version.
 With Bath Space, Landscape, Pool, Streetscape and WebXR included, the current archive
 is about 126 MiB compressed, down from 184 MiB. Bath Space catalog thumbnails fit

@@ -108,7 +108,11 @@ export { backdropColors, backdropGradient, deepSkyColor, horizonHazeColor } from
 export { warmRenderPipelines } from './lib/background-pipelines'
 export { applyWorldScaleBoxUVs } from './lib/box-uv'
 export { createBatchSettleWindow, notifyUserEditCommitted } from './lib/committed-edit'
-export { pendingCompiledFrameCount, settleCompiledFrames } from './lib/compiled-frame-sync'
+export {
+  pendingCompiledFrameCount,
+  registerCompiledFrameSync,
+  settleCompiledFrames,
+} from './lib/compiled-frame-sync'
 // CSG primitives — used by chimney's roof-trim and other kinds whose
 // geometry subtracts pieces against their host. Lives in viewer
 // because three-bvh-csg / three-mesh-bvh are viewer-only deps.
@@ -457,6 +461,16 @@ export {
   type ViewportTelemetryOptions,
   viewportBuildBaseline,
 } from './lib/viewport-telemetry'
+export {
+  acquireLod0Lock,
+  itemVisualBounds,
+  levelForPixels,
+  lod0Locked,
+  projectedLevel,
+  registerVisualOwner,
+  type VisualLevel,
+  visualArtifact,
+} from './lib/visual-lod'
 export { createWalkthroughInput, type WalkthroughInput } from './lib/walkthrough-input'
 export {
   WALKTHROUGH_DEFAULT_SPEEDS,
@@ -491,7 +505,10 @@ export {
 } from './store/use-viewer'
 export {
   CEILING_CAP_MESH,
+  CEILING_FRAME_MESH,
+  CEILING_MEDALLION_MESH,
   CEILING_REGION_MESH,
+  type CeilingOrnamentMaterial,
   type CeilingRegionMaterial,
   CeilingSystem,
 } from './systems/ceiling/ceiling-system'
@@ -603,6 +620,7 @@ export {
   getPendingRoofMergeCount,
   getRoofOuterSurfaceFrameAtPoint,
   getRoofSegmentBrushes,
+  getRoofSegmentHostSolid,
   mapRoofGroupMaterialIndex,
   ROOF_MATERIAL_SLOT_COUNT,
   type RoofGeometryAdapter,

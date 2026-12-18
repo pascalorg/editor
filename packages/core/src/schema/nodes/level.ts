@@ -2,6 +2,7 @@ import dedent from 'dedent'
 import { z } from 'zod'
 import type { ProceduralItemNode } from '../../procedural-items/node'
 import { BaseNode, nodeType, objectId } from '../base'
+import { Reference } from '../intent'
 import type { BeamNode } from './beam'
 import type { BlockNode } from './block'
 import type { CeilingNode } from './ceiling'
@@ -74,6 +75,13 @@ export function normalizeLevelBaseElevation(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : DEFAULT_LEVEL_BASE_ELEVATION
 }
 
+export const LevelInstanceOf = z.object({
+  prototype: Reference,
+  rotationDeg: z.number().finite().default(0),
+  mirrorAxis: z.enum(['none', 'x', 'z']).default('none'),
+})
+export type LevelInstanceOf = z.infer<typeof LevelInstanceOf>
+
 export const LevelNode = BaseNode.extend({
   id: objectId('level'),
   type: nodeType('level'),
@@ -92,6 +100,7 @@ export const LevelNode = BaseNode.extend({
    * migration; a schema default would materialize silently through .parse().
    */
   height: z.number().optional(),
+  instanceOf: LevelInstanceOf.optional(),
 }).describe(
   dedent`
   Level node - used to represent a level in the building
@@ -99,6 +108,7 @@ export const LevelNode = BaseNode.extend({
   - level: level number
   - baseElevation: additive Y offset in meters above the computed stack position
   - height: storey height in meters (floor-to-floor); absent only on unmigrated legacy data
+  - instanceOf: optional linked-level prototype reference (prototype, rotationDeg, mirrorAxis)
   `,
 )
 

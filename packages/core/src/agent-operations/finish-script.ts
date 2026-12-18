@@ -1,10 +1,13 @@
 import { refuse } from '../agent-tools/refusal'
+import { ceilingScriptInputs } from '../lib/ceiling-surface'
 import type { FinishScriptInputs } from '../lib/finish-script'
 import { floorScriptInputs, slabSurfaceScriptInputs } from '../lib/floor-script'
 import { type WallFaceScriptExtent, wallFaceScriptInputs } from '../lib/wall-face-script'
-import type { CompiledGeometryScript, WallNode, ZoneNode } from '../schema'
+import { isNode } from '../runtime/node-queries'
+import { CeilingNode, type CompiledGeometryScript, type WallNode, type ZoneNode } from '../schema'
 import type { WallFace } from '../schema/nodes/wall'
 import { applySceneChanges } from './apply-changes'
+import { setCeilingSurfaceScript, setRoomCeilingScript } from './room-ceiling-script'
 import { roomWallFaces } from './room-faces'
 import { setRoomFloorScript } from './room-floor-script'
 import { setSlabSurfaceScript } from './slab-surface-script'
@@ -13,20 +16,24 @@ import { setWallFaceScript } from './wall-face-script'
 
 export type SetFinishScriptInput = {
   targetId: string
-  surface?: 'walls' | 'floor'
+  surface?: 'walls' | 'floor' | 'ceiling'
   face?: WallFace
   code?: string
   toHeight?: number
   remove?: true
 }
 
+const CEILING_KIND = CeilingNode.shape.type.unwrap().value
+
 /** One surface a finish script builds on, with what its module is compiled for. */
 export type FinishScriptBuild = {
-  /** Names the build in `compiled`: `<nodeId>/<face>` for a wall face, `<nodeId>` otherwise. */
+  /** Names the build in `compiled`: `<nodeId>/<face>` for a wall face, `<nodeId>/ceiling` for a room ceiling, `<nodeId>` otherwise. */
   key: string
   nodeId: string
-  /** A wall face's; absent for a floor or a slab's top. */
+  /** A wall face's; absent for a floor, ceiling or slab. */
   face?: WallFace
+  /** For horizontal surfaces: `'ceiling'` on a room ceiling or manual ceiling node. */
+  surface?: 'floor' | 'ceiling'
   inputs: FinishScriptInputs
   extent?: WallFaceScriptExtent
 }
@@ -38,7 +45,7 @@ export type FinishScriptCompile = { script: CompiledGeometryScript; inputs: Fini
 export type FinishScriptSkip = { wallId: string; face: WallFace; code: string; message: string }
 
 export type FinishScriptPlan = {
-  kind: 'room-walls' | 'room-floor' | 'wall-face' | 'slab'
+  kind: 'room-walls' | 'room-floor' | 'room-ceiling' | 'wall-face' | 'slab' | 'ceiling'
   name: string
   builds: FinishScriptBuild[]
   /** With `remove`, the room's wall faces whose script is the room's own. */
@@ -90,9 +97,13 @@ export function planFinishScript(nodes: SceneNodes, input: SetFinishScriptInput)
 
   if (target.type === 'zone') {
     if (!input.surface)
-      refuse('surface_required', `${name} is a room: say which surface, 'walls' or 'floor'.`, {
-        target: target.id,
-      })
+      refuse(
+        'surface_required',
+        `${name} is a room: say which surface, 'walls', 'floor' or 'ceiling'.`,
+        {
+          target: target.id,
+        },
+      )
     if (input.surface === 'floor') {
       if (input.toHeight !== undefined)
         refuse('invalid_height', 'toHeight is for wall finishes: nothing was changed.')
@@ -106,6 +117,23 @@ export function planFinishScript(nodes: SceneNodes, input: SetFinishScriptInput)
         kind: 'room-floor',
         name,
         builds: [{ key: target.id, nodeId: target.id, inputs }],
+        removals: [],
+        skipped: [],
+      }
+    }
+    if (input.surface === 'ceiling') {
+      if (input.toHeight !== undefined)
+        refuse('invalid_height', 'toHeight is for wall finishes: nothing was changed.')
+      if (input.remove) return { kind: 'room-ceiling', name, builds: [], removals: [], skipped: [] }
+      const inputs = ceilingScriptInputs(nodes, target.id)
+      if (!inputs)
+        refuse('no_ceiling', `${name} has no ceiling a script can build on: nothing was changed.`, {
+          target: target.id,
+        })
+      return {
+        kind: 'room-ceiling',
+        name,
+        builds: [{ key: `${target.id}/ceiling`, nodeId: target.id, surface: 'ceiling', inputs }],
         removals: [],
         skipped: [],
       }
@@ -154,9 +182,29 @@ export function planFinishScript(nodes: SceneNodes, input: SetFinishScriptInput)
     }
   }
 
+  if (isNode(target, CeilingNode)) {
+    if (input.toHeight !== undefined)
+      refuse('invalid_height', 'toHeight is for wall finishes: nothing was changed.')
+    if (input.remove) return { kind: 'ceiling', name, builds: [], removals: [], skipped: [] }
+    const inputs = ceilingScriptInputs(nodes, target.id)
+    if (!inputs)
+      refuse(
+        'no_ceiling',
+        `${name} has no ceiling surface a script can build on: nothing was changed.`,
+        { target: target.id },
+      )
+    return {
+      kind: 'ceiling',
+      name,
+      builds: [{ key: target.id, nodeId: target.id, surface: 'ceiling', inputs }],
+      removals: [],
+      skipped: [],
+    }
+  }
+
   refuse(
     'unsupported_target',
-    `${name} is a ${target.type}: a finish script goes on a room's walls or floor, a wall's face or a slab's top.`,
+    `${name} is a ${target.type}: a finish script goes on a room's walls, floor or ceiling, a wall's face, a slab's top or a ceiling's underside.`,
     { target: target.id },
   )
 }
@@ -218,21 +266,57 @@ function roomWallsPlan(
   return { kind: 'room-walls', name, builds, removals, skipped }
 }
 
-/** Each build's changes applied over the last, merged into one update per node. */
+/** Each build's changes applied over the last, merged into one update per node (keeping creates). */
 function merged(
   nodes: SceneNodes,
   steps: ((current: SceneNodes) => AgentOperationOutcome)[],
-): SceneChanges {
+): {
+  changes: SceneChanges
+  afterReconcile?: NonNullable<AgentOperationOutcome['afterReconcile']>
+} {
   let current = nodes
+  const creates: NonNullable<SceneChanges['create']> = []
   const updates = new Map<string, Record<string, unknown>>()
+  const followUps: NonNullable<AgentOperationOutcome['afterReconcile']>[] = []
   for (const step of steps) {
-    const { changes } = step(current)
+    const outcome = step(current)
+    if (outcome.afterReconcile) followUps.push(outcome.afterReconcile)
+    const { changes } = outcome
     if (!changes) continue
     current = applySceneChanges(current, changes)
+    if (changes.create?.length) creates.push(...changes.create)
     for (const { id, data } of changes.update ?? [])
       updates.set(id, { ...updates.get(id), ...(data as Record<string, unknown>) })
   }
-  return { update: [...updates].map(([id, data]) => ({ id, data })) } as SceneChanges
+  const changes = {
+    ...(creates.length ? { create: creates } : {}),
+    update: [...updates].map(([id, data]) => ({ id, data })),
+  } as SceneChanges
+  const afterReconcile: AgentOperationOutcome['afterReconcile'] = followUps.length
+    ? (derived) => {
+        const mergedResult: Record<string, unknown> = {}
+        const stepCreates: NonNullable<SceneChanges['create']> = []
+        const stepUpdates = new Map<string, Record<string, unknown>>()
+        for (const fn of followUps) {
+          const settled = fn(derived)
+          Object.assign(mergedResult, settled.result)
+          if (settled.changes?.create?.length) stepCreates.push(...settled.changes.create)
+          for (const { id, data } of settled.changes?.update ?? [])
+            stepUpdates.set(id, { ...stepUpdates.get(id), ...(data as Record<string, unknown>) })
+        }
+        const followChanges: SceneChanges = {
+          ...(stepCreates.length ? { create: stepCreates } : {}),
+          ...(stepUpdates.size
+            ? { update: [...stepUpdates].map(([id, data]) => ({ id, data })) }
+            : {}),
+        }
+        return {
+          result: mergedResult,
+          ...(stepCreates.length || stepUpdates.size ? { changes: followChanges } : {}),
+        }
+      }
+    : undefined
+  return { changes, afterReconcile }
 }
 
 /**
@@ -259,26 +343,36 @@ export function setFinishScript(
             (current: SceneNodes) =>
               setRoomFloorScript(current, { zoneId: target, remove: true }, context),
           ]
-        : plan.kind === 'slab'
+        : plan.kind === 'room-ceiling'
           ? [
               (current: SceneNodes) =>
-                setSlabSurfaceScript(current, { slabId: target, remove: true }, context),
+                setRoomCeilingScript(current, { zoneId: target, remove: true }, context),
             ]
-          : plan.kind === 'wall-face'
+          : plan.kind === 'slab'
             ? [
                 (current: SceneNodes) =>
-                  setWallFaceScript(
-                    current,
-                    { wallId: target, face: input.face!, remove: true },
-                    context,
-                  ),
+                  setSlabSurfaceScript(current, { slabId: target, remove: true }, context),
               ]
-            : plan.removals.map(
-                ({ wallId, face }) =>
+            : plan.kind === CEILING_KIND
+              ? [
                   (current: SceneNodes) =>
-                    setWallFaceScript(current, { wallId, face, remove: true }, context),
-              )
-    const changes = merged(nodes, steps)
+                    setCeilingSurfaceScript(current, { ceilingId: target, remove: true }, context),
+                ]
+              : plan.kind === 'wall-face'
+                ? [
+                    (current: SceneNodes) =>
+                      setWallFaceScript(
+                        current,
+                        { wallId: target, face: input.face!, remove: true },
+                        context,
+                      ),
+                  ]
+                : plan.removals.map(
+                    ({ wallId, face }) =>
+                      (current: SceneNodes) =>
+                        setWallFaceScript(current, { wallId, face, remove: true }, context),
+                  )
+    const { changes } = merged(nodes, steps)
     const removed = changes.update?.length ?? 0
     return {
       result: { ok: true, targetId: target, removed, ...skipped },
@@ -317,16 +411,29 @@ export function setFinishScript(
         { slabId: build.nodeId, compiled, inputs: build.inputs as never },
         context,
       )
+    if (plan.kind === 'room-ceiling')
+      return setRoomCeilingScript(
+        current,
+        { zoneId: build.nodeId, compiled, inputs: build.inputs as never },
+        context,
+      )
+    if (plan.kind === CEILING_KIND)
+      return setCeilingSurfaceScript(
+        current,
+        { ceilingId: build.nodeId, compiled, inputs: build.inputs as never },
+        context,
+      )
     return setRoomFloorScript(
       current,
       { zoneId: build.nodeId, compiled, inputs: build.inputs as never },
       context,
     )
   })
-  const changes = merged(nodes, steps)
+  const { changes, afterReconcile } = merged(nodes, steps)
   const built = plan.builds.map((build) => ({
     nodeId: build.nodeId,
     ...(build.face ? { face: build.face } : {}),
+    ...(build.surface ? { surface: build.surface } : {}),
     ...(build.extent?.u0 !== undefined ? { u0: build.extent.u0 } : {}),
     ...(build.extent?.u1 !== undefined ? { u1: build.extent.u1 } : {}),
     triangles: compiledFor(build).manifest.triangles,
@@ -336,17 +443,41 @@ export function setFinishScript(
       ? `${built.length} wall face${built.length === 1 ? '' : 's'} of ${plan.name}, each on the room's own stretch`
       : plan.kind === 'room-floor'
         ? `${plan.name}'s floor`
-        : plan.kind === 'slab'
-          ? `the top of ${plan.name}`
-          : `${plan.name}'s face ${side(input.face!)}`
+        : plan.kind === 'room-ceiling'
+          ? `${plan.name}'s ceiling`
+          : plan.kind === 'slab'
+            ? `the top of ${plan.name}`
+            : plan.kind === CEILING_KIND
+              ? `the underside of ${plan.name}`
+              : `${plan.name}'s face ${side(input.face!)}`
+  const baseResult = {
+    ok: true,
+    targetId: target,
+    built,
+    ...skipped,
+    note: `Built on ${where}${input.toHeight === undefined ? '' : `, up to ${round(input.toHeight)} m`}. Pascal rebuilds it when what it finishes changes.`,
+  }
   return {
-    result: {
-      ok: true,
-      targetId: target,
-      built,
-      ...skipped,
-      note: `Built on ${where}${input.toHeight === undefined ? '' : `, up to ${round(input.toHeight)} m`}. Pascal rebuilds it when what it finishes changes.`,
-    },
+    result: baseResult,
     changes,
+    ...(afterReconcile
+      ? {
+          afterReconcile: (derived) => {
+            const settled = afterReconcile(derived)
+            return {
+              result: {
+                ...baseResult,
+                ...(settled.result.ceilingId !== undefined
+                  ? { ceilingId: settled.result.ceilingId }
+                  : {}),
+                ...(settled.result.ceilingCreated !== undefined
+                  ? { ceilingCreated: settled.result.ceilingCreated }
+                  : {}),
+              },
+              ...(settled.changes ? { changes: settled.changes } : {}),
+            }
+          },
+        }
+      : {}),
   }
 }

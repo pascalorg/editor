@@ -81,50 +81,143 @@ export function applySceneChanges(
   ])
 }
 
+type Creation = NonNullable<SceneChanges['create']>[number]
+
+// Folding a reparent into a create can leave an opening ahead of its new wall. Defer only
+// blocked entries, releasing siblings in insertion order as soon as their parent is emitted.
+function parentFirst(pending: Map<string, Creation>) {
+  const stack = [...pending.values()].reverse()
+  const waiting = new Map<string, Creation[]>()
+  const ordered: Creation[] = []
+  while (stack.length) {
+    const entry = stack.pop()!
+    const parent = entry.parentId ?? entry.node.parentId
+    if (parent && pending.has(parent)) {
+      const siblings = waiting.get(parent) ?? []
+      siblings.push(entry)
+      waiting.set(parent, siblings)
+      continue
+    }
+    ordered.push(entry)
+    pending.delete(entry.node.id)
+    const children = waiting.get(entry.node.id)
+    if (children) for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]!)
+  }
+  // Preserve malformed cycles in input order for the host to diagnose.
+  return pending.size ? ordered.concat([...pending.values()]) : ordered
+}
+
 /**
  * Several operations' changes, in order, as one set that lands the scene where applying them one
  * by one does — whether a surface applies creates, updates or deletes first: a batch is one undo
  * step. Updates to a node the batch created are folded into its creation, and a node created then
  * deleted never appears; updates only reach nodes that existed before, deletes come last.
+ * Because `SceneChanges` is a flat `{ create, update, delete }` bag applied updates-before-creates
+ * without initial scene state, detaching and reattaching an already-existing child around a newly
+ * created sibling on an already-existing parent preserves membership and `parentId` but not the
+ * intermediate `children` permutation (reordering on batch-created parents is preserved).
  */
 export function mergeSceneChanges(
   sets: readonly SceneChanges[],
 ): Required<Omit<SceneChanges, 'materials'>> & Pick<SceneChanges, 'materials'> {
-  const created = new Map<string, { node: AnyNode; parentId?: string }>()
+  const created = new Map<string, Creation>()
   const updated = new Map<string, Partial<AnyNode>>()
   const deleted = new Set<string>()
   const collections: Record<string, Collection | null> = {}
   const materials = new Map<string, SceneMaterial>()
+  const detachCreatedParent = (parentId: string | null | undefined, childId: string) => {
+    const parentEntry = parentId ? created.get(parentId) : undefined
+    const children = parentEntry ? childrenOf(parentEntry.node) : null
+    if (!parentEntry || !children?.includes(childId)) return
+    created.set(parentEntry.node.id, {
+      ...parentEntry,
+      node: { ...parentEntry.node, children: children.filter((c) => c !== childId) } as AnyNode,
+    })
+  }
+  const attachCreatedParent = (parentId: string | null | undefined, childId: string) => {
+    const parentEntry = parentId ? created.get(parentId) : undefined
+    const children = parentEntry ? childrenOf(parentEntry.node) : null
+    if (!parentEntry || !children || children.includes(childId)) return
+    created.set(parentEntry.node.id, {
+      ...parentEntry,
+      node: { ...parentEntry.node, children: [...children, childId] } as AnyNode,
+    })
+  }
   const dropCreated = (id: string) => {
+    const entry = created.get(id)
+    detachCreatedParent(entry?.parentId ?? entry?.node.parentId, id)
     created.delete(id)
-    for (const [childId, entry] of [...created])
-      if ((entry.parentId ?? entry.node.parentId) === id) dropCreated(childId)
+    for (const childId of childrenOf(entry?.node) ?? []) {
+      if (created.has(childId)) dropCreated(childId)
+      else {
+        updated.delete(childId)
+        deleted.add(childId)
+      }
+    }
+    for (const [childId, childEntry] of [...created])
+      if ((childEntry.parentId ?? childEntry.node.parentId) === id) dropCreated(childId)
+    for (const [uid, udata] of [...updated]) {
+      if (udata.parentId === id) {
+        updated.delete(uid)
+        deleted.add(uid)
+      }
+    }
   }
   for (const set of sets) {
     Object.assign(collections, set.collections)
     for (const material of set.materials ?? []) materials.set(material.id, material)
     for (const { id, data } of set.update ?? []) {
       const entry = created.get(id)
-      if (entry)
+      if (entry) {
+        const prevParentId = entry.parentId ?? entry.node.parentId
+        const nextParentId = 'parentId' in data ? (data.parentId ?? undefined) : entry.parentId
+        if ('parentId' in data && data.parentId !== undefined && data.parentId !== prevParentId) {
+          detachCreatedParent(prevParentId, id)
+          for (const [parentId, parentEntry] of [...created]) {
+            if (parentId !== data.parentId && childrenOf(parentEntry.node)?.includes(id)) {
+              detachCreatedParent(parentId, id)
+            }
+          }
+          if (typeof data.parentId === 'string') attachCreatedParent(data.parentId, id)
+        }
         created.set(id, {
           node: patched(entry.node, data),
-          parentId: (data.parentId as string | undefined) ?? entry.parentId,
+          ...(nextParentId !== undefined ? { parentId: nextParentId as string } : {}),
         })
-      else updated.set(id, { ...updated.get(id), ...data } as Partial<AnyNode>)
+      } else {
+        const prev = updated.get(id)
+        if ('parentId' in data && data.parentId !== undefined) {
+          if (typeof prev?.parentId === 'string' && prev.parentId !== data.parentId) {
+            detachCreatedParent(prev.parentId, id)
+          }
+          for (const [parentId, parentEntry] of [...created]) {
+            if (parentId !== data.parentId && childrenOf(parentEntry.node)?.includes(id)) {
+              detachCreatedParent(parentId, id)
+            }
+          }
+          if (typeof data.parentId === 'string') attachCreatedParent(data.parentId, id)
+        }
+        updated.set(id, { ...prev, ...data } as Partial<AnyNode>)
+      }
     }
-    for (const entry of set.create ?? []) created.set(entry.node.id, entry)
+    for (const entry of set.create ?? []) {
+      created.set(entry.node.id, entry)
+      attachCreatedParent(entry.parentId ?? entry.node.parentId, entry.node.id)
+    }
     for (const id of set.delete ?? []) {
       if (created.has(id)) {
         dropCreated(id)
         continue
+      }
+      for (const [parentId, parentEntry] of [...created]) {
+        if (childrenOf(parentEntry.node)?.includes(id)) detachCreatedParent(parentId, id)
       }
       updated.delete(id)
       deleted.add(id)
     }
   }
   return {
-    ...(materials.size ? { materials: [...materials.values()] } : {}),
-    create: [...created.values()],
+    create: parentFirst(created),
     update: [...updated].map(([id, data]) => ({ id, data })),
     delete: [...deleted],
     collections,

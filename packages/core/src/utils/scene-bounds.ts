@@ -1,6 +1,16 @@
 import { turnPlanPoint, yawOf } from '../lib/building-footprint'
-import type { AnyNode } from '../schema'
+import { resolveLinkedLevelPrototype, transformLinkedLevelPoint } from '../lib/level-instance'
+import { isNode } from '../runtime/node-queries'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  BuildingNode,
+  CeilingNode,
+  LevelNode,
+  TreeNode,
+} from '../schema'
 import { isElementNode } from '../schema/element-classes'
+import { getLevelElevations } from '../services/storey'
 
 export type SceneBoundsXZ = {
   /** Min [x, z] in world units (meters). */
@@ -12,6 +22,19 @@ export type SceneBoundsXZ = {
   /** Size [w, d] = max - min. */
   size: [number, number]
 }
+
+export type SceneBounds3D = {
+  min: [number, number, number]
+  max: [number, number, number]
+  center: [number, number, number]
+  size: [number, number, number]
+  diameter: number
+}
+
+const DEFAULT_MAX_ORBIT_DISTANCE = 100
+const REPLACED_GROUND_MAX_ORBIT_DISTANCE = 1500
+const HARD_MAX_ORBIT_DISTANCE = 4000
+const ORBIT_DIAMETER_MULTIPLIER = 3.5
 
 // A very small guard against degenerate bounds (e.g. a single wall of zero length).
 const MIN_BOUNDS_EXTENT = 0.0001
@@ -75,18 +98,70 @@ export function computeSceneBoundsXZ(
   }
   const frameOf = createFrameResolver(byId)
 
+  // Track level-local XZ bounds for prototype levels so linked level instances can project
+  // rotated/mirrored footprints into world XZ without duplicating child nodes.
+  const linkedLevels: LevelNode[] = []
+  for (const node of list) {
+    if (isNode(node, LevelNode) && node.instanceOf) {
+      linkedLevels.push(node)
+    }
+  }
+  const recordForLinks: Readonly<Record<string, AnyNode>> | null =
+    linkedLevels.length > 0 ? (Array.isArray(nodes) ? Object.fromEntries(byId) : nodes) : null
+  const levelAncestorOf = (node: AnyNode): string | null => {
+    const seen = new Set<string>()
+    let cursor: AnyNode | undefined = node.parentId ? byId.get(node.parentId) : undefined
+    while (cursor && !seen.has(cursor.id)) {
+      if (isNode(cursor, LevelNode)) return cursor.id
+      seen.add(cursor.id)
+      cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined
+    }
+    return null
+  }
+  const levelLocalBounds = new Map<string, BoundsAcc>()
+  const extendLevelLocal = (levelId: string | null, x: unknown, z: unknown): void => {
+    if (!levelId || linkedLevels.length === 0) return
+    if (typeof x !== 'number' || typeof z !== 'number') return
+    if (!(Number.isFinite(x) && Number.isFinite(z))) return
+    let local = levelLocalBounds.get(levelId)
+    if (!local) {
+      local = {
+        minX: Number.POSITIVE_INFINITY,
+        minZ: Number.POSITIVE_INFINITY,
+        maxX: Number.NEGATIVE_INFINITY,
+        maxZ: Number.NEGATIVE_INFINITY,
+        hasPoint: false,
+      }
+      levelLocalBounds.set(levelId, local)
+    }
+    if (x < local.minX) local.minX = x
+    if (x > local.maxX) local.maxX = x
+    if (z < local.minZ) local.minZ = z
+    if (z > local.maxZ) local.maxZ = z
+    local.hasPoint = true
+  }
+
   for (const node of list) {
     if (!node || typeof node !== 'object' || node.type === 'element-type') continue
     const anyNode = node as unknown as Record<string, unknown>
     // A node's own fields live in its parent's frame (a building's walls are
     // building-local), so every point goes through the ancestors' transforms.
     const frame = frameOf(node.parentId ?? null)
+    const owningLevelId = linkedLevels.length > 0 ? levelAncestorOf(node) : null
+    const parentNode = node.parentId ? byId.get(node.parentId) : undefined
+    const directLevelChild = isNode(parentNode, LevelNode) || isNode(parentNode, CeilingNode)
 
     // Wall / fence endpoints in level coordinates.
     const start = anyNode.start as unknown
     const end = anyNode.end as unknown
-    if (Array.isArray(start) && start.length >= 2) extendPoint(acc, frame, start[0], start[1])
-    if (Array.isArray(end) && end.length >= 2) extendPoint(acc, frame, end[0], end[1])
+    if (Array.isArray(start) && start.length >= 2) {
+      extendPoint(acc, frame, start[0], start[1])
+      if (directLevelChild) extendLevelLocal(owningLevelId, start[0], start[1])
+    }
+    if (Array.isArray(end) && end.length >= 2) {
+      extendPoint(acc, frame, end[0], end[1])
+      if (directLevelChild) extendLevelLocal(owningLevelId, end[0], end[1])
+    }
 
     // Zone / slab polygons (and explicit polygon-shaped site boundaries).
     const polygon = anyNode.polygon as unknown
@@ -96,6 +171,7 @@ export function computeSceneBoundsXZ(
       for (const point of polygon) {
         if (Array.isArray(point) && point.length >= 2) {
           extendPoint(acc, frame, point[0], point[1])
+          if (directLevelChild) extendLevelLocal(owningLevelId, point[0], point[1])
         }
       }
     } else if (
@@ -130,6 +206,7 @@ export function computeSceneBoundsXZ(
       !(isElementNode(node) && node.hostedBy)
     ) {
       extendPoint(acc, frame, position[0], position[2])
+      if (directLevelChild) extendLevelLocal(owningLevelId, position[0], position[2])
     }
 
     // The placement rows of a repeated element, each posed in the element's own frame.
@@ -137,6 +214,31 @@ export function computeSceneBoundsXZ(
       const own = frameOf(node.id)
       for (const row of node.placements.rows) {
         if (!row.suppressed) extendPoint(acc, own, row.pose[0], row.pose[2])
+      }
+    }
+  }
+
+  if (recordForLinks) {
+    for (const linked of linkedLevels) {
+      const resolved = resolveLinkedLevelPrototype(recordForLinks, linked)
+      if (!resolved) continue
+      const protoBounds = levelLocalBounds.get(resolved.prototype.id)
+      if (!protoBounds?.hasPoint) continue
+      const frame = frameOf(linked.parentId ?? null)
+      const corners: [number, number][] = [
+        [protoBounds.minX, protoBounds.minZ],
+        [protoBounds.maxX, protoBounds.minZ],
+        [protoBounds.maxX, protoBounds.maxZ],
+        [protoBounds.minX, protoBounds.maxZ],
+      ]
+      for (const [cx, cz] of corners) {
+        const [tx, tz] = transformLinkedLevelPoint(
+          cx,
+          cz,
+          resolved.rotationDeg,
+          resolved.mirrorAxis,
+        )
+        extendPoint(acc, frame, tx, tz)
       }
     }
   }
@@ -232,4 +334,87 @@ function isDefaultSitePolygon(points: unknown[]): boolean {
     if (p[0] !== e[0] || p[1] !== e[1]) return false
   }
   return true
+}
+
+/**
+ * Compute the 3D world-space bounding box of a scene across building levels and elements.
+ * Returns `null` for an empty flat scene.
+ */
+export function computeSceneBounds3D(
+  nodes: AnyNode[] | Record<string, AnyNode>,
+): SceneBounds3D | null {
+  const list: AnyNode[] = Array.isArray(nodes) ? nodes : Object.values(nodes)
+  if (list.length === 0) return null
+
+  const record: Record<AnyNodeId, AnyNode> = Array.isArray(nodes)
+    ? Object.fromEntries(list.map((n) => [n.id, n]))
+    : (nodes as Record<AnyNodeId, AnyNode>)
+
+  const xz = computeSceneBoundsXZ(list)
+  let minX = xz ? xz.min[0] : Number.POSITIVE_INFINITY
+  let maxX = xz ? xz.max[0] : Number.NEGATIVE_INFINITY
+  let minZ = xz ? xz.min[1] : Number.POSITIVE_INFINITY
+  let maxZ = xz ? xz.max[1] : Number.NEGATIVE_INFINITY
+  let minY = Number.POSITIVE_INFINITY
+  let maxY = Number.NEGATIVE_INFINITY
+  const hasPoint = xz !== null
+
+  const elevations = getLevelElevations(record)
+  for (const node of list) {
+    if (isNode(node, LevelNode)) {
+      const info = elevations.get(node.id)
+      if (!info) continue
+      const building = info.buildingId ? record[info.buildingId as AnyNodeId] : undefined
+      const seatY = isNode(building, BuildingNode) ? building.position[1] : 0
+      const base = seatY + info.baseY
+      const resolvedProto = node.instanceOf ? resolveLinkedLevelPrototype(record, node) : null
+      const effectiveHeight = node.height ?? resolvedProto?.prototype.height
+      const top =
+        base +
+        (typeof effectiveHeight === 'number' && Number.isFinite(effectiveHeight)
+          ? effectiveHeight
+          : 3)
+      const hasLinkedContent = resolvedProto !== null && resolvedProto.prototype.children.length > 0
+      if (node.children.length > 0 || seatY !== 0 || hasLinkedContent) {
+        minY = Math.min(minY, base)
+        maxY = Math.max(maxY, top)
+      }
+    } else if (isNode(node, TreeNode) && Array.isArray(node.position)) {
+      const base = node.position[1] ?? 0
+      const h = typeof node.heightM === 'number' && Number.isFinite(node.heightM) ? node.heightM : 6
+      minY = Math.min(minY, base)
+      maxY = Math.max(maxY, base + h)
+    }
+  }
+
+  if (!hasPoint) return null
+  if (!Number.isFinite(minY)) minY = 0
+  if (!Number.isFinite(maxY)) maxY = 3
+  if (maxY - minY < MIN_BOUNDS_EXTENT) maxY = minY + MIN_BOUNDS_EXTENT
+
+  const sizeX = Math.max(MIN_BOUNDS_EXTENT, maxX - minX)
+  const sizeY = Math.max(MIN_BOUNDS_EXTENT, maxY - minY)
+  const sizeZ = Math.max(MIN_BOUNDS_EXTENT, maxZ - minZ)
+  return {
+    min: [minX, minY, minZ],
+    max: [maxX, maxY, maxZ],
+    center: [(minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2],
+    size: [sizeX, sizeY, sizeZ],
+    diameter: Math.hypot(sizeX, sizeY, sizeZ),
+  }
+}
+
+/**
+ * Dynamic maximum orbit distance scaled to the scene's 3D bounding box so large
+ * towers can always be zoomed out cleanly, while ordinary lots preserve the 100 m default.
+ */
+export function sceneMaxOrbitDistance(
+  nodes: AnyNode[] | Record<string, AnyNode>,
+  groundReplaced = false,
+): number {
+  const floor = groundReplaced ? REPLACED_GROUND_MAX_ORBIT_DISTANCE : DEFAULT_MAX_ORBIT_DISTANCE
+  const bounds = computeSceneBounds3D(nodes)
+  if (!bounds) return floor
+  const scaled = Math.ceil(bounds.diameter * ORBIT_DIAMETER_MULTIPLIER)
+  return Math.max(floor, Math.min(HARD_MAX_ORBIT_DISTANCE, scaled))
 }

@@ -6,7 +6,7 @@ import {
   getFloorStackedPosition,
 } from '@pascal-app/core'
 import type { PlainGeometryResult } from '@pascal-app/core/geometry'
-import { type BufferGeometry, Matrix4, type Mesh, type Object3D } from 'three'
+import { type BufferGeometry, type InstancedMesh, Matrix4, type Mesh, type Object3D } from 'three'
 import type { CompilerPrimitive } from '../engine/compiler/types'
 import { groupedGeometryToPlain } from './grouped-plain-geometry'
 
@@ -42,6 +42,7 @@ export function compileAssetPrimitives(
   node: AnyNode,
   storeyId: string,
   world: Matrix4,
+  visualLevel?: 0 | 1 | 2,
 ): CompilerPrimitive[] {
   const primitives: CompilerPrimitive[] = []
   let meshIndex = 0
@@ -73,34 +74,54 @@ export function compileAssetPrimitives(
       }
       variants.set(multiMaterial, geometry)
     }
-    for (const part of geometry.parts) {
-      const materialIndex = Number(part.materialSlot)
-      const authoredSlot = Array.isArray(mesh.userData.slotId)
-        ? mesh.userData.slotId[materialIndex]
-        : mesh.userData.slotId
-      const matrix = new Matrix4().multiplyMatrices(world, mesh.matrixWorld)
-      primitives.push({
-        key: `${node.id}\0${meshIndex}\0${part.partId}`,
-        address: node.id,
-        nodeId: node.id,
-        parentId: node.parentId,
-        nodeType: node.type,
-        nodeVisible: node.visible !== false,
-        frame: world,
-        storeyId,
-        part: {
-          ...part,
-          materialSlot: authoredSlot ?? part.materialSlot,
-          metadata: { ...part.metadata, slotId: authoredSlot ?? null },
-          castShadow: mesh.castShadow,
-          receiveShadow: mesh.receiveShadow,
-          visible: node.visible !== false,
-          renderOrder: mesh.renderOrder,
-        },
-        geometryHash: part.bufferHash!,
-        material: materials[materialIndex]!,
-        matrix,
+    const baseMatrix = new Matrix4().multiplyMatrices(world, mesh.matrixWorld)
+    const instanced = mesh as InstancedMesh
+    const matrices: Array<{ keyPrefix: string; matrix: Matrix4 }> = []
+    if (instanced.isInstancedMesh) {
+      const instanceMatrix = new Matrix4()
+      for (let instanceIndex = 0; instanceIndex < instanced.count; instanceIndex++) {
+        instanced.getMatrixAt(instanceIndex, instanceMatrix)
+        matrices.push({
+          keyPrefix: `${node.id}\0${meshIndex}\0${instanceIndex}`,
+          matrix: new Matrix4().multiplyMatrices(baseMatrix, instanceMatrix),
+        })
+      }
+    } else {
+      matrices.push({
+        keyPrefix: `${node.id}\0${meshIndex}`,
+        matrix: baseMatrix,
       })
+    }
+    for (const { keyPrefix, matrix } of matrices) {
+      for (const part of geometry.parts) {
+        const materialIndex = Number(part.materialSlot)
+        const authoredSlot = Array.isArray(mesh.userData.slotId)
+          ? mesh.userData.slotId[materialIndex]
+          : mesh.userData.slotId
+        primitives.push({
+          key: `${keyPrefix}\0${part.partId}`,
+          address: node.id,
+          visualLevel,
+          nodeId: node.id,
+          parentId: node.parentId,
+          nodeType: node.type,
+          nodeVisible: node.visible !== false,
+          frame: world,
+          storeyId,
+          part: {
+            ...part,
+            materialSlot: authoredSlot ?? part.materialSlot,
+            metadata: { ...part.metadata, slotId: authoredSlot ?? null },
+            castShadow: mesh.castShadow,
+            receiveShadow: mesh.receiveShadow,
+            visible: node.visible !== false,
+            renderOrder: mesh.renderOrder,
+          },
+          geometryHash: part.bufferHash!,
+          material: materials[materialIndex]!,
+          matrix,
+        })
+      }
     }
     meshIndex++
   })

@@ -16,6 +16,7 @@ on:
       - apps/editor/lib/self-host-auth.ts
       - apps/editor/lib/scene-api-security.ts
       - packages/cli/scripts/stage-runtime.ts
+      - packages/cli/scripts/bundle-services.ts
   workflow_dispatch:
 
 concurrency:

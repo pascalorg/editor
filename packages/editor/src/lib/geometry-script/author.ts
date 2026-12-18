@@ -23,6 +23,7 @@ import {
   editedScriptParams,
   rescriptOpening,
 } from '@pascal-app/core/agent-operations'
+import { publishVisualLods, storedVisualCosts } from '@pascal-app/core/schema'
 import { compileGeometryScriptInWorker } from './client'
 
 /**
@@ -107,6 +108,7 @@ export async function compileAndStoreGeometryScript(
   }
   const {
     glb,
+    sidecars,
     geometry: _geometry,
     ...compiled
   } = await compileGeometryScriptInWorker({
@@ -115,8 +117,11 @@ export async function compileAndStoreGeometryScript(
     inputs: input.inputs,
   })
   const context = { nodeId, metadata: { ...metadata, mount: compiled.mount } }
-  const [sha256] = await Promise.all([
+  const [sha256, manifest] = await Promise.all([
     artifacts.put(compiled.sha256, glb, 'model/gltf-binary', context),
+    publishVisualLods(compiled.manifest, sidecars, (hash, data) =>
+      artifacts.put(hash, data, 'model/gltf-binary', context),
+    ),
     artifacts.put(
       compiled.script,
       new TextEncoder().encode(code),
@@ -124,7 +129,12 @@ export async function compileAndStoreGeometryScript(
       context,
     ),
   ])
-  return { ...compiled, sha256, nodeId }
+  return {
+    ...compiled,
+    manifest: storedVisualCosts(manifest, sha256, artifacts.storedByteLength),
+    sha256,
+    nodeId,
+  }
 }
 
 /** The hash of an authored object's script, read from the scene. */

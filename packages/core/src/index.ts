@@ -247,13 +247,22 @@ export {
   type RunSpan,
 } from './lib/cabinet-spans'
 export {
+  CEILING_SCRIPT_DROP,
   CEILING_SURFACE_ROLE,
+  type CeilingOrnaments,
+  type CeilingScriptPaintRefusal,
   type CeilingSurfaceCell,
+  ceilingOrnaments,
   ceilingPaintRegions,
   ceilingRegionRole,
   ceilingRegionsOwner,
+  ceilingScriptInputs,
+  ceilingScriptInputsKey,
+  ceilingScriptPaintRefusal,
+  ceilingSurfaceScript,
   ceilingSurfaceSignature,
   computeCeilingSurfaceCells,
+  findRoomCeiling,
   parseCeilingRegionRole,
 } from './lib/ceiling-surface'
 export { linearColor, type Rgb } from './lib/color-rgb'
@@ -319,6 +328,23 @@ export {
   isOperationDoorType,
   SECTIONAL_GARAGE_RENDER_OPEN_SCALE,
 } from './lib/door-operation'
+export {
+  type DormerCreationOptions,
+  type DormerCreationPlan,
+  type DormerCreationResult,
+  type DormerPlacement,
+  type DormerPlacementFailure,
+  type DormerPlacementResult,
+  planDormerCreation,
+  validateDormerPlacement,
+} from './lib/dormer-placement'
+export {
+  type DormerExposureContext,
+  type DormerWindowExposure,
+  getDormerDefaultWindowFace,
+  getDormerExposedFaces,
+  getDormerWindowExposure,
+} from './lib/dormer-roof-context'
 export { triangulatePlanPolygon } from './lib/earcut'
 export { createElementTransformResolver, resolveElementTransform } from './lib/element-transform'
 export {
@@ -531,6 +557,18 @@ export {
   plateFootprint,
   roomClearPolygon,
 } from './lib/level-footprints'
+export {
+  composeLevelInstanceTransform,
+  findSurvivingLinkedDependents,
+  inspectLinkedLevelPrototype,
+  type LevelMirrorAxis,
+  type LinkedPrototypeFailure,
+  type LinkedPrototypeLookup,
+  normalizeAngleDeg,
+  type ResolvedLinkedLevelPrototype,
+  resolveLinkedLevelPrototype,
+  transformLinkedLevelPoint,
+} from './lib/level-instance'
 export { getDefaultLevelName, getLevelDisplayName } from './lib/level-name'
 export {
   areMeasurementPointsCoplanar,
@@ -608,6 +646,14 @@ export {
   openPlanRoomGroups,
   PORCH_FLOOR_DROP,
 } from './lib/outdoor-room'
+export {
+  normalizeAngleRad,
+  type PlanTransformOp,
+  transformClonedNodes,
+  transformPlanPoint,
+  transformPlanVector,
+  transformPlanYaw,
+} from './lib/plan-node-transform'
 export {
   type BodyCount,
   estimatePlanting,
@@ -769,6 +815,17 @@ export {
   SOFFIT_THICKNESS,
 } from './lib/roof-eave'
 export {
+  getRoofSegmentDownSlopeYaw,
+  getRoofSegmentSurfaceNormal,
+} from './lib/roof-element-orientation'
+export { roofSegmentFrame } from './lib/roof-frame'
+export {
+  clipRoofTrianglesByTrim,
+  getRoofSegmentTrimCuts,
+  ROOF_TRIM_CUT_EPSILON,
+  type RoofTrimCut,
+} from './lib/roof-outline'
+export {
   compareRoofOverlapIdentity,
   getRoofPlanBounds,
   type RoofOverlapEntry,
@@ -779,6 +836,43 @@ export {
   roofPlanBoundsOverlap,
   roofPlanOverlapEntryOwns,
 } from './lib/roof-overlap'
+export { type RidgeSnap, resolveRidgeSnap } from './lib/roof-ridge-snap'
+export {
+  getShedBandFacetCount,
+  getShedFootprintPieces,
+  getShedRenderOutlines,
+  getShedRenderPieces,
+  type ShedPlanPolygon,
+  type ShedRenderPiece,
+  sanitizeRoofPlanPolygon,
+} from './lib/roof-shed-pieces'
+export {
+  bendShedBandPoint,
+  getShedEdgeSibling,
+  getShedPieceSurface,
+  getShedSiblingTopY,
+} from './lib/roof-shed-surface'
+export {
+  getRoofSegmentCoveringSeat,
+  getRoofSegmentShellSeat,
+  getRoofSegmentShellSupport,
+  pickRoofCoveringSeat,
+  type RoofShellSupport,
+  type RoofSurfaceResult,
+  type RoofSurfaceSeat,
+} from './lib/roof-surface'
+export {
+  buildRoofSegmentCoveringTriangles,
+  buildRoofSegmentShellTriangles,
+  getRoofShingleModules,
+  type RoofModuleInput,
+  type RoofSurfaceTriangle,
+} from './lib/roof-surface-geometry'
+export {
+  getDutchRakeBoardTops,
+  getRoofFasciaBoardFaces,
+  wearsRoofFascia,
+} from './lib/roof-trim-faces'
 export { isRoomZone, type RoomCounts, roomCounts } from './lib/room-counts'
 export { type RoomDrawnFloor, roomDrawnFloor } from './lib/room-drawn-floor'
 export { type RoomFloorChoice, roomFloorChoices } from './lib/room-floor-choices'
@@ -1062,6 +1156,7 @@ export { ductTerminalSurfacePose } from './node-behaviors/duct-terminal-surface-
 export { itemSurfacePose } from './node-behaviors/item-surface-pose'
 export { proceduralItemSurfacePose } from './node-behaviors/procedural-item-surface-pose'
 export * from './node-slots'
+export * from './optical-presets'
 export { matchPascalMaterial, type PascalMaterialHints } from './procedural-items/library-colors'
 export { storedPlacementFrame } from './procedural-items/node-frames'
 export { type WorldPoses, worldPose, worldPoses } from './procedural-items/world-pose'
@@ -1072,11 +1167,10 @@ export type {
   FloorPlacedFootprintsResolver,
 } from './registry'
 export * from './registry'
-// Exported here rather than from the registry barrel: that barrel is
-// reachable from server-safe graphs (schema → spatial grid → registry)
-// and must stay free of React imports.
+// The registry barrel is reachable from server-safe graphs (schema → spatial grid → registry)
+// and must stay free of React imports, so export this hook here.
 export { useRegistryVersion } from './registry/use-registry-version'
-export { nodeQueryOrder, queryNodes } from './runtime/node-queries'
+export { isNode, nodeQueryOrder, queryNodes } from './runtime/node-queries'
 export { changedNodeKeys, editRecord } from './runtime/record-edits'
 export * from './schema'
 export { Binding, PlanBinding, Reference } from './schema/intent'
@@ -1213,6 +1307,7 @@ export {
   useNodesOfKind,
   useSceneNodeSelector,
 } from './store/use-scene-nodes'
+export * from './systems/cabinet/run-coordinates'
 export { resolveElevatorDispatchTarget } from './systems/elevator/elevator-dispatch'
 export {
   ELEVATOR_MIN_CAB_DIMENSION,
@@ -1616,7 +1711,7 @@ export {
   type WallJoinResult,
   type WallTopologyChanges,
 } from './systems/wall/wall-topology'
-export { wallTrimPatch } from './systems/wall/wall-trim'
+export { subtractTrimSpans, wallTrimPatch, wallTrimRanges } from './systems/wall/wall-trim'
 export type { SceneGraph } from './utils/clone-scene-graph'
 export {
   cloneLevelSubtree,
@@ -1625,7 +1720,13 @@ export {
   remapElementReferences,
 } from './utils/clone-scene-graph'
 export * from './utils/measurement-format'
-export { computeSceneBoundsXZ, type SceneBoundsXZ } from './utils/scene-bounds'
+export {
+  computeSceneBounds3D,
+  computeSceneBoundsXZ,
+  type SceneBounds3D,
+  type SceneBoundsXZ,
+  sceneMaxOrbitDistance,
+} from './utils/scene-bounds'
 export { areSemanticValuesEqual } from './utils/semantic-equal'
 export { isObject } from './utils/types'
 export {

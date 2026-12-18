@@ -1,10 +1,7 @@
+import { getDormerDefaultWindowFace } from '../lib/dormer-roof-context'
 import { compiledNodeSchema } from '../schema/compiled-node-parsers'
 import { DoorNode as DoorNodeSchema } from '../schema/nodes/door'
-import {
-  createDormerDefaultWindow,
-  DormerNode as DormerNodeSchema,
-  getDormerDefaultWindowFace,
-} from '../schema/nodes/dormer'
+import { createDormerDefaultWindow, DormerNode as DormerNodeSchema } from '../schema/nodes/dormer'
 import { ElevatorNode as ElevatorNodeSchema } from '../schema/nodes/elevator'
 import { normalizeLevelBaseElevation } from '../schema/nodes/level'
 import { RoofGlazing } from '../schema/nodes/roof-glazing'

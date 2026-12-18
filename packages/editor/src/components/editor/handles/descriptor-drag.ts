@@ -31,6 +31,7 @@ export type DescriptorDrag<I> = {
   /** The node the preview and commit land on (`target` redirect, or the node). */
   overrideId: AnyNodeId
   move(input: I, modifiers: HandleDragModifiers): Partial<AnyNode> | null
+  prepareCommit?: (patch: Partial<AnyNode>) => (() => void) | null
   commit?: (patch: Partial<AnyNode>) => void
   /** Previews of related nodes the last move asked for (an extent's `previewOverrides`). */
   related?: () => RelatedPreview
@@ -105,6 +106,7 @@ export function createExtentDrag({
   let last = initialValue
   return {
     overrideId: binding.overrideId,
+    prepareCommit: binding.prepareCommit,
     commit: binding.commit,
     initialValue,
     factor: linearResizeFactor(descriptor),
@@ -160,6 +162,9 @@ export function createAngleDrag({
   const delta = (sweep: number, altKey: boolean) => resolveAngleDelta(descriptor, sweep, altKey)
   return {
     overrideId: descriptor.target?.(initialNode, sceneApi) ?? nodeId,
+    prepareCommit: descriptor.prepareCommit
+      ? (patch: Partial<AnyNode>) => descriptor.prepareCommit!(initialNode, patch, sceneApi)
+      : undefined,
     delta,
     move: (sweep, mods) =>
       descriptor.apply(initialNode, delta(sweep, mods.altKey), sceneApi) as Partial<AnyNode>,

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { BuildingNode } from '../../schema/nodes/building'
 import { LevelNode } from '../../schema/nodes/level'
 import { RoofNode } from '../../schema/nodes/roof'
 import { RoofSegmentNode } from '../../schema/nodes/roof-segment'
@@ -107,5 +108,43 @@ describe('planNodeDeletion', () => {
         withoutChildren(committed[id as AnyNodeId]),
       )
     }
+  })
+
+  test('blocks deleting a prototype level while a linked dependent survives, and allows deleting both together', () => {
+    const building = BuildingNode.parse({
+      id: 'building_del',
+      children: ['level_proto', 'level_linked'],
+    })
+    const proto = LevelNode.parse({ id: 'level_proto', parentId: building.id, level: 0 })
+    const linked = LevelNode.parse({
+      id: 'level_linked',
+      parentId: building.id,
+      level: 1,
+      instanceOf: {
+        prototype: { kind: 'node', target: proto.id },
+        rotationDeg: 90,
+        mirrorAxis: 'none',
+      },
+    })
+    useScene.setState({
+      nodes: {
+        [building.id]: building,
+        [proto.id]: proto,
+        [linked.id]: linked,
+      } as Record<AnyNodeId, AnyNode>,
+      rootNodeIds: [building.id],
+    })
+
+    const blockedPlan = planNodeDeletion(useScene.getState(), [proto.id])
+    expect(blockedPlan.deletedIds.size).toBe(0)
+    useScene.getState().deleteNodes([proto.id])
+    expect(useScene.getState().nodes[proto.id]).toBeDefined()
+    expect(useScene.getState().nodes[linked.id]).toBeDefined()
+
+    const combinedPlan = planNodeDeletion(useScene.getState(), [proto.id, linked.id])
+    expect([...combinedPlan.deletedIds].sort()).toEqual([linked.id, proto.id].sort())
+    useScene.getState().deleteNodes([proto.id, linked.id])
+    expect(useScene.getState().nodes[proto.id]).toBeUndefined()
+    expect(useScene.getState().nodes[linked.id]).toBeUndefined()
   })
 })

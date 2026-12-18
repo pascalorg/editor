@@ -240,6 +240,7 @@ describe('author_scene (MCP)', () => {
   let client: Client
   let commitAllowed = true
   const stored: string[] = []
+  const expectedSidecars: string[] = []
   const artifacts = new Map<string, Uint8Array>()
   /** What each build was for, by the hash of its GLB. */
   const builtFor = new Map<string, Record<string, unknown> | undefined>()
@@ -248,9 +249,23 @@ describe('author_scene (MCP)', () => {
       if (!commitAllowed) throw new Error('Invocation stopped before commit')
     },
     compile: async ({ code, inputs }) => {
-      const { glb, ...compiled } = await compileGeometryScript({ code, inputs })
+      const {
+        glb,
+        sidecars,
+        geometry: _geometry,
+        ...compiled
+      } = await compileGeometryScript({ code, inputs })
+      expectedSidecars.push(
+        ...Object.keys(sidecars ?? {}).map((hash) => `model/gltf-binary ${hash.slice(0, 8)}`),
+      )
       builtFor.set(compiled.sha256, inputs)
-      return { ...compiled, glb: new Uint8Array(glb) }
+      return {
+        ...compiled,
+        sidecars: Object.fromEntries(
+          Object.entries(sidecars ?? {}).map(([hash, data]) => [hash, new Uint8Array(data)]),
+        ),
+        glb: new Uint8Array(glb),
+      }
     },
     storeArtifact: async ({ sha256, mimeType, bytes }) => {
       stored.push(`${mimeType} ${sha256.slice(0, 8)}`)
@@ -277,6 +292,7 @@ describe('author_scene (MCP)', () => {
   beforeEach(async () => {
     commitAllowed = true
     stored.length = 0
+    expectedSidecars.length = 0
     client = await connect()
   })
 
@@ -342,10 +358,13 @@ describe('author_scene (MCP)', () => {
     expect(report.defaults).toContain('door s/0: handle set opposite the hinge (left)')
     expect(report.snapped).toEqual([{ id: 'w', end: 'end', movedM: 0.1 }])
     expect(report.notes).toContain('The rug was left out.')
-    // Two artifacts per module (GLB + code): three items, the round window and the ceiling point
+    // Canonical artifacts per module (GLB + code): three items, the round window and the ceiling point
     // a room with no light would hang from (one, however many rooms), plus the design's module, the
     // adapter and the payload they answered.
-    expect(stored.filter((s) => s.startsWith('model/gltf-binary'))).toHaveLength(5)
+    expect(stored.filter((s) => s.startsWith('model/gltf-binary'))).toHaveLength(
+      5 + expectedSidecars.length,
+    )
+    for (const file of expectedSidecars) expect(stored).toContain(file)
     expect(stored.filter((s) => s.startsWith('text/javascript'))).toHaveLength(8)
     // The light rides on its fixture through the bridge, not only in the operation's draft.
     const lamp = await client.callTool({ name: 'find_by_type', arguments: { type: 'item' } })
@@ -519,7 +538,10 @@ export default function build({ THREE }) {
         offset: [0, expect.any(Number), 0],
       },
     ])
-    expect(stored.filter((s) => s.startsWith('model/gltf-binary'))).toHaveLength(2)
+    expect(stored.filter((s) => s.startsWith('model/gltf-binary'))).toHaveLength(
+      2 + expectedSidecars.length,
+    )
+    for (const file of expectedSidecars) expect(stored).toContain(file)
   })
 
   test('refuses to write over a conversion unless told to', async () => {
