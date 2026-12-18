@@ -236,10 +236,15 @@ export function buildScanCoords(
     const w = b1 - b0
     if (w <= 1e-9 * spanB) continue
     const sub = Math.max(1, Math.ceil(w / maxSlab))
-    const subW = w / sub
-    for (let s = 0; s < sub; s++) {
-      lineList.push(b0 + (s + 0.5) * subW)
-      weightList.push(subW / spanB)
+    if (sub === 1 && w <= Math.min(0.02, 0.1 * spanB) && edges.length <= 512) {
+      lineList.push(b0 + 0.1 * w, b0 + 0.5 * w, b0 + 0.9 * w)
+      weightList.push((0.25 * w) / spanB, (0.5 * w) / spanB, (0.25 * w) / spanB)
+    } else {
+      const subW = w / sub
+      for (let s = 0; s < sub; s++) {
+        lineList.push(b0 + (s + 0.5) * subW)
+        weightList.push(subW / spanB)
+      }
     }
   }
   return {

@@ -5,6 +5,13 @@ import {
   isNonUniformMatrix,
   matrixMaxScale,
 } from './visual-lod-axes'
+import {
+  apertureOverlapBox,
+  append2DSegmentIntersections,
+  componentNormalSpan,
+  type PlaneBounds,
+  pushClampedFeat,
+} from './visual-lod-intersections'
 import { buildScanCoords, triSpanAtLine } from './visual-lod-scanlines'
 import { extractMeshTopology, getCachedTopology, type MeshTopology } from './visual-lod-topology'
 
@@ -17,55 +24,6 @@ type PlaneAxes = {
   uAxis: THREE.Vector3
   vAxis: THREE.Vector3
   nAxis: THREE.Vector3
-}
-
-type PlaneBounds = {
-  minU: number
-  maxU: number
-  minV: number
-  maxV: number
-}
-
-function componentNormalSpan(
-  comp: { minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number },
-  world: THREE.Matrix4 | undefined,
-  nAxis: THREE.Vector3,
-): [number, number] {
-  const we = world ? world.elements : null
-  let minN = Infinity
-  let maxN = -Infinity
-  for (const lx of [comp.minX, comp.maxX]) {
-    for (const ly of [comp.minY, comp.maxY]) {
-      for (const lz of [comp.minZ, comp.maxZ]) {
-        const wx = we ? we[0]! * lx + we[4]! * ly + we[8]! * lz + we[12]! : lx
-        const wy = we ? we[1]! * lx + we[5]! * ly + we[9]! * lz + we[13]! : ly
-        const wz = we ? we[2]! * lx + we[6]! * ly + we[10]! * lz + we[14]! : lz
-        const n = wx * nAxis.x + wy * nAxis.y + wz * nAxis.z
-        if (n < minN) minN = n
-        if (n > maxN) maxN = n
-      }
-    }
-  }
-  return [minN, maxN]
-}
-
-function pushClampedFeat(
-  u: number,
-  v: number,
-  bounds: PlaneBounds,
-  featU: number[],
-  featV: number[],
-) {
-  const eps = 1e-4
-  if (
-    u >= bounds.minU - eps &&
-    u <= bounds.maxU + eps &&
-    v >= bounds.minV - eps &&
-    v <= bounds.maxV + eps
-  ) {
-    featU.push(Math.min(bounds.maxU, Math.max(bounds.minU, u)))
-    featV.push(Math.min(bounds.maxV, Math.max(bounds.minV, v)))
-  }
 }
 
 function sliceClosedComponent(
@@ -530,6 +488,14 @@ export function isFaceSealedByBacking(
     recordApertures(t === 0 ? minN + epsN : t === 1 ? maxN - epsN : minN + t * spanN, flushPad)
   }
   if (!aperturesH.length && !aperturesV.length) return false
+  const [apMinU, apMaxU, apMinV, apMaxV] = apertureOverlapBox(
+    aperturesH,
+    aperturesV,
+    minU,
+    maxU,
+    minV,
+    maxV,
+  )
 
   for (const nPlane of planes) {
     const { flushUV, flushVU, featU, featV, uvSlices, vuSlices } = collectComp(nPlane, flushPad)
@@ -565,6 +531,21 @@ export function isFaceSealedByBacking(
     }
     const combH: SliceLayer = { flush: flushUV, slices: uvSlices }
     const combV: SliceLayer = { flush: flushVU, slices: vuSlices }
+    if (
+      !append2DSegmentIntersections(
+        flushUV,
+        uvSlices,
+        apMinU,
+        apMaxU,
+        apMinV,
+        apMaxV,
+        featU,
+        featV,
+        512,
+      )
+    ) {
+      continue
+    }
     const hStats = evalPlaneScanStats(combH, spanH, featV)
     const vStats = evalPlaneScanStats(combV, spanVAxis, featU)
     if (

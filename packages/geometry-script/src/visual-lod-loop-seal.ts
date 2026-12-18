@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { clipTriToSlab } from './visual-lod-axes'
+import { append2DSegmentIntersections } from './visual-lod-intersections'
 import { triSpanAtLine } from './visual-lod-scanlines'
 
 export type Vec3Tuple = [number, number, number]
@@ -385,9 +386,18 @@ export function holeProbeSealedBySolid(
   }
   if (!solidUV.length) return false
 
-  for (const [u, v] of poly) {
-    featU.push(u)
-    featV.push(v)
+  const polySegs: number[] = []
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!
+    const b = poly[(i + 1) % poly.length]!
+    polySegs.push(a[0], a[1], b[0], b[1])
+    featU.push(a[0])
+    featV.push(a[1])
+  }
+  if (
+    !append2DSegmentIntersections(solidUV, [polySegs], minU, maxU, minV, maxV, featU, featV, 512)
+  ) {
+    return false
   }
 
   const sealTol = Math.min(5e-4, Math.max(1e-5, 2e-5 * scaledDiam))
@@ -411,27 +421,7 @@ export function holeProbeSealedBySolid(
     if (edges[edges.length - 1]! < maxB - dedupEps) edges.push(maxB)
     else edges[edges.length - 1] = maxB
 
-    if (edges.length - 1 > 512) {
-      const coarse: number[] = [edges[0]!]
-      const stepEps = spanB / 256
-      for (let i = 1; i < edges.length - 1; i++) {
-        const cur = edges[i]!,
-          nxt = edges[i + 1]!
-        if (nxt - cur < stepEps && coarse.length < 510) {
-          if (cur > coarse[coarse.length - 1]!) coarse.push(cur)
-          if (i + 1 < edges.length - 1 && nxt > coarse[coarse.length - 1]!) {
-            coarse.push(nxt)
-            i++
-          }
-        } else if (cur - coarse[coarse.length - 1]! >= stepEps) {
-          coarse.push(cur)
-        }
-      }
-      if (edges[edges.length - 1]! > coarse[coarse.length - 1]!) {
-        coarse.push(edges[edges.length - 1]!)
-      }
-      edges = coarse
-    }
+    if (edges.length - 1 > 2048) return false
 
     const lines: number[] = []
     const maxSlab = spanB / 16
@@ -441,8 +431,12 @@ export function holeProbeSealedBySolid(
         w = b1 - b0
       if (w <= 1e-12 * spanB) continue
       const sub = Math.max(1, Math.ceil(w / maxSlab))
-      const subW = w / sub
-      for (let s = 0; s < sub; s++) lines.push(b0 + (s + 0.5) * subW)
+      if (sub === 1 && w <= Math.min(0.02, 0.1 * spanB) && edges.length <= 512) {
+        lines.push(b0 + 0.05 * w, b0 + 0.5 * w, b0 + 0.95 * w)
+      } else {
+        const subW = w / sub
+        for (let s = 0; s < sub; s++) lines.push(b0 + (s + 0.5) * subW)
+      }
     }
 
     const epsB = 1e-9 * spanB

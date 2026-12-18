@@ -1,5 +1,6 @@
 import * as THREE from 'three'
-import { isNonUniformMatrix, matrixMaxScale } from './visual-lod-axes'
+import { drawnTriangleCount, isNonUniformMatrix, matrixMaxScale } from './visual-lod-axes'
+import { isExemptLathePoles, type UnbackedLoop } from './visual-lod-lathe'
 import { holeProbeSealedBySolid } from './visual-lod-loop-seal'
 import {
   drawRangeWindow,
@@ -42,13 +43,19 @@ function collectTransformedTris(
   return out
 }
 
-function collectWorldTris(meshes: readonly THREE.Mesh[]): Float64Array {
-  const out: number[] = []
+function collectWorldTris(meshes: readonly THREE.Mesh[], maxTris = 150_000): Float64Array | null {
+  let totalTris = 0
+  for (const mesh of meshes) {
+    totalTris += drawnTriangleCount(mesh)
+    if (totalTris > maxTris) return null
+  }
+  const out = new Float64Array(totalTris * 9)
   const a = new THREE.Vector3()
   const b = new THREE.Vector3()
   const c = new THREE.Vector3()
   const instance = new THREE.Matrix4()
   const world = new THREE.Matrix4()
+  let ptr = 0
   for (const mesh of meshes) {
     const g = mesh.geometry
     const pos = g.getAttribute('position')
@@ -71,11 +78,19 @@ function collectWorldTris(meshes: readonly THREE.Mesh[]): Float64Array {
         a.fromBufferAttribute(pos, i0).applyMatrix4(world)
         b.fromBufferAttribute(pos, i1).applyMatrix4(world)
         c.fromBufferAttribute(pos, i2).applyMatrix4(world)
-        out.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z)
+        out[ptr++] = a.x
+        out[ptr++] = a.y
+        out[ptr++] = a.z
+        out[ptr++] = b.x
+        out[ptr++] = b.y
+        out[ptr++] = b.z
+        out[ptr++] = c.x
+        out[ptr++] = c.y
+        out[ptr++] = c.z
       }
     }
   }
-  return Float64Array.from(out)
+  return ptr < out.length ? out.subarray(0, ptr) : out
 }
 
 function segmentHitsAnyTri(
@@ -328,64 +343,6 @@ export function collectSolidBackingMeshes(
   return out
 }
 
-type UnbackedLoop = {
-  cx: number
-  cy: number
-  cz: number
-  nx: number
-  ny: number
-  nz: number
-  area: number
-  diam: number
-  h: number
-}
-
-function isExemptLathePoles(
-  mesh: THREE.Mesh,
-  unbacked: readonly UnbackedLoop[],
-  scaledTotalArea: number,
-  scaledDiag: number,
-  allTris: Float64Array,
-  isThinMesh: (mesh: THREE.Mesh) => boolean,
-): boolean {
-  if (isThinMesh(mesh) || unbacked.length === 0 || unbacked.length > 2) return false
-  if (!unbacked.every((u) => u.area < 0.0005 * scaledTotalArea && u.diam < 0.025 * scaledDiag)) {
-    return false
-  }
-  if (unbacked.length === 1) {
-    const u = unbacked[0]!
-    return (
-      segmentHitsAnyTri(
-        u.cx + u.h * u.nx,
-        u.cy + u.h * u.ny,
-        u.cz + u.h * u.nz,
-        2 * scaledDiag * u.nx,
-        2 * scaledDiag * u.ny,
-        2 * scaledDiag * u.nz,
-        allTris,
-      ) ||
-      segmentHitsAnyTri(
-        u.cx - u.h * u.nx,
-        u.cy - u.h * u.ny,
-        u.cz - u.h * u.nz,
-        -2 * scaledDiag * u.nx,
-        -2 * scaledDiag * u.ny,
-        -2 * scaledDiag * u.nz,
-        allTris,
-      )
-    )
-  }
-  const a = unbacked[0]!
-  const b = unbacked[1]!
-  if (Math.abs(a.nx * b.nx + a.ny * b.ny + a.nz * b.nz) <= 0.98) return false
-  const dx = b.cx - a.cx
-  const dy = b.cy - a.cy
-  const dz = b.cz - a.cz
-  const dist = Math.hypot(dx, dy, dz)
-  if (dist <= 0.25 * scaledDiag) return false
-  return Math.abs((dx * a.nx + dy * a.ny + dz * a.nz) / dist) > 0.98
-}
-
 export function hasUnbackedTopologicalOpenings(
   cMeshes: readonly THREE.Mesh[],
   allMeshes: readonly THREE.Mesh[],
@@ -397,7 +354,7 @@ export function hasUnbackedTopologicalOpenings(
     solidBackingMeshes: readonly THREE.Mesh[],
   ) => boolean,
 ): boolean {
-  let allTris: Float64Array | undefined
+  let allTris: Float64Array | null | undefined
   const instance = new THREE.Matrix4()
   const world = new THREE.Matrix4()
   const unitWorld = new THREE.Matrix4()
@@ -538,15 +495,28 @@ export function hasUnbackedTopologicalOpenings(
               area: scaledArea,
               diam: scaledDiam,
               h,
+              loopPts: p.loopPts,
             })
           } else {
             backedBySolidCount++
           }
         }
         if (unbacked.length > 0) {
-          allTris ??= collectWorldTris(allMeshes)
+          if (allTris === undefined) allTris = collectWorldTris(allMeshes)
           if (
-            !isExemptLathePoles(mesh, unbacked, scaledTotalArea, scaledDiag, allTris, isThinMesh)
+            !allTris ||
+            !isExemptLathePoles(
+              mesh,
+              topo,
+              world,
+              useWorld,
+              unbacked,
+              scaledTotalArea,
+              scaledDiag,
+              allTris,
+              isThinMesh,
+              segmentHitsAnyTri,
+            )
           ) {
             return true
           }

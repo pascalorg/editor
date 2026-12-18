@@ -8,6 +8,7 @@ import {
   type TriVisitor,
   triangleOverlapsBox,
 } from './visual-lod-axes'
+import { append2DSegmentIntersections } from './visual-lod-intersections'
 import {
   aggregateScanlines,
   buildScanCoords,
@@ -165,6 +166,20 @@ export function faceStats(
     clipCoverToBox ? clipBox : undefined,
     topoCache,
   )
+  if (checkEnclosed && trisUV.length > 0 && trisUV.length / 6 <= 16384) {
+    append2DSegmentIntersections(
+      trisUV,
+      undefined,
+      minU,
+      maxU,
+      minV,
+      maxV,
+      featU,
+      featV,
+      512,
+      deadlineMs,
+    )
+  }
   const hCoords = buildScanCoords(trisUV, minV, maxV, featV)
   const vCoords = buildScanCoords(trisVU, minU, maxU, featU)
   const hMerged = evalScanlines(trisUV, minU, maxU, minV, maxV, hCoords.lines, deadlineMs)

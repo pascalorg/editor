@@ -41,10 +41,10 @@ export function meshBoundaryStats(
   mesh: THREE.Mesh,
   geometry: THREE.BufferGeometry,
   topoCache: Map<THREE.BufferGeometry, MeshTopology>,
-): { hasBoundary: boolean; totalGenus: number } {
+): { hasBoundary: boolean; totalGenus: number; capped: boolean } {
   const inst = mesh as THREE.InstancedMesh
   const count = inst.isInstancedMesh ? inst.count : 1
-  if (count <= 0) return { hasBoundary: false, totalGenus: 0 }
+  if (count <= 0) return { hasBoundary: false, totalGenus: 0, capped: false }
   const baseTopo = getCachedTopology(geometry, topoCache)
   let hasBoundary = false
   let totalGenus = 0
@@ -72,7 +72,9 @@ export function meshBoundaryStats(
         const lkey = linearMatrixKey(world)
         let cached = worldTopoCache.get(lkey)
         if (!cached) {
-          if (worldTopoCache.size >= MAX_OPENING_REPS) return { hasBoundary: true, totalGenus }
+          if (worldTopoCache.size >= MAX_OPENING_REPS) {
+            return { hasBoundary: true, totalGenus, capped: true }
+          }
           cached = extractMeshTopology(geometry, world)
           worldTopoCache.set(lkey, cached)
         }
@@ -84,7 +86,7 @@ export function meshBoundaryStats(
     if (topo.boundaryEdgeCount > 0) hasBoundary = true
     totalGenus += topo.manifoldGenus
   }
-  return { hasBoundary, totalGenus }
+  return { hasBoundary, totalGenus, capped: false }
 }
 
 function hasStitchedOpenBoundaryGenus(
@@ -93,14 +95,19 @@ function hasStitchedOpenBoundaryGenus(
 ): boolean {
   const openMeshes: THREE.Mesh[] = []
   let sumIndividualGenus = 0
+  let openTris = 0
   for (const m of meshes) {
     const info = meshBoundaryStats(m, m.geometry, topoCache)
+    if (info.capped) return true
     if (info.hasBoundary) {
       openMeshes.push(m)
       sumIndividualGenus += info.totalGenus
+      openTris += drawnTriangleCount(m)
+      if (openMeshes.length >= 2 && openTris > 100_000) return true
     }
   }
   if (openMeshes.length < 2) return false
+  if (openTris > 100_000) return true
   const positions: number[] = []
   forEachDrawnTriangle(openMeshes, (a, b, c) => {
     positions.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z)
@@ -266,6 +273,7 @@ function hasCoverage(
   boxes: THREE.Box3[],
   clusterMeshes?: readonly (readonly THREE.Mesh[])[],
 ) {
+  const deadlineMs = performance.now() + 400
   const sizeVec = new THREE.Vector3()
   const ab = new THREE.Vector3()
   const ac = new THREE.Vector3()
@@ -294,9 +302,9 @@ function hasCoverage(
     return false
   }
   if (hasStitchedOpenBoundaryGenus(meshes, topoCache)) return false
+  if (performance.now() > deadlineMs) return false
 
   const gAxes = principalAxes(meshes)
-  const deadlineMs = performance.now() + 400
   if (gAxes && isThinAxes(gAxes)) {
     return thinBoxesCovered(
       gAxes[2]!.axis,

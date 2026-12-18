@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import {
   computePrincipalAxes,
+  drawnTriangleCount,
   type EigenAxis,
   forEachLocalDrawnTriangle,
   forEachMeshGeometryTriangle,
@@ -105,6 +106,76 @@ function checkProjectedOpenings(
   return { ok: true, maxEnclosed }
 }
 
+function preservesSolidComponents(
+  srcTopo: MeshTopology,
+  candGeo: THREE.BufferGeometry,
+  matrix: THREE.Matrix4,
+): boolean {
+  const eps = 1e-5
+  const qEps = Math.max(1e-7, 1e-6 * srcTopo.diag)
+  const ptKey = (p: THREE.Vector3) =>
+    `${Math.round(p.x / qEps)},${Math.round(p.y / qEps)},${Math.round(p.z / qEps)}`
+  const remaining: {
+    minX: number
+    maxX: number
+    minY: number
+    maxY: number
+    minZ: number
+    maxZ: number
+    need: number
+    seen: Set<string>
+  }[] = []
+  for (const comp of srcTopo.components) {
+    if (comp.triCount < 4) continue
+    if (Math.hypot(comp.maxX - comp.minX, comp.maxY - comp.minY, comp.maxZ - comp.minZ) < 0.002) {
+      continue
+    }
+    remaining.push({
+      minX: comp.minX - eps,
+      maxX: comp.maxX + eps,
+      minY: comp.minY - eps,
+      maxY: comp.maxY + eps,
+      minZ: comp.minZ - eps,
+      maxZ: comp.maxZ + eps,
+      need: comp.closed ? 4 : 1,
+      seen: new Set(),
+    })
+  }
+  if (!remaining.length || remaining.length > 512) return true
+  forEachTransformedDrawnTriangle(candGeo, matrix, (a, b, c) => {
+    const cx = (a.x + b.x + c.x) / 3
+    const cy = (a.y + b.y + c.y) / 3
+    const cz = (a.z + b.z + c.z) / 3
+    let triKey: string | undefined
+    for (let i = remaining.length - 1; i >= 0; i--) {
+      const r = remaining[i]!
+      if (
+        cx >= r.minX &&
+        cx <= r.maxX &&
+        cy >= r.minY &&
+        cy <= r.maxY &&
+        cz >= r.minZ &&
+        cz <= r.maxZ
+      ) {
+        if (!triKey) {
+          const ks = [ptKey(a), ptKey(b), ptKey(c)].sort()
+          if (ks[0] === ks[1] || ks[1] === ks[2]) return false
+          triKey = `${ks[0]}|${ks[1]}|${ks[2]}`
+        }
+        if (r.seen.has(triKey)) continue
+        r.seen.add(triKey)
+        if (--r.need <= 0) {
+          remaining[i] = remaining[remaining.length - 1]!
+          remaining.pop()
+          if (!remaining.length) return true
+        }
+      }
+    }
+    return false
+  })
+  return remaining.length === 0
+}
+
 /** Reject simplified mid-tier candidates when decimation seals >18% of openings or collapses any individual hole. */
 export function preservesMeshOpenings(
   source: THREE.Mesh,
@@ -146,6 +217,7 @@ export function preservesMeshOpenings(
       }
     }
     if (srcTopo.components.length >= 2) {
+      if (!preservesSolidComponents(srcTopo, candidate.geometry, matrix)) return false
       const scanAll = srcTopo.components.length <= 64
       const genusCount = scanAll ? 0 : srcTopo.components.filter((c) => c.genus >= 1).length
       if (!scanAll && genusCount > 256) {
@@ -290,9 +362,13 @@ export function enforceStitchedOpenings(entries: readonly MidOpeningEntry[]): vo
     geometry: THREE.BufferGeometry
     totalGenus: number
   }[] = []
+  let anyCapped = false
+  let openTris = 0
   for (const entry of entries) {
     const info = meshBoundaryStats(entry.mesh, entry.source, topoCache)
+    if (info.capped) anyCapped = true
     if (info.hasBoundary) {
+      openTris += drawnTriangleCount(entry.mesh)
       openEntries.push({
         entry,
         mesh: entry.mesh,
@@ -306,6 +382,10 @@ export function enforceStitchedOpenings(entries: readonly MidOpeningEntry[]): vo
     distinctMeshes.size < 2 ||
     !openEntries.some((o) => o.entry.copy.geometry !== o.entry.source)
   ) {
+    return
+  }
+  if (anyCapped || openTris > 100_000) {
+    for (const o of openEntries) o.entry.copy.geometry = o.entry.source
     return
   }
 
@@ -331,14 +411,19 @@ export function preservesStitchedOpenings(
     geometry: THREE.BufferGeometry
     totalGenus: number
   }[] = []
+  let anyCapped = false
+  let openTris = 0
   for (let i = 0; i < sources.length; i++) {
     const m = sources[i]!
     const info = meshBoundaryStats(m, m.geometry, topoCache)
+    if (info.capped) anyCapped = true
     if (info.hasBoundary) {
+      openTris += drawnTriangleCount(m)
       openIdx.push({ idx: i, mesh: m, geometry: m.geometry, totalGenus: info.totalGenus })
     }
   }
   if (openIdx.length < 2) return true
+  if (anyCapped || openTris > 100_000) return false
   const stitched = crossMeshHasIncreasedGenus(openIdx)
   if (!stitched) return true
   const candGeo = buildWorldCombinedGeometry(
