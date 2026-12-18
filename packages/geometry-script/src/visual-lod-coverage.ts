@@ -56,8 +56,14 @@ export function meshBoundaryStats(
       world.copy(mesh.matrixWorld)
     }
     const s = matrixMaxScale(world)
-    if (!Number.isFinite(s) || s <= 1e-30) continue
-    const topo = isNonUniformMatrix(world) ? extractMeshTopology(geometry, world) : baseTopo
+    if (!Number.isFinite(s) || !(s > 0)) continue
+    const useWorld =
+      isNonUniformMatrix(world) ||
+      s < 1e-4 ||
+      s > 1e4 ||
+      baseTopo.diag < 1e-4 ||
+      baseTopo.diag > 1e4
+    const topo = useWorld ? extractMeshTopology(geometry, world) : baseTopo
     if (topo.boundaryEdgeCount > 0) hasBoundary = true
     totalGenus += topo.manifoldGenus
   }
@@ -87,7 +93,6 @@ function hasStitchedOpenBoundaryGenus(
   const combinedGeo = new THREE.BufferGeometry()
   combinedGeo.setAttribute('position', new THREE.BufferAttribute(new Float64Array(positions), 3))
   const combinedTopo = extractMeshTopology(combinedGeo)
-  if (combinedTopo.manifoldGenus <= sumIndividualGenus) return false
 
   const openSet = new Set(openMeshes)
   const backingMeshes = collectSolidBackingMeshes(
@@ -98,14 +103,22 @@ function hasStitchedOpenBoundaryGenus(
     meshes.filter((m) => !openSet.has(m)),
     topoCache,
   )
-  if (!backingMeshes.length) return true
-  for (let ci = 0; ci < combinedTopo.components.length; ci++) {
-    const compGenus = combinedTopo.components[ci]!.genus
-    if (compGenus < 1) continue
-    const compMesh = buildComponentMesh(combinedTopo, undefined, (idx) => idx === ci)
-    if (compMesh && !isGenusComponentBacked(compMesh, compGenus, backingMeshes, topoCache)) {
-      return true
+  if (combinedTopo.manifoldGenus > sumIndividualGenus) {
+    if (!backingMeshes.length) return true
+    for (let ci = 0; ci < combinedTopo.components.length; ci++) {
+      const compGenus = combinedTopo.components[ci]!.genus
+      if (compGenus < 1) continue
+      const compMesh = buildComponentMesh(combinedTopo, undefined, (idx) => idx === ci)
+      if (compMesh && !isGenusComponentBacked(compMesh, compGenus, backingMeshes, topoCache)) {
+        return true
+      }
     }
+    return false
+  }
+  if (combinedTopo.boundaryEdgeCount > 0 && combinedTopo.holeProbes.length > 0) {
+    if (!backingMeshes.length) return true
+    const combinedMesh = new THREE.Mesh(combinedGeo)
+    return !isGenusComponentBacked(combinedMesh, 1, backingMeshes, topoCache)
   }
   return false
 }

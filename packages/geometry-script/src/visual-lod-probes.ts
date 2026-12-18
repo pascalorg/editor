@@ -154,11 +154,13 @@ export function classifyBoundaryLoops(
   diag: number,
   lenEps: number,
   hasMatrix: boolean,
+  realDiag = diag,
 ): { holeProbes: LoopProbe[]; notchProbes: LoopProbe[] } {
   const holeProbes: LoopProbe[] = []
   const notchProbes: LoopProbe[] = []
-  const minDiam = hasMatrix ? 0.002 : 1e-4 * diag
-  const minArea = hasMatrix ? 1e-6 : 1e-9 * diag * diag
+  const scaleToReal = diag > 0 ? realDiag / diag : 1
+  const minDiam = hasMatrix ? 0.002 / scaleToReal : 1e-4 * diag
+  const minArea = hasMatrix ? 1e-6 / (scaleToReal * scaleToReal) : 1e-9 * diag * diag
 
   for (const se of bEdges) {
     if (se.used) continue
@@ -305,10 +307,10 @@ function fanSplitTriangleEdges(
 }
 
 export function boundaryWeldTol(diag: number, invQ: number): number {
-  return Math.max(1e-30, 5e-5 * diag, 2 / invQ)
+  return Math.max(2.5e-6 * diag, 2.5 / invQ)
 }
 
-/** Merge open-boundary endpoints separated across adjacent quantization cells or Float32 seam rounding. */
+/** Merge open-boundary vertices in traversal-order-invariant lexicographic order with strict cluster diameter bounds. */
 export function weldBoundaryVertices(
   dedupTris: readonly number[],
   coords: readonly number[],
@@ -319,9 +321,39 @@ export function weldBoundaryVertices(
   if (bVerts.length < 2) return null
   const weldTol = boundaryWeldTol(diag, invQ)
   const weldTol2 = weldTol * weldTol
-  const sorted = [...bVerts].sort((u, v) => coords[3 * u]! - coords[3 * v]!)
+  const sorted = [...bVerts].sort(
+    (u, v) =>
+      coords[3 * u]! - coords[3 * v]! ||
+      coords[3 * u + 1]! - coords[3 * v + 1]! ||
+      coords[3 * u + 2]! - coords[3 * v + 2]! ||
+      u - v,
+  )
+  const triEdgeSet = new Set<string>()
+  for (let i = 0; i + 2 < dedupTris.length; i += 3) {
+    const a = dedupTris[i]!,
+      b = dedupTris[i + 1]!,
+      c = dedupTris[i + 2]!
+    for (const [e0, e1] of [
+      [a, b],
+      [b, c],
+      [c, a],
+    ] as const) {
+      triEdgeSet.add(e0 < e1 ? `${e0}:${e1}` : `${e1}:${e0}`)
+    }
+  }
+
+  const rank = new Map<number, number>()
   const parent = new Map<number, number>()
-  for (const v of sorted) parent.set(v, v)
+  const cBox = new Map<number, [number, number, number, number, number, number]>()
+  for (let i = 0; i < sorted.length; i++) {
+    const v = sorted[i]!
+    const vx = coords[3 * v]!,
+      vy = coords[3 * v + 1]!,
+      vz = coords[3 * v + 2]!
+    rank.set(v, i)
+    parent.set(v, v)
+    cBox.set(v, [vx, vx, vy, vy, vz, vz])
+  }
   const find = (x: number): number => {
     let cur = x
     while (parent.get(cur) !== cur) {
@@ -346,17 +378,26 @@ export function weldBoundaryVertices(
       if (Math.abs(vy - uy) > weldTol) continue
       const vz = coords[3 * v + 2]!
       if (Math.abs(vz - uz) > weldTol) continue
+      if (triEdgeSet.has(u < v ? `${u}:${v}` : `${v}:${u}`)) continue
       const ru = find(u)
       const rv = find(v)
       if (ru === rv) continue
-      const dx = coords[3 * rv]! - coords[3 * ru]!,
-        dy = coords[3 * rv + 1]! - coords[3 * ru + 1]!,
-        dz = coords[3 * rv + 2]! - coords[3 * ru + 2]!
-      if (dx * dx + dy * dy + dz * dz <= weldTol2) {
-        if (ru < rv) parent.set(rv, ru)
-        else parent.set(ru, rv)
-        merged = true
-      }
+      const bu = cBox.get(ru)!,
+        bv = cBox.get(rv)!
+      const minX = Math.min(bu[0], bv[0]),
+        maxX = Math.max(bu[1], bv[1])
+      const minY = Math.min(bu[2], bv[2]),
+        maxY = Math.max(bu[3], bv[3])
+      const minZ = Math.min(bu[4], bv[4]),
+        maxZ = Math.max(bu[5], bv[5])
+      const dx = maxX - minX,
+        dy = maxY - minY,
+        dz = maxZ - minZ
+      if (dx * dx + dy * dy + dz * dz > weldTol2) continue
+      const [keep, drop] = rank.get(ru)! < rank.get(rv)! ? [ru, rv] : [rv, ru]
+      parent.set(drop, keep)
+      cBox.set(keep, [minX, maxX, minY, maxY, minZ, maxZ])
+      merged = true
     }
   }
   if (!merged) return null

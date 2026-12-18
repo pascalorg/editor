@@ -353,19 +353,24 @@ export function hasUnbackedTopologicalOpenings(
     const instanceCount = instanced.isInstancedMesh ? instanced.count : 1
     if (instanceCount <= 0) continue
 
-    let order: { k: number; scale: number; nonUniform: boolean }[] | undefined
+    let order: { k: number; scale: number; useWorld: boolean }[] | undefined
     if (instanced.isInstancedMesh && instanceCount > 1) {
       order = []
       for (let k = 0; k < instanceCount; k++) {
         instanced.getMatrixAt(k, instance)
         world.multiplyMatrices(mesh.matrixWorld, instance)
         const scale = matrixMaxScale(world)
-        if (!Number.isFinite(scale) || scale <= 1e-30) continue
-        const nonUniform = isNonUniformMatrix(world)
-        if (!nonUniform && baseTopo.holeProbes.length === 0 && baseTopo.manifoldGenus === 0) {
+        if (!Number.isFinite(scale) || !(scale > 0)) continue
+        const useWorld =
+          isNonUniformMatrix(world) ||
+          scale < 1e-4 ||
+          scale > 1e4 ||
+          baseTopo.diag < 1e-4 ||
+          baseTopo.diag > 1e4
+        if (!useWorld && baseTopo.holeProbes.length === 0 && baseTopo.manifoldGenus === 0) {
           continue
         }
-        order.push({ k, scale, nonUniform })
+        order.push({ k, scale, useWorld })
       }
       if (!order.length) continue
       order.sort((u, v) => v.scale - u.scale)
@@ -381,19 +386,25 @@ export function hasUnbackedTopologicalOpenings(
         world.copy(mesh.matrixWorld)
       }
       const scale = order ? order[idx]!.scale : matrixMaxScale(world)
-      if (!Number.isFinite(scale) || scale <= 1e-30) continue
+      if (!Number.isFinite(scale) || !(scale > 0)) continue
 
-      const nonUniform = order ? order[idx]!.nonUniform : isNonUniformMatrix(world)
-      if (!nonUniform && baseTopo.holeProbes.length === 0 && baseTopo.manifoldGenus === 0) {
+      const useWorld = order
+        ? order[idx]!.useWorld
+        : isNonUniformMatrix(world) ||
+          scale < 1e-4 ||
+          scale > 1e4 ||
+          baseTopo.diag < 1e-4 ||
+          baseTopo.diag > 1e4
+      if (!useWorld && baseTopo.holeProbes.length === 0 && baseTopo.manifoldGenus === 0) {
         continue
       }
-      const topo = nonUniform ? extractMeshTopology(mesh.geometry, world) : baseTopo
-      const effScale = nonUniform ? 1 : scale
+      const topo = useWorld ? extractMeshTopology(mesh.geometry, world) : baseTopo
+      const effScale = useWorld ? 1 : scale
       if (topo.diag * effScale <= 1e-6) continue
 
       if (topo.holeProbes.length > 0) {
         allTris ??= collectWorldTris(allMeshes)
-        if (!nonUniform) {
+        if (!useWorld) {
           const invS = 1 / effScale
           const we = world.elements
           unitWorld.set(
@@ -425,7 +436,7 @@ export function hasUnbackedTopologicalOpenings(
           const scaledDiam = p.diam * effScale
           const scaledArea = p.area * areaScale
           if (scaledDiam < 0.002 || scaledArea <= 1e-6) continue
-          if (nonUniform) {
+          if (useWorld) {
             pt.set(p.cx, p.cy, p.cz)
             normal.set(p.nx, p.ny, p.nz)
           } else {
@@ -433,9 +444,9 @@ export function hasUnbackedTopologicalOpenings(
             normal.set(p.nx, p.ny, p.nz).applyMatrix3(nMat)
           }
           const nl = normal.length()
-          if (!Number.isFinite(nl) || nl <= 1e-30) continue
+          if (!Number.isFinite(nl) || !(nl > 0)) continue
           normal.divideScalar(nl)
-          const h = Math.max(0.004, Math.min(0.06, 0.35 * scaledDiam))
+          const h = Math.max(0.001, Math.min(0.06, 0.35 * scaledDiam))
           if (
             !segmentHitsAnyTri(
               pt.x - h * normal.x,
@@ -473,7 +484,7 @@ export function hasUnbackedTopologicalOpenings(
           mesh,
           world,
           topo,
-          nonUniform,
+          useWorld,
           allMeshes,
           topoCache,
         )
@@ -483,7 +494,7 @@ export function hasUnbackedTopologicalOpenings(
           if (compGenus < 1) continue
           const compMesh = buildComponentMesh(
             topo,
-            nonUniform ? undefined : world,
+            useWorld ? undefined : world,
             (idxComp) => idxComp === ci,
           )
           if (compMesh && !isGenusComponentBacked(compMesh, compGenus, solidBacking)) return true

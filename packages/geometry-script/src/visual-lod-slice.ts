@@ -123,7 +123,7 @@ function sliceClosedComponent(
       const pNeg = s0 ? p1 : p0
       const pPos = s0 ? p0 : p1
       const denom = pPos[2] - pNeg[2]
-      const frac = Math.abs(denom) <= 1e-30 ? 0.5 : (nPlane - pNeg[2]) / denom
+      const frac = denom === 0 || !Number.isFinite(denom) ? 0.5 : (nPlane - pNeg[2]) / denom
       hits.push([pNeg[0] + frac * (pPos[0] - pNeg[0]), pNeg[1] + frac * (pPos[1] - pNeg[1])])
     }
     if (hits.length !== 2) continue
@@ -180,79 +180,141 @@ function hasSliceMaterialBothSides(
   return false
 }
 
+type EnclosedGap = { b: number; g0: number; g1: number }
+type AxisSpan = { minA: number; maxA: number; minB: number; maxB: number; minGap: number }
+
+function scanlineMergedIntervals(
+  flushTris: readonly number[],
+  sliceSegs: readonly (readonly number[])[],
+  lineB: number,
+  minA: number,
+  maxA: number,
+  spanA: number,
+  epsB: number,
+): [number, number][] {
+  const mergeEps = 1e-4 * spanA
+  const pairs: [number, number][] = []
+  for (let t = 0; t < flushTris.length; t += 6) {
+    const a0 = flushTris[t]!,
+      b0 = flushTris[t + 1]!,
+      a1 = flushTris[t + 2]!,
+      b1 = flushTris[t + 3]!,
+      a2 = flushTris[t + 4]!,
+      b2 = flushTris[t + 5]!
+    if (lineB < Math.min(b0, b1, b2) - epsB || lineB > Math.max(b0, b1, b2) + epsB) continue
+    const [rawLo, rawHi] = triSpanAtLine(a0, b0, a1, b1, a2, b2, lineB, epsB)
+    const lo = Math.max(minA, rawLo),
+      hi = Math.min(maxA, rawHi)
+    if (hi > lo + 1e-7 * spanA) pairs.push([lo, hi])
+  }
+  for (const segs of sliceSegs) {
+    const cross: number[] = []
+    for (let i = 0; i < segs.length; i += 4) {
+      const a0 = segs[i]!,
+        b0 = segs[i + 1]!,
+        a1 = segs[i + 2]!,
+        b1 = segs[i + 3]!
+      if (b0 >= lineB !== b1 >= lineB) cross.push(a0 + ((lineB - b0) / (b1 - b0)) * (a1 - a0))
+    }
+    cross.sort((x, y) => x - y)
+    for (let i = 0; i + 1 < cross.length; i += 2) {
+      const lo = Math.max(minA, cross[i]!),
+        hi = Math.min(maxA, cross[i + 1]!)
+      if (hi > lo + 1e-7 * spanA) pairs.push([lo, hi])
+    }
+  }
+  if (!pairs.length) return []
+  pairs.sort((p, q) => p[0] - q[0])
+  const merged: [number, number][] = [pairs[0]!]
+  for (let i = 1; i < pairs.length; i++) {
+    const last = merged[merged.length - 1]!,
+      cur = pairs[i]!
+    if (cur[0] <= last[1] + mergeEps) {
+      if (cur[1] > last[1]) last[1] = cur[1]
+    } else merged.push(cur)
+  }
+  return merged
+}
+
+function appendEnclosedGaps(
+  flushTris: readonly number[],
+  sliceSegs: readonly (readonly number[])[],
+  s: AxisSpan,
+  featB: readonly number[],
+  seen: Set<string>,
+  out: EnclosedGap[],
+) {
+  const spanA = s.maxA - s.minA,
+    spanB = s.maxB - s.minB
+  if (spanA <= 1e-6 || spanB <= 1e-6) return
+  const epsB = 1e-9 * spanB
+  const { lines } = buildScanCoords(flushTris, s.minB, s.maxB, featB)
+  for (let k = 0; k < lines.length; k++) {
+    const lineB = lines[k]!
+    const merged = scanlineMergedIntervals(flushTris, sliceSegs, lineB, s.minA, s.maxA, spanA, epsB)
+    for (let j = 0; j + 1 < merged.length; j++) {
+      const g0 = merged[j]![1],
+        g1 = merged[j + 1]![0]
+      if (g1 - g0 < s.minGap) continue
+      const key = `${Math.round(lineB * 1e4)}:${Math.round(g0 * 1e4)}:${Math.round(g1 * 1e4)}`
+      if (!seen.has(key)) {
+        seen.add(key)
+        out.push({ b: lineB, g0, g1 })
+      }
+    }
+  }
+}
+
+function planeSealsApertures(
+  apertures: readonly EnclosedGap[],
+  flushTris: readonly number[],
+  sliceSegs: readonly (readonly number[])[],
+  s: AxisSpan,
+): boolean {
+  const spanA = s.maxA - s.minA,
+    epsB = 1e-9 * (s.maxB - s.minB)
+  for (const { b, g0, g1 } of apertures) {
+    const merged = scanlineMergedIntervals(flushTris, sliceSegs, b, s.minA, s.maxA, spanA, epsB)
+    let coveredUntil = g0
+    for (const [lo, hi] of merged) {
+      if (lo > coveredUntil + s.minGap) return false
+      if (hi > coveredUntil) coveredUntil = hi
+      if (coveredUntil >= g1 - s.minGap) break
+    }
+    if (g1 - coveredUntil >= s.minGap) return false
+  }
+  return true
+}
+
 function evalPlaneScanStats(
   flushTris: readonly number[],
   sliceSegs: readonly (readonly number[])[],
-  minA: number,
-  maxA: number,
-  minB: number,
-  maxB: number,
+  s: AxisSpan,
   featB: readonly number[],
-  minGap: number,
 ) {
-  const spanA = maxA - minA
-  const spanB = maxB - minB
+  const spanA = s.maxA - s.minA,
+    spanB = s.maxB - s.minB
   if (spanA <= 1e-6 || spanB <= 1e-6) return { cov: 1, gap: 0, enc: 0 }
-  const { lines, weights } = buildScanCoords(flushTris, minB, maxB, featB)
-  const epsA = 1e-9 * spanA
-  const epsB = 1e-9 * spanB
-  const mergeEps = 1e-4 * spanA
-  let cov = 0
-  let gap = 0
-  let enc = 0
-
+  const { lines, weights } = buildScanCoords(flushTris, s.minB, s.maxB, featB)
+  const epsA = 1e-9 * spanA,
+    epsB = 1e-9 * spanB
+  let cov = 0,
+    gap = 0,
+    enc = 0
   for (let k = 0; k < lines.length; k++) {
-    const lineB = lines[k]!
-    const wLine = weights[k]!
-    const pairs: [number, number][] = []
-    for (let t = 0; t < flushTris.length; t += 6) {
-      const a0 = flushTris[t]!,
-        b0 = flushTris[t + 1]!,
-        a1 = flushTris[t + 2]!,
-        b1 = flushTris[t + 3]!,
-        a2 = flushTris[t + 4]!,
-        b2 = flushTris[t + 5]!
-      if (lineB < Math.min(b0, b1, b2) - epsB || lineB > Math.max(b0, b1, b2) + epsB) continue
-      const [rawLo, rawHi] = triSpanAtLine(a0, b0, a1, b1, a2, b2, lineB, epsB)
-      const lo = Math.max(minA, rawLo)
-      const hi = Math.min(maxA, rawHi)
-      if (hi > lo + 1e-7 * spanA) pairs.push([lo, hi])
-    }
-    for (const segs of sliceSegs) {
-      const cross: number[] = []
-      for (let i = 0; i < segs.length; i += 4) {
-        const a0 = segs[i]!,
-          b0 = segs[i + 1]!,
-          a1 = segs[i + 2]!,
-          b1 = segs[i + 3]!
-        if (b0 >= lineB !== b1 >= lineB) cross.push(a0 + ((lineB - b0) / (b1 - b0)) * (a1 - a0))
-      }
-      cross.sort((x, y) => x - y)
-      for (let i = 0; i + 1 < cross.length; i += 2) {
-        const lo = Math.max(minA, cross[i]!)
-        const hi = Math.min(maxA, cross[i + 1]!)
-        if (hi > lo + 1e-7 * spanA) pairs.push([lo, hi])
-      }
-    }
-    if (!pairs.length) continue
-    pairs.sort((p, q) => p[0] - q[0])
-    const merged: [number, number][] = [pairs[0]!]
-    for (let i = 1; i < pairs.length; i++) {
-      const last = merged[merged.length - 1]!
-      const cur = pairs[i]!
-      if (cur[0] <= last[1] + mergeEps) {
-        if (cur[1] > last[1]) last[1] = cur[1]
-      } else merged.push(cur)
-    }
+    const lineB = lines[k]!,
+      wLine = weights[k]!
+    const merged = scanlineMergedIntervals(flushTris, sliceSegs, lineB, s.minA, s.maxA, spanA, epsB)
     for (const [lo, hi] of merged) cov += ((hi - lo) / spanA) * wLine
     for (let j = 0; j + 1 < merged.length; j++) {
       const gw = merged[j + 1]![0] - merged[j]![1]
-      if (gw >= minGap) {
+      if (gw >= s.minGap) {
         const gapContrib = (gw / spanA) * wLine
         gap += gapContrib
         const midA = 0.5 * (merged[j]![1] + merged[j + 1]![0])
-        if (hasSliceMaterialBothSides(flushTris, sliceSegs, midA, lineB, epsA, epsB))
+        if (hasSliceMaterialBothSides(flushTris, sliceSegs, midA, lineB, epsA, epsB)) {
           enc += gapContrib
+        }
       }
     }
   }
@@ -333,11 +395,16 @@ function collectClosedBackingInstances(
         world.multiplyMatrices(bm.matrixWorld, instMat)
       } else world.copy(bm.matrixWorld)
       const scale = matrixMaxScale(world)
-      if (!Number.isFinite(scale) || scale <= 1e-30) continue
-      const nonUniform = isNonUniformMatrix(world)
-      const bmTopo = nonUniform ? extractMeshTopology(bm.geometry, world) : baseBmTopo
+      if (!Number.isFinite(scale) || !(scale > 0)) continue
+      const useWorld =
+        isNonUniformMatrix(world) ||
+        scale < 1e-4 ||
+        scale > 1e4 ||
+        baseBmTopo.diag < 1e-4 ||
+        baseBmTopo.diag > 1e4
+      const bmTopo = useWorld ? extractMeshTopology(bm.geometry, world) : baseBmTopo
       if (bmTopo.boundaryEdgeCount > 0 || bmTopo.nonManifoldEdges > 0) continue
-      const clonedWorld = nonUniform ? undefined : world.clone()
+      const clonedWorld = useWorld ? undefined : world.clone()
       for (let bi = 0; bi < bmTopo.components.length; bi++) {
         const comp = bmTopo.components[bi]!
         if (comp.genus !== 0) continue
@@ -349,6 +416,36 @@ function collectClosedBackingInstances(
     }
   }
   return closed
+}
+
+function collectCompPlaneData(
+  compMesh: THREE.Mesh,
+  compTopo: MeshTopology,
+  compClosed: boolean,
+  compWorld: THREE.Matrix4 | undefined,
+  axes: PlaneAxes,
+  bounds: PlaneBounds,
+  nPlane: number,
+  pad: number,
+) {
+  const flushUV: number[] = [],
+    flushVU: number[] = [],
+    featU: number[] = [],
+    featV: number[] = [],
+    uvSlices: number[][] = [],
+    vuSlices: number[][] = []
+  if (compClosed && pad < Infinity) {
+    for (let ci = 0; ci < compTopo.components.length; ci++) {
+      const s = sliceClosedComponent(compTopo, ci, compWorld, axes, nPlane, bounds, featU, featV)
+      if (s) {
+        uvSlices.push(s.uvSegs)
+        vuSlices.push(s.vuSegs)
+      }
+    }
+  } else {
+    appendFlushSlabTris([compMesh], axes, nPlane, pad, bounds, flushUV, flushVU, featU, featV)
+  }
+  return { flushUV, flushVU, featU, featV, uvSlices, vuSlices }
 }
 
 /** Validate that at least one 3D cross-section plane physically seals every aperture against flush or straddling backing solids. */
@@ -405,54 +502,50 @@ export function isFaceSealedByBacking(
     if (!planes.length || p - planes[planes.length - 1]! > 2 * epsN) planes.push(p)
   }
 
-  const compNonUniform = isNonUniformMatrix(compMesh.matrixWorld)
-  const compTopo = compNonUniform
+  const baseCompTopo = getCachedTopology(compMesh.geometry, topoCache)
+  const maxS = matrixMaxScale(compMesh.matrixWorld)
+  const compUseWorld =
+    isNonUniformMatrix(compMesh.matrixWorld) ||
+    maxS < 1e-4 ||
+    maxS > 1e4 ||
+    baseCompTopo.diag < 1e-4 ||
+    baseCompTopo.diag > 1e4
+  const compTopo = compUseWorld
     ? extractMeshTopology(compMesh.geometry, compMesh.matrixWorld)
-    : extractMeshTopology(compMesh.geometry)
-  const compWorld = compNonUniform ? undefined : compMesh.matrixWorld
+    : baseCompTopo
+  const compWorld = compUseWorld ? undefined : compMesh.matrixWorld
   const compClosed = compTopo.boundaryEdgeCount === 0 && compTopo.nonManifoldEdges === 0
   const minGap = Math.max(0.001, 2.5e-4 * Math.max(spanU, spanV))
   const strictEps = 1e-6 * spanN
+  const spanH: AxisSpan = { minA: minU, maxA: maxU, minB: minV, maxB: maxV, minGap }
+  const spanVAxis: AxisSpan = { minA: minV, maxA: maxV, minB: minU, maxB: maxU, minGap }
+
+  const aperturesH: EnclosedGap[] = [],
+    aperturesV: EnclosedGap[] = []
+  const seenH = new Set<string>(),
+    seenV = new Set<string>()
+  const recordApertures = (nS: number, pad: number) => {
+    const d = collectCompPlaneData(compMesh, compTopo, compClosed, compWorld, axes, bounds, nS, pad)
+    appendEnclosedGaps(d.flushUV, d.uvSlices, spanH, d.featV, seenH, aperturesH)
+    appendEnclosedGaps(d.flushVU, d.vuSlices, spanVAxis, d.featU, seenV, aperturesV)
+  }
+  recordApertures(0.5 * (minN + maxN), Infinity)
+  for (const t of [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1]) {
+    recordApertures(t === 0 ? minN + epsN : t === 1 ? maxN - epsN : minN + t * spanN, flushPad)
+  }
+  if (!aperturesH.length && !aperturesV.length) return false
 
   for (const nPlane of planes) {
-    const flushUV: number[] = [],
-      flushVU: number[] = [],
-      featU: number[] = [],
-      featV: number[] = []
-    const uvSlices: number[][] = [],
-      vuSlices: number[][] = []
-
-    if (compClosed) {
-      for (let ci = 0; ci < compTopo.components.length; ci++) {
-        const sliced = sliceClosedComponent(
-          compTopo,
-          ci,
-          compWorld,
-          axes,
-          nPlane,
-          bounds,
-          featU,
-          featV,
-        )
-        if (sliced) {
-          uvSlices.push(sliced.uvSegs)
-          vuSlices.push(sliced.vuSegs)
-        }
-      }
-    } else {
-      appendFlushSlabTris(
-        [compMesh],
-        axes,
-        nPlane,
-        flushPad,
-        bounds,
-        flushUV,
-        flushVU,
-        featU,
-        featV,
-      )
-    }
-
+    const { flushUV, flushVU, featU, featV, uvSlices, vuSlices } = collectCompPlaneData(
+      compMesh,
+      compTopo,
+      compClosed,
+      compWorld,
+      axes,
+      bounds,
+      nPlane,
+      flushPad,
+    )
     appendFlushSlabTris(
       solidBackingMeshes,
       axes,
@@ -466,7 +559,7 @@ export function isFaceSealedByBacking(
     )
     for (const cb of closedBackings) {
       if (cb.minN >= nPlane - strictEps || cb.maxN <= nPlane + strictEps) continue
-      const sliced = sliceClosedComponent(
+      const s = sliceClosedComponent(
         cb.topo,
         cb.compIdx,
         cb.world,
@@ -476,18 +569,19 @@ export function isFaceSealedByBacking(
         featU,
         featV,
       )
-      if (sliced) {
-        uvSlices.push(sliced.uvSegs)
-        vuSlices.push(sliced.vuSegs)
+      if (s) {
+        uvSlices.push(s.uvSegs)
+        vuSlices.push(s.vuSegs)
       }
     }
-
-    const hStats = evalPlaneScanStats(flushUV, uvSlices, minU, maxU, minV, maxV, featV, minGap)
-    const vStats = evalPlaneScanStats(flushVU, vuSlices, minV, maxV, minU, maxU, featU, minGap)
+    const hStats = evalPlaneScanStats(flushUV, uvSlices, spanH, featV)
+    const vStats = evalPlaneScanStats(flushVU, vuSlices, spanVAxis, featU)
     if (
       Math.min(hStats.cov, vStats.cov) >= THIN_MIN_COV &&
       Math.max(hStats.gap, vStats.gap) < THIN_MAX_GAP &&
-      Math.max(hStats.enc, vStats.enc) === 0
+      Math.max(hStats.enc, vStats.enc) === 0 &&
+      planeSealsApertures(aperturesH, flushUV, uvSlices, spanH) &&
+      planeSealsApertures(aperturesV, flushVU, vuSlices, spanVAxis)
     ) {
       return true
     }

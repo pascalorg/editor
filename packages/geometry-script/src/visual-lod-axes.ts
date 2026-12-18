@@ -79,7 +79,7 @@ export function forEachTransformedDrawnTriangle(
   }
 }
 
-function matrixDots(m: THREE.Matrix4) {
+function matrixColumns(m: THREE.Matrix4) {
   const e = m.elements
   const e0 = e[0]!,
     e1 = e[1]!,
@@ -90,131 +90,115 @@ function matrixDots(m: THREE.Matrix4) {
   const e8 = e[8]!,
     e9 = e[9]!,
     e10 = e[10]!
-  return {
-    d00: e0 * e0 + e1 * e1 + e2 * e2,
-    d11: e4 * e4 + e5 * e5 + e6 * e6,
-    d22: e8 * e8 + e9 * e9 + e10 * e10,
-    d01: e0 * e4 + e1 * e5 + e2 * e6,
-    d02: e0 * e8 + e1 * e9 + e2 * e10,
-    d12: e4 * e8 + e5 * e9 + e6 * e10,
-  }
+  const l0 = Math.hypot(e0, e1, e2)
+  const l1 = Math.hypot(e4, e5, e6)
+  const l2 = Math.hypot(e8, e9, e10)
+  const u0x = l0 > 0 ? e0 / l0 : 0,
+    u0y = l0 > 0 ? e1 / l0 : 0,
+    u0z = l0 > 0 ? e2 / l0 : 0
+  const u1x = l1 > 0 ? e4 / l1 : 0,
+    u1y = l1 > 0 ? e5 / l1 : 0,
+    u1z = l1 > 0 ? e6 / l1 : 0
+  const u2x = l2 > 0 ? e8 / l2 : 0,
+    u2y = l2 > 0 ? e9 / l2 : 0,
+    u2z = l2 > 0 ? e10 / l2 : 0
+  const c01 = u0x * u1x + u0y * u1y + u0z * u1z
+  const c02 = u0x * u2x + u0y * u2y + u0z * u2z
+  const c12 = u1x * u2x + u1y * u2y + u1z * u2z
+  const cx = u1y * u2z - u1z * u2y
+  const cy = u1z * u2x - u1x * u2z
+  const cz = u1x * u2y - u1y * u2x
+  const detNorm = Math.abs(u0x * cx + u0y * cy + u0z * cz)
+  return { l0, l1, l2, c01, c02, c12, detNorm }
 }
 
 export function matrixMaxScale(m: THREE.Matrix4): number {
-  const { d00, d11, d22 } = matrixDots(m)
-  return Math.sqrt(Math.max(d00, d11, d22))
+  const { l0, l1, l2 } = matrixColumns(m)
+  return Math.max(l0, l1, l2)
 }
 
 type RepEntry = {
   mat: THREE.Matrix4
-  bucketKey: string
+  linearKey: string
   maxL: number
   midL: number
   minL: number
-  l0: number
-  l1: number
-  l2: number
-  c01: number
-  c02: number
-  c12: number
+  uniformOrtho: boolean
 }
 
-function measureMatrixRep(m: THREE.Matrix4): Omit<RepEntry, 'mat'> | null {
-  const { d00, d11, d22, d01, d02, d12 } = matrixDots(m)
-  const l0 = Math.sqrt(d00)
-  const l1 = Math.sqrt(d11)
-  const l2 = Math.sqrt(d22)
+function linearMatrixKey(m: THREE.Matrix4): string {
+  const e = m.elements
+  const n = (v: number) => (v === 0 ? 0 : v)
+  return `${n(e[0]!)},${n(e[1]!)},${n(e[2]!)},${n(e[4]!)},${n(e[5]!)},${n(e[6]!)},${n(e[8]!)},${n(e[9]!)},${n(e[10]!)}`
+}
+
+function measureMatrixRep(m: THREE.Matrix4, localDiag = 1): Omit<RepEntry, 'mat'> | null {
+  const { l0, l1, l2, c01, c02, c12, detNorm } = matrixColumns(m)
   const [minL, midL, maxL] = [l0, l1, l2].sort((a, b) => a - b) as [number, number, number]
-  if (!Number.isFinite(maxL) || maxL <= 1e-30) return null
-  const c01 = l0 > 0 && l1 > 0 ? d01 / (l0 * l1) : 0
-  const c02 = l0 > 0 && l2 > 0 ? d02 / (l0 * l2) : 0
-  const c12 = l1 > 0 && l2 > 0 ? d12 / (l1 * l2) : 0
-  const invS2 = 1 / (maxL * maxL)
-  const qDiag = (v: number) => (v <= 0 ? '0' : (v * invS2).toExponential(2))
-  const qCos = (c: number) => (Math.abs(c) < 1e-5 ? '0' : c.toExponential(2))
-  const bucketKey = `${qDiag(d00)}:${qDiag(d11)}:${qDiag(d22)}:${qCos(c01)}:${qCos(c02)}:${qCos(c12)}`
-  return { bucketKey, maxL, midL, minL, l0, l1, l2, c01, c02, c12 }
-}
-
-function dominates(cand: RepEntry, other: RepEntry): boolean {
-  if (cand.l0 < other.l0 || cand.l1 < other.l1 || cand.l2 < other.l2) return false
-  if (
-    Math.abs(cand.c01 - other.c01) > 1e-12 ||
-    Math.abs(cand.c02 - other.c02) > 1e-12 ||
-    Math.abs(cand.c12 - other.c12) > 1e-12
-  ) {
-    return false
-  }
-  const refCand =
-    other.l0 >= other.l1 && other.l0 >= other.l2
-      ? [cand.l0, other.l0]
-      : other.l1 >= other.l2
-        ? [cand.l1, other.l1]
-        : [cand.l2, other.l2]
-  if (refCand[1]! <= 0) return false
-  const ratio = refCand[0]! / refCand[1]!
-  const axisMatch = (cl: number, ol: number) =>
-    ol === 0 ? cl === 0 : Math.abs(cl - ratio * ol) <= 1e-12 * cl
-  return (
-    axisMatch(cand.l0, other.l0) && axisMatch(cand.l1, other.l1) && axisMatch(cand.l2, other.l2)
-  )
+  if (!Number.isFinite(maxL) || !(maxL > 0)) return null
+  const maxCos = Math.max(Math.abs(c01), Math.abs(c02), Math.abs(c12))
+  const devWorld = (maxL - minL + 2 * maxL * maxCos) * localDiag
+  const uniformOrtho =
+    minL >= (1 - 1e-5) * maxL && maxCos <= 1e-5 && detNorm >= 0.9999 && devWorld <= 1e-5
+  return { linearKey: linearMatrixKey(m), maxL, midL, minL, uniformOrtho }
 }
 
 function compareRep(u: RepEntry, v: RepEntry): number {
   return (
-    v.maxL - u.maxL || v.midL - u.midL || v.minL - u.minL || u.bucketKey.localeCompare(v.bucketKey)
+    v.maxL - u.maxL || v.midL - u.midL || v.minL - u.minL || u.linearKey.localeCompare(v.linearKey)
   )
 }
 
-/** Deduplicate only exact uniform-multiple dominated instances and keep non-dominated transforms ordered largest-first. */
+/** Deduplicate uniform-orthogonal instances by Pareto scale and keep exact linear 3x3 uniqueness otherwise. */
 export function meshRepresentativeMatrices(mesh: THREE.Mesh): THREE.Matrix4[] {
   const instanced = mesh as THREE.InstancedMesh
   if (!instanced.isInstancedMesh || instanced.count <= 0) {
     const s = matrixMaxScale(mesh.matrixWorld)
-    return !Number.isFinite(s) || s <= 1e-30 ? [new THREE.Matrix4()] : [mesh.matrixWorld.clone()]
+    return !Number.isFinite(s) || !(s > 0) ? [new THREE.Matrix4()] : [mesh.matrixWorld.clone()]
   }
-  const buckets = new Map<string, RepEntry[]>()
+  let localDiag = 1
+  if (mesh.geometry.getAttribute('position')?.count) {
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox()
+    const bb = mesh.geometry.boundingBox
+    if (bb) {
+      const d = Math.hypot(bb.max.x - bb.min.x, bb.max.y - bb.min.y, bb.max.z - bb.min.z)
+      if (Number.isFinite(d) && d > 0) localDiag = d
+    }
+  }
+  const uniformReps: RepEntry[] = []
+  const exactMap = new Map<string, RepEntry>()
   const instMatrix = new THREE.Matrix4()
   const world = new THREE.Matrix4()
   for (let k = 0; k < instanced.count; k++) {
     instanced.getMatrixAt(k, instMatrix)
     world.multiplyMatrices(mesh.matrixWorld, instMatrix)
-    const measured = measureMatrixRep(world)
+    const measured = measureMatrixRep(world, localDiag)
     if (!measured) continue
-    const cur: RepEntry = { mat: world.clone(), ...measured }
-    let bucket = buckets.get(cur.bucketKey)
-    if (!bucket) {
-      bucket = [cur]
-      buckets.set(cur.bucketKey, bucket)
-      continue
+    if (measured.uniformOrtho) {
+      if (uniformReps.some((r) => r.minL >= measured.minL && r.maxL >= measured.maxL)) continue
+      for (let i = uniformReps.length - 1; i >= 0; i--) {
+        if (measured.minL >= uniformReps[i]!.minL && measured.maxL >= uniformReps[i]!.maxL) {
+          uniformReps.splice(i, 1)
+        }
+      }
+      uniformReps.push({ mat: world.clone(), ...measured })
+    } else if (!exactMap.has(measured.linearKey)) {
+      exactMap.set(measured.linearKey, { mat: world.clone(), ...measured })
     }
-    if (bucket.some((rep) => dominates(rep, cur))) continue
-    for (let i = bucket.length - 1; i >= 0; i--) {
-      if (dominates(cur, bucket[i]!)) bucket.splice(i, 1)
-    }
-    bucket.push(cur)
   }
-  if (!buckets.size) return [new THREE.Matrix4()]
-  const out: RepEntry[] = []
-  for (const list of buckets.values()) out.push(...list)
+  const out = [...uniformReps, ...exactMap.values()]
+  if (!out.length) return [new THREE.Matrix4()]
   out.sort(compareRep)
   return out.map((entry) => entry.mat)
 }
 
 export function isNonUniformMatrix(m: THREE.Matrix4): boolean {
-  const { d00, d11, d22, d01, d02, d12 } = matrixDots(m)
-  const l0 = Math.sqrt(d00)
-  const l1 = Math.sqrt(d11)
-  const l2 = Math.sqrt(d22)
+  const { l0, l1, l2, c01, c02, c12 } = matrixColumns(m)
   const maxL = Math.max(l0, l1, l2)
   const minL = Math.min(l0, l1, l2)
-  if (!Number.isFinite(maxL) || maxL <= 1e-30) return false
+  if (!Number.isFinite(maxL) || !(maxL > 0)) return false
   if (minL / maxL < 0.99) return true
-  return (
-    (l0 > 0 && l1 > 0 && Math.abs(d01) / (l0 * l1) > 1e-3) ||
-    (l0 > 0 && l2 > 0 && Math.abs(d02) / (l0 * l2) > 1e-3) ||
-    (l1 > 0 && l2 > 0 && Math.abs(d12) / (l1 * l2) > 1e-3)
-  )
+  return Math.abs(c01) > 1e-3 || Math.abs(c02) > 1e-3 || Math.abs(c12) > 1e-3
 }
 
 function clipPolyAgainstPlane(
@@ -240,7 +224,10 @@ function clipPolyAgainstPlane(
     }
     if (curIn !== nxtIn) {
       const denom = nxtV - curV
-      const t = Math.abs(denom) <= 1e-30 ? 0.5 : Math.max(0, Math.min(1, (bound - curV) / denom))
+      const t =
+        denom === 0 || !Number.isFinite(denom)
+          ? 0.5
+          : Math.max(0, Math.min(1, (bound - curV) / denom))
       outPoly.push(cur.clone().lerp(nxt, t))
       outVals.push(bound)
     }

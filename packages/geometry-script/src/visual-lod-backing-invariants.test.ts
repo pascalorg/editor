@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test'
-import { Raycaster, Vector3 } from 'three'
+import { CylinderGeometry, Raycaster, Vector3 } from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { compileGeometryScript } from './compile'
+import { extractMeshTopology } from './visual-lod-topology'
 
 const loader = new GLTFLoader()
 
@@ -38,7 +39,7 @@ function countBlocked(
   }).length
 }
 
-test('Astra #14 P1-1: compensated 1e-10/1e10 cylinder preserves all 64 openings while solid neighbor blocks 64/64', async () => {
+test('Astra #14/#15 P1-1: compensated 1e-10..1e-30 and 1e30 cylinders preserve all 64 openings while solids block 64/64', async () => {
   const perfRays: [Vector3, Vector3][] = []
   const solidRays: [Vector3, Vector3][] = []
   for (let x = 0; x < 64; x++) {
@@ -56,7 +57,24 @@ test('Astra #14 P1-1: compensated 1e-10/1e10 cylinder preserves all 64 openings 
       ])
     }
   }
-  for (const s of [1e-10, 1e-20]) {
+  const gTiny = new CylinderGeometry(0.6, 0.6, 1, 64, 12, false)
+  const gIdx = Array.from(gTiny.index!.array),
+    gKept: number[] = [],
+    te = 64 * 12 * 6
+  for (let x = 0; x < 64; x++) {
+    for (let y = 0; y < 12; y++) {
+      if (x % 4 === 0 && y % 3 === 1) continue
+      const o = (x * 12 + y) * 6
+      for (let k = 0; k < 6; k++) gKept.push(gIdx[o + k]!)
+    }
+  }
+  for (let i = te; i < gIdx.length; i++) gKept.push(gIdx[i]!)
+  gTiny.clearGroups()
+  gTiny.setIndex(gKept)
+  gTiny.scale(1e-30, 1e-30, 1e-30)
+  expect(extractMeshTopology(gTiny).holeProbes.length).toBe(64)
+
+  for (const s of [1e-10, 1e-20, 1e-30, 1e30]) {
     const res = await compileGeometryScript({
       code: `export function build({ THREE: T }) {
         const g = new T.CylinderGeometry(0.6, 0.6, 1, 64, 12, false)
@@ -83,13 +101,15 @@ test('Astra #14 P1-1: compensated 1e-10/1e10 cylinder preserves all 64 openings 
   }
 })
 
-test('Astra #14 P1-2: rounded Gram keys never collapse threshold-straddling instance representatives', async () => {
+test('Astra #14/#15 P1-2: Float32-distinct Gram cases and near-collinear instances never collapse representatives', async () => {
   const cases = [
     [0.08333 / 512, 1.000001, 0.083335 / 512, 1, true],
     [0.08333 / 512, 1.000001, 0.083335 / 512, 1, false],
-    [0.08333333333333 / 512, 1.000000000001, 0.08333333333334 / 512, 1, true],
+    [0.08333 / 512, 1.00001, 0.08334 / 512, 1, true],
   ] as const
   for (const [smallXY, smallZ, bigXY, bigZ, ninthLast] of cases) {
+    expect(Math.fround(smallXY)).not.toBe(Math.fround(bigXY))
+    expect(Math.fround(smallZ)).not.toBe(Math.fround(bigZ))
     const s9 = bigXY * 512
     const holeRays: [Vector3, Vector3][] = []
     for (let i = 0; i < 15; i++) {
@@ -135,12 +155,71 @@ test('Astra #14 P1-2: rounded Gram keys never collapse threshold-straddling inst
       expect(countBlocked(sc, solidRays)).toBe(4)
     }
   }
+
+  for (const [order, mirrorX] of [
+    [[0, 1, 2], false],
+    [[2, 1, 0], false],
+    [[0, 1, 2], true],
+  ] as const) {
+    const ncHoles: [Vector3, Vector3][] = []
+    for (let i = 0; i < 15; i++) {
+      for (let j = 0; j < 9; j++) {
+        ncHoles.push([
+          new Vector3(0.5, 0.125 * (0.14 + j * 0.09), 0.06 * (0.19 + i * 0.065)),
+          new Vector3(-1, 0, 0),
+        ])
+      }
+    }
+    const ncSolids: [Vector3, Vector3][] = [
+      [new Vector3(0.5, 0.06, -0.06), new Vector3(-1, 0, 0)],
+      [new Vector3(0.5, 0.06, 0.0), new Vector3(-1, 0, 0)],
+      [new Vector3(0.5, 0.06, 0.06), new Vector3(-1, 0, 0)],
+      [new Vector3(0.5, 0.01, -0.06), new Vector3(-1, 0, 0)],
+    ]
+    const ncRes = await compileGeometryScript({
+      code: `export function build({ THREE: T }) {
+        const s = new T.Shape(); s.moveTo(-1.2, 0); s.lineTo(1.2, 0); s.lineTo(1.2, 1); s.lineTo(-1.2, 1); s.closePath()
+        const big = new T.Path(); big.moveTo(-0.76, 0.3); big.lineTo(-0.36, 0.3); big.lineTo(-0.36, 0.7); big.lineTo(-0.76, 0.7); big.closePath()
+        s.holes.push(big)
+        for (let i = 0; i < 15; i++) for (let j = 0; j < 9; j++) {
+          const cx = 0.19 + i * 0.065, cy = 0.14 + j * 0.09, r = 0.006, h = new T.Path()
+          h.moveTo(cx - r, cy - r); h.lineTo(cx + r, cy - r); h.lineTo(cx + r, cy + r); h.lineTo(cx - r, cy + r); h.closePath()
+          s.holes.push(h)
+        }
+        const g = new T.ShapeGeometry(s); const p = g.getAttribute('position')
+        for (let i = 0; i < p.count; i++) p.setXYZ(i, 524288 * p.getY(i), 524288 * p.getY(i), 0.06 * p.getX(i))
+        p.needsUpdate = true
+        const mat = new T.MeshStandardMaterial({ side: T.DoubleSide }); mat.name = 'slot_metal'
+        const specs = [[131072, 1.125, 0.5], [131072, 1.125, -0.5], [262144, 1, 0]]
+        const im = new T.InstancedMesh(g, mat, 3)
+        for (let i = 0; i < 3; i++) {
+          const [k, f, z] = specs[${JSON.stringify(order)}[i]]
+          im.setMatrixAt(
+            i,
+            new T.Matrix4()
+              .makeRotationZ(1 / k)
+              .scale(new T.Vector3(f, f * k, f))
+              .setPosition(0, 0, z),
+          )
+        }
+        im.scale.set(${mirrorX ? -1 : 1}, Math.pow(2, -40), 1); return im
+      }`,
+      lodPolicy: 'auto',
+    })
+    expect(ncRes.manifest.lods?.lod2.kind).toBe('reuse')
+    for (const tier of ['lod0', 'lod1', 'lod2'] as const) {
+      const sc = await tierScene(ncRes, tier)
+      expect(countBlocked(sc, ncHoles)).toBe(0)
+      expect(countBlocked(sc, ncSolids)).toBe(4)
+    }
+  }
 })
 
-test('Astra #14 P1-3: stitched non-uniform scale & Float32 drift preserve oblique genus across bin boundaries', async () => {
+test('Astra #14/#15 P1-3: stitched drift (0.65, 5000, -3250) and 640-seg traversal reversal preserve openings', async () => {
   for (const [shear, wzScale, wzTrans, meshZScale, meshZPos, pts8] of [
     [0.55192, 1 / 5, 0, 5, 0, false],
     [0.75, 1 / 5000, 0.1, 5000, -500, true],
+    [0.75, 1 / 5000, 0.65, 5000, -3250, true],
   ] as const) {
     const obDir = new Vector3(shear, 0, 1).normalize()
     const rays: [Vector3, Vector3][] = []
@@ -182,6 +261,55 @@ test('Astra #14 P1-3: stitched non-uniform scale & Float32 drift preserve obliqu
       const sc = await tierScene(res, tier)
       expect(countBlocked(sc, rays)).toBe(0)
       expect(countBlocked(sc, solidCtrl)).toBe(1)
+    }
+  }
+
+  const cylHoles: [Vector3, Vector3][] = [0, 16, 32, 48].map((x) => {
+    const th = ((x + 0.5) / 64) * Math.PI * 2
+    return [
+      new Vector3(Math.sin(th) * 0.92, 1 - 4.5 / 12, Math.cos(th) * 0.92),
+      new Vector3(-Math.sin(th), 0, -Math.cos(th)),
+    ]
+  })
+  const cylSolids: [Vector3, Vector3][] = [8, 24, 40, 56].map((x) => {
+    const th = ((x + 0.5) / 64) * Math.PI * 2
+    return [
+      new Vector3(Math.sin(th) * 0.92, 1 - 4.5 / 12, Math.cos(th) * 0.92),
+      new Vector3(-Math.sin(th), 0, -Math.cos(th)),
+    ]
+  })
+  for (const rev of [false, true]) {
+    const cRes = await compileGeometryScript({
+      code: `export function build({ THREE: T }) {
+        const g = new T.CylinderGeometry(0.6, 0.6, 1, 64, 12, false)
+        const pa = g.getAttribute('position'), ia = Array.from(g.index.array)
+        const pt = (vi) => [pa.getX(vi), pa.getY(vi), pa.getZ(vi)]
+        const lerp = (a, b, t) => [a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t, a[2]+(b[2]-a[2])*t]
+        const tris = [], openCols = new Set([0, 16, 32, 48])
+        for (let x = 0; x < 64; x++) for (let y = 0; y < 12; y++) {
+          const o = (x * 12 + y) * 6
+          if (openCols.has(x) && y === 4) continue
+          if (openCols.has(x) && y === 3) {
+            const tl = pt(ia[o]), bl = pt(ia[o+1]), tr = pt(ia[o+2]), br = pt(ia[o+4])
+            tris.push([bl, tr, tl]); for (let s = 0; s < 640; s++) tris.push([lerp(bl, br, s/640), lerp(bl, br, (s+1)/640), tr])
+          } else if (openCols.has(x) && y === 5) {
+            const tl = pt(ia[o]), bl = pt(ia[o+1]), tr = pt(ia[o+2]), br = pt(ia[o+4])
+            tris.push([bl, br, tr]); for (let s = 0; s < 640; s++) tris.push([bl, lerp(tl, tr, (s+1)/640), lerp(tl, tr, s/640)])
+          } else { tris.push([pt(ia[o]), pt(ia[o+1]), pt(ia[o+2])], [pt(ia[o+3]), pt(ia[o+4]), pt(ia[o+5])]) }
+        }
+        for (let i = 64 * 12 * 6; i < ia.length; i += 3) tris.push([pt(ia[i]), pt(ia[i+1]), pt(ia[i+2])])
+        if (${rev}) tris.reverse()
+        const out = []; for (const [a, b, c] of tris) out.push(...a, ...b, ...c)
+        const ng = new T.BufferGeometry(); ng.setAttribute('position', new T.Float32BufferAttribute(out, 3)); ng.computeVertexNormals()
+        const m = new T.MeshStandardMaterial({ side: T.DoubleSide }); m.name = 'slot_shell'; return new T.Mesh(ng, m)
+      }`,
+      lodPolicy: 'auto',
+    })
+    expect(cRes.manifest.lods?.lod2.kind).toBe('reuse')
+    for (const tier of ['lod0', 'lod1', 'lod2'] as const) {
+      const sc = await tierScene(cRes, tier)
+      expect(countBlocked(sc, cylHoles, 0.62)).toBe(0)
+      expect(countBlocked(sc, cylSolids, 0.62)).toBe(4)
     }
   }
 })
@@ -261,6 +389,61 @@ test('Astra #14 P1-4: flush partial backing keeps slanted tunnels open across th
   ])
   for (const tier of ['lod0', 'lod1', 'lod2'] as const) {
     expect(countBlocked(await tierScene(thickRes, tier), thickRays)).toBe(0)
+  }
+
+  const fullRes = await compileGeometryScript({
+    code: `export function build({ THREE: T, lib }) {
+      const s = new T.Shape(); s.moveTo(-1, -0.5); s.lineTo(1, -0.5); s.lineTo(1, 0.5); s.lineTo(-1, 0.5); s.closePath()
+      for (let r = 0; r < 6; r++) {
+        const cy = -0.3 + r * 0.12, h = new T.Path()
+        h.moveTo(0.491, cy - 0.006); h.lineTo(0.503, cy - 0.006); h.lineTo(0.503, cy + 0.006); h.lineTo(0.491, cy + 0.006); h.closePath(); s.holes.push(h)
+      }
+      const g = new T.ExtrudeGeometry(s, { depth: 0.04, bevelEnabled: false, steps: 6 })
+      const plate = new T.BoxGeometry(2.04, 1, 0.004).translate(0, 0, 0.042)
+      const mat = new T.MeshStandardMaterial(); mat.name = 'slot_metal'
+      return new T.Mesh(lib.BufferGeometryUtils.mergeGeometries([g, plate.toNonIndexed()]), mat)
+    }`,
+    lodPolicy: 'auto',
+  })
+  expect(fullRes.manifest.lods?.lod2.kind).toBe('mesh')
+
+  for (const [merged, ds, overlap, nonPlanar] of [
+    [true, false, false, false],
+    [false, true, false, false],
+    [true, false, true, false],
+    [true, false, false, true],
+  ] as const) {
+    const wsRes = await compileGeometryScript({
+      code: `export function build({ THREE: T, lib }) {
+        const s = new T.Shape(); s.moveTo(-1, -0.5); s.lineTo(1, -0.5); s.lineTo(1, 0.5); s.lineTo(-1, 0.5); s.closePath()
+        for (let r = 0; r < 6; r++) {
+          const cy = -0.3 + r * 0.12, h = new T.Path()
+          h.moveTo(0.491, cy - 0.006); h.lineTo(0.503, cy - 0.006); h.lineTo(0.503, cy + 0.006); h.lineTo(0.491, cy + 0.006); h.closePath(); s.holes.push(h)
+        }
+        const g = new T.ExtrudeGeometry(s, { depth: 0.04, bevelEnabled: false, steps: 6 })
+        const pos = g.getAttribute('position')
+        for (let i = 0; i < pos.count; i++) {
+          const x = pos.getX(i), z = pos.getZ(i)
+          pos.setX(i, x + 0.24 * (z - 0.02))
+          if (${nonPlanar}) pos.setZ(i, z + 0.003 * Math.sin(x * Math.PI))
+        }
+        pos.needsUpdate = true
+        const plate = new T.BoxGeometry(1.5, 1, 0.004).translate(-0.25, 0, 0.042)
+        const mat = new T.MeshStandardMaterial({ side: ${ds ? 'T.DoubleSide' : 'T.FrontSide'} }); mat.name = 'slot_metal'
+        const parts = [g, plate.toNonIndexed()]
+        if (${overlap}) parts.push(new T.BoxGeometry(1.0, 1, 0.004).translate(-0.5, 0, 0.046).toNonIndexed())
+        if (${merged}) return new T.Mesh(lib.BufferGeometryUtils.mergeGeometries(parts), mat)
+        const grp = new T.Group(); grp.add(new T.Mesh(g, mat), new T.Mesh(plate, mat)); return grp
+      }`,
+      lodPolicy: 'auto',
+    })
+    expect(wsRes.manifest.lods?.lod2.kind).toBe('reuse')
+    const rayZ = overlap ? 0.024 : nonPlanar ? 0.021 : 0.022
+    for (const tier of ['lod0', 'lod1', 'lod2'] as const) {
+      const sc = await tierScene(wsRes, tier)
+      expect(countBlocked(sc, pRays(rayZ, 0.497))).toBe(0)
+      expect(countBlocked(sc, solidCtrlRays)).toBe(6)
+    }
   }
 
   const continuousCol = await compileGeometryScript({

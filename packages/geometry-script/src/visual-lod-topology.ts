@@ -140,13 +140,19 @@ export function extractMeshTopology(
     if (z < minZ) minZ = z
     if (z > maxZ) maxZ = z
   }
-  const diag = Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) || 1
-  const invQ = 1 / Math.max(1e-150, diag * 1e-6)
-  const areaEps = 1e-11 * diag * diag
-  const lenEps = 1e-9 * diag
+  const diag = Math.hypot(maxX - minX, maxY - minY, maxZ - minZ)
+  if (!Number.isFinite(diag) || !(diag > 0)) return EMPTY_TOPOLOGY
+  const cx = 0.5 * (minX + maxX)
+  const cy = 0.5 * (minY + maxY)
+  const cz = 0.5 * (minZ + maxZ)
+  const invDiag = 1 / diag
+  const unitInvQ = 1e6
+  const unitAreaEps = 1e-11
+  const unitLenEps = 1e-9
 
   const vMap = new Map<string, number>()
   const coords: number[] = []
+  const uCoords: number[] = []
   const vertRemap = new Int32Array(pos.count).fill(-1)
   const getV = (vi: number) => {
     const existing = vertRemap[vi]!
@@ -157,12 +163,16 @@ export function extractMeshTopology(
     const x = me ? me[0]! * rx + me[4]! * ry + me[8]! * rz + me[12]! : rx
     const y = me ? me[1]! * rx + me[5]! * ry + me[9]! * rz + me[13]! : ry
     const z = me ? me[2]! * rx + me[6]! * ry + me[10]! * rz + me[14]! : rz
-    const key = `${Math.round(x * invQ)},${Math.round(y * invQ)},${Math.round(z * invQ)}`
+    const ux = (x - cx) * invDiag
+    const uy = (y - cy) * invDiag
+    const uz = (z - cz) * invDiag
+    const key = `${Math.round(ux * unitInvQ)},${Math.round(uy * unitInvQ)},${Math.round(uz * unitInvQ)}`
     let id = vMap.get(key)
     if (id === undefined) {
       id = coords.length / 3
       vMap.set(key, id)
       coords.push(x, y, z)
+      uCoords.push(ux, uy, uz)
     }
     vertRemap[vi] = id
     return id
@@ -189,18 +199,18 @@ export function extractMeshTopology(
         b = triInput[i + 1]!,
         c = triInput[i + 2]!
       if (a === b || b === c || c === a) continue
-      const ax = coords[3 * a]!,
-        ay = coords[3 * a + 1]!,
-        az = coords[3 * a + 2]!
-      const bx = coords[3 * b]!,
-        by = coords[3 * b + 1]!,
-        bz = coords[3 * b + 2]!
-      const cx = coords[3 * c]!,
-        cy = coords[3 * c + 1]!,
-        cz = coords[3 * c + 2]!
-      const nx = (by - ay) * (cz - az) - (bz - az) * (cy - ay)
-      const ny = (bz - az) * (cx - ax) - (bx - ax) * (cz - az)
-      const nz = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+      const ax = uCoords[3 * a]!,
+        ay = uCoords[3 * a + 1]!,
+        az = uCoords[3 * a + 2]!
+      const bx = uCoords[3 * b]!,
+        by = uCoords[3 * b + 1]!,
+        bz = uCoords[3 * b + 2]!
+      const cx0 = uCoords[3 * c]!,
+        cy0 = uCoords[3 * c + 1]!,
+        cz0 = uCoords[3 * c + 2]!
+      const nx = (by - ay) * (cz0 - az) - (bz - az) * (cy0 - ay)
+      const ny = (bz - az) * (cx0 - ax) - (bx - ax) * (cz0 - az)
+      const nz = (bx - ax) * (cy0 - ay) - (by - ay) * (cx0 - ax)
       const nLen = Math.hypot(nx, ny, nz)
       if (nLen <= minCross) continue
 
@@ -273,28 +283,28 @@ export function extractMeshTopology(
     return { edgeTris, dedupTrisList, totalArea, featAdj, bEdges, bAdj, nonManifoldEdges }
   }
 
-  let graph = buildEdgeGraph(rawTris, areaEps)
+  let graph = buildEdgeGraph(rawTris, unitAreaEps)
   if (graph.bEdges.length > 0) {
     const weldedTris = weldBoundaryVertices(
       graph.dedupTrisList,
-      coords,
+      uCoords,
       [...graph.bAdj.keys()],
-      diag,
-      invQ,
+      1,
+      unitInvQ,
     )
-    if (weldedTris) graph = buildEdgeGraph(weldedTris, 1e-20 * diag * diag)
+    if (weldedTris) graph = buildEdgeGraph(weldedTris, 1e-20)
   }
   for (let pass = 0; pass < 2 && graph.bEdges.length > 0; pass++) {
     const splitTris = splitBoundaryTJunctions(
       graph.dedupTrisList,
-      coords,
+      uCoords,
       graph.bEdges,
       [...graph.bAdj.keys()],
-      diag,
-      invQ,
+      1,
+      unitInvQ,
     )
     if (!splitTris) break
-    graph = buildEdgeGraph(splitTris, 1e-20 * diag * diag)
+    graph = buildEdgeGraph(splitTris, 1e-20)
   }
 
   const { edgeTris, dedupTrisList, totalArea, featAdj, bEdges, bAdj, nonManifoldEdges } = graph
@@ -309,19 +319,30 @@ export function extractMeshTopology(
   for (const [v, nbrs] of featAdj.entries()) {
     if (nbrs.size === 2) {
       const [n1, n2] = [...nbrs]
-      if (isCollinear3(coords, n1!, v, n2!, lenEps, false)) continue
+      if (isCollinear3(uCoords, n1!, v, n2!, unitLenEps, false)) continue
     }
     keptIds.push(v)
   }
 
-  const { holeProbes, notchProbes } = classifyBoundaryLoops(
+  const unitLoops = classifyBoundaryLoops(
     bEdges,
     bAdj,
-    coords,
-    diag,
-    lenEps,
+    uCoords,
+    1,
+    unitLenEps,
     Boolean(matrix),
+    diag,
   )
+  const scaleProbe = (p: LoopProbe): LoopProbe => ({
+    ...p,
+    cx: cx + p.cx * diag,
+    cy: cy + p.cy * diag,
+    cz: cz + p.cz * diag,
+    diam: p.diam * diag,
+    area: p.area * diag * diag,
+  })
+  const holeProbes = unitLoops.holeProbes.map(scaleProbe)
+  const notchProbes = unitLoops.notchProbes.map(scaleProbe)
 
   // Decompose into edge-connected 2-manifold face patches so touching non-manifold solids never erase handle genus.
   const triCount = dedupTrisList.length / 3
@@ -462,7 +483,7 @@ export function extractMeshTopology(
     manifoldGenus,
     boundaryPinches,
     nonManifoldEdges,
-    totalArea,
+    totalArea: totalArea * diag * diag,
     diag,
     boundaryEdgeCount: bEdges.length,
     components,
