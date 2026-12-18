@@ -1,13 +1,16 @@
 import { expect, spyOn, test } from 'bun:test'
 import type { MaterialSchema } from '@pascal-app/core'
 import { CompressedTexture, type MeshStandardMaterial, NoColorSpace, SRGBColorSpace } from 'three'
-import { ensureKtx2Support, ktx2Loader } from './ktx2-loader'
+import * as decoder from './ktx2-loader'
 import { createMaterial, materialMapsSettled, materialTextureLoadState } from './materials'
 
 test('native KTX2 maps wait for the renderer and use decoded textures, including normal and bump maps', async () => {
-  const support = spyOn(ktx2Loader, 'detectSupport').mockReturnValue(ktx2Loader)
+  // Only release the maps requested here. Other fixtures can be waiting on
+  // the shared renderer and must not dispatch work to this test's decoder.
+  const ready = Promise.withResolvers<void>()
+  const support = spyOn(decoder, 'whenKtx2Ready').mockReturnValue(ready.promise)
   const decodes = new Map<string, (texture: CompressedTexture) => void>()
-  const load = spyOn(ktx2Loader, 'load').mockImplementation((url, onLoad) => {
+  const load = spyOn(decoder.ktx2Loader, 'load').mockImplementation((url, onLoad) => {
     decodes.set(url, onLoad)
   })
   const url = 'https://example.com/burj-wall.ktx2'
@@ -24,7 +27,10 @@ test('native KTX2 maps wait for the renderer and use decoded textures, including
     expect(wall.map).toBeNull()
     expect(materialMapsSettled(wall)).toBe(false)
     expect(materialTextureLoadState().pending).toBe(pending + 3)
-    expect(ensureKtx2Support({})).toBe(true)
+    await Bun.sleep(0)
+    expect(support).toHaveBeenCalledTimes(3)
+    expect(load).not.toHaveBeenCalled()
+    ready.resolve()
     await Bun.sleep(0)
     expect(load).toHaveBeenCalledTimes(3)
     preview.dispose()
