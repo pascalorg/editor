@@ -136,7 +136,9 @@ export function bedPlants(plan: PlantingPlan): PlantWriter[] {
   let fixed = groundTriangles + litter * 2
   let full = 0
   for (const placement of placements) {
-    const parts = plantParts(species(placement), placement, node.season, node.weather)
+    // Every plant is drawn as a copy of a full-scale shape, so it is counted at full scale.
+    const drawn = { ...placement, scale: 1 }
+    const parts = plantParts(species(placement), drawn, node.season, node.weather)
     fixed += parts.fixed
     full += plantTriangles({ ...parts, fixed: 0 }, 1)
   }

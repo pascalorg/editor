@@ -276,6 +276,26 @@ describe('planting render and plan adapters', () => {
       expect(bedPlants(plan)).toEqual(chunks)
     }
   })
+  test("the budget counts the shared shapes it draws, whatever the plants' scale", () => {
+    for (const [area, season, weather] of [
+      [150, 'spring', 'none'],
+      [400, 'summer', 'none'],
+      [400, 'winter', 'snow'],
+    ] as const) {
+      const plan = planPlanting(bed({ outline: undefined, area, season, weather }), FLAT_GROUND)
+      if (!plan.withinBudget) continue
+      // Small plants count fewer parts, but each copies a full-scale shape.
+      for (const scale of [0.85, 1.15]) {
+        const placements = plan.placements.map((placement) => ({ ...placement, scale }))
+        const chunks = bedPlants({ ...plan, placements, input: { ...plan.input, placements } })
+        const plants = chunks.reduce(
+          (sum, chunk) => writersOf(chunk).reduce((n, { index }) => n + index.length / 3, sum),
+          0,
+        )
+        expect(plants + plan.groundTriangles).toBeLessThanOrEqual(PLANTING_MAX_TRIANGLES)
+      }
+    }
+  })
   test('plan dots are the actual accepted plants, with the same outline and selection palette', () => {
     const node = bed(),
       ctx = context(node),
