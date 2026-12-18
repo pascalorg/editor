@@ -575,15 +575,14 @@ export async function makeVisualCandidates(
         source = compactDrawRange(section) ?? section
         if (!fraction) source = mergeVertices(source.index ? source.toNonIndexed() : source)
       }
-      let g = simplifiedCache.get(source)
-      if (!g) {
-        const reduced = fraction
+      let reduced = simplifiedCache.get(source)
+      if (!reduced) {
+        reduced = fraction
           ? decimatePrimitive(source, fraction)
           : (reducedPrimitive(source) ?? simplified(source))
-        const srcMesh = source === mesh.geometry ? mesh : new THREE.Mesh(source)
-        g = preservesMeshOpenings(srcMesh, new THREE.Mesh(reduced)) ? reduced : source
-        simplifiedCache.set(source, g)
+        simplifiedCache.set(source, reduced)
       }
+      const g = preservesMeshOpenings(mesh, new THREE.Mesh(reduced), source) ? reduced : source
       const instanced = mesh as THREE.InstancedMesh
       const copy = instanced.isInstancedMesh ? instanced.clone(false) : new THREE.Mesh()
       const isolatedMaterial = copyMaterial(material)

@@ -70,14 +70,27 @@ export function collectLocalFeatureScanCoords(
   uAxis: THREE.Vector3,
   vAxis: THREE.Vector3,
   topo: MeshTopology,
+  clipBox?: THREE.Box3,
 ): { featU: number[]; featV: number[] } {
   const featU: number[] = []
   const featV: number[] = []
+  const eps = 1e-4
   for (let i = 0; i < topo.featureVertexIds.length; i++) {
     const vi = topo.featureVertexIds[i]!
     const x = topo.coords[3 * vi]!
     const y = topo.coords[3 * vi + 1]!
     const z = topo.coords[3 * vi + 2]!
+    if (
+      clipBox &&
+      (x < clipBox.min.x - eps ||
+        x > clipBox.max.x + eps ||
+        y < clipBox.min.y - eps ||
+        y > clipBox.max.y + eps ||
+        z < clipBox.min.z - eps ||
+        z > clipBox.max.z + eps)
+    ) {
+      continue
+    }
     featU.push(x * uAxis.x + y * uAxis.y + z * uAxis.z)
     featV.push(x * vAxis.x + y * vAxis.y + z * vAxis.z)
   }
@@ -357,6 +370,7 @@ type ScanGap = {
   hi: number
   open: number
   sealed: number
+  enclosed: boolean
 }
 
 export function faceOpeningSealedRatio(
@@ -369,10 +383,23 @@ export function faceOpeningSealedRatio(
   minGap: number,
   checkEnclosed: boolean,
   eventCoords?: readonly number[],
-): { srcOpen: number; sealedRatio: number; sealedCompCount: number; maxCompSealedRatio: number } {
+  trackEnclosed = false,
+): {
+  srcOpen: number
+  sealedRatio: number
+  sealedCompCount: number
+  maxCompSealedRatio: number
+  enclosedOpenCompCount: number
+} {
   const spanA = maxA - minA
   if (spanA <= 1e-6 || maxB - minB <= 1e-6) {
-    return { srcOpen: 0, sealedRatio: 0, sealedCompCount: 0, maxCompSealedRatio: 0 }
+    return {
+      srcOpen: 0,
+      sealedRatio: 0,
+      sealedCompCount: 0,
+      maxCompSealedRatio: 0,
+      enclosedOpenCompCount: 0,
+    }
   }
   const { lines, weights } = buildScanCoords(srcTris, minB, maxB, eventCoords)
   const srcIvs = evalScanlines(srcTris, minA, maxA, minB, maxB, lines)
@@ -409,7 +436,11 @@ export function faceOpeningSealedRatio(
       const gHi = ivs[j + 1]![0]
       const gw = gHi - gLo
       if (gw < minGap) continue
-      if (checkEnclosed && !hasMaterialBothSides(srcTris, 0.5 * (gLo + gHi), lineCoord, epsA)) {
+      const enclosed =
+        checkEnclosed || trackEnclosed
+          ? hasMaterialBothSides(srcTris, 0.5 * (gLo + gHi), lineCoord, epsA)
+          : false
+      if (checkEnclosed && !enclosed) {
         continue
       }
       const openContrib = (gw / spanA) * wLine
@@ -422,6 +453,7 @@ export function faceOpeningSealedRatio(
         hi: gHi,
         open: openContrib,
         sealed: sealedContrib,
+        enclosed,
       }
       allGaps.push(gap)
       parent.push(gap.id)
@@ -435,22 +467,25 @@ export function faceOpeningSealedRatio(
     prevRow = row
   }
 
-  const compTotals = new Map<number, { open: number; sealed: number }>()
+  const compTotals = new Map<number, { open: number; sealed: number; enclosed: boolean }>()
   for (const g of allGaps) {
     const r = find(g.id)
     let tot = compTotals.get(r)
     if (!tot) {
-      tot = { open: 0, sealed: 0 }
+      tot = { open: 0, sealed: 0, enclosed: false }
       compTotals.set(r, tot)
     }
     tot.open += g.open
     tot.sealed += g.sealed
+    if (g.enclosed) tot.enclosed = true
   }
 
   let sealedCompCount = 0
+  let enclosedOpenCompCount = 0
   let maxCompSealedRatio = 0
   for (const tot of compTotals.values()) {
     if (tot.open <= 0) continue
+    if (tot.enclosed) enclosedOpenCompCount++
     const ratio = tot.sealed / tot.open
     if (ratio > maxCompSealedRatio) maxCompSealedRatio = ratio
     if (ratio >= 0.75) sealedCompCount++
@@ -461,5 +496,6 @@ export function faceOpeningSealedRatio(
     sealedRatio: srcOpen > 0 ? sealed / srcOpen : 0,
     sealedCompCount,
     maxCompSealedRatio,
+    enclosedOpenCompCount,
   }
 }

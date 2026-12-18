@@ -57,6 +57,82 @@ export function forEachLocalDrawnTriangle(mesh: THREE.Mesh, visit: TriVisitor) {
   }
 }
 
+export function forEachTransformedDrawnTriangle(
+  geometry: THREE.BufferGeometry,
+  matrix: THREE.Matrix4,
+  visit: TriVisitor,
+) {
+  const position = geometry.getAttribute('position')
+  if (!position) return
+  const index = geometry.index
+  const { start, end } = drawRangeWindow(geometry)
+  for (let i = start; i + 2 < end; i += 3) {
+    const i0 = index ? index.getX(i) : i
+    const i1 = index ? index.getX(i + 1) : i + 1
+    const i2 = index ? index.getX(i + 2) : i + 2
+    _a.fromBufferAttribute(position, i0).applyMatrix4(matrix)
+    _b.fromBufferAttribute(position, i1).applyMatrix4(matrix)
+    _c.fromBufferAttribute(position, i2).applyMatrix4(matrix)
+    if (visit(_a, _b, _c)) return
+  }
+}
+
+const _c0 = new THREE.Vector3()
+const _c1 = new THREE.Vector3()
+const _c2 = new THREE.Vector3()
+
+function gramKey(m: THREE.Matrix4): string | null {
+  _c0.setFromMatrixColumn(m, 0)
+  _c1.setFromMatrixColumn(m, 1)
+  _c2.setFromMatrixColumn(m, 2)
+  if (Math.max(_c0.length(), _c1.length(), _c2.length()) <= 1e-6) return null
+  const q = (v: number) => (Math.abs(v) < 1e-12 ? '0' : v.toExponential(3))
+  return `${q(_c0.dot(_c0))}:${q(_c1.dot(_c1))}:${q(_c2.dot(_c2))}:${q(_c0.dot(_c1))}:${q(_c0.dot(_c2))}:${q(_c1.dot(_c2))}`
+}
+
+export function meshRepresentativeMatrices(mesh: THREE.Mesh): THREE.Matrix4[] {
+  const instanced = mesh as THREE.InstancedMesh
+  if (!instanced.isInstancedMesh || instanced.count <= 0) {
+    _c0.setFromMatrixColumn(mesh.matrixWorld, 0)
+    _c1.setFromMatrixColumn(mesh.matrixWorld, 1)
+    _c2.setFromMatrixColumn(mesh.matrixWorld, 2)
+    return Math.max(_c0.length(), _c1.length(), _c2.length()) <= 1e-6
+      ? [new THREE.Matrix4()]
+      : [mesh.matrixWorld.clone()]
+  }
+  const mats: THREE.Matrix4[] = []
+  const seen = new Set<string>()
+  const limit = Math.min(instanced.count, 64)
+  for (let k = 0; k < limit; k++) {
+    instanced.getMatrixAt(k, _instance)
+    const w = new THREE.Matrix4().multiplyMatrices(mesh.matrixWorld, _instance)
+    const key = gramKey(w)
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    mats.push(w)
+    if (mats.length >= 8) break
+  }
+  return mats.length ? mats : [new THREE.Matrix4()]
+}
+
+export function isNonUniformMatrix(m: THREE.Matrix4): boolean {
+  _c0.setFromMatrixColumn(m, 0)
+  _c1.setFromMatrixColumn(m, 1)
+  _c2.setFromMatrixColumn(m, 2)
+  const l0 = _c0.length()
+  const l1 = _c1.length()
+  const l2 = _c2.length()
+  const maxL = Math.max(l0, l1, l2)
+  const minL = Math.min(l0, l1, l2)
+  if (maxL <= 1e-6) return false
+  if (minL / maxL < 0.99) return true
+  return (
+    Math.abs(_c0.dot(_c1)) / Math.max(1e-12, l0 * l1) > 1e-3 ||
+    Math.abs(_c0.dot(_c2)) / Math.max(1e-12, l0 * l2) > 1e-3 ||
+    Math.abs(_c1.dot(_c2)) / Math.max(1e-12, l1 * l2) > 1e-3
+  )
+}
+
 export function forEachDrawnTriangle(meshes: readonly THREE.Mesh[], visit: TriVisitor) {
   for (const mesh of meshes) {
     const geometry = mesh.geometry

@@ -2,13 +2,19 @@ import * as THREE from 'three'
 import {
   computePrincipalAxes,
   drawnTriangleCount,
+  type EigenAxis,
   forEachDrawnTriangle,
-  forEachLocalDrawnTriangle,
+  forEachTransformedDrawnTriangle,
   isThinAxes,
+  meshRepresentativeMatrices,
   principalAxes,
   triangleOverlapsBox,
 } from './visual-lod-axes'
-import { hasUnbackedTopologicalOpenings, preservesTopologicalOpenings } from './visual-lod-raycheck'
+import {
+  buildComponentMesh,
+  hasUnbackedTopologicalOpenings,
+  preservesTopologicalOpenings,
+} from './visual-lod-raycheck'
 import {
   aggregateScanlines,
   buildScanCoords,
@@ -148,13 +154,75 @@ function faceStats(
   }
 }
 
-/** Reject simplified mid-tier candidates when decimation seals >18% of openings or collapses any individual hole. */
-export function preservesMeshOpenings(source: THREE.Mesh, candidate: THREE.Mesh): boolean {
-  const axes = computePrincipalAxes((v) => forEachLocalDrawnTriangle(source, v))
-  if (!axes) return true
-  const thin = isThinAxes(axes)
-  const srcTopo = extractMeshTopology(source.geometry)
-  if (!preservesTopologicalOpenings(source, candidate, srcTopo, thin)) return false
+function projectTransformedPair(
+  srcGeo: THREE.BufferGeometry,
+  candGeo: THREE.BufferGeometry,
+  matrix: THREE.Matrix4,
+  uAxis: THREE.Vector3,
+  vAxis: THREE.Vector3,
+  clipBox?: THREE.Box3,
+) {
+  let minU = Infinity,
+    maxU = -Infinity,
+    minV = Infinity,
+    maxV = -Infinity
+  const srcUV: number[] = []
+  const srcVU: number[] = []
+  forEachTransformedDrawnTriangle(srcGeo, matrix, (a, b, c) => {
+    if (clipBox && !triangleOverlapsBox(a, b, c, clipBox, 0)) return
+    const u0 = a.dot(uAxis),
+      v0 = a.dot(vAxis)
+    const u1 = b.dot(uAxis),
+      v1 = b.dot(vAxis)
+    const u2 = c.dot(uAxis),
+      v2 = c.dot(vAxis)
+    if (u0 < minU) minU = u0
+    if (u0 > maxU) maxU = u0
+    if (u1 < minU) minU = u1
+    if (u1 > maxU) maxU = u1
+    if (u2 < minU) minU = u2
+    if (u2 > maxU) maxU = u2
+    if (v0 < minV) minV = v0
+    if (v0 > maxV) maxV = v0
+    if (v1 < minV) minV = v1
+    if (v1 > maxV) maxV = v1
+    if (v2 < minV) minV = v2
+    if (v2 > maxV) maxV = v2
+    if (Math.abs((u1 - u0) * (v2 - v0) - (v1 - v0) * (u2 - u0)) <= 1e-10) return
+    srcUV.push(u0, v0, u1, v1, u2, v2)
+    srcVU.push(v0, u0, v1, u1, v2, u2)
+  })
+  const spanU = maxU - minU
+  const spanV = maxV - minV
+  if (spanU <= 1e-6 || spanV <= 1e-6) return null
+  const candUV: number[] = []
+  const candVU: number[] = []
+  forEachTransformedDrawnTriangle(candGeo, matrix, (a, b, c) => {
+    if (clipBox && !triangleOverlapsBox(a, b, c, clipBox, 0)) return
+    const u0 = a.dot(uAxis),
+      v0 = a.dot(vAxis)
+    const u1 = b.dot(uAxis),
+      v1 = b.dot(vAxis)
+    const u2 = c.dot(uAxis),
+      v2 = c.dot(vAxis)
+    if (Math.abs((u1 - u0) * (v2 - v0) - (v1 - v0) * (u2 - u0)) <= 1e-10) return
+    candUV.push(u0, v0, u1, v1, u2, v2)
+    candVU.push(v0, u0, v1, u1, v2, u2)
+  })
+  return { srcUV, srcVU, candUV, candVU, minU, maxU, minV, maxV, spanU, spanV }
+}
+
+function checkProjectedOpenings(
+  srcGeo: THREE.BufferGeometry,
+  candGeo: THREE.BufferGeometry,
+  matrix: THREE.Matrix4,
+  srcTopo: MeshTopology,
+  axes: readonly EigenAxis[],
+  thin: boolean,
+  checkAggRatio: boolean,
+  trackEnclosed: boolean,
+  clipBox?: THREE.Box3,
+): { ok: boolean; maxEnclosed: number } {
   const pairs: readonly [number, number][] = thin
     ? [[2, 1]]
     : [
@@ -162,72 +230,139 @@ export function preservesMeshOpenings(source: THREE.Mesh, candidate: THREE.Mesh)
         [2, 0],
         [1, 0],
       ]
+  let maxEnclosed = 0
   for (const [iu, iv] of pairs) {
     const uAxis = axes[iu]!.axis
     const vAxis = axes[iv]!.axis
-    let minU = Infinity
-    let maxU = -Infinity
-    let minV = Infinity
-    let maxV = -Infinity
-    const srcUV: number[] = []
-    const srcVU: number[] = []
-    forEachLocalDrawnTriangle(source, (a, b, c) => {
-      const u0 = a.dot(uAxis)
-      const v0 = a.dot(vAxis)
-      const u1 = b.dot(uAxis)
-      const v1 = b.dot(vAxis)
-      const u2 = c.dot(uAxis)
-      const v2 = c.dot(vAxis)
-      if (u0 < minU) minU = u0
-      if (u0 > maxU) maxU = u0
-      if (u1 < minU) minU = u1
-      if (u1 > maxU) maxU = u1
-      if (u2 < minU) minU = u2
-      if (u2 > maxU) maxU = u2
-      if (v0 < minV) minV = v0
-      if (v0 > maxV) maxV = v0
-      if (v1 < minV) minV = v1
-      if (v1 > maxV) maxV = v1
-      if (v2 < minV) minV = v2
-      if (v2 > maxV) maxV = v2
-      if (Math.abs((u1 - u0) * (v2 - v0) - (v1 - v0) * (u2 - u0)) <= 1e-10) return
-      srcUV.push(u0, v0, u1, v1, u2, v2)
-      srcVU.push(v0, u0, v1, u1, v2, u2)
-    })
-    const spanU = maxU - minU
-    const spanV = maxV - minV
-    if (spanU <= 1e-6 || spanV <= 1e-6) continue
-    const candUV: number[] = []
-    const candVU: number[] = []
-    forEachLocalDrawnTriangle(candidate, (a, b, c) => {
-      const u0 = a.dot(uAxis)
-      const v0 = a.dot(vAxis)
-      const u1 = b.dot(uAxis)
-      const v1 = b.dot(vAxis)
-      const u2 = c.dot(uAxis)
-      const v2 = c.dot(vAxis)
-      if (Math.abs((u1 - u0) * (v2 - v0) - (v1 - v0) * (u2 - u0)) <= 1e-10) return
-      candUV.push(u0, v0, u1, v1, u2, v2)
-      candVU.push(v0, u0, v1, u1, v2, u2)
-    })
-    const minGap = Math.max(0.001, 2.5e-4 * Math.max(spanU, spanV))
-    const { featU, featV } = collectLocalFeatureScanCoords(uAxis, vAxis, srcTopo)
+    const proj = projectTransformedPair(srcGeo, candGeo, matrix, uAxis, vAxis, clipBox)
+    if (!proj) continue
+    const minGap = Math.max(0.001, 2.5e-4 * Math.max(proj.spanU, proj.spanV))
+    const { featU, featV } = collectLocalFeatureScanCoords(uAxis, vAxis, srcTopo, clipBox)
     for (const [sTris, cTris, minA, maxA, minB, maxB, events] of [
-      [srcUV, candUV, minU, maxU, minV, maxV, featV],
-      [srcVU, candVU, minV, maxV, minU, maxU, featU],
+      [proj.srcUV, proj.candUV, proj.minU, proj.maxU, proj.minV, proj.maxV, featV],
+      [proj.srcVU, proj.candVU, proj.minV, proj.maxV, proj.minU, proj.maxU, featU],
     ] as const) {
-      const { srcOpen, sealedRatio, sealedCompCount } = faceOpeningSealedRatio(
-        sTris,
-        cTris,
-        minA,
-        maxA,
-        minB,
-        maxB,
-        minGap,
-        !thin,
-        events,
-      )
-      if ((srcOpen >= 0.001 && sealedRatio > 0.18) || sealedCompCount > 0) return false
+      const { srcOpen, sealedRatio, sealedCompCount, enclosedOpenCompCount } =
+        faceOpeningSealedRatio(
+          sTris,
+          cTris,
+          minA,
+          maxA,
+          minB,
+          maxB,
+          minGap,
+          !thin,
+          events,
+          trackEnclosed,
+        )
+      if ((checkAggRatio && srcOpen >= 0.001 && sealedRatio > 0.18) || sealedCompCount > 0) {
+        return { ok: false, maxEnclosed }
+      }
+      if (enclosedOpenCompCount > maxEnclosed) maxEnclosed = enclosedOpenCompCount
+    }
+  }
+  return { ok: true, maxEnclosed }
+}
+
+/** Reject simplified mid-tier candidates when decimation seals >18% of openings or collapses any individual hole. */
+export function preservesMeshOpenings(
+  source: THREE.Mesh,
+  candidate: THREE.Mesh,
+  sourceGeometry: THREE.BufferGeometry = source.geometry,
+): boolean {
+  for (const matrix of meshRepresentativeMatrices(source)) {
+    const axes = computePrincipalAxes((v) =>
+      forEachTransformedDrawnTriangle(sourceGeometry, matrix, v),
+    )
+    if (!axes) continue
+    const thin = isThinAxes(axes)
+    const srcTopo = extractMeshTopology(sourceGeometry, matrix)
+    if (!preservesTopologicalOpenings(sourceGeometry, candidate.geometry, matrix, srcTopo, false)) {
+      return false
+    }
+    const singleGenus = srcTopo.manifoldGenus >= 1 && srcTopo.components.length === 1
+    const globalCheck = checkProjectedOpenings(
+      sourceGeometry,
+      candidate.geometry,
+      matrix,
+      srcTopo,
+      axes,
+      thin,
+      true,
+      singleGenus,
+    )
+    if (!globalCheck.ok) return false
+    if (singleGenus && (!thin || globalCheck.maxEnclosed < srcTopo.manifoldGenus)) {
+      if (
+        !preservesTopologicalOpenings(sourceGeometry, candidate.geometry, matrix, srcTopo, true)
+      ) {
+        return false
+      }
+    }
+    if (srcTopo.components.length >= 2) {
+      const scanAll = srcTopo.components.length <= 64
+      const genusCount = scanAll ? 0 : srcTopo.components.filter((c) => c.genus >= 1).length
+      if (!scanAll && genusCount > 256) {
+        if (
+          !preservesTopologicalOpenings(sourceGeometry, candidate.geometry, matrix, srcTopo, true)
+        ) {
+          return false
+        }
+      } else {
+        let hasHiddenGenus = false
+        let solidMesh: THREE.Mesh | null | undefined
+        const emptyCache = new Map<THREE.BufferGeometry, MeshTopology>()
+        const compBox = new THREE.Box3()
+        for (let ci = 0; ci < srcTopo.components.length; ci++) {
+          const comp = srcTopo.components[ci]!
+          if (comp.triCount < 4 || (!scanAll && comp.genus < 1)) continue
+          compBox.min.set(comp.minX - 1e-3, comp.minY - 1e-3, comp.minZ - 1e-3)
+          compBox.max.set(comp.maxX + 1e-3, comp.maxY + 1e-3, comp.maxZ + 1e-3)
+          const cAxes = computePrincipalAxes((v) =>
+            forEachTransformedDrawnTriangle(sourceGeometry, matrix, (a, b, c) => {
+              if (triangleOverlapsBox(a, b, c, compBox, 0)) return v(a, b, c)
+            }),
+          )
+          if (!cAxes) continue
+          const compCheck = checkProjectedOpenings(
+            sourceGeometry,
+            candidate.geometry,
+            matrix,
+            srcTopo,
+            cAxes,
+            isThinAxes(cAxes),
+            false,
+            comp.genus >= 1,
+            compBox,
+          )
+          if (!compCheck.ok) return false
+          if (comp.genus >= 1 && compCheck.maxEnclosed < comp.genus && !hasHiddenGenus) {
+            if (solidMesh === undefined) {
+              solidMesh = buildComponentMesh(
+                srcTopo,
+                undefined,
+                (idx) => srcTopo.components[idx]!.genus === 0,
+              )
+            }
+            const compMesh = solidMesh
+              ? buildComponentMesh(srcTopo, undefined, (idx) => idx === ci)
+              : null
+            if (
+              !compMesh ||
+              !solidMesh ||
+              !isGenusComponentBacked(compMesh, [solidMesh], emptyCache)
+            ) {
+              hasHiddenGenus = true
+            }
+          }
+        }
+        if (
+          hasHiddenGenus &&
+          !preservesTopologicalOpenings(sourceGeometry, candidate.geometry, matrix, srcTopo, true)
+        ) {
+          return false
+        }
+      }
     }
   }
   return true
@@ -251,22 +386,52 @@ function isThinMesh(mesh: THREE.Mesh): boolean {
   return Boolean(axes && isThinAxes(axes))
 }
 
-function isBackedByAll(
-  mesh: THREE.Mesh,
-  allMeshes: readonly THREE.Mesh[],
+function isGenusComponentBacked(
+  compMesh: THREE.Mesh,
+  solidBackingMeshes: readonly THREE.Mesh[],
   topoCache: Map<THREE.BufferGeometry, MeshTopology>,
 ): boolean {
-  const axes = principalAxes([mesh])
+  if (!solidBackingMeshes.length) return false
+  const axes = principalAxes([compMesh])
   if (!axes) return true
-  return thinCovered(
-    axes[2]!.axis,
-    axes[1]!.axis,
-    axes[0]!.axis,
-    [mesh],
-    allMeshes,
-    undefined,
-    topoCache,
-  )
+  if (!isThinAxes(axes)) {
+    return (
+      thinCovered(
+        axes[2]!.axis,
+        axes[1]!.axis,
+        axes[0]!.axis,
+        [compMesh],
+        solidBackingMeshes,
+        undefined,
+        topoCache,
+      ) &&
+      thinCovered(
+        axes[2]!.axis,
+        axes[0]!.axis,
+        axes[1]!.axis,
+        [compMesh],
+        solidBackingMeshes,
+        undefined,
+        topoCache,
+      ) &&
+      thinCovered(
+        axes[1]!.axis,
+        axes[0]!.axis,
+        axes[2]!.axis,
+        [compMesh],
+        solidBackingMeshes,
+        undefined,
+        topoCache,
+      )
+    )
+  }
+  const [u, v, n] = [axes[2]!.axis, axes[1]!.axis, axes[0]!.axis]
+  const selfStats = faceStats(u, v, n, [compMesh], [compMesh], undefined, true)
+  const coverMeshes =
+    selfStats.cov < 0.9 || selfStats.encFrac > 0
+      ? [compMesh, ...solidBackingMeshes]
+      : solidBackingMeshes
+  return thinCovered(u, v, n, [compMesh], coverMeshes, undefined, topoCache)
 }
 
 function solidClusterCovered(
@@ -278,8 +443,8 @@ function solidClusterCovered(
   const cAxes = principalAxes(cMeshes)
   if (!cAxes) return true
   if (
-    hasUnbackedTopologicalOpenings(cMeshes, allMeshes, topoCache, isThinMesh, (m, all) =>
-      isBackedByAll(m, all, topoCache),
+    hasUnbackedTopologicalOpenings(cMeshes, allMeshes, topoCache, isThinMesh, (cm, backing) =>
+      isGenusComponentBacked(cm, backing, topoCache),
     )
   ) {
     return false
@@ -344,8 +509,8 @@ function thinBoxesCovered(
     const cm = clusterMeshes?.[i] ?? meshes
     const clipBox = clusterMeshes?.[i] ? undefined : box
     if (
-      hasUnbackedTopologicalOpenings(cm, meshes, topoCache, isThinMesh, (m, all) =>
-        isBackedByAll(m, all, topoCache),
+      hasUnbackedTopologicalOpenings(cm, meshes, topoCache, isThinMesh, (compMesh, backing) =>
+        isGenusComponentBacked(compMesh, backing, topoCache),
       )
     ) {
       return false

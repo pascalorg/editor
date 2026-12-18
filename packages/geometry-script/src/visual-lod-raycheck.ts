@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { isNonUniformMatrix } from './visual-lod-axes'
 import {
   drawRangeWindow,
   extractMeshTopology,
@@ -15,27 +16,32 @@ const _c0 = new THREE.Vector3()
 const _c1 = new THREE.Vector3()
 const _c2 = new THREE.Vector3()
 
-function collectLocalTris(mesh: THREE.Mesh): Float64Array {
-  const g = mesh.geometry
-  const pos = g.getAttribute('position')
+function collectTransformedTris(
+  geometry: THREE.BufferGeometry,
+  matrix: THREE.Matrix4,
+): Float64Array {
+  const pos = geometry.getAttribute('position')
   if (!pos) return new Float64Array(0)
-  const idx = g.index
-  const { start, end } = drawRangeWindow(g)
+  const idx = geometry.index
+  const { start, end } = drawRangeWindow(geometry)
   const out = new Float64Array(Math.floor((end - start) / 3) * 9)
   let ptr = 0
   for (let i = start; i + 2 < end; i += 3) {
     const i0 = idx ? idx.getX(i) : i
     const i1 = idx ? idx.getX(i + 1) : i + 1
     const i2 = idx ? idx.getX(i + 2) : i + 2
-    out[ptr++] = pos.getX(i0)
-    out[ptr++] = pos.getY(i0)
-    out[ptr++] = pos.getZ(i0)
-    out[ptr++] = pos.getX(i1)
-    out[ptr++] = pos.getY(i1)
-    out[ptr++] = pos.getZ(i1)
-    out[ptr++] = pos.getX(i2)
-    out[ptr++] = pos.getY(i2)
-    out[ptr++] = pos.getZ(i2)
+    _c0.fromBufferAttribute(pos, i0).applyMatrix4(matrix)
+    _c1.fromBufferAttribute(pos, i1).applyMatrix4(matrix)
+    _c2.fromBufferAttribute(pos, i2).applyMatrix4(matrix)
+    out[ptr++] = _c0.x
+    out[ptr++] = _c0.y
+    out[ptr++] = _c0.z
+    out[ptr++] = _c1.x
+    out[ptr++] = _c1.y
+    out[ptr++] = _c1.z
+    out[ptr++] = _c2.x
+    out[ptr++] = _c2.y
+    out[ptr++] = _c2.z
   }
   return out
 }
@@ -140,16 +146,17 @@ function segmentHitsAnyTri(
 }
 
 export function preservesTopologicalOpenings(
-  source: THREE.Mesh,
-  candidate: THREE.Mesh,
+  sourceGeo: THREE.BufferGeometry,
+  candGeo: THREE.BufferGeometry,
+  matrix: THREE.Matrix4,
   srcTopo: MeshTopology,
-  sourceIsThin: boolean,
+  requireGenusPreserve: boolean,
 ): boolean {
   const probes = srcTopo.notchProbes.length
     ? [...srcTopo.holeProbes, ...srcTopo.notchProbes]
     : srcTopo.holeProbes
   if (probes.length > 0) {
-    const srcTris = collectLocalTris(source)
+    const srcTris = collectTransformedTris(sourceGeo, matrix)
     const clearProbes: {
       ox: number
       oy: number
@@ -171,25 +178,95 @@ export function preservesTopologicalOpenings(
       }
     }
     if (clearProbes.length > 0) {
-      const candTris = collectLocalTris(candidate)
+      const candTris = collectTransformedTris(candGeo, matrix)
       for (const q of clearProbes) {
         if (segmentHitsAnyTri(q.ox, q.oy, q.oz, q.dx, q.dy, q.dz, candTris)) return false
       }
     }
   }
 
-  // Thick closed perforated shells must preserve topological handle count and manifoldness after decimation.
-  if (!sourceIsThin && srcTopo.closedManifoldGenus >= 1) {
-    const candTopo = extractMeshTopology(candidate.geometry)
+  // Hidden or oblique manifold tunnels must preserve genus and manifoldness after decimation.
+  if (requireGenusPreserve && srcTopo.manifoldGenus >= 1) {
+    const candTopo = extractMeshTopology(candGeo, matrix)
     if (
-      candTopo.nonManifoldEdges > 0 ||
-      candTopo.closedManifoldGenus < srcTopo.closedManifoldGenus
+      candTopo.nonManifoldEdges > srcTopo.nonManifoldEdges ||
+      candTopo.boundaryPinches > srcTopo.boundaryPinches ||
+      candTopo.manifoldGenus < srcTopo.manifoldGenus
     ) {
       return false
     }
   }
 
   return true
+}
+
+export function buildComponentMesh(
+  topo: MeshTopology,
+  world: THREE.Matrix4 | undefined,
+  matchComp: (ci: number) => boolean,
+): THREE.Mesh | null {
+  const { coords, dedupTris, triComp } = topo
+  const positions: number[] = []
+  for (let t = 0; t < triComp.length; t++) {
+    if (!matchComp(triComp[t]!)) continue
+    for (let k = 0; k < 3; k++) {
+      const v = dedupTris[3 * t + k]!
+      _pt.set(coords[3 * v]!, coords[3 * v + 1]!, coords[3 * v + 2]!)
+      if (world) _pt.applyMatrix4(world)
+      positions.push(_pt.x, _pt.y, _pt.z)
+    }
+  }
+  if (!positions.length) return null
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  return new THREE.Mesh(geo)
+}
+
+function collectSolidBackingMeshes(
+  sourceMesh: THREE.Mesh,
+  sourceWorld: THREE.Matrix4,
+  sourceTopo: MeshTopology,
+  sourceWorldBaked: boolean,
+  allMeshes: readonly THREE.Mesh[],
+  topoCache: Map<THREE.BufferGeometry, MeshTopology>,
+): THREE.Mesh[] {
+  const out: THREE.Mesh[] = []
+  if (sourceTopo.components.some((c) => c.genus === 0)) {
+    const selfSolid = buildComponentMesh(
+      sourceTopo,
+      sourceWorldBaked ? undefined : sourceWorld,
+      (ci) => sourceTopo.components[ci]!.genus === 0,
+    )
+    if (selfSolid) out.push(selfSolid)
+  }
+  const instMatrix = new THREE.Matrix4()
+  for (const other of allMeshes) {
+    if (other === sourceMesh) continue
+    const otherTopo = getCachedTopology(other.geometry, topoCache)
+    if (otherTopo.manifoldGenus === 0) {
+      out.push(other)
+      continue
+    }
+    if (!otherTopo.components.some((c) => c.genus === 0)) continue
+    const inst = other as THREE.InstancedMesh
+    const instances = Math.min(inst.isInstancedMesh ? inst.count : 1, 64)
+    for (let k = 0; k < instances; k++) {
+      const w = new THREE.Matrix4()
+      if (inst.isInstancedMesh) {
+        inst.getMatrixAt(k, instMatrix)
+        w.multiplyMatrices(other.matrixWorld, instMatrix)
+      } else {
+        w.copy(other.matrixWorld)
+      }
+      const solidPart = buildComponentMesh(
+        otherTopo,
+        w,
+        (ci) => otherTopo.components[ci]!.genus === 0,
+      )
+      if (solidPart) out.push(solidPart)
+    }
+  }
+  return out
 }
 
 type UnbackedLoop = {
@@ -255,40 +332,56 @@ export function hasUnbackedTopologicalOpenings(
   allMeshes: readonly THREE.Mesh[],
   topoCache: Map<THREE.BufferGeometry, MeshTopology>,
   isThinMesh: (mesh: THREE.Mesh) => boolean,
-  isBackedByAll: (mesh: THREE.Mesh, all: readonly THREE.Mesh[]) => boolean,
+  isGenusComponentBacked: (
+    compMesh: THREE.Mesh,
+    solidBackingMeshes: readonly THREE.Mesh[],
+  ) => boolean,
 ): boolean {
   let allTris: Float64Array | undefined
   for (const mesh of cMeshes) {
-    const topo = getCachedTopology(mesh.geometry, topoCache)
-    if (topo.holeProbes.length > 0) {
-      allTris ??= collectWorldTris(allMeshes)
-      const instanced = mesh as THREE.InstancedMesh
-      const instances = Math.min(instanced.isInstancedMesh ? instanced.count : 1, 64)
-      for (let k = 0; k < instances; k++) {
-        if (instanced.isInstancedMesh) {
-          instanced.getMatrixAt(k, _instance)
-          _world.multiplyMatrices(mesh.matrixWorld, _instance)
-        } else {
-          _world.copy(mesh.matrixWorld)
-        }
-        _nMat.getNormalMatrix(_world)
-        _c0.setFromMatrixColumn(_world, 0)
-        _c1.setFromMatrixColumn(_world, 1)
-        _c2.setFromMatrixColumn(_world, 2)
-        const scale = Math.max(_c0.length(), _c1.length(), _c2.length())
-        if (scale <= 1e-6) continue
-        const areaScale = scale * scale
+    const instanced = mesh as THREE.InstancedMesh
+    const instances = Math.min(instanced.isInstancedMesh ? instanced.count : 1, 64)
+    for (let k = 0; k < instances; k++) {
+      if (instanced.isInstancedMesh) {
+        instanced.getMatrixAt(k, _instance)
+        _world.multiplyMatrices(mesh.matrixWorld, _instance)
+      } else {
+        _world.copy(mesh.matrixWorld)
+      }
+      _c0.setFromMatrixColumn(_world, 0)
+      _c1.setFromMatrixColumn(_world, 1)
+      _c2.setFromMatrixColumn(_world, 2)
+      const scale = Math.max(_c0.length(), _c1.length(), _c2.length())
+      if (scale <= 1e-6) continue
+
+      const nonUniform = isNonUniformMatrix(_world)
+      const topo = nonUniform
+        ? extractMeshTopology(mesh.geometry, _world)
+        : getCachedTopology(mesh.geometry, topoCache)
+
+      if (topo.holeProbes.length > 0) {
+        allTris ??= collectWorldTris(allMeshes)
+        if (!nonUniform) _nMat.getNormalMatrix(_world)
+        const effScale = nonUniform ? 1 : scale
+        const areaScale = effScale * effScale
         const scaledTotalArea = topo.totalArea * areaScale
-        const scaledDiag = topo.diag * scale
+        const scaledDiag = topo.diag * effScale
 
         const unbacked: UnbackedLoop[] = []
         for (const p of topo.holeProbes) {
-          _pt.set(p.cx, p.cy, p.cz).applyMatrix4(_world)
-          _normal.set(p.nx, p.ny, p.nz).applyMatrix3(_nMat)
+          const scaledDiam = p.diam * effScale
+          const scaledArea = p.area * areaScale
+          if (scaledDiam < 0.002 || scaledArea <= 1e-6) continue
+          if (nonUniform) {
+            _pt.set(p.cx, p.cy, p.cz)
+            _normal.set(p.nx, p.ny, p.nz)
+          } else {
+            _pt.set(p.cx, p.cy, p.cz).applyMatrix4(_world)
+            _normal.set(p.nx, p.ny, p.nz).applyMatrix3(_nMat)
+          }
           const nl = _normal.length()
           if (nl <= 1e-9) continue
           _normal.divideScalar(nl)
-          const scaledDiam = p.diam * scale
           const h = Math.max(0.004, Math.min(0.06, 0.35 * scaledDiam))
           if (
             !segmentHitsAnyTri(
@@ -308,7 +401,7 @@ export function hasUnbackedTopologicalOpenings(
               nx: _normal.x,
               ny: _normal.y,
               nz: _normal.z,
-              area: p.area * areaScale,
+              area: scaledArea,
               diam: scaledDiam,
               h,
             })
@@ -321,13 +414,26 @@ export function hasUnbackedTopologicalOpenings(
           return true
         }
       }
-    }
 
-    if (topo.closedManifoldGenus >= 1) {
-      if (isThinMesh(mesh)) {
-        if (!isBackedByAll(mesh, allMeshes)) return true
-      } else if (allMeshes.length <= 1 || !isBackedByAll(mesh, allMeshes)) {
-        return true
+      if (topo.manifoldGenus >= 1) {
+        const solidBacking = collectSolidBackingMeshes(
+          mesh,
+          _world,
+          topo,
+          nonUniform,
+          allMeshes,
+          topoCache,
+        )
+        if (solidBacking.length === 0) return true
+        for (let ci = 0; ci < topo.components.length; ci++) {
+          if (topo.components[ci]!.genus < 1) continue
+          const compMesh = buildComponentMesh(
+            topo,
+            nonUniform ? undefined : _world,
+            (idx) => idx === ci,
+          )
+          if (compMesh && !isGenusComponentBacked(compMesh, solidBacking)) return true
+        }
       }
     }
   }

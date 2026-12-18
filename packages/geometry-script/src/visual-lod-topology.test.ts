@@ -325,3 +325,175 @@ test('standalone thick torus reuses LOD1 while solid controls keep LOD2 proxies'
   })
   expect(diskRes.manifest.lods?.lod2.kind).toBe('mesh')
 })
+
+test('LOD1 and LOD2 are world-scale invariant across geometry/mesh scale and instancing', async () => {
+  const rays: [Vector3, Vector3][] = []
+  for (let i = 0; i < 15; i++) {
+    for (let j = 0; j < 9; j++) {
+      rays.push([new Vector3(0.19 + i * 0.065, 0.14 + j * 0.09, -0.5), new Vector3(0, 0, 1)])
+    }
+  }
+  const variants = [
+    'g.scale(1/16, 1/16, 1/16); const m = new T.Mesh(g, mat); m.scale.setScalar(16); return m',
+    'g.scale(1/32, 1/32, 1/32); const m = new T.Mesh(g, mat); m.scale.setScalar(32); return m',
+    'g.scale(1/16, 1, 1); const m = new T.Mesh(g, mat); m.scale.set(16, 1, 1); return m',
+    'g.scale(1/16, 1/16, 1/16); const im = new T.InstancedMesh(g, mat, 1); im.setMatrixAt(0, new T.Matrix4().makeScale(16, 16, 16)); return im',
+  ]
+  for (const suffix of variants) {
+    const res = await compileGeometryScript({
+      code: `export function build({ THREE: T }) {
+        const s = new T.Shape()
+        s.moveTo(-1.2, 0); s.lineTo(1.2, 0); s.lineTo(1.2, 1); s.lineTo(-1.2, 1); s.closePath()
+        const big = new T.Path()
+        big.moveTo(-0.76, 0.3); big.lineTo(-0.36, 0.3); big.lineTo(-0.36, 0.7); big.lineTo(-0.76, 0.7); big.closePath()
+        s.holes.push(big)
+        for (let i = 0; i < 15; i++) for (let j = 0; j < 9; j++) {
+          const cx = 0.19 + i * 0.065, cy = 0.14 + j * 0.09, r = 0.006
+          const h = new T.Path()
+          h.moveTo(cx - r, cy - r); h.lineTo(cx + r, cy - r); h.lineTo(cx + r, cy + r); h.lineTo(cx - r, cy + r); h.closePath()
+          s.holes.push(h)
+        }
+        const g = new T.ExtrudeGeometry(s, { depth: 0.06, bevelEnabled: false, steps: 2 })
+        const mat = new T.MeshStandardMaterial()
+        ${suffix}
+      }`,
+      lodPolicy: 'auto',
+    })
+    expect(countBlocked(await tierScene(res, 'lod1'), rays)).toBe(0)
+    expect(countBlocked(await tierScene(res, 'lod2'), rays)).toBe(0)
+  }
+})
+
+test('LOD1 and LOD2 preserve 126/126 oblique 4mm tunnels across steps, DoubleSide, and side-post merges', async () => {
+  const dir = new Vector3(0.2, 0, 1).normalize()
+  const rays: [Vector3, Vector3][] = []
+  for (let r = 0; r < 6; r++) {
+    for (let c = 0; c < 21; c++) {
+      const origin = new Vector3(-0.8 + c * 0.08, 0.2 + r * 0.12, 0).addScaledVector(dir, -0.2)
+      rays.push([origin, dir])
+    }
+  }
+  for (const [steps, ds, shiftX, extraShape, extraMerge] of [
+    [1, false, 0, '', ''],
+    [2, false, 0, '', ''],
+    [2, true, 0, '', ''],
+    [2, false, 0, 'if (x >= -0.85 && x <= -0.41 && y >= -0.35 && y <= 0.15) continue', ''],
+    [
+      2,
+      false,
+      -0.02,
+      '',
+      'g = lib.BufferGeometryUtils.mergeGeometries([g, new T.BoxGeometry(0.04, 1, 0.04).translate(1.024, 0, 0.02).toNonIndexed()])',
+    ],
+    [
+      2,
+      false,
+      0,
+      '',
+      'g = lib.BufferGeometryUtils.mergeGeometries([g, ...Array.from({ length: 64 }, (_, k) => new T.BoxGeometry(0.008, 0.008, 0.01).translate(-0.9 + k * 0.028, 0.44, 0.02).toNonIndexed())])',
+    ],
+  ] as const) {
+    const shiftedRays = rays.map(
+      ([o, d]) => [o.clone().add(new Vector3(shiftX, 0, 0)), d] as [Vector3, Vector3],
+    )
+    const res = await compileGeometryScript({
+      code: `export function build({ THREE: T, lib }) {
+        const s = new T.Shape()
+        s.moveTo(-1, -0.5); s.lineTo(1, -0.5); s.lineTo(1, 0.5); s.lineTo(-1, 0.5); s.closePath()
+        ${
+          extraShape
+            ? 'const big = new T.Path(); big.moveTo(-0.83, -0.33); big.lineTo(-0.43, -0.33); big.lineTo(-0.43, 0.13); big.lineTo(-0.83, 0.13); big.closePath(); s.holes.push(big)'
+            : ''
+        }
+        for (let r = 0; r < 6; r++) for (let c = 0; c < 21; c++) {
+          const x = -0.8 + c * 0.08, y = -0.3 + r * 0.12
+          ${extraShape}
+          const h = new T.Path()
+          h.moveTo(x - 0.002, y - 0.002); h.lineTo(x + 0.002, y - 0.002); h.lineTo(x + 0.002, y + 0.002); h.lineTo(x - 0.002, y + 0.002); h.closePath()
+          s.holes.push(h)
+        }
+        let g = new T.ExtrudeGeometry(s, { depth: 0.04, bevelEnabled: false, steps: ${steps} })
+        const pos = g.getAttribute('position')
+        for (let i = 0; i < pos.count; i++) pos.setX(i, pos.getX(i) + 0.2 * (pos.getZ(i) - 0.02))
+        pos.needsUpdate = true
+        ${extraMerge}
+        return new T.Mesh(g, new T.MeshStandardMaterial({ side: ${ds ? 'T.DoubleSide' : 'T.FrontSide'} }))
+      }`,
+      lodPolicy: 'auto',
+    })
+    expect(countBlocked(await tierScene(res, 'lod1'), shiftedRays)).toBe(0)
+    expect(countBlocked(await tierScene(res, 'lod2'), shiftedRays)).toBe(0)
+  }
+})
+
+test('LOD1 and LOD2 preserve 270/270 holes across merged staggered panels while keeping merged solid controls', async () => {
+  const res = await compileGeometryScript({
+    code: `export function build({ THREE: T, lib }) {
+      const make = () => {
+        const s = new T.Shape()
+        s.moveTo(-1.2, 0); s.lineTo(1.2, 0); s.lineTo(1.2, 1); s.lineTo(-1.2, 1); s.closePath()
+        const big = new T.Path()
+        big.moveTo(-0.76, 0.3); big.lineTo(-0.36, 0.3); big.lineTo(-0.36, 0.7); big.lineTo(-0.76, 0.7); big.closePath()
+        s.holes.push(big)
+        for (let i = 0; i < 15; i++) for (let j = 0; j < 9; j++) {
+          const cx = 0.19 + i * 0.065, cy = 0.14 + j * 0.09, r = 0.006
+          const h = new T.Path()
+          h.moveTo(cx - r, cy - r); h.lineTo(cx + r, cy - r); h.lineTo(cx + r, cy + r); h.lineTo(cx - r, cy + r); h.closePath()
+          s.holes.push(h)
+        }
+        return new T.ExtrudeGeometry(s, { depth: 0.06, bevelEnabled: false, steps: 2 })
+      }
+      const g = lib.BufferGeometryUtils.mergeGeometries([make(), make().translate(0.03, 0, 0.5)])
+      return new T.Mesh(g, new T.MeshStandardMaterial())
+    }`,
+    lodPolicy: 'auto',
+  })
+  const obDir = new Vector3(0.03, 0, 0.5).normalize()
+  const localRaysF: [Vector3, Vector3][] = []
+  const localRaysB: [Vector3, Vector3][] = []
+  const obRays: [Vector3, Vector3][] = []
+  for (let i = 0; i < 15; i++) {
+    for (let j = 0; j < 9; j++) {
+      const cx = 0.19 + i * 0.065,
+        cy = 0.14 + j * 0.09
+      localRaysF.push([new Vector3(cx - 0.015, cy, -0.35), new Vector3(0, 0, 1)])
+      localRaysB.push([new Vector3(cx + 0.015, cy, 0.15), new Vector3(0, 0, 1)])
+      obRays.push([new Vector3(cx - 0.015, cy, -0.25).addScaledVector(obDir, -0.2), obDir])
+    }
+  }
+  const countWithin = (scene: Object3D, rays: readonly [Vector3, Vector3][], far: number) =>
+    rays.filter(([o, d]) => new Raycaster(o, d, 0, far).intersectObject(scene, true).length > 0)
+      .length
+  for (const tier of ['lod1', 'lod2'] as const) {
+    const s = await tierScene(res, tier)
+    expect(countWithin(s, localRaysF, 0.2)).toBe(0)
+    expect(countWithin(s, localRaysB, 0.2)).toBe(0)
+    expect(countBlocked(s, obRays)).toBe(0)
+  }
+
+  const mergedMolding = await compileGeometryScript({
+    code: `export function build({ THREE: T, lib }) {
+      const panel = new T.BoxGeometry(2.4, 1, 0.06, 3, 3, 3)
+      const s = new T.Shape(); s.moveTo(-1.1, -0.4); s.lineTo(1.1, -0.4); s.lineTo(1.1, 0.4); s.lineTo(-1.1, 0.4); s.closePath()
+      const h = new T.Path(); h.moveTo(-1.0, -0.3); h.lineTo(1.0, -0.3); h.lineTo(1.0, 0.3); h.lineTo(-1.0, 0.3); h.closePath()
+      s.holes.push(h)
+      const frame = new T.ExtrudeGeometry(s, { depth: 0.02, bevelEnabled: false }).translate(0, 0, 0.03)
+      return new T.Mesh(lib.BufferGeometryUtils.mergeGeometries([panel, frame].map(g => g.index ? g.toNonIndexed() : g)), new T.MeshStandardMaterial())
+    }`,
+    lodPolicy: 'auto',
+  })
+  expect(mergedMolding.manifest.lods?.lod2.kind).toBe('mesh')
+
+  const mergedCol = await compileGeometryScript({
+    code: `export function build({ THREE: T, lib }) {
+      const base = new T.CylinderGeometry(0.32, 0.36, 0.28, 48, 4).translate(0, 0.14, 0)
+      const torus = new T.TorusGeometry(0.3, 0.06, 20, 48).rotateX(Math.PI / 2).translate(0, 0.28, 0)
+      const shaft = new T.CylinderGeometry(0.22, 0.26, 2.5, 48, 18).translate(0, 1.53, 0)
+      const cap = new T.CylinderGeometry(0.36, 0.23, 0.28, 48, 6).translate(0, 2.92, 0)
+      const parts = [base, torus, shaft, cap].map(g => g.toNonIndexed())
+      return new T.Mesh(lib.BufferGeometryUtils.mergeGeometries(parts), new T.MeshStandardMaterial())
+    }`,
+    lodPolicy: 'auto',
+  })
+  expect(mergedCol.manifest.lods?.lod2.kind).toBe('mesh')
+})
