@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process'
 import {
   chmod,
   cp,
@@ -14,6 +13,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { fileSha256 } from '../src/runtime-download.js'
 import { createRuntimeArchive } from '../src/tar.js'
+import { bundleServices } from './bundle-services.js'
 
 const packageDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const repositoryRoot = path.resolve(packageDirectory, '../..')
@@ -65,15 +65,20 @@ const archiveFile = path.join(buildDirectory, archiveName)
 const assetUrl = `${releaseAssetBaseUrl}/@pascal-app/cli@${packageJson.version}/${archiveName}`
 
 await chmod(path.join(packageDirectory, 'dist/bin/pascal.js'), 0o755)
-await bundleMcpServer(
-  path.join(packageDirectory, 'dist/services/pascal-mcp.mjs'),
-  packageJson.version,
-)
-await bundleMcpServer(
-  path.join(packageDirectory, 'dist/services/geometry-script-worker.js'),
-  packageJson.version,
-  'packages/mcp/src/tools/geometry-script-worker.ts',
-)
+const serviceFiles = await bundleServices({
+  services: [
+    {
+      source: path.join(repositoryRoot, 'packages/mcp/src/bin/pascal-mcp.ts'),
+      fileName: 'pascal-mcp.mjs',
+    },
+    {
+      source: path.join(repositoryRoot, 'packages/mcp/src/tools/geometry-script-worker.ts'),
+      fileName: 'geometry-script-worker.js',
+    },
+  ],
+  outputDirectory: path.join(packageDirectory, 'dist/services'),
+  version: packageJson.version,
+})
 await assertFile(path.join(standaloneAppDirectory, 'server.js'))
 await rm(outputDirectory, { recursive: true, force: true })
 await mkdir(path.dirname(outputDirectory), { recursive: true })
@@ -121,48 +126,17 @@ await writeFile(
   )}\n`,
 )
 
+console.log(
+  `Bundled the MCP services as ${serviceFiles.length} files (${formatMegabytes(
+    serviceFiles.reduce((total, file) => total + file.bytes, 0),
+  )} MB)`,
+)
 console.log(`Staged Pascal web runtime ${packageJson.version} at ${outputDirectory}`)
 console.log(
   `Archived ${archive.entryCount} entries to ${archiveFile} (${formatMegabytes(archive.size)} MB)`,
 )
 console.log(`Digest ${sha256}`)
 console.log(`Release asset ${assetUrl}`)
-
-async function bundleMcpServer(
-  output: string,
-  version: string,
-  entry = 'packages/mcp/src/bin/pascal-mcp.ts',
-): Promise<void> {
-  await mkdir(path.dirname(output), { recursive: true })
-  const child = spawn(
-    process.execPath,
-    [
-      'build',
-      path.join(repositoryRoot, entry),
-      '--outfile',
-      output,
-      '--target',
-      'node',
-      '--format',
-      'esm',
-      // Whitespace only: the program stays the same token for token, so function and class
-      // names stay as written for stack traces and for code that reads them.
-      '--minify-whitespace',
-      '--define',
-      `process.env.PASCAL_MCP_VERSION=${JSON.stringify(version)}`,
-    ],
-    { stdio: ['ignore', 'ignore', 'pipe'] },
-  )
-  const stderr: Buffer[] = []
-  child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk))
-  const exitCode = await new Promise<number>((resolve, reject) => {
-    child.once('error', reject)
-    child.once('exit', (code) => resolve(code ?? 1))
-  })
-  if (exitCode !== 0) {
-    throw new Error(`Unable to bundle the Pascal MCP server: ${Buffer.concat(stderr).toString()}`)
-  }
-}
 
 async function assertFile(filePath: string): Promise<void> {
   try {
