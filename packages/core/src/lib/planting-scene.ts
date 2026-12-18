@@ -16,7 +16,7 @@ import {
   plantingContains,
   plantingEdgeDistance,
 } from './planting-outline'
-import type { PlantingAccept } from './planting-scatter'
+import { type PlantingAccept, plantingClearance } from './planting-scatter'
 import { isSiteFlatwork } from './site-flatwork'
 import { levelLocalToWorldXZ } from './terrain-support-query'
 
@@ -168,8 +168,13 @@ export function plantingBedInputs(
 ): unknown[] {
   if (!site) return [null]
   const bounds = plantingBounds(node.outline ?? plantingAreaOutline(node.area ?? 0, node.center))
-  // Room for the organic edge and the widest crown, which keeps clear of an obstacle.
-  const reach = 1 + 1.5 * Math.max(0, ...node.plants.map((plant) => plant.spread))
+  // Room for the organic edge and the widest clearance a plant keeps from an obstacle.
+  const reach =
+    1 +
+    Math.max(
+      0,
+      ...node.plants.map((plant) => Math.max(1.5 * plant.spread, plantingClearance(plant))),
+    )
   const near = (other: Bounds) =>
     other.minX <= bounds.maxX + reach &&
     other.maxX >= bounds.minX - reach &&

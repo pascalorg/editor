@@ -9,6 +9,7 @@ import {
   PlantingSpecies,
   planPlanting,
   plantingArea,
+  plantingBedInputs,
   plantingCentroid,
   plantingContains,
   plantingEdgeDistance,
@@ -549,5 +550,21 @@ describe('planting meshes and budget', () => {
     expect(plan.placements.length).toBeLessThanOrEqual(PLANTING_LIMITS.maxPlants)
     expect(plan.estimate.triangles).toBeLessThanOrEqual(PLANTING_MAX_TRIANGLES)
     expect(plan.area).toBeCloseTo(2500, 6)
+  })
+})
+
+describe('planting scene inputs', () => {
+  test('a bed reads every obstacle its widest crown clearance can reach', () => {
+    // Clearance is max(spacing / 2, crown): a narrow, widely spaced plant keeps 2 m clear.
+    const node = bed({
+      plants: [PlantingSpecies.parse({ spread: 0.2, spacing: 4, share: 1, layer: 'mid' })],
+    })
+    const part = (minX: number) => ({
+      bounds: { minX, maxX: minX + 1, minZ: -1, maxZ: 1 },
+      json: `obstacle-${minX}`,
+    })
+    // Bed bounds end at x = 5; a plant on that edge refuses anything within 2 m of it.
+    const inputs = plantingBedInputs(node, { terrain: null, parts: [part(6.8), part(60)] })
+    expect(inputs[1]).toBe('obstacle-6.8')
   })
 })

@@ -654,6 +654,7 @@ export {
 export {
   type PlantingAccept,
   type PlantingPlacement,
+  plantingClearance,
   plantingSeenDepth,
   scatterPlanting,
 } from './lib/planting-scatter'
