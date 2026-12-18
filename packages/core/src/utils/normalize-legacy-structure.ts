@@ -14,6 +14,17 @@ export function normalizeLegacyStructure(source: Record<string, unknown>): Recor
     }
   }
   for (const [id, node] of Object.entries(nodes)) {
+    // Linked floors were originally stored with a bare id. Reconciliation reads
+    // the reference before the level is parsed, including on the viewer path.
+    if (node?.type === 'level' && typeof node.instanceOf?.prototypeLevelId === 'string') {
+      const { prototypeLevelId, ...link } = node.instanceOf
+      nodes[id] = {
+        ...node,
+        instanceOf: { ...link, prototype: link.prototype ?? { target: prototypeLevelId } },
+      }
+      changed = true
+      continue
+    }
     // Door/window normalization parses defaults before structural migration.
     // Retain absence here so old openings cannot look like newly created ones.
     if (
