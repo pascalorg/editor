@@ -30750,6 +30750,56 @@ msgstr "Un'aiuola naturale di piante a strati, con terra o pacciamatura e bordur
 msgid "node.planting.label"
 msgstr "Aiuola"
 
+# Source-Hash: 8832567db9e8720f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Cottage"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.mix.cottage"
+msgstr "Cottage"
+
+# Source-Hash: e230df6786a713e8
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Formal"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.mix.formal"
+msgstr "Formale"
+
+# Source-Hash: 142bcb2841f423c5
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Mediterranean"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.mix.mediterranean"
+msgstr "Mediterraneo"
+
+# Source-Hash: 923a8603ed720df9
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Prairie"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.mix.prairie"
+msgstr "Prateria"
+
+# Source-Hash: 12574264459c045b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Shade"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.mix.shade"
+msgstr "Ombra"
+
 # Source-Hash: 4d58f6ce90b44de9
 # Review: required
 # AI-Provider: claude-code
@@ -30759,6 +30809,26 @@ msgstr "Aiuola"
 #, fuzzy
 msgid "node.planting.plants.add"
 msgstr "Aggiungi pianta"
+
+# Source-Hash: 3693a7618ae9add7
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Add from library"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.addFromLibrary"
+msgstr "Aggiungi dalla libreria"
+
+# Source-Hash: c23fafeb7c5f92b1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: " · {count, plural, one {# plant} other {# plants}}"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.count"
+msgstr " · {count, plural, one {# pianta} many {# piante} other {# piante}}"
 
 # Source-Hash: 7f0aeaa21a4db5dd
 # Review: required
@@ -30910,6 +30980,26 @@ msgstr "Centro"
 msgid "node.planting.plants.leafColour"
 msgstr "Colore delle foglie"
 
+# Source-Hash: 42d8da76e463894f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Use a mix"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.mix"
+msgstr "Usa un mix"
+
+# Source-Hash: 6cc5df35f0338e23
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Name"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.name"
+msgstr "Nome"
+
 # Source-Hash: e29c1c7319695de8
 # Review: required
 # AI-Provider: claude-code
@@ -30969,6 +31059,206 @@ msgstr "Ampiezza"
 #, fuzzy
 msgid "node.planting.plants.title"
 msgstr "Piante"
+
+# Source-Hash: 5ad060bddcad5fb3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "{count, plural, one {# plant} other {# plants}} in this bed"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.total"
+msgstr "{count, plural, one {# pianta} many {# piante} other {# piante}} in questa aiuola"
+
+# Source-Hash: 27910d800eee79c7
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Unnamed"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.unnamed"
+msgstr "Senza nome"
+
+# Source-Hash: b701801b1de7c247
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Blue fescue"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.blueFescue"
+msgstr "Festuca azzurra"
+
+# Source-Hash: 9aa3471480f2e098
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Box ball"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.box"
+msgstr "Bosso a palla"
+
+# Source-Hash: ad1aeac83ed7ae24
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Catmint"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.catmint"
+msgstr "Nepeta"
+
+# Source-Hash: e2de7883ab695c24
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Coneflower"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.coneflower"
+msgstr "Echinacea"
+
+# Source-Hash: 7736cd0892c76ae6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Fern"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.fern"
+msgstr "Felce"
+
+# Source-Hash: 9ca8873db091d547
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Fountain grass"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.fountainGrass"
+msgstr "Penniseto"
+
+# Source-Hash: 5db9041c35875228
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Foxglove"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.foxglove"
+msgstr "Digitale"
+
+# Source-Hash: 4598653602e49007
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Hardy geranium"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.geranium"
+msgstr "Geranio perenne"
+
+# Source-Hash: 26a000698da19ac9
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Hosta"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.hosta"
+msgstr "Hosta"
+
+# Source-Hash: b2d86673a410ac0b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Hydrangea"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.hydrangea"
+msgstr "Ortensia"
+
+# Source-Hash: bf807fc549de866c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Lavender"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.lavender"
+msgstr "Lavanda"
+
+# Source-Hash: 2ab4a84f2d870002
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Periwinkle"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.periwinkle"
+msgstr "Pervinca"
+
+# Source-Hash: 9de1b3903817caba
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Feather reed grass"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.reedGrass"
+msgstr "Calamagrostis"
+
+# Source-Hash: a41b8e067be6ece6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Shrub rose"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.rose"
+msgstr "Rosa arbustiva"
+
+# Source-Hash: 9a858ed4871ce7e6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Rosemary"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.rosemary"
+msgstr "Rosmarino"
+
+# Source-Hash: 29e0c43f51d7ce90
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Black-eyed Susan"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.rudbeckia"
+msgstr "Rudbeckia"
+
+# Source-Hash: 2447b093830271c8
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Salvia"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.salvia"
+msgstr "Salvia"
+
+# Source-Hash: 476662c2577ef106
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Creeping thyme"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.thyme"
+msgstr "Timo serpillo"
 
 # Source-Hash: 0efe82436b915f6d
 # Review: required

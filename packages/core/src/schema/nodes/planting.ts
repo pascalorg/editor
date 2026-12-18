@@ -14,6 +14,8 @@ const Point = z.tuple([coordinate, coordinate])
 const Color = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Use a six-digit hex colour, such as #7f957a.')
 
 export const PlantingSpecies = z.object({
+  /** What the owner calls it, such as Lavender; the look comes from the fields below. */
+  name: z.string().trim().min(1).max(60).optional(),
   habit: z.enum(['mound', 'ball', 'spike', 'tuft', 'carpet']).default('mound'),
   height: z
     .number()

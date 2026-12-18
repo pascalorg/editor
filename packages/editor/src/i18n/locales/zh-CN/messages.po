@@ -30958,6 +30958,56 @@ msgstr "分层植物组成的自然种植床，铺土壤或覆盖物，可选镶
 msgid "node.planting.label"
 msgstr "种植床"
 
+# Source-Hash: 8832567db9e8720f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Cottage"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.mix.cottage"
+msgstr "村舍花园"
+
+# Source-Hash: e230df6786a713e8
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Formal"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.mix.formal"
+msgstr "规整式"
+
+# Source-Hash: 142bcb2841f423c5
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Mediterranean"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.mix.mediterranean"
+msgstr "地中海"
+
+# Source-Hash: 923a8603ed720df9
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Prairie"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.mix.prairie"
+msgstr "草原"
+
+# Source-Hash: 12574264459c045b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Shade"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.mix.shade"
+msgstr "耐阴"
+
 # Source-Hash: 4d58f6ce90b44de9
 # Review: required
 # AI-Provider: anthropic
@@ -30968,6 +31018,26 @@ msgstr "种植床"
 #, fuzzy
 msgid "node.planting.plants.add"
 msgstr "添加植物"
+
+# Source-Hash: 3693a7618ae9add7
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Add from library"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.addFromLibrary"
+msgstr "从库中添加"
+
+# Source-Hash: c23fafeb7c5f92b1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: " · {count, plural, one {# plant} other {# plants}}"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.count"
+msgstr " · {count, plural, other {# 株}}"
 
 # Source-Hash: 7f0aeaa21a4db5dd
 # Review: required
@@ -31134,6 +31204,26 @@ msgstr "中层"
 msgid "node.planting.plants.leafColour"
 msgstr "叶色"
 
+# Source-Hash: 42d8da76e463894f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Use a mix"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.mix"
+msgstr "使用组合"
+
+# Source-Hash: 6cc5df35f0338e23
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Name"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.name"
+msgstr "名称"
+
 # Source-Hash: e29c1c7319695de8
 # Review: required
 # AI-Provider: anthropic
@@ -31199,6 +31289,206 @@ msgstr "冠幅"
 #, fuzzy
 msgid "node.planting.plants.title"
 msgstr "植物"
+
+# Source-Hash: 5ad060bddcad5fb3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "{count, plural, one {# plant} other {# plants}} in this bed"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.total"
+msgstr "此花坛中有 {count, plural, other {# 株}}植物"
+
+# Source-Hash: 27910d800eee79c7
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Unnamed"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.unnamed"
+msgstr "未命名"
+
+# Source-Hash: b701801b1de7c247
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Blue fescue"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.blueFescue"
+msgstr "蓝羊茅"
+
+# Source-Hash: 9aa3471480f2e098
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Box ball"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.box"
+msgstr "黄杨球"
+
+# Source-Hash: ad1aeac83ed7ae24
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Catmint"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.catmint"
+msgstr "荆芥"
+
+# Source-Hash: e2de7883ab695c24
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Coneflower"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.coneflower"
+msgstr "松果菊"
+
+# Source-Hash: 7736cd0892c76ae6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Fern"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.fern"
+msgstr "蕨类"
+
+# Source-Hash: 9ca8873db091d547
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Fountain grass"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.fountainGrass"
+msgstr "狼尾草"
+
+# Source-Hash: 5db9041c35875228
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Foxglove"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.foxglove"
+msgstr "毛地黄"
+
+# Source-Hash: 4598653602e49007
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Hardy geranium"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.geranium"
+msgstr "耐寒老鹳草"
+
+# Source-Hash: 26a000698da19ac9
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Hosta"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.hosta"
+msgstr "玉簪"
+
+# Source-Hash: b2d86673a410ac0b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Hydrangea"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.hydrangea"
+msgstr "绣球花"
+
+# Source-Hash: bf807fc549de866c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Lavender"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.lavender"
+msgstr "薰衣草"
+
+# Source-Hash: 2ab4a84f2d870002
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Periwinkle"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.periwinkle"
+msgstr "蔓长春花"
+
+# Source-Hash: 9de1b3903817caba
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Feather reed grass"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.reedGrass"
+msgstr "拂子茅"
+
+# Source-Hash: a41b8e067be6ece6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Shrub rose"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.rose"
+msgstr "灌木月季"
+
+# Source-Hash: 9a858ed4871ce7e6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Rosemary"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.rosemary"
+msgstr "迷迭香"
+
+# Source-Hash: 29e0c43f51d7ce90
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Black-eyed Susan"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.rudbeckia"
+msgstr "黑心金光菊"
+
+# Source-Hash: 2447b093830271c8
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Salvia"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.salvia"
+msgstr "鼠尾草"
+
+# Source-Hash: 476662c2577ef106
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Creeping thyme"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.preset.thyme"
+msgstr "匍匐百里香"
 
 # Source-Hash: 0efe82436b915f6d
 # Review: required

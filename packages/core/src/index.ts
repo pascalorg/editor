@@ -642,6 +642,16 @@ export {
   plantingSimple,
 } from './lib/planting-outline'
 export {
+  PLANTING_MIX_IDS,
+  PLANTING_MIXES,
+  PLANTING_PRESET_IDS,
+  PLANTING_PRESETS,
+  type PlantingMixId,
+  type PlantingPresetId,
+  plantingMix,
+  plantingPreset,
+} from './lib/planting-presets'
+export {
   type PlantingAccept,
   type PlantingPlacement,
   plantingSeenDepth,

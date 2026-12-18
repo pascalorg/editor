@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { PLANTING_MIX_IDS, PLANTING_PRESET_IDS } from '../lib/planting-presets'
 import { PLANTING_LIMITS } from '../schema/nodes/planting-limits'
 import { measurement } from './measurement'
 import { NodeId } from './node-id'
@@ -14,7 +15,7 @@ export const addPlantingTool = {
   name: 'add_planting',
   title: 'Add or change a planting bed',
   description:
-    'Add a layered planting bed on Site ground, or change one by plantingId; returns area, actual plant counts by habit and layer, cover and mesh counts. Give an outline or an area around a center, in Site metres (buildingId converts from that building’s plan frame). The seen side is +Z. Defaults mix evergreen structure and airy grass behind violet spikes and white flowers, with a low sage-green edge. The organic outline preserves area; seed fixes the layout. Plants clear building footprints, paved paths and ground steps. Ground reads the Site surface and ground-storey slabs, including their holes. Stores one compact node, never a node per plant. Refuses before generating: invalid fields (invalid_input), neither or both outline and area (planting_outline_required), a crossed, repeated, degenerate or oversized outline (planting_invalid_outline: 0.25–2500 m², at most 200 m across), unreasonable density (planting_budget_exceeded: area times share-weighted inverse spacing squared over 40000). Refuses when no plants fit (planting_empty), or the bed, Site or building is missing, ambiguous or in a different Site. A tipped building cannot supply its plan frame (planting_transform_unsupported). Geometry is thinned to the per-bed cap; counts describe the retained scatter, not requested quantities.',
+    'Add a layered planting bed on Site ground, or change one by plantingId; returns area, actual plant counts by species, habit and layer, cover and mesh counts. Give an outline or an area around a center, in Site metres (buildingId converts from that building’s plan frame). The seen side is +Z. Defaults mix evergreen structure and airy grass behind violet spikes and white flowers, with a low sage-green edge. The organic outline preserves area; seed fixes the layout. Plants clear building footprints, paved paths and ground steps. Ground reads the Site surface and ground-storey slabs, including their holes. Stores one compact node, never a node per plant. Refuses before generating: invalid fields (invalid_input), neither or both outline and area (planting_outline_required), a crossed, repeated, degenerate or oversized outline (planting_invalid_outline: 0.25–2500 m², at most 200 m across), unreasonable density (planting_budget_exceeded: area times share-weighted inverse spacing squared over 40000). Refuses when no plants fit (planting_empty), or the bed, Site or building is missing, ambiguous or in a different Site. A tipped building cannot supply its plan frame (planting_transform_unsupported). Geometry is thinned to the per-bed cap; counts describe the retained scatter, not requested quantities.',
   input: {
     plantingId: NodeId.optional().describe(
       'A planting bed to change; omit to add. Only supplied fields change.',
@@ -43,6 +44,19 @@ export const addPlantingTool = {
     plants: z
       .array(
         z.strictObject({
+          preset: z
+            .enum(PLANTING_PRESET_IDS)
+            .optional()
+            .describe(
+              'A familiar plant to start from, with its name, habit, sizes, layer and colours; any other field given here overrides it.',
+            ),
+          name: z
+            .string()
+            .trim()
+            .min(1)
+            .max(60)
+            .optional()
+            .describe('What the plant is called, such as Lavender; shown in plant lists.'),
           habit: z
             .enum(['mound', 'ball', 'spike', 'tuft', 'carpet'])
             .optional()
@@ -87,6 +101,12 @@ export const addPlantingTool = {
       .optional()
       .describe(
         'One to eight species; omit for the gentle three-layer planting. On a change, replaces the species list.',
+      ),
+    mix: z
+      .enum(PLANTING_MIX_IDS)
+      .optional()
+      .describe(
+        'A whole-bed planting style: cottage, prairie, mediterranean, shade or formal. Sets the species list; not with plants.',
       ),
     pattern: z
       .enum(['drifts', 'mixed', 'rows'])

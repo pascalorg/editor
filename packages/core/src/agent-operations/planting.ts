@@ -9,10 +9,11 @@ import {
   plantingAreaOutline,
   plantingOutlineProblem,
 } from '../lib/planting-outline'
+import { plantingMix, plantingPreset } from '../lib/planting-presets'
 import { resolvePlantingAccept, resolvePlantingGround } from '../lib/planting-scene'
 import { levelLocalToWorldXZ } from '../lib/terrain-support-query'
 import { queryNodes } from '../runtime/node-queries'
-import { type BuildingNode, PlantingNode, type SiteNode } from '../schema'
+import { type BuildingNode, PlantingNode, type PlantingSpecies, type SiteNode } from '../schema'
 import { PLANTING_LIMITS } from '../schema/nodes/planting-limits'
 import type { AgentOperation, SceneNodes } from './types'
 
@@ -104,8 +105,24 @@ export const addPlanting: AgentOperation<Input> = (nodes, rawInput) => {
     )
   const site = requireSite(nodes, input.siteId ?? previous?.parentId ?? undefined)
   const building = requireBuilding(nodes, input.buildingId, site)
-  const { plantingId: _plantingId, siteId: _siteId, buildingId: _buildingId, ...fields } = input
-  const changed = { ...fields }
+  if (input.mix && input.plants) refuse('invalid_input', 'Give a mix or a plants list, not both.')
+  const {
+    plantingId: _plantingId,
+    siteId: _siteId,
+    buildingId: _buildingId,
+    mix,
+    plants,
+    ...fields
+  } = input
+  const changed: Omit<Input, 'plantingId' | 'siteId' | 'buildingId' | 'mix' | 'plants'> & {
+    plants?: PlantingSpecies[]
+  } = { ...fields }
+  if (mix) changed.plants = plantingMix(mix)
+  else if (plants)
+    changed.plants = plants.map(({ preset, ...own }) => ({
+      ...(preset ? plantingPreset(preset) : {}),
+      ...Object.fromEntries(Object.entries(own).filter(([, value]) => value !== undefined)),
+    })) as PlantingSpecies[]
   if (input.outline) {
     changed.outline = input.outline.map(([x, z]) => levelLocalToWorldXZ(building, x, z))
     changed.area = undefined

@@ -12539,8 +12539,36 @@ msgid "node.planting.label"
 msgstr "Planting bed"
 
 #: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.mix.cottage"
+msgstr "Cottage"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.mix.formal"
+msgstr "Formal"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.mix.mediterranean"
+msgstr "Mediterranean"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.mix.prairie"
+msgstr "Prairie"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.mix.shade"
+msgstr "Shade"
+
+#: packages/nodes/src/planting/plants-panel.tsx
 msgid "node.planting.plants.add"
 msgstr "Add plant"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.plants.addFromLibrary"
+msgstr "Add from library"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.plants.count"
+msgstr " · {count, plural, one {# plant} other {# plants}}"
 
 #: packages/nodes/src/planting/plants-panel.tsx
 msgid "node.planting.plants.flowerColour"
@@ -12603,6 +12631,14 @@ msgid "node.planting.plants.leafColour"
 msgstr "Leaf color"
 
 #: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.plants.mix"
+msgstr "Use a mix"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.plants.name"
+msgstr "Name"
+
+#: packages/nodes/src/planting/plants-panel.tsx
 msgid "node.planting.plants.plant"
 msgstr "Plant {number}"
 
@@ -12625,6 +12661,86 @@ msgstr "Spread"
 #: packages/nodes/src/planting/plants-panel.tsx
 msgid "node.planting.plants.title"
 msgstr "Plants"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.plants.total"
+msgstr "{count, plural, one {# plant} other {# plants}} in this bed"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.plants.unnamed"
+msgstr "Unnamed"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.blueFescue"
+msgstr "Blue fescue"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.box"
+msgstr "Box ball"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.catmint"
+msgstr "Catmint"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.coneflower"
+msgstr "Coneflower"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.fern"
+msgstr "Fern"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.fountainGrass"
+msgstr "Fountain grass"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.foxglove"
+msgstr "Foxglove"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.geranium"
+msgstr "Hardy geranium"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.hosta"
+msgstr "Hosta"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.hydrangea"
+msgstr "Hydrangea"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.lavender"
+msgstr "Lavender"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.periwinkle"
+msgstr "Periwinkle"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.reedGrass"
+msgstr "Feather reed grass"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.rose"
+msgstr "Shrub rose"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.rosemary"
+msgstr "Rosemary"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.rudbeckia"
+msgstr "Black-eyed Susan"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.salvia"
+msgstr "Salvia"
+
+#: packages/nodes/src/planting/plants-panel.tsx
+msgid "node.planting.preset.thyme"
+msgstr "Creeping thyme"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.proceduralItem.description"
