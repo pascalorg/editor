@@ -704,11 +704,20 @@ describe('shared plant shapes', () => {
       for (let i = 1; i < out.position.length; i += 3) y = Math.max(y, out.position[i]!)
       return y
     }
+    const sway = (seed: number, scale: number) => {
+      const out = plantWriter()
+      const at = { x: 0, y: 0, z: 0, species: 0, layer: species.layer, radius: 0, scale, seed }
+      writePlantCopy(out, species, at, 0, 1, 'summer', 'none')
+      return Math.max(...out.sway)
+    }
     // Both seeds use the same shared shape (seed % 3), but `shell` gives them 0.8 and 1.2 statures.
     const low = 3
     const tall = 0xffffff00
     expect(top(tall, 1) / top(low, 1)).toBeCloseTo(1.2 / 0.8, 1)
     // Spread scale widens a crown; it does not raise its top.
     expect(top(low, 1.15) / top(low, 0.85)).toBeCloseTo(1, 3)
+    // Wind moves what was drawn: sway follows the stature, not the spread.
+    expect(sway(tall, 1) / sway(low, 1)).toBeCloseTo(1.2 / 0.8, 1)
+    expect(sway(low, 1.15) / sway(low, 0.85)).toBeCloseTo(1, 3)
   })
 })

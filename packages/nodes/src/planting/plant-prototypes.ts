@@ -121,7 +121,8 @@ function copy(
     )
   }
   for (const u of from.uv) out.uv.push(u)
-  for (const sway of from.sway) out.sway.push(sway * widen)
+  // Sway grows with height above the root, so it follows the drawn height.
+  for (const sway of from.sway) out.sway.push(sway * rise)
   for (const index of from.index) out.index.push(base + index)
 }
 
