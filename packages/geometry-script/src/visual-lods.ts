@@ -3,7 +3,12 @@ import { MeshoptSimplifier } from 'meshoptimizer/simplifier'
 import * as THREE from 'three'
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { reducedPrimitive } from './primitive-geometry'
-import { drawRangeWindow, preservesMeshOpenings, proxyReuseReason } from './visual-lod-coverage'
+import { drawRangeWindow, proxyReuseReason } from './visual-lod-coverage'
+import {
+  enforceStitchedOpenings,
+  type MidOpeningEntry,
+  preservesMeshOpenings,
+} from './visual-lod-openings'
 
 export { drawRangeWindow }
 
@@ -534,8 +539,13 @@ export async function makeVisualCandidates(
   fraction?: number,
 ): Promise<(Candidate | null)[]> {
   const mid = new THREE.Group()
+  const midEntries: MidOpeningEntry[] = []
   const slots = new Set<string>()
   const pieces: { box: THREE.Box3; material: THREE.Material; mesh: THREE.Mesh }[] = []
+  const boxOf = (geo: THREE.BufferGeometry) => {
+    geo.computeBoundingBox()
+    return geo.boundingBox!
+  }
   await MeshoptSimplifier.ready
   const simplifiedCache = new Map<THREE.BufferGeometry, THREE.BufferGeometry>()
   const materialCopies = new Map<THREE.Material, THREE.Material>()
@@ -593,17 +603,11 @@ export async function makeVisualCandidates(
       copy.matrix.copy(mesh.matrixWorld)
       copy.matrixWorldNeedsUpdate = true
       mid.add(copy)
+      midEntries.push({ mesh, source, copy })
       slots.add(material.name.replace(/^slot_/, ''))
       if (instanced.isInstancedMesh && instanced.count <= 0) continue
       if (instanced.isInstancedMesh && instanced.count > 1 && instanced.count <= 256) {
-        let baseBox: THREE.Box3
-        if (isRestrictedDrawRange) {
-          g.computeBoundingBox()
-          baseBox = g.boundingBox!
-        } else {
-          source.computeBoundingBox()
-          baseBox = source.boundingBox!
-        }
+        const baseBox = boxOf(isRestrictedDrawRange ? g : source)
         const instMatrix = new THREE.Matrix4()
         for (let k = 0; k < instanced.count; k++) {
           instanced.getMatrixAt(k, instMatrix)
@@ -618,17 +622,9 @@ export async function makeVisualCandidates(
         }
         continue
       }
-      let box: THREE.Box3
-      if (instanced.isInstancedMesh) {
-        instanced.computeBoundingBox()
-        box = instanced.boundingBox!
-      } else if (isRestrictedDrawRange) {
-        g.computeBoundingBox()
-        box = g.boundingBox!
-      } else {
-        source.computeBoundingBox()
-        box = source.boundingBox!
-      }
+      const box = instanced.isInstancedMesh
+        ? boxOf(instanced as unknown as THREE.BufferGeometry)
+        : boxOf(isRestrictedDrawRange ? g : source)
       const pieceMesh =
         source === mesh.geometry
           ? mesh
@@ -645,6 +641,7 @@ export async function makeVisualCandidates(
       })
     }
   }
+  enforceStitchedOpenings(midEntries)
   const size = bounds.getSize(new THREE.Vector3())
   if (!pieces.length) return []
   if (Math.max(size.x, size.y, size.z) < 0.25) return [{ root: mid, slots: [...slots] }, null]

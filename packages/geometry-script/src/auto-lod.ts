@@ -2,7 +2,7 @@ import { MeshoptSimplifier } from 'meshoptimizer/simplifier'
 import * as THREE from 'three'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { assetMeshes, remapVertices } from './auto-uv'
-import { preservesMeshOpenings } from './visual-lod-coverage'
+import { preservesMeshOpenings, preservesStitchedOpenings } from './visual-lod-openings'
 import { encodeVisualLods } from './visual-lods'
 
 export type LodPolicy = 'auto' | 'preserve_thin'
@@ -115,6 +115,7 @@ function* progressiveCandidates(meshes: THREE.Mesh[], bounds: THREE.Box3, far: b
   }
   for (const step of steps) {
     const root = new THREE.Group()
+    const copies: THREE.Mesh[] = []
     let preserved = true
     for (const [i, mesh] of meshes.entries()) {
       const geometry = simplify[i]!(step)
@@ -129,8 +130,10 @@ function* progressiveCandidates(meshes: THREE.Mesh[], bounds: THREE.Box3, far: b
         preserved = false
         break
       }
+      copies.push(copy)
       root.add(copy)
     }
+    if (preserved && !far && !preservesStitchedOpenings(meshes, copies)) preserved = false
     if (!preserved) continue
     const box = new THREE.Box3().setFromObject(root)
     if (

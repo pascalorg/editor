@@ -2,9 +2,6 @@ import * as THREE from 'three'
 import { getCachedTopology, type MeshTopology } from './visual-lod-topology'
 
 const PHI = 0.6180339887498949
-const _pt = new THREE.Vector3()
-const _instance = new THREE.Matrix4()
-const _world = new THREE.Matrix4()
 
 export function collectFeatureScanCoords(
   coverMeshes: readonly THREE.Mesh[],
@@ -24,6 +21,9 @@ export function collectFeatureScanCoords(
   const featU: number[] = []
   const featV: number[] = []
   const eps = 1e-4
+  const pt = new THREE.Vector3()
+  const instance = new THREE.Matrix4()
+  const world = new THREE.Matrix4()
   for (const mesh of coverMeshes) {
     const topo = getCachedTopology(mesh.geometry, topoCache)
     if (!topo.featureVertexIds.length) continue
@@ -31,32 +31,32 @@ export function collectFeatureScanCoords(
     const instances = instanced.isInstancedMesh ? instanced.count : 1
     for (let k = 0; k < instances; k++) {
       if (instanced.isInstancedMesh) {
-        instanced.getMatrixAt(k, _instance)
-        _world.multiplyMatrices(mesh.matrixWorld, _instance)
+        instanced.getMatrixAt(k, instance)
+        world.multiplyMatrices(mesh.matrixWorld, instance)
       } else {
-        _world.copy(mesh.matrixWorld)
+        world.copy(mesh.matrixWorld)
       }
       for (let i = 0; i < topo.featureVertexIds.length; i++) {
         const vi = topo.featureVertexIds[i]!
-        _pt.set(topo.coords[3 * vi]!, topo.coords[3 * vi + 1]!, topo.coords[3 * vi + 2]!)
-        _pt.applyMatrix4(_world)
+        pt.set(topo.coords[3 * vi]!, topo.coords[3 * vi + 1]!, topo.coords[3 * vi + 2]!)
+        pt.applyMatrix4(world)
         if (
           clipBox &&
-          (_pt.x < clipBox.min.x - eps ||
-            _pt.x > clipBox.max.x + eps ||
-            _pt.y < clipBox.min.y - eps ||
-            _pt.y > clipBox.max.y + eps ||
-            _pt.z < clipBox.min.z - eps ||
-            _pt.z > clipBox.max.z + eps)
+          (pt.x < clipBox.min.x - eps ||
+            pt.x > clipBox.max.x + eps ||
+            pt.y < clipBox.min.y - eps ||
+            pt.y > clipBox.max.y + eps ||
+            pt.z < clipBox.min.z - eps ||
+            pt.z > clipBox.max.z + eps)
         ) {
           continue
         }
         if (padN < Infinity) {
-          const n = _pt.dot(nAxis)
+          const n = pt.dot(nAxis)
           if (n < minN - padN || n > maxN + padN) continue
         }
-        const u = _pt.dot(uAxis)
-        const v = _pt.dot(vAxis)
+        const u = pt.dot(uAxis)
+        const v = pt.dot(vAxis)
         if (u < minU - eps || u > maxU + eps || v < minV - eps || v > maxV + eps) continue
         featU.push(Math.min(maxU, Math.max(minU, u)))
         featV.push(Math.min(maxV, Math.max(minV, v)))
@@ -472,12 +472,12 @@ export function faceOpeningSealedRatio(
     const r = find(g.id)
     let tot = compTotals.get(r)
     if (!tot) {
-      tot = { open: 0, sealed: 0, enclosed: false }
+      tot = { open: 0, sealed: 0, enclosed: true }
       compTotals.set(r, tot)
     }
     tot.open += g.open
     tot.sealed += g.sealed
-    if (g.enclosed) tot.enclosed = true
+    if (!g.enclosed) tot.enclosed = false
   }
 
   let sealedCompCount = 0

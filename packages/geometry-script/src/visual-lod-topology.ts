@@ -46,6 +46,7 @@ export type MeshTopology = {
   nonManifoldEdges: number
   totalArea: number
   diag: number
+  boundaryEdgeCount: number
   components: MeshComponent[]
   dedupTris: Int32Array
   triComp: Int32Array
@@ -61,6 +62,7 @@ const EMPTY_TOPOLOGY: MeshTopology = {
   nonManifoldEdges: 0,
   totalArea: 0,
   diag: 1,
+  boundaryEdgeCount: 0,
   components: [],
   dedupTris: new Int32Array(0),
   triComp: new Int32Array(0),
@@ -430,6 +432,7 @@ export function extractMeshTopology(
     nonManifoldEdges,
     totalArea,
     diag,
+    boundaryEdgeCount: bEdges.length,
     components,
     dedupTris: Int32Array.from(dedupTrisList),
     triComp,

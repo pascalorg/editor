@@ -1,15 +1,6 @@
 import * as THREE from 'three'
 import { drawRangeWindow } from './visual-lod-topology'
 
-const _a = new THREE.Vector3()
-const _b = new THREE.Vector3()
-const _c = new THREE.Vector3()
-const _ab = new THREE.Vector3()
-const _ac = new THREE.Vector3()
-const _cross = new THREE.Vector3()
-const _instance = new THREE.Matrix4()
-const _world = new THREE.Matrix4()
-
 export type TriVisitor = (
   a: THREE.Vector3,
   b: THREE.Vector3,
@@ -40,20 +31,28 @@ export function triangleOverlapsBox(
   )
 }
 
-export function forEachLocalDrawnTriangle(mesh: THREE.Mesh, visit: TriVisitor) {
-  const geometry = mesh.geometry
+export function forEachLocalDrawnTriangle(
+  mesh: THREE.Mesh | THREE.BufferGeometry,
+  visit: TriVisitor,
+) {
+  const geometry = (mesh as THREE.Mesh).isMesh
+    ? (mesh as THREE.Mesh).geometry
+    : (mesh as THREE.BufferGeometry)
   const position = geometry.getAttribute('position')
   if (!position) return
   const index = geometry.index
   const { start, end } = drawRangeWindow(geometry)
+  const a = new THREE.Vector3()
+  const b = new THREE.Vector3()
+  const c = new THREE.Vector3()
   for (let i = start; i + 2 < end; i += 3) {
     const i0 = index ? index.getX(i) : i
     const i1 = index ? index.getX(i + 1) : i + 1
     const i2 = index ? index.getX(i + 2) : i + 2
-    _a.fromBufferAttribute(position, i0)
-    _b.fromBufferAttribute(position, i1)
-    _c.fromBufferAttribute(position, i2)
-    if (visit(_a, _b, _c)) return
+    a.fromBufferAttribute(position, i0)
+    b.fromBufferAttribute(position, i1)
+    c.fromBufferAttribute(position, i2)
+    if (visit(a, b, c)) return
   }
 }
 
@@ -66,76 +65,117 @@ export function forEachTransformedDrawnTriangle(
   if (!position) return
   const index = geometry.index
   const { start, end } = drawRangeWindow(geometry)
+  const a = new THREE.Vector3()
+  const b = new THREE.Vector3()
+  const c = new THREE.Vector3()
   for (let i = start; i + 2 < end; i += 3) {
     const i0 = index ? index.getX(i) : i
     const i1 = index ? index.getX(i + 1) : i + 1
     const i2 = index ? index.getX(i + 2) : i + 2
-    _a.fromBufferAttribute(position, i0).applyMatrix4(matrix)
-    _b.fromBufferAttribute(position, i1).applyMatrix4(matrix)
-    _c.fromBufferAttribute(position, i2).applyMatrix4(matrix)
-    if (visit(_a, _b, _c)) return
+    a.fromBufferAttribute(position, i0).applyMatrix4(matrix)
+    b.fromBufferAttribute(position, i1).applyMatrix4(matrix)
+    c.fromBufferAttribute(position, i2).applyMatrix4(matrix)
+    if (visit(a, b, c)) return
   }
 }
 
-const _c0 = new THREE.Vector3()
-const _c1 = new THREE.Vector3()
-const _c2 = new THREE.Vector3()
-
-function gramKey(m: THREE.Matrix4): string | null {
-  _c0.setFromMatrixColumn(m, 0)
-  _c1.setFromMatrixColumn(m, 1)
-  _c2.setFromMatrixColumn(m, 2)
-  if (Math.max(_c0.length(), _c1.length(), _c2.length()) <= 1e-6) return null
-  const q = (v: number) => (Math.abs(v) < 1e-12 ? '0' : v.toExponential(3))
-  return `${q(_c0.dot(_c0))}:${q(_c1.dot(_c1))}:${q(_c2.dot(_c2))}:${q(_c0.dot(_c1))}:${q(_c0.dot(_c2))}:${q(_c1.dot(_c2))}`
+function matrixDots(m: THREE.Matrix4) {
+  const e = m.elements
+  const e0 = e[0]!,
+    e1 = e[1]!,
+    e2 = e[2]!
+  const e4 = e[4]!,
+    e5 = e[5]!,
+    e6 = e[6]!
+  const e8 = e[8]!,
+    e9 = e[9]!,
+    e10 = e[10]!
+  return {
+    d00: e0 * e0 + e1 * e1 + e2 * e2,
+    d11: e4 * e4 + e5 * e5 + e6 * e6,
+    d22: e8 * e8 + e9 * e9 + e10 * e10,
+    d01: e0 * e4 + e1 * e5 + e2 * e6,
+    d02: e0 * e8 + e1 * e9 + e2 * e10,
+    d12: e4 * e8 + e5 * e9 + e6 * e10,
+  }
 }
 
+export function matrixMaxScale(m: THREE.Matrix4): number {
+  const { d00, d11, d22 } = matrixDots(m)
+  return Math.sqrt(Math.max(d00, d11, d22))
+}
+
+function normalizedGramKey(m: THREE.Matrix4): {
+  key: string
+  maxL: number
+  minL: number
+} | null {
+  const { d00, d11, d22, d01, d02, d12 } = matrixDots(m)
+  const maxL = Math.sqrt(Math.max(d00, d11, d22))
+  if (maxL <= 1e-6) return null
+  const minL = Math.sqrt(Math.min(d00, d11, d22))
+  const invS2 = 1 / (maxL * maxL)
+  const q = (v: number) => {
+    const scaled = v * invS2
+    return Math.abs(scaled) < 1e-5 ? '0' : scaled.toExponential(3)
+  }
+  const key = `${q(d00)}:${q(d11)}:${q(d22)}:${q(d01)}:${q(d02)}:${q(d12)}`
+  return { key, maxL, minL }
+}
+
+/** Deduplicate instances by normalized Gram shape and check largest-scale representatives first without count caps. */
 export function meshRepresentativeMatrices(mesh: THREE.Mesh): THREE.Matrix4[] {
   const instanced = mesh as THREE.InstancedMesh
   if (!instanced.isInstancedMesh || instanced.count <= 0) {
-    _c0.setFromMatrixColumn(mesh.matrixWorld, 0)
-    _c1.setFromMatrixColumn(mesh.matrixWorld, 1)
-    _c2.setFromMatrixColumn(mesh.matrixWorld, 2)
-    return Math.max(_c0.length(), _c1.length(), _c2.length()) <= 1e-6
+    return matrixMaxScale(mesh.matrixWorld) <= 1e-6
       ? [new THREE.Matrix4()]
       : [mesh.matrixWorld.clone()]
   }
-  const mats: THREE.Matrix4[] = []
-  const seen = new Set<string>()
-  const limit = Math.min(instanced.count, 64)
-  for (let k = 0; k < limit; k++) {
-    instanced.getMatrixAt(k, _instance)
-    const w = new THREE.Matrix4().multiplyMatrices(mesh.matrixWorld, _instance)
-    const key = gramKey(w)
-    if (!key || seen.has(key)) continue
-    seen.add(key)
-    mats.push(w)
-    if (mats.length >= 8) break
+  const byShape = new Map<string, { mat: THREE.Matrix4; maxL: number; minL: number; key: string }>()
+  const instMatrix = new THREE.Matrix4()
+  const world = new THREE.Matrix4()
+  for (let k = 0; k < instanced.count; k++) {
+    instanced.getMatrixAt(k, instMatrix)
+    world.multiplyMatrices(mesh.matrixWorld, instMatrix)
+    const gram = normalizedGramKey(world)
+    if (!gram) continue
+    const prev = byShape.get(gram.key)
+    if (!prev || gram.maxL > prev.maxL) {
+      byShape.set(gram.key, { mat: world.clone(), maxL: gram.maxL, minL: gram.minL, key: gram.key })
+    }
   }
-  return mats.length ? mats : [new THREE.Matrix4()]
+  if (!byShape.size) return [new THREE.Matrix4()]
+  return [...byShape.values()]
+    .sort((u, v) => v.maxL - u.maxL || v.minL - u.minL || u.key.localeCompare(v.key))
+    .map((entry) => entry.mat)
 }
 
 export function isNonUniformMatrix(m: THREE.Matrix4): boolean {
-  _c0.setFromMatrixColumn(m, 0)
-  _c1.setFromMatrixColumn(m, 1)
-  _c2.setFromMatrixColumn(m, 2)
-  const l0 = _c0.length()
-  const l1 = _c1.length()
-  const l2 = _c2.length()
+  const { d00, d11, d22, d01, d02, d12 } = matrixDots(m)
+  const l0 = Math.sqrt(d00)
+  const l1 = Math.sqrt(d11)
+  const l2 = Math.sqrt(d22)
   const maxL = Math.max(l0, l1, l2)
   const minL = Math.min(l0, l1, l2)
   if (maxL <= 1e-6) return false
   if (minL / maxL < 0.99) return true
   return (
-    Math.abs(_c0.dot(_c1)) / Math.max(1e-12, l0 * l1) > 1e-3 ||
-    Math.abs(_c0.dot(_c2)) / Math.max(1e-12, l0 * l2) > 1e-3 ||
-    Math.abs(_c1.dot(_c2)) / Math.max(1e-12, l1 * l2) > 1e-3
+    Math.abs(d01) / Math.max(1e-12, l0 * l1) > 1e-3 ||
+    Math.abs(d02) / Math.max(1e-12, l0 * l2) > 1e-3 ||
+    Math.abs(d12) / Math.max(1e-12, l1 * l2) > 1e-3
   )
 }
 
-export function forEachDrawnTriangle(meshes: readonly THREE.Mesh[], visit: TriVisitor) {
-  for (const mesh of meshes) {
-    const geometry = mesh.geometry
+export function forEachMeshGeometryTriangle(
+  entries: readonly { mesh: THREE.Mesh; geometry: THREE.BufferGeometry }[],
+  visit: TriVisitor,
+) {
+  const a = new THREE.Vector3()
+  const b = new THREE.Vector3()
+  const c = new THREE.Vector3()
+  const instance = new THREE.Matrix4()
+  const world = new THREE.Matrix4()
+  for (const { mesh, geometry } of entries) {
     const position = geometry.getAttribute('position')
     if (!position) continue
     const index = geometry.index
@@ -144,20 +184,27 @@ export function forEachDrawnTriangle(meshes: readonly THREE.Mesh[], visit: TriVi
     const instances = instanced.isInstancedMesh ? instanced.count : 1
     for (let k = 0; k < instances; k++) {
       if (instanced.isInstancedMesh) {
-        instanced.getMatrixAt(k, _instance)
-        _world.multiplyMatrices(mesh.matrixWorld, _instance)
-      } else _world.copy(mesh.matrixWorld)
+        instanced.getMatrixAt(k, instance)
+        world.multiplyMatrices(mesh.matrixWorld, instance)
+      } else world.copy(mesh.matrixWorld)
       for (let i = start; i + 2 < end; i += 3) {
         const i0 = index ? index.getX(i) : i
         const i1 = index ? index.getX(i + 1) : i + 1
         const i2 = index ? index.getX(i + 2) : i + 2
-        _a.fromBufferAttribute(position, i0).applyMatrix4(_world)
-        _b.fromBufferAttribute(position, i1).applyMatrix4(_world)
-        _c.fromBufferAttribute(position, i2).applyMatrix4(_world)
-        if (visit(_a, _b, _c)) return
+        a.fromBufferAttribute(position, i0).applyMatrix4(world)
+        b.fromBufferAttribute(position, i1).applyMatrix4(world)
+        c.fromBufferAttribute(position, i2).applyMatrix4(world)
+        if (visit(a, b, c)) return
       }
     }
   }
+}
+
+export function forEachDrawnTriangle(meshes: readonly THREE.Mesh[], visit: TriVisitor) {
+  forEachMeshGeometryTriangle(
+    meshes.map((mesh) => ({ mesh, geometry: mesh.geometry })),
+    visit,
+  )
 }
 
 function symmetricEigenAxes(
@@ -229,12 +276,15 @@ function symmetricEigenAxes(
 export function computePrincipalAxes(
   eachTri: (visit: TriVisitor) => void,
 ): EigenAxis[] | undefined {
+  const ab = new THREE.Vector3()
+  const ac = new THREE.Vector3()
+  const cross = new THREE.Vector3()
   let totalArea = 0
   let mx = 0
   let my = 0
   let mz = 0
   eachTri((a, b, c) => {
-    const area = 0.5 * _cross.crossVectors(_ab.subVectors(b, a), _ac.subVectors(c, a)).length()
+    const area = 0.5 * cross.crossVectors(ab.subVectors(b, a), ac.subVectors(c, a)).length()
     if (area <= 1e-12) return
     totalArea += area
     mx += (area / 3) * (a.x + b.x + c.x)
@@ -253,7 +303,7 @@ export function computePrincipalAxes(
     yz = 0,
     zz = 0
   eachTri((a, b, c) => {
-    const area = 0.5 * _cross.crossVectors(_ab.subVectors(b, a), _ac.subVectors(c, a)).length()
+    const area = 0.5 * cross.crossVectors(ab.subVectors(b, a), ac.subVectors(c, a)).length()
     if (area <= 1e-12) return
     const px = a.x - mx,
       py = a.y - my,
