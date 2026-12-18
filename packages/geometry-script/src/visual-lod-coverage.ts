@@ -37,10 +37,17 @@ export function isThinMesh(mesh: THREE.Mesh): boolean {
   return Boolean(axes && isThinAxes(axes))
 }
 
+export type WorldTopoBudget = {
+  used: number
+  limit: number
+  deadlineMs?: number
+}
+
 export function meshBoundaryStats(
   mesh: THREE.Mesh,
   geometry: THREE.BufferGeometry,
   topoCache: Map<THREE.BufferGeometry, MeshTopology>,
+  budget?: WorldTopoBudget,
 ): { hasBoundary: boolean; totalGenus: number; capped: boolean } {
   const inst = mesh as THREE.InstancedMesh
   const count = inst.isInstancedMesh ? inst.count : 1
@@ -52,6 +59,9 @@ export function meshBoundaryStats(
   const world = new THREE.Matrix4()
   const worldTopoCache = inst.isInstancedMesh && count > 1 ? new Map<string, MeshTopology>() : null
   for (let k = 0; k < count; k++) {
+    if (budget?.deadlineMs && (k & 255) === 0 && performance.now() > budget.deadlineMs) {
+      return { hasBoundary: true, totalGenus, capped: true }
+    }
     if (inst.isInstancedMesh) {
       inst.getMatrixAt(k, instMatrix)
       world.multiplyMatrices(mesh.matrixWorld, instMatrix)
@@ -75,11 +85,25 @@ export function meshBoundaryStats(
           if (worldTopoCache.size >= MAX_OPENING_REPS) {
             return { hasBoundary: true, totalGenus, capped: true }
           }
+          if (
+            budget &&
+            (++budget.used > budget.limit ||
+              (budget.deadlineMs && performance.now() > budget.deadlineMs))
+          ) {
+            return { hasBoundary: true, totalGenus, capped: true }
+          }
           cached = extractMeshTopology(geometry, world)
           worldTopoCache.set(lkey, cached)
         }
         topo = cached
       } else {
+        if (
+          budget &&
+          (++budget.used > budget.limit ||
+            (budget.deadlineMs && performance.now() > budget.deadlineMs))
+        ) {
+          return { hasBoundary: true, totalGenus, capped: true }
+        }
         topo = extractMeshTopology(geometry, world)
       }
     }
@@ -92,12 +116,14 @@ export function meshBoundaryStats(
 function hasStitchedOpenBoundaryGenus(
   meshes: readonly THREE.Mesh[],
   topoCache: Map<THREE.BufferGeometry, MeshTopology>,
+  deadlineMs?: number,
 ): boolean {
   const openMeshes: THREE.Mesh[] = []
+  const worldBudget: WorldTopoBudget = { used: 0, limit: MAX_OPENING_REPS, deadlineMs }
   let sumIndividualGenus = 0
   let openTris = 0
   for (const m of meshes) {
-    const info = meshBoundaryStats(m, m.geometry, topoCache)
+    const info = meshBoundaryStats(m, m.geometry, topoCache, worldBudget)
     if (info.capped) return true
     if (info.hasBoundary) {
       openMeshes.push(m)
@@ -160,8 +186,13 @@ function solidClusterCovered(
   const cAxes = principalAxes(cMeshes)
   if (!cAxes) return true
   if (
-    hasUnbackedTopologicalOpenings(cMeshes, allMeshes, topoCache, isThinMesh, (cm, g, backing) =>
-      isGenusComponentBacked(cm, g, backing, topoCache),
+    hasUnbackedTopologicalOpenings(
+      cMeshes,
+      allMeshes,
+      topoCache,
+      isThinMesh,
+      (cm, g, backing) => isGenusComponentBacked(cm, g, backing, topoCache),
+      deadlineMs,
     )
   ) {
     return false
@@ -253,8 +284,13 @@ function thinBoxesCovered(
     const cm = clusterMeshes?.[i] ?? meshes
     const clipBox = clusterMeshes?.[i] ? undefined : box
     if (
-      hasUnbackedTopologicalOpenings(cm, meshes, topoCache, isThinMesh, (compMesh, g, backing) =>
-        isGenusComponentBacked(compMesh, g, backing, topoCache),
+      hasUnbackedTopologicalOpenings(
+        cm,
+        meshes,
+        topoCache,
+        isThinMesh,
+        (compMesh, g, backing) => isGenusComponentBacked(compMesh, g, backing, topoCache),
+        deadlineMs,
       )
     ) {
       return false
@@ -273,7 +309,7 @@ function hasCoverage(
   boxes: THREE.Box3[],
   clusterMeshes?: readonly (readonly THREE.Mesh[])[],
 ) {
-  const deadlineMs = performance.now() + 400
+  const deadlineMs = performance.now() + 600
   const sizeVec = new THREE.Vector3()
   const ab = new THREE.Vector3()
   const ac = new THREE.Vector3()
@@ -295,13 +331,18 @@ function hasCoverage(
   const multiMat = meshes.filter((m) => Array.isArray(m.material))
   if (
     multiMat.length > 0 &&
-    hasUnbackedTopologicalOpenings(multiMat, meshes, topoCache, isThinMesh, (cm, g, backing) =>
-      isGenusComponentBacked(cm, g, backing, topoCache),
+    hasUnbackedTopologicalOpenings(
+      multiMat,
+      meshes,
+      topoCache,
+      isThinMesh,
+      (cm, g, backing) => isGenusComponentBacked(cm, g, backing, topoCache),
+      deadlineMs,
     )
   ) {
     return false
   }
-  if (hasStitchedOpenBoundaryGenus(meshes, topoCache)) return false
+  if (hasStitchedOpenBoundaryGenus(meshes, topoCache, deadlineMs)) return false
   if (performance.now() > deadlineMs) return false
 
   const gAxes = principalAxes(meshes)

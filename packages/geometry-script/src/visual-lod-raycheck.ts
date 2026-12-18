@@ -353,6 +353,7 @@ export function hasUnbackedTopologicalOpenings(
     compGenus: number,
     solidBackingMeshes: readonly THREE.Mesh[],
   ) => boolean,
+  deadlineMs?: number,
 ): boolean {
   let allTris: Float64Array | null | undefined
   const instance = new THREE.Matrix4()
@@ -362,7 +363,8 @@ export function hasUnbackedTopologicalOpenings(
   const pt = new THREE.Vector3(),
     normal = new THREE.Vector3(),
     samplePt = new THREE.Vector3()
-  const t0 = performance.now()
+  const effDeadline = deadlineMs ?? performance.now() + 600
+  let useWorldCount = 0
 
   const needsWorldTopo = (worldMat: THREE.Matrix4, scale: number, baseTopo: MeshTopology) =>
     isNonUniformMatrix(worldMat) ||
@@ -372,6 +374,7 @@ export function hasUnbackedTopologicalOpenings(
     baseTopo.diag > 1e4
 
   for (const mesh of cMeshes) {
+    if (performance.now() > effDeadline) return true
     const baseTopo = getCachedTopology(mesh.geometry, topoCache)
     const instanced = mesh as THREE.InstancedMesh
     const instanceCount = instanced.isInstancedMesh ? instanced.count : 1
@@ -380,8 +383,8 @@ export function hasUnbackedTopologicalOpenings(
     let order: { k: number; scale: number; useWorld: boolean }[] | undefined
     if (instanced.isInstancedMesh && instanceCount > 1) {
       order = []
-      let useWorldCount = 0
       for (let k = 0; k < instanceCount; k++) {
+        if ((k & 255) === 0 && performance.now() > effDeadline) return true
         instanced.getMatrixAt(k, instance)
         world.multiplyMatrices(mesh.matrixWorld, instance)
         const scale = matrixMaxScale(world)
@@ -397,7 +400,7 @@ export function hasUnbackedTopologicalOpenings(
 
     const runCount = order ? order.length : instanceCount
     for (let idx = 0; idx < runCount; idx++) {
-      if (idx > 0 && performance.now() - t0 > 1500) return true
+      if (idx > 0 && performance.now() > effDeadline) return true
       const k = order ? order[idx]!.k : idx
       if (instanced.isInstancedMesh) {
         instanced.getMatrixAt(k, instance)
@@ -410,6 +413,7 @@ export function hasUnbackedTopologicalOpenings(
 
       const useWorld = order ? order[idx]!.useWorld : needsWorldTopo(world, scale, baseTopo)
       if (!useWorld && baseTopo.holeProbes.length === 0 && baseTopo.manifoldGenus === 0) continue
+      if (!order && useWorld && ++useWorldCount > 32) return true
       const topo = useWorld ? extractMeshTopology(mesh.geometry, world) : baseTopo
       const effScale = useWorld ? 1 : scale
       if (topo.diag * effScale <= 1e-6) continue

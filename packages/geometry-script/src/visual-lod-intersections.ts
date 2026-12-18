@@ -108,7 +108,7 @@ export function append2DSegmentIntersections(
   maxV: number,
   featU: number[],
   featV: number[],
-  maxSegs = 512,
+  maxSegs = 4096,
   deadlineMs?: number,
 ): boolean {
   const span = Math.max(maxU - minU, maxV - minV, 1e-6)
@@ -206,6 +206,7 @@ export function append2DSegmentIntersections(
     segs = mergeCollinearSegments(segs, qEps, span)
   }
   if (segs.length > maxSegs) return false
+  segs.sort((p, q) => p.minU - q.minU)
 
   const cTol = Math.max(1e-5, 1e-5 * span)
   const iMinU = minU - cTol
@@ -213,9 +214,10 @@ export function append2DSegmentIntersections(
   const iMinV = minV - cTol
   const iMaxV = maxV + cTol
   const paramEps = 1e-6
+  const maxPairs = 250_000
+  let pairChecks = 0
 
   for (let i = 0; i < segs.length; i++) {
-    if (deadlineMs && (i & 31) === 0 && performance.now() > deadlineMs) return false
     const a = segs[i]!
     const d1u = a.u1 - a.u0
     const d1v = a.v1 - a.v0
@@ -223,14 +225,10 @@ export function append2DSegmentIntersections(
     if (!(l1 > 0)) continue
     for (let j = i + 1; j < segs.length; j++) {
       const b = segs[j]!
-      if (
-        a.maxU < b.minU - cTol ||
-        a.minU > b.maxU + cTol ||
-        a.maxV < b.minV - cTol ||
-        a.minV > b.maxV + cTol
-      ) {
-        continue
-      }
+      if (b.minU > a.maxU + cTol) break
+      if (a.maxV < b.minV - cTol || a.minV > b.maxV + cTol) continue
+      if (++pairChecks > maxPairs) return false
+      if (deadlineMs && (pairChecks & 4095) === 0 && performance.now() > deadlineMs) return false
       const d2u = b.u1 - b.u0
       const d2v = b.v1 - b.v0
       const l2 = Math.hypot(d2u, d2v)

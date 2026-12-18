@@ -149,6 +149,8 @@ export function isExemptLathePoles(
     return false
   }
 
+  const loopCentroids: Vec3Tuple[] = []
+  const loopCounts: number[] = []
   for (const loop of unbacked) {
     if (!loop.loopPts || loop.loopPts.length < 12) return false
     const pts = toWorldPts(loop.loopPts)
@@ -157,9 +159,15 @@ export function isExemptLathePoles(
     let minW = Infinity,
       maxW = -Infinity,
       sumU = 0,
-      sumV = 0
+      sumV = 0,
+      sumX = 0,
+      sumY = 0,
+      sumZ = 0
     const uvs: [number, number][] = []
     for (const [px, py, pz] of pts) {
+      sumX += px
+      sumY += py
+      sumZ += pz
       const dx = px - o[0],
         dy = py - o[1],
         dz = pz - o[2]
@@ -172,6 +180,8 @@ export function isExemptLathePoles(
       sumV += v
       uvs.push([u, v])
     }
+    loopCentroids.push([sumX / pts.length, sumY / pts.length, sumZ / pts.length])
+    loopCounts.push(pts.length)
     if (maxW - minW > 1e-4 * loop.diam) return false
     const cu = sumU / pts.length,
       cv = sumV / pts.length
@@ -194,6 +204,12 @@ export function isExemptLathePoles(
   }
 
   const a = unbacked[0]!
+  let axX = a.nx
+  let axY = a.ny
+  let axZ = a.nz
+  let ox = loopCentroids[0]![0]
+  let oy = loopCentroids[0]![1]
+  let oz = loopCentroids[0]![2]
   if (unbacked.length === 1) {
     const u = a
     if (
@@ -220,29 +236,33 @@ export function isExemptLathePoles(
     }
   } else {
     const b = unbacked[1]!
-    if (Math.abs(a.nx * b.nx + a.ny * b.ny + a.nz * b.nz) <= 0.99) return false
-    const dx = b.cx - a.cx,
-      dy = b.cy - a.cy,
-      dz = b.cz - a.cz
+    if (loopCounts[0] !== loopCounts[1]) return false
+    const dotN = a.nx * b.nx + a.ny * b.ny + a.nz * b.nz
+    if (Math.abs(dotN) <= 0.999) return false
+    const sign = dotN >= 0 ? 1 : -1
+    const sx = a.nx + sign * b.nx
+    const sy = a.ny + sign * b.ny
+    const sz = a.nz + sign * b.nz
+    const sLen = Math.hypot(sx, sy, sz)
+    if (!(sLen > 0)) return false
+    axX = sx / sLen
+    axY = sy / sLen
+    axZ = sz / sLen
+    const c0 = loopCentroids[0]!
+    const c1 = loopCentroids[1]!
+    ox = 0.5 * (c0[0] + c1[0])
+    oy = 0.5 * (c0[1] + c1[1])
+    oz = 0.5 * (c0[2] + c1[2])
+    const dx = c1[0] - c0[0]
+    const dy = c1[1] - c0[1]
+    const dz = c1[2] - c0[2]
     const dist = Math.hypot(dx, dy, dz)
-    if (dist <= 0.25 * openDiag || Math.abs((dx * a.nx + dy * a.ny + dz * a.nz) / dist) <= 0.99)
-      return false
+    const proj = dx * axX + dy * axY + dz * axZ
+    const perp = Math.hypot(dx - proj * axX, dy - proj * axY, dz - proj * axZ)
+    if (dist <= 0.25 * openDiag || perp > 1e-4 * openDiag) return false
   }
 
-  const aWorldPts = toWorldPts(a.loopPts!)
-  let ox = 0,
-    oy = 0,
-    oz = 0
-  for (const p of aWorldPts) {
-    ox += p[0]
-    oy += p[1]
-    oz += p[2]
-  }
-  ox /= aWorldPts.length
-  oy /= aWorldPts.length
-  oz /= aWorldPts.length
-
-  const [uAx, vAx] = axisBasis(a.nx, a.ny, a.nz)
+  const [uAx, vAx] = axisBasis(axX, axY, axZ)
   const minRingR = 0.015 * openDiag
   const vKeyEps = Math.max(1e-7, 1e-5 * openDiag)
   const seenVerts = new Set<string>()
@@ -259,7 +279,7 @@ export function isExemptLathePoles(
     const vk = `${Math.round(dx / vKeyEps)},${Math.round(dy / vKeyEps)},${Math.round(dz / vKeyEps)}`
     if (seenVerts.has(vk)) continue
     seenVerts.add(vk)
-    const h = dx * a.nx + dy * a.ny + dz * a.nz
+    const h = dx * axX + dy * axY + dz * axZ
     const u = dx * uAx[0] + dy * uAx[1] + dz * uAx[2]
     const v = dx * vAx[0] + dy * vAx[1] + dz * vAx[2]
     const r = Math.hypot(u, v)
@@ -273,8 +293,8 @@ export function isExemptLathePoles(
   const capTol = 1e-3 * openDiag
   let nearMinCap = false,
     nearMaxCap = false
-  for (const l of unbacked) {
-    const hl = (l.cx - ox) * a.nx + (l.cy - oy) * a.ny + (l.cz - oz) * a.nz
+  for (const lc of loopCentroids) {
+    const hl = (lc[0] - ox) * axX + (lc[1] - oy) * axY + (lc[2] - oz) * axZ
     const atMin = Math.abs(hl - minH) <= capTol
     const atMax = Math.abs(hl - maxH) <= capTol
     if (!atMin && !atMax) return false
@@ -283,6 +303,9 @@ export function isExemptLathePoles(
   }
   if (unbacked.length === 2 && (!nearMinCap || !nearMaxCap)) return false
 
+  const poleCount = loopCounts[0]!
+  let totalRings = 0
+  let exactMatches = 0
   verts.sort((p, q) => p.h - q.h)
   const sliceTol = 1e-3 * openDiag
   let si = 0
@@ -295,7 +318,9 @@ export function isExemptLathePoles(
       let rj = ri + 1
       while (rj < slice.length && slice[rj]!.r - slice[ri]!.r <= sliceTol) rj++
       const count = rj - ri
-      if (count < 12) return false
+      if (count < 12 || (count !== poleCount && count !== 2 * poleCount)) return false
+      totalRings++
+      if (count === poleCount) exactMatches++
       let sumU = 0,
         sumV = 0,
         sumR = 0
@@ -309,5 +334,5 @@ export function isExemptLathePoles(
     }
     si = sj
   }
-  return true
+  return exactMatches > 0 && exactMatches * 2 >= totalRings
 }

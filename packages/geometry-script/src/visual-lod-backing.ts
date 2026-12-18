@@ -166,19 +166,24 @@ export function faceStats(
     clipCoverToBox ? clipBox : undefined,
     topoCache,
   )
-  if (checkEnclosed && trisUV.length > 0 && trisUV.length / 6 <= 16384) {
-    append2DSegmentIntersections(
-      trisUV,
-      undefined,
-      minU,
-      maxU,
-      minV,
-      maxV,
-      featU,
-      featV,
-      512,
-      deadlineMs,
-    )
+  if (
+    checkEnclosed &&
+    trisUV.length > 0 &&
+    (trisUV.length / 6 > 65536 ||
+      !append2DSegmentIntersections(
+        trisUV,
+        undefined,
+        minU,
+        maxU,
+        minV,
+        maxV,
+        featU,
+        featV,
+        4096,
+        deadlineMs,
+      ))
+  ) {
+    return { cov: 0, gapFrac: 1, encFrac: 1 }
   }
   const hCoords = buildScanCoords(trisUV, minV, maxV, featV)
   const vCoords = buildScanCoords(trisVU, minU, maxU, featU)
