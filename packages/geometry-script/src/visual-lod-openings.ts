@@ -9,10 +9,14 @@ import {
   meshRepresentativeMatrices,
   triangleOverlapsBox,
 } from './visual-lod-axes'
-import { collectProjectedTris, isGenusComponentBacked } from './visual-lod-coverage'
+import {
+  collectProjectedTris,
+  isGenusComponentBacked,
+  meshBoundaryStats,
+} from './visual-lod-coverage'
 import { buildComponentMesh, preservesTopologicalOpenings } from './visual-lod-raycheck'
 import { collectLocalFeatureScanCoords, faceOpeningSealedRatio } from './visual-lod-scanlines'
-import { extractMeshTopology, getCachedTopology, type MeshTopology } from './visual-lod-topology'
+import { extractMeshTopology, type MeshTopology } from './visual-lod-topology'
 
 function projectTransformedPair(
   srcGeo: THREE.BufferGeometry,
@@ -239,17 +243,12 @@ export type MidOpeningEntry = {
 }
 
 function crossMeshHasIncreasedGenus(
-  entries: readonly { mesh: THREE.Mesh; geometry: THREE.BufferGeometry }[],
-  topoCache: Map<THREE.BufferGeometry, MeshTopology>,
+  entries: readonly { mesh: THREE.Mesh; geometry: THREE.BufferGeometry; totalGenus: number }[],
 ): { srcGeo: THREE.BufferGeometry } | null {
   const srcGeo = buildWorldCombinedGeometry(entries)
   const srcTopo = extractMeshTopology(srcGeo)
   let sumIndividualGenus = 0
-  for (const { mesh, geometry } of entries) {
-    const inst = mesh as THREE.InstancedMesh
-    const count = inst.isInstancedMesh ? inst.count : 1
-    sumIndividualGenus += getCachedTopology(geometry, topoCache).manifoldGenus * count
-  }
+  for (const e of entries) sumIndividualGenus += e.totalGenus
   return srcTopo.manifoldGenus > sumIndividualGenus ? { srcGeo } : null
 }
 
@@ -274,23 +273,39 @@ export function enforceStitchedOpenings(entries: readonly MidOpeningEntry[]): vo
   }
 
   const topoCache = new Map<THREE.BufferGeometry, MeshTopology>()
-  const openEntries = entries.filter(
-    (e) => getCachedTopology(e.source, topoCache).boundaryEdgeCount > 0,
-  )
-  const distinctMeshes = new Set(openEntries.map((e) => e.mesh))
-  if (distinctMeshes.size < 2 || !openEntries.some((e) => e.copy.geometry !== e.source)) return
+  const openEntries: {
+    entry: MidOpeningEntry
+    mesh: THREE.Mesh
+    geometry: THREE.BufferGeometry
+    totalGenus: number
+  }[] = []
+  for (const entry of entries) {
+    const info = meshBoundaryStats(entry.mesh, entry.source, topoCache)
+    if (info.hasBoundary) {
+      openEntries.push({
+        entry,
+        mesh: entry.mesh,
+        geometry: entry.source,
+        totalGenus: info.totalGenus,
+      })
+    }
+  }
+  const distinctMeshes = new Set(openEntries.map((o) => o.mesh))
+  if (
+    distinctMeshes.size < 2 ||
+    !openEntries.some((o) => o.entry.copy.geometry !== o.entry.source)
+  ) {
+    return
+  }
 
-  const stitched = crossMeshHasIncreasedGenus(
-    openEntries.map((e) => ({ mesh: e.mesh, geometry: e.source })),
-    topoCache,
-  )
+  const stitched = crossMeshHasIncreasedGenus(openEntries)
   if (!stitched) return
 
   const candGeo = buildWorldCombinedGeometry(
-    openEntries.map((e) => ({ mesh: e.mesh, geometry: e.copy.geometry })),
+    openEntries.map((o) => ({ mesh: o.mesh, geometry: o.entry.copy.geometry })),
   )
   if (!preservesMeshOpenings(new THREE.Mesh(stitched.srcGeo), new THREE.Mesh(candGeo))) {
-    for (const e of openEntries) e.copy.geometry = e.source
+    for (const o of openEntries) o.entry.copy.geometry = o.entry.source
   }
 }
 
@@ -299,18 +314,24 @@ export function preservesStitchedOpenings(
   candidates: readonly THREE.Mesh[],
 ): boolean {
   const topoCache = new Map<THREE.BufferGeometry, MeshTopology>()
-  const openIdx: number[] = []
+  const openIdx: {
+    idx: number
+    mesh: THREE.Mesh
+    geometry: THREE.BufferGeometry
+    totalGenus: number
+  }[] = []
   for (let i = 0; i < sources.length; i++) {
-    if (getCachedTopology(sources[i]!.geometry, topoCache).boundaryEdgeCount > 0) openIdx.push(i)
+    const m = sources[i]!
+    const info = meshBoundaryStats(m, m.geometry, topoCache)
+    if (info.hasBoundary) {
+      openIdx.push({ idx: i, mesh: m, geometry: m.geometry, totalGenus: info.totalGenus })
+    }
   }
   if (openIdx.length < 2) return true
-  const stitched = crossMeshHasIncreasedGenus(
-    openIdx.map((i) => ({ mesh: sources[i]!, geometry: sources[i]!.geometry })),
-    topoCache,
-  )
+  const stitched = crossMeshHasIncreasedGenus(openIdx)
   if (!stitched) return true
   const candGeo = buildWorldCombinedGeometry(
-    openIdx.map((i) => ({ mesh: sources[i]!, geometry: candidates[i]!.geometry })),
+    openIdx.map((o) => ({ mesh: o.mesh, geometry: candidates[o.idx]!.geometry })),
   )
   return preservesMeshOpenings(new THREE.Mesh(stitched.srcGeo), new THREE.Mesh(candGeo))
 }

@@ -108,30 +108,50 @@ export function matrixMaxScale(m: THREE.Matrix4): number {
 function normalizedGramKey(m: THREE.Matrix4): {
   key: string
   maxL: number
+  midL: number
   minL: number
 } | null {
   const { d00, d11, d22, d01, d02, d12 } = matrixDots(m)
-  const maxL = Math.sqrt(Math.max(d00, d11, d22))
-  if (maxL <= 1e-6) return null
-  const minL = Math.sqrt(Math.min(d00, d11, d22))
+  const l0 = Math.sqrt(d00)
+  const l1 = Math.sqrt(d11)
+  const l2 = Math.sqrt(d22)
+  const [minL, midL, maxL] = [l0, l1, l2].sort((a, b) => a - b) as [number, number, number]
+  if (!Number.isFinite(maxL) || maxL <= 1e-30) return null
   const invS2 = 1 / (maxL * maxL)
-  const q = (v: number) => {
-    const scaled = v * invS2
-    return Math.abs(scaled) < 1e-5 ? '0' : scaled.toExponential(3)
+  // Keep arbitrarily small positive normalized diagonals distinct so dominant unused axes never collapse representatives.
+  const qDiag = (v: number) => (v <= 0 ? '0' : (v * invS2).toExponential(3))
+  const qCos = (dij: number, li: number, lj: number) => {
+    if (li <= 0 || lj <= 0) return '0'
+    const c = dij / (li * lj)
+    return Math.abs(c) < 1e-5 ? '0' : c.toExponential(3)
   }
-  const key = `${q(d00)}:${q(d11)}:${q(d22)}:${q(d01)}:${q(d02)}:${q(d12)}`
-  return { key, maxL, minL }
+  const key = `${qDiag(d00)}:${qDiag(d11)}:${qDiag(d22)}:${qCos(d01, l0, l1)}:${qCos(d02, l0, l2)}:${qCos(d12, l1, l2)}`
+  return { key, maxL, midL, minL }
+}
+
+function compareRep(
+  u: { maxL: number; midL: number; minL: number; key?: string },
+  v: { maxL: number; midL: number; minL: number; key?: string },
+): number {
+  return (
+    v.maxL - u.maxL ||
+    v.midL - u.midL ||
+    v.minL - u.minL ||
+    (u.key && v.key ? u.key.localeCompare(v.key) : 0)
+  )
 }
 
 /** Deduplicate instances by normalized Gram shape and check largest-scale representatives first without count caps. */
 export function meshRepresentativeMatrices(mesh: THREE.Mesh): THREE.Matrix4[] {
   const instanced = mesh as THREE.InstancedMesh
   if (!instanced.isInstancedMesh || instanced.count <= 0) {
-    return matrixMaxScale(mesh.matrixWorld) <= 1e-6
-      ? [new THREE.Matrix4()]
-      : [mesh.matrixWorld.clone()]
+    const s = matrixMaxScale(mesh.matrixWorld)
+    return !Number.isFinite(s) || s <= 1e-30 ? [new THREE.Matrix4()] : [mesh.matrixWorld.clone()]
   }
-  const byShape = new Map<string, { mat: THREE.Matrix4; maxL: number; minL: number; key: string }>()
+  const byShape = new Map<
+    string,
+    { mat: THREE.Matrix4; maxL: number; midL: number; minL: number; key: string }
+  >()
   const instMatrix = new THREE.Matrix4()
   const world = new THREE.Matrix4()
   for (let k = 0; k < instanced.count; k++) {
@@ -140,14 +160,18 @@ export function meshRepresentativeMatrices(mesh: THREE.Mesh): THREE.Matrix4[] {
     const gram = normalizedGramKey(world)
     if (!gram) continue
     const prev = byShape.get(gram.key)
-    if (!prev || gram.maxL > prev.maxL) {
-      byShape.set(gram.key, { mat: world.clone(), maxL: gram.maxL, minL: gram.minL, key: gram.key })
+    if (!prev || compareRep(gram, prev) < 0) {
+      byShape.set(gram.key, {
+        mat: world.clone(),
+        maxL: gram.maxL,
+        midL: gram.midL,
+        minL: gram.minL,
+        key: gram.key,
+      })
     }
   }
   if (!byShape.size) return [new THREE.Matrix4()]
-  return [...byShape.values()]
-    .sort((u, v) => v.maxL - u.maxL || v.minL - u.minL || u.key.localeCompare(v.key))
-    .map((entry) => entry.mat)
+  return [...byShape.values()].sort(compareRep).map((entry) => entry.mat)
 }
 
 export function isNonUniformMatrix(m: THREE.Matrix4): boolean {
@@ -157,13 +181,71 @@ export function isNonUniformMatrix(m: THREE.Matrix4): boolean {
   const l2 = Math.sqrt(d22)
   const maxL = Math.max(l0, l1, l2)
   const minL = Math.min(l0, l1, l2)
-  if (maxL <= 1e-6) return false
+  if (!Number.isFinite(maxL) || maxL <= 1e-30) return false
   if (minL / maxL < 0.99) return true
   return (
-    Math.abs(d01) / Math.max(1e-12, l0 * l1) > 1e-3 ||
-    Math.abs(d02) / Math.max(1e-12, l0 * l2) > 1e-3 ||
-    Math.abs(d12) / Math.max(1e-12, l1 * l2) > 1e-3
+    (l0 > 0 && l1 > 0 && Math.abs(d01) / (l0 * l1) > 1e-3) ||
+    (l0 > 0 && l2 > 0 && Math.abs(d02) / (l0 * l2) > 1e-3) ||
+    (l1 > 0 && l2 > 0 && Math.abs(d12) / (l1 * l2) > 1e-3)
   )
+}
+
+function clipPolyAgainstPlane(
+  poly: THREE.Vector3[],
+  vals: number[],
+  bound: number,
+  keepAbove: boolean,
+): { poly: THREE.Vector3[]; vals: number[] } {
+  const outPoly: THREE.Vector3[] = []
+  const outVals: number[] = []
+  const n = poly.length
+  const inside = (v: number) => (keepAbove ? v >= bound : v <= bound)
+  for (let i = 0; i < n; i++) {
+    const cur = poly[i]!
+    const curV = vals[i]!
+    const nxt = poly[(i + 1) % n]!
+    const nxtV = vals[(i + 1) % n]!
+    const curIn = inside(curV)
+    const nxtIn = inside(nxtV)
+    if (curIn) {
+      outPoly.push(cur)
+      outVals.push(curV)
+    }
+    if (curIn !== nxtIn) {
+      const denom = nxtV - curV
+      const t = Math.abs(denom) <= 1e-30 ? 0.5 : Math.max(0, Math.min(1, (bound - curV) / denom))
+      outPoly.push(cur.clone().lerp(nxt, t))
+      outVals.push(bound)
+    }
+  }
+  return { poly: outPoly, vals: outVals }
+}
+
+export function clipTriToSlab(
+  a: THREE.Vector3,
+  b: THREE.Vector3,
+  c: THREE.Vector3,
+  nAxis: THREE.Vector3,
+  slabMin: number,
+  slabMax: number,
+): [THREE.Vector3, THREE.Vector3, THREE.Vector3][] {
+  const na = a.dot(nAxis)
+  const nb = b.dot(nAxis)
+  const nc = c.dot(nAxis)
+  const minN = Math.min(na, nb, nc)
+  const maxN = Math.max(na, nb, nc)
+  if (maxN < slabMin || minN > slabMax) return []
+  if (minN >= slabMin && maxN <= slabMax) return [[a, b, c]]
+  const lo = clipPolyAgainstPlane([a, b, c], [na, nb, nc], slabMin, true)
+  if (lo.poly.length < 3) return []
+  const hi = clipPolyAgainstPlane(lo.poly, lo.vals, slabMax, false)
+  if (hi.poly.length < 3) return []
+  const tris: [THREE.Vector3, THREE.Vector3, THREE.Vector3][] = []
+  const p0 = hi.poly[0]!
+  for (let i = 1; i + 1 < hi.poly.length; i++) {
+    tris.push([p0, hi.poly[i]!, hi.poly[i + 1]!])
+  }
+  return tris
 }
 
 export function forEachMeshGeometryTriangle(

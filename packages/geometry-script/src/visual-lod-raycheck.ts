@@ -348,26 +348,25 @@ export function hasUnbackedTopologicalOpenings(
 
   for (const mesh of cMeshes) {
     const baseTopo = getCachedTopology(mesh.geometry, topoCache)
-    if (
-      baseTopo.holeProbes.length === 0 &&
-      baseTopo.manifoldGenus === 0 &&
-      baseTopo.boundaryEdgeCount === 0
-    ) {
-      continue
-    }
     const instanced = mesh as THREE.InstancedMesh
     const instanceCount = instanced.isInstancedMesh ? instanced.count : 1
     if (instanceCount <= 0) continue
 
-    let order: { k: number; scale: number }[] | undefined
+    let order: { k: number; scale: number; nonUniform: boolean }[] | undefined
     if (instanced.isInstancedMesh && instanceCount > 1) {
       order = []
       for (let k = 0; k < instanceCount; k++) {
         instanced.getMatrixAt(k, instance)
         world.multiplyMatrices(mesh.matrixWorld, instance)
         const scale = matrixMaxScale(world)
-        if (scale > 1e-6) order.push({ k, scale })
+        if (!Number.isFinite(scale) || scale <= 1e-30) continue
+        const nonUniform = isNonUniformMatrix(world)
+        if (!nonUniform && baseTopo.holeProbes.length === 0 && baseTopo.manifoldGenus === 0) {
+          continue
+        }
+        order.push({ k, scale, nonUniform })
       }
+      if (!order.length) continue
       order.sort((u, v) => v.scale - u.scale)
     }
 
@@ -380,19 +379,20 @@ export function hasUnbackedTopologicalOpenings(
       } else {
         world.copy(mesh.matrixWorld)
       }
-      const scale = matrixMaxScale(world)
-      if (scale <= 1e-6) continue
+      const scale = order ? order[idx]!.scale : matrixMaxScale(world)
+      if (!Number.isFinite(scale) || scale <= 1e-30) continue
 
-      const nonUniform = isNonUniformMatrix(world)
+      const nonUniform = order ? order[idx]!.nonUniform : isNonUniformMatrix(world)
       if (!nonUniform && baseTopo.holeProbes.length === 0 && baseTopo.manifoldGenus === 0) {
         continue
       }
       const topo = nonUniform ? extractMeshTopology(mesh.geometry, world) : baseTopo
+      const effScale = nonUniform ? 1 : scale
+      if (topo.diag * effScale <= 1e-6) continue
 
       if (topo.holeProbes.length > 0) {
         allTris ??= collectWorldTris(allMeshes)
         if (!nonUniform) nMat.getNormalMatrix(world)
-        const effScale = nonUniform ? 1 : scale
         const areaScale = effScale * effScale
         const scaledTotalArea = topo.totalArea * areaScale
         const scaledDiag = topo.diag * effScale

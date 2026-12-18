@@ -4,6 +4,7 @@ import {
   classifyBoundaryLoops,
   isCollinear3,
   type LoopProbe,
+  splitBoundaryTJunctions,
 } from './visual-lod-probes'
 
 export type { LoopProbe }
@@ -139,7 +140,7 @@ export function extractMeshTopology(
     if (z > maxZ) maxZ = z
   }
   const diag = Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) || 1
-  const invQ = 1 / Math.max(1e-12, diag * 1e-6)
+  const invQ = 1 / Math.max(1e-30, diag * 1e-6)
   const areaEps = 1e-11 * diag * diag
   const lenEps = 1e-9 * diag
 
@@ -175,97 +176,117 @@ export function extractMeshTopology(
   }
   if (!rawTris.length) return EMPTY_TOPOLOGY
 
-  const triSet = new Set<string>()
-  const edgeMap = new Map<string, EdgeRecord>()
-  const edgeTris = new Map<string, number[]>()
-  const dedupTrisList: number[] = []
-  let totalArea = 0
+  const buildEdgeGraph = (triInput: readonly number[], minCross: number) => {
+    const triSet = new Set<string>()
+    const edgeMap = new Map<string, EdgeRecord>()
+    const edgeTris = new Map<string, number[]>()
+    const dedupTrisList: number[] = []
+    let totalArea = 0
 
-  for (let i = 0; i + 2 < rawTris.length; i += 3) {
-    const a = rawTris[i]!,
-      b = rawTris[i + 1]!,
-      c = rawTris[i + 2]!
-    const ax = coords[3 * a]!,
-      ay = coords[3 * a + 1]!,
-      az = coords[3 * a + 2]!
-    const bx = coords[3 * b]!,
-      by = coords[3 * b + 1]!,
-      bz = coords[3 * b + 2]!
-    const cx = coords[3 * c]!,
-      cy = coords[3 * c + 1]!,
-      cz = coords[3 * c + 2]!
-    const nx = (by - ay) * (cz - az) - (bz - az) * (cy - ay)
-    const ny = (bz - az) * (cx - ax) - (bx - ax) * (cz - az)
-    const nz = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
-    const nLen = Math.hypot(nx, ny, nz)
-    if (nLen <= areaEps) continue
+    for (let i = 0; i + 2 < triInput.length; i += 3) {
+      const a = triInput[i]!,
+        b = triInput[i + 1]!,
+        c = triInput[i + 2]!
+      if (a === b || b === c || c === a) continue
+      const ax = coords[3 * a]!,
+        ay = coords[3 * a + 1]!,
+        az = coords[3 * a + 2]!
+      const bx = coords[3 * b]!,
+        by = coords[3 * b + 1]!,
+        bz = coords[3 * b + 2]!
+      const cx = coords[3 * c]!,
+        cy = coords[3 * c + 1]!,
+        cz = coords[3 * c + 2]!
+      const nx = (by - ay) * (cz - az) - (bz - az) * (cy - ay)
+      const ny = (bz - az) * (cx - ax) - (bx - ax) * (cz - az)
+      const nz = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+      const nLen = Math.hypot(nx, ny, nz)
+      if (nLen <= minCross) continue
 
-    // Deduplicate unordered triangles so DoubleSide back-faces collapse to a single manifold sheet.
-    const s0 = Math.min(a, b, c)
-    const s2 = Math.max(a, b, c)
-    const s1 = a + b + c - s0 - s2
-    const tk = `${s0}:${s1}:${s2}`
-    if (triSet.has(tk)) continue
-    triSet.add(tk)
+      // Deduplicate unordered triangles so DoubleSide back-faces collapse to a single manifold sheet.
+      const s0 = Math.min(a, b, c)
+      const s2 = Math.max(a, b, c)
+      const s1 = a + b + c - s0 - s2
+      const tk = `${s0}:${s1}:${s2}`
+      if (triSet.has(tk)) continue
+      triSet.add(tk)
 
-    totalArea += 0.5 * nLen
-    const triIdx = dedupTrisList.length / 3
-    dedupTrisList.push(a, b, c)
-    const fn: [number, number, number] = [nx / nLen, ny / nLen, nz / nLen]
-    for (const [u0, v0, opp] of [
-      [a, b, c],
-      [b, c, a],
-      [c, a, b],
-    ] as const) {
-      const lo = Math.min(u0, v0),
-        hi = Math.max(u0, v0)
-      const ek = `${lo}:${hi}`
-      pushMap(edgeTris, ek, triIdx)
-      const e = edgeMap.get(ek)
-      if (e) {
-        e.count++
-        if (e.count === 2) e.n1 = fn
-      } else {
-        edgeMap.set(ek, { u: lo, v: hi, count: 1, opp, n0: fn })
+      totalArea += 0.5 * nLen
+      const triIdx = dedupTrisList.length / 3
+      dedupTrisList.push(a, b, c)
+      const fn: [number, number, number] = [nx / nLen, ny / nLen, nz / nLen]
+      for (const [u0, v0, opp] of [
+        [a, b, c],
+        [b, c, a],
+        [c, a, b],
+      ] as const) {
+        const lo = Math.min(u0, v0),
+          hi = Math.max(u0, v0)
+        const ek = `${lo}:${hi}`
+        pushMap(edgeTris, ek, triIdx)
+        const e = edgeMap.get(ek)
+        if (e) {
+          e.count++
+          if (e.count === 2) e.n1 = fn
+        } else {
+          edgeMap.set(ek, { u: lo, v: hi, count: 1, opp, n0: fn })
+        }
       }
     }
+
+    const featAdj = new Map<number, Set<number>>()
+    const addFeat = (u: number, v: number) => {
+      let su = featAdj.get(u)
+      if (!su) {
+        su = new Set()
+        featAdj.set(u, su)
+      }
+      su.add(v)
+      let sv = featAdj.get(v)
+      if (!sv) {
+        sv = new Set()
+        featAdj.set(v, sv)
+      }
+      sv.add(u)
+    }
+
+    const bEdges: BoundaryEdge[] = []
+    const bAdj = new Map<number, BoundaryEdge[]>()
+    let nonManifoldEdges = 0
+
+    for (const e of edgeMap.values()) {
+      if (e.count > 2) {
+        nonManifoldEdges++
+        addFeat(e.u, e.v)
+      } else if (e.count === 1) {
+        const be: BoundaryEdge = { u: e.u, v: e.v, opp: e.opp, n: e.n0, used: false }
+        bEdges.push(be)
+        pushMap(bAdj, e.u, be)
+        pushMap(bAdj, e.v, be)
+        addFeat(e.u, e.v)
+      } else if (e.n1) {
+        const dot = Math.abs(e.n0[0] * e.n1[0] + e.n0[1] * e.n1[1] + e.n0[2] * e.n1[2])
+        if (dot < 0.9999) addFeat(e.u, e.v)
+      }
+    }
+    return { edgeTris, dedupTrisList, totalArea, featAdj, bEdges, bAdj, nonManifoldEdges }
   }
 
-  const featAdj = new Map<number, Set<number>>()
-  const addFeat = (u: number, v: number) => {
-    let su = featAdj.get(u)
-    if (!su) {
-      su = new Set()
-      featAdj.set(u, su)
-    }
-    su.add(v)
-    let sv = featAdj.get(v)
-    if (!sv) {
-      sv = new Set()
-      featAdj.set(v, sv)
-    }
-    sv.add(u)
+  let graph = buildEdgeGraph(rawTris, areaEps)
+  for (let pass = 0; pass < 2 && graph.bEdges.length > 0; pass++) {
+    const splitTris = splitBoundaryTJunctions(
+      graph.dedupTrisList,
+      coords,
+      graph.bEdges,
+      [...graph.bAdj.keys()],
+      diag,
+      invQ,
+    )
+    if (!splitTris) break
+    graph = buildEdgeGraph(splitTris, 1e-20 * diag * diag)
   }
 
-  const bEdges: BoundaryEdge[] = []
-  const bAdj = new Map<number, BoundaryEdge[]>()
-  let nonManifoldEdges = 0
-
-  for (const e of edgeMap.values()) {
-    if (e.count > 2) {
-      nonManifoldEdges++
-      addFeat(e.u, e.v)
-    } else if (e.count === 1) {
-      const be: BoundaryEdge = { u: e.u, v: e.v, opp: e.opp, n: e.n0, used: false }
-      bEdges.push(be)
-      pushMap(bAdj, e.u, be)
-      pushMap(bAdj, e.v, be)
-      addFeat(e.u, e.v)
-    } else if (e.n1) {
-      const dot = Math.abs(e.n0[0] * e.n1[0] + e.n0[1] * e.n1[1] + e.n0[2] * e.n1[2])
-      if (dot < 0.9999) addFeat(e.u, e.v)
-    }
-  }
+  const { edgeTris, dedupTrisList, totalArea, featAdj, bEdges, bAdj, nonManifoldEdges } = graph
 
   let boundaryPinches = 0
   for (const arr of bAdj.values()) {

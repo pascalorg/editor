@@ -263,3 +263,126 @@ export function classifyBoundaryLoops(
 
   return { holeProbes, notchProbes }
 }
+
+function fanSplitTriangleEdges(
+  a: number,
+  b: number,
+  c: number,
+  edgeSplits: ReadonlyMap<string, readonly number[]>,
+  out: number[],
+) {
+  let work: [number, number, number][] = [[a, b, c]]
+  for (const [ea, eb] of [
+    [a, b],
+    [b, c],
+    [c, a],
+  ] as const) {
+    const key = ea < eb ? `${ea}:${eb}` : `${eb}:${ea}`
+    const sorted = edgeSplits.get(key)
+    if (!sorted?.length) continue
+    const chain = ea < eb ? sorted : [...sorted].reverse()
+    for (let ti = 0; ti < work.length; ti++) {
+      const [p0, p1, p2] = work[ti]!
+      const opp =
+        p0 === ea && p1 === eb ? p2 : p1 === ea && p2 === eb ? p0 : p2 === ea && p0 === eb ? p1 : -1
+      if (opp < 0) continue
+      const nextWork: [number, number, number][] = []
+      for (let k = 0; k < ti; k++) nextWork.push(work[k]!)
+      let prev = ea
+      for (const s of chain) {
+        if (s !== prev && s !== opp) nextWork.push([prev, s, opp])
+        prev = s
+      }
+      if (prev !== eb && prev !== opp) nextWork.push([prev, eb, opp])
+      for (let k = ti + 1; k < work.length; k++) nextWork.push(work[k]!)
+      work = nextWork
+      break
+    }
+  }
+  for (const [p0, p1, p2] of work) {
+    if (p0 !== p1 && p1 !== p2 && p2 !== p0) out.push(p0, p1, p2)
+  }
+}
+
+/** Split collinear boundary T-junctions conformally so subdivided holes and borders weld into a 2-manifold. */
+export function splitBoundaryTJunctions(
+  dedupTris: readonly number[],
+  coords: readonly number[],
+  bEdges: readonly BoundaryEdge[],
+  bVerts: readonly number[],
+  diag: number,
+  invQ: number,
+): number[] | null {
+  if (!bEdges.length || bVerts.length < 3) return null
+  const weldTol = Math.max(1e-30, 5e-6 * diag, 2 / invQ)
+  const weldTol2 = weldTol * weldTol
+  const sortedVerts = [...bVerts].sort((u, v) => coords[3 * u]! - coords[3 * v]!)
+
+  const lowerBoundX = (xVal: number) => {
+    let lo = 0
+    let hi = sortedVerts.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (coords[3 * sortedVerts[mid]!]! < xVal) lo = mid + 1
+      else hi = mid
+    }
+    return lo
+  }
+
+  const edgeSplits = new Map<string, number[]>()
+  for (const e of bEdges) {
+    const lo = Math.min(e.u, e.v)
+    const hi = Math.max(e.u, e.v)
+    const ax = coords[3 * lo]!,
+      ay = coords[3 * lo + 1]!,
+      az = coords[3 * lo + 2]!
+    const bx = coords[3 * hi]!,
+      by = coords[3 * hi + 1]!,
+      bz = coords[3 * hi + 2]!
+    const ex = bx - ax,
+      ey = by - ay,
+      ez = bz - az
+    const len2 = ex * ex + ey * ey + ez * ez
+    const len = Math.sqrt(len2)
+    if (len <= 2 * weldTol) continue
+    const minX = Math.min(ax, bx) - weldTol
+    const maxX = Math.max(ax, bx) + weldTol
+    const minY = Math.min(ay, by) - weldTol
+    const maxY = Math.max(ay, by) + weldTol
+    const minZ = Math.min(az, bz) - weldTol
+    const maxZ = Math.max(az, bz) + weldTol
+
+    const hits: { w: number; t: number }[] = []
+    for (let idx = lowerBoundX(minX); idx < sortedVerts.length; idx++) {
+      const w = sortedVerts[idx]!
+      const wx = coords[3 * w]!
+      if (wx > maxX) break
+      if (w === lo || w === hi) continue
+      const wy = coords[3 * w + 1]!
+      if (wy < minY || wy > maxY) continue
+      const wz = coords[3 * w + 2]!
+      if (wz < minZ || wz > maxZ) continue
+      const t = ((wx - ax) * ex + (wy - ay) * ey + (wz - az) * ez) / len2
+      if (t * len <= weldTol || (1 - t) * len <= weldTol) continue
+      const px = ax + t * ex - wx
+      const py = ay + t * ey - wy
+      const pz = az + t * ez - wz
+      if (px * px + py * py + pz * pz <= weldTol2) hits.push({ w, t })
+    }
+    if (hits.length) {
+      hits.sort((p, q) => p.t - q.t)
+      const uniq: number[] = []
+      for (const h of hits) {
+        if (!uniq.length || uniq[uniq.length - 1] !== h.w) uniq.push(h.w)
+      }
+      edgeSplits.set(`${lo}:${hi}`, uniq)
+    }
+  }
+  if (!edgeSplits.size) return null
+
+  const out: number[] = []
+  for (let i = 0; i + 2 < dedupTris.length; i += 3) {
+    fanSplitTriangleEdges(dedupTris[i]!, dedupTris[i + 1]!, dedupTris[i + 2]!, edgeSplits, out)
+  }
+  return out
+}

@@ -295,7 +295,7 @@ test('P1-4: child order never overwrites shared world matrix during opening rayc
       if (x % 4 !== 0 || y % 3 !== 1) continue
       const th = ((x + 0.5) / 64) * Math.PI * 2
       cylRays.push([
-        new Vector3(-1 + Math.sin(th) * 0.92, 0.5 - (y + 0.5) / 12, Math.cos(th) * 0.92),
+        new Vector3(-1 + Math.sin(th) * 0.92, 1 - (y + 0.5) / 12, Math.cos(th) * 0.92),
         new Vector3(-Math.sin(th), 0, -Math.cos(th)),
       ])
     }
@@ -347,12 +347,170 @@ test('P1-4: child order never overwrites shared world matrix during opening rayc
     else grp.add(solid, perf)
     grp.updateMatrixWorld(true)
     const cache = new Map()
+    const orderedAll = perfFirst ? [perf, solid] : [solid, perf]
     expect(
-      hasUnbackedTopologicalOpenings([perf], [perf, solid], cache, isThinMesh, (cm, cg, b) =>
+      hasUnbackedTopologicalOpenings([perf], orderedAll, cache, isThinMesh, (cm, cg, b) =>
         isGenusComponentBacked(cm, cg, b, cache),
       ),
     ).toBe(true)
     // Assert exact Matrix4 world untouched if caller inspects it later.
     expect((perf.matrixWorld as Matrix4).elements[12]).toBe(-1)
+  }
+
+  const solidControl = await compileGeometryScript({
+    code: `export function build({ THREE: T }) {
+      const m = new T.MeshStandardMaterial(); m.name = 'slot_solid'
+      const c = new T.Mesh(new T.CylinderGeometry(0.6, 0.6, 1, 64, 12, false), m); c.position.x = -1
+      const c2 = new T.Mesh(new T.CylinderGeometry(0.6, 0.6, 1, 64, 12, false), m); c2.position.x = 1
+      const g = new T.Group(); g.add(c, c2); return g
+    }`,
+    lodPolicy: 'auto',
+  })
+  expect(countBlocked(await tierScene(solidControl, 'lod0'), cylRays, 0.62)).toBe(64)
+})
+
+test('Astra #13 P1: non-uniform 1/5000+5000, tiny 1e-6 scale, 1000/512 Gram collision, 8-pt T-junction seams & detached backing', async () => {
+  const obDir = new Vector3(0.2, 0, 1).normalize()
+  const col6Rays: [Vector3, Vector3][] = Array.from({ length: 6 }, (_, r) => [
+    new Vector3(0, 0.5 + (r - 2.5) * 0.12, 0).addScaledVector(obDir, -0.2),
+    obDir,
+  ])
+  for (const instanced of [false, true]) {
+    const res = await compileGeometryScript({
+      code: `export function build({ THREE: T }) {
+        const s = new T.Shape(); s.moveTo(-1, -0.5); s.lineTo(1, -0.5); s.lineTo(1, 0.5); s.lineTo(-1, 0.5); s.closePath()
+        for (let r = 0; r < 6; r++) {
+          const y = (r - 2.5) * 0.12, h = new T.Path()
+          h.moveTo(-0.002, y - 0.002); h.lineTo(0.002, y - 0.002); h.lineTo(0.002, y + 0.002); h.lineTo(-0.002, y + 0.002); h.closePath(); s.holes.push(h)
+        }
+        const g = new T.ExtrudeGeometry(s, { depth: 0.04, bevelEnabled: false, steps: 2 })
+        const pos = g.getAttribute('position'); for (let i = 0; i < pos.count; i++) pos.setX(i, pos.getX(i) + 0.2 * (pos.getZ(i) - 0.02)); pos.needsUpdate = true
+        g.scale(1, 1 / 5000, 1)
+        const m = new T.MeshStandardMaterial(); m.name = 'slot_metal'
+        if (${instanced}) { const im = new T.InstancedMesh(g, m, 1); im.setMatrixAt(0, new T.Matrix4().makeScale(1, 5000, 1)); return im }
+        const mesh = new T.Mesh(g, m); mesh.scale.y = 5000; return mesh
+      }`,
+      lodPolicy: 'auto',
+    })
+    for (const tier of ['lod0', 'lod1', 'lod2'] as const)
+      expect(countBlocked(await tierScene(res, tier), col6Rays)).toBe(0)
+  }
+
+  const ob126Rays: [Vector3, Vector3][] = []
+  for (let r = 0; r < 6; r++)
+    for (let c = 0; c < 21; c++)
+      ob126Rays.push([
+        new Vector3(-0.8 + c * 0.08, 0.2 + r * 0.12, 0).addScaledVector(obDir, -0.2),
+        obDir,
+      ])
+  const tinyComp = await compileGeometryScript({
+    code: `export function build({ THREE: T }) {
+      const s = new T.Shape(); s.moveTo(-1, -0.5); s.lineTo(1, -0.5); s.lineTo(1, 0.5); s.lineTo(-1, 0.5); s.closePath()
+      for (let r = 0; r < 6; r++) for (let c = 0; c < 21; c++) {
+        const x = -0.8 + c * 0.08, y = -0.3 + r * 0.12, h = new T.Path()
+        h.moveTo(x - 0.002, y - 0.002); h.lineTo(x + 0.002, y - 0.002); h.lineTo(x + 0.002, y + 0.002); h.lineTo(x - 0.002, y + 0.002); h.closePath(); s.holes.push(h)
+      }
+      const g = new T.ExtrudeGeometry(s, { depth: 0.04, bevelEnabled: false, steps: 2 })
+      const pos = g.getAttribute('position'); for (let i = 0; i < pos.count; i++) pos.setX(i, pos.getX(i) + 0.2 * (pos.getZ(i) - 0.02)); pos.needsUpdate = true
+      g.scale(1e6, 1e6, 1e6); const m = new T.MeshStandardMaterial(); m.name = 'slot_metal'
+      const mesh = new T.Mesh(g, m); mesh.scale.setScalar(1e-6); return mesh
+    }`,
+    lodPolicy: 'auto',
+  })
+  for (const tier of ['lod0', 'lod1', 'lod2'] as const)
+    expect(countBlocked(await tierScene(tinyComp, tier), ob126Rays)).toBe(0)
+
+  const bigRays: [Vector3, Vector3][] = []
+  for (let i = 0; i < 15; i++)
+    for (let j = 0; j < 9; j++)
+      bigRays.push([new Vector3(0.19 + i * 0.065, 0.14 + j * 0.09, 0.5), new Vector3(0, 0, -1)])
+  const small8 = [0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85]
+  for (const localScale of [512, 1000]) {
+    for (const ks of [
+      [16, ...small8],
+      [...small8, 16],
+    ]) {
+      const res = await compileGeometryScript({
+        code: `export function build({ THREE: T }) {
+          const s = new T.Shape(); s.moveTo(-1.2, 0); s.lineTo(1.2, 0); s.lineTo(1.2, 1); s.lineTo(-1.2, 1); s.closePath()
+          const big = new T.Path(); big.moveTo(-0.76, 0.3); big.lineTo(-0.36, 0.3); big.lineTo(-0.36, 0.7); big.lineTo(-0.76, 0.7); big.closePath(); s.holes.push(big)
+          for (let i = 0; i < 15; i++) for (let j = 0; j < 9; j++) {
+            const cx = 0.19 + i * 0.065, cy = 0.14 + j * 0.09, r = 0.006, h = new T.Path()
+            h.moveTo(cx - r, cy - r); h.lineTo(cx + r, cy - r); h.lineTo(cx + r, cy + r); h.lineTo(cx - r, cy + r); h.closePath(); s.holes.push(h)
+          }
+          const g = new T.ShapeGeometry(s); g.scale(${localScale}, ${localScale}, 1)
+          const mat = new T.MeshStandardMaterial(); mat.name = 'slot_metal'
+          const ks = ${JSON.stringify(ks)}; const im = new T.InstancedMesh(g, mat, ks.length); let q = 0
+          for (let i = 0; i < ks.length; i++) {
+            const k = ks[i], x = k === 16 ? 0 : (q++ % 2 === 0 ? -1 : 1) * (1.6 - (1.2 * k) / 16), y = k === 16 ? 0 : Math.floor((q - 1) / 2) * 0.15
+            im.setMatrixAt(i, new T.Matrix4().makeScale(k / (16 * ${localScale}), k / (16 * ${localScale}), 1).setPosition(x, y, 0))
+          }
+          return im
+        }`,
+        lodPolicy: 'auto',
+      })
+      for (const tier of ['lod0', 'lod1', 'lod2'] as const)
+        expect(countBlocked(await tierScene(res, tier), bigRays)).toBe(0)
+    }
+  }
+
+  for (const [steps, mode] of [
+    [2, 'multi'],
+    [2, 'separate'],
+    [8, 'multi'],
+  ] as const) {
+    const res = await compileGeometryScript({
+      code: `export function build({ THREE: T }) {
+        const s = new T.Shape(); s.moveTo(-1, -0.5); s.lineTo(1, -0.5); s.lineTo(1, 0.5); s.lineTo(-1, 0.5); s.closePath()
+        for (let r = 0; r < 6; r++) for (let c = 0; c < 21; c++) {
+          const x = -0.8 + c * 0.08, y = -0.3 + r * 0.12, d = 0.002, h = new T.Path()
+          h.moveTo(x - d, y - d); h.lineTo(x, y - d); h.lineTo(x + d, y - d); h.lineTo(x + d, y); h.lineTo(x + d, y + d); h.lineTo(x, y + d); h.lineTo(x - d, y + d); h.lineTo(x - d, y); h.closePath()
+          s.holes.push(h)
+        }
+        const g = new T.ExtrudeGeometry(s, { depth: 0.04, bevelEnabled: false, steps: ${steps} })
+        const pos = g.getAttribute('position'); for (let i = 0; i < pos.count; i++) pos.setX(i, pos.getX(i) + 0.2 * (pos.getZ(i) - 0.02)); pos.needsUpdate = true
+        const mat = new T.MeshStandardMaterial(); mat.name = 'slot_metal'; const inner = new T.MeshStandardMaterial(); inner.name = 'slot_inner'
+        if ('${mode}' === 'separate') {
+          const caps = g.clone(); caps.clearGroups(); caps.setDrawRange(g.groups[0].start, g.groups[0].count)
+          const walls = g.clone(); walls.clearGroups(); walls.setDrawRange(g.groups[1].start, g.groups[1].count)
+          const grp = new T.Group(); grp.add(new T.Mesh(caps, mat), new T.Mesh(walls, inner)); return grp
+        }
+        return new T.Mesh(g, [mat, inner])
+      }`,
+      lodPolicy: 'auto',
+    })
+    expect(res.manifest.lods?.lod2.kind).toBe('reuse')
+    for (const tier of ['lod0', 'lod1', 'lod2'] as const)
+      expect(countBlocked(await tierScene(res, tier), ob126Rays)).toBe(0)
+  }
+
+  const p14Dir = new Vector3(0.24, 0, 1).normalize()
+  const p14Rays: [Vector3, Vector3][] = Array.from({ length: 6 }, (_, r) => [
+    new Vector3(0.492, 0.2 + r * 0.12, -0.019).addScaledVector(p14Dir, -0.2),
+    p14Dir,
+  ])
+  for (const [merged, ds] of [
+    [true, false],
+    [true, true],
+    [false, false],
+    [false, true],
+  ] as const) {
+    const res = await compileGeometryScript({
+      code: `export function build({ THREE: T, lib }) {
+        const s = new T.Shape(); s.moveTo(-1, -0.5); s.lineTo(1, -0.5); s.lineTo(1, 0.5); s.lineTo(-1, 0.5); s.closePath()
+        for (let r = 0; r < 6; r++) {
+          const h = new T.Path(); h.moveTo(0.486, -0.3 + r * 0.12 - 0.006); h.lineTo(0.498, -0.3 + r * 0.12 - 0.006); h.lineTo(0.498, -0.3 + r * 0.12 + 0.006); h.lineTo(0.486, -0.3 + r * 0.12 + 0.006); h.closePath(); s.holes.push(h)
+        }
+        const g = new T.ExtrudeGeometry(s, { depth: 0.04, bevelEnabled: false, steps: 6 })
+        const plate = new T.BoxGeometry(1.5, 1, 0.004).translate(-0.25, 0, 0.076)
+        const mat = new T.MeshStandardMaterial({ side: ${ds ? 'T.DoubleSide' : 'T.FrontSide'} }); mat.name = 'slot_metal'
+        if (${merged}) return new T.Mesh(lib.BufferGeometryUtils.mergeGeometries([g, plate.toNonIndexed()]), mat)
+        const grp = new T.Group(); grp.add(new T.Mesh(g, mat), new T.Mesh(plate, mat)); return grp
+      }`,
+      lodPolicy: 'auto',
+    })
+    expect(res.manifest.lods?.lod2.kind).toBe('reuse')
+    for (const tier of ['lod0', 'lod1', 'lod2'] as const)
+      expect(countBlocked(await tierScene(res, tier), p14Rays)).toBe(0)
   }
 })

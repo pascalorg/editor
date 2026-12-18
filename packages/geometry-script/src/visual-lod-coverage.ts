@@ -1,9 +1,12 @@
 import * as THREE from 'three'
 import {
+  clipTriToSlab,
   drawnTriangleCount,
   type EigenAxis,
   forEachDrawnTriangle,
+  isNonUniformMatrix,
   isThinAxes,
+  matrixMaxScale,
   principalAxes,
   type TriVisitor,
   triangleOverlapsBox,
@@ -113,36 +116,37 @@ function faceStats(
   const spanN = maxN - minN
   if (spanU <= 1e-6 || spanV <= 1e-6) return { cov: 1, gapFrac: 0, encFrac: 0 }
 
-  // When checking a thin cluster against all meshes, include backing solids near its normal slab.
-  const padN = coverMeshes === boundsMeshes ? Infinity : Math.max(0.04, spanN)
+  // Include only flush/intersecting solids in the bounds slab so detached backing cannot hide oblique paths.
+  const padN =
+    coverMeshes === boundsMeshes ? Infinity : Math.max(1e-4, 1e-5 * Math.max(spanU, spanV, spanN))
   const clipCoverToBox = Boolean(clipBox && coverMeshes === boundsMeshes)
   const trisUV: number[] = []
   const trisVU: number[] = []
   forEachDrawnTriangle(coverMeshes, (a, b, c) => {
     if (clipCoverToBox && clipBox && !triangleOverlapsBox(a, b, c, clipBox)) return false
-    if (padN < Infinity) {
-      const n0 = a.dot(nAxis)
-      const n1 = b.dot(nAxis)
-      const n2 = c.dot(nAxis)
-      if (Math.max(n0, n1, n2) < minN - padN || Math.min(n0, n1, n2) > maxN + padN) return false
+    const parts =
+      padN < Infinity
+        ? clipTriToSlab(a, b, c, nAxis, minN - padN, maxN + padN)
+        : [[a, b, c] as const]
+    for (const [pa, pb, pc] of parts) {
+      const u0 = pa.dot(uAxis)
+      const v0 = pa.dot(vAxis)
+      const u1 = pb.dot(uAxis)
+      const v1 = pb.dot(vAxis)
+      const u2 = pc.dot(uAxis)
+      const v2 = pc.dot(vAxis)
+      if (
+        Math.max(u0, u1, u2) < minU ||
+        Math.min(u0, u1, u2) > maxU ||
+        Math.max(v0, v1, v2) < minV ||
+        Math.min(v0, v1, v2) > maxV
+      ) {
+        continue
+      }
+      if (Math.abs((u1 - u0) * (v2 - v0) - (v1 - v0) * (u2 - u0)) <= 1e-10) continue
+      trisUV.push(u0, v0, u1, v1, u2, v2)
+      trisVU.push(v0, u0, v1, u1, v2, u2)
     }
-    const u0 = a.dot(uAxis)
-    const v0 = a.dot(vAxis)
-    const u1 = b.dot(uAxis)
-    const v1 = b.dot(vAxis)
-    const u2 = c.dot(uAxis)
-    const v2 = c.dot(vAxis)
-    if (
-      Math.max(u0, u1, u2) < minU ||
-      Math.min(u0, u1, u2) > maxU ||
-      Math.max(v0, v1, v2) < minV ||
-      Math.min(v0, v1, v2) > maxV
-    ) {
-      return false
-    }
-    if (Math.abs((u1 - u0) * (v2 - v0) - (v1 - v0) * (u2 - u0)) <= 1e-10) return false
-    trisUV.push(u0, v0, u1, v1, u2, v2)
-    trisVU.push(v0, u0, v1, u1, v2, u2)
     return false
   })
 
@@ -320,13 +324,48 @@ export function isGenusComponentBacked(
   return true
 }
 
+export function meshBoundaryStats(
+  mesh: THREE.Mesh,
+  geometry: THREE.BufferGeometry,
+  topoCache: Map<THREE.BufferGeometry, MeshTopology>,
+): { hasBoundary: boolean; totalGenus: number } {
+  const inst = mesh as THREE.InstancedMesh
+  const count = inst.isInstancedMesh ? inst.count : 1
+  if (count <= 0) return { hasBoundary: false, totalGenus: 0 }
+  const baseTopo = getCachedTopology(geometry, topoCache)
+  let hasBoundary = false
+  let totalGenus = 0
+  const instMatrix = new THREE.Matrix4()
+  const world = new THREE.Matrix4()
+  for (let k = 0; k < count; k++) {
+    if (inst.isInstancedMesh) {
+      inst.getMatrixAt(k, instMatrix)
+      world.multiplyMatrices(mesh.matrixWorld, instMatrix)
+    } else {
+      world.copy(mesh.matrixWorld)
+    }
+    const s = matrixMaxScale(world)
+    if (!Number.isFinite(s) || s <= 1e-30) continue
+    const topo = isNonUniformMatrix(world) ? extractMeshTopology(geometry, world) : baseTopo
+    if (topo.boundaryEdgeCount > 0) hasBoundary = true
+    totalGenus += topo.manifoldGenus
+  }
+  return { hasBoundary, totalGenus }
+}
+
 function hasStitchedOpenBoundaryGenus(
   meshes: readonly THREE.Mesh[],
   topoCache: Map<THREE.BufferGeometry, MeshTopology>,
 ): boolean {
-  const openMeshes = meshes.filter(
-    (m) => getCachedTopology(m.geometry, topoCache).boundaryEdgeCount > 0,
-  )
+  const openMeshes: THREE.Mesh[] = []
+  let sumIndividualGenus = 0
+  for (const m of meshes) {
+    const info = meshBoundaryStats(m, m.geometry, topoCache)
+    if (info.hasBoundary) {
+      openMeshes.push(m)
+      sumIndividualGenus += info.totalGenus
+    }
+  }
   if (openMeshes.length < 2) return false
   const positions: number[] = []
   forEachDrawnTriangle(openMeshes, (a, b, c) => {
@@ -337,12 +376,6 @@ function hasStitchedOpenBoundaryGenus(
   const combinedGeo = new THREE.BufferGeometry()
   combinedGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
   const combinedTopo = extractMeshTopology(combinedGeo)
-  let sumIndividualGenus = 0
-  for (const m of openMeshes) {
-    const inst = m as THREE.InstancedMesh
-    const count = inst.isInstancedMesh ? inst.count : 1
-    sumIndividualGenus += getCachedTopology(m.geometry, topoCache).manifoldGenus * count
-  }
   if (combinedTopo.manifoldGenus <= sumIndividualGenus) return false
 
   const openSet = new Set(openMeshes)
