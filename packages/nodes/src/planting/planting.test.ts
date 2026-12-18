@@ -12,6 +12,7 @@ import {
   PLANTING_SCENE_DEPENDENCY_TYPES,
   PlantingNode,
   planPlanting,
+  plantingClearance,
   SiteNode,
   SlabNode,
   useLiveNodeOverrides,
@@ -649,6 +650,29 @@ describe('planting detail by size on screen', () => {
 })
 
 describe('shared plant shapes', () => {
+  test('a copied carpet never reaches past the clearance its placement was checked for', () => {
+    const base = PlantingNode.parse({ id: 'planting_reach', area: 4 }).plants[0]!
+    let worst = 0
+    const habit = 'carpet'
+    for (const spread of [0.1, 0.15, 0.3, 0.8])
+      for (const tall of [0.1, 0.5]) {
+        const height = Math.max(0.05, spread * tall)
+        const species = { ...base, habit, layer: 'edge' as const, spread, height, spacing: 0.12 }
+        for (let seed = 1; seed < 13; seed++)
+          for (const scale of [0.85, 1.15]) {
+            const out = plantWriter()
+            const at = { x: 0, y: 0, z: 0, species: 0, layer: species.layer, radius: 0, scale }
+            writePlantCopy(out, species, { ...at, seed: seed * 7777 }, 0, 1, 'summer', 'none')
+            for (let i = 0; i < out.position.length; i += 3)
+              worst = Math.max(
+                worst,
+                Math.hypot(out.position[i]!, out.position[i + 2]!) / plantingClearance(species),
+              )
+          }
+      }
+    expect(worst).toBeLessThanOrEqual(1 + 1e-9)
+  })
+
   test('back mounds keep their seeded stature, apart from their spread scale', () => {
     const base = PlantingNode.parse({ id: 'planting_stature', area: 4 }).plants[0]!
     const species = { ...base, layer: 'back' as const, habit: 'mound' as const }

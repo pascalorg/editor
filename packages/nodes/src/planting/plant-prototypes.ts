@@ -1,4 +1,9 @@
-import type { PlantingNode, PlantingPlacement, PlantingSpecies } from '@pascal-app/core'
+import {
+  type PlantingNode,
+  type PlantingPlacement,
+  type PlantingSpecies,
+  plantingClearance,
+} from '@pascal-app/core'
 import { type PlantWriter, plantWriter } from './plant-writer'
 import { plantStature } from './planting-bodies'
 import { writePlant } from './plants'
@@ -13,7 +18,16 @@ const SHARE_STEP = 0.8
 /** Enough looks for a large garden; past it the cache starts over rather than growing. */
 const LIBRARY_LIMIT = 512
 
-type Prototype = { writer: PlantWriter; stature: number }
+/** `reach` is the furthest any of its parts lies from its centre in plan. */
+type Prototype = { writer: PlantWriter; stature: number; reach: number }
+
+function reachOf(writer: PlantWriter | undefined): number {
+  let reach = 0
+  const position = writer?.position ?? []
+  for (let i = 0; i < position.length; i += 3)
+    reach = Math.max(reach, Math.hypot(position[i] as number, position[i + 2] as number))
+  return reach
+}
 
 const library = new Map<string, Prototype>()
 
@@ -61,29 +75,39 @@ function plantPrototype(
   }
   const writer = plantWriter()
   writePlant(writer, species, placement, variant, share, season, weather)
-  prototype = { writer, stature: plantStature(species, placement) }
+  prototype = {
+    writer,
+    stature: plantStature(species, placement),
+    reach: Math.max(reachOf(writer), reachOf(writer.seasonal), reachOf(writer.snow)),
+  }
   library.set(key, prototype)
   return prototype
 }
 
-/** `rise` scales heights, which follow a plant's own stature rather than its spread scale. */
-function copy(out: PlantWriter, from: PlantWriter, placement: PlantingPlacement, rise: number) {
+/** `widen` scales plan sizes; `rise` scales heights, which follow a plant's own stature. */
+function copy(
+  out: PlantWriter,
+  from: PlantWriter,
+  placement: PlantingPlacement,
+  widen: number,
+  rise: number,
+) {
   const turn = fraction(placement.seed, 0x51) * Math.PI * 2
   const cos = Math.cos(turn)
   const sin = Math.sin(turn)
-  const { x, y, z, scale } = placement
+  const { x, y, z } = placement
   const tint = 0.92 + 0.16 * fraction(placement.seed, 0xa7)
-  // Normals of a shape stretched by (scale, rise, scale) lean by scale / rise.
-  const lean = scale / rise
+  // Normals of a shape stretched by (widen, rise, widen) lean by widen / rise.
+  const lean = widen / rise
   const base = out.position.length / 3
   const { position, normal, color } = from
   for (let i = 0; i < position.length; i += 3) {
     const px = position[i] as number
     const pz = position[i + 2] as number
     out.position.push(
-      x + (cos * px + sin * pz) * scale,
+      x + (cos * px + sin * pz) * widen,
       y + (position[i + 1] as number) * rise,
-      z + (cos * pz - sin * px) * scale,
+      z + (cos * pz - sin * px) * widen,
     )
     const nx = normal[i] as number
     const nz = normal[i + 2] as number
@@ -97,7 +121,7 @@ function copy(out: PlantWriter, from: PlantWriter, placement: PlantingPlacement,
     )
   }
   for (const u of from.uv) out.uv.push(u)
-  for (const sway of from.sway) out.sway.push(sway * scale)
+  for (const sway of from.sway) out.sway.push(sway * widen)
   for (const index of from.index) out.index.push(base + index)
 }
 
@@ -115,13 +139,20 @@ export function writePlantCopy(
   const prototype = plantPrototype(species, variant, season, weather, shareLevel(share), slot)
   const { writer } = prototype
   const rise = plantStature(species, placement) / prototype.stature
-  copy(out, writer, placement, rise)
+  // A carpet's shoots are drawn at a fixed length, so a widened copy outgrows its mat: it never
+  // reaches past the clearance the scatter checked. Arching blades and stalks lean out by design.
+  const room = plantingClearance(species) / prototype.reach
+  const widen =
+    species.habit === 'carpet' && Number.isFinite(room)
+      ? Math.min(placement.scale, room)
+      : placement.scale
+  copy(out, writer, placement, widen, rise)
   if (writer.seasonal) {
     out.seasonal ??= plantWriter()
-    copy(out.seasonal, writer.seasonal, placement, rise)
+    copy(out.seasonal, writer.seasonal, placement, widen, rise)
   }
   if (writer.snow) {
     out.snow ??= plantWriter()
-    copy(out.snow, writer.snow, placement, rise)
+    copy(out.snow, writer.snow, placement, widen, rise)
   }
 }
