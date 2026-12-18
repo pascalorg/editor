@@ -1,4 +1,88 @@
+import * as THREE from 'three'
+import { getCachedTopology, type MeshTopology } from './visual-lod-topology'
+
 const PHI = 0.6180339887498949
+const _pt = new THREE.Vector3()
+const _instance = new THREE.Matrix4()
+const _world = new THREE.Matrix4()
+
+export function collectFeatureScanCoords(
+  coverMeshes: readonly THREE.Mesh[],
+  uAxis: THREE.Vector3,
+  vAxis: THREE.Vector3,
+  nAxis: THREE.Vector3,
+  minU: number,
+  maxU: number,
+  minV: number,
+  maxV: number,
+  minN: number,
+  maxN: number,
+  padN: number,
+  clipBox?: THREE.Box3,
+  topoCache?: Map<THREE.BufferGeometry, MeshTopology>,
+): { featU: number[]; featV: number[] } {
+  const featU: number[] = []
+  const featV: number[] = []
+  const eps = 1e-4
+  for (const mesh of coverMeshes) {
+    const topo = getCachedTopology(mesh.geometry, topoCache)
+    if (!topo.featureVertexIds.length) continue
+    const instanced = mesh as THREE.InstancedMesh
+    const instances = instanced.isInstancedMesh ? instanced.count : 1
+    for (let k = 0; k < instances; k++) {
+      if (instanced.isInstancedMesh) {
+        instanced.getMatrixAt(k, _instance)
+        _world.multiplyMatrices(mesh.matrixWorld, _instance)
+      } else {
+        _world.copy(mesh.matrixWorld)
+      }
+      for (let i = 0; i < topo.featureVertexIds.length; i++) {
+        const vi = topo.featureVertexIds[i]!
+        _pt.set(topo.coords[3 * vi]!, topo.coords[3 * vi + 1]!, topo.coords[3 * vi + 2]!)
+        _pt.applyMatrix4(_world)
+        if (
+          clipBox &&
+          (_pt.x < clipBox.min.x - eps ||
+            _pt.x > clipBox.max.x + eps ||
+            _pt.y < clipBox.min.y - eps ||
+            _pt.y > clipBox.max.y + eps ||
+            _pt.z < clipBox.min.z - eps ||
+            _pt.z > clipBox.max.z + eps)
+        ) {
+          continue
+        }
+        if (padN < Infinity) {
+          const n = _pt.dot(nAxis)
+          if (n < minN - padN || n > maxN + padN) continue
+        }
+        const u = _pt.dot(uAxis)
+        const v = _pt.dot(vAxis)
+        if (u < minU - eps || u > maxU + eps || v < minV - eps || v > maxV + eps) continue
+        featU.push(Math.min(maxU, Math.max(minU, u)))
+        featV.push(Math.min(maxV, Math.max(minV, v)))
+      }
+    }
+  }
+  return { featU, featV }
+}
+
+export function collectLocalFeatureScanCoords(
+  uAxis: THREE.Vector3,
+  vAxis: THREE.Vector3,
+  topo: MeshTopology,
+): { featU: number[]; featV: number[] } {
+  const featU: number[] = []
+  const featV: number[] = []
+  for (let i = 0; i < topo.featureVertexIds.length; i++) {
+    const vi = topo.featureVertexIds[i]!
+    const x = topo.coords[3 * vi]!
+    const y = topo.coords[3 * vi + 1]!
+    const z = topo.coords[3 * vi + 2]!
+    featU.push(x * uAxis.x + y * uAxis.y + z * uAxis.z)
+    featV.push(x * vAxis.x + y * vAxis.y + z * vAxis.z)
+  }
+  return { featU, featV }
+}
 
 export function triSpanAtLine(
   a0: number,
@@ -58,15 +142,26 @@ export function hasMaterialBothSides(
 }
 
 // Build exact vertex-event slabs along axis B so periodic narrow slits of any pitch cannot alias.
-export function buildScanCoords(tris: readonly number[], minB: number, maxB: number) {
+export function buildScanCoords(
+  tris: readonly number[],
+  minB: number,
+  maxB: number,
+  eventCoords?: readonly number[],
+) {
   const spanB = maxB - minB
   const raw: number[] = [minB, maxB]
-  for (let t = 0; t < tris.length; t += 6) {
-    raw.push(
-      Math.min(maxB, Math.max(minB, tris[t + 1]!)),
-      Math.min(maxB, Math.max(minB, tris[t + 3]!)),
-      Math.min(maxB, Math.max(minB, tris[t + 5]!)),
-    )
+  if (eventCoords && eventCoords.length > 0) {
+    for (let i = 0; i < eventCoords.length; i++) {
+      raw.push(Math.min(maxB, Math.max(minB, eventCoords[i]!)))
+    }
+  } else {
+    for (let t = 0; t < tris.length; t += 6) {
+      raw.push(
+        Math.min(maxB, Math.max(minB, tris[t + 1]!)),
+        Math.min(maxB, Math.max(minB, tris[t + 3]!)),
+        Math.min(maxB, Math.max(minB, tris[t + 5]!)),
+      )
+    }
   }
   raw.sort((x, y) => x - y)
 
@@ -84,11 +179,22 @@ export function buildScanCoords(tris: readonly number[], minB: number, maxB: num
     }
   }
 
-  if (edges.length - 1 > 1024) {
+  if (edges.length - 1 > 4096) {
     const coarse: number[] = [edges[0]!]
-    const stepEps = spanB / 512
+    const stepEps = spanB / 2048
     for (let i = 1; i < edges.length - 1; i++) {
-      if (edges[i]! - coarse[coarse.length - 1]! >= stepEps) coarse.push(edges[i]!)
+      const cur = edges[i]!
+      const next = edges[i + 1]!
+      // Retain closely spaced pairs so narrow openings are not stepped over during coarsening.
+      if (next - cur < stepEps && coarse.length < 4094) {
+        if (cur > coarse[coarse.length - 1]!) coarse.push(cur)
+        if (i + 1 < edges.length - 1 && next > coarse[coarse.length - 1]!) {
+          coarse.push(next)
+          i++
+        }
+      } else if (cur - coarse[coarse.length - 1]! >= stepEps) {
+        coarse.push(cur)
+      }
     }
     if (edges[edges.length - 1]! > coarse[coarse.length - 1]!) {
       coarse.push(edges[edges.length - 1]!)
@@ -96,8 +202,8 @@ export function buildScanCoords(tris: readonly number[], minB: number, maxB: num
     edges = coarse
   }
 
-  // Fallback to stratified scanlines only if event coarsening yielded >1024 slabs.
-  if (edges.length - 1 > 1024) {
+  // Fallback to stratified scanlines only if event coarsening yielded >4096 slabs.
+  if (edges.length - 1 > 4096) {
     const fallbackCount = 512
     const lines = new Float64Array(fallbackCount)
     const weights = new Float64Array(fallbackCount)
@@ -245,6 +351,14 @@ function intervalOverlapLength(
   return len
 }
 
+type ScanGap = {
+  id: number
+  lo: number
+  hi: number
+  open: number
+  sealed: number
+}
+
 export function faceOpeningSealedRatio(
   srcTris: readonly number[],
   candTris: readonly number[],
@@ -254,20 +368,42 @@ export function faceOpeningSealedRatio(
   maxB: number,
   minGap: number,
   checkEnclosed: boolean,
-): { srcOpen: number; sealedRatio: number } {
+  eventCoords?: readonly number[],
+): { srcOpen: number; sealedRatio: number; sealedCompCount: number; maxCompSealedRatio: number } {
   const spanA = maxA - minA
-  if (spanA <= 1e-6 || maxB - minB <= 1e-6) return { srcOpen: 0, sealedRatio: 0 }
-  const { lines, weights } = buildScanCoords(srcTris, minB, maxB)
+  if (spanA <= 1e-6 || maxB - minB <= 1e-6) {
+    return { srcOpen: 0, sealedRatio: 0, sealedCompCount: 0, maxCompSealedRatio: 0 }
+  }
+  const { lines, weights } = buildScanCoords(srcTris, minB, maxB, eventCoords)
   const srcIvs = evalScanlines(srcTris, minA, maxA, minB, maxB, lines)
   const candIvs = evalScanlines(candTris, minA, maxA, minB, maxB, lines)
   const epsA = 1e-9 * spanA
   let srcOpen = 0
   let sealed = 0
+
+  const allGaps: ScanGap[] = []
+  const parent: number[] = []
+  const find = (x: number): number => {
+    let cur = x
+    while (parent[cur] !== cur) {
+      parent[cur] = parent[parent[cur]!]!
+      cur = parent[cur]!
+    }
+    return cur
+  }
+  const unite = (a: number, b: number) => {
+    const ra = find(a)
+    const rb = find(b)
+    if (ra !== rb) parent[ra] = rb
+  }
+
+  let prevRow: ScanGap[] = []
   for (let k = 0; k < lines.length; k++) {
     const ivs = srcIvs[k]!
     const cIvs = candIvs[k]!
     const lineCoord = lines[k]!
     const wLine = weights[k]!
+    const row: ScanGap[] = []
     for (let j = 0; j + 1 < ivs.length; j++) {
       const gLo = ivs[j]![1]
       const gHi = ivs[j + 1]![0]
@@ -276,9 +412,54 @@ export function faceOpeningSealedRatio(
       if (checkEnclosed && !hasMaterialBothSides(srcTris, 0.5 * (gLo + gHi), lineCoord, epsA)) {
         continue
       }
-      srcOpen += (gw / spanA) * wLine
-      sealed += (intervalOverlapLength(gLo, gHi, cIvs) / spanA) * wLine
+      const openContrib = (gw / spanA) * wLine
+      const sealedContrib = (intervalOverlapLength(gLo, gHi, cIvs) / spanA) * wLine
+      srcOpen += openContrib
+      sealed += sealedContrib
+      const gap: ScanGap = {
+        id: allGaps.length,
+        lo: gLo,
+        hi: gHi,
+        open: openContrib,
+        sealed: sealedContrib,
+      }
+      allGaps.push(gap)
+      parent.push(gap.id)
+      row.push(gap)
     }
+    for (const g of row) {
+      for (const pg of prevRow) {
+        if (Math.min(g.hi, pg.hi) > Math.max(g.lo, pg.lo)) unite(g.id, pg.id)
+      }
+    }
+    prevRow = row
   }
-  return { srcOpen, sealedRatio: srcOpen > 0 ? sealed / srcOpen : 0 }
+
+  const compTotals = new Map<number, { open: number; sealed: number }>()
+  for (const g of allGaps) {
+    const r = find(g.id)
+    let tot = compTotals.get(r)
+    if (!tot) {
+      tot = { open: 0, sealed: 0 }
+      compTotals.set(r, tot)
+    }
+    tot.open += g.open
+    tot.sealed += g.sealed
+  }
+
+  let sealedCompCount = 0
+  let maxCompSealedRatio = 0
+  for (const tot of compTotals.values()) {
+    if (tot.open <= 0) continue
+    const ratio = tot.sealed / tot.open
+    if (ratio > maxCompSealedRatio) maxCompSealedRatio = ratio
+    if (ratio >= 0.75) sealedCompCount++
+  }
+
+  return {
+    srcOpen,
+    sealedRatio: srcOpen > 0 ? sealed / srcOpen : 0,
+    sealedCompCount,
+    maxCompSealedRatio,
+  }
 }

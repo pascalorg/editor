@@ -1,0 +1,210 @@
+import * as THREE from 'three'
+import { drawRangeWindow } from './visual-lod-topology'
+
+const _a = new THREE.Vector3()
+const _b = new THREE.Vector3()
+const _c = new THREE.Vector3()
+const _ab = new THREE.Vector3()
+const _ac = new THREE.Vector3()
+const _cross = new THREE.Vector3()
+const _instance = new THREE.Matrix4()
+const _world = new THREE.Matrix4()
+
+export type TriVisitor = (
+  a: THREE.Vector3,
+  b: THREE.Vector3,
+  c: THREE.Vector3,
+) => boolean | undefined
+export type EigenAxis = { val: number; axis: THREE.Vector3 }
+
+export function drawnTriangleCount(mesh: THREE.Mesh): number {
+  const { start, end } = drawRangeWindow(mesh.geometry)
+  const instanced = mesh as THREE.InstancedMesh
+  return Math.floor((end - start) / 3) * (instanced.isInstancedMesh ? instanced.count : 1)
+}
+
+export function triangleOverlapsBox(
+  a: THREE.Vector3,
+  b: THREE.Vector3,
+  c: THREE.Vector3,
+  box: THREE.Box3,
+  eps = 1e-4,
+): boolean {
+  return (
+    Math.max(a.x, b.x, c.x) >= box.min.x - eps &&
+    Math.min(a.x, b.x, c.x) <= box.max.x + eps &&
+    Math.max(a.y, b.y, c.y) >= box.min.y - eps &&
+    Math.min(a.y, b.y, c.y) <= box.max.y + eps &&
+    Math.max(a.z, b.z, c.z) >= box.min.z - eps &&
+    Math.min(a.z, b.z, c.z) <= box.max.z + eps
+  )
+}
+
+export function forEachLocalDrawnTriangle(mesh: THREE.Mesh, visit: TriVisitor) {
+  const geometry = mesh.geometry
+  const position = geometry.getAttribute('position')
+  if (!position) return
+  const index = geometry.index
+  const { start, end } = drawRangeWindow(geometry)
+  for (let i = start; i + 2 < end; i += 3) {
+    const i0 = index ? index.getX(i) : i
+    const i1 = index ? index.getX(i + 1) : i + 1
+    const i2 = index ? index.getX(i + 2) : i + 2
+    _a.fromBufferAttribute(position, i0)
+    _b.fromBufferAttribute(position, i1)
+    _c.fromBufferAttribute(position, i2)
+    if (visit(_a, _b, _c)) return
+  }
+}
+
+export function forEachDrawnTriangle(meshes: readonly THREE.Mesh[], visit: TriVisitor) {
+  for (const mesh of meshes) {
+    const geometry = mesh.geometry
+    const position = geometry.getAttribute('position')
+    if (!position) continue
+    const index = geometry.index
+    const { start, end } = drawRangeWindow(geometry)
+    const instanced = mesh as THREE.InstancedMesh
+    const instances = instanced.isInstancedMesh ? instanced.count : 1
+    for (let k = 0; k < instances; k++) {
+      if (instanced.isInstancedMesh) {
+        instanced.getMatrixAt(k, _instance)
+        _world.multiplyMatrices(mesh.matrixWorld, _instance)
+      } else _world.copy(mesh.matrixWorld)
+      for (let i = start; i + 2 < end; i += 3) {
+        const i0 = index ? index.getX(i) : i
+        const i1 = index ? index.getX(i + 1) : i + 1
+        const i2 = index ? index.getX(i + 2) : i + 2
+        _a.fromBufferAttribute(position, i0).applyMatrix4(_world)
+        _b.fromBufferAttribute(position, i1).applyMatrix4(_world)
+        _c.fromBufferAttribute(position, i2).applyMatrix4(_world)
+        if (visit(_a, _b, _c)) return
+      }
+    }
+  }
+}
+
+function symmetricEigenAxes(
+  xx: number,
+  xy: number,
+  xz: number,
+  yy: number,
+  yz: number,
+  zz: number,
+): EigenAxis[] {
+  const a = [
+    [xx, xy, xz],
+    [xy, yy, yz],
+    [xz, yz, zz],
+  ]
+  const v = [
+    [1, 0, 0],
+    [0, 1, 0],
+    [0, 0, 1],
+  ]
+  for (let sweep = 0; sweep < 15; sweep++) {
+    let p = 0
+    let q = 1
+    let maxOff = Math.abs(a[0]![1]!)
+    if (Math.abs(a[0]![2]!) > maxOff) {
+      p = 0
+      q = 2
+      maxOff = Math.abs(a[0]![2]!)
+    }
+    if (Math.abs(a[1]![2]!) > maxOff) {
+      p = 1
+      q = 2
+      maxOff = Math.abs(a[1]![2]!)
+    }
+    const diagScale = Math.max(1, Math.abs(a[0]![0]!) + Math.abs(a[1]![1]!) + Math.abs(a[2]![2]!))
+    if (maxOff <= 1e-12 * diagScale) break
+    const app = a[p]![p]!
+    const aqq = a[q]![q]!
+    const apq = a[p]![q]!
+    const tau = (aqq - app) / (2 * apq)
+    const t = (tau >= 0 ? 1 : -1) / (Math.abs(tau) + Math.sqrt(1 + tau * tau))
+    const c = 1 / Math.sqrt(1 + t * t)
+    const s = t * c
+    a[p]![p] = app - t * apq
+    a[q]![q] = aqq + t * apq
+    a[p]![q] = 0
+    a[q]![p] = 0
+    const r = 3 - p - q
+    const arp = a[r]![p]!
+    const arq = a[r]![q]!
+    a[r]![p] = a[p]![r] = c * arp - s * arq
+    a[r]![q] = a[q]![r] = s * arp + c * arq
+    for (let row = 0; row < 3; row++) {
+      const vp = v[row]![p]!
+      const vq = v[row]![q]!
+      v[row]![p] = c * vp - s * vq
+      v[row]![q] = s * vp + c * vq
+    }
+  }
+  return [0, 1, 2]
+    .map((k) => ({
+      val: Math.max(0, a[k]![k]!),
+      axis: new THREE.Vector3(v[0]![k]!, v[1]![k]!, v[2]![k]!).normalize(),
+    }))
+    .sort((u, w) => u.val - w.val)
+}
+
+// Area-weighted RMS principal axes detect thin shapes and per-wing orientation under any rotation.
+export function computePrincipalAxes(
+  eachTri: (visit: TriVisitor) => void,
+): EigenAxis[] | undefined {
+  let totalArea = 0
+  let mx = 0
+  let my = 0
+  let mz = 0
+  eachTri((a, b, c) => {
+    const area = 0.5 * _cross.crossVectors(_ab.subVectors(b, a), _ac.subVectors(c, a)).length()
+    if (area <= 1e-12) return
+    totalArea += area
+    mx += (area / 3) * (a.x + b.x + c.x)
+    my += (area / 3) * (a.y + b.y + c.y)
+    mz += (area / 3) * (a.z + b.z + c.z)
+  })
+  if (totalArea <= 1e-12) return undefined
+  mx /= totalArea
+  my /= totalArea
+  mz /= totalArea
+
+  let xx = 0,
+    xy = 0,
+    xz = 0,
+    yy = 0,
+    yz = 0,
+    zz = 0
+  eachTri((a, b, c) => {
+    const area = 0.5 * _cross.crossVectors(_ab.subVectors(b, a), _ac.subVectors(c, a)).length()
+    if (area <= 1e-12) return
+    const px = a.x - mx,
+      py = a.y - my,
+      pz = a.z - mz
+    const qx = b.x - mx,
+      qy = b.y - my,
+      qz = b.z - mz
+    const rx = c.x - mx,
+      ry = c.y - my,
+      rz = c.z - mz
+    const cx = (px + qx + rx) / 3,
+      cy = (py + qy + ry) / 3,
+      cz = (pz + qz + rz) / 3
+    const w = area / (12 * totalArea)
+    xx += w * (px * px + qx * qx + rx * rx + 9 * cx * cx)
+    xy += w * (px * py + qx * qy + rx * ry + 9 * cx * cy)
+    xz += w * (px * pz + qx * qz + rx * rz + 9 * cx * cz)
+    yy += w * (py * py + qy * qy + ry * ry + 9 * cy * cy)
+    yz += w * (py * pz + qy * qz + ry * rz + 9 * cy * cz)
+    zz += w * (pz * pz + qz * qz + rz * rz + 9 * cz * cz)
+  })
+
+  return symmetricEigenAxes(xx, xy, xz, yy, yz, zz)
+}
+
+export const principalAxes = (meshes: readonly THREE.Mesh[]) =>
+  computePrincipalAxes((v) => forEachDrawnTriangle(meshes, v))
+
+export const isThinAxes = (ranked: readonly EigenAxis[]): boolean =>
+  16 * ranked[0]!.val < ranked[1]!.val

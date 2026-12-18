@@ -1,0 +1,335 @@
+import * as THREE from 'three'
+import {
+  drawRangeWindow,
+  extractMeshTopology,
+  getCachedTopology,
+  type MeshTopology,
+} from './visual-lod-topology'
+
+const _pt = new THREE.Vector3()
+const _instance = new THREE.Matrix4()
+const _world = new THREE.Matrix4()
+const _nMat = new THREE.Matrix3()
+const _normal = new THREE.Vector3()
+const _c0 = new THREE.Vector3()
+const _c1 = new THREE.Vector3()
+const _c2 = new THREE.Vector3()
+
+function collectLocalTris(mesh: THREE.Mesh): Float64Array {
+  const g = mesh.geometry
+  const pos = g.getAttribute('position')
+  if (!pos) return new Float64Array(0)
+  const idx = g.index
+  const { start, end } = drawRangeWindow(g)
+  const out = new Float64Array(Math.floor((end - start) / 3) * 9)
+  let ptr = 0
+  for (let i = start; i + 2 < end; i += 3) {
+    const i0 = idx ? idx.getX(i) : i
+    const i1 = idx ? idx.getX(i + 1) : i + 1
+    const i2 = idx ? idx.getX(i + 2) : i + 2
+    out[ptr++] = pos.getX(i0)
+    out[ptr++] = pos.getY(i0)
+    out[ptr++] = pos.getZ(i0)
+    out[ptr++] = pos.getX(i1)
+    out[ptr++] = pos.getY(i1)
+    out[ptr++] = pos.getZ(i1)
+    out[ptr++] = pos.getX(i2)
+    out[ptr++] = pos.getY(i2)
+    out[ptr++] = pos.getZ(i2)
+  }
+  return out
+}
+
+function collectWorldTris(meshes: readonly THREE.Mesh[]): Float64Array {
+  const out: number[] = []
+  const a = new THREE.Vector3()
+  const b = new THREE.Vector3()
+  const c = new THREE.Vector3()
+  for (const mesh of meshes) {
+    const g = mesh.geometry
+    const pos = g.getAttribute('position')
+    if (!pos) continue
+    const idx = g.index
+    const { start, end } = drawRangeWindow(g)
+    const instanced = mesh as THREE.InstancedMesh
+    const instances = instanced.isInstancedMesh ? instanced.count : 1
+    for (let k = 0; k < instances; k++) {
+      if (instanced.isInstancedMesh) {
+        instanced.getMatrixAt(k, _instance)
+        _world.multiplyMatrices(mesh.matrixWorld, _instance)
+      } else {
+        _world.copy(mesh.matrixWorld)
+      }
+      for (let i = start; i + 2 < end; i += 3) {
+        const i0 = idx ? idx.getX(i) : i
+        const i1 = idx ? idx.getX(i + 1) : i + 1
+        const i2 = idx ? idx.getX(i + 2) : i + 2
+        a.fromBufferAttribute(pos, i0).applyMatrix4(_world)
+        b.fromBufferAttribute(pos, i1).applyMatrix4(_world)
+        c.fromBufferAttribute(pos, i2).applyMatrix4(_world)
+        out.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z)
+      }
+    }
+  }
+  return Float64Array.from(out)
+}
+
+function segmentHitsAnyTri(
+  ox: number,
+  oy: number,
+  oz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+  tris: Float64Array,
+): boolean {
+  const eps = 1e-6
+  const sMinX = Math.min(ox, ox + dx) - eps
+  const sMaxX = Math.max(ox, ox + dx) + eps
+  const sMinY = Math.min(oy, oy + dy) - eps
+  const sMaxY = Math.max(oy, oy + dy) + eps
+  const sMinZ = Math.min(oz, oz + dz) - eps
+  const sMaxZ = Math.max(oz, oz + dz) + eps
+
+  for (let i = 0; i < tris.length; i += 9) {
+    const ax = tris[i]!,
+      ay = tris[i + 1]!,
+      az = tris[i + 2]!
+    const bx = tris[i + 3]!,
+      by = tris[i + 4]!,
+      bz = tris[i + 5]!
+    const cx = tris[i + 6]!,
+      cy = tris[i + 7]!,
+      cz = tris[i + 8]!
+    if (
+      Math.max(ax, bx, cx) < sMinX ||
+      Math.min(ax, bx, cx) > sMaxX ||
+      Math.max(ay, by, cy) < sMinY ||
+      Math.min(ay, by, cy) > sMaxY ||
+      Math.max(az, bz, cz) < sMinZ ||
+      Math.min(az, bz, cz) > sMaxZ
+    ) {
+      continue
+    }
+    const e1x = bx - ax,
+      e1y = by - ay,
+      e1z = bz - az
+    const e2x = cx - ax,
+      e2y = cy - ay,
+      e2z = cz - az
+    const px = dy * e2z - dz * e2y
+    const py = dz * e2x - dx * e2z
+    const pz = dx * e2y - dy * e2x
+    const det = e1x * px + e1y * py + e1z * pz
+    if (Math.abs(det) < 1e-12) continue
+    const invDet = 1 / det
+    const tx = ox - ax,
+      ty = oy - ay,
+      tz = oz - az
+    const u = (tx * px + ty * py + tz * pz) * invDet
+    if (u < -eps || u > 1 + eps) continue
+    const qx = ty * e1z - tz * e1y
+    const qy = tz * e1x - tx * e1z
+    const qz = tx * e1y - ty * e1x
+    const v = (dx * qx + dy * qy + dz * qz) * invDet
+    if (v < -eps || u + v > 1 + eps) continue
+    const t = (e2x * qx + e2y * qy + e2z * qz) * invDet
+    if (t >= 0 && t <= 1) return true
+  }
+  return false
+}
+
+export function preservesTopologicalOpenings(
+  source: THREE.Mesh,
+  candidate: THREE.Mesh,
+  srcTopo: MeshTopology,
+  sourceIsThin: boolean,
+): boolean {
+  const probes = srcTopo.notchProbes.length
+    ? [...srcTopo.holeProbes, ...srcTopo.notchProbes]
+    : srcTopo.holeProbes
+  if (probes.length > 0) {
+    const srcTris = collectLocalTris(source)
+    const clearProbes: {
+      ox: number
+      oy: number
+      oz: number
+      dx: number
+      dy: number
+      dz: number
+    }[] = []
+    for (const p of probes) {
+      const h = Math.max(0.004, Math.min(0.06, 0.35 * p.diam))
+      const ox = p.cx - h * p.nx
+      const oy = p.cy - h * p.ny
+      const oz = p.cz - h * p.nz
+      const dx = 2 * h * p.nx
+      const dy = 2 * h * p.ny
+      const dz = 2 * h * p.nz
+      if (!segmentHitsAnyTri(ox, oy, oz, dx, dy, dz, srcTris)) {
+        clearProbes.push({ ox, oy, oz, dx, dy, dz })
+      }
+    }
+    if (clearProbes.length > 0) {
+      const candTris = collectLocalTris(candidate)
+      for (const q of clearProbes) {
+        if (segmentHitsAnyTri(q.ox, q.oy, q.oz, q.dx, q.dy, q.dz, candTris)) return false
+      }
+    }
+  }
+
+  // Thick closed perforated shells must preserve topological handle count and manifoldness after decimation.
+  if (!sourceIsThin && srcTopo.closedManifoldGenus >= 1) {
+    const candTopo = extractMeshTopology(candidate.geometry)
+    if (
+      candTopo.nonManifoldEdges > 0 ||
+      candTopo.closedManifoldGenus < srcTopo.closedManifoldGenus
+    ) {
+      return false
+    }
+  }
+
+  return true
+}
+
+type UnbackedLoop = {
+  cx: number
+  cy: number
+  cz: number
+  nx: number
+  ny: number
+  nz: number
+  area: number
+  diam: number
+  h: number
+}
+
+function isExemptLathePoles(
+  mesh: THREE.Mesh,
+  unbacked: readonly UnbackedLoop[],
+  scaledTotalArea: number,
+  scaledDiag: number,
+  allTris: Float64Array,
+  isThinMesh: (mesh: THREE.Mesh) => boolean,
+): boolean {
+  if (isThinMesh(mesh) || unbacked.length === 0 || unbacked.length > 2) return false
+  if (!unbacked.every((u) => u.area < 0.0005 * scaledTotalArea && u.diam < 0.025 * scaledDiag)) {
+    return false
+  }
+  if (unbacked.length === 1) {
+    const u = unbacked[0]!
+    return (
+      segmentHitsAnyTri(
+        u.cx + u.h * u.nx,
+        u.cy + u.h * u.ny,
+        u.cz + u.h * u.nz,
+        2 * scaledDiag * u.nx,
+        2 * scaledDiag * u.ny,
+        2 * scaledDiag * u.nz,
+        allTris,
+      ) ||
+      segmentHitsAnyTri(
+        u.cx - u.h * u.nx,
+        u.cy - u.h * u.ny,
+        u.cz - u.h * u.nz,
+        -2 * scaledDiag * u.nx,
+        -2 * scaledDiag * u.ny,
+        -2 * scaledDiag * u.nz,
+        allTris,
+      )
+    )
+  }
+  const a = unbacked[0]!
+  const b = unbacked[1]!
+  if (Math.abs(a.nx * b.nx + a.ny * b.ny + a.nz * b.nz) <= 0.98) return false
+  const dx = b.cx - a.cx
+  const dy = b.cy - a.cy
+  const dz = b.cz - a.cz
+  const dist = Math.hypot(dx, dy, dz)
+  if (dist <= 0.25 * scaledDiag) return false
+  return Math.abs((dx * a.nx + dy * a.ny + dz * a.nz) / dist) > 0.98
+}
+
+export function hasUnbackedTopologicalOpenings(
+  cMeshes: readonly THREE.Mesh[],
+  allMeshes: readonly THREE.Mesh[],
+  topoCache: Map<THREE.BufferGeometry, MeshTopology>,
+  isThinMesh: (mesh: THREE.Mesh) => boolean,
+  isBackedByAll: (mesh: THREE.Mesh, all: readonly THREE.Mesh[]) => boolean,
+): boolean {
+  let allTris: Float64Array | undefined
+  for (const mesh of cMeshes) {
+    const topo = getCachedTopology(mesh.geometry, topoCache)
+    if (topo.holeProbes.length > 0) {
+      allTris ??= collectWorldTris(allMeshes)
+      const instanced = mesh as THREE.InstancedMesh
+      const instances = Math.min(instanced.isInstancedMesh ? instanced.count : 1, 64)
+      for (let k = 0; k < instances; k++) {
+        if (instanced.isInstancedMesh) {
+          instanced.getMatrixAt(k, _instance)
+          _world.multiplyMatrices(mesh.matrixWorld, _instance)
+        } else {
+          _world.copy(mesh.matrixWorld)
+        }
+        _nMat.getNormalMatrix(_world)
+        _c0.setFromMatrixColumn(_world, 0)
+        _c1.setFromMatrixColumn(_world, 1)
+        _c2.setFromMatrixColumn(_world, 2)
+        const scale = Math.max(_c0.length(), _c1.length(), _c2.length())
+        if (scale <= 1e-6) continue
+        const areaScale = scale * scale
+        const scaledTotalArea = topo.totalArea * areaScale
+        const scaledDiag = topo.diag * scale
+
+        const unbacked: UnbackedLoop[] = []
+        for (const p of topo.holeProbes) {
+          _pt.set(p.cx, p.cy, p.cz).applyMatrix4(_world)
+          _normal.set(p.nx, p.ny, p.nz).applyMatrix3(_nMat)
+          const nl = _normal.length()
+          if (nl <= 1e-9) continue
+          _normal.divideScalar(nl)
+          const scaledDiam = p.diam * scale
+          const h = Math.max(0.004, Math.min(0.06, 0.35 * scaledDiam))
+          if (
+            !segmentHitsAnyTri(
+              _pt.x - h * _normal.x,
+              _pt.y - h * _normal.y,
+              _pt.z - h * _normal.z,
+              2 * h * _normal.x,
+              2 * h * _normal.y,
+              2 * h * _normal.z,
+              allTris,
+            )
+          ) {
+            unbacked.push({
+              cx: _pt.x,
+              cy: _pt.y,
+              cz: _pt.z,
+              nx: _normal.x,
+              ny: _normal.y,
+              nz: _normal.z,
+              area: p.area * areaScale,
+              diam: scaledDiam,
+              h,
+            })
+          }
+        }
+        if (
+          unbacked.length > 0 &&
+          !isExemptLathePoles(mesh, unbacked, scaledTotalArea, scaledDiag, allTris, isThinMesh)
+        ) {
+          return true
+        }
+      }
+    }
+
+    if (topo.closedManifoldGenus >= 1) {
+      if (isThinMesh(mesh)) {
+        if (!isBackedByAll(mesh, allMeshes)) return true
+      } else if (allMeshes.length <= 1 || !isBackedByAll(mesh, allMeshes)) {
+        return true
+      }
+    }
+  }
+  return false
+}
