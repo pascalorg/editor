@@ -3,7 +3,7 @@ import { MeshoptSimplifier } from 'meshoptimizer/simplifier'
 import * as THREE from 'three'
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { reducedPrimitive } from './primitive-geometry'
-import { drawRangeWindow, proxyReuseReason } from './visual-lod-coverage'
+import { drawRangeWindow, preservesMeshOpenings, proxyReuseReason } from './visual-lod-coverage'
 
 export { drawRangeWindow }
 
@@ -487,7 +487,7 @@ function simplified(source: THREE.BufferGeometry) {
         null,
         target,
         error,
-        ['Sparse'],
+        ['Sparse', 'LockBorder'],
       )
     }
     if (reduced.length > target && component.length > 144) {
@@ -577,9 +577,11 @@ export async function makeVisualCandidates(
       }
       let g = simplifiedCache.get(source)
       if (!g) {
-        g = fraction
+        const reduced = fraction
           ? decimatePrimitive(source, fraction)
           : (reducedPrimitive(source) ?? simplified(source))
+        const srcMesh = source === mesh.geometry ? mesh : new THREE.Mesh(source)
+        g = preservesMeshOpenings(srcMesh, new THREE.Mesh(reduced)) ? reduced : source
         simplifiedCache.set(source, g)
       }
       const instanced = mesh as THREE.InstancedMesh

@@ -1,4 +1,10 @@
 import * as THREE from 'three'
+import {
+  aggregateScanlines,
+  buildScanCoords,
+  evalScanlines,
+  faceOpeningSealedRatio,
+} from './visual-lod-scanlines'
 
 export function drawRangeWindow(source: THREE.BufferGeometry): {
   start: number
@@ -26,7 +32,6 @@ const _cross = new THREE.Vector3()
 const _instance = new THREE.Matrix4()
 const _world = new THREE.Matrix4()
 
-const PHI = 0.6180339887498949
 const THIN_MIN_COV = 0.74
 const THIN_MAX_GAP = 0.001
 const SOLID_MIN_COV = 0.22
@@ -55,10 +60,26 @@ function triangleOverlapsBox(
   )
 }
 
-function forEachDrawnTriangle(
-  meshes: readonly THREE.Mesh[],
-  visit: (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3) => boolean | undefined,
-) {
+type TriVisitor = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3) => boolean | undefined
+
+function forEachLocalDrawnTriangle(mesh: THREE.Mesh, visit: TriVisitor) {
+  const geometry = mesh.geometry
+  const position = geometry.getAttribute('position')
+  if (!position) return
+  const index = geometry.index
+  const { start, end } = drawRangeWindow(geometry)
+  for (let i = start; i + 2 < end; i += 3) {
+    const i0 = index ? index.getX(i) : i
+    const i1 = index ? index.getX(i + 1) : i + 1
+    const i2 = index ? index.getX(i + 2) : i + 2
+    _a.fromBufferAttribute(position, i0)
+    _b.fromBufferAttribute(position, i1)
+    _c.fromBufferAttribute(position, i2)
+    if (visit(_a, _b, _c)) return
+  }
+}
+
+function forEachDrawnTriangle(meshes: readonly THREE.Mesh[], visit: TriVisitor) {
   for (const mesh of meshes) {
     const geometry = mesh.geometry
     const position = geometry.getAttribute('position')
@@ -153,12 +174,12 @@ function symmetricEigenAxes(
 }
 
 // Area-weighted RMS principal axes detect thin shapes and per-wing orientation under any rotation.
-function principalAxes(meshes: readonly THREE.Mesh[]): EigenAxis[] | undefined {
+function computePrincipalAxes(eachTri: (visit: TriVisitor) => void): EigenAxis[] | undefined {
   let totalArea = 0
   let mx = 0
   let my = 0
   let mz = 0
-  forEachDrawnTriangle(meshes, (a, b, c) => {
+  eachTri((a, b, c) => {
     const area = 0.5 * _cross.crossVectors(_ab.subVectors(b, a), _ac.subVectors(c, a)).length()
     if (area <= 1e-12) return
     totalArea += area
@@ -177,7 +198,7 @@ function principalAxes(meshes: readonly THREE.Mesh[]): EigenAxis[] | undefined {
   let yy = 0
   let yz = 0
   let zz = 0
-  forEachDrawnTriangle(meshes, (a, b, c) => {
+  eachTri((a, b, c) => {
     const area = 0.5 * _cross.crossVectors(_ab.subVectors(b, a), _ac.subVectors(c, a)).length()
     if (area <= 1e-12) return
     const px = a.x - mx
@@ -204,153 +225,10 @@ function principalAxes(meshes: readonly THREE.Mesh[]): EigenAxis[] | undefined {
   return symmetricEigenAxes(xx, xy, xz, yy, yz, zz)
 }
 
+const principalAxes = (meshes: readonly THREE.Mesh[]) =>
+  computePrincipalAxes((v) => forEachDrawnTriangle(meshes, v))
+
 const isThinAxes = (ranked: readonly EigenAxis[]): boolean => 16 * ranked[0]!.val < ranked[1]!.val
-
-function triSpanAtLine(
-  a0: number,
-  b0: number,
-  a1: number,
-  b1: number,
-  a2: number,
-  b2: number,
-  lineB: number,
-  epsB: number,
-): [number, number] {
-  let lo = Infinity
-  let hi = -Infinity
-  const edge = (xa: number, ya: number, xb: number, yb: number) => {
-    if (Math.abs(ya - yb) <= epsB) {
-      if (Math.abs(ya - lineB) <= epsB) {
-        if (xa < lo) lo = xa
-        if (xa > hi) hi = xa
-        if (xb < lo) lo = xb
-        if (xb > hi) hi = xb
-      }
-    } else if ((ya - lineB) * (yb - lineB) <= 0) {
-      const x = xa + ((lineB - ya) / (yb - ya)) * (xb - xa)
-      if (x < lo) lo = x
-      if (x > hi) hi = x
-    }
-  }
-  edge(a0, b0, a1, b1)
-  edge(a1, b1, a2, b2)
-  edge(a2, b2, a0, b0)
-  return [lo, hi]
-}
-
-function hasMaterialBothSides(tris: readonly number[], aVal: number, bVal: number, epsA: number) {
-  let below = false
-  let above = false
-  for (let t = 0; t < tris.length; t += 6) {
-    const a0 = tris[t]!
-    const b0 = tris[t + 1]!
-    const a1 = tris[t + 2]!
-    const b1 = tris[t + 3]!
-    const a2 = tris[t + 4]!
-    const b2 = tris[t + 5]!
-    if (aVal < Math.min(a0, a1, a2) - epsA || aVal > Math.max(a0, a1, a2) + epsA) continue
-    const [lo, hi] = triSpanAtLine(b0, a0, b1, a1, b2, a2, aVal, epsA)
-    if (hi < lo) continue
-    if (lo < bVal) below = true
-    if (hi > bVal) above = true
-    if (below && above) return true
-  }
-  return false
-}
-
-function scanlineIntervals(
-  tris: readonly number[],
-  minA: number,
-  maxA: number,
-  minB: number,
-  maxB: number,
-  scanCount: number,
-) {
-  const spanA = maxA - minA
-  const spanB = maxB - minB
-  const lines = new Float64Array(scanCount)
-  const buckets: number[][] = Array.from({ length: scanCount }, () => [])
-  // Golden-ratio stratified offsets eliminate aliasing against periodic slits of any pitch.
-  for (let k = 0; k < scanCount; k++) {
-    lines[k] = minB + ((k + 0.15 + 0.7 * ((k * PHI) % 1)) / scanCount) * spanB
-  }
-  const epsB = 1e-9 * spanB
-  const invBand = scanCount / spanB
-  for (let t = 0; t < tris.length; t += 6) {
-    const a0 = tris[t]!
-    const b0 = tris[t + 1]!
-    const a1 = tris[t + 2]!
-    const b1 = tris[t + 3]!
-    const a2 = tris[t + 4]!
-    const b2 = tris[t + 5]!
-    const tMinB = Math.min(b0, b1, b2)
-    const tMaxB = Math.max(b0, b1, b2)
-    const kMin = Math.max(0, Math.floor((tMinB - minB - epsB) * invBand))
-    const kMax = Math.min(scanCount - 1, Math.floor((tMaxB - minB + epsB) * invBand))
-    for (let k = kMin; k <= kMax; k++) {
-      const y = lines[k]!
-      if (y < tMinB - epsB || y > tMaxB + epsB) continue
-      const [rawLo, rawHi] = triSpanAtLine(a0, b0, a1, b1, a2, b2, y, epsB)
-      const lo = Math.max(minA, rawLo)
-      const hi = Math.min(maxA, rawHi)
-      if (hi > lo + 1e-7 * spanA) buckets[k]!.push(lo, hi)
-    }
-  }
-  const mergeEps = 1e-4 * spanA
-  const merged: [number, number][][] = []
-  for (let k = 0; k < scanCount; k++) {
-    const raw = buckets[k]!
-    if (!raw.length) {
-      merged.push([])
-      continue
-    }
-    const pairs: [number, number][] = []
-    for (let i = 0; i < raw.length; i += 2) pairs.push([raw[i]!, raw[i + 1]!])
-    pairs.sort((p, q) => p[0] - q[0])
-    const out: [number, number][] = [pairs[0]!]
-    for (let i = 1; i < pairs.length; i++) {
-      const last = out[out.length - 1]!
-      const cur = pairs[i]!
-      if (cur[0] <= last[1] + mergeEps) {
-        if (cur[1] > last[1]) last[1] = cur[1]
-      } else {
-        out.push(cur)
-      }
-    }
-    merged.push(out)
-  }
-  return { lines, merged }
-}
-
-function aggregateScanlines(
-  scan: { lines: Float64Array; merged: [number, number][][] },
-  tris: readonly number[],
-  span: number,
-  minGap: number,
-  checkEnclosed: boolean,
-) {
-  const epsA = 1e-9 * span
-  let cov = 0
-  let gap = 0
-  let enc = 0
-  for (let k = 0; k < scan.merged.length; k++) {
-    const ivs = scan.merged[k]!
-    const lineCoord = scan.lines[k]!
-    for (const [lo, hi] of ivs) cov += (hi - lo) / span
-    for (let j = 0; j + 1 < ivs.length; j++) {
-      const gLo = ivs[j]![1]
-      const gHi = ivs[j + 1]![0]
-      const w = gHi - gLo
-      if (w >= minGap) {
-        gap += w / span
-        if (checkEnclosed && hasMaterialBothSides(tris, 0.5 * (gLo + gHi), lineCoord, epsA)) {
-          enc += w / span
-        }
-      }
-    }
-  }
-  return { cov, gap, enc }
-}
 
 function faceStats(
   uAxis: THREE.Vector3,
@@ -360,7 +238,6 @@ function faceStats(
   coverMeshes: readonly THREE.Mesh[],
   clipBox?: THREE.Box3,
   checkEnclosed = false,
-  scanCount = 96,
 ): { cov: number; gapFrac: number; encFrac: number } {
   let minU = Infinity
   let maxU = -Infinity
@@ -423,17 +300,116 @@ function faceStats(
     return false
   })
 
-  const horiz = scanlineIntervals(trisUV, minU, maxU, minV, maxV, scanCount)
-  const vert = scanlineIntervals(trisVU, minV, maxV, minU, maxU, scanCount)
-  const minGap = Math.max(0.004, 0.002 * Math.max(spanU, spanV))
-  const hStats = aggregateScanlines(horiz, trisUV, spanU, minGap, checkEnclosed)
-  const vStats = aggregateScanlines(vert, trisVU, spanV, minGap, checkEnclosed)
+  const hCoords = buildScanCoords(trisUV, minV, maxV)
+  const vCoords = buildScanCoords(trisVU, minU, maxU)
+  const hMerged = evalScanlines(trisUV, minU, maxU, minV, maxV, hCoords.lines)
+  const vMerged = evalScanlines(trisVU, minV, maxV, minU, maxU, vCoords.lines)
+  const minGap = Math.max(0.0015, 5e-4 * Math.max(spanU, spanV))
+  const hStats = aggregateScanlines(
+    hCoords.lines,
+    hCoords.weights,
+    hMerged,
+    trisUV,
+    spanU,
+    minGap,
+    checkEnclosed,
+  )
+  const vStats = aggregateScanlines(
+    vCoords.lines,
+    vCoords.weights,
+    vMerged,
+    trisVU,
+    spanV,
+    minGap,
+    checkEnclosed,
+  )
 
   return {
-    cov: Math.min(hStats.cov, vStats.cov) / scanCount,
-    gapFrac: Math.max(hStats.gap, vStats.gap) / scanCount,
-    encFrac: Math.max(hStats.enc, vStats.enc) / scanCount,
+    cov: Math.min(hStats.cov, vStats.cov),
+    gapFrac: Math.max(hStats.gap, vStats.gap),
+    encFrac: Math.max(hStats.enc, vStats.enc),
   }
+}
+
+/** Reject simplified mid-tier candidates when decimation seals >18% of source openings. */
+export function preservesMeshOpenings(source: THREE.Mesh, candidate: THREE.Mesh): boolean {
+  const axes = computePrincipalAxes((v) => forEachLocalDrawnTriangle(source, v))
+  if (!axes) return true
+  const thin = isThinAxes(axes)
+  const pairs: readonly [number, number][] = thin
+    ? [[2, 1]]
+    : [
+        [2, 1],
+        [2, 0],
+        [1, 0],
+      ]
+  for (const [iu, iv] of pairs) {
+    const uAxis = axes[iu]!.axis
+    const vAxis = axes[iv]!.axis
+    let minU = Infinity
+    let maxU = -Infinity
+    let minV = Infinity
+    let maxV = -Infinity
+    const srcUV: number[] = []
+    const srcVU: number[] = []
+    forEachLocalDrawnTriangle(source, (a, b, c) => {
+      const u0 = a.dot(uAxis)
+      const v0 = a.dot(vAxis)
+      const u1 = b.dot(uAxis)
+      const v1 = b.dot(vAxis)
+      const u2 = c.dot(uAxis)
+      const v2 = c.dot(vAxis)
+      if (u0 < minU) minU = u0
+      if (u0 > maxU) maxU = u0
+      if (u1 < minU) minU = u1
+      if (u1 > maxU) maxU = u1
+      if (u2 < minU) minU = u2
+      if (u2 > maxU) maxU = u2
+      if (v0 < minV) minV = v0
+      if (v0 > maxV) maxV = v0
+      if (v1 < minV) minV = v1
+      if (v1 > maxV) maxV = v1
+      if (v2 < minV) minV = v2
+      if (v2 > maxV) maxV = v2
+      if (Math.abs((u1 - u0) * (v2 - v0) - (v1 - v0) * (u2 - u0)) <= 1e-10) return
+      srcUV.push(u0, v0, u1, v1, u2, v2)
+      srcVU.push(v0, u0, v1, u1, v2, u2)
+    })
+    const spanU = maxU - minU
+    const spanV = maxV - minV
+    if (spanU <= 1e-6 || spanV <= 1e-6) continue
+    const candUV: number[] = []
+    const candVU: number[] = []
+    forEachLocalDrawnTriangle(candidate, (a, b, c) => {
+      const u0 = a.dot(uAxis)
+      const v0 = a.dot(vAxis)
+      const u1 = b.dot(uAxis)
+      const v1 = b.dot(vAxis)
+      const u2 = c.dot(uAxis)
+      const v2 = c.dot(vAxis)
+      if (Math.abs((u1 - u0) * (v2 - v0) - (v1 - v0) * (u2 - u0)) <= 1e-10) return
+      candUV.push(u0, v0, u1, v1, u2, v2)
+      candVU.push(v0, u0, v1, u1, v2, u2)
+    })
+    const minGap = Math.max(0.0015, 5e-4 * Math.max(spanU, spanV))
+    for (const [sTris, cTris, minA, maxA, minB, maxB] of [
+      [srcUV, candUV, minU, maxU, minV, maxV],
+      [srcVU, candVU, minV, maxV, minU, maxU],
+    ] as const) {
+      const { srcOpen, sealedRatio } = faceOpeningSealedRatio(
+        sTris,
+        cTris,
+        minA,
+        maxA,
+        minB,
+        maxB,
+        minGap,
+        !thin,
+      )
+      if (srcOpen >= 0.001 && sealedRatio > 0.18) return false
+    }
+  }
+  return true
 }
 
 function thinCovered(
@@ -444,7 +420,7 @@ function thinCovered(
   coverMeshes: readonly THREE.Mesh[],
   clipBox?: THREE.Box3,
 ): boolean {
-  const stats = faceStats(uAxis, vAxis, nAxis, boundsMeshes, coverMeshes, clipBox, false, 96)
+  const stats = faceStats(uAxis, vAxis, nAxis, boundsMeshes, coverMeshes, clipBox, false)
   return stats.cov >= THIN_MIN_COV && stats.gapFrac < THIN_MAX_GAP
 }
 
@@ -466,7 +442,6 @@ function solidClusterCovered(
     cMeshes,
     clipBox,
     true,
-    64,
   )
   const s1 = faceStats(
     cAxes[2]!.axis,
@@ -476,7 +451,6 @@ function solidClusterCovered(
     cMeshes,
     clipBox,
     true,
-    64,
   )
   const s2 = faceStats(
     cAxes[1]!.axis,
@@ -486,7 +460,6 @@ function solidClusterCovered(
     cMeshes,
     clipBox,
     true,
-    64,
   )
   return (
     Math.min(s0.cov, s1.cov, s2.cov) >= SOLID_MIN_COV &&

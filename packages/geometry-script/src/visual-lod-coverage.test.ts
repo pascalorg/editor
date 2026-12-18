@@ -201,10 +201,13 @@ test('periodic narrow slits (81x10mm, 41x12mm, horizontal, 1x10mm, 2D grid) neve
     }
   }
 
-  for (const code of [
-    slottedCode(31, 0.01, 0.025, 0, true),
-    slottedCode(1, 0.01, 0.1, 0, false),
-    `export function build({ THREE: T }) {
+  for (const code of [slottedCode(31, 0.01, 0.025, 0, true), slottedCode(1, 0.01, 0.1, 0, false)]) {
+    const res = await compileGeometryScript({ code, lodPolicy: 'auto' })
+    expect(res.manifest.lods?.lod2).toEqual({ kind: 'reuse', level: 1 })
+  }
+
+  const gridRes = await compileGeometryScript({
+    code: `export function build({ THREE: T }) {
       const s = new T.Shape(); s.moveTo(-1.2, 0); s.lineTo(1.2, 0); s.lineTo(1.2, 1); s.lineTo(-1.2, 1); s.closePath()
       for (let i = 0; i < 40; i++) for (let j = 0; j < 16; j++) {
         const cx = -1 + i * .05, cy = .1 + j * .05, h = new T.Path()
@@ -212,10 +215,212 @@ test('periodic narrow slits (81x10mm, 41x12mm, horizontal, 1x10mm, 2D grid) neve
       }
       return new T.Mesh(new T.ExtrudeGeometry(s, { depth: .06, bevelEnabled: false }), new T.MeshStandardMaterial())
     }`,
+    lodPolicy: 'auto',
+  })
+  const gridScene = await openLodScene(gridRes)
+  const dirZ = new Vector3(0, 0, -1)
+  for (let i = 0; i < 40; i++) {
+    for (let j = 0; j < 16; j++) {
+      expect(
+        new Raycaster(new Vector3(-1 + i * 0.05, 0.1 + j * 0.05, 1), dirZ).intersectObject(
+          gridScene,
+          true,
+        ),
+      ).toHaveLength(0)
+    }
+  }
+})
+
+test('effective LOD2 preserves heavy subdivided slots, perpendicular instances, ShapeGeometry holes, and 5 mm phase-shift pairs', async () => {
+  const { BoxGeometry, Group, InstancedMesh, Matrix4, MeshStandardMaterial } = await import('three')
+
+  // 1a. Heavy subdivided 81x10mm (steps: 3, 2,624t -> LOD1 must not seal openings)
+  const heavySlots = await compileGeometryScript({
+    code: `export function build({ THREE: T }) {
+      const s = new T.Shape(); s.moveTo(-1.2, 0); s.lineTo(1.2, 0); s.lineTo(1.2, 1); s.lineTo(-1.2, 1); s.closePath()
+      for (let i = 0; i < 81; i++) {
+        const cx = (i - 40) * .025, h = new T.Path()
+        h.moveTo(cx - .005, .1); h.lineTo(cx + .005, .1); h.lineTo(cx + .005, .9); h.lineTo(cx - .005, .9); h.closePath(); s.holes.push(h)
+      }
+      return new T.Mesh(new T.ExtrudeGeometry(s, { depth: .06, steps: 3, bevelEnabled: false }), new T.MeshStandardMaterial())
+    }`,
+    lodPolicy: 'auto',
+  })
+  const heavyScene = await openLodScene(heavySlots)
+  const negZ = new Vector3(0, 0, -1)
+  for (let i = 0; i < 81; i++) {
+    const cx = (i - 40) * 0.025
+    for (const y of [0.2, 0.35, 0.5, 0.65, 0.8]) {
+      expect(
+        new Raycaster(new Vector3(cx, y, 1), negZ).intersectObject(heavyScene, true),
+      ).toHaveLength(0)
+    }
+  }
+
+  // 1b. Two perpendicular instanced 81x10mm panels (10 deg, steps: 3, 5,248t)
+  const rad10 = (10 * Math.PI) / 180
+  const shift10 = boxCenterShift(() => {
+    const g = new Group()
+    g.rotation.y = rad10
+    const im = new InstancedMesh(
+      new BoxGeometry(2.4, 1, 0.06).translate(0, 0.5, 0.03),
+      new MeshStandardMaterial(),
+      2,
+    )
+    im.setMatrixAt(0, new Matrix4().makeTranslation(0, 0, -1.23))
+    im.setMatrixAt(1, new Matrix4().makeRotationY(Math.PI / 2).setPosition(-1.23, 0, 0))
+    im.computeBoundingBox()
+    g.add(im)
+    return g
+  })
+  const perpHeavy = await compileGeometryScript({
+    code: `export function build({ THREE: T }) {
+      const s = new T.Shape(); s.moveTo(-1.2, 0); s.lineTo(1.2, 0); s.lineTo(1.2, 1); s.lineTo(-1.2, 1); s.closePath()
+      for (let i = 0; i < 81; i++) {
+        const cx = (i - 40) * .025, h = new T.Path()
+        h.moveTo(cx - .005, .1); h.lineTo(cx + .005, .1); h.lineTo(cx + .005, .9); h.lineTo(cx - .005, .9); h.closePath(); s.holes.push(h)
+      }
+      const geom = new T.ExtrudeGeometry(s, { depth: .06, steps: 3, bevelEnabled: false })
+      const im = new T.InstancedMesh(geom, new T.MeshStandardMaterial(), 2)
+      im.setMatrixAt(0, new T.Matrix4().makeTranslation(0, 0, -1.23))
+      im.setMatrixAt(1, new T.Matrix4().makeRotationY(Math.PI / 2).setPosition(-1.23, 0, 0))
+      im.instanceMatrix.needsUpdate = true
+      const g = new T.Group(); g.rotation.y = ${rad10}; g.add(im); return g
+    }`,
+    lodPolicy: 'auto',
+  })
+  const perpScene = await openLodScene(perpHeavy)
+  const dirZ10 = new Vector3(0, 0, -1).applyAxisAngle(yAxis, rad10)
+  const dirX10 = new Vector3(-1, 0, 0).applyAxisAngle(yAxis, rad10)
+  for (let i = 0; i < 81; i++) {
+    const off = (i - 40) * 0.025
+    for (const y of [0.2, 0.35, 0.5, 0.65, 0.8]) {
+      expect(
+        new Raycaster(
+          new Vector3(off, y, 0.5).applyAxisAngle(yAxis, rad10).add(shift10),
+          dirZ10,
+        ).intersectObject(perpScene, true),
+      ).toHaveLength(0)
+      expect(
+        new Raycaster(
+          new Vector3(0.5, y, -off).applyAxisAngle(yAxis, rad10).add(shift10),
+          dirX10,
+        ).intersectObject(perpScene, true),
+      ).toHaveLength(0)
+    }
+  }
+
+  // 1c. Heavy 21x6 5mm square hole grid (steps: 4, 5,100t) & ShapeGeometry 21x6 r=4mm circular holes (6,556t)
+  for (const code of [
+    `export function build({ THREE: T }) {
+      const s = new T.Shape(); s.moveTo(-1.2, 0); s.lineTo(1.2, 0); s.lineTo(1.2, 1); s.lineTo(-1.2, 1); s.closePath()
+      for (let i = 0; i < 21; i++) for (let j = 0; j < 6; j++) {
+        const cx = (i - 10) * .1, cy = .15 + j * .14, h = new T.Path()
+        h.moveTo(cx - .0025, cy - .0025); h.lineTo(cx + .0025, cy - .0025); h.lineTo(cx + .0025, cy + .0025); h.lineTo(cx - .0025, cy + .0025); h.closePath(); s.holes.push(h)
+      }
+      return new T.Mesh(new T.ExtrudeGeometry(s, { depth: .06, steps: 4, bevelEnabled: false }), new T.MeshStandardMaterial())
+    }`,
+    `export function build({ THREE: T }) {
+      const s = new T.Shape(); s.moveTo(-1.2, 0); s.lineTo(1.2, 0); s.lineTo(1.2, 1); s.lineTo(-1.2, 1); s.closePath()
+      for (let i = 0; i < 21; i++) for (let j = 0; j < 6; j++) {
+        const h = new T.Path(); h.absarc((i - 10) * .1, .15 + j * .14, .004, 0, Math.PI * 2, true); s.holes.push(h)
+      }
+      return new T.Mesh(new T.ShapeGeometry(s, 12), new T.MeshStandardMaterial({ side: T.DoubleSide }))
+    }`,
   ]) {
     const res = await compileGeometryScript({ code, lodPolicy: 'auto' })
-    expect(res.manifest.lods?.lod2).toEqual({ kind: 'reuse', level: 1 })
+    const scene = await openLodScene(res)
+    for (let i = 0; i < 21; i++) {
+      for (let j = 0; j < 6; j++) {
+        expect(
+          new Raycaster(new Vector3((i - 10) * 0.1, 0.15 + j * 0.14, 1), negZ).intersectObject(
+            scene,
+            true,
+          ),
+        ).toHaveLength(0)
+      }
+    }
   }
+
+  // 2a. Phase-shift pair: 2.88m 81x5mm @ 30mm (centered & +5mm) across 0, 5, 10, 37 deg
+  for (const deg of [0, 5, 10, 37]) {
+    const rad = (deg * Math.PI) / 180
+    const dir = new Vector3(0, 0, -1).applyAxisAngle(yAxis, rad)
+    for (const shiftMm of [0, 0.005]) {
+      const res = await compileGeometryScript({
+        code: `export function build({ THREE: T }) {
+          const s = new T.Shape(); s.moveTo(-1.44, 0); s.lineTo(1.44, 0); s.lineTo(1.44, 1); s.lineTo(-1.44, 1); s.closePath()
+          for (let i = 0; i < 81; i++) {
+            const cx = (i - 40) * .03 + ${shiftMm}, h = new T.Path()
+            h.moveTo(cx - .0025, .1); h.lineTo(cx + .0025, .1); h.lineTo(cx + .0025, .9); h.lineTo(cx - .0025, .9); h.closePath(); s.holes.push(h)
+          }
+          const m = new T.Mesh(new T.ExtrudeGeometry(s, { depth: .06, bevelEnabled: false }), new T.MeshStandardMaterial())
+          m.rotation.y = ${rad}; return m
+        }`,
+        lodPolicy: 'auto',
+      })
+      const scene = await openLodScene(res)
+      for (const idx of [0, 20, 40, 60, 80]) {
+        const cx = (idx - 40) * 0.03 + shiftMm
+        expect(
+          new Raycaster(new Vector3(cx, 0.5, 2).applyAxisAngle(yAxis, rad), dir).intersectObject(
+            scene,
+            true,
+          ),
+        ).toHaveLength(0)
+      }
+    }
+  }
+
+  // 2b. Phase-shift pair: 2.4m 21x6 5mm holes (centered, +4mm vertical shift, 15 deg tilt) & diagonal X-lattice
+  for (const [shiftY, deg] of [
+    [0, 0],
+    [0.004, 0],
+    [0, 15],
+  ] as const) {
+    const rad = (deg * Math.PI) / 180
+    const res = await compileGeometryScript({
+      code: `export function build({ THREE: T }) {
+        const s = new T.Shape(); s.moveTo(-1.2, 0); s.lineTo(1.2, 0); s.lineTo(1.2, 1); s.lineTo(-1.2, 1); s.closePath()
+        for (let i = 0; i < 21; i++) for (let j = 0; j < 6; j++) {
+          const cx = (i - 10) * .1, cy = .15 + ${shiftY} + j * .14, h = new T.Path()
+          h.moveTo(cx - .0025, cy - .0025); h.lineTo(cx + .0025, cy - .0025); h.lineTo(cx + .0025, cy + .0025); h.lineTo(cx - .0025, cy + .0025); h.closePath(); s.holes.push(h)
+        }
+        const m = new T.Mesh(new T.ExtrudeGeometry(s, { depth: .06, bevelEnabled: false }), new T.MeshStandardMaterial())
+        m.rotation.y = ${rad}; return m
+      }`,
+      lodPolicy: 'auto',
+    })
+    const scene = await openLodScene(res)
+    const dir = new Vector3(0, 0, -1).applyAxisAngle(yAxis, rad)
+    for (const [i, j] of [
+      [0, 0],
+      [10, 3],
+      [20, 5],
+    ]) {
+      const origin = new Vector3((i - 10) * 0.1, 0.15 + shiftY + j * 0.14, 1).applyAxisAngle(
+        yAxis,
+        rad,
+      )
+      expect(new Raycaster(origin, dir).intersectObject(scene, true)).toHaveLength(0)
+    }
+  }
+
+  const xLattice = await compileGeometryScript({
+    code: `export function build({ THREE: T, lib }) {
+      const bar = (rotZ, xOff) => {
+        const b = new T.BoxGeometry(.04, 1.4, .03)
+        b.rotateZ(rotZ); b.translate(xOff, .5, 0); return b
+      }
+      return new T.Mesh(lib.BufferGeometryUtils.mergeGeometries([
+        bar(.65, -.5), bar(-.65, -.5), bar(.65, .5), bar(-.65, .5),
+        new T.BoxGeometry(2.4, .05, .04).translate(0, .98, 0),
+        new T.BoxGeometry(2.4, .05, .04).translate(0, .02, 0),
+      ]), new T.MeshStandardMaterial())
+    }`,
+    lodPolicy: 'auto',
+  })
+  expect(xLattice.manifest.lods?.lod2).toEqual({ kind: 'reuse', level: 1 })
 })
 
 test('solid panels/cabinets with front molding & solid merged L-cabinets retain mesh proxies while unbacked open frames reuse', async () => {
