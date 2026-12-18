@@ -103,6 +103,8 @@ export class TreeBatches {
     const ids = sceneRegistry.byType.tree ?? new Set<string>()
     const lit = collectTintedNodes(ids)
     for (const id of [...this.members.keys()]) if (!ids.has(id)) this.drop(id)
+    // A cached mesh keeps its near and far geometry in memory.
+    for (const id of this.meshes.keys()) if (!ids.has(id)) this.meshes.delete(id)
 
     for (const id of ids) {
       const mesh = this.meshOf(id)

@@ -59,6 +59,33 @@ test('settled trees draw in one batch, a hovered tree draws itself and a capture
   expect(drawsItself(a) && drawsItself(b)).toBe(true)
 })
 
+test('deleting batched trees lets go of their meshes without a capture or an unmount', () => {
+  const camera = new PerspectiveCamera(50, 16 / 9, 0.1, 1000)
+  const unplant = (id: string) => {
+    sceneRegistry.nodes.get(id)!.removeFromParent()
+    sceneRegistry.nodes.delete(id)
+    sceneRegistry.byType.tree!.delete(id)
+  }
+  const cached = () => [...batches['meshes'].keys()]
+  plant('tree_a', 0)
+  plant('tree_b', 6)
+
+  batches.update(camera, 0)
+  batches.update(camera, 1000)
+  expect(batchesIn()).toHaveLength(1)
+  expect(cached()).toEqual(['tree_a', 'tree_b'])
+
+  unplant('tree_a')
+  batches.update(camera, 1001)
+  expect(cached()).toEqual(['tree_b'])
+
+  unplant('tree_b')
+  batches.update(camera, 1002)
+  expect(cached()).toEqual([])
+  batches.update(camera, 2000)
+  expect(batchesIn()).toHaveLength(0)
+})
+
 test('a tree switches to its far level when small on screen, with a margin before it comes back', () => {
   expect(treeDetailFor(0.2, 'near')).toBe('near')
   expect(treeDetailFor(0.05, 'near')).toBe('far')
