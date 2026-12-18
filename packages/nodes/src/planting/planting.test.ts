@@ -606,4 +606,43 @@ describe('planting detail by size on screen', () => {
       )
     expect(cells(index.slice(0, counts.at(-1)))).toEqual(cells(index))
   })
+
+  test('every level draws whole cards, heads and clumps, never part of one', () => {
+    for (const weather of ['none', 'snow'] as const) {
+      const [chunk] = bedPlants(planPlanting(bed({ weather, season: 'autumn' }), FLAT_GROUND))
+      if (weather === 'snow') expect(chunk!.snow?.index.length).toBeGreaterThan(0)
+      for (const writer of [chunk!, chunk!.seasonal, chunk!.snow]) {
+        if (!writer?.index.length) continue
+        const { index, counts } = largestFirst(writer.position, writer.uv, writer.index)
+        // A part is the triangles that share vertices: each card or head writes its own.
+        const part = new Map<number, number>()
+        const find = (v: number): number => {
+          const up = part.get(v) ?? v
+          if (up === v) return v
+          const root = find(up)
+          part.set(v, root)
+          return root
+        }
+        for (let i = 0; i < index.length; i += 3) {
+          const a = find(index[i]!)
+          part.set(find(index[i + 1]!), a)
+          part.set(find(index[i + 2]!), a)
+        }
+        const sizes = new Map<number, number>()
+        for (let i = 0; i < index.length; i += 3) {
+          const root = find(index[i]!)
+          sizes.set(root, (sizes.get(root) ?? 0) + 1)
+        }
+        for (const count of counts) {
+          const kept = new Map<number, number>()
+          for (let i = 0; i < count; i += 3) {
+            const root = find(index[i]!)
+            kept.set(root, (kept.get(root) ?? 0) + 1)
+          }
+          const torn = [...kept].filter(([root, n]) => n !== sizes.get(root)).length
+          expect(torn).toBe(0)
+        }
+      }
+    }
+  })
 })
