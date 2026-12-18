@@ -5,6 +5,7 @@ import {
   isCollinear3,
   type LoopProbe,
   splitBoundaryTJunctions,
+  weldBoundaryVertices,
 } from './visual-lod-probes'
 
 export type { LoopProbe }
@@ -140,7 +141,7 @@ export function extractMeshTopology(
     if (z > maxZ) maxZ = z
   }
   const diag = Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) || 1
-  const invQ = 1 / Math.max(1e-30, diag * 1e-6)
+  const invQ = 1 / Math.max(1e-150, diag * 1e-6)
   const areaEps = 1e-11 * diag * diag
   const lenEps = 1e-9 * diag
 
@@ -273,6 +274,16 @@ export function extractMeshTopology(
   }
 
   let graph = buildEdgeGraph(rawTris, areaEps)
+  if (graph.bEdges.length > 0) {
+    const weldedTris = weldBoundaryVertices(
+      graph.dedupTrisList,
+      coords,
+      [...graph.bAdj.keys()],
+      diag,
+      invQ,
+    )
+    if (weldedTris) graph = buildEdgeGraph(weldedTris, 1e-20 * diag * diag)
+  }
   for (let pass = 0; pass < 2 && graph.bEdges.length > 0; pass++) {
     const splitTris = splitBoundaryTJunctions(
       graph.dedupTrisList,

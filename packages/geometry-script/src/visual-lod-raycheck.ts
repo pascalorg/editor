@@ -123,7 +123,7 @@ function segmentHitsAnyTri(
     const py = dz * e2x - dx * e2z
     const pz = dx * e2y - dy * e2x
     const det = e1x * px + e1y * py + e1z * pz
-    if (Math.abs(det) < 1e-12) continue
+    if (Math.abs(det) < 1e-14) continue
     const invDet = 1 / det
     const tx = ox - ax,
       ty = oy - ay,
@@ -215,7 +215,7 @@ export function buildComponentMesh(
   }
   if (!positions.length) return null
   const geo = new THREE.BufferGeometry()
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float64Array(positions), 3))
   return new THREE.Mesh(geo)
 }
 
@@ -342,6 +342,7 @@ export function hasUnbackedTopologicalOpenings(
   let allTris: Float64Array | undefined
   const instance = new THREE.Matrix4()
   const world = new THREE.Matrix4()
+  const unitWorld = new THREE.Matrix4()
   const nMat = new THREE.Matrix3()
   const pt = new THREE.Vector3()
   const normal = new THREE.Vector3()
@@ -392,7 +393,29 @@ export function hasUnbackedTopologicalOpenings(
 
       if (topo.holeProbes.length > 0) {
         allTris ??= collectWorldTris(allMeshes)
-        if (!nonUniform) nMat.getNormalMatrix(world)
+        if (!nonUniform) {
+          const invS = 1 / effScale
+          const we = world.elements
+          unitWorld.set(
+            we[0]! * invS,
+            we[4]! * invS,
+            we[8]! * invS,
+            0,
+            we[1]! * invS,
+            we[5]! * invS,
+            we[9]! * invS,
+            0,
+            we[2]! * invS,
+            we[6]! * invS,
+            we[10]! * invS,
+            0,
+            0,
+            0,
+            0,
+            1,
+          )
+          nMat.getNormalMatrix(unitWorld)
+        }
         const areaScale = effScale * effScale
         const scaledTotalArea = topo.totalArea * areaScale
         const scaledDiag = topo.diag * effScale
@@ -410,7 +433,7 @@ export function hasUnbackedTopologicalOpenings(
             normal.set(p.nx, p.ny, p.nz).applyMatrix3(nMat)
           }
           const nl = normal.length()
-          if (nl <= 1e-9) continue
+          if (!Number.isFinite(nl) || nl <= 1e-30) continue
           normal.divideScalar(nl)
           const h = Math.max(0.004, Math.min(0.06, 0.35 * scaledDiam))
           if (

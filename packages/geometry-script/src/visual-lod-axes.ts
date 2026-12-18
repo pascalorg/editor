@@ -105,73 +105,100 @@ export function matrixMaxScale(m: THREE.Matrix4): number {
   return Math.sqrt(Math.max(d00, d11, d22))
 }
 
-function normalizedGramKey(m: THREE.Matrix4): {
-  key: string
+type RepEntry = {
+  mat: THREE.Matrix4
+  bucketKey: string
   maxL: number
   midL: number
   minL: number
-} | null {
+  l0: number
+  l1: number
+  l2: number
+  c01: number
+  c02: number
+  c12: number
+}
+
+function measureMatrixRep(m: THREE.Matrix4): Omit<RepEntry, 'mat'> | null {
   const { d00, d11, d22, d01, d02, d12 } = matrixDots(m)
   const l0 = Math.sqrt(d00)
   const l1 = Math.sqrt(d11)
   const l2 = Math.sqrt(d22)
   const [minL, midL, maxL] = [l0, l1, l2].sort((a, b) => a - b) as [number, number, number]
   if (!Number.isFinite(maxL) || maxL <= 1e-30) return null
+  const c01 = l0 > 0 && l1 > 0 ? d01 / (l0 * l1) : 0
+  const c02 = l0 > 0 && l2 > 0 ? d02 / (l0 * l2) : 0
+  const c12 = l1 > 0 && l2 > 0 ? d12 / (l1 * l2) : 0
   const invS2 = 1 / (maxL * maxL)
-  // Keep arbitrarily small positive normalized diagonals distinct so dominant unused axes never collapse representatives.
-  const qDiag = (v: number) => (v <= 0 ? '0' : (v * invS2).toExponential(3))
-  const qCos = (dij: number, li: number, lj: number) => {
-    if (li <= 0 || lj <= 0) return '0'
-    const c = dij / (li * lj)
-    return Math.abs(c) < 1e-5 ? '0' : c.toExponential(3)
-  }
-  const key = `${qDiag(d00)}:${qDiag(d11)}:${qDiag(d22)}:${qCos(d01, l0, l1)}:${qCos(d02, l0, l2)}:${qCos(d12, l1, l2)}`
-  return { key, maxL, midL, minL }
+  const qDiag = (v: number) => (v <= 0 ? '0' : (v * invS2).toExponential(2))
+  const qCos = (c: number) => (Math.abs(c) < 1e-5 ? '0' : c.toExponential(2))
+  const bucketKey = `${qDiag(d00)}:${qDiag(d11)}:${qDiag(d22)}:${qCos(c01)}:${qCos(c02)}:${qCos(c12)}`
+  return { bucketKey, maxL, midL, minL, l0, l1, l2, c01, c02, c12 }
 }
 
-function compareRep(
-  u: { maxL: number; midL: number; minL: number; key?: string },
-  v: { maxL: number; midL: number; minL: number; key?: string },
-): number {
+function dominates(cand: RepEntry, other: RepEntry): boolean {
+  if (cand.l0 < other.l0 || cand.l1 < other.l1 || cand.l2 < other.l2) return false
+  if (
+    Math.abs(cand.c01 - other.c01) > 1e-12 ||
+    Math.abs(cand.c02 - other.c02) > 1e-12 ||
+    Math.abs(cand.c12 - other.c12) > 1e-12
+  ) {
+    return false
+  }
+  const refCand =
+    other.l0 >= other.l1 && other.l0 >= other.l2
+      ? [cand.l0, other.l0]
+      : other.l1 >= other.l2
+        ? [cand.l1, other.l1]
+        : [cand.l2, other.l2]
+  if (refCand[1]! <= 0) return false
+  const ratio = refCand[0]! / refCand[1]!
+  const axisMatch = (cl: number, ol: number) =>
+    ol === 0 ? cl === 0 : Math.abs(cl - ratio * ol) <= 1e-12 * cl
   return (
-    v.maxL - u.maxL ||
-    v.midL - u.midL ||
-    v.minL - u.minL ||
-    (u.key && v.key ? u.key.localeCompare(v.key) : 0)
+    axisMatch(cand.l0, other.l0) && axisMatch(cand.l1, other.l1) && axisMatch(cand.l2, other.l2)
   )
 }
 
-/** Deduplicate instances by normalized Gram shape and check largest-scale representatives first without count caps. */
+function compareRep(u: RepEntry, v: RepEntry): number {
+  return (
+    v.maxL - u.maxL || v.midL - u.midL || v.minL - u.minL || u.bucketKey.localeCompare(v.bucketKey)
+  )
+}
+
+/** Deduplicate only exact uniform-multiple dominated instances and keep non-dominated transforms ordered largest-first. */
 export function meshRepresentativeMatrices(mesh: THREE.Mesh): THREE.Matrix4[] {
   const instanced = mesh as THREE.InstancedMesh
   if (!instanced.isInstancedMesh || instanced.count <= 0) {
     const s = matrixMaxScale(mesh.matrixWorld)
     return !Number.isFinite(s) || s <= 1e-30 ? [new THREE.Matrix4()] : [mesh.matrixWorld.clone()]
   }
-  const byShape = new Map<
-    string,
-    { mat: THREE.Matrix4; maxL: number; midL: number; minL: number; key: string }
-  >()
+  const buckets = new Map<string, RepEntry[]>()
   const instMatrix = new THREE.Matrix4()
   const world = new THREE.Matrix4()
   for (let k = 0; k < instanced.count; k++) {
     instanced.getMatrixAt(k, instMatrix)
     world.multiplyMatrices(mesh.matrixWorld, instMatrix)
-    const gram = normalizedGramKey(world)
-    if (!gram) continue
-    const prev = byShape.get(gram.key)
-    if (!prev || compareRep(gram, prev) < 0) {
-      byShape.set(gram.key, {
-        mat: world.clone(),
-        maxL: gram.maxL,
-        midL: gram.midL,
-        minL: gram.minL,
-        key: gram.key,
-      })
+    const measured = measureMatrixRep(world)
+    if (!measured) continue
+    const cur: RepEntry = { mat: world.clone(), ...measured }
+    let bucket = buckets.get(cur.bucketKey)
+    if (!bucket) {
+      bucket = [cur]
+      buckets.set(cur.bucketKey, bucket)
+      continue
     }
+    if (bucket.some((rep) => dominates(rep, cur))) continue
+    for (let i = bucket.length - 1; i >= 0; i--) {
+      if (dominates(cur, bucket[i]!)) bucket.splice(i, 1)
+    }
+    bucket.push(cur)
   }
-  if (!byShape.size) return [new THREE.Matrix4()]
-  return [...byShape.values()].sort(compareRep).map((entry) => entry.mat)
+  if (!buckets.size) return [new THREE.Matrix4()]
+  const out: RepEntry[] = []
+  for (const list of buckets.values()) out.push(...list)
+  out.sort(compareRep)
+  return out.map((entry) => entry.mat)
 }
 
 export function isNonUniformMatrix(m: THREE.Matrix4): boolean {

@@ -304,6 +304,78 @@ function fanSplitTriangleEdges(
   }
 }
 
+export function boundaryWeldTol(diag: number, invQ: number): number {
+  return Math.max(1e-30, 5e-5 * diag, 2 / invQ)
+}
+
+/** Merge open-boundary endpoints separated across adjacent quantization cells or Float32 seam rounding. */
+export function weldBoundaryVertices(
+  dedupTris: readonly number[],
+  coords: readonly number[],
+  bVerts: readonly number[],
+  diag: number,
+  invQ: number,
+): number[] | null {
+  if (bVerts.length < 2) return null
+  const weldTol = boundaryWeldTol(diag, invQ)
+  const weldTol2 = weldTol * weldTol
+  const sorted = [...bVerts].sort((u, v) => coords[3 * u]! - coords[3 * v]!)
+  const parent = new Map<number, number>()
+  for (const v of sorted) parent.set(v, v)
+  const find = (x: number): number => {
+    let cur = x
+    while (parent.get(cur) !== cur) {
+      const p = parent.get(cur)!
+      parent.set(cur, parent.get(p)!)
+      cur = p
+    }
+    return cur
+  }
+
+  let merged = false
+  for (let i = 0; i < sorted.length; i++) {
+    const u = sorted[i]!
+    const ux = coords[3 * u]!,
+      uy = coords[3 * u + 1]!,
+      uz = coords[3 * u + 2]!
+    for (let j = i + 1; j < sorted.length; j++) {
+      const v = sorted[j]!
+      const vx = coords[3 * v]!
+      if (vx - ux > weldTol) break
+      const vy = coords[3 * v + 1]!
+      if (Math.abs(vy - uy) > weldTol) continue
+      const vz = coords[3 * v + 2]!
+      if (Math.abs(vz - uz) > weldTol) continue
+      const ru = find(u)
+      const rv = find(v)
+      if (ru === rv) continue
+      const dx = coords[3 * rv]! - coords[3 * ru]!,
+        dy = coords[3 * rv + 1]! - coords[3 * ru + 1]!,
+        dz = coords[3 * rv + 2]! - coords[3 * ru + 2]!
+      if (dx * dx + dy * dy + dz * dz <= weldTol2) {
+        if (ru < rv) parent.set(rv, ru)
+        else parent.set(ru, rv)
+        merged = true
+      }
+    }
+  }
+  if (!merged) return null
+
+  const remap = new Map<number, number>()
+  for (const v of sorted) {
+    const root = find(v)
+    if (root !== v) remap.set(v, root)
+  }
+  const out: number[] = []
+  for (let i = 0; i + 2 < dedupTris.length; i += 3) {
+    const a = remap.get(dedupTris[i]!) ?? dedupTris[i]!
+    const b = remap.get(dedupTris[i + 1]!) ?? dedupTris[i + 1]!
+    const c = remap.get(dedupTris[i + 2]!) ?? dedupTris[i + 2]!
+    if (a !== b && b !== c && c !== a) out.push(a, b, c)
+  }
+  return out
+}
+
 /** Split collinear boundary T-junctions conformally so subdivided holes and borders weld into a 2-manifold. */
 export function splitBoundaryTJunctions(
   dedupTris: readonly number[],
@@ -314,7 +386,7 @@ export function splitBoundaryTJunctions(
   invQ: number,
 ): number[] | null {
   if (!bEdges.length || bVerts.length < 3) return null
-  const weldTol = Math.max(1e-30, 5e-6 * diag, 2 / invQ)
+  const weldTol = boundaryWeldTol(diag, invQ)
   const weldTol2 = weldTol * weldTol
   const sortedVerts = [...bVerts].sort((u, v) => coords[3 * u]! - coords[3 * v]!)
 

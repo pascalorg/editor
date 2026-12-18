@@ -219,7 +219,7 @@ function buildLocalCombinedGeometry(geos: readonly THREE.BufferGeometry[]): THRE
     })
   }
   const combined = new THREE.BufferGeometry()
-  combined.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  combined.setAttribute('position', new THREE.BufferAttribute(new Float64Array(positions), 3))
   return combined
 }
 
@@ -232,7 +232,7 @@ function buildWorldCombinedGeometry(
     return false
   })
   const combined = new THREE.BufferGeometry()
-  combined.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  combined.setAttribute('position', new THREE.BufferAttribute(new Float64Array(positions), 3))
   return combined
 }
 
