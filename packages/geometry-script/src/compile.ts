@@ -829,7 +829,7 @@ function inAnimatedSubtree(
 }
 
 function partOwner(mesh: THREE.Mesh, root: THREE.Object3D) {
-  for (let p: THREE.Object3D | null = mesh; p; p = p.parent) {
+  for (let p = mesh.parent; p; p = p.parent) {
     if (conventionId(p.name, 'part:') || p.userData.pascal?.part) return p
   }
   return root
@@ -941,7 +941,7 @@ function unmirrorWinding(geometry: THREE.BufferGeometry) {
 /**
  * Merges each part's meshes by material, so a porch draws as a few dozen
  * meshes instead of hundreds (draw calls, not triangles, are the cost). Part
- * groups keep their names and extras; helpers (cutout, collider) and
+ * groups keep names and extras. Leaf labels have already supplied manifest bounds. Helpers and
  * multi-material meshes stay as authored.
  */
 function mergeByPartAndMaterial(root: THREE.Object3D, animated: Set<THREE.Object3D>) {
