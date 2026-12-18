@@ -503,6 +503,7 @@ export {
   hedgeNormal,
 } from './lib/hedge-line'
 export { hierarchyCycleErrors, wouldCreateHierarchyCycle } from './lib/hierarchy'
+export { ITEM_FALLBACK_ICON, itemFloorPlanUrl, itemThumbnailUrl } from './lib/item-images'
 export {
   buildLawn,
   buildLawnChunk,

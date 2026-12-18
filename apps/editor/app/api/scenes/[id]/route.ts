@@ -8,7 +8,7 @@ import {
   sceneApiPreflight,
   withSceneApiHeaders,
 } from '@/lib/scene-api-security'
-import { deleteSceneShare } from '@/lib/scene-sharing'
+import { deleteSceneShare, updateSharedSceneArtifacts } from '@/lib/scene-sharing'
 import { getSceneOperations } from '@/lib/scene-store-server'
 import { deleteSceneThumbnail, sceneThumbnailUrl } from '@/lib/scene-thumbnails'
 
@@ -125,6 +125,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
         parsed.data.thumbnailUrl === undefined ? existing.thumbnailUrl : parsed.data.thumbnailUrl,
       expectedVersion: expectedVersion ?? existing.version,
     })
+    await updateSharedSceneArtifacts(id)
     return sceneApiJson(request, meta, {
       headers: { ETag: `"${meta.version}"` },
     })

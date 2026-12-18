@@ -4,7 +4,7 @@ import {
   type AnyNode,
   getScaledDimensions,
   type ItemNode,
-  scriptImages,
+  itemThumbnailUrl,
   usePascalI18n,
   useScene,
 } from '@pascal-app/core'
@@ -189,7 +189,7 @@ export default function ItemPanel() {
 
   return (
     <PanelWrapper
-      icon={scriptImages(node)?.thumbnail ?? (node.asset.thumbnail || '/icons/item.webp')}
+      icon={itemThumbnailUrl(node)}
       onClose={handleClose}
       title={node.name || node.asset.name}
       width={300}

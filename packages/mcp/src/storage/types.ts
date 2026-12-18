@@ -33,6 +33,8 @@ export interface SceneMeta {
   graphHash?: string
 }
 
+export type SceneVersionStamp = Pick<SceneMeta, 'version' | 'updatedAt'>
+
 export interface SceneWithGraph extends SceneMeta {
   graph: SceneGraph
 }
@@ -145,6 +147,8 @@ export interface SceneStore {
   getProjectStatus?(id: SceneId): Promise<ProjectStatus | null>
   save(opts: SceneSaveOptions): Promise<SceneMeta>
   load(id: SceneId): Promise<SceneWithGraph | null>
+  /** The scene's current version and write time, without reading its graph. */
+  getSceneVersion?(id: SceneId): Promise<SceneVersionStamp | null>
   list(opts?: SceneListOptions): Promise<SceneMeta[]>
   delete(id: SceneId, opts?: SceneMutateOptions): Promise<SceneDeleteResult>
   rename(id: SceneId, newName: string, opts?: SceneMutateOptions): Promise<SceneMeta>
