@@ -21,18 +21,21 @@ import type { AnyNodeDefinition, InspectorExtension, Plugin } from './types'
 // production — see `registry._register`. `bun test` runs with
 // NODE_ENV=test and, since Bun 1.5, a shared `import.meta.env` with DEV=true
 // that the registry reads first, so the throw-path tests pin both to
-// production for the duration of the call.
+// production for the duration of the call. Bun backs `import.meta.env.DEV`
+// with `process.env.DEV`, so restoring means removing that variable again —
+// assigning `true` back would leave DEV=1 for every process spawned later.
 async function inProduction<T>(fn: () => T | Promise<T>): Promise<T> {
   const env = (import.meta as { env?: { DEV?: boolean } }).env
   const prevNodeEnv = process.env.NODE_ENV
-  const prevDev = env?.DEV
+  const prevDev = process.env.DEV
   process.env.NODE_ENV = 'production'
   if (env) env.DEV = false
   try {
     return await fn()
   } finally {
     process.env.NODE_ENV = prevNodeEnv
-    if (env) env.DEV = prevDev
+    if (prevDev === undefined) delete process.env.DEV
+    else process.env.DEV = prevDev
   }
 }
 
