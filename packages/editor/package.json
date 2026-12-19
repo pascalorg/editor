@@ -78,7 +78,7 @@
     "@pascal/typescript-config": "*",
     "@react-three/test-renderer": "^9.1.1",
     "@types/blob-stream": "^0.1.33",
-    "@types/bun": "^1.4.5",
+    "@types/bun": "^1.5.0",
     "@types/pdfkit": "^0.17.7",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
