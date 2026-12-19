@@ -384,7 +384,13 @@ export function buildRoofFloorplan(node: RoofNode, ctx: GeometryContext): Floorp
   // layer is on, the roof is selected, or the sheet IS the roof plan.
   const reference: FloorplanGeometry[] = []
   const children: FloorplanGeometry[] = []
-  const pushLine = (a: Pt, b: Pt, width: number) => {
+  type RoofLineKind = 'ridge' | 'hip' | 'valley' | 'break'
+  const pushLine = (a: Pt, b: Pt, width: number, roofLine?: RoofLineKind) => {
+    const metadata = roofLine
+      ? drafting && !showSelectedChrome
+        ? { ...floorplanGeometryMetadata({ annotationRole: 'roof-plan' }), roofLine }
+        : { roofLine }
+      : undefined
     children.push({
       kind: 'line',
       x1: a[0],
@@ -395,6 +401,7 @@ export function buildRoofFloorplan(node: RoofNode, ctx: GeometryContext): Floorp
       strokeWidth: width,
       strokeLinecap: 'round',
       pointerEvents: 'none',
+      ...(metadata ? { metadata } : {}),
     })
   }
 
@@ -465,7 +472,7 @@ export function buildRoofFloorplan(node: RoofNode, ctx: GeometryContext): Floorp
     ]
     const width = crease.kind === 'ridge' ? ridgeWidth : hipWidth
     for (const visible of clipLineByCutters([crease.from, crease.to], cutters))
-      pushLine(visible[0], visible[1], width)
+      pushLine(visible[0], visible[1], width, crease.kind)
   }
 
   for (const { plan, cutters } of visiblePlans) {
@@ -477,17 +484,17 @@ export function buildRoofFloorplan(node: RoofNode, ctx: GeometryContext): Floorp
     if (!plan.surface) {
       for (const line of plan.breaks) {
         for (const visible of clipLineByCutters(line, cutters)) {
-          pushLine(visible[0], visible[1], hipWidth)
+          pushLine(visible[0], visible[1], hipWidth, 'break')
         }
       }
       for (const line of plan.hips) {
         for (const visible of clipLineByCutters(line, cutters)) {
-          pushLine(visible[0], visible[1], hipWidth)
+          pushLine(visible[0], visible[1], hipWidth, 'hip')
         }
       }
       for (const line of plan.ridges) {
         for (const visible of clipLineByCutters(line, cutters)) {
-          pushLine(visible[0], visible[1], ridgeWidth)
+          pushLine(visible[0], visible[1], ridgeWidth, 'ridge')
         }
       }
     }
@@ -533,22 +540,29 @@ export function buildRoofFloorplan(node: RoofNode, ctx: GeometryContext): Floorp
       }
       const mx = (visibleTail[0] + visibleHead[0]) / 2 + px * PITCH_LABEL_OFFSET
       const mz = (visibleTail[1] + visibleHead[1]) / 2 + pz * PITCH_LABEL_OFFSET
+      // Each pitch tag sits in its own group so downstream sheet layout never
+      // merges adjacent slope labels (e.g. a hip roof) into one stacked block.
       children.push({
-        kind: 'text',
-        x: mx,
-        y: mz,
-        text: slope.pitch,
-        fontSize: PITCH_LABEL_FONT_SIZE,
-        fill: ink,
-        stroke: '#ffffff',
-        strokeWidth: PITCH_LABEL_FONT_SIZE * 0.3,
-        paintOrder: 'stroke',
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontWeight: 600,
-        textAnchor: 'middle',
-        dominantBaseline: 'central',
-        upright: true,
-        metadata: floorplanGeometryMetadata({ annotationRole: 'roof-pitch' }),
+        kind: 'group',
+        children: [
+          {
+            kind: 'text',
+            x: mx,
+            y: mz,
+            text: slope.pitch,
+            fontSize: PITCH_LABEL_FONT_SIZE,
+            fill: ink,
+            stroke: '#ffffff',
+            strokeWidth: PITCH_LABEL_FONT_SIZE * 0.3,
+            paintOrder: 'stroke',
+            fontFamily: 'system-ui, -apple-system, sans-serif',
+            fontWeight: 600,
+            textAnchor: 'middle',
+            dominantBaseline: 'central',
+            upright: true,
+            metadata: floorplanGeometryMetadata({ annotationRole: 'roof-pitch' }),
+          },
+        ],
       })
     }
   }

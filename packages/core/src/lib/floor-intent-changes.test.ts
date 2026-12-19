@@ -1,0 +1,175 @@
+import { expect, test } from 'bun:test'
+import {
+  type AnyNode,
+  BuildingNode,
+  CeilingNode,
+  LevelNode,
+  RoofNode,
+  RoofSegmentNode,
+  SlabNode,
+  ZoneNode,
+} from '../schema'
+import { getLevelElevations } from '../services/storey'
+import { expandFloorIntentChanges, floorIntentConflicts } from './floor-intent-changes'
+
+test('raising or lowering a plate carries overlapping level-supported roofs on its roof level', () => {
+  const building = BuildingNode.parse({})
+  const ground = LevelNode.parse({ parentId: building.id, level: 0 })
+  const roofLevel = LevelNode.parse({ parentId: building.id, level: 1, metadata: { role: 'roof' } })
+  const plate = SlabNode.parse({
+    parentId: ground.id,
+    polygon: [
+      [1, 1],
+      [5, 1],
+      [5, 5],
+      [1, 5],
+    ],
+    plateRole: 'base',
+    elevation: 0.25,
+    floorHeight: 0.25,
+  })
+  const segment = RoofSegmentNode.parse({ position: [3, 0, 3], width: 2, depth: 2 })
+  const roof = RoofNode.parse({
+    parentId: roofLevel.id,
+    children: [segment.id],
+    position: [0, -0.25, 0],
+    support: { kind: 'level' },
+  })
+  const distant = RoofNode.parse({ parentId: roofLevel.id, position: [10, 0, 0] })
+  const wallSupported = RoofNode.parse({
+    parentId: roofLevel.id,
+    position: [3, 0, 3],
+    support: { kind: 'walls' },
+  })
+  const zone = ZoneNode.parse({
+    parentId: ground.id,
+    polygon: plate.polygon,
+    name: 'Room',
+    spaceRole: 'room',
+  })
+  const nodes = Object.fromEntries(
+    [
+      { ...building, children: [ground.id, roofLevel.id] },
+      { ...ground, children: [zone.id, plate.id] },
+      { ...roofLevel, children: [roof.id, distant.id, wallSupported.id] },
+      zone,
+      { ...plate, zoneIds: [zone.id] },
+      roof,
+      { ...segment, parentId: roof.id },
+      distant,
+      wallSupported,
+    ].map((node) => [node.id, node]),
+  )
+  for (const top of [0.35, 0.15]) {
+    const changes = expandFloorIntentChanges(nodes, [{ id: plate.id, data: { floorHeight: top } }])
+    expect(changes.map((change) => change.id).sort()).toEqual([plate.id, roof.id].sort())
+    expect(changes.find((change) => change.id === roof.id)?.data).toEqual({
+      position: [0, top === 0.35 ? -0.15 : -0.35, 0],
+    })
+    expect(floorIntentConflicts(nodes, changes)).toEqual([])
+  }
+
+  // A roof level that also holds a ceiling follows the plate through its own level elevation.
+  const ceiling = CeilingNode.parse({ parentId: roofLevel.id, polygon: plate.polygon })
+  const withCeiling: Record<string, AnyNode> = {
+    ...nodes,
+    [roofLevel.id]: { ...roofLevel, children: [roof.id, distant.id, wallSupported.id, ceiling.id] },
+    [ceiling.id]: ceiling,
+  }
+  const changes = expandFloorIntentChanges(withCeiling, [
+    { id: plate.id, data: { floorHeight: 0.35 } },
+  ])
+  expect(changes.some((change) => change.id === roof.id)).toBe(false)
+  const after = { ...withCeiling, [plate.id]: { ...plate, zoneIds: [zone.id], floorHeight: 0.35 } }
+  expect(
+    getLevelElevations(after).get(roofLevel.id)!.baseY -
+      getLevelElevations(withCeiling).get(roofLevel.id)!.baseY,
+  ).toBeCloseTo(0.1)
+  expect(floorIntentConflicts(withCeiling, changes)).toEqual([])
+})
+
+test('a roof spanning two plates moved by different heights is order-independent and reported as a conflict', () => {
+  const building = BuildingNode.parse({})
+  const ground = LevelNode.parse({ parentId: building.id, level: 0 })
+  const roofLevel = LevelNode.parse({ parentId: building.id, level: 1, metadata: { role: 'roof' } })
+  const plateA = SlabNode.parse({
+    id: 'slab_plate_a',
+    parentId: ground.id,
+    polygon: [
+      [0, 0],
+      [4, 0],
+      [4, 4],
+      [0, 4],
+    ],
+    plateRole: 'base',
+    elevation: 0.25,
+    floorHeight: 0.25,
+  })
+  const plateB = SlabNode.parse({
+    id: 'slab_plate_b',
+    parentId: ground.id,
+    polygon: [
+      [6, 0],
+      [10, 0],
+      [10, 4],
+      [6, 4],
+    ],
+    plateRole: 'base',
+    elevation: 0.25,
+    floorHeight: 0.25,
+  })
+  const segment = RoofSegmentNode.parse({ position: [5, 0, 2], width: 10, depth: 4 })
+  const roof = RoofNode.parse({
+    parentId: roofLevel.id,
+    children: [segment.id],
+    position: [0, -0.25, 0],
+    support: { kind: 'level' },
+  })
+  const nodes: Record<string, AnyNode> = Object.fromEntries(
+    [
+      { ...building, children: [ground.id, roofLevel.id] },
+      { ...ground, children: [plateA.id, plateB.id] },
+      { ...roofLevel, children: [roof.id] },
+      plateA,
+      plateB,
+      roof,
+      { ...segment, parentId: roof.id },
+    ].map((node) => [node.id, node]),
+  )
+  const moveA = { id: plateA.id, data: { floorHeight: 0.35 } }
+  const moveB = { id: plateB.id, data: { floorHeight: 0.65 } }
+
+  const ab = expandFloorIntentChanges(nodes, [moveA, moveB])
+  const ba = expandFloorIntentChanges(nodes, [moveB, moveA])
+  expect(ab.find((u) => u.id === roof.id)?.data).toEqual(ba.find((u) => u.id === roof.id)?.data)
+
+  for (const plan of [ab, ba, [moveA, moveB], [moveB, moveA]]) {
+    expect(floorIntentConflicts(nodes, plan)).toEqual([
+      expect.objectContaining({
+        code: 'floor-foundation-shared-storey',
+        severity: 'error',
+        nodeIds: [roof.id, plateA.id, plateB.id],
+      }),
+    ])
+  }
+
+  // Moving only plateA while plateB remains stationary under the shared roof also conflicts.
+  const onlyA = expandFloorIntentChanges(nodes, [moveA])
+  for (const plan of [onlyA, [moveA]]) {
+    expect(floorIntentConflicts(nodes, plan)).toEqual([
+      expect.objectContaining({
+        code: 'floor-foundation-shared-storey',
+        severity: 'error',
+        nodeIds: [roof.id, plateA.id, plateB.id],
+      }),
+    ])
+  }
+
+  // Moving both plates by the same height succeeds with zero conflicts.
+  const same = expandFloorIntentChanges(nodes, [
+    { id: plateA.id, data: { floorHeight: 0.35 } },
+    { id: plateB.id, data: { floorHeight: 0.35 } },
+  ])
+  expect(same.find((u) => u.id === roof.id)?.data).toEqual({ position: [0, -0.15, 0] })
+  expect(floorIntentConflicts(nodes, same)).toEqual([])
+})

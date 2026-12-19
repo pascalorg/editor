@@ -15,6 +15,7 @@ import { storeysScene } from './__fixtures__/structure-cases'
 import { applyAgentOutcome } from './apply-outcome'
 import {
   briefUnlocks,
+  type DesignBriefContext,
   designBrief,
   furnishingRefusal,
   gatedByBrief,
@@ -640,7 +641,7 @@ describe('beyond: the dressing of the rooms, layer by layer', () => {
   const run = (
     beyond: unknown,
     extra: Partial<DesignBrief> = {},
-    context: Partial<AgentContext> = {},
+    context: Partial<DesignBriefContext> = {},
   ) => {
     try {
       return designBrief({}, { ...base, ...extra, beyond } as never, {
@@ -653,8 +654,9 @@ describe('beyond: the dressing of the rooms, layer by layer', () => {
     }
   }
 
-  test('is required, an object of eight layers each pieces or { none: why }', () => {
-    expect(schema.safeParse(base).success).toBe(false)
+  test('may be omitted and requires all eight valid layers when supplied', () => {
+    expect(schema.safeParse(base).success).toBe(true)
+    expect(schema.safeParse({ ...base, beyond: {} }).success).toBe(false)
     expect(schema.safeParse({ ...base, beyond: 'a rug and curtains' }).success).toBe(false)
     expect(schema.safeParse({ ...base, beyond: { ...dressed, floor: [] } }).success).toBe(false)
     expect(schema.safeParse({ ...base, beyond: { ...dressed, floor: { none: '' } } }).success).toBe(
@@ -664,6 +666,59 @@ describe('beyond: the dressing of the rooms, layer by layer', () => {
     expect(schema.safeParse({ ...base, beyond: lacking }).success).toBe(false)
     expect(schema.safeParse({ ...base, beyond: dressed }).success).toBe(true)
     expect(schema.safeParse({ ...base, beyond: nothing('only a bed') }).success).toBe(true)
+  })
+
+  test('only open dressing requires beyond, and omitted bounded dressing round-trips', () => {
+    expect(run(undefined)).toMatchObject({ code: 'beyond_too_thin' })
+    const input = schema.parse({
+      ...base,
+      axes: {
+        ...OPEN_AXES,
+        dressing: { kind: 'bounded', quote: 'only a bed', reading: 'one piece' },
+      },
+    })
+    const outcome = designBrief({}, input, { activeLevelId: null, requestText: 'only a bed' })
+    expect(outcome.result.dressing).toEqual([])
+    expect(outcome.keep?.designBrief?.beyond).toBeUndefined()
+    expect('beyond' in (outcome.keep?.designBrief ?? {})).toBe(false)
+    const session = keepInSession(
+      keepInSession(EMPTY_SESSION, { viewed: ['toilet'] }),
+      outcome.keep!,
+    )
+    const persisted = JSON.parse(JSON.stringify(session))
+    expect(persisted.designBrief).not.toHaveProperty('beyond')
+    const reparsed = parseSessionRecord(persisted)
+    expect(reparsed.designBrief).toEqual(session.designBrief)
+    expect(reparsed.viewed).toEqual(['toilet'])
+  })
+
+  test('each quote may match any single user message, including the legacy requestText', () => {
+    const input = {
+      axes: {
+        ...OPEN_AXES,
+        style: { kind: 'bounded', quote: 'Oak linen wool brass stone', reading: 'palette' },
+      },
+      source: 'catalog',
+      sourceQuote: "Use Pascal's library.",
+    } as const
+    const styleMessage = '“Oak,” linen/wool—brass; (stone)!'
+    const sourceMessage = 'Use: “Pascal’s”–library!'
+    for (const context of [
+      { requestTexts: [sourceMessage, styleMessage] },
+      { requestTexts: [styleMessage], requestText: sourceMessage },
+      { requestTexts: [sourceMessage], requestText: styleMessage },
+    ]) {
+      expect(run(dressed, input, context)).toMatchObject({ result: { status: 'recorded' } })
+    }
+    expect(run(dressed, input, { requestTexts: [] })).toMatchObject({
+      code: 'axis_quote_not_in_request',
+    })
+    expect(
+      run(dressed, input, { requestTexts: ['Oak linen', 'wool brass stone', sourceMessage] }),
+    ).toMatchObject({ code: 'axis_quote_not_in_request' })
+    expect(
+      run(dressed, input, { requestTexts: [styleMessage, 'Use Pascal’s', 'library'] }),
+    ).toMatchObject({ code: 'source_not_in_request' })
   })
 
   test('an open request owes six of the eight layers, the empty ones named', () => {
@@ -797,7 +852,7 @@ describe('beyond: the dressing of the rooms, layer by layer', () => {
   })
 
   test('a bounded axis with no words is refused, a message lent or not', () => {
-    for (const quote of ['', '   ']) {
+    for (const quote of ['', '   ', '“?!…”']) {
       const axes = {
         ...OPEN_AXES,
         style: { kind: 'bounded' as const, quote, reading: 'as asked' },

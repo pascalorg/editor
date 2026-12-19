@@ -2,9 +2,11 @@ import { levelBoundaries } from '../intent/graph'
 import { hasNodeQueries, queryNodes } from '../runtime/node-queries'
 import { editRecord, recordEdits } from '../runtime/record-edits'
 import type { AnyNode, AnyNodeId } from '../schema'
+import { earcut } from './earcut'
 import { floorFootprintSupportClass } from './floor-foundation-datum'
-import { createFloorOpeningIndex } from './floor-opening-intent'
+import { createFloorOpeningIndex, openingsForSurface } from './floor-opening-intent'
 import type { FloorPlatePreviewCache } from './floor-plates'
+import { intersection, type Polygon, type Ring } from './polygon-boolean'
 import {
   type ExtractedRoom,
   pointToTuple,
@@ -39,6 +41,134 @@ export type SceneStructureResult = {
   patches: NodePatch[]
   events: StructureEvent[]
   levelMetrics?: LevelStructureMetrics[]
+}
+
+function ringBounds(ring: Ring) {
+  let minX = Infinity
+  let maxX = -Infinity
+  let minZ = Infinity
+  let maxZ = -Infinity
+  for (const [x, z] of ring) {
+    if (x < minX) minX = x
+    if (x > maxX) maxX = x
+    if (z < minZ) minZ = z
+    if (z > maxZ) maxZ = z
+  }
+  return { minX, maxX, minZ, maxZ }
+}
+
+function splitPolygonOnce(
+  poly: Polygon,
+  box: ReturnType<typeof ringBounds>,
+  vertical: boolean,
+): Polygon[] {
+  const min = vertical ? box.minX : box.minZ
+  const max = vertical ? box.maxX : box.maxZ
+  if (!(max > min)) return []
+  const rawMid = (min + max) / 2
+  const quantizedMid = Math.round(rawMid * 10_000) / 10_000
+  const mid = quantizedMid > min && quantizedMid < max ? quantizedMid : rawMid
+  const outer = ringBounds(poly.outer)
+  const pad = 1
+  const halves: [Ring, Ring] = vertical
+    ? [
+        [
+          [outer.minX - pad, outer.minZ - pad],
+          [mid, outer.minZ - pad],
+          [mid, outer.maxZ + pad],
+          [outer.minX - pad, outer.maxZ + pad],
+        ],
+        [
+          [mid, outer.minZ - pad],
+          [outer.maxX + pad, outer.minZ - pad],
+          [outer.maxX + pad, outer.maxZ + pad],
+          [mid, outer.maxZ + pad],
+        ],
+      ]
+    : [
+        [
+          [outer.minX - pad, outer.minZ - pad],
+          [outer.maxX + pad, outer.minZ - pad],
+          [outer.maxX + pad, mid],
+          [outer.minX - pad, mid],
+        ],
+        [
+          [outer.minX - pad, mid],
+          [outer.maxX + pad, mid],
+          [outer.maxX + pad, outer.maxZ + pad],
+          [outer.minX - pad, outer.maxZ + pad],
+        ],
+      ]
+  return halves.flatMap((half) => intersection(poly, half))
+}
+
+function stripClosingPoint(ring: Ring): Ring {
+  if (ring.length < 2) return ring
+  const first = ring[0]!
+  const last = ring[ring.length - 1]!
+  return first[0] === last[0] && first[1] === last[1] ? ring.slice(0, -1) : ring
+}
+
+function triangulatePolygonToSimpleRings(poly: Polygon): Ring[] {
+  const outer = stripClosingPoint(poly.outer)
+  if (outer.length < 3) return []
+  const points: [number, number][] = [...outer]
+  const holeIndices: number[] = []
+  for (const rawHole of poly.holes) {
+    const hole = stripClosingPoint(rawHole)
+    if (hole.length < 3) continue
+    holeIndices.push(points.length)
+    points.push(...hole)
+  }
+  const indices = earcut(points.flat(), 2, holeIndices)
+  const triangles: Ring[] = []
+  for (let i = 0; i + 2 < indices.length; i += 3) {
+    const a = points[indices[i]!]
+    const b = points[indices[i + 1]!]
+    const c = points[indices[i + 2]!]
+    if (!a || !b || !c) continue
+    const cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    if (Math.abs(cross) * 0.5 <= 1e-8) continue
+    triangles.push(cross > 0 ? [a, b, c] : [a, c, b])
+  }
+  return triangles
+}
+
+/**
+ * Splits a polygon with inner holes into disjoint simple rings so each ring can be appended to a
+ * slab's `holes` array without overlapping already-present manual holes. Falls back to exact
+ * earcut triangulation when splitting does not reduce `holes.length` or reaches `maxDepth`.
+ */
+export function splitPolygonToSimpleRings(
+  poly: Polygon,
+  depth = 0,
+  maxDepth = Math.max(32, poly.holes.length * 4),
+): Ring[] {
+  if (poly.holes.length === 0) return [poly.outer]
+  if (depth >= maxDepth) return triangulatePolygonToSimpleRings(poly)
+  const hole = ringBounds(poly.holes[0]!)
+  const splitVertical = hole.maxX - hole.minX >= hole.maxZ - hole.minZ
+  const primary = splitPolygonOnce(poly, hole, splitVertical)
+  const needsFallback =
+    primary.length === 0 || primary.some((piece) => piece.holes.length >= poly.holes.length)
+  const pieces = needsFallback
+    ? (() => {
+        const secondary = splitPolygonOnce(poly, hole, !splitVertical)
+        if (
+          secondary.length > 0 &&
+          secondary.every((piece) => piece.holes.length < poly.holes.length)
+        ) {
+          return secondary
+        }
+        return primary.length > 0 ? primary : secondary
+      })()
+    : primary
+  if (pieces.length === 0) return triangulatePolygonToSimpleRings(poly)
+  return pieces.flatMap((piece) =>
+    piece.holes.length >= poly.holes.length
+      ? triangulatePolygonToSimpleRings(piece)
+      : splitPolygonToSimpleRings(piece, depth + 1, maxDepth),
+  )
 }
 
 function levelChildren(nodes: SceneNodes, levelId: string) {
@@ -254,6 +384,34 @@ export function reconcileSceneStructure({
       )
         continue
       const desired = [...(legacyCutsBySurface.get(surface.id)?.values() ?? [])]
+      if (surface.type === 'slab') {
+        // Only cut material that remains after authored holes and the preceding openings.
+        const cutouts = (surface.holes ?? []).filter(
+          (_, i) => surface.holeMetadata?.[i]?.source !== 'floor-opening',
+        )
+        cutouts.push(...desired.map(({ hole }) => hole))
+        for (const opening of openingsForSurface(draft, levelId, 'floor', openingIndex)) {
+          if (opening.legacyPlateCuts) continue
+          if (
+            opening.hostZoneId
+              ? surface.support !== 'open' || !surface.zoneIds?.includes(opening.hostZoneId)
+              : surface.support === 'open'
+          )
+            continue
+          for (const part of intersection(opening.polygon, {
+            outer: surface.polygon,
+            holes: cutouts,
+          })) {
+            for (const ring of splitPolygonToSimpleRings(part)) {
+              cutouts.push(ring)
+              desired.push({
+                hole: ring,
+                metadata: { source: 'floor-opening', openingId: opening.id },
+              })
+            }
+          }
+        }
+      }
       if (
         desired.length === 0 &&
         !surface.holeMetadata?.some((metadata) => metadata?.source === 'floor-opening')
@@ -263,6 +421,8 @@ export function reconcileSceneStructure({
         const metadata = surface.holeMetadata?.[index]
         if (metadata?.source !== 'floor-opening')
           return [{ hole, metadata: metadata ?? { source: 'manual' as const } }]
+        // Rebuild a slab's derived cuts so a moved or disabled opening heals its old hole.
+        if (surface.type === 'slab') return []
         const opening = metadata.openingId ? draft[metadata.openingId] : undefined
         // An owner's cut map is complete: a surface it no longer names must heal.
         return opening?.type === 'floor-opening' &&
