@@ -44,6 +44,18 @@ export function configureBlenderScriptBuilder(next: BlenderScriptBuilder | null)
 }
 
 /**
+ * Builds a Forma-Pipe module and stores its GLB and text, returning their hashes.
+ * Without a host-configured builder, forma scripts are refused.
+ */
+export type FormaScriptBuilder = BlenderScriptBuilder
+
+let formaBuilder: FormaScriptBuilder | null = null
+
+export function configureFormaScriptBuilder(next: FormaScriptBuilder | null): void {
+  formaBuilder = next
+}
+
+/**
  * What a compile reads from the scene and the artifact service it stores to. By default the
  * editor's own; a detached scene passes its tracked nodes, so the reads are recorded there.
  */
@@ -104,6 +116,10 @@ export async function compileAndStoreGeometryScript(
   if (language === 'bpy') {
     if (!blenderBuilder) throw new Error('This editor cannot run Blender (bpy) scripts')
     return { ...(await blenderBuilder({ code, params, nodeId, metadata })), nodeId }
+  }
+  if (language === 'forma') {
+    if (!formaBuilder) throw new Error('This editor cannot run Forma (forma) scripts')
+    return { ...(await formaBuilder({ code, params, nodeId, metadata })), nodeId }
   }
   const {
     glb,
