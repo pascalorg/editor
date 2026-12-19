@@ -1698,7 +1698,7 @@ export const CATALOG_ITEMS: CatalogItem[] = [
     attachTo: 'ceiling',
     interactive: {
       controls: [{ kind: 'toggle' }],
-      effects: [{ kind: 'animation', clips: { on: 'On' } }],
+      effects: [{ kind: 'animation', clips: { on: 'On' }, sound: 'hum' }],
     },
   },
   {
