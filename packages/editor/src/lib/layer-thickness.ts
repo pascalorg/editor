@@ -14,6 +14,7 @@ export function parseLayerThickness(raw: string, unit: LinearUnit): number | nul
   const explicit = /(mm|cm|m|in|ft|')\s*$/.exec(text)
   const suffix = explicit?.[1]
   const body = (suffix ? text.slice(0, explicit?.index) : text).trim()
+  if (!body) return null
 
   // `1-1/4` / `1 1/2` / `5/8` / `0.4375`
   const mixed = /^(\d+(?:\.\d+)?)[\s-]+(\d+)\s*\/\s*(\d+)$/.exec(body)
