@@ -656,3 +656,89 @@ for (const serialized of [false, true]) {
     })
   })
 }
+
+test('flushSave writes pending edits at once and resolves only once they are written', async () => {
+  const written = Promise.withResolvers<void>()
+  const { writes, statuses, controls } = await mount(12, undefined, () => written.promise)
+  agentAddsColumn()
+  let flushed = false
+  const flush = controls.flushSave().then(() => {
+    flushed = true
+  })
+  await Bun.sleep(0)
+  // Written now, not after the autosave debounce, and not reported done before the host is.
+  expect(writes).toEqual([13])
+  expect(flushed).toBe(false)
+  written.resolve()
+  await flush
+  expect(statuses.at(-1)).toBe('saved')
+  // Nothing left: a second flush writes nothing, unless the host asks it to.
+  await controls.flushSave()
+  expect(writes).toEqual([13])
+  await controls.flushSave({ force: true })
+  expect(writes).toEqual([13, 13])
+})
+
+test('flushSave waits out the save in flight and writes the edits that arrived during it', async () => {
+  const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+  let call = 0
+  const { writes, controls } = await mount(12, undefined, () => gates[call++]!.promise)
+  agentAddsColumn()
+  controls.saveNow()
+  await Bun.sleep(0)
+  expect(writes).toEqual([13])
+  // An edit while the first write is still on its way.
+  useScene
+    .getState()
+    .createNode(
+      ColumnNode.parse({ id: 'column_during_save', parentId: 'level_autosave' }),
+      'level_autosave' as never,
+    )
+  let flushed = false
+  const flush = controls.flushSave().then(() => {
+    flushed = true
+  })
+  // Never two writes at once: the flush waits for the one on its way.
+  await Bun.sleep(0)
+  expect(writes).toEqual([13])
+  gates[0]!.resolve()
+  await Bun.sleep(0)
+  expect(writes).toEqual([13, 14])
+  expect(flushed).toBe(false)
+  gates[1]!.resolve()
+  await flush
+  expect(flushed).toBe(true)
+})
+
+test('flushSave fails closed when the write fails, and the next flush writes again', async () => {
+  let fail = true
+  const { writes, statuses, controls } = await mount(12, undefined, async () => {
+    if (fail) throw new Error('offline')
+  })
+  agentAddsColumn()
+  await expect(controls.flushSave()).rejects.toMatchObject({ reason: 'failed' })
+  expect(statuses.at(-1)).toBe('error')
+  fail = false
+  await controls.flushSave()
+  expect(writes).toEqual([13, 13])
+  expect(statuses.at(-1)).toBe('saved')
+})
+
+test('flushSave refuses a write the wipe guard blocks', async () => {
+  const { writes, controls } = await mount(78)
+  // Deleting the level takes every column with it: a populated scene down to its scaffold.
+  useScene.getState().deleteNode('level_autosave' as never)
+  await expect(controls.flushSave()).rejects.toMatchObject({ reason: 'blocked' })
+  expect(writes).toEqual([])
+})
+
+test('flushSave refuses while a version preview is open or a scene is loading', async () => {
+  const { writes, controls, update } = await mount(12)
+  agentAddsColumn()
+  await update({ isVersionPreviewMode: true })
+  await expect(controls.flushSave()).rejects.toMatchObject({ reason: 'paused' })
+  await update({ isVersionPreviewMode: false })
+  controls.beginSceneLoad()
+  await expect(controls.flushSave()).rejects.toMatchObject({ reason: 'loading' })
+  expect(writes).toEqual([])
+})
