@@ -16633,6 +16633,17 @@ msgstr "プロジェクトを読み込み中です。完了するまで編集は
 msgid "editor.sceneUpgradeNotice.objectsKept"
 msgstr "一部のオブジェクトを更新できませんでした。非表示のままファイルに保持されています。"
 
+# Source-Hash: 3d111a703ba6e594
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Pull from Blender"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.export.pullFromBlender"
+msgstr "Blender から取り込む"
+
 # Source-Hash: de08a723510c9449
 # Review: required
 # AI-Provider: claude-code

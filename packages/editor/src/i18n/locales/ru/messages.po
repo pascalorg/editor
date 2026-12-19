@@ -12346,6 +12346,17 @@ msgstr "Проект ещё загружается. Редактирование
 msgid "editor.sceneUpgradeNotice.objectsKept"
 msgstr "Некоторые объекты не удалось обновить. Они скрыты и сохранены в файле."
 
+# Source-Hash: 3d111a703ba6e594
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Pull from Blender"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.export.pullFromBlender"
+msgstr "Получить из Blender"
+
 # Source-Hash: de08a723510c9449
 # Review: required
 # AI-Provider: cursor-agent
