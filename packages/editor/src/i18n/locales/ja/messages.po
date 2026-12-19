@@ -3695,6 +3695,24 @@ msgstr "回転"
 msgid "editor.cameraHint.zoom"
 msgstr "ズーム"
 
+# Source-Hash: 46dffdbd9033ea83
+# Review: required
+# AI-Provider: OpenAI
+# English: "Export 3D Model (GLB)"
+#: packages/editor/src/components/ui/command-palette/editor-commands.tsx
+#, fuzzy
+msgid "editor.commandPalette.exportGlb"
+msgstr "3Dモデル（GLB）をエクスポート"
+
+# Source-Hash: a86b486a13f0064a
+# Review: required
+# AI-Provider: OpenAI
+# English: "Exporting 3D Model (GLB)…"
+#: packages/editor/src/components/ui/command-palette/editor-commands.tsx
+#, fuzzy
+msgid "editor.commandPalette.exportGlbBusy"
+msgstr "3Dモデル（GLB）をエクスポート中…"
+
 # Source-Hash: 0ed86b2246d7bbeb
 # Review: required
 # AI-Provider: anthropic

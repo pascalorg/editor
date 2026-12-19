@@ -1504,6 +1504,14 @@ msgstr "Rotate"
 msgid "editor.cameraHint.zoom"
 msgstr "Zoom"
 
+#: packages/editor/src/components/ui/command-palette/editor-commands.tsx
+msgid "editor.commandPalette.exportGlb"
+msgstr "Export 3D Model (GLB)"
+
+#: packages/editor/src/components/ui/command-palette/editor-commands.tsx
+msgid "editor.commandPalette.exportGlbBusy"
+msgstr "Exporting 3D Model (GLB)…"
+
 #: packages/editor/src/components/ui/command-palette/index.tsx
 msgid "editor.commandPalette.goToLevel"
 msgstr "Go to level"
