@@ -93,10 +93,10 @@
     "@react-three/test-renderer": "^9.1.1",
     "@types/howler": "^2.2.13",
     "@types/node": "^26",
-    "@types/react": "19.3.3",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@types/three": "^0.187",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   },
   "keywords": [
     "3d",
