@@ -19,15 +19,20 @@ import type { AnyNodeDefinition, InspectorExtension, Plugin } from './types'
 
 // Re-registering a kind warns + replaces in dev (HMR) but throws in
 // production — see `registry._register`. `bun test` runs with
-// NODE_ENV=test (dev path), so the throw-path tests pin NODE_ENV to
-// 'production' for the duration of the call.
+// NODE_ENV=test and, since Bun 1.5, a shared `import.meta.env` with DEV=true
+// that the registry reads first, so the throw-path tests pin both to
+// production for the duration of the call.
 async function inProduction<T>(fn: () => T | Promise<T>): Promise<T> {
-  const prev = process.env.NODE_ENV
+  const env = (import.meta as { env?: { DEV?: boolean } }).env
+  const prevNodeEnv = process.env.NODE_ENV
+  const prevDev = env?.DEV
   process.env.NODE_ENV = 'production'
+  if (env) env.DEV = false
   try {
     return await fn()
   } finally {
-    process.env.NODE_ENV = prev
+    process.env.NODE_ENV = prevNodeEnv
+    if (env) env.DEV = prevDev
   }
 }
 
