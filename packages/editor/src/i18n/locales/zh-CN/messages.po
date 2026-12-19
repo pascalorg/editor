@@ -40695,6 +40695,26 @@ msgstr "半分辨率环境光遮蔽"
 msgid "viewer.daylight.quality.title"
 msgstr "质量"
 
+# Source-Hash: c9a89c3c58ba180c
+# Review: required
+# AI-Provider: OpenAI
+# AI-Model: gpt-6.2-astra
+# English: "Ultra"
+#: packages/viewer/src/ui/components/render-settings-menu.tsx
+#, fuzzy
+msgid "viewer.daylight.quality.ultra"
+msgstr "超高"
+
+# Source-Hash: 877fceed7917b1d9
+# Review: required
+# AI-Provider: OpenAI
+# AI-Model: gpt-6.2-astra
+# English: "High lighting quality and sharper water reflections"
+#: packages/viewer/src/ui/components/render-settings-menu.tsx
+#, fuzzy
+msgid "viewer.daylight.quality.ultraDetail"
+msgstr "高品质光照和更清晰的水面反射"
+
 # Source-Hash: 5cdc78a33073e842
 # Review: required
 # AI-Provider: claude-code

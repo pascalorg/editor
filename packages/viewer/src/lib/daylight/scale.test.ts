@@ -1,7 +1,16 @@
 // @ts-expect-error — Bun types are not part of the viewer's production declaration build.
 import { expect, spyOn, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { type DataTexture, Mesh } from 'three'
+import {
+  Box3,
+  type DataTexture,
+  DoubleSide,
+  Mesh,
+  MeshBasicMaterial,
+  PlaneGeometry,
+  Vector3,
+} from 'three'
+import { MeshBVH } from 'three-mesh-bvh'
 import { RoomLighting, type RoomSceneInput } from './rooms'
 import { daylightScaleFixture } from './scale-fixture'
 
@@ -57,7 +66,8 @@ test('66-room full build retains the pre-optimization textures exactly', () => {
     '72f8431abfbdba84b73a15a0c9a8ad31fefcc208a8b731338e4c1c983356656d',
     '288c18c2525d1d95dcd0cac29ee4ec24258010186e0ce8d080dd390f39e711d0',
     'ea737e0bac34d8dac8b1f9b81d47c56c53310b6bb5a86d782a3b6f528cdc71dd',
-    'f5bc6deb1755283c6892d930af24af9871bfaea2971871703ef57e13a8a16653',
+    // The six-texel PBR room header, captured with the 0e162457 builder on the same fixture.
+    '6c4148e4bc0305209cbaa3e89e3cb2ff978297f5eda402b996b62ab48645b0c1',
   ]
   const actual = [
     lighting.map.u.index.value,
@@ -138,4 +148,52 @@ test('a cancelled edit never becomes a source of reusable rows or room data', ()
   parity(lighting, input)
   lighting.dispose()
   disposeInput(input)
+})
+
+test('25 storeys keep their nearest ceiling and the top roof using only snapshot BVHs', () => {
+  const levels = Array.from({ length: 25 }, (_, i) => ({ y: 3 * i, building: 0 }))
+  const geometry = new PlaneGeometry(5, 5, 20, 20).rotateX(-Math.PI / 2)
+  const material = new MeshBasicMaterial({ side: DoubleSide })
+  const input: RoomSceneInput = {
+    levels,
+    bounds: new Box3(new Vector3(0, 0, 0), new Vector3(4, 75, 4)),
+    zones: levels.map((_, levelIndex) => ({
+      id: `room_${levelIndex}`,
+      levelIndex,
+      polygon: [
+        [0, 0],
+        [4, 0],
+        [4, 4],
+        [0, 4],
+      ],
+    })),
+    covers: levels.map(({ y }, levelIndex) => {
+      const object = new Mesh(geometry, material)
+      object.position.set(2, y + 2.8, 2)
+      return { object, levelIndex, kind: levelIndex === 24 ? 'roof' : 'ceiling' }
+    }),
+    walls: [],
+    openings: [],
+    lamps: [],
+    virtualLampsOn: false,
+  }
+  const rays = spyOn(MeshBVH.prototype, 'raycastObject3D')
+  const lighting = new RoomLighting()
+  try {
+    lighting.build(input)
+    expect(lighting.rooms).toHaveLength(25)
+    for (const [i, room] of lighting.rooms.entries()) {
+      expect(room.enclosed).toBe(true)
+      expect(room.ceilingY).toBeCloseTo(3 * i + 2.8)
+      expect(room.coverY).toBeCloseTo(74.8)
+      expect(room.coverIsRoof).toBe(true)
+    }
+    expect(rays.mock.calls.length).toBe(49)
+    expect(geometry.boundsTree).toBeUndefined()
+  } finally {
+    rays.mockRestore()
+    lighting.dispose()
+    geometry.dispose()
+    material.dispose()
+  }
 })

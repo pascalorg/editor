@@ -235,7 +235,9 @@ export function renderIdBuffer(
       isBatchedMesh?: boolean
       maxInstanceCount?: number
     }
-    const merged = object.userData.compilerMerged === true
+    const merged =
+      object.userData.compilerMerged === true ||
+      (object.userData.nodeBatch === true && object.geometry.hasAttribute('pascalEntity'))
     const multi = instances.isInstancedMesh || instances.isBatchedMesh || merged
     const key = `${source.side}|${from.wireframe === true}|${keyOf(from.positionNode)}|${keyOf(from.maskNode)}|${keyOf(source.clippingPlanes)}:${source.clipIntersection}|${cut ? `${source.alphaTest}:${source.opacity}:${keyOf(from.map)}:${keyOf(from.alphaMap)}` : '-'}|${multi ? object.uuid : ''}`
     const cached = materials.get(key)

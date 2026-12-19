@@ -438,7 +438,7 @@ export class DocumentCompiler {
       [...pending.keys()].map((id) => [id, this.compiler.identity.nodes.has(id)]),
     )
     const failed = new Set<string>()
-    const addressesAfter = new Map<string, Map<number, string> | undefined>()
+    const addressesAfter = new Map<AnyNodeId, Map<number, string> | undefined>()
     for (const [id, rows] of pending) {
       const node = this.document.get(id)
       const keys = this.compiler.identity.nodes.get(id)
@@ -464,11 +464,10 @@ export class DocumentCompiler {
           rows ? [...(this.dependencies.get(id) ?? []), ...built.dependencies] : built.dependencies,
         )
         if (isElementNode(node)) {
-          const addresses = rows ? new Map(this.rowAddresses.get(id)) : new Map<number, string>()
+          const addresses = new Map<number, string>()
           for (const index of rows ?? node.placements?.rows.keys() ?? []) {
             const row = node.placements?.rows[index]
             if (row) addresses.set(index, `${id}#${row.placementId}`)
-            else addresses.delete(index)
           }
           addressesAfter.set(id, addresses)
         }
@@ -515,8 +514,17 @@ export class DocumentCompiler {
       this.applying = false
     }
     for (const [id, addresses] of addressesAfter) {
-      if (addresses && !failed.has(id)) this.rowAddresses.set(id, addresses)
-      else this.rowAddresses.delete(id)
+      const rows = pending.get(id)
+      const published = this.rowAddresses.get(id)
+      if (!addresses || failed.has(id)) this.rowAddresses.delete(id)
+      else if (rows && published) {
+        // Commit just the edited rows once their geometry has been published.
+        for (const index of rows) {
+          const address = addresses.get(index)
+          if (address === undefined) published.delete(index)
+          else published.set(index, address)
+        }
+      } else this.rowAddresses.set(id, addresses)
     }
     for (const id of failed) {
       this.compiler.setIslandNode(id)

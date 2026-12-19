@@ -1,16 +1,36 @@
 // @ts-expect-error — Bun types are not part of the viewer's production declaration build.
 import { describe, expect, test } from 'bun:test'
 import {
+  type AnyNode,
+  BuildingNode,
+  CeilingNode,
+  DoorNode,
+  LevelNode,
+  WallNode,
+  ZoneNode,
+} from '@pascal-app/core'
+// biome-ignore lint/style/noRestrictedImports: Exercise the host's built-in curtain geometry.
+import { builtinPlugin } from '@pascal-app/nodes'
+// biome-ignore lint/style/noRestrictedImports: Use the same public geometry builders as the viewer.
+import { createBuiltinGeometryBuilder } from '@pascal-app/nodes/geometry'
+import {
   Box3,
   BoxGeometry,
   Color,
+  DoubleSide,
   Group,
   Mesh,
   MeshBasicMaterial,
   PerspectiveCamera,
+  Scene,
   Vector3,
 } from 'three'
-import { RoomLighting, type RoomSceneInput } from './rooms'
+import { WebGPURenderer } from 'three/webgpu'
+import { lightingQuality } from '../../store/use-viewer'
+import { parityScene } from './__tests__/parity'
+import { ROOM_HEADER_STRIDE, RoomLighting, type RoomSceneInput } from './rooms'
+import { createDaylightSky, WEATHER_COVER } from './sky'
+import { presetInstant, solarLight } from './solar'
 
 const material = new MeshBasicMaterial()
 
@@ -107,6 +127,25 @@ describe('room lighting', () => {
     expect(rooms.openings[0]!.width).toBeGreaterThan(0.6)
   })
 
+  test.each([
+    [-5, true],
+    [-8, false],
+  ] as const)(
+    'a 2 m exterior lamp at x=%s invalidates the west room according to its 6 m rendered range',
+    (x, expected) => {
+      const rooms = new RoomLighting()
+      const input = twoRooms()
+      const lamp = input.lamps[0]!
+      lamp.position.set(x, 1, 2)
+      lamp.range = 2
+      rooms.build(input)
+      expect(rooms.exteriorLamps[0]?.itemId).toBe(lamp.itemId)
+      const affected = new Set<number>()
+      expect(rooms.setLampStates(() => false, affected)).toBe(true)
+      expect(affected.has(0)).toBe(expected)
+    },
+  )
+
   test('measures a doorway in a rotated building along its wall, never with a negative width', () => {
     // Off the grid axes the room boundary is a staircase of cells; clustering it as if it ran
     // along one axis gave negative widths, portals that took light away (black rooms, streaks).
@@ -170,7 +209,14 @@ describe('room lighting', () => {
     const rooms = new RoomLighting()
     rooms.build({ ...input, zones: input.zones.map((zone) => ({ ...zone, group: 'open' })) })
     const data = () => (rooms as unknown as { data: Float32Array }).data
-    const header = (room: number) => [data()[room * 3 * 4 + 1]!, data()[room * 3 * 4 + 2]!]
+    const header = (room: number) => [
+      data()[room * ROOM_HEADER_STRIDE * 4 + 1]!,
+      data()[room * ROOM_HEADER_STRIDE * 4 + 2]!,
+    ]
+    const bounceRgb = (room: number) => {
+      const o = (room * ROOM_HEADER_STRIDE + 3) * 4
+      return [data()[o]!, data()[o + 1]!, data()[o + 2]!]
+    }
     expect(header(0)).toEqual(header(1))
     const lampRadiance = (room: number) => {
       const [start, count] = header(room)
@@ -182,9 +228,47 @@ describe('room lighting', () => {
       return sum
     }
     expect(lampRadiance(0)).toBeGreaterThan(0)
+    // Open-plan rooms share the same physically normalized split-flux lamp bounce (bounded <= 0.22).
+    expect(bounceRgb(0)).toEqual(bounceRgb(1))
+    expect(bounceRgb(0)[0]!).toBeGreaterThan(0.01)
+    expect(bounceRgb(0)[0]!).toBeLessThan(0.25)
     rooms.setLampStates(() => false)
     expect(lampRadiance(0)).toBe(0)
     expect(lampRadiance(1)).toBe(0)
+    // Strictly zero indirect bounce when all lamps are switched off.
+    expect(bounceRgb(0)).toEqual([0, 0, 0])
+    expect(bounceRgb(1)).toEqual([0, 0, 0])
+  })
+
+  test('heroShadowLamp selects overhead ceiling lamps (>= 2m) and ignores low floor lamps or off lamps', () => {
+    const input = twoRooms()
+    input.lamps = [
+      {
+        position: new Vector3(5.2, 1.4, 2), // low floor lamp right next to camera
+        color: new Color(1, 0.85, 0.65),
+        intensity: 30,
+        range: 6,
+        itemId: 'floor-lamp',
+        on: true,
+      },
+      {
+        position: new Vector3(6.5, 2.35, 2), // true overhead ceiling lamp
+        color: new Color(1, 0.9, 0.78),
+        intensity: 10,
+        range: 9,
+        itemId: 'ceiling-lamp',
+        on: true,
+      },
+    ]
+    const rooms = new RoomLighting()
+    rooms.build(input)
+    const cam = new Vector3(5.0, 1.6, 2)
+    const hero = rooms.heroShadowLamp(1, cam)
+    expect(hero).not.toBeNull()
+    expect(hero!.position.y).toBeCloseTo(2.35)
+    expect(hero!.floorY).toBe(0)
+    rooms.setLampStates(() => false)
+    expect(rooms.heroShadowLamp(1, cam)).toBeNull()
   })
 
   test('a camera in a hidden level is outdoors', () => {
@@ -306,6 +390,177 @@ describe('room lighting', () => {
     expect(rooms.roomAt(new Vector3(150, 1, 100))).toBe(0)
     expect(rooms.roomAt(new Vector3(0.05, 1, 100))).toBe(0)
     expect(rooms.roomAt(new Vector3(-2, 1, 100))).toBe(-1)
+  })
+
+  test('a completely sealed blind room has skyVisibility 0, stays invariant between midday and blue hour, and defaults its lamps on', () => {
+    const walls = [
+      box(4.2, 2.7, 0.1, 2, 1.35, -0.05),
+      box(4.2, 2.7, 0.1, 2, 1.35, 4.05),
+      box(0.1, 2.7, 4.2, -0.05, 1.35, 2),
+      box(0.1, 2.7, 4.2, 4.05, 1.35, 2),
+    ].map((object) => ({ object, levelIndex: 0 }))
+    const rooms = new RoomLighting()
+    rooms.build({
+      bounds: new Box3(new Vector3(0, 0, 0), new Vector3(4, 2.7, 4)),
+      levels: [{ y: 0, building: 0 }],
+      zones: [{ id: 'vault', levelIndex: 0, polygon: square(0, 0, 4) }],
+      covers: [{ object: box(4.2, 0.2, 4.2, 2, 2.8, 2), kind: 'ceiling' }],
+      walls,
+      openings: [],
+      lamps: [
+        {
+          position: new Vector3(2, 2.3, 2),
+          color: new Color(1, 0.85, 0.65),
+          intensity: 10,
+          range: 6,
+          itemId: 'vault_lamp:0',
+          on: true,
+        },
+      ],
+      virtualLampsOn: false,
+    })
+
+    // Header h2.w stores skyVisibility === 0 for a blind room.
+    expect(rooms.rooms[0]!.enclosed).toBe(true)
+    expect(rooms.rooms[0]!.skyVisibility).toBe(0)
+    expect(rooms.skyAffectedRooms().has(0)).toBe(false)
+    const data = (rooms as unknown as { data: Float32Array }).data
+    expect(data[2 * 4 + 3]).toBe(0)
+
+    // Midday vs Blue Hour sky must produce IDENTICAL meter() and roomIlluminant() in the blind room.
+    rooms.updateSky(
+      () => new Color(1.0, 1.0, 1.0),
+      new Vector3(0, 1, 0),
+      new Color(1, 0.98, 0.94),
+      3.4,
+    )
+    expect(rooms.rooms[0]!.dayE).toBe(0)
+    expect(rooms.isRoomDark(0)).toBe(true)
+    expect(rooms.darkRoomLampKeys().has('vault_lamp:0')).toBe(true)
+
+    const middayMeter = rooms.meter(0, 2.5)
+    const middayIllum = rooms.roomIlluminant(0, new Color(3.0, 2.9, 2.7), 2.5)!
+
+    rooms.updateSky(
+      () => new Color(0.05, 0.1, 0.4),
+      new Vector3(0, -0.1, 1).normalize(),
+      new Color(0.2, 0.35, 0.9),
+      0.08,
+    )
+    const blueMeter = rooms.meter(0, 0.12)
+    const blueIllum = rooms.roomIlluminant(0, new Color(0.15, 0.25, 0.95), 0.12)!
+
+    expect(blueMeter).toBeCloseTo(middayMeter, 6)
+    expect(blueIllum.r).toBeCloseTo(middayIllum.r, 6)
+    expect(blueIllum.g).toBeCloseTo(middayIllum.g, 6)
+    expect(blueIllum.b).toBeCloseTo(middayIllum.b, 6)
+  })
+
+  test('a windowed room keeps non-zero skyVisibility and responds to midday vs blue hour', () => {
+    const rooms = new RoomLighting()
+    rooms.build(twoRooms())
+    // West room (0) has an exterior window; East room (1) has no exterior windows of its own.
+    expect(rooms.rooms[0]!.skyVisibility).toBeGreaterThan(0.2)
+    expect(rooms.rooms[0]!.skyVisibility).toBeLessThanOrEqual(1)
+    expect(rooms.rooms[1]!.skyVisibility).toBe(0)
+
+    rooms.updateSky(
+      () => new Color(1, 1, 1),
+      new Vector3(-1, 0.5, 0).normalize(),
+      new Color(1, 1, 1),
+      3.4,
+    )
+    expect(rooms.isRoomDark(0)).toBe(false)
+    expect(rooms.isRoomDark(1)).toBe(true)
+    expect(rooms.darkRoomLampKeys().has('lamp')).toBe(true)
+
+    const westMidday = rooms.meter(0, 2.5)
+    rooms.updateSky(
+      () => new Color(0.05, 0.1, 0.4),
+      new Vector3(-1, -0.1, 0).normalize(),
+      new Color(0.2, 0.35, 0.9),
+      0.08,
+    )
+    const westBlue = rooms.meter(0, 0.12)
+    expect(westMidday).toBeGreaterThan(westBlue * 3)
+
+    // With zero daylight/lamp irradiance, both portal rooms match the shader skyScale (0.85 + 0.15 * vis).
+    rooms.updateSky(() => new Color(0, 0, 0), new Vector3(0, 1, 0), new Color(0, 0, 0), 0)
+    rooms.setLampStates(() => false)
+    const skyE = 2.0
+    const indoorEnv = rooms.indoorEnv.value as number
+    expect(rooms.meter(0, skyE)).toBeCloseTo(
+      skyE * indoorEnv * (0.85 + 0.15 * rooms.rooms[0]!.skyVisibility),
+      6,
+    )
+    expect(rooms.meter(1, skyE)).toBeCloseTo(
+      skyE * indoorEnv * (0.85 + 0.15 * rooms.rooms[1]!.skyVisibility),
+      6,
+    )
+  })
+
+  test('skyAffectedRooms includes portal-connected windowless corridors and excludes sealed blind rooms', () => {
+    const walls = [
+      // West wall with window hole (sill 0.9 m, head 2.1 m, z 1.5..2.5)
+      box(0.1, 0.9, 4, -0.05, 0.45, 2),
+      box(0.1, 0.6, 4, -0.05, 2.4, 2),
+      box(0.1, 1.2, 1.5, -0.05, 1.5, 0.75),
+      box(0.1, 1.2, 1.5, -0.05, 1.5, 3.25),
+      // Partitions at x = 4 and x = 8, each with a 1 m doorway (z 1.5..2.5)
+      box(0.1, 2.7, 1.5, 4, 1.35, 0.75),
+      box(0.1, 2.7, 1.5, 4, 1.35, 3.25),
+      box(0.1, 2.7, 1.5, 8, 1.35, 0.75),
+      box(0.1, 2.7, 1.5, 8, 1.35, 3.25),
+      // East exterior wall of hall2 (x = 12) + north/south exterior walls along x 0..12
+      box(0.1, 2.7, 4, 12.05, 1.35, 2),
+      box(12.2, 2.7, 0.1, 6, 1.35, -0.05),
+      box(12.2, 2.7, 0.1, 6, 1.35, 4.05),
+      // Sealed blind vault at x 20..24
+      box(4.2, 2.7, 0.1, 22, 1.35, -0.05),
+      box(4.2, 2.7, 0.1, 22, 1.35, 4.05),
+      box(0.1, 2.7, 4.2, 19.95, 1.35, 2),
+      box(0.1, 2.7, 4.2, 24.05, 1.35, 2),
+    ].map((object) => ({ object, levelIndex: 0 }))
+    const windowGroup = new Group()
+    windowGroup.position.set(-0.05, 1.5, 2)
+    const glass = box(0.02, 1.2, 1, 0, 0, 0)
+    glass.userData.slotId = 'glass'
+    windowGroup.add(glass)
+    windowGroup.updateMatrixWorld(true)
+
+    const rooms = new RoomLighting()
+    rooms.build({
+      bounds: new Box3(new Vector3(0, 0, 0), new Vector3(24, 2.7, 4)),
+      levels: [{ y: 0, building: 0 }],
+      zones: [
+        { id: 'win', levelIndex: 0, polygon: square(0, 0, 4) },
+        { id: 'hall1', levelIndex: 0, polygon: square(4, 0, 4) },
+        { id: 'hall2', levelIndex: 0, polygon: square(8, 0, 4) },
+        { id: 'vault', levelIndex: 0, polygon: square(20, 0, 4) },
+      ],
+      covers: [
+        { object: box(12.2, 0.2, 4.2, 6, 2.8, 2), kind: 'ceiling' },
+        { object: box(4.2, 0.2, 4.2, 22, 2.8, 2), kind: 'ceiling' },
+      ],
+      walls,
+      openings: [{ object: windowGroup, kind: 'window', id: 'window' }],
+      lamps: [],
+      virtualLampsOn: false,
+    })
+
+    expect(rooms.rooms).toHaveLength(4)
+    expect(rooms.rooms.every((room) => room.enclosed)).toBe(true)
+    expect(rooms.rooms[0]!.skyVisibility).toBeGreaterThan(0)
+    expect(rooms.rooms[1]!.skyVisibility).toBe(0)
+    expect(rooms.rooms[2]!.skyVisibility).toBe(0)
+    expect(rooms.rooms[2]!.portals.length).toBeGreaterThan(0)
+    expect(rooms.rooms[3]!.portals).toHaveLength(0)
+
+    const affected = rooms.skyAffectedRooms()
+    expect(affected.has(0)).toBe(true)
+    expect(affected.has(1)).toBe(true)
+    expect(affected.has(2)).toBe(true)
+    expect(affected.has(3)).toBe(false)
   })
 })
 
@@ -600,3 +855,186 @@ test.each(Object.keys(changes) as (keyof typeof changes)[])(
     full.dispose()
   },
 )
+
+function facadeScene(finish: Partial<WallNode>, withDoor = false) {
+  const building = BuildingNode.parse({
+    id: 'building_facade',
+    position: [10, 0, 7],
+    rotation: [0, 0.3, 0],
+    children: ['level_facade'],
+  })
+  const level = LevelNode.parse({ id: 'level_facade', parentId: building.id, height: 3 })
+  const polygon = rect(0, 0, 8, 6)
+  const walls = polygon.map((start, i) =>
+    WallNode.parse({
+      id: `wall_facade_${i}`,
+      parentId: level.id,
+      start,
+      end: polygon[(i + 1) % polygon.length],
+      height: 3,
+      frontSide: 'exterior',
+      backSide: 'interior',
+      ...(i === 0 ? finish : {}),
+    }),
+  )
+  const door = DoorNode.parse({
+    id: 'door_facade',
+    parentId: walls[0]!.id,
+    position: [4, 1.1, 0],
+    width: 1.6,
+    height: 2.2,
+  })
+  if (withDoor) walls[0]!.children.push(door.id)
+  const zone = ZoneNode.parse({ id: 'zone_facade', name: 'Room', parentId: level.id, polygon })
+  const ceiling = CeilingNode.parse({
+    id: 'ceiling_facade',
+    parentId: level.id,
+    polygon,
+    height: 3,
+  })
+  level.children = [...walls.map((wall) => wall.id), zone.id, ceiling.id]
+  const nodes = Object.fromEntries(
+    [building, level, ...walls, ...(withDoor ? [door] : []), zone, ceiling].map((node) => [
+      node.id,
+      node,
+    ]),
+  ) as Record<string, AnyNode>
+  const scene = parityScene(
+    nodes,
+    createBuiltinGeometryBuilder(nodes),
+    undefined,
+    builtinPlugin.nodes,
+  )
+  scene.document.virtualLampsOn = false
+  return scene
+}
+
+const glazedSlots = { a: 'library:preset-glass', b: 'library:preset-glass' }
+test.each(['curtain', 'standard'] as const)(
+  'exterior %s glazing admits noon sky and keeps the room eligible for GI at every quality',
+  (wallType) => {
+    const fixture = facadeScene({
+      wallType,
+      slots: wallType === 'standard' ? glazedSlots : undefined,
+    })
+    const renderer = new WebGPURenderer({
+      canvas: { width: 16, height: 16, style: {} } as HTMLCanvasElement,
+    })
+    const sky = createDaylightSky()
+    const noon = presetInstant(new Date('2026-06-21T12:00:00Z'), 48.85, 2.35, 'midday')
+    const sun = solarLight(noon, 48.85, 2.35, 0)
+    sky.update(sun, WEATHER_COVER.fair)
+    try {
+      for (const tier of ['low', 'medium', 'high', 'ultra'] as const) {
+        const lighting = new RoomLighting()
+        lighting.softRooms.value = lightingQuality(tier) === 'low' ? 0 : 1
+        lighting.build(fixture.document)
+        lighting.updateSky(sky.radianceCpu, sun.direction, sun.color, 3.4 * sun.strength)
+        const room = lighting.rooms[0]!
+        expect(room.enclosed).toBe(true)
+        expect(lighting.openings).toHaveLength(0)
+        expect(room.portals.map((p) => p.kind)).toEqual([0])
+        const pane = room.portals[0]!
+        expect(pane.normal.dot(room.centroid.clone().sub(pane.center))).toBeGreaterThan(0)
+        expect(room.skyVisibility).toBeGreaterThan(0)
+        expect(room.dayE).toBeGreaterThan(0)
+        expect(lighting.meter(0, 1)).toBeGreaterThan(lighting.meter(0, 0))
+        expect(lighting.isRoomDark(0)).toBe(false)
+        // The grid drains blind rooms before checking the GPU submission budget.
+        lighting.gi.tick(renderer, new Scene(), lighting.rooms, () => 0, 0, renderer.contextNode, {
+          canSubmit: false,
+        })
+        expect(lighting.gi.hasPendingWork(1)).toBe(true)
+        lighting.dispose()
+      }
+    } finally {
+      fixture.dispose()
+    }
+  },
+)
+
+test('a single glass finish or an interior partition cannot create a sky portal', () => {
+  for (const finish of [
+    { slots: { a: glazedSlots.a } },
+    { slots: glazedSlots, frontSide: 'interior' },
+  ] as const) {
+    const fixture = facadeScene(finish)
+    const lighting = new RoomLighting()
+    try {
+      lighting.build(fixture.document)
+      expect(lighting.portals).toHaveLength(0)
+      expect(lighting.rooms[0]!.skyVisibility).toBe(0)
+    } finally {
+      lighting.dispose()
+      fixture.dispose()
+    }
+  }
+})
+
+test('an exterior door toggled on Low admits the same sky after reopening and switching to High', () => {
+  const fixture = facadeScene({}, true)
+  const lighting = new RoomLighting()
+  const fresh = new RoomLighting()
+  try {
+    lighting.softRooms.value = 0
+    lighting.setDoorOpenness(() => 1)
+    const job = lighting.prepare(fixture.document, { sliced: true })
+    while (!job.advance()) {}
+    job.commit()
+    lighting.updateSky(...daySky)
+    fresh.build(fixture.document)
+    fresh.updateSky(...daySky)
+    const room = lighting.rooms[0]!
+    const exposure = () => [room.skyVisibility, room.dayE]
+    const high = [fresh.rooms[0]!.skyVisibility, fresh.rooms[0]!.dayE]
+    expect(room.portals.map((p) => p.doorId)).toEqual(['door_facade'])
+    expect(room.skyVisibility).toBeGreaterThan(0)
+    expect(room.dayE).toBeGreaterThan(0)
+    expect(exposure()).toEqual(high)
+    lighting.updateDoors(() => 0)
+    expect(exposure()).toEqual([0, 0])
+    lighting.updateDoors(() => 1)
+    expect(exposure()).toEqual(high)
+    lighting.softRooms.value = 1
+    lighting.refresh()
+    expect(exposure()).toEqual(high)
+  } finally {
+    lighting.dispose()
+    fresh.dispose()
+    fixture.dispose()
+  }
+})
+
+test('a high roof encloses its own building and invalidates cached rooms when moved or reassigned', () => {
+  const input = bare({
+    levels: [
+      { y: 0, building: 0 },
+      { y: 0, building: 1 },
+    ],
+    zones: [{ id: 'hall', levelIndex: 0, polygon: square(0, 0, 4) }],
+  })
+  const roof = { object: box(5, 0.2, 5, 2, 40, 2), kind: 'roof' as const, levelIndex: 0 }
+  roof.object.material = new MeshBasicMaterial({ side: DoubleSide })
+  input.covers = [roof, { object: box(5, 0.2, 5, 2, 80, 2), kind: 'slab', levelIndex: 1 }]
+  const lighting = new RoomLighting()
+  const update = () => {
+    const job = lighting.prepare(input)
+    while (!job.advance()) {}
+    job.commit()
+    return lighting.rooms[0]!
+  }
+  try {
+    const room = update()
+    expect(room.enclosed).toBe(true)
+    expect(room.ceilingY).toBeCloseTo(39.9)
+    expect(room.coverY).toBeCloseTo(40.1)
+    expect(room.coverIsRoof).toBe(true)
+    roof.object.position.y += 15
+    expect(update().coverY).toBeCloseTo(55.1)
+    roof.levelIndex = 1
+    expect(update().enclosed).toBe(false)
+  } finally {
+    roof.object.material.dispose()
+    lighting.dispose()
+  }
+})

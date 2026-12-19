@@ -1,4 +1,4 @@
-import type { RenderQuality } from '../store/use-viewer'
+import type { LightingQuality } from '../store/use-viewer'
 
 /** What the browser tells us about the device: capabilities, never measured frame rate. */
 export type DeviceSignals = {
@@ -30,7 +30,7 @@ const APPLE_BASE = /apple m\d+/
  * - High: discrete GPUs, Apple Pro/Max/Ultra (Safari hides the model: Macs with 10+ cores).
  * - Medium: tablets, other integrated GPUs, base Apple M chips, and anything unrecognized.
  */
-export function classifyDevice(signals: DeviceSignals): RenderQuality {
+export function classifyDevice(signals: DeviceSignals): LightingQuality {
   const gpu = signals.gpu
   if (signals.backend === 'webgl' || signals.fallbackAdapter || SOFTWARE.test(gpu)) return 'low'
   if (signals.memoryGb !== undefined && signals.memoryGb <= 4) return 'low'

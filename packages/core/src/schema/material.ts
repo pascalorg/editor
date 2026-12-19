@@ -102,7 +102,7 @@ export const MaterialMapPropertiesSchema = z.object({
   normalScaleX: z.number().default(1),
   normalScaleY: z.number().default(1),
   emissiveIntensity: z.number().default(1),
-  displacementScale: z.number().default(0.02),
+  displacementScale: z.number().default(0),
   transparent: z.boolean().default(false),
   flipY: z.boolean().default(true),
   bumpScale: z.number().default(1),

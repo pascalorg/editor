@@ -46,7 +46,9 @@ function veilMaterial(groundColor: string, coverage: Node<'float'>) {
   )
   // The plain field too: Follow's sight reads it, not the node, to tell what it sees through.
   material.opacity = VEIL_OPACITY
-  material.mrtNode = mrt({ output, diffuseColor: vec4(0), normal: vec4(0) })
+  // Three matches material outputs by attachment name. Single-color reflection targets
+  // have an unnamed texture, and an unmatched MRT produces an empty WGSL output struct.
+  material.mrtNode = mrt({ '': output, output, diffuseColor: vec4(0), normal: vec4(0) })
   return material
 }
 

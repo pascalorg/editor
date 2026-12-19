@@ -26,6 +26,7 @@ import {
 import { useFrame } from '@react-three/fiber'
 import { useEffect } from 'react'
 import * as THREE from 'three'
+import { deferDuringBeautyCompile } from '../../lib/daylight/room-shadow-lighting'
 import { frameWorkStartedAt } from '../../lib/frame-work'
 import { sameGeometryShape } from '../../lib/geometry-shape-hash'
 import {
@@ -798,11 +799,12 @@ function updateWallGeometry(
     mesh.position.y !== slabElevation ||
     mesh.position.z !== node.start[1] ||
     mesh.rotation.y !== -wallAngle
-  mesh.geometry.dispose()
+  const previousGeo = mesh.geometry
   // A degenerate rebuild (zero-length or fully cut wall) yields as few vertices
   // as the mount-time placeholder; the stamp keeps the sweep from re-marking it.
   newGeo.userData.built = true
   mesh.geometry = newGeo
+  deferDuringBeautyCompile(() => previousGeo.dispose())
   geometryAdapter?.syncAuxiliaryGeometry?.(node, mesh, newGeo)
   // Update collision mesh
   const collisionMesh = mesh.getObjectByName('collision-mesh') as THREE.Mesh
@@ -823,8 +825,9 @@ function updateWallGeometry(
           nodes,
           'deferred',
         )
-    collisionMesh.geometry.dispose()
+    const previousCollisionGeo = collisionMesh.geometry
     collisionMesh.geometry = collisionGeo
+    deferDuringBeautyCompile(() => previousCollisionGeo.dispose())
   }
 
   mesh.position.set(node.start[0], slabElevation, node.start[1])

@@ -239,6 +239,18 @@ test('elevations take the short route, cancel and restart from the displayed min
 })
 
 test('a resting -2.5 degree sun keeps lamps on and exposure settles with the live clock off', async () => {
+  // The graph is empty. Seed its actual outdoor meter before the first frame:
+  // the async room build can otherwise leave a previous scene's indoor meter active.
+  daylightRooms.build({
+    bounds: new Box3(),
+    levels: [],
+    zones: [],
+    covers: [],
+    walls: [],
+    openings: [],
+    lamps: [],
+    virtualLampsOn: true,
+  })
   transitionTimeOfDay(dusk, { durationMs: 0 })
   const minutes = useViewer.getState().timeOfDayMinutes
   let source: SceneAtmosphereSource | null = null

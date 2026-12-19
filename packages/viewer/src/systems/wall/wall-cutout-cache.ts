@@ -15,11 +15,16 @@ import { getMaterialTextureVersion } from '../../lib/materials'
 import { hasMaterialsForGroups } from '../../lib/pointer-events'
 import useViewer, { type WallMode } from '../../store/use-viewer'
 import { getWallFinishData, getWallFinishPaletteKey, getWallFinishRefs } from './wall-finish-data'
-import { resolveWallMaterialVariant, type WallMaterialVariant } from './wall-material-variant'
+import {
+  cutoutAssignedVariantOf,
+  resolveWallMaterialVariant,
+  type WallMaterialVariant,
+} from './wall-material-variant'
 import {
   getHoverHighlightMaterials,
   getMaterialsForWall,
   getSelectionHighlightMaterials,
+  getWallHighlightRevision,
   normalizeWallMaterialsForUnderpinning,
   type WallMaterials,
   type WallMaterialsResolver,
@@ -176,6 +181,7 @@ export class WallCutoutCache {
   private cameraDirection = new Vector3()
   private cameraTarget = new Vector3()
   private lastUpdateTime = 0
+  private highlightRevision = -1
   private textureVersion = -1
   private selected = new Set<string>()
   private highlightKey = ''
@@ -207,6 +213,7 @@ export class WallCutoutCache {
     const wallIds = sceneRegistry.byType.wall!
     const libraryVersion = getLibraryMaterialsVersion()
     const textureVersion = getMaterialTextureVersion()
+    const highlightRevision = getWallHighlightRevision()
     const previous = this.viewer
     const overrides = useLiveNodeOverrides.getState().overrides
     const overridesChanged = this.overrides !== overrides
@@ -236,9 +243,11 @@ export class WallCutoutCache {
     const appearanceChanged =
       !previous ||
       highlightChanged ||
+      this.highlightRevision !== highlightRevision ||
       this.materials !== scene.materials ||
       this.libraryVersion !== libraryVersion ||
-      (this.textureVersion !== textureVersion && this.selected.size > 0) ||
+      (this.textureVersion !== textureVersion &&
+        (this.selected.size > 0 || this.highlightKey !== '::::')) ||
       previous.wallMode !== viewer.wallMode ||
       previous.shading !== viewer.shading ||
       previous.textures !== viewer.textures ||
@@ -369,6 +378,7 @@ export class WallCutoutCache {
     this.materials = scene.materials
     this.registryRevision = sceneRegistry.revision
     this.wallCount = wallIds.size
+    this.highlightRevision = highlightRevision
     this.libraryVersion = libraryVersion
     this.textureVersion = getMaterialTextureVersion()
     if (appearanceChanged || cameraChanged) {
@@ -485,7 +495,8 @@ export class WallCutoutCache {
     if (wall.variantKey !== variant.key || refresh) {
       if (
         wall.mesh.material !== variant.materials &&
-        !sameMaterialArray(wall.mesh.material, variant.materials)
+        (wall.variantKey !== variant.key ||
+          !sameMaterialArray(wall.mesh.material, variant.materials))
       ) {
         if (!this.mayAssign(wall, variant.materials)) {
           wall.variantKey = undefined
@@ -495,9 +506,19 @@ export class WallCutoutCache {
       }
       wall.variantKey = variant.key
       wall.assignedMaterials = wall.mesh.material
+      cutoutAssignedVariantOf.set(wall.mesh, {
+        variant: variant.key,
+        material: wall.mesh.material,
+      })
     } else if (wall.mesh.material !== wall.assignedMaterials) {
       if (!this.mayAssign(wall, wall.assignedMaterials!)) return
       wall.mesh.material = wall.assignedMaterials!
+      if (wall.variantKey) {
+        cutoutAssignedVariantOf.set(wall.mesh, {
+          variant: wall.variantKey,
+          material: wall.mesh.material,
+        })
+      }
     }
   }
 

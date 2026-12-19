@@ -40478,6 +40478,26 @@ msgstr "Occlusione ambientale a metà risoluzione"
 msgid "viewer.daylight.quality.title"
 msgstr "Qualità"
 
+# Source-Hash: c9a89c3c58ba180c
+# Review: required
+# AI-Provider: OpenAI
+# AI-Model: gpt-6.2-astra
+# English: "Ultra"
+#: packages/viewer/src/ui/components/render-settings-menu.tsx
+#, fuzzy
+msgid "viewer.daylight.quality.ultra"
+msgstr "Ultra"
+
+# Source-Hash: 877fceed7917b1d9
+# Review: required
+# AI-Provider: OpenAI
+# AI-Model: gpt-6.2-astra
+# English: "High lighting quality and sharper water reflections"
+#: packages/viewer/src/ui/components/render-settings-menu.tsx
+#, fuzzy
+msgid "viewer.daylight.quality.ultraDetail"
+msgstr "Illuminazione di alta qualità e riflessi più nitidi sull’acqua"
+
 # Source-Hash: 5cdc78a33073e842
 # Review: required
 # AI-Provider: claude-code

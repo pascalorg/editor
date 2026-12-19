@@ -46,9 +46,31 @@ export type GeometryScriptCompileInput = {
   usageShape?: boolean
 }
 
+export type GeometryUvReport = {
+  primitiveCount: number
+  missingTexcoord0: number
+  missingAoTexcoord: number
+  /** Scene paint can request UV2 after compilation, even on a previously unmapped material. */
+  missingUv2Slots: string[]
+}
+
+type UvDiagnostic = {
+  severity: 'warning'
+  code: 'missing_texcoord_0' | 'missing_ao_texcoord'
+  attribute: string
+  mesh: number
+  primitive: number
+  slot?: string
+}
+
+type CompiledManifest = GeometryArtifactManifest & { uv?: GeometryUvReport }
+
 export type GeometryScriptCompileOutput = CompiledGeometryScript & {
   glb: ArrayBuffer
   geometry?: PlainGeometryResult
+  manifest: CompiledManifest
+  /** Missing UVs do not invalidate a solid-color build. Inspect these before mapping a slot. */
+  diagnostics?: UvDiagnostic[]
 }
 
 /**
@@ -296,12 +318,13 @@ function expandInstances(root: THREE.Object3D) {
 }
 
 /** The meshes that draw: helpers (cutout, collider), and anything under one, do not. */
-function visibleMeshes(root: THREE.Object3D): THREE.Mesh[] {
+function visibleMeshes(root: THREE.Object3D, skipHidden = false): THREE.Mesh[] {
   const meshes: THREE.Mesh[] = []
   root.traverse((object) => {
     const mesh = object as THREE.Mesh
     if (!mesh.isMesh || isHelper(mesh)) return
-    for (let p: THREE.Object3D | null = mesh; p; p = p.parent) if (isHelper(p)) return
+    for (let p: THREE.Object3D | null = mesh; p; p = p.parent)
+      if (isHelper(p) || (skipHidden && !p.visible)) return
     meshes.push(mesh)
   })
   return meshes
@@ -726,6 +749,15 @@ function flipWinding(source: THREE.BufferGeometry): THREE.BufferGeometry {
   return geometry
 }
 
+function disposeUnusedGeometries(root: THREE.Object3D, replaced: Set<THREE.BufferGeometry>) {
+  if (!replaced.size) return
+  root.traverse((object) => {
+    const mesh = object as THREE.Mesh
+    if (mesh.isMesh) replaced.delete(mesh.geometry)
+  })
+  for (const geometry of replaced) geometry.dispose()
+}
+
 /**
  * The viewer draws every material front side only (its WebGPU MRT workaround),
  * so a double-sided plane shows nothing from behind. The back face is baked into
@@ -743,14 +775,28 @@ function bakeBackFaces(root: THREE.Object3D) {
     if (mesh.material.side !== THREE.FrontSide)
       sided.push(mesh as THREE.Mesh<THREE.BufferGeometry, THREE.Material>)
   })
+  const replaced = new Set<THREE.BufferGeometry>()
   for (const mesh of sided) {
-    const back = flipWinding(mesh.geometry)
-    mesh.geometry =
-      mesh.material.side === THREE.BackSide
-        ? back
-        : (BufferGeometryUtils.mergeGeometries([mesh.geometry.toNonIndexed(), back]) ??
-          mesh.geometry)
+    const prev = mesh.geometry
+    const back = flipWinding(prev)
+    if (mesh.material.side === THREE.BackSide) {
+      mesh.geometry = back
+      replaced.add(prev)
+    } else {
+      const front = prev.index ? prev.toNonIndexed() : prev
+      try {
+        const merged = BufferGeometryUtils.mergeGeometries([front, back])
+        if (merged) {
+          mesh.geometry = merged
+          replaced.add(prev)
+        }
+      } finally {
+        if (front !== prev) front.dispose()
+        back.dispose()
+      }
+    }
   }
+  disposeUnusedGeometries(root, replaced)
   for (const mesh of sided) mesh.material.side = THREE.FrontSide
 }
 
@@ -761,11 +807,117 @@ function bakeBackFaces(root: THREE.Object3D) {
  * normals differ) stay split and the exported shape is the same.
  */
 function weldVertices(root: THREE.Object3D) {
+  const replaced = new Set<THREE.BufferGeometry>()
   root.traverse((object) => {
     const mesh = object as THREE.Mesh
-    if (mesh.isMesh && !isHelper(mesh) && !mesh.geometry.index)
-      mesh.geometry = BufferGeometryUtils.mergeVertices(mesh.geometry)
+    if (mesh.isMesh && !isHelper(mesh) && !mesh.geometry.index) {
+      const prev = mesh.geometry
+      const welded = BufferGeometryUtils.mergeVertices(prev)
+      if (welded !== prev) {
+        mesh.geometry = welded
+        replaced.add(prev)
+      }
+    }
   })
+  disposeUnusedGeometries(root, replaced)
+}
+
+function inAnimatedSubtree(
+  mesh: THREE.Object3D,
+  animated: Set<THREE.Object3D>,
+  stop?: THREE.Object3D,
+) {
+  for (let p: THREE.Object3D | null = mesh; p && p !== stop; p = p.parent)
+    if (animated.has(p)) return true
+  return false
+}
+
+function isPart(object: THREE.Object3D) {
+  return Boolean(conventionId(object.name, 'part:') || object.userData.pascal?.part)
+}
+
+/** A nested leaf detail draws in its enclosing part. A standalone part keeps its own glTF node. */
+function batchOwner(mesh: THREE.Mesh, root: THREE.Object3D) {
+  if (mesh.children.length && isPart(mesh)) return mesh
+  for (let parent = mesh.parent; parent; parent = parent.parent) {
+    if (isPart(parent)) return parent
+  }
+  return isPart(mesh) ? mesh : root
+}
+
+/** Compare native PBR state at full precision. A shared texture instance includes its sampler and UV settings. */
+function materialKey(material: THREE.Material): string | undefined {
+  const prototype = Object.getPrototypeOf(material)
+  if (
+    prototype !== THREE.MeshStandardMaterial.prototype &&
+    prototype !== THREE.MeshPhysicalMaterial.prototype
+  )
+    return
+  const fields: Record<string, unknown> = {}
+  for (const [field, value] of Object.entries(material)) {
+    if (field === 'uuid' || field === 'version') continue
+    if (value instanceof THREE.Texture) fields[field] = [value.uuid, value.id]
+    else if (
+      value instanceof THREE.Color ||
+      value instanceof THREE.Vector2 ||
+      value instanceof THREE.Euler
+    )
+      fields[field] = value.toArray()
+    else if (typeof value === 'number') fields[field] = String(value)
+    else if (value === null || typeof value === 'string' || typeof value === 'boolean')
+      fields[field] = value
+    else if (field === 'defines') fields[field] = Object.entries(value)
+    else if (field === 'userData' && Object.keys(value).length === 0) continue
+    else return // Custom callbacks, metadata, or unrecognised render state.
+  }
+  return JSON.stringify([prototype === THREE.MeshPhysicalMaterial.prototype, fields])
+}
+
+function shareStaticMaterials(root: THREE.Object3D, animated: Set<THREE.Object3D>) {
+  const meshes = visibleMeshes(root, true)
+  const moving = new Set<THREE.Material>()
+  for (const mesh of meshes) {
+    // A transform applied to the entire owner moves its draws together.
+    if (animated.has(mesh) || inAnimatedSubtree(mesh, animated, batchOwner(mesh, root))) {
+      for (const material of [mesh.material].flat()) moving.add(material)
+    }
+  }
+  const owners = new Map<THREE.Object3D, Map<string, THREE.Material>>()
+  const keys = new Map<THREE.Material, string | undefined>()
+  for (const mesh of meshes) {
+    const material = mesh.material
+    if (Array.isArray(material) || moving.has(material)) continue
+    if (!keys.has(material)) keys.set(material, materialKey(material))
+    const key = keys.get(material)
+    if (!key) continue
+    const owner = batchOwner(mesh, root)
+    const canonical = owners.get(owner) ?? new Map<string, THREE.Material>()
+    owners.set(owner, canonical)
+    mesh.material = canonical.get(key) ?? material
+    canonical.set(key, mesh.material)
+  }
+}
+
+function geometryStats(root: THREE.Object3D, animated: Set<THREE.Object3D>) {
+  const meshes = visibleMeshes(root, true)
+  const distinct = new Set<THREE.Material>()
+  let emissiveMeshes = 0
+  let transparentMeshes = 0
+  let animatedMeshes = 0
+  for (const mesh of meshes) {
+    const materials = [mesh.material].flat() as THREE.MeshPhysicalMaterial[]
+    for (const material of materials) distinct.add(material)
+    if (materials.some((m) => m.emissive?.getHex() || m.emissiveMap)) emissiveMeshes++
+    if (materials.some((m) => m.transparent || m.transmission > 0)) transparentMeshes++
+    if (inAnimatedSubtree(mesh, animated)) animatedMeshes++
+  }
+  return {
+    meshes: meshes.length,
+    emissiveMeshes,
+    transparentMeshes,
+    animatedMeshes,
+    distinctMaterials: distinct.size,
+  }
 }
 
 /**
@@ -775,34 +927,32 @@ function weldVertices(root: THREE.Object3D) {
  * multi-material meshes stay as authored.
  */
 function mergeByPartAndMaterial(root: THREE.Object3D, animated: Set<THREE.Object3D>) {
-  const owner = (mesh: THREE.Object3D): THREE.Object3D => {
-    for (let p = mesh.parent; p; p = p.parent) {
-      if ((p.userData.pascal as { part?: string } | undefined)?.part || p === root) return p
-    }
-    return root
-  }
   root.updateWorldMatrix(true, true)
   const buckets = new Map<
     string,
     { owner: THREE.Object3D; material: THREE.Material; meshes: THREE.Mesh[] }
   >()
-  root.traverse((object) => {
-    const mesh = object as THREE.Mesh
-    if (!mesh.isMesh || isHelper(mesh) || Array.isArray(mesh.material)) return
-    // Repeats stay one geometry drawn many times.
-    if ((mesh as THREE.InstancedMesh).isInstancedMesh) return
-    const group = owner(mesh)
-    // A mesh that moves on its own (or under a moving group) keeps its node.
-    for (let p: THREE.Object3D | null = mesh; p && p !== group; p = p.parent) {
-      if (animated.has(p)) return
-    }
+  for (const mesh of visibleMeshes(root, true)) {
+    if (
+      (mesh as THREE.InstancedMesh).isInstancedMesh ||
+      Array.isArray(mesh.material) ||
+      mesh.children.length ||
+      (mesh as THREE.SkinnedMesh).isSkinnedMesh ||
+      mesh.morphTargetInfluences?.length
+    )
+      continue
+    const group = batchOwner(mesh, root)
+    if (group === mesh || inAnimatedSubtree(mesh, animated, group)) continue
+    // Baking a reflection into vertices would reverse the winding of its front faces.
+    if (mesh.matrixWorld.determinant() * group.matrixWorld.determinant() < 0) continue
     const attributes = Object.keys(mesh.geometry.attributes).sort().join(',')
     const key = `${group.uuid}|${mesh.material.uuid}|${attributes}`
     const bucket = buckets.get(key) ?? { owner: group, material: mesh.material, meshes: [] }
     bucket.meshes.push(mesh)
     buckets.set(key, bucket)
-  })
+  }
   const inverse = new THREE.Matrix4()
+  const removedGeometries = new Set<THREE.BufferGeometry>()
   for (const { owner: group, material, meshes } of buckets.values()) {
     if (meshes.length < 2) continue
     inverse.copy(group.matrixWorld).invert()
@@ -810,13 +960,22 @@ function mergeByPartAndMaterial(root: THREE.Object3D, animated: Set<THREE.Object
       const geometry = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone()
       return geometry.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inverse, mesh.matrixWorld))
     })
-    const merged = BufferGeometryUtils.mergeGeometries(geometries)
+    let merged: THREE.BufferGeometry | null = null
+    try {
+      merged = BufferGeometryUtils.mergeGeometries(geometries)
+    } finally {
+      for (const geometry of geometries) geometry.dispose()
+    }
     if (!merged) continue
-    for (const mesh of meshes) mesh.parent?.remove(mesh)
+    for (const mesh of meshes) {
+      removedGeometries.add(mesh.geometry)
+      mesh.parent?.remove(mesh)
+    }
     const combined = new THREE.Mesh(merged, material)
     combined.name = `${group.name || 'object'}_${material.name}`
     group.add(combined)
   }
+  disposeUnusedGeometries(root, removedGeometries)
 }
 
 const ANIMATION_LIMITS = { clips: 32, duration: 120, values: 200_000 }
@@ -991,6 +1150,84 @@ async function exportGlb(
   return result
 }
 
+type UvDocument = {
+  nodes?: { name?: string; mesh?: number }[]
+  meshes?: {
+    primitives: { mode?: number; material?: number; attributes: Record<string, number> }[]
+  }[]
+  materials?: { name?: string; occlusionTexture?: { texCoord?: number } }[]
+}
+
+/** Audit the emitted attributes after clipping, merging and export. No UVs are synthesized. */
+export function inspectGeometryUvs(glb: ArrayBuffer) {
+  const view = new DataView(glb)
+  if (
+    glb.byteLength < 20 ||
+    view.getUint32(0, true) !== 0x46546c67 ||
+    view.getUint32(4, true) !== 2 ||
+    view.getUint32(8, true) !== glb.byteLength ||
+    view.getUint32(16, true) !== 0x4e4f534a
+  )
+    throw new Error('Expected binary glTF 2.0')
+  const json = new Uint8Array(glb, 20, view.getUint32(12, true))
+  const doc: UvDocument = JSON.parse(new TextDecoder().decode(json))
+  const helpers = new Set<number>()
+  const visible = new Set<number>()
+  for (const node of doc.nodes ?? []) {
+    if (node.mesh === undefined) continue
+    const name = node.name ?? ''
+    if (isCutter(name) || name === 'collider') helpers.add(node.mesh)
+    else visible.add(node.mesh)
+  }
+  const diagnostics: UvDiagnostic[] = []
+  const missingUv2Slots = new Set<string>()
+  let primitiveCount = 0
+  let missingTexcoord0 = 0
+  let missingAoTexcoord = 0
+  for (const [mesh, entry] of (doc.meshes ?? []).entries()) {
+    if (helpers.has(mesh) && !visible.has(mesh)) continue
+    for (const [primitive, part] of entry.primitives.entries()) {
+      if ((part.mode ?? 4) < 4) continue
+      primitiveCount++
+      const material = part.material === undefined ? undefined : doc.materials?.[part.material]
+      const slot = material?.name?.replace(/^slot_/, '')
+      if (part.attributes.TEXCOORD_0 === undefined) {
+        missingTexcoord0++
+        diagnostics.push({
+          severity: 'warning',
+          code: 'missing_texcoord_0',
+          attribute: 'TEXCOORD_0',
+          mesh,
+          primitive,
+          slot,
+        })
+      }
+      if (slot && part.attributes.TEXCOORD_2 === undefined) missingUv2Slots.add(slot)
+      // The exporter uses texture.channel directly. Default AO shares UV0 and its warning.
+      const channel = material?.occlusionTexture?.texCoord ?? 0
+      const attribute = `TEXCOORD_${channel}`
+      if (channel > 0 && part.attributes[attribute] === undefined) {
+        missingAoTexcoord++
+        diagnostics.push({
+          severity: 'warning',
+          code: 'missing_ao_texcoord',
+          attribute,
+          mesh,
+          primitive,
+          slot,
+        })
+      }
+    }
+  }
+  const uv: GeometryUvReport = {
+    primitiveCount,
+    missingTexcoord0,
+    missingAoTexcoord,
+    missingUv2Slots: [...missingUv2Slots],
+  }
+  return { uv, diagnostics }
+}
+
 /** Outlines keep at most this many corners; a 64-sided circle reads the same with 16. */
 const MAX_OUTLINE_POINTS = 16
 
@@ -1018,7 +1255,7 @@ const manifestBytes = (manifest: GeometryArtifactManifest) =>
  * surfaces and undersides go first (placement falls back to the bounds there),
  * then trailing part entries. The build itself never fails over its size.
  */
-function compactManifest(manifest: GeometryArtifactManifest): GeometryArtifactManifest {
+function compactManifest(manifest: CompiledManifest): CompiledManifest {
   const next = {
     ...manifest,
     surfaces: manifest.surfaces.map((surface) => ({ ...surface, polygon: thin(surface.polygon) })),
@@ -1111,6 +1348,7 @@ export async function finishBuild({
     }
     coverage = measureCoverage(visibleMeshes(root), region)
   }
+  shareStaticMaterials(root, animated)
   bakeBackFaces(root)
   const conventions = readConventions(root)
   if (conventions.triangles > GEOMETRY_SCRIPT_LIMITS.triangles) {
@@ -1140,10 +1378,13 @@ export async function finishBuild({
   const cutters = readCutters(flat, mount)
   mergeByPartAndMaterial(root, animated)
   weldVertices(root)
+  const stats = geometryStats(root, animated)
   const bounds = visibleBounds(root)
   const glb = await exportGlb(root, clips)
+  const { uv, diagnostics } = inspectGeometryUvs(glb)
   return {
     glb,
+    diagnostics,
     geometry: scriptPlainGeometry(root),
     sha256: await digest(glb),
     script: await digest(new TextEncoder().encode(code)),
@@ -1151,6 +1392,7 @@ export async function finishBuild({
     mount,
     params,
     manifest: compactManifest({
+      uv,
       bounds: { min: vec(bounds.min), max: vec(bounds.max) },
       params: specs,
       parts: conventions.parts,
@@ -1167,6 +1409,7 @@ export async function finishBuild({
       cutout: conventions.cutout,
       collider: conventions.collider,
       triangles: conventions.drawnTriangles,
+      stats,
       ...(shape ? { shape } : {}),
       ...coverage,
     }),

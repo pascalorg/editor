@@ -1,5 +1,6 @@
 import { describe, expect, spyOn, test } from 'bun:test'
 import {
+  Color,
   DirectionalLight,
   Group,
   Layers,
@@ -131,7 +132,15 @@ test('private pass orders the main update, retains scene properties, and clears 
   let width = 100
   let target: unknown = null
   let mrt: unknown = null
+  const clearColor = new Color(0x123456)
+  let alpha = 0.75
   const renderer = {
+    getClearColor: (out: Color) => out.copy(clearColor),
+    getClearAlpha: () => alpha,
+    setClearColor: (color: Color | number, a: number) => {
+      clearColor.set(color)
+      alpha = a
+    },
     getOutputRenderTarget: () => null,
     getDrawingBufferSize: (size: { set: (x: number, y: number) => void }) => size.set(width, 100),
     getRenderTarget: () => target,
@@ -144,6 +153,8 @@ test('private pass orders the main update, retains scene properties, and clears 
     },
     clear: () => {
       calls.push('clear')
+      expect(clearColor.getHex()).toBe(0)
+      expect(alpha).toBe(0)
       expect(target).toBe(layer.renderTarget)
     },
     render: (root: Scene) => {
@@ -160,6 +171,8 @@ test('private pass orders the main update, retains scene properties, and clears 
     layer.updateBefore(frame)
     expect(target).toBeNull()
     expect(mrt).toBeNull()
+    expect(clearColor.getHex()).toBe(0x123456)
+    expect(alpha).toBe(0.75)
   }
   tick()
   tick()
@@ -326,7 +339,15 @@ function renderFixture() {
   const renders: { root: Scene; mask: number; positions: number[]; matrices: Matrix4[] }[] = []
   let target: unknown = null
   let mrt: unknown = null
+  const clearColor = new Color(0x123456)
+  let alpha = 0.75
   const renderer = {
+    getClearColor: (out: Color) => out.copy(clearColor),
+    getClearAlpha: () => alpha,
+    setClearColor: (color: Color | number, a: number) => {
+      clearColor.set(color)
+      alpha = a
+    },
     getOutputRenderTarget: () => null,
     getDrawingBufferSize: (size: { set(x: number, y: number): void }) => size.set(100, 100),
     getRenderTarget: () => target,
@@ -609,5 +630,29 @@ test('private rendering and matrix refresh do not visit unrelated subtrees', () 
   f.tick()
   expect(f.renders[0]?.positions).toEqual([0])
   Object.defineProperty(unrelated, 'children', { configurable: true, value: children })
+  f.dispose()
+})
+
+test('callback-backed empty layer skips WebGPU draw-list traversal after the callback', () => {
+  const f = renderFixture()
+  f.main.updateBefore = () => undefined
+  const projected: number[] = []
+  const pipeline = {
+    project: (_scene: Scene, camera: PerspectiveCamera) => {
+      projected.push(camera.layers.mask)
+    },
+  }
+  Object.assign(f.renderer, { drawingPipeline: pipeline })
+  const project = pipeline.project
+  f.renderer.render = (scene, camera) => {
+    scene.onBeforeRender(f.renderer as never, scene, camera, f.renderer.getRenderTarget() as never)
+    pipeline.project(scene, camera)
+  }
+  f.scene.onBeforeRender = (_renderer, _scene, camera) => {
+    if (camera.layers.isEnabled(OVERLAY_LAYER)) f.mesh.layers.enable(OVERLAY_LAYER)
+  }
+  f.tick()
+  expect(projected).toEqual([1 << OVERLAY_LAYER])
+  expect(pipeline.project).toBe(project)
   f.dispose()
 })

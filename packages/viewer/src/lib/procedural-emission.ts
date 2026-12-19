@@ -7,13 +7,19 @@ type EmissiveMaterial = Material & {
   emissiveMap?: unknown
 }
 
+export const PROCEDURAL_EMISSIVE_FLAG = '__pascalProceduralEmissive'
+
 export function cloneWithProceduralEmission(
   material: Material,
   color: string,
   on: boolean,
 ): Material {
   const clone = material.clone() as EmissiveMaterial
-  clone.userData = { ...clone.userData, __pascalCachedMaterial: false }
+  clone.userData = {
+    ...clone.userData,
+    __pascalCachedMaterial: false,
+    [PROCEDURAL_EMISSIVE_FLAG]: true,
+  }
   if (clone.emissive) clone.emissive.set(color)
   if ('emissiveIntensity' in clone) clone.emissiveIntensity = on ? 1 : 0
   if ('emissiveMap' in clone) clone.emissiveMap = null

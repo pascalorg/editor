@@ -26,6 +26,7 @@ import {
 import { achievedChanges } from './achieved'
 import { applySceneChanges } from './apply-changes'
 import { AGENT_OPERATIONS } from './index'
+import { roofMaterialFlatOrUnsetIssue } from './room-pbr-checks'
 import type { AgentContext, SceneChanges, SceneNodes } from './types'
 
 // `paint` as both surfaces run it: the contract parses the input, the operation plans the change,
@@ -606,4 +607,63 @@ test('a roof of glazed and standard segments paints each the roles it has', () =
     'glazing-solid',
   ])
   expect(() => painted('rafter')).toThrow()
+})
+
+test('tint derives a deduplicated textured scene material from a library or scene ref', () => {
+  const nodes = room()
+  const roof = RoofNode.parse({ id: 'roof_tint', parentId: 'level_paint' })
+  const withRoof = { ...nodes, [roof.id]: roof }
+  const painted = paint(
+    withRoof,
+    {
+      targets: [roof.id],
+      material: 'library:roof-claytiles',
+      tint: '#2d3038',
+      materialName: 'Dark basalt clay tiles',
+    },
+    {},
+  )
+  const after = applied(withRoof, {}, painted.changes)
+  const ref = (after.nodes[roof.id] as RoofNode).topMaterialPreset
+  expect(ref).toMatch(/^scene:mat_/)
+  const mat = after.materials[ref!.replace(/^scene:/, '')]
+  expect(mat?.name).toBe('Dark basalt clay tiles')
+  expect(mat?.material.properties?.color).toBe('#2d3038')
+  expect(mat?.material.texture).toMatchObject({
+    url: '/material/roofing/roof_tiles_clay/roof_tiles_clay_basecolor_512.ktx2',
+    normalMap: '/material/roofing/roof_tiles_clay/roof_tiles_clay_normal_512.ktx2',
+    repeat: [1, 1],
+  })
+  expect(roofMaterialFlatOrUnsetIssue(after.nodes, after.materials)).toBeNull()
+
+  const again = paint(
+    withRoof,
+    { targets: [roof.id], material: 'library:roof-claytiles', tint: '#2D3038' },
+    after.materials,
+  )
+  expect(again.changes?.materials).toBeUndefined()
+  expect(
+    (applied(withRoof, after.materials, again.changes).nodes[roof.id] as RoofNode)
+      .topMaterialPreset,
+  ).toBe(ref)
+
+  const retint = paint(
+    withRoof,
+    { targets: [roof.id], material: ref!, tint: '#443c48' },
+    after.materials,
+  )
+  const retintRef = (applied(withRoof, after.materials, retint.changes).nodes[roof.id] as RoofNode)
+    .topMaterialPreset
+  expect(retintRef).not.toBe(ref)
+  expect(retint.changes?.materials?.[0]?.material.texture?.url).toBe(mat?.material.texture?.url)
+
+  expect(
+    refusal(() =>
+      paint(
+        withRoof,
+        { targets: [roof.id], material: 'library:preset-midgrey', tint: '#222222' },
+        {},
+      ),
+    ),
+  ).toBe('invalid_tint')
 })

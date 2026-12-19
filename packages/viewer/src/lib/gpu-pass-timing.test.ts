@@ -8,7 +8,9 @@ import {
   installGpuPassTiming,
   installGpuWorkCounters,
   leaveGpuPass,
+  mergeTimestampIntervalsMs,
   readGpuFrameSamples,
+  readGpuFrameSpanMs,
   readGpuPassTimes,
   readGpuWorkCounters,
   resetGpuWorkCounters,
@@ -168,4 +170,91 @@ test('gesture receipts record exact per-gesture GPU work deltas, excluding load 
     stderr: 'pipe',
   })
   if (result.exitCode !== 0) throw Error(result.stderr.toString())
+})
+
+test('merges overlapping GPU timestamp intervals via lazy WebGPU query pool capture', async () => {
+  expect(
+    mergeTimestampIntervalsMs([
+      [BigInt(0), BigInt(5_000_000)],
+      [BigInt(2_000_000), BigInt(7_000_000)],
+      [BigInt(10_000_000), BigInt(12_000_000)],
+      [BigInt(5_000_000), BigInt(5_000_000)],
+    ]),
+  ).toBeCloseTo(9, 4)
+
+  const timestamps = new Map<string, number>()
+  const renderer = {
+    inspector: { beginRender: (_uid: string, _s: unknown, _c: unknown, _t: unknown) => {} },
+    backend: {
+      trackTimestamp: true,
+      timestampQueryPool: {} as { render?: any },
+    },
+  }
+  expect(installGpuPassTiming(renderer)).toBe(true)
+
+  // Pool created lazily after installGpuPassTiming (like WebGPURenderer on first render).
+  const queryOffsets = new Map<string, number>()
+  const rawBuffer = new BigUint64Array(64)
+  const pool = {
+    timestamps,
+    queryOffsets,
+    resultBuffer: {
+      getMappedRange: () => rawBuffer.buffer,
+    },
+    async _resolveQueries() {
+      const currentOffsets = new Map(this.queryOffsets)
+      this.queryOffsets.clear()
+      const times = new BigUint64Array(this.resultBuffer.getMappedRange())
+      this.timestamps.clear()
+      let total = 0
+      for (const [uid, baseOffset] of currentOffsets) {
+        const ms = Number(times[baseOffset + 1]! - times[baseOffset]!) / 1e6
+        this.timestamps.set(uid, ms)
+        total += ms
+      }
+      return total
+    },
+  }
+  renderer.backend.timestampQueryPool.render = pool
+
+  beginGpuTimingFrame(renderer, 100)
+  // Scene pass: [0ms, 6.71ms]
+  renderer.inspector.beginRender('r:0:scene:f1', null, camera, null)
+  rawBuffer[0] = BigInt(1_000_000_000)
+  rawBuffer[1] = BigInt(1_006_710_000)
+  queryOffsets.set('r:0:scene:f1', 0)
+
+  // 12 overlapping bloom passes spanning [10ms, 17.63ms] whose raw sum is ~71.75ms
+  const bloomUids = Array.from({ length: 12 }, (_, i) => `r:${i + 1}:post:f1`)
+  const startsNs = [
+    1_010_000_000, 1_010_050_000, 1_010_100_000, 1_010_150_000, 1_010_200_000, 1_010_250_000,
+    1_010_300_000, 1_010_350_000, 1_010_400_000, 1_010_450_000, 1_011_000_000, 1_012_000_000,
+  ]
+  const endsNs = [
+    1_016_000_000, 1_016_100_000, 1_016_200_000, 1_016_300_000, 1_016_400_000, 1_016_500_000,
+    1_016_600_000, 1_016_700_000, 1_016_800_000, 1_017_000_000, 1_017_300_000, 1_017_630_000,
+  ]
+  bloomUids.forEach((uid, idx) => {
+    renderer.inspector.beginRender(uid, null, quad, null)
+    const offset = (idx + 1) * 2
+    rawBuffer[offset] = BigInt(startsNs[idx]!)
+    rawBuffer[offset + 1] = BigInt(endsNs[idx]!)
+    queryOffsets.set(uid, offset)
+  })
+  endGpuTimingFrame(renderer)
+
+  const rawResolvedSum = await pool._resolveQueries()
+  expect(rawResolvedSum).toBeGreaterThan(75)
+
+  const passSpans = readGpuPassTimes(renderer)
+  expect(passSpans?.scene).toBeCloseTo(6.71, 3)
+  expect(passSpans?.post).toBeCloseTo(7.63, 3)
+  expect(readGpuFrameSpanMs(renderer)).toBeCloseTo(14.34, 3)
+
+  collectGpuFrameSamples(renderer)
+  const samples = readGpuFrameSamples(100, 100)
+  expect(samples).toHaveLength(1)
+  expect(samples[0]!.sumMs).toBeGreaterThan(75)
+  expect(samples[0]!.spanMs).toBeCloseTo(14.34, 3)
+  expect(samples[0]!.spans?.post).toBeCloseTo(7.63, 3)
 })

@@ -15,6 +15,7 @@ import {
   type LightEffect,
   SCENE_MATERIAL_REF_PREFIX,
   sceneRegistry,
+  setItemAnimationActive,
   toLibraryMaterialRef,
   useInteractive,
   useLiveNode,
@@ -22,12 +23,15 @@ import {
   useScene,
 } from '@pascal-app/core'
 import {
+  type AttachedWaterReflector,
   type ColorPreset,
   catalogLightSource,
   configureKtx2Support,
   createDefaultMaterial,
   createSurfaceRoleMaterial,
+  createWaterReflectorMaterial,
   ErrorBoundary,
+  getActiveDaylightAtmosphere,
   getViewerConfig,
   glassMaterial,
   materialCastsShadow,
@@ -38,6 +42,7 @@ import {
   resolveMaterialRef,
   ScriptedClips,
   stampPascalTextureRef,
+  subscribeActiveDaylightAtmosphere,
   useClipActions,
   useItemLightPool,
   useNodeEvents,
@@ -55,9 +60,10 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react'
 import type { AnimationAction, AnimationClip, Group, Material, Mesh, Object3D } from 'three'
-import { MathUtils, Texture, Group as ThreeGroup } from 'three'
+import { Box3, MathUtils, Texture, Group as ThreeGroup, Vector3 } from 'three'
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js'
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { positionLocal, smoothstep, time } from 'three/tsl'
@@ -157,20 +163,66 @@ const isCapturedMaterialArray = (
 const isLegacyGlassMaterial = (material: Material): boolean =>
   material === glassMaterial || material.name.toLowerCase() === 'glass'
 
-const clampGeometryGroups = (mesh: Mesh, matCount: number): void => {
-  if (mesh.geometry.groups.length === 0) return
+type ClampedGeometry = {
+  mesh: Mesh
+  original: Mesh['geometry']
+  clone: Mesh['geometry']
+}
+
+const clampGeometryGroups = (mesh: Mesh, matCount: number): ClampedGeometry | null => {
+  if (mesh.geometry.groups.length === 0) return null
 
   const needsClamp = mesh.geometry.groups.some(
     (group) => group.materialIndex !== undefined && group.materialIndex >= matCount,
   )
-  if (!needsClamp) return
+  if (!needsClamp) return null
 
-  mesh.geometry = mesh.geometry.clone()
-  for (const group of mesh.geometry.groups) {
+  const original = mesh.geometry
+  const clone = original.clone()
+  for (const group of clone.groups) {
     if (group.materialIndex !== undefined && group.materialIndex >= matCount) {
       group.materialIndex = 0
     }
   }
+  mesh.geometry = clone
+  return { mesh, original, clone }
+}
+
+const itemGlassClones = new WeakMap<Material, Material>()
+const itemExteriorGlazingClones = new WeakMap<Material, Material>()
+
+function withItemGlassRole(
+  material: Material,
+  slotId: string | null,
+  exteriorGlazing: boolean,
+): Material {
+  if (
+    slotId !== 'glass' ||
+    (material as { isMeshPhysicalNodeMaterial?: boolean }).isMeshPhysicalNodeMaterial ||
+    !material.transparent
+  ) {
+    return material
+  }
+  const cache = exteriorGlazing ? itemExteriorGlazingClones : itemGlassClones
+  if (
+    !exteriorGlazing &&
+    material.userData?.isGlass === true &&
+    !material.userData?.isOpeningGlass
+  ) {
+    return material
+  }
+  const existing = cache.get(material)
+  if (existing) return existing
+  const clone = material.clone()
+  clone.userData = {
+    ...material.userData,
+    isGlass: true,
+    ...(exteriorGlazing ? { isOpeningGlass: true } : {}),
+  }
+  if (exteriorGlazing) clone.depthWrite = false
+  clone.needsUpdate = true
+  cache.set(material, clone)
+  return clone
 }
 
 const resolveItemMaterial = (
@@ -179,12 +231,14 @@ const resolveItemMaterial = (
   curatedRef: string | undefined,
   {
     colorPreset,
+    exteriorGlazing,
     nodeSlots,
     sceneMaterials,
     shading,
     textures,
   }: {
     colorPreset: ColorPreset
+    exteriorGlazing: boolean
     nodeSlots: ItemNode['slots']
     sceneMaterials: SceneMaterials
     shading: RenderShading
@@ -196,10 +250,10 @@ const resolveItemMaterial = (
   // Authored material names do not opt an asset into a Pascal preset.
   if (slotId != null) {
     const override = resolveMaterialRef(nodeSlots?.[slotId], sceneMaterials, shading)
-    if (override) return override
+    if (override) return withItemGlassRole(override, slotId, exteriorGlazing)
     const curated = resolveMaterialRef(curatedRef, sceneMaterials, shading)
-    if (curated) return curated
-    return authoredMaterial
+    if (curated) return withItemGlassRole(curated, slotId, exteriorGlazing)
+    return withItemGlassRole(authoredMaterial, slotId, exteriorGlazing)
   }
   // Colored (textures on): show the item's real authored material — its
   // textures, vertex colours, and default colours — for every item, not just
@@ -659,6 +713,14 @@ const LoadedModelRenderer = ({
   const shading = useViewer((s) => s.shading)
   const textures = useViewer((s) => s.textures)
   const colorPreset = useViewer((s) => s.colorPreset)
+  const planarReflections = useViewer(
+    (s) => s.renderQuality === 'high' || s.renderQuality === 'ultra',
+  )
+  const daylightAtmosphere = useSyncExternalStore(
+    subscribeActiveDaylightAtmosphere,
+    getActiveDaylightAtmosphere,
+    getActiveDaylightAtmosphere,
+  )
   const sceneMaterials = useScene((s) => s.materials)
   // Freeze the interactive definition at mount — asset schemas don't change at runtime
   const interactiveRef = useRef(node.asset.interactive)
@@ -700,29 +762,68 @@ const LoadedModelRenderer = ({
       if (!helper) meshEntries.push({ mesh, captured })
     })
 
+    const exteriorGlazing =
+      node.metadata?.exteriorGlazing === true ||
+      (node.metadata?.exteriorGlazing == null && node.asset.category === 'curtain wall')
     const materialOptions = {
       colorPreset,
+      exteriorGlazing,
       nodeSlots: node.slots,
       sceneMaterials,
       shading,
       textures,
     }
 
+    const waterReflectors: AttachedWaterReflector[] = []
+    const clampedGeometries: ClampedGeometry[] = []
+    const waterWorldBox = new Box3()
+    const waterWorldSize = new Vector3()
+    const canAttachWaterReflector =
+      shading === 'rendered' && planarReflections && daylightAtmosphere !== null
+
+    const attachWaterReflectorIfEligible = (
+      mesh: Mesh,
+      slotId: string | null,
+      resolvedMaterial: Material,
+    ): Material => {
+      if (!canAttachWaterReflector || slotId !== 'water' || !resolvedMaterial.transparent) {
+        return resolvedMaterial
+      }
+      mesh.updateWorldMatrix(true, false)
+      waterWorldBox.setFromObject(mesh)
+      waterWorldBox.getSize(waterWorldSize)
+      if (waterWorldSize.x * waterWorldSize.z < 1) {
+        return resolvedMaterial
+      }
+      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox()
+      const topLocalY = mesh.geometry.boundingBox?.max.y ?? 0
+      const attached = createWaterReflectorMaterial({
+        source: resolvedMaterial,
+        mesh,
+        topLocalY,
+      })
+      waterReflectors.push(attached)
+      return attached.material
+    }
+
     for (const { mesh, captured } of meshEntries) {
       let hasLegacyGlass = false
 
       if (isCapturedMaterialArray(captured)) {
-        const nextMaterials = captured.authoredMaterials.map((authoredMaterial, index) =>
-          resolveItemMaterial(
+        const nextMaterials = captured.authoredMaterials.map((authoredMaterial, index) => {
+          const slotId = captured.slotIds[index] ?? null
+          const resolved = resolveItemMaterial(
             authoredMaterial,
-            captured.slotIds[index] ?? null,
+            slotId,
             captured.curatedRefs[index],
             materialOptions,
-          ),
-        )
+          )
+          return attachWaterReflectorIfEligible(mesh, slotId, resolved)
+        })
         mesh.material = nextMaterials
         hasLegacyGlass = nextMaterials.some(isLegacyGlassMaterial)
-        clampGeometryGroups(mesh, nextMaterials.length)
+        const clamped = clampGeometryGroups(mesh, nextMaterials.length)
+        if (clamped) clampedGeometries.push(clamped)
       } else {
         const nextMaterial = resolveItemMaterial(
           captured.authoredMaterials,
@@ -730,15 +831,34 @@ const LoadedModelRenderer = ({
           captured.curatedRefs,
           materialOptions,
         )
-        mesh.material = nextMaterial
-        hasLegacyGlass = isLegacyGlassMaterial(nextMaterial)
+        const appliedMaterial = attachWaterReflectorIfEligible(mesh, captured.slotIds, nextMaterial)
+        mesh.material = appliedMaterial
+        hasLegacyGlass = isLegacyGlassMaterial(appliedMaterial)
       }
 
       mesh.castShadow = materialCastsShadow(mesh.material)
       mesh.receiveShadow = !hasLegacyGlass
     }
     notifyRoomMaterialsChanged(root)
-  }, [shading, textures, colorPreset, node.slots, sceneMaterials])
+
+    return () => {
+      for (const { mesh, original, clone } of clampedGeometries) {
+        if (mesh.geometry === clone) mesh.geometry = original
+        clone.dispose()
+      }
+      for (const attached of waterReflectors) attached.dispose()
+    }
+  }, [
+    shading,
+    textures,
+    colorPreset,
+    node.slots,
+    node.metadata?.exteriorGlazing,
+    node.asset.category,
+    sceneMaterials,
+    planarReflections,
+    daylightAtmosphere,
+  ])
 
   const interactive = interactiveRef.current
   const animEffect =
@@ -834,6 +954,12 @@ const ItemAnimation = ({
   const activeClipRef = useRef<string | null>(null)
   const fadingOutRef = useRef<AnimationAction | null>(null)
 
+  useEffect(() => {
+    return () => {
+      setItemAnimationActive(nodeId, false)
+    }
+  }, [nodeId])
+
   // Reactive: derive target clip name — only re-renders when the clip name itself changes
   const targetClip = useInteractive((s) => {
     const values = s.items[nodeId]?.controlValues
@@ -863,10 +989,11 @@ const ItemAnimation = ({
       const next = actions[targetClip]
       if (next) {
         next.timeScale = 0.01
+        setItemAnimationActive(nodeId, true)
         next.play()
       }
     }
-  }, [targetClip, actions])
+  }, [targetClip, actions, nodeId])
 
   // useFrame: only lerping — no logic
   useFrame((_, delta) => {
@@ -885,6 +1012,14 @@ const ItemAnimation = ({
         if (1 - action.timeScale < 0.01) action.timeScale = 1
       }
     }
+    const activeAction = activeClipRef.current ? actions[activeClipRef.current] : null
+    const running = Boolean(
+      (fadingOutRef.current &&
+        fadingOutRef.current.isRunning() &&
+        fadingOutRef.current.timeScale !== 0) ||
+        (activeAction && activeAction.isRunning() && activeAction.timeScale !== 0),
+    )
+    setItemAnimationActive(nodeId, running)
   })
 
   return null
@@ -902,8 +1037,11 @@ const ScriptedAnimations = ({
   animations: AnimationClip[]
   rootRef: RefObject<Group>
 }) => {
-  const actions = useClipActions(animations, rootRef)
-  return <ScriptedClips actions={actions} interactive={interactive} nodeId={nodeId} />
+  const actions = useClipActions(animations, rootRef, nodeId)
+  const onPlay = useCallback(() => setItemAnimationActive(nodeId, true), [nodeId])
+  return (
+    <ScriptedClips onPlay={onPlay} actions={actions} interactive={interactive} nodeId={nodeId} />
+  )
 }
 
 const ItemLightRegistrar = ({
@@ -1075,9 +1213,13 @@ export async function loadCompiledItem(
       }
       const authored = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
       const slots = authored.map(getAuthoredSlotId)
+      const exteriorGlazing =
+        node.metadata?.exteriorGlazing === true ||
+        (node.metadata?.exteriorGlazing == null && node.asset.category === 'curtain wall')
       const materials = authored.map((material, index) =>
         resolveItemMaterial(material, slots[index]!, curatedRefFromMaterial(material), {
           ...appearance,
+          exteriorGlazing,
           nodeSlots: node.slots,
           sceneMaterials: ctx.materials ?? {},
         }),

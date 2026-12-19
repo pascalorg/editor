@@ -80,7 +80,47 @@ export function classifyGpuPass(
   return isQuadCamera(camera) ? 'post' : 'scene'
 }
 
-type TimestampPool = { timestamps?: Map<string, number>; queryOffsets?: Map<string, unknown> }
+export type TimestampInterval = readonly [bigint, bigint]
+
+/**
+ * Sums non-overlapping duration in milliseconds of `[startNs, endNs]` GPU timestamp intervals.
+ * Overlapping passes (common on tile/parallel GPUs like Apple Metal for multi-pass bloom) are
+ * merged into their active union instead of double-counting overlapping time.
+ */
+export function mergeTimestampIntervalsMs(intervals: ReadonlyArray<TimestampInterval>): number {
+  const valid: TimestampInterval[] = []
+  for (const interval of intervals) {
+    if (interval[1] > interval[0]) valid.push(interval)
+  }
+  if (valid.length === 0) return 0
+  valid.sort((a, b) =>
+    a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0,
+  )
+  let totalNs = BigInt(0)
+  let [curStart, curEnd] = valid[0]!
+  for (let i = 1; i < valid.length; i++) {
+    const [start, end] = valid[i]!
+    if (start <= curEnd) {
+      if (end > curEnd) curEnd = end
+    } else {
+      totalNs += curEnd - curStart
+      curStart = start
+      curEnd = end
+    }
+  }
+  totalNs += curEnd - curStart
+  return Number(totalNs) / 1e6
+}
+
+type TimestampPool = {
+  timestamps?: Map<string, number>
+  queryOffsets?: Map<string, unknown>
+  intervals?: Map<string, TimestampInterval>
+  resultBuffer?: {
+    getMappedRange?: (offset?: number, size?: number) => ArrayBuffer
+  }
+  _resolveQueries?: (() => Promise<number>) & { __pascalIntervalWrapped?: boolean }
+}
 type TimedRenderer = {
   inspector?: {
     beginRender?(uid: string, scene: any, camera: any, target: any): unknown
@@ -103,6 +143,8 @@ export type GpuFrameSample = {
   resolvedAt: number
   passes: GpuPassTimes
   sumMs: number
+  spans?: GpuPassTimes
+  spanMs?: number
   passCount: number
 }
 type FrameTiming = {
@@ -110,10 +152,14 @@ type FrameTiming = {
   submittedAt: number
   expected: Set<string>
   values: Map<string, number>
+  intervals: Map<string, TimestampInterval>
 }
 type Timer = {
   passes: Map<string, GpuPass>
   lastFrame: number
+  lastFrameSpanMs: number | null
+  intervals: Map<string, TimestampInterval>
+  restorePool?: () => void
   current?: FrameTiming
   frames: Map<number, FrameTiming>
   uidFrames: Map<string, FrameTiming>
@@ -165,6 +211,73 @@ function dropFrame(timer: Timer, frame: FrameTiming): void {
 }
 const gpuFrames: GpuFrameSample[] = []
 
+function readInterval(
+  timer: Timer,
+  pool: TimestampPool | undefined,
+  uid: string,
+): TimestampInterval | undefined {
+  return timer.intervals.get(uid) ?? pool?.intervals?.get(uid)
+}
+
+/**
+ * Three creates `timestampQueryPool.render` lazily on first render, so attach the query interval
+ * hook idempotently whenever `pool` is present. Capturing raw `[startNs, endNs]` endpoints lets
+ * pass buckets merge overlapping intervals without editing `three`.
+ */
+function attachIntervalCapture(timer: Timer, renderer: TimedRenderer): void {
+  const pool = renderer.backend?.timestampQueryPool?.render
+  if (
+    !pool ||
+    typeof pool._resolveQueries !== 'function' ||
+    pool._resolveQueries.__pascalIntervalWrapped
+  )
+    return
+  const originalResolve = pool._resolveQueries
+  const wrappedResolve: NonNullable<TimestampPool['_resolveQueries']> = async function (
+    this: TimestampPool,
+  ) {
+    const offsets = this.queryOffsets instanceof Map ? new Map(this.queryOffsets) : null
+    const buffer = this.resultBuffer
+    const originalGetMappedRange = buffer?.getMappedRange
+    if (offsets && buffer && typeof originalGetMappedRange === 'function') {
+      buffer.getMappedRange = function (offset?: number, size?: number) {
+        const range = originalGetMappedRange.call(this, offset, size)
+        try {
+          const times = new BigUint64Array(range)
+          timer.intervals.clear()
+          for (const [uid, rawOffset] of offsets) {
+            if (typeof rawOffset !== 'number') continue
+            const start = times[rawOffset]
+            const end = times[rawOffset + 1]
+            if (start !== undefined && end !== undefined) {
+              timer.intervals.set(uid, [start, end])
+            }
+          }
+        } finally {
+          buffer.getMappedRange = originalGetMappedRange
+        }
+        return range
+      }
+    }
+    try {
+      return await originalResolve.call(this)
+    } finally {
+      if (buffer && originalGetMappedRange && buffer.getMappedRange !== originalGetMappedRange) {
+        buffer.getMappedRange = originalGetMappedRange
+      }
+    }
+  }
+  wrappedResolve.__pascalIntervalWrapped = true
+  pool._resolveQueries = wrappedResolve
+  const prevRestorePool = timer.restorePool
+  timer.restorePool = () => {
+    prevRestorePool?.()
+    if (pool._resolveQueries === wrappedResolve) {
+      pool._resolveQueries = originalResolve
+    }
+  }
+}
+
 /** One engine draw, including all nested scene/shadow/post render calls. */
 export function beginGpuTimingFrame(renderer: TimedRenderer, submittedAt: number): void {
   if (!installGpuPassTiming(renderer)) return
@@ -174,6 +287,7 @@ export function beginGpuTimingFrame(renderer: TimedRenderer, submittedAt: number
     submittedAt,
     expected: new Set(),
     values: new Map(),
+    intervals: new Map(),
   }
   timer.current = frame
   timer.frames.set(frame.id, frame)
@@ -199,15 +313,22 @@ export function readGpuFrameSamples(from = 0, to = Infinity): GpuFrameSample[] {
 /** Preserve every complete engine frame in a resolve, rather than just its latest Three frame. */
 export function collectGpuFrameSamples(renderer: TimedRenderer): void {
   const timer = timers.get(renderer)
-  const timestamps = renderer.backend?.timestampQueryPool?.render?.timestamps
-  if (!timer || !(timestamps instanceof Map)) return
+  if (!timer) return
+  attachIntervalCapture(timer, renderer)
+  const pool = renderer.backend?.timestampQueryPool?.render
+  const timestamps = pool?.timestamps
+  if (!(timestamps instanceof Map)) return
   for (const [uid, ms] of timestamps) {
     const frame = timer.uidFrames.get(uid)
-    if (frame && Number.isFinite(ms) && ms >= 0) frame.values.set(uid, ms)
+    if (frame && Number.isFinite(ms) && ms >= 0) {
+      frame.values.set(uid, ms)
+      const interval = readInterval(timer, pool, uid)
+      if (interval) frame.intervals.set(uid, interval)
+    }
   }
   for (const frame of timer.frames.values()) {
     if (!frame.expected.size || frame.values.size !== frame.expected.size) {
-      const queued = renderer.backend?.timestampQueryPool?.render?.queryOffsets
+      const queued = pool?.queryOffsets
       if (
         queued &&
         frame !== timer.current &&
@@ -217,17 +338,42 @@ export function collectGpuFrameSamples(renderer: TimedRenderer): void {
       continue
     }
     const passes: GpuPassTimes = { scene: 0, shadow: 0, outline: 0, post: 0 }
+    const bucketIntervals: Record<GpuPass, TimestampInterval[]> = {
+      scene: [],
+      shadow: [],
+      outline: [],
+      post: [],
+    }
+    const hasAllIntervals = frame.intervals.size > 0 && frame.intervals.size === frame.values.size
     for (const [uid, ms] of frame.values) {
-      passes[timer.passes.get(uid)!] += ms
+      const pass = timer.passes.get(uid)!
+      passes[pass] += ms
+      if (hasAllIntervals) {
+        const interval = frame.intervals.get(uid)
+        if (interval) bucketIntervals[pass].push(interval)
+      }
       timer.uidFrames.delete(uid)
       timer.passes.delete(uid)
     }
+    const spans = hasAllIntervals
+      ? {
+          scene: mergeTimestampIntervalsMs(bucketIntervals.scene),
+          shadow: mergeTimestampIntervalsMs(bucketIntervals.shadow),
+          outline: mergeTimestampIntervalsMs(bucketIntervals.outline),
+          post: mergeTimestampIntervalsMs(bucketIntervals.post),
+        }
+      : undefined
+    const spanMs = hasAllIntervals
+      ? mergeTimestampIntervalsMs([...frame.intervals.values()])
+      : undefined
     const sample: GpuFrameSample = {
       id: frame.id,
       submittedAt: frame.submittedAt,
       resolvedAt: performance.now(),
       passes,
       sumMs: GPU_PASSES.reduce((sum, pass) => sum + passes[pass], 0),
+      ...(spans ? { spans } : {}),
+      ...(spanMs !== undefined ? { spanMs } : {}),
       passCount: frame.expected.size,
     }
     timer.sampleIds.add(sample.id)
@@ -244,19 +390,26 @@ const timers = new WeakMap<object, Timer>()
  * nothing, when the backend does not track timestamps.
  */
 export function installGpuPassTiming(renderer: TimedRenderer): boolean {
-  if (timers.has(renderer)) return true
+  const existing = timers.get(renderer)
+  if (existing) {
+    attachIntervalCapture(existing, renderer)
+    return true
+  }
   const inspector = renderer.inspector
   if (renderer.backend?.trackTimestamp !== true || typeof inspector?.beginRender !== 'function')
     return false
   const timer: Timer = {
     passes: new Map(),
     lastFrame: -1,
+    lastFrameSpanMs: null,
+    intervals: new Map(),
     frames: new Map(),
     uidFrames: new Map(),
     sampleIds: new Set(),
   }
   timers.set(renderer, timer)
   if (PERF_OVERLAY_ENABLED) liveTimers.set(renderer, timer)
+  attachIntervalCapture(timer, renderer)
   const originalBegin = inspector.beginRender
   const begin = originalBegin.bind(inspector)
   const backend = renderer.backend
@@ -271,10 +424,12 @@ export function installGpuPassTiming(renderer: TimedRenderer): boolean {
     }
   }
   timer.restore = () => {
+    timer.restorePool?.()
     inspector.beginRender = originalBegin
     if (backend && update) backend.updateTimeStampUID = update
   }
   inspector.beginRender = (uid, scene, camera, target) => {
+    attachIntervalCapture(timer, renderer)
     if (typeof uid === 'string') {
       if (timer.passes.size >= MAX_PENDING) {
         for (const frame of [...timer.frames.values()]) {
@@ -306,12 +461,16 @@ export function installGpuPassTiming(renderer: TimedRenderer): boolean {
 
 /**
  * Per-pass GPU milliseconds of the latest frame in the pool's last resolve, or null when that
- * frame was already read or nothing was resolved. Forgets the uids of every resolved frame.
+ * frame was already read or nothing was resolved. Merges overlapping GPU intervals per pass when
+ * timestamp endpoints are captured, and records the frame's merged active span for `readGpuFrameSpanMs`.
  */
 export function readGpuPassTimes(renderer: TimedRenderer): GpuPassTimes | null {
   const timer = timers.get(renderer)
-  const timestamps = renderer.backend?.timestampQueryPool?.render?.timestamps
-  if (!(timer && timestamps instanceof Map)) return null
+  if (!timer) return null
+  attachIntervalCapture(timer, renderer)
+  const pool = renderer.backend?.timestampQueryPool?.render
+  const timestamps = pool?.timestamps
+  if (!(timestamps instanceof Map)) return null
   let frame = -1
   for (const uid of timestamps.keys()) {
     const match = UID.exec(uid)
@@ -319,16 +478,43 @@ export function readGpuPassTimes(renderer: TimedRenderer): GpuPassTimes | null {
   }
   if (frame <= timer.lastFrame) return null
   timer.lastFrame = frame
-  const times: GpuPassTimes = { scene: 0, shadow: 0, outline: 0, post: 0 }
+  const fallbackSums: GpuPassTimes = { scene: 0, shadow: 0, outline: 0, post: 0 }
+  const bucketIntervals: Record<GpuPass, TimestampInterval[]> = {
+    scene: [],
+    shadow: [],
+    outline: [],
+    post: [],
+  }
+  const allIntervals: TimestampInterval[] = []
+  let anyMissingInterval = false
   for (const [uid, ms] of timestamps) {
     const match = UID.exec(uid)
     if (!match) continue
     const pass = timer.passes.get(uid)
     if (!timer.uidFrames.has(uid)) timer.passes.delete(uid)
     if (Number(match[1]) !== frame || !pass || !(Number.isFinite(ms) && ms >= 0)) continue
-    times[pass] += ms
+    const interval = readInterval(timer, pool, uid)
+    if (interval) {
+      bucketIntervals[pass].push(interval)
+      allIntervals.push(interval)
+    } else {
+      fallbackSums[pass] += ms
+      anyMissingInterval = true
+    }
   }
-  return times
+  timer.lastFrameSpanMs =
+    allIntervals.length > 0 && !anyMissingInterval ? mergeTimestampIntervalsMs(allIntervals) : null
+  return {
+    scene: mergeTimestampIntervalsMs(bucketIntervals.scene) + fallbackSums.scene,
+    shadow: mergeTimestampIntervalsMs(bucketIntervals.shadow) + fallbackSums.shadow,
+    outline: mergeTimestampIntervalsMs(bucketIntervals.outline) + fallbackSums.outline,
+    post: mergeTimestampIntervalsMs(bucketIntervals.post) + fallbackSums.post,
+  }
+}
+
+/** Merged non-overlapping GPU span (ms) of the last frame read by `readGpuPassTimes`, if captured. */
+export function readGpuFrameSpanMs(renderer: TimedRenderer): number | null {
+  return timers.get(renderer)?.lastFrameSpanMs ?? null
 }
 
 /**

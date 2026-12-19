@@ -36,6 +36,7 @@ import type { BufferGeometry, Material, Matrix4, Mesh, Object3D } from 'three'
 /** One batchable mesh of one node. */
 export type BatchEntry = {
   nodeId: string
+  partIndex?: number
   subId?: string
   levelId: string
   /** Stable node/part identity for mutable surface geometry. */
@@ -80,8 +81,8 @@ export type NodeBatchStoreApi = {
   /**
    * Adds a wave of candidates, growing/creating batches as needed, and
    * returns the entries actually joined — the caller draw-hides exactly
-   * those meshes and no others. An EXISTING batch always accepts a matching
-   * entry (a released node must be able to rejoin alone); a NEW batch is
+   * those meshes and no others. An existing batch can accept a single rejoin.
+   * Entries that exceed its allocation budget keep drawing individually. A new batch is
    * only created when the wave brings at least `minEntriesForNewBatch`
    * matching entries — below that, a batch trades plain draws for
    * bookkeeping and wins nothing.
@@ -118,6 +119,6 @@ export type NodeBatchStoreApi = {
 export type GetLevelRoot = (levelId: string) => Object3D | undefined
 
 /** A (level, material) bucket below this many entries is not worth a batch. */
-export const MIN_BATCH_ENTRIES = 3
+export const MIN_BATCH_ENTRIES = 2
 /** Quiet window after the last node change before joins run (walls: 180). */
 export const NODE_BATCH_SETTLE_MS = 180

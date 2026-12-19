@@ -156,6 +156,7 @@ test('changing a built host frame invalidates its children once without a rebuil
       dirtyNodes: new Set([wall.id]),
     })
     buildWall()
+    expect(mesh.userData.wallFrameKey).toBe('0.4:0')
     expect(useScene.getState().dirtyNodes.has(door.id)).toBe(true)
     useScene.setState({ dirtyNodes: new Set([wall.id]) })
     buildWall()

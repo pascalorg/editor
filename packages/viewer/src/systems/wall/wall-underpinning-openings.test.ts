@@ -11,6 +11,7 @@ import {
 } from '@pascal-app/core'
 import * as THREE from 'three'
 import { createStore } from 'zustand/vanilla'
+import { flushAfterViewerFrame } from '../../lib/frame-demand'
 import { clearMaterialCache } from '../../lib/materials'
 import { hasMaterialsForGroups } from '../../lib/pointer-events'
 import { wallsForCapture } from './wall-cutout'
@@ -869,6 +870,12 @@ describe('wall underpinning openings', () => {
       expect(mesh.material).toBe(deleteMat)
 
       clearMaterialCache()
+      expect(disposedActive).toBe(false)
+      flushAfterViewerFrame()
+      expect(disposedActive).toBe(false)
+      cache.update(camera, 2)
+      expect(mesh.material).not.toBe(deleteMat)
+      flushAfterViewerFrame()
       expect(disposedActive).toBe(true)
     } finally {
       trackedDeleteInvisible.dispose = origDispose

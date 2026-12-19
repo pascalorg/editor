@@ -874,19 +874,21 @@ export class RoomMap {
 
   private indexTexel(i: N): N {
     const k = int(i)
-    return this.u.index.load(ivec2(k.mod(this.u.indexW), k.div(this.u.indexW)))
+    return this.u.index
+      .load(ivec2(k.mod(this.u.indexW), k.div(this.u.indexW)))
+      .setUpdateMatrix(false)
   }
 
   /** [liveY, clusterStart, clusterCount, 0] of the level at GPU position `pos`. */
   levelTexel0(pos: N): N {
     const k = int(pos).mul(2)
-    return this.u.levels.load(ivec2(k.mod(LEVEL_W), k.div(LEVEL_W)))
+    return this.u.levels.load(ivec2(k.mod(LEVEL_W), k.div(LEVEL_W))).setUpdateMatrix(false)
   }
 
   /** [0, 0, offset, flags] of the level at GPU position `pos`. */
   levelTexel1(pos: N): N {
     const k = int(pos).mul(2).add(1)
-    return this.u.levels.load(ivec2(k.mod(LEVEL_W), k.div(LEVEL_W)))
+    return this.u.levels.load(ivec2(k.mod(LEVEL_W), k.div(LEVEL_W))).setUpdateMatrix(false)
   }
 
   /** Room index (−1 outside) at a world-space position (live heights). */
@@ -970,7 +972,7 @@ export class RoomMap {
                     a.mod(u.atlasTilesW).mul(TILE).add(cell.x),
                     a.div(u.atlasTilesW).mul(TILE).add(cell.y),
                   )
-                  const texel = u.atlas.load(at)
+                  const texel = u.atlas.load(at).setUpdateMatrix(false)
                   const id = int(round(texel.x.mul(255))).add(int(round(texel.y.mul(255))).mul(256))
                   room.assign(id.sub(1))
                 })

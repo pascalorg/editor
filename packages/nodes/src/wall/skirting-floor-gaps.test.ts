@@ -1,5 +1,8 @@
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
+import * as core from '@pascal-app/core'
 import { type AnyNode, FloorOpeningNode, WallNode } from '@pascal-app/core'
+import { SceneDocument } from '@pascal-app/core/document'
+import { familyVersionFields } from '@pascal-app/core/scene-migrations'
 import { skirtingFloorOpeningRanges } from './skirting-floor-gaps'
 
 const wall = WallNode.parse({
@@ -52,4 +55,34 @@ test('an opening on another level, drawn on a ceiling, or clear of the face leav
     Object.fromEntries([wall, node].map((n) => [n.id, n])) as Record<string, AnyNode>
   for (const node of [elsewhere, ceiling, clear])
     expect(skirtingFloorOpeningRanges(wall, 'a', only(node as AnyNode))).toEqual([])
+})
+
+test('one opening query serves both faces across 267 walls of an immutable scene', () => {
+  const scene = new SceneDocument({
+    ...familyVersionFields(),
+    nodes: nodes(),
+    rootNodeIds: [],
+    collections: {},
+    materials: {},
+    installedPlugins: [],
+  })
+  const snapshot = scene.view().nodes
+  const query = spyOn(core, 'queryNodes')
+  try {
+    for (let i = 0; i < 267; i++) {
+      const current = { ...wall, id: `wall_${i}` as const }
+      expect(skirtingFloorOpeningRanges(current, 'a', snapshot)).toHaveLength(1)
+      expect(skirtingFloorOpeningRanges(current, 'b', snapshot)).toHaveLength(0)
+    }
+    expect(query).toHaveBeenCalledTimes(1)
+  } finally {
+    query.mockRestore()
+  }
+})
+
+test('in-place edits to detached records invalidate the opening selection', () => {
+  const detached = nodes()
+  expect(skirtingFloorOpeningRanges(wall, 'a', detached)).toHaveLength(1)
+  delete detached[opening.id]
+  expect(skirtingFloorOpeningRanges(wall, 'a', detached)).toEqual([])
 })

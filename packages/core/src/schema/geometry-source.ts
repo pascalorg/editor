@@ -172,6 +172,16 @@ export const GeometryArtifactManifest = z.object({
   cutout: z.boolean().default(false),
   collider: z.boolean().default(false),
   shape: GeometryShape.optional(),
+  /** Visible mesh instances after compiler merging. Older artifacts have no mesh counts. */
+  stats: z
+    .object({
+      meshes: z.number().int().nonnegative(),
+      emissiveMeshes: z.number().int().nonnegative(),
+      transparentMeshes: z.number().int().nonnegative(),
+      animatedMeshes: z.number().int().nonnegative(),
+      distinctMaterials: z.number().int().nonnegative(),
+    })
+    .optional(),
   triangles: z.number().int().nonnegative(),
   /**
    * Built for a room's floor or a wall face: the share of it (less its holes) the build covers,

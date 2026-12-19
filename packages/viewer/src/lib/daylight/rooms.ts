@@ -21,6 +21,7 @@ import {
 } from 'three'
 import {
   abs,
+  cameraPosition,
   clamp,
   dot,
   Fn,
@@ -30,9 +31,12 @@ import {
   ivec2,
   Loop,
   max,
+  mix,
   normalize,
   normalWorld,
   positionWorld,
+  pow,
+  reflect,
   renderGroup,
   select,
   smoothstep,
@@ -40,6 +44,7 @@ import {
   vec3,
   vec4,
 } from 'three/tsl'
+import { MeshBVH } from 'three-mesh-bvh'
 import {
   type RoomSnapshotOptions,
   reuseRoomInputRevisions,
@@ -52,6 +57,8 @@ import {
   documentWallBlocks,
   documentWallFootprints,
 } from './document-walls'
+import type { VerticalOpening } from './room-capture-bounds'
+import { RoomGIGrid, roomGridBounds } from './room-gi-grid'
 import { CELL, type MapLevel, type MapWalls, RoomMap, TILE, type TileCells } from './room-map'
 import { bumpDaylightTextureRevision, lookupTexture } from './runtime'
 
@@ -76,10 +83,29 @@ import { bumpDaylightTextureRevision, lookupTexture } from './runtime'
  */
 
 type N = any
+/** Texels per room header: h0 [enclosed, lampStart, lampCount, portalStart], h1 [portalCount, dayBounce.rgb], h2 [coverY, roof, level, skyVisibility], h3 [lampBounce.rgb, ceilingY], h4/h5 [grid min/size]. */
+export const ROOM_HEADER_STRIDE = 6
 /** Texels per portal: [center, halfW] [normal, halfH] [radiance, neighbour] [floorY, mainLamp, gain, kind]. */
 const PSTRIDE = 4
 /** Target average lamp irradiance of a room at night (same units as the ~1.5 sky irradiance of day). */
 const LAMP_E_TARGET = 1.1
+/**
+ * Share of a room's lit-lamp split-flux energy distributed as room-wide indirect inter-reflection
+ * (`h3.rgb`), soft-capped at `LAMP_BOUNCE_MAX` so multi-lamp rooms never wash out twilight contrast.
+ */
+const LAMP_BOUNCE_RHO = 0.45
+const LAMP_BOUNCE_SHARE = 0.14
+const LAMP_BOUNCE_MAX = 0.22
+/**
+ * Enclosed rooms whose split-flux daylight irradiance falls below this (≈ blind rooms and deep
+ * basements with negligible glazing; a standard 4×4 m bedroom with one window sits around 0.12–0.20)
+ * turn their default lamps on even by day.
+ */
+export const DARK_ROOM_DAY_E = 0.06
+/** Glazing-to-floor ratio at which an enclosed room reaches full indoor sky visibility (1.0). */
+const FULL_SKY_GLAZING_RATIO = 0.12
+/** Minimum non-zero sky visibility for a room that does have at least one exterior daylight portal. */
+const MIN_DAYLIT_SKY_VISIBILITY = 0.25
 /** Lamps have a size (shade/diffuser): never evaluate the inverse square closer than ~0.8 m. */
 const LAMP_MIN_D2 = 0.64
 const DATA_W = 256
@@ -128,12 +154,13 @@ export type RoomOpeningRoot = { object: Object3D; kind: 'window' | 'door'; id: s
 
 /** What the room system needs from a scene (live parametric or baked artifact). */
 export type RoomSceneInput = {
+  verticalOpenings?: VerticalOpening[]
   bounds: Box3
   /** Every level: assembled (not exploded) world Y of its floor and its building's index. */
   levels: MapLevel[]
   zones: RoomZone[]
   /** Ceilings, roofs and slabs (enclosure rays) with their kind. */
-  covers: { object: Object3D; kind: 'ceiling' | 'roof' | 'slab' }[]
+  covers: { object: Object3D; kind: 'ceiling' | 'roof' | 'slab'; levelIndex?: number }[]
   /**
    * Wall meshes only (openings and their parts excluded), each with its level: walkable-opening
    * rays test them, and their footprints keep rooms from reaching past a wall's far face.
@@ -141,6 +168,10 @@ export type RoomSceneInput = {
   walls: { object: Object3D; levelIndex: number }[]
   /** Graph-backed walls; baked artifacts retain the mesh inputs above. */
   documentWalls?: DocumentRoomWall[]
+  /** Glazing admits light but remains solid in the room map and doorway tests. */
+  glazedWalls?: (Pick<DocumentRoomWall, 'wall' | 'levelIndex' | 'frame' | 'bottom' | 'top'> & {
+    openings: { t0: number; t1: number }[]
+  })[]
   openings: RoomOpeningRoot[]
   lamps: RoomLamp[]
   /** Whether rooms without lamps of their own get their virtual ceiling lamp lit. */
@@ -184,6 +215,7 @@ type OpeningSamples = {
 }
 
 type Room = {
+  bounds: Box3
   zone: RoomZone
   levelIndex: number
   enclosed: boolean
@@ -198,8 +230,47 @@ type Room = {
   /** Average irradiance from lamps at full level (after the soft cap), and from daylight. */
   lampE: number
   dayE: number
+  /**
+   * 0…1 multiplier on `indoorEnv` sky IBL: 0 for completely blind enclosed rooms (zero exterior
+   * daylight portals in their open-plan group), proportional to glazing ratio for daylit rooms,
+   * and 1 for open-air rooms. Written into header slot `h2.w`.
+   */
+  skyVisibility: number
   lamps: RoomLamp[]
   portals: Portal[]
+}
+
+// A compatible replacement keeps atlas slots, capture origins and grid coordinates stable.
+function sameCaptureLayout(before: Room[], after: Room[]) {
+  return (
+    before.length === after.length &&
+    after.every((room, i) => {
+      const old = before[i]!
+      return (
+        old.zone.id === room.zone.id &&
+        old.enclosed === room.enclosed &&
+        old.levelIndex === room.levelIndex &&
+        old.bounds.equals(room.bounds) &&
+        old.centroid.equals(room.centroid)
+      )
+    })
+  )
+}
+
+function exteriorLampRange(lamp: RoomLamp): number {
+  return Math.max(6, lamp.range)
+}
+
+function lampKey(lamp: RoomLamp) {
+  return JSON.stringify([
+    lamp.position,
+    lamp.color.toArray(),
+    lamp.intensity,
+    lamp.range,
+    lamp.on,
+    lamp.spot,
+    lamp.candela,
+  ])
 }
 
 export type SkySampler = (outward: Vector3) => Color
@@ -315,6 +386,7 @@ function documentWallWorldBox(wall: DocumentRoomWall): Box3 {
 }
 
 export class RoomLighting {
+  readonly gi = new RoomGIGrid(8)
   rooms: Room[] = []
   /** Lamps outside every room (lanterns, garden lights), lit analytically on outside surfaces. */
   exteriorLamps: RoomLamp[] = []
@@ -325,6 +397,13 @@ export class RoomLighting {
   readonly map = new RoomMap()
   private data = new Float32Array(4)
   private lampTexel = new Map<RoomLamp, number>()
+  private lampRooms = new Map<RoomLamp, number[]>()
+  private lastSky: [SkySampler, Vector3, Color, number] | null = null
+  /** Incremented whenever room daylight or portal visibility changes (for per-room lamp defaults). */
+  skyVersion = 0
+  get verticalOpenings() {
+    return this.builtInput?.verticalOpenings
+  }
   private builtInput?: RoomSceneInput
   private roomCache = new Map<string, CachedRoomEntry>()
   private openingTiles = new Map<string, CachedOpeningTile>()
@@ -342,7 +421,6 @@ export class RoomLighting {
   recomputedOpeningPairs = 0
   reusedGlassPortals = 0
   recomputedGlassPortals = 0
-  private lastSky: Parameters<RoomLighting['updateSky']> | null = null
   private doorOpenness: ((doorId: string) => number) | null = null
 
   // ---- runtime controls (the enhanced viewer's daylight preset) -------------------------------
@@ -380,6 +458,15 @@ export class RoomLighting {
     data: lookupTexture(emptyTexture()) as N,
   }
 
+  // Direct lighting edits invalidate reflections immediately. Probe publications
+  // have their own blend and can share a capture until the tile settles.
+  lightingRevision = 0
+
+  /** Texture upload version, including GI publication and resets. */
+  get dataVersion(): number {
+    return (this.u.data.value as DataTexture).version
+  }
+
   private footprints = new Map<number, number[]>()
   rebuiltFootprints = 0
 
@@ -390,10 +477,14 @@ export class RoomLighting {
     next.map.textureLimit = this.map.textureLimit
     next.map.warnedOverflow = this.map.warnedOverflow
     const previous = this
+    const geometryChanges = new Set<number>()
     const steps = (function* () {
       try {
         snapshot ??= yield* snapshotRoomInputSteps(input, options.restOpening)
         yield* next.buildSteps(snapshot.input, previous)
+        if (previous.builtInput && sameCaptureLayout(previous.rooms, next.rooms)) {
+          yield* next.changedCaptureGeometry(previous.builtInput, snapshot.input, geometryChanges)
+        }
       } finally {
         snapshot?.dispose()
         snapshot = undefined
@@ -402,6 +493,10 @@ export class RoomLighting {
     let status: 'running' | 'ready' | 'committed' | 'cancelled' = 'running'
     return {
       next,
+      // Once the last live root has been copied, every remaining step reads the private scene.
+      get needsLevelPose() {
+        return !snapshot && status === 'running'
+      },
       advance: (budget = 4) => {
         if (status !== 'running') return status === 'ready'
         const start = performance.now()
@@ -427,12 +522,83 @@ export class RoomLighting {
         status = 'committed'
         // Apply current switches before transferring textures and sampling the sky once.
         if (this.doorOpenness) next.updateDoors(this.doorOpenness)
-        this.adopt(next)
+        return this.adopt(next, geometryChanges)
       },
     }
   }
 
-  private adopt(next: RoomLighting) {
+  // Snapshot revisions cover the actual meshes, including apertures that changed
+  // shape without changing their analytical light transfer. Diff them off-frame.
+  private *changedCaptureGeometry(
+    before: RoomSceneInput,
+    after: RoomSceneInput,
+    affected: Set<number>,
+  ) {
+    if (JSON.stringify(before.verticalOpenings) !== JSON.stringify(after.verticalOpenings))
+      for (let i = 0; i < this.rooms.length; i++) affected.add(i)
+    const roots = (input: RoomSceneInput) => [...input.walls, ...input.covers, ...input.openings]
+    const previous = new Map(
+      roots(before).map(({ object }) => [object.userData.roomSourceId, object]),
+    )
+    const bounds = new Box3()
+    const touch = (object: Object3D) => {
+      bounds.setFromObject(object).expandByScalar(0.35)
+      this.rooms.forEach((room, i) => {
+        if (room.bounds.intersectsBox(bounds)) affected.add(i)
+      })
+    }
+    for (const { object } of roots(after)) {
+      const id = object.userData.roomSourceId
+      const old = previous.get(id)
+      if (!old || old.userData.roomRevision !== object.userData.roomRevision) {
+        if (old) touch(old)
+        touch(object)
+      }
+      previous.delete(id)
+      yield
+    }
+    for (const old of previous.values()) {
+      touch(old)
+      yield
+    }
+  }
+
+  private adopt(next: RoomLighting, geometryChanges: Set<number>) {
+    const previousRooms = this.rooms
+    const affected = sameCaptureLayout(previousRooms, next.rooms) ? geometryChanges : null
+    if (affected) {
+      next.rooms.forEach((room, i) => {
+        const old = previousRooms[i]!
+        if (
+          this.roomCache.get(room.zone.id) !== next.roomCache.get(room.zone.id) ||
+          JSON.stringify(old.portals) !== JSON.stringify(room.portals) ||
+          old.skyVisibility !== room.skyVisibility ||
+          JSON.stringify(old.lamps.map(lampKey)) !== JSON.stringify(room.lamps.map(lampKey))
+        ) {
+          affected.add(i)
+        }
+        // Keep displaying the last complete tile while the replacement is baking.
+        const slot = (i * ROOM_HEADER_STRIDE + 5) * 4 + 3
+        next.data[slot] = this.data[slot]!
+      })
+      // Count identical overlapping fixtures, so removing one still changes the lighting.
+      const exteriorChanges = new Map<string, { lamp: RoomLamp; count: number }>()
+      const countLamp = (lamp: RoomLamp, delta: number) => {
+        const key = lampKey(lamp)
+        const entry = exteriorChanges.get(key)
+        if (entry) entry.count += delta
+        else exteriorChanges.set(key, { lamp, count: delta })
+      }
+      for (const lamp of this.exteriorLamps) countLamp(lamp, -1)
+      for (const lamp of next.exteriorLamps) countLamp(lamp, 1)
+      for (const { lamp, count } of exteriorChanges.values()) {
+        if (count !== 0) next.addLampRooms(lamp, affected)
+      }
+      const newNeighbors = new Set(affected)
+      this.includeNeighbors(affected)
+      next.includeNeighbors(newNeighbors)
+      for (const index of newNeighbors) affected.add(index)
+    }
     this.builtInput = next.builtInput
     this.footprints = next.footprints
     this.rebuiltFootprints = next.rebuiltFootprints
@@ -460,6 +626,10 @@ export class RoomLighting {
     this.portalBase = next.portalBase
     this.activeBase = next.activeBase
     this.data = next.data
+    if (!affected) this.gi.reset()
+    this.lampRooms = next.lampRooms
+    this.lightingRevision++
+    this.skyVersion++
     this.lampTexel = next.lampTexel
     this.map.adopt(next.map)
     for (const key of Object.keys(this.u) as (keyof typeof this.u)[]) {
@@ -467,8 +637,37 @@ export class RoomLighting {
       this.u[key].value = next.u[key].value
       if (old instanceof DataTexture) old.dispose()
     }
-    if (this.lastSky) this.updateSky(...this.lastSky)
+    if (this.lastSky) this.updateSky(...this.lastSky, affected ?? undefined)
+    else if (affected) this.resetGI(affected)
     if (this === daylightRooms) bumpDaylightTextureRevision()
+    return affected
+  }
+
+  private addLampRooms(lamp: RoomLamp, affected: Set<number>) {
+    const group = this.lampRooms.get(lamp)
+    if (group) for (const index of group) affected.add(index)
+    else {
+      const range = exteriorLampRange(lamp)
+      this.rooms.forEach((room, index) => {
+        if (room.bounds.distanceToPoint(lamp.position) <= range) affected.add(index)
+      })
+    }
+  }
+
+  private includeNeighbors(affected: Set<number>) {
+    const changed = new Set(affected)
+    // Open-plan members share bounce and can have their own doorways.
+    const groups = new Set([...changed].map((i) => this.rooms[i]?.zone.group).filter(Boolean))
+    this.rooms.forEach((room, i) => {
+      if (room.zone.group && groups.has(room.zone.group)) {
+        changed.add(i)
+        affected.add(i)
+      }
+    })
+    for (const { a, b } of this.openings) {
+      if (changed.has(a) && b >= 0) affected.add(b)
+      if (changed.has(b) && a >= 0) affected.add(a)
+    }
   }
 
   dispose() {
@@ -512,6 +711,7 @@ export class RoomLighting {
     this.doorOrder = []
     this.glassCache = new Map()
     this.reusedRooms = this.reusedOpeningTiles = this.testedOpeningTiles = 0
+    this.gi.reset()
     this.reusedOpeningPairs = this.recomputedOpeningPairs = 0
     this.reusedGlassPortals = this.recomputedGlassPortals = 0
     this.rooms = []
@@ -519,26 +719,24 @@ export class RoomLighting {
     this.portals = []
     this.openings = []
     this.lampTexel.clear()
+    this.lampRooms.clear()
     this.levels = input.levels.length ? input.levels : [{ y: 0, building: 0 }]
 
     // ---- rooms ---------------------------------------------------------------------------
     const raycaster = new Raycaster()
     input.configureRaycaster?.(raycaster)
-    const coverKind = new Map<Object3D, string>()
-    for (const c of input.covers) c.object.traverse((o) => coverKind.set(o, c.kind))
-    const kindOf = (o: Object3D) => {
-      for (let x: Object3D | null = o; x; x = x.parent) {
-        const k = coverKind.get(x)
-        if (k) return k
-      }
-      return ''
+    const surfaces = new Map<Object3D, RoomSceneInput['covers'][number]>()
+    for (const cover of input.covers) cover.object.traverse((o) => surfaces.set(o, cover))
+    const owner = (mesh: Object3D) => {
+      const index = surfaces.get(mesh)!.levelIndex
+      return index === undefined ? undefined : this.levels[index]?.building
     }
     const coverGrid = new MeshGrid()
     const changedCoverBoxes = yield* coverGrid.build(
       input.covers.map((c) => c.object),
       previous?.coverGridBoxes,
       this.coverGridBoxes,
-      kindOf,
+      (mesh) => `${surfaces.get(mesh)!.kind}:${owner(mesh)}`,
     )
     const canFastReuseRooms = !!previous && changedCoverBoxes.length <= 64
     // Level order inside each building (for the ceiling fallback) before the map is built.
@@ -553,12 +751,13 @@ export class RoomLighting {
     for (const zone of input.zones) {
       yield
       const levelIndex = MathUtils.clamp(zone.levelIndex, 0, this.levels.length - 1)
-      const floorY = this.levels[levelIndex]!.y
+      const { y: floorY, building } = this.levels[levelIndex]!
       const nextY = above[levelIndex]! >= 0 ? this.levels[above[levelIndex]!]!.y : undefined
       const cached = previous?.roomCache.get(zone.id)
       if (
         canFastReuseRooms &&
         cached &&
+        previous.levels[levelIndex]?.building === building &&
         cached.floorY === floorY &&
         cached.nextY === nextY &&
         sameZoneInput(cached.zone, zone)
@@ -567,17 +766,9 @@ export class RoomLighting {
         const cx = cached.centroidX
         const cz = cached.centroidZ
         const minY = floorY + 1.2
-        const maxY = floorY + 31.2
         for (let i = 0; i < changedCoverBoxes.length; i++) {
           const b = changedCoverBoxes[i]!
-          if (
-            b.min.x <= cx &&
-            b.max.x >= cx &&
-            b.min.z <= cz &&
-            b.max.z >= cz &&
-            b.max.y >= minY &&
-            b.min.y <= maxY
-          ) {
+          if (b.min.x <= cx && b.max.x >= cx && b.min.z <= cz && b.max.z >= cz && b.max.y >= minY) {
             coverChanged = true
             break
           }
@@ -599,14 +790,18 @@ export class RoomLighting {
       // Enclosed = a cover overhead (ceiling / roof / slab above) AND closed in on the sides.
       // Open terraces, and rooms left open on a side, get sky light under their cover, never a
       // sealed interior's virtual lamp — `open` carries the side state (core `isOpenAirRoom`).
-      raycaster.set(new Vector3(c.x, floorY + 1.2, c.y), new Vector3(0, 1, 0))
-      raycaster.far = 30
-      const covers = coverGrid.near(c.x, c.y, c.x, c.y, floorY + 1.2, floorY + 31.2)
+      const startY = floorY + 1.2
+      raycaster.set(new Vector3(c.x, startY, c.y), new Vector3(0, 1, 0))
+      raycaster.far = Math.max(0, coverGrid.top - startY + 0.01)
+      const covers = coverGrid.near(c.x, c.y, c.x, c.y, startY).filter((mesh) => {
+        const ownerBuilding = owner(mesh)
+        return ownerBuilding === undefined || ownerBuilding === building
+      })
       const key = JSON.stringify([
         zone,
         floorY,
         nextY,
-        covers.map((mesh) => [mesh.userData.roomRevision ?? mesh.uuid, kindOf(mesh)]),
+        covers.map((mesh) => [mesh.userData.roomRevision ?? mesh.uuid, surfaces.get(mesh)!.kind]),
       ])
       if (cached?.key === key) {
         this.rooms.push({ ...cached.room, zone, lamps: [], portals: [] })
@@ -614,15 +809,17 @@ export class RoomLighting {
         this.reusedRooms++
         continue
       }
-      const hits = yield* intersectGeometrySteps(raycaster, covers)
-      const hit = hits[0]
-      const top = hits[hits.length - 1]
-      const topKind = top ? kindOf(top.object) : ''
-      const ceilingY = hit ? hit.point.y : nextY !== undefined ? nextY : floorY + 2.7
+      const extent = covers.length
+        ? yield* coverExtentSteps(raycaster, covers, coverGrid)
+        : undefined
+      const top = extent?.top
+      const topKind = top && surfaces.get(top.object)?.kind
+      const ceilingY = extent?.ceilingY ?? nextY ?? floorY + 2.7
       const room: Room = {
+        bounds: roomGridBounds(zone.polygon, floorY, ceilingY),
         zone,
         levelIndex,
-        enclosed: !!hit && !zone.open,
+        enclosed: !!extent && !zone.open,
         area,
         centroid: new Vector3(c.x, floorY, c.y),
         ceilingY,
@@ -632,6 +829,7 @@ export class RoomLighting {
           2 * Math.max(area, 2) + polygonPerimeter(zone.polygon) * Math.max(2.2, ceilingY - floorY),
         lampE: 0,
         dayE: 0,
+        skyVisibility: 0,
         lamps: [],
         portals: [],
       }
@@ -714,9 +912,35 @@ export class RoomLighting {
       const scaled =
         raw > 0 ? lamps.map((l) => ({ ...l, intensity: l.intensity * (soft / raw) })) : lamps
       for (const room of members) {
+        const roomIndex = this.rooms.indexOf(room)
         room.lamps = scaled
         room.lampE = soft
+        for (const l of scaled) {
+          const list = this.lampRooms.get(l)
+          if (list) list.push(roomIndex)
+          else this.lampRooms.set(l, [roomIndex])
+        }
       }
+    }
+
+    // Signed one-based room index encodes the inward normal. Zero means no sky.
+    const probe = new Vector3()
+    const facingRoom = (center: Vector3, n: Vector3) => {
+      const a = this.roomAt(probe.copy(center).addScaledVector(n, 0.45))
+      const b = this.roomAt(probe.copy(center).addScaledVector(n, -0.45))
+      const insideA = this.rooms[a]?.enclosed
+      const insideB = this.rooms[b]?.enclosed
+      if (insideA && !insideB) return a + 1
+      if (insideB && !insideA) return -(b + 1)
+      return 0
+    }
+    const addGlass = (side: number, center: Vector3, n: Vector3, width: number, height: number) => {
+      if (!side || width * height < 0.08) return
+      const room = Math.abs(side) - 1
+      const normal = side > 0 ? n : n.clone().negate()
+      const p: Portal = { center, normal, width, height, room, kind: 0, neighbor: -1, gain: 1 }
+      this.rooms[room]!.portals.push(p)
+      this.portals.push(p)
     }
 
     // ---- window portals (glass of windows and glazed doors) ---------------------------------
@@ -772,31 +996,7 @@ export class RoomLighting {
       }
       if (!extracted) continue
       const { center, normal: n, width, height } = extracted
-      const a = this.roomAt(center.clone().addScaledVector(n, 0.45))
-      const bRoom = this.roomAt(center.clone().addScaledVector(n, -0.45))
-      const add = (room: number, normal: Vector3) => {
-        const r = this.rooms[room]
-        if (!r?.enclosed) return
-        const p: Portal = {
-          center: center.clone(),
-          normal,
-          width,
-          height,
-          room,
-          kind: 0,
-          neighbor: -1,
-          gain: 1,
-        }
-        r.portals.push(p)
-        this.portals.push(p)
-      }
-      if (a >= 0 && bRoom < 0) add(a, n.clone())
-      else if (bRoom >= 0 && a < 0) add(bRoom, n.clone().negate())
-      else if (a >= 0 && bRoom >= 0 && a !== bRoom) {
-        // Interior glazing: borrow light from an unenclosed neighbour only.
-        if (!this.rooms[bRoom]!.enclosed) add(a, n.clone())
-        else if (!this.rooms[a]!.enclosed) add(bRoom, n.clone().negate())
-      }
+      addGlass(facingRoom(center, n), center, n, width, height)
     }
 
     // ---- opening portals ---------------------------------------------------------------------
@@ -844,10 +1044,83 @@ export class RoomLighting {
       else if (!B) addOpening(op.a, op.normal.clone().negate(), op, 2, -1)
     }
 
+    // Split a long facade at room boundaries. Hosted windows and doors already
+    // own their spans and must not be counted again as a full-height pane.
+    for (const wall of input.glazedWalls ?? []) {
+      yield
+      const [x, z, yaw] = wall.frame
+      const world = new Matrix4().makeRotationY(yaw).setPosition(x, 0, z)
+      const bottom = Math.max(wall.bottom, this.levels[wall.levelIndex]!.y)
+      const height = Math.min(...wall.top) - bottom
+      if (height <= 0) continue
+      const endpoint = ([u, v]: [number, number]) =>
+        new Vector3(u, 0, v).applyMatrix4(world).setY(bottom + height / 2)
+      const start = endpoint(wall.wall.start)
+      const end = endpoint(wall.wall.end)
+      const width = start.distanceTo(end)
+      const n = new Vector3(start.z - end.z, 0, end.x - start.x).normalize()
+      const count = Math.max(1, Math.ceil(width / (4 * CELL)))
+      const sample = new Vector3()
+      let run = 0
+      let side = 0
+      for (let i = 0; i <= count; i++) {
+        const t = (i + 0.5) / count
+        const cut = wall.openings.some(({ t0, t1 }) => t >= t0 && t <= t1)
+        const next = i === count || cut ? 0 : facingRoom(sample.lerpVectors(start, end, t), n)
+        if (next === side) continue
+        if (side) {
+          const center = start.clone().lerp(end, (run + i) / (2 * count))
+          addGlass(side, center, n, (width * (i - run)) / count, height)
+        }
+        run = i
+        side = next
+      }
+    }
+
+    this.computeSkyVisibility()
     yield
     this.allocateData()
     if (this.lastSky) this.updateSky(...this.lastSky)
+    else this.skyVersion++
     if (this === daylightRooms) bumpDaylightTextureRevision()
+  }
+
+  /**
+   * Compute per-room `skyVisibility` (0…1) from exterior daylight portals pooled over each
+   * open-plan group. Completely blind enclosed rooms (0 exterior daylight portals) get exact 0.
+   */
+  private computeSkyVisibility() {
+    const groupExtArea = new Map<string, number>()
+    const groupArea = new Map<string, number>()
+    for (const r of this.rooms) {
+      const key = r.zone.group ?? r.zone.id
+      let extArea = 0
+      for (const p of r.portals) {
+        if (p.kind === 1) continue
+        extArea += p.width * p.height * (p.kind === 2 ? p.gain : 1)
+      }
+      groupExtArea.set(key, (groupExtArea.get(key) ?? 0) + extArea)
+      groupArea.set(key, (groupArea.get(key) ?? 0) + r.area)
+    }
+    for (const r of this.rooms) {
+      if (!r.enclosed) {
+        r.skyVisibility = 1
+        continue
+      }
+      const key = r.zone.group ?? r.zone.id
+      const extArea = groupExtArea.get(key) ?? 0
+      if (extArea <= 1e-4) {
+        r.skyVisibility = 0
+        continue
+      }
+      const floorArea = Math.max(groupArea.get(key) ?? r.area, 4)
+      const glazingRatio = extArea / floorArea
+      r.skyVisibility = MathUtils.clamp(
+        glazingRatio / FULL_SKY_GLAZING_RATIO,
+        MIN_DAYLIT_SKY_VISIBILITY,
+        1,
+      )
+    }
   }
 
   /** CPU-side room lookup in assembled space (same rule as the shader, without the normal offset). */
@@ -942,6 +1215,39 @@ export class RoomLighting {
   }
 
   /**
+   * Brightest lit overhead lamp near `cameraPos` inside an enclosed room (for an optional soft
+   * shadow-casting hero accent light that grounds furniture, stools, and vehicles under lamplight).
+   */
+  heroShadowLamp(
+    room: number,
+    cameraPos: Vector3,
+  ): { position: Vector3; color: Color; range: number; floorY: number } | null {
+    const r = this.rooms[room]
+    if (!r?.enclosed) return null
+    const floorY = this.levels[r.levelIndex]?.y ?? 0
+    let best: RoomLamp | null = null
+    let bestScore = -1
+    for (const l of r.lamps) {
+      if (!l.on || l.intensity <= 0) continue
+      // Overhead ceiling fixtures only (>= 2.0 m above floor), never low floor lamps.
+      if (l.position.y < floorY + 2.0) continue
+      const dist = l.position.distanceTo(cameraPos)
+      const score = l.intensity / Math.max(dist, 3.0)
+      if (score > bestScore) {
+        bestScore = score
+        best = l
+      }
+    }
+    if (!best) return null
+    return {
+      position: best.position,
+      color: best.color,
+      range: Math.max(8, Math.min(best.range, 16)),
+      floorY,
+    }
+  }
+
+  /**
    * Live level presentation, per level: explode offset (live world Y − assembled), whether it is
    * shown, and whether it is the selected level of a cutaway (solo / levels above hidden). A shown
    * level is focused — its rooms open from above — when selected so, or when every level over it
@@ -973,20 +1279,23 @@ export class RoomLighting {
     if (this === daylightRooms) bumpDaylightTextureRevision()
   }
 
-  /** Lamp switches changed: rewrite lamp texels (+ the light carried through openings). */
-  setLampStates(isOn: (lamp: RoomLamp) => boolean): boolean {
+  /** Lamp switches changed: rewrite lamp texels (+ room lamp bounce + the light carried through openings). */
+  setLampStates(isOn: (lamp: RoomLamp) => boolean, affected = new Set<number>()): boolean {
     let dirty = false
     for (const l of this.lampTexel.keys()) {
       const on = isOn(l)
       if (on === l.on) continue
       l.on = on
       this.writeLamp(l)
+      this.addLampRooms(l, affected)
       dirty = true
     }
     if (dirty) {
+      this.writeLampBounce()
       this.writeInteriorPortals()
       this.writeActiveLists()
-      this.markData()
+      this.includeNeighbors(affected)
+      this.markData(affected)
     }
     return dirty
   }
@@ -996,7 +1305,7 @@ export class RoomLighting {
     this.doorOpenness = openness
   }
 
-  updateDoors(openness: ((doorId: string) => number) | null) {
+  updateDoors(openness: ((doorId: string) => number) | null, affected = new Set<number>()) {
     this.doorOpenness = openness
     let dirty = false
     this.portals.forEach((p, k) => {
@@ -1004,15 +1313,46 @@ export class RoomLighting {
       const open = MathUtils.clamp(openness ? openness(p.doorId) : 1, 0, 1)
       const gain = p.kind === 1 ? Math.max(0.06, open) : open
       if (Math.abs(gain - p.gain) < 0.01) return
+      affected.add(p.room)
       p.gain = gain
       this.data[(this.portalBase + k * PSTRIDE + 3) * 4 + 2] = gain
       dirty = true
     })
     if (dirty) {
+      this.computeSkyVisibility()
+      this.rooms.forEach((r, i) => {
+        this.data[(i * ROOM_HEADER_STRIDE + 2) * 4 + 3] = r.skyVisibility
+      })
       this.writeActiveLists()
-      this.markData()
-      if (this.lastSky) this.updateSky(...this.lastSky) // exterior doors feed the bounce too
+      this.includeNeighbors(affected)
+      if (this.lastSky) this.updateSky(...this.lastSky, affected)
+      else this.markData(affected) // exterior doors feed the bounce too
     }
+  }
+
+  /** Whether an enclosed room receives too little daylight to stand unlit by day. */
+  isRoomDark(room: number): boolean {
+    const r = this.rooms[room]
+    return !!r?.enclosed && r.dayE < DARK_ROOM_DAY_E
+  }
+
+  /** Whether a room lamp sits inside a dark enclosed room (all of its group rooms are dark). */
+  isLampInDarkRoom(lamp: RoomLamp): boolean {
+    const rooms = this.lampRooms.get(lamp)
+    if (!rooms?.length) return false
+    return rooms.every((ri) => this.isRoomDark(ri))
+  }
+
+  /** Feed lamp keys belonging to enclosed rooms whose daylight is below `DARK_ROOM_DAY_E`. */
+  darkRoomLampKeys(): Set<string> {
+    const keys = new Set<string>()
+    for (const [lamp, rooms] of this.lampRooms) {
+      if (!lamp.itemId) continue
+      if (rooms.length > 0 && rooms.every((ri) => this.isRoomDark(ri))) {
+        keys.add(lamp.itemId)
+      }
+    }
+    return keys
   }
 
   /** 0…1: share of the room's lamp power currently lit. */
@@ -1029,6 +1369,14 @@ export class RoomLighting {
   }
 
   /**
+   * Matches the shader's enclosed `skyScale` (`rooms.ts` `lightingNode`): sealed rooms use
+   * `skyVisibility` (0 when blind); rooms with portals dim smoothly across `0.85 → 1.0`.
+   */
+  private skyEnclosureScale(room: { skyVisibility: number; portals: readonly unknown[] }): number {
+    return room.portals.length > 0 ? 0.85 + 0.15 * room.skyVisibility : room.skyVisibility
+  }
+
+  /**
    * Analytic light meter: the average irradiance a camera standing in `room` would see —
    * daylight (portals + bounce, scaled like the shader's gains) + lamps + leftover sky IBL.
    */
@@ -1039,7 +1387,7 @@ export class RoomLighting {
     return (
       r.dayE * (0.5 * portalW + 0.5 * (this.bounceGain.value as number)) +
       r.lampE * this.lampFraction(room) * (this.lampGain.value as number) +
-      skyE * (this.indoorEnv.value as number)
+      skyE * (this.indoorEnv.value as number) * this.skyEnclosureScale(r)
     )
   }
 
@@ -1052,12 +1400,23 @@ export class RoomLighting {
     const lampLum = luminance(lampCol)
     const lampE = r.lampE * this.lampFraction(room) * (this.lampGain.value as number)
     const dayE = r.dayE * (this.portalGain.value as number)
+    const skyWeight = dayE + (this.indoorEnv.value as number) * this.skyEnclosureScale(r) * skyLum
     const outLum = Math.max(luminance(outdoor), 1e-5)
     return new Color(0, 0, 0)
-      .add(
-        outdoor.clone().multiplyScalar((dayE + (this.indoorEnv.value as number) * skyLum) / outLum),
-      )
+      .add(skyWeight > 0 ? outdoor.clone().multiplyScalar(skyWeight / outLum) : new Color(0, 0, 0))
       .add(lampLum > 0 ? lampCol.multiplyScalar(lampE / lampLum) : new Color(0, 0, 0))
+  }
+
+  /** Sky reaches exterior portals, their open-plan group and the adjoining rooms that see them. */
+  skyAffectedRooms(): Set<number> {
+    const affected = new Set<number>()
+    this.rooms.forEach((room, i) => {
+      if (this.skyEnclosureScale(room) <= 0) return
+      affected.add(i)
+      for (const portal of room.portals)
+        if (portal.kind === 1 && portal.neighbor >= 0) affected.add(portal.neighbor)
+    })
+    return affected
   }
 
   /**
@@ -1065,7 +1424,13 @@ export class RoomLighting {
    * bounce (sun patch on the floor re-radiating — the main thing screen-space GI misses).
    * `skyRadiance(dir)` returns linear sky radiance seen *through* the window (outward dir).
    */
-  updateSky(skyRadiance: SkySampler, sunDir: Vector3, sunColor: Color, sunIrradiance: number) {
+  updateSky(
+    skyRadiance: SkySampler,
+    sunDir: Vector3,
+    sunColor: Color,
+    sunIrradiance: number,
+    affected?: Set<number>,
+  ) {
     this.lastSky = [skyRadiance, sunDir.clone(), sunColor.clone(), sunIrradiance]
     const groundAlbedo = 0.3
     const glassT = 0.8
@@ -1100,14 +1465,14 @@ export class RoomLighting {
     //   E_irc = Φ·ρ / (A_surfaces·(1 − ρ))
     const rho = 0.5
     const interiorTint = new Color(1.0, 0.93, 0.84) // white walls + wood/textile floors
-    const soft = this.softRooms.value as number
+    // Low skips soft portal shading, but exterior openings still admit daylight.
     // Window flux per room, then pooled across each open-plan group so both sides of an open
     // threshold share one daylight fill (no bounce/dayE seam), the same way the lamps are pooled.
     const roomFlux = this.rooms.map((r) => {
       const flux = new Color(0, 0, 0)
       for (const p of r.portals) {
         if (p.kind === 1) continue
-        const A = p.width * p.height * (p.kind === 2 ? p.gain * soft : 1)
+        const A = p.width * p.height * (p.kind === 2 ? p.gain : 1)
         const k = this.portals.indexOf(p)
         flux.add(portalL[k]!.clone().multiplyScalar(Math.PI * A))
         const cos = Math.max(0, -p.normal.dot(sunDir))
@@ -1137,14 +1502,16 @@ export class RoomLighting {
         .clone()
         .multiplyScalar(rho / (surfaces * (1 - rho)))
         .multiply(interiorTint)
-      this.set(i * 3 + 1, r.portals.length, e.r, e.g, e.b)
+      this.set(i * ROOM_HEADER_STRIDE + 1, r.portals.length, e.r, e.g, e.b)
     })
     this.writeInteriorPortals()
-    this.markData()
+    this.skyVersion++
+    this.markData(affected)
   }
 
   // ---- data texture --------------------------------------------------------------------------
-  // rooms:   [enclosed, lampStart, lampCount, portalStart] [portalCount, bounce.rgb] [coverY, roof, level, 0]
+  // rooms:   [enclosed, lampStart, lampCount, portalStart] [portalCount, dayBounce.rgb]
+  //          [coverY, roof, level, skyVisibility] [lampBounce.rgb, ceilingY]
   // lamps:   [pos.xyz, range] [rgb·intensity·on, cosInner] (+ exterior: [spot dir.xyz, cosOuter])
   // portals: [center.xyz, halfW] [normal.xyz, halfH] [radiance.rgb, neighbour] [floorY, mainLamp, gain, kind]
   // active:  [portal index] per spilling window, then [exterior lamp index] per lit exterior lamp
@@ -1158,7 +1525,7 @@ export class RoomLighting {
     const nRoomLamps = lampLists.reduce((s, lamps) => s + lamps.length, 0)
     const nLamps = nRoomLamps + this.exteriorLamps.length
     const texels =
-      this.rooms.length * 3 +
+      this.rooms.length * ROOM_HEADER_STRIDE +
       nLamps * 2 +
       this.exteriorLamps.length +
       this.portals.length * PSTRIDE +
@@ -1167,7 +1534,7 @@ export class RoomLighting {
       4
     const rows = Math.max(1, Math.ceil(texels / DATA_W))
     this.data = new Float32Array(DATA_W * rows * 4)
-    const lampBase = this.rooms.length * 3
+    const lampBase = this.rooms.length * ROOM_HEADER_STRIDE
     this.portalBase = lampBase + nLamps * 2 + this.exteriorLamps.length
     let lamp = 0
     const listStart = new Map<RoomLamp[], number>()
@@ -1181,16 +1548,29 @@ export class RoomLighting {
       }
     }
     this.rooms.forEach((r, i) => {
-      this.set(i * 3, r.enclosed ? 1 : 0, listStart.get(r.lamps)!, r.lamps.length, 0)
-      this.set(i * 3 + 1, r.portals.length, 0, 0, 0)
-      this.set(i * 3 + 2, r.coverY, r.coverIsRoof ? 1 : 0, this.map.gpuLevel(r.levelIndex), 0)
+      const h = i * ROOM_HEADER_STRIDE
+      this.set(h, r.enclosed ? 1 : 0, listStart.get(r.lamps)!, r.lamps.length, 0)
+      this.set(h + 1, r.portals.length, 0, 0, 0)
+      this.set(
+        h + 2,
+        r.coverY,
+        r.coverIsRoof ? 1 : 0,
+        this.map.gpuLevel(r.levelIndex),
+        r.skyVisibility,
+      )
+      this.set(h + 3, 0, 0, 0, r.ceilingY)
+      const { min } = r.bounds
+      const size = r.bounds.getSize(new Vector3())
+      this.set(h + 4, min.x, min.y, min.z, Math.min(size.x, size.y, size.z) > 0 ? 1 : 0)
+      this.set(h + 5, size.x, size.y, size.z, 0)
     })
+    this.writeLampBounce()
     // Exterior lamps after the room lamps — evaluated analytically on outside surfaces.
     const extLampStart = lampBase + lamp * 2
     this.exteriorLamps.forEach((l, i) => {
       const texel = extLampStart + i * EXT_STRIDE
       this.lampTexel.set(l, texel)
-      this.set(texel, l.position.x, l.position.y, l.position.z, Math.max(6, l.range))
+      this.set(texel, l.position.x, l.position.y, l.position.z, exteriorLampRange(l))
       this.writeLamp(l)
       // Omni lamps: a cone that takes everything (cos ≥ −1 > −2).
       const spot = l.spot
@@ -1202,7 +1582,7 @@ export class RoomLighting {
     this.portals = this.rooms.flatMap((r) => r.portals)
     let ps = 0
     this.rooms.forEach((r, i) => {
-      this.data[i * 3 * 4 + 3] = this.portalBase + ps * PSTRIDE
+      this.data[i * ROOM_HEADER_STRIDE * 4 + 3] = this.portalBase + ps * PSTRIDE
       ps += r.portals.length
     })
     this.portals.forEach((p, k) => {
@@ -1224,6 +1604,7 @@ export class RoomLighting {
     const tex = new DataTexture(this.data, DATA_W, rows, RGBAFormat, FloatType)
     tex.magFilter = tex.minFilter = NearestFilter
     tex.needsUpdate = true
+    this.lightingRevision++
     this.u.data.value = tex
     previous.dispose()
     if (this === daylightRooms) bumpDaylightTextureRevision()
@@ -1260,9 +1641,43 @@ export class RoomLighting {
     this.u.extActiveCount.value = lit
   }
 
-  private markData() {
+  private markData(affected?: Set<number>) {
+    this.lightingRevision++
+    this.resetGI(affected ?? this.rooms.keys())
+    this.markDataTextureDirty()
+  }
+
+  private markDataTextureDirty() {
     ;(this.u.data.value as DataTexture).needsUpdate = true
     if (this === daylightRooms) bumpDaylightTextureRevision()
+  }
+
+  /** Marks one room's GI probe tile as published in the shader header without resetting other rooms. */
+  markRoomGIPublished(roomIndex: number) {
+    if (roomIndex < 0 || roomIndex >= this.rooms.length) return
+    const slot = (roomIndex * ROOM_HEADER_STRIDE + 5) * 4 + 3
+    if (this.data[slot] !== 1) {
+      this.data[slot] = 1
+      this.markDataTextureDirty()
+    }
+  }
+
+  /** Resets all rooms' GI probes, or invalidates only the listed room indices. */
+  resetGI(roomIndices?: Iterable<number>) {
+    if (!roomIndices) {
+      this.gi.reset()
+      let dirty = false
+      for (let i = 0; i < this.rooms.length; i++) {
+        const slot = (i * ROOM_HEADER_STRIDE + 5) * 4 + 3
+        if (this.data[slot] !== 0) {
+          this.data[slot] = 0
+          dirty = true
+        }
+      }
+      if (dirty) this.markDataTextureDirty()
+      return
+    }
+    this.gi.invalidateRooms(roomIndices)
   }
 
   private writeLamp(l: RoomLamp) {
@@ -1270,6 +1685,45 @@ export class RoomLighting {
     const k = (l.on ? 1 : 0) * (exterior ? Math.min(l.candela!, l.intensity) : l.intensity)
     const cosInner = l.spot ? l.spot.cosInner : -1
     this.set(this.lampTexel.get(l)! + 1, l.color.r * k, l.color.g * k, l.color.b * k, cosInner)
+  }
+
+  /**
+   * Physically normalized split-flux inter-reflection from lit lamps, pooled per open-plan group
+   * and stored in header texel `h3.rgb`. Strictly 0 when all lamps are off; soft-capped at
+   * `LAMP_BOUNCE_MAX` so multi-fixture halls keep rich twilight contrast instead of flooding.
+   */
+  private writeLampBounce() {
+    const groupSurfaces = new Map<string, number>()
+    for (const r of this.rooms) {
+      const key = r.zone.group ?? r.zone.id
+      groupSurfaces.set(key, (groupSurfaces.get(key) ?? 0) + r.surfaces)
+    }
+    const groupBounce = new Map<string, Color>()
+    for (const r of this.rooms) {
+      const key = r.zone.group ?? r.zone.id
+      if (groupBounce.has(key)) continue
+      const surfaces = Math.max(groupSurfaces.get(key) ?? r.surfaces, 1)
+      const bounce = new Color(0, 0, 0)
+      for (const l of r.lamps) {
+        if (!l.on || l.intensity <= 0) continue
+        const p = 4 * Math.PI * l.intensity
+        bounce.r += l.color.r * p
+        bounce.g += l.color.g * p
+        bounce.b += l.color.b * p
+      }
+      const scale = ((LAMP_BOUNCE_RHO / (1 - LAMP_BOUNCE_RHO)) * LAMP_BOUNCE_SHARE) / surfaces
+      bounce.multiplyScalar(scale)
+      const lum = luminance(bounce)
+      if (lum > 1e-5) {
+        const capped = LAMP_BOUNCE_MAX * (1 - Math.exp(-lum / LAMP_BOUNCE_MAX))
+        bounce.multiplyScalar(capped / lum)
+      }
+      groupBounce.set(key, bounce)
+    }
+    this.rooms.forEach((r, i) => {
+      const b = groupBounce.get(r.zone.group ?? r.zone.id)!
+      this.set(i * ROOM_HEADER_STRIDE + 3, b.r, b.g, b.b, r.ceilingY)
+    })
   }
 
   /** Interior portals emit the neighbour room's average radiance: L = E_avg·ρ/π (lamps + daylight). */
@@ -1720,12 +2174,14 @@ export class RoomLighting {
    */
   private openToSky(h2: N, level: N): N {
     const focused = level.w.mod(2).greaterThan(0.5)
-    return this.cameraY.sub(level.z).greaterThan(h2.x).and(h2.y.lessThan(0.5).or(focused))
+    return this.gi.capturing
+      .lessThan(0.5)
+      .and(this.cameraY.sub(level.z).greaterThan(h2.x).and(h2.y.lessThan(0.5).or(focused)))
   }
 
   private texel(i: N): N {
     const idx = int(i)
-    return this.u.data.load(ivec2(idx.mod(DATA_W), idx.div(DATA_W)))
+    return this.u.data.load(ivec2(idx.mod(DATA_W), idx.div(DATA_W))).setUpdateMatrix(false)
   }
 
   /**
@@ -1733,35 +2189,71 @@ export class RoomLighting {
    *  irradiance — lamp + portal + bounce diffuse irradiance (linear)
    *  enclosure  — multiplier for the sky IBL (1 outdoors, `indoorEnv` in enclosed rooms)
    */
-  lightingNode = Fn(([probeRoom]: [N]) => {
+  lightingNode = Fn(([probeRoom]: [N], builder?: N) => {
     const room = int(probeRoom).toVar()
     const irr = vec3(0).toVar()
     const enclosure = float(1).toVar()
     If(room.greaterThanEqual(0), () => {
-      const h0 = this.texel(room.mul(3))
-      const h1 = this.texel(room.mul(3).add(1))
-      const h2 = this.texel(room.mul(3).add(2))
+      const h0 = this.texel(room.mul(ROOM_HEADER_STRIDE))
+      const h1 = this.texel(room.mul(ROOM_HEADER_STRIDE).add(1))
+      const h2 = this.texel(room.mul(ROOM_HEADER_STRIDE).add(2))
+      const h3 = this.texel(room.mul(ROOM_HEADER_STRIDE).add(3))
       const level = this.map.levelTexel1(h2.z)
       If(h0.x.greaterThan(0.5).and(this.openToSky(h2, level).not()), () => {
-        enclosure.assign(this.indoorEnv)
+        // Sealed blind rooms (no portals, `h2.w === 0`) receive zero outdoor sky IBL.
+        // Enclosed rooms with portals dim smoothly with `skyVisibility` (`0.85 → 1.0`) so
+        // doorway-connected corridors stay neutral instead of collapsing to pitch-black voids.
+        const skyScale = select(h1.x.greaterThan(0.5), mix(float(0.85), float(1.0), h2.w), h2.w)
+        enclosure.assign(this.indoorEnv.mul(skyScale))
       })
       // Shade in assembled space so exploded floors stay lit exactly as when stacked.
       const P = positionWorld.sub(vec3(0, level.z, 0))
       const Nw = normalWorld
-      // Lamps: smooth windowed inverse-square, wrapped diffuse so the room reads as filled
-      // rather than spotlit — stands in for the bounce we don't compute.
+      // Lamps: windowed inverse-square with sculpted wrap (0.78·N·L + 0.22) and architectural
+      // downward fixture distribution (tapers direct uplight above the fixture so ceiling slabs
+      // don't blow out), plus physically normalized split-flux room bounce (`h3.rgb`) modulated by
+      // normal Y (ceilings catch soft upward bounce, floors stay grounded).
       const lampIrr = vec3(0).toVar()
       Loop({ start: int(0), end: int(h0.z), type: 'int', condition: '<' }, ({ i }: N) => {
         const a = this.texel(int(h0.y).add(i.mul(2)))
         const c = this.texel(int(h0.y).add(i.mul(2)).add(1))
         const L = a.xyz.sub(P)
         const d2 = dot(L, L)
-        const d = d2.sqrt()
+        const d = max(d2.sqrt(), 1e-4)
+        const Ldir = L.div(d)
         const win = clamp(float(1).sub(d.div(a.w).pow(4)), 0, 1).pow(2)
         const atten = win.div(max(d2, LAMP_MIN_D2))
-        const wrap = max(dot(Nw, L.div(d)).mul(0.6).add(0.4), 0)
-        lampIrr.addAssign(c.xyz.mul(atten).mul(wrap))
+        const wrap = max(dot(Nw, Ldir).mul(0.78).add(0.22), 0)
+        // Architectural fixtures emit mainly down & sideways: attenuate direct light thrown up onto
+        // the ceiling slab right above the lamp (`Ldir.y < 0` when fragment is above the fixture).
+        const downDist = mix(float(1.0), float(0.22), smoothstep(0.05, 0.55, Ldir.y.negate()))
+        lampIrr.addAssign(c.xyz.mul(atten).mul(wrap).mul(downDist))
       })
+      const bounceDir = Nw.y.mul(-0.35).add(0.85)
+      const gridMin = this.texel(room.mul(ROOM_HEADER_STRIDE).add(4))
+      const gridSize = this.texel(room.mul(ROOM_HEADER_STRIDE).add(5))
+      const useGrid = this.gi.published
+        .greaterThan(0)
+        .and(this.gi.presented.greaterThan(0))
+        .and(gridSize.w.greaterThan(0.5))
+        .and(h0.x.greaterThan(0.5))
+        .and(h2.w.greaterThan(0))
+        .and(this.openToSky(h2, level).not())
+        .and(gridMin.w.greaterThan(0))
+        .and(P.y.greaterThanEqual(gridMin.y.sub(0.02)))
+        .and(P.y.lessThanEqual(h3.w.add(0.02)))
+        .and(this.gi.capturing.lessThan(0.5))
+      const probesEnabled = builder?.context?.roomProbesEnabled !== false
+      const weight = probesEnabled
+        ? select(
+            useGrid,
+            select(room.equal(this.gi.lastPublished), this.gi.blend, float(1)),
+            float(0),
+          )
+        : float(0)
+      const analytical = float(1).sub(weight).mul(this.gi.capturing.oneMinus())
+      const daylightBounceGain = this.bounceGain.mul(Nw.y.mul(-0.2).add(1)).mul(analytical)
+      lampIrr.addAssign(h3.xyz.mul(bounceDir).mul(analytical))
       lampIrr.assign(this.softClampLamps(lampIrr))
       irr.addAssign(lampIrr.mul(this.lampGain).mul(this.lampView))
 
@@ -1815,28 +2307,43 @@ export class RoomLighting {
           )
         If(w.greaterThan(0.001), () => {
           const nb = int(c.w)
-          const g0 = this.texel(nb.mul(3))
-          const g1 = this.texel(nb.mul(3).add(1))
+          const g0 = this.texel(nb.mul(ROOM_HEADER_STRIDE))
+          const g1 = this.texel(nb.mul(ROOM_HEADER_STRIDE).add(1))
+          const g2 = this.texel(nb.mul(ROOM_HEADER_STRIDE).add(2))
+          const g3 = this.texel(nb.mul(ROOM_HEADER_STRIDE).add(3))
           const nbLamps = vec3(0).toVar()
           Loop({ start: int(0), end: int(g0.z), type: 'int', condition: '<' }, ({ i: j }: N) => {
             const la = this.texel(int(g0.y).add(j.mul(2)))
             const lc = this.texel(int(g0.y).add(j.mul(2)).add(1))
             const L = la.xyz.sub(P)
             const ld2 = dot(L, L)
-            const ld = ld2.sqrt()
+            const ld = max(ld2.sqrt(), 1e-4)
+            const Ldir = L.div(ld)
             const lwin = clamp(float(1).sub(ld.div(la.w).pow(4)), 0, 1).pow(2)
+            const downDist = mix(float(1.0), float(0.22), smoothstep(0.05, 0.55, Ldir.y.negate()))
             nbLamps.addAssign(
               lc.xyz
                 .mul(lwin.div(max(ld2, LAMP_MIN_D2)))
-                .mul(max(dot(Nw, L.div(ld)).mul(0.6).add(0.4), 0)),
+                .mul(max(dot(Nw, Ldir).mul(0.78).add(0.22), 0))
+                .mul(downDist),
             )
           })
+          nbLamps.addAssign(g3.xyz.mul(bounceDir).mul(analytical))
+          nbLamps.assign(this.softClampLamps(nbLamps))
           const lamps = this.lampGain.mul(this.lampView)
-          const mine = lampIrr.mul(lamps).add(h1.yzw.mul(this.bounceGain))
-          const theirs = nbLamps.mul(lamps).add(g1.yzw.mul(this.bounceGain))
+          const mine = lampIrr.mul(lamps).add(h1.yzw.mul(daylightBounceGain))
+          const theirs = nbLamps.mul(lamps).add(g1.yzw.mul(daylightBounceGain))
           fade.addAssign(theirs.sub(mine).mul(w))
+          const nbLevel = this.map.levelTexel1(g2.z)
+          const nbSkyScale = select(g1.x.greaterThan(0.5), mix(float(0.85), float(1.0), g2.w), g2.w)
           fadeEnc.addAssign(
-            select(g0.x.greaterThan(0.5), this.indoorEnv, float(1)).sub(enclosure).mul(w),
+            select(
+              g0.x.greaterThan(0.5).and(this.openToSky(g2, nbLevel).not()),
+              this.indoorEnv.mul(nbSkyScale),
+              float(1),
+            )
+              .sub(enclosure)
+              .mul(w),
           )
         })
         // Sky patch: the window shape projected onto the room from a virtual sky source up and
@@ -1864,9 +2371,124 @@ export class RoomLighting {
       irr.addAssign(portalIrr.mul(this.portalGain).mul(Math.PI))
       // Internally reflected component: near-uniform fill; ceilings catch a bit more (light
       // arrives mostly from the sunlit floor), floors a bit less.
-      irr.addAssign(h1.yzw.mul(this.bounceGain).mul(Nw.y.mul(-0.2).add(1)))
+      irr.addAssign(h1.yzw.mul(daylightBounceGain))
+      if (probesEnabled)
+        If(useGrid, () => {
+          const bentNormal = (
+            builder?.context as { getBentNormal?: (b: N) => N | null } | undefined
+          )?.getBentNormal?.(builder)
+          irr.addAssign(
+            this.gi
+              .irradiance(room, P, Nw, gridMin.xyz, gridSize.xyz, bentNormal ?? Nw)
+              .mul(weight),
+          )
+        })
     })
     return vec4(irr, enclosure)
+  })
+
+  /**
+   * Local indoor specular environment radiance (added to `builder.context.radiance` only — never
+   * `iblIrradiance` — via `DaylightRoomEnvironmentNode`). Gives metals, car paint, chrome, and
+   * interior glass physically grounded reflections inside enclosed rooms even when `skyVisibility`
+   * is 0 (blind underground rooms):
+   *  1. Analytic roughness-widened specular highlights from the room's lit lamps;
+   *  2. Directional reflections of daylight/neighbour portals;
+   *  3. A synthetic room-box vertical gradient (bright ceiling, mid walls, dark grounded floor)
+   *     driven strictly by the room's own actual irradiance (bounce + lit lamps).
+   */
+  roomSpecularNode = Fn(([probeRoom, rough]: [N, N]) => {
+    const room = int(probeRoom).toVar()
+    const spec = vec3(0).toVar()
+    If(room.greaterThanEqual(0), () => {
+      const h0 = this.texel(room.mul(ROOM_HEADER_STRIDE))
+      const h1 = this.texel(room.mul(ROOM_HEADER_STRIDE).add(1))
+      const h2 = this.texel(room.mul(ROOM_HEADER_STRIDE).add(2))
+      const h3 = this.texel(room.mul(ROOM_HEADER_STRIDE).add(3))
+      const level = this.map.levelTexel1(h2.z)
+      If(h0.x.greaterThan(0.5).and(this.openToSky(h2, level).not()), () => {
+        const P = positionWorld.sub(vec3(0, level.z, 0))
+        const N = normalWorld
+        const V = normalize(cameraPosition.sub(positionWorld))
+        const R = reflect(V.negate(), N)
+        const r = clamp(rough, 0.04, 1.0)
+        const r2 = r.mul(r)
+
+        // 1. Analytic roughness-widened GGX highlights from the room's lit lamps + lamp energy sum.
+        const lampSpec = vec3(0).toVar()
+        const lampAmbient = vec3(0).toVar()
+        const aSpec = clamp(r2.add(0.06), 0.06, 0.95)
+        const a2 = aSpec.mul(aSpec)
+        Loop({ start: int(0), end: int(h0.z), type: 'int', condition: '<' }, ({ i }: N) => {
+          const a = this.texel(int(h0.y).add(i.mul(2)))
+          const c = this.texel(int(h0.y).add(i.mul(2)).add(1))
+          const L = a.xyz.sub(P)
+          const d2 = dot(L, L)
+          const d = max(d2.sqrt(), 1e-4)
+          const Ldir = L.div(d)
+          const win = clamp(float(1).sub(d.div(a.w).pow(4)), 0, 1).pow(2)
+          const atten = win.div(max(d2, LAMP_MIN_D2))
+          const downDist = mix(float(1.0), float(0.22), smoothstep(0.05, 0.55, Ldir.y.negate()))
+          lampAmbient.addAssign(c.xyz.mul(atten).mul(downDist))
+          // `specRoughFade` zeroes `lampSpec` at roughness >= 0.68; skip GGX lobe math for matte surfaces.
+          If(r.lessThan(0.68), () => {
+            const NdotL = max(dot(N, Ldir), 0)
+            const Hvec = Ldir.add(V)
+            const Hlen = max(dot(Hvec, Hvec).sqrt(), 1e-4)
+            const H = Hvec.div(Hlen)
+            const NdotH = max(dot(N, H), 0)
+            const denom = NdotH.mul(NdotH).mul(a2.sub(1)).add(1)
+            const ndf = a2.div(max(denom.mul(denom).mul(Math.PI), 1e-4))
+            const lobe = ndf.mul(NdotL).div(aSpec.mul(2.0).add(1.0))
+            lampSpec.addAssign(c.xyz.mul(atten).mul(downDist).mul(lobe))
+          })
+        })
+
+        // Fade analytic GGX on satin/matte wood, plaster & ceilings so lamps only glint on glossy
+        // and metallic surfaces (cars, chrome, marble, glass) without ceiling/floor specular blobs.
+        const lampsGain = this.lampGain.mul(this.lampView)
+        const specRoughFade = smoothstep(0.68, 0.2, r)
+        const ceilingSpecMask = float(1).sub(smoothstep(-0.35, -0.75, N.y))
+        const specRaw = lampSpec.mul(lampsGain).mul(0.45).mul(specRoughFade).mul(ceilingSpecMask)
+        const specL = dot(specRaw, vec3(0.2126, 0.7152, 0.0722)).max(1e-5)
+        const specCap = float(5.0).mul(float(1).sub(specL.div(5.0).negate().exp()))
+        spec.addAssign(specRaw.mul(specCap.div(specL)))
+
+        // 2. Directional specular reflections of exterior windows and bright interior portals.
+        const portalEnv = vec3(0).toVar()
+        const coneExp = mix(float(12.0), float(1.5), r)
+        Loop({ start: int(0), end: int(h1.x), type: 'int', condition: '<' }, ({ i }: N) => {
+          const base = int(h0.w).add(i.mul(PSTRIDE))
+          const a = this.texel(base)
+          const b = this.texel(base.add(1))
+          const c = this.texel(base.add(2))
+          const m = this.texel(base.add(3))
+          const isWindow = m.w.lessThan(0.5)
+          const gain = m.z.mul(select(isWindow, float(1), this.softRooms))
+          const toWin = a.xyz.sub(P)
+          const d2 = max(dot(toWin, toWin), 0.5)
+          const Wdir = toWin.div(d2.sqrt())
+          const align = max(dot(R, Wdir), 1e-4)
+          const facing = max(dot(b.xyz, Wdir.negate()), 0)
+          const A = a.w.mul(b.w).mul(4)
+          const wSpec = pow(align, coneExp).mul(facing).mul(A).div(d2.mul(Math.PI).add(A))
+          portalEnv.addAssign(c.xyz.mul(wSpec).mul(gain))
+        })
+        spec.addAssign(portalEnv.mul(this.portalGain).mul(1.0))
+
+        // 3. Synthetic room-box vertical gradient (bright ceiling, mid walls, dark floor) scaled
+        // strictly by the room's own actual irradiance (split-flux daylight bounce + normalized
+        // lit-lamp bounce `h3.xyz`).
+        const lampEnvIrr = this.softClampLamps(lampAmbient.add(h3.xyz)).mul(lampsGain)
+        const roomIrr = h1.yzw.mul(this.bounceGain).add(lampEnvIrr)
+        const horizon = smoothstep(-0.35, 0.55, R.y)
+        const boxGrad = mix(mix(float(0.24), float(1.45), horizon), float(0.75), r2)
+        const boxTint = mix(vec3(0.88, 0.9, 0.94), vec3(1.04, 1.01, 0.96), horizon)
+        const envWeight = mix(float(0.95), float(0.45), smoothstep(0.55, 0.92, r))
+        spec.addAssign(roomIrr.div(Math.PI).mul(boxGrad).mul(boxTint).mul(envWeight))
+      })
+    })
+    return spec
   })
 
   /**
@@ -1975,8 +2597,8 @@ export class RoomLighting {
     const room = int(probeRoom).toVar()
     const mask = float(1).toVar()
     If(room.greaterThanEqual(0), () => {
-      const h0 = this.texel(room.mul(3))
-      const h2 = this.texel(room.mul(3).add(2))
+      const h0 = this.texel(room.mul(ROOM_HEADER_STRIDE))
+      const h2 = this.texel(room.mul(ROOM_HEADER_STRIDE).add(2))
       If(h0.x.greaterThan(0.5).and(this.openToSky(h2, this.map.levelTexel1(h2.z)).not()), () => {
         mask.assign(0)
       })
@@ -1988,7 +2610,7 @@ export class RoomLighting {
   roomGlowNode = Fn(([room]: [N]) => {
     const glow = vec3(0).toVar()
     If(room.greaterThanEqual(0), () => {
-      const h0 = this.texel(room.mul(3))
+      const h0 = this.texel(room.mul(ROOM_HEADER_STRIDE))
       Loop({ start: int(0), end: int(h0.z), type: 'int', condition: '<' }, ({ i }: N) => {
         glow.addAssign(this.texel(int(h0.y).add(i.mul(2)).add(1)).xyz)
       })
@@ -2059,21 +2681,77 @@ function* wallFootprints(
   return { footprints, rebuilt }
 }
 
+function intersectSnapshot(mesh: Mesh, ray: Raycaster, hits: Intersection[]) {
+  const geometry = mesh.geometry
+  // Only the private, immutable ray snapshot is indexed. Keep group and
+  // sparse range semantics on Three's own path and bound synchronous work.
+  const count = geometry.index?.count ?? geometry.attributes.position!.count
+  if (
+    count >= 768 &&
+    count <= 49152 &&
+    geometry.groups.length === 0 &&
+    !Array.isArray(mesh.material) &&
+    geometry.drawRange.start === 0 &&
+    geometry.drawRange.count >= count
+  ) {
+    geometry.boundsTree ??= new MeshBVH(geometry, { indirect: true })
+    geometry.boundsTree.raycastObject3D(mesh, ray, hits)
+  } else Mesh.prototype.raycast.call(mesh, ray, hits)
+}
+
 /**
- * Ray hits against the meshes' geometry itself, nearest first. Picking overrides (walls hidden
- * by the cutaway, ceiling caps, batched originals) mustn't open rooms to the sky or invent
- * doorways, so the meshes' own `raycast` is bypassed.
+ * A vertical enclosure probe needs the closest ceiling and the highest cover.
+ * Test the two extreme bounds first, then skip only boxes strictly inside two
+ * real hits. A hole in either end still lets the ray reach the next floor.
  */
-function* intersectGeometrySteps(
-  ray: Raycaster,
-  objects: Object3D[],
-): Generator<void, Intersection[]> {
-  const hits: Intersection[] = []
-  for (const object of objects) {
-    if ((object as Mesh).isMesh) Mesh.prototype.raycast.call(object as Mesh, ray, hits)
-    yield
+function* coverExtentSteps(ray: Raycaster, meshes: Mesh[], grid: MeshGrid) {
+  let low = 0
+  let high = 0
+  let bottom = Infinity
+  let upper = -Infinity
+  for (let i = 0; i < meshes.length; i++) {
+    const box = grid.boundsOf(meshes[i]!)
+    if (box.min.y < bottom) {
+      bottom = box.min.y
+      low = i
+    }
+    if (box.max.y > upper) {
+      upper = box.max.y
+      high = i
+    }
   }
-  return hits.sort((a, b) => a.distance - b.distance)
+  const hits: Intersection[] = []
+  let ceilingY = Infinity
+  let top: Intersection | undefined
+  let topIndex = -1
+  const probe = (index: number) => {
+    const mesh = meshes[index]!
+    const box = grid.boundsOf(mesh)
+    if (top && box.min.y > ceilingY + 1e-6 && box.max.y < top.point.y - 1e-6) return false
+    hits.length = 0
+    // Bypass live picking overrides, including cutaway and batched originals.
+    intersectSnapshot(mesh, ray, hits)
+    for (const hit of hits) {
+      ceilingY = Math.min(ceilingY, hit.point.y)
+      // Preserve the last equal-distance hit in the original stable ray order.
+      if (
+        !top ||
+        hit.distance > top.distance ||
+        (hit.distance === top.distance && index >= topIndex)
+      ) {
+        top = hit
+        topIndex = index
+      }
+    }
+    return true
+  }
+  probe(low)
+  yield
+  if (high !== low && probe(high)) yield
+  for (let i = 0; i < meshes.length; i++) {
+    if (i !== low && i !== high && probe(i)) yield
+  }
+  return top && { ceilingY, top }
 }
 
 /** Occlusion is a yes/no query: stop at the first solid face, without sorting all hits. */
@@ -2081,7 +2759,7 @@ function blocksOpening(ray: Raycaster, objects: Mesh[], doorHoles: Box3[]) {
   const hits: Intersection[] = []
   for (const mesh of objects) {
     hits.length = 0
-    Mesh.prototype.raycast.call(mesh, ray, hits)
+    intersectSnapshot(mesh, ray, hits)
     if (hits.some((hit) => !doorHoles.some((hole) => hole.containsPoint(hit.point)))) return true
   }
   return false
@@ -2095,7 +2773,8 @@ class MeshGrid {
   private static readonly SIZE = 2
   private readonly cells = new Map<number, Mesh[]>()
   private readonly seen = new Set<Mesh>()
-  private readonly bounds = new Map<Mesh, Box3>();
+  private readonly bounds = new Map<Mesh, Box3>()
+  top = -Infinity;
 
   *build(
     roots: Object3D[],
@@ -2152,6 +2831,7 @@ class MeshGrid {
         if (previousBoxes && !worldBox.isEmpty()) changedBoxes.push(worldBox)
       }
       this.bounds.set(mesh, worldBox)
+      this.top = Math.max(this.top, worldBox.max.y)
       if (worldBox.isEmpty()) continue
       const size = MeshGrid.SIZE
       for (
@@ -2178,6 +2858,10 @@ class MeshGrid {
       }
     }
     return changedBoxes
+  }
+
+  boundsOf(mesh: Mesh) {
+    return this.bounds.get(mesh)!
   }
 
   /** Meshes whose bounds may reach the XZ rect. */
