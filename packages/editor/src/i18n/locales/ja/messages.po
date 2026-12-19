@@ -3725,6 +3725,22 @@ msgstr "階層の名前を変更"
 msgid "editor.commandPalette.wallMode"
 msgstr "壁モード"
 
+# Source-Hash: cbf83d9fa0f2a012
+# Review: required
+# English: "Turn all lights off"
+#: packages/editor/src/components/ui/command-palette/editor-commands.tsx
+#, fuzzy
+msgid "editor.commands.allLightsOff"
+msgstr "すべての照明をオフ"
+
+# Source-Hash: cb2308095c3db221
+# Review: required
+# English: "Turn all lights on"
+#: packages/editor/src/components/ui/command-palette/editor-commands.tsx
+#, fuzzy
+msgid "editor.commands.allLightsOn"
+msgstr "すべての照明をオン"
+
 # Source-Hash: 5299816622fc73be
 # Review: required
 # AI-Provider: claude-code
@@ -19507,6 +19523,14 @@ msgstr "地盤面下の階層の上で地面を透過"
 #, fuzzy
 msgid "editor.views.viewBar.views"
 msgstr "ビュー"
+
+# Source-Hash: 582215157876f780
+# Review: required
+# English: "all lights"
+#: packages/editor/src/components/editor/first-person-controls.tsx
+#, fuzzy
+msgid "editor.walkthroughHud.allLights"
+msgstr "すべての照明"
 
 # Source-Hash: 1ac494e5da5f59df
 # Review: required

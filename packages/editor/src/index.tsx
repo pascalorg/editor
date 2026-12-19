@@ -772,6 +772,7 @@ export {
   editorHostTreeChildrenRegistry,
   registerEditorHostTreeChildren,
 } from './lib/host-tree-children'
+export { areHouseLightsOn, setHouseLights, toggleHouseLights } from './lib/house-lights'
 export { useInspectorExpanded } from './lib/inspector-expanded'
 export {
   buildIntentPlanCommitPatch,

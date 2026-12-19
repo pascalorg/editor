@@ -1,9 +1,15 @@
 'use client'
 
 import { useHasPointAskHandler, usePascalI18n, useScene } from '@pascal-app/core'
-import { LiveWalkthroughController, useFirstPersonHud, useViewer } from '@pascal-app/viewer'
+import {
+  isTypingTarget,
+  LiveWalkthroughController,
+  useFirstPersonHud,
+  useViewer,
+} from '@pascal-app/viewer'
 import { DroneHud, WalkthroughHud } from '@pascal-app/viewer/ui'
-import { useCallback, useMemo } from 'react'
+import { useCallback, useEffect, useMemo } from 'react'
+import { isHouseLightsKey, toggleHouseLights } from '../../lib/house-lights'
 import { enterPointMode } from '../../lib/point-ask/session'
 import useEditor from '../../store/use-editor'
 import { usePointAsk } from '../../store/use-point-ask'
@@ -23,6 +29,22 @@ export function FirstPersonControls() {
     const editor = useEditor.getState()
     if (editor.isCaptureMode) editor.setCaptureMode(false)
     else editor.setFirstPersonMode(false)
+  }, [])
+
+  // L switches every light in the project, house and garden, as the walk goes into the night.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const blocked = {
+        typing: isTypingTarget(event.target),
+        suspended: useViewer.getState().walkthroughSuspended,
+        capturing: useEditor.getState().captureShutterHold,
+      }
+      if (!isHouseLightsKey(event, blocked)) return
+      event.preventDefault()
+      toggleHouseLights()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
 
   return (
@@ -54,8 +76,15 @@ export const FirstPersonOverlay = ({ onExit }: { onExit: () => void }) => {
   const canComment = hasPointAsk && !isCaptureMode && workspaceMode === 'edit'
 
   const extraHints = useMemo(
-    () =>
-      canComment
+    () => [
+      {
+        keys: ['L'],
+        action: i18n._({ id: 'editor.walkthroughHud.allLights', message: 'all lights' }),
+        onClick: () => {
+          toggleHouseLights()
+        },
+      },
+      ...(canComment
         ? [
             {
               keys: ['C'],
@@ -65,7 +94,8 @@ export const FirstPersonOverlay = ({ onExit }: { onExit: () => void }) => {
               },
             },
           ]
-        : undefined,
+        : []),
+    ],
     [canComment, i18n],
   )
 

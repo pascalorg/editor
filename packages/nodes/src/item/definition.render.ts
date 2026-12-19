@@ -7,7 +7,7 @@ import {
 import { itemFrame } from '@pascal-app/core/procedural-items'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
-import { itemMechanism } from '../shared/item-interactions'
+import { itemLighting, itemMechanism } from '../shared/item-interactions'
 import { itemBatchable } from '../shared/node-batch/batchable'
 import { authoredItemFaceHost } from './authored-face-host'
 import { buildItemFloorplan } from './floorplan'
@@ -79,6 +79,7 @@ export const itemRenderDefinition: NodeRenderDefinition<typeof ItemNode> & { kin
     duplicable: { subtree: 'with-children' },
     deletable: true,
     mechanism: itemMechanism,
+    lighting: itemLighting,
     // Items participate in compositions — e.g. "table-with-plants",
     // "shelf-with-books-on-top" — so they're presettable in their own
     // right (and as descendants of presettable parents). The GLB-kind
