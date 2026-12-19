@@ -16689,6 +16689,36 @@ msgstr "動きを継続"
 msgid "editor.settings.soundAndShortcuts.title"
 msgstr "サウンドとショートカット"
 
+# Source-Hash: 9bcf904bcb16c844
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Connected. Move the cap to pan, zoom and orbit."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.spaceMouse.connected"
+msgstr "接続済み。キャップを動かしてパン、ズーム、オービットします。"
+
+# Source-Hash: c860fd79cf29f5b0
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Pan, zoom and orbit with a 3Dconnexion SpaceMouse. Needs its driver."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.spaceMouse.description"
+msgstr "3Dconnexion SpaceMouse でパン、ズーム、オービットします。専用ドライバーが必要です。"
+
+# Source-Hash: 68c4cb117c21db85
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "The 3Dconnexion driver did not answer. Check that it is installed and running, then return to this page."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.spaceMouse.unavailable"
+msgstr "3Dconnexion ドライバーが応答しませんでした。インストールされて実行中か確認し、このページに戻ってください。"
+
 # Source-Hash: 99926cd22134f3db
 # Review: required
 # AI-Provider: claude-code
