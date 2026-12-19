@@ -76,6 +76,7 @@ import {
 import { cn } from './../../../../../lib/utils'
 import useEditor, { selectDefaultBuildingAndLevel } from './../../../../../store/use-editor'
 import useFloorplanMode from './../../../../../store/use-floorplan-mode'
+import { downloadModel, useModelDownload } from './../../../../../store/use-model-download'
 import { type SendToAppStep, useSendToApp } from './../../../../../store/use-send-to-app'
 import { AnimationSpeedSetting } from './animation-speed-setting'
 import { AudioSettingsDialog } from './audio-settings-dialog'
@@ -656,7 +657,9 @@ export function SettingsPanel({
   const includeNodeTypeIdPrefix = useId()
   const includePresentationIdPrefix = useId()
   const [exportOnlyVisible, setExportOnlyVisible] = useState(true)
-  const [includeNodeMetadata, setIncludeNodeMetadata] = useState(false)
+  const includeNodeMetadata = useModelDownload((state) => state.includeNodeMetadata)
+  const setIncludeNodeMetadata = useModelDownload((state) => state.setIncludeNodeMetadata)
+  const downloadingGlb = useModelDownload((state) => state.downloadingGlb)
   const [excludedNodeTypes, setExcludedNodeTypes] = useState<string[]>([])
   const [includedPresentationIds, setIncludedPresentationIds] = useState<string[]>([])
   const [activeModelExport, setActiveModelExport] = useState<ModelExportFormat | null>(null)
@@ -917,14 +920,12 @@ export function SettingsPanel({
     if (!modelExport || activeModelExport || useSendToApp.getState().step) return
 
     setActiveModelExport(format)
-    if (format === 'glb') setIncludeNodeMetadata(false)
     setModelExportError(null)
     setModelExportWarning(null)
     try {
-      const artifact = await modelExport(format, {
+      const artifact = await downloadModel(modelExport, format, {
         projectName,
         onlyVisible: exportOnlyVisible,
-        includeNodeMetadata: format === 'glb' && includeNodeMetadata,
         excludedNodeTypes,
         includedPresentationIds:
           format === 'glb' || format === 'usdz'
@@ -1246,7 +1247,7 @@ export function SettingsPanel({
                     <Switch
                       aria-describedby={includeMetadataDescriptionId}
                       checked={includeNodeMetadata}
-                      disabled={activeModelExport !== null}
+                      disabled={activeModelExport !== null || downloadingGlb}
                       id={includeMetadataSwitchId}
                       onCheckedChange={setIncludeNodeMetadata}
                     />
@@ -1337,7 +1338,10 @@ export function SettingsPanel({
                       aria-busy={isActive}
                       className="w-full justify-start gap-2"
                       disabled={
-                        activeModelExport !== null || sendToBlenderStep !== null || !modelExport
+                        activeModelExport !== null ||
+                        (format === 'glb' && downloadingGlb) ||
+                        sendToBlenderStep !== null ||
+                        !modelExport
                       }
                       key={format}
                       onClick={() => void handleModelExport(format, label)}

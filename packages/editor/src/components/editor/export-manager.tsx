@@ -29,6 +29,7 @@ import { compileSemanticPrintShellWithManifold } from '../../lib/print-shell-com
 import { getSavedSceneDocument } from '../../lib/scene'
 import { exportSceneToUsdz } from '../../lib/usdz-export'
 import useEditor from '../../store/use-editor'
+import { downloadModel } from '../../store/use-model-download'
 
 // prepareSceneForExport neutralises container meshes (door/window hitbox roots,
 // material-less renderables) with an attribute-less geometry — GLTFExporter
@@ -254,7 +255,7 @@ export function ExportManager() {
 
     setModelExport(exportFn)
     setExportScene(async (format = 'glb') => {
-      await exportFn(format, { onlyVisible: true })
+      await downloadModel(exportFn, format, { onlyVisible: true })
     })
 
     return () => {

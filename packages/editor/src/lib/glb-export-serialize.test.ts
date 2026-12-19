@@ -9,6 +9,7 @@ import {
   sceneRegistry,
 } from '@pascal-app/core'
 import * as THREE from 'three'
+import { downloadModel, useModelDownload } from '../store/use-model-download'
 import type { ExportTextureUtils } from './export-texture-utils'
 import {
   exportSceneToGlb,
@@ -16,6 +17,7 @@ import {
   serializePreparedSceneToGlb,
   withExportDeadline,
 } from './glb-export'
+import type { ModelExport } from './model-export'
 
 // GLTFExporter's binary path runs through document.createElement('canvas'),
 // canvas.toBlob and three FileReader reads (image bufferView, merged buffer,
@@ -232,6 +234,42 @@ describe('exportSceneToGlb', () => {
     expect(extras).not.toHaveProperty('editorCache')
     expect(object.userData.metadata).toEqual({ runtimeOnly: true })
     expect(level.metadata).toEqual(metadata)
+  })
+
+  test('retains metadata for a successful retry, then omits it from the next download', async () => {
+    installExporterDom({ reads: 0, failAt: Number.POSITIVE_INFINITY })
+    const metadata = { room: 'lobby' }
+    const { level, root, nodes } = metadataFixture(metadata)
+    const exportModel: ModelExport = async (_format, options) => ({
+      blob: new Blob([
+        await exportSceneToGlb(root, nodes, { ...options, textureUtils: passthroughUtils() }),
+      ]),
+      filename: 'test.glb',
+    })
+    const readMetadata = async (artifact: Awaited<ReturnType<ModelExport>>) => {
+      if (!artifact) throw new Error('Expected an exported GLB')
+      const exportedNodes = readGlbNodes(await artifact.blob.arrayBuffer())
+      return exportedNodes.find((node) => node.name === level.id)?.extras?.metadata
+    }
+
+    try {
+      useModelDownload.getState().setIncludeNodeMetadata(true)
+      await expect(
+        downloadModel(
+          async () => {
+            throw new Error('Download failed')
+          },
+          'glb',
+          {},
+        ),
+      ).rejects.toThrow('Download failed')
+      const retry = await downloadModel(exportModel, 'glb', { onlyVisible: true })
+      expect(await readMetadata(retry)).toEqual(metadata)
+      const next = await downloadModel(exportModel, 'glb', { projectName: 'Example' })
+      expect(await readMetadata(next)).toBeUndefined()
+    } finally {
+      useModelDownload.setState({ includeNodeMetadata: false })
+    }
   })
 
   test('reports non-JSON metadata instead of silently dropping identity extras', async () => {
