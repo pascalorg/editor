@@ -37,7 +37,7 @@
     "clsx": "^2.1.1",
     "geist": "^1.10.0",
     "lucide-react": "^1.91.0",
-    "next": "16.5.1",
+    "next": "16.5.3",
     "postcss": "^8.5.35",
     "react": "19.3.1",
     "react-colorful": "^5.9.0",
@@ -51,11 +51,11 @@
     "@pascal/typescript-config": "*",
     "@types/howler": "^2.2.13",
     "@types/node": "^26.6.12",
-    "@types/react": "19.3.3",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "agentation": "^3.1.2",
     "react-grab": "^0.2.0",
     "react-scan": "^0.5.7",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   }
 }
