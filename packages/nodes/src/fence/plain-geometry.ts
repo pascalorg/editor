@@ -592,7 +592,7 @@ function appendFencePass(args: {
       if (!leaf.geometry.getAttribute('normal')) leaf.geometry.computeVertexNormals()
       const pivotId = `${idPrefix}gate-pivot-${leafIndex}`
       const pivotLocalMatrix = new Matrix4().compose(
-        new Vector3(leaf.hinge.x, 0, leaf.hinge.z),
+        new Vector3(leaf.hinge.x + leaf.offset.x, 0, leaf.hinge.z + leaf.offset.z),
         new Quaternion().setFromAxisAngle(yAxis, leaf.rotationY),
         new Vector3(1, 1, 1),
       )
@@ -602,7 +602,14 @@ function appendFencePass(args: {
         name: pivotId,
         matrix: [...pivotLocalMatrix.elements],
         rotation: [0, leaf.rotationY, 0],
-        metadata: { pascalFenceGateLeaf: { openRotationY: leaf.openRotationY } },
+        metadata: {
+          pascalFenceGateLeaf: {
+            openRotationY: leaf.openRotationY,
+            ...(leaf.slide && {
+              slide: leaf.slide.map(({ time, x, z, rotationY }) => [time, x, z, rotationY]),
+            }),
+          },
+        },
         visible: true,
       })
       const offsetMatrix = new Matrix4().makeTranslation(-leaf.hinge.x, 0, -leaf.hinge.z)
@@ -632,6 +639,16 @@ function appendFencePass(args: {
         hinge: [quantize(leaf.hinge.x), quantize(leaf.hinge.z)],
         rotationY: quantize(leaf.rotationY),
         openRotationY: quantize(leaf.openRotationY),
+        // A sliding leaf's recorded path is exported: a neighbouring gate can change it while the
+        // leaf itself (whose buffers carry its pose) stays where it is.
+        ...(leaf.slide && {
+          slide: leaf.slide.map(({ time, x, z, rotationY }) => [
+            quantize(time),
+            quantize(x),
+            quantize(z),
+            quantize(rotationY),
+          ]),
+        }),
         buffers: part.bufferHash,
       })
     }

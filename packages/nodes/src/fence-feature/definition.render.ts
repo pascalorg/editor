@@ -1,16 +1,41 @@
 import { FenceGateNode, FenceOpeningNode, storedPlacementFrame } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 
-import { AnimationClip, type Object3D, QuaternionKeyframeTrack } from 'three'
+import {
+  AnimationClip,
+  type KeyframeTrack,
+  type Object3D,
+  QuaternionKeyframeTrack,
+  VectorKeyframeTrack,
+} from 'three'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildFenceFeatureFloorplan } from './floorplan'
 import { buildFenceFeatureGeometry } from './geometry'
 
 function bakeFenceGateClip(id: string, object: Object3D): AnimationClip | null {
-  const tracks: QuaternionKeyframeTrack[] = []
+  const tracks: KeyframeTrack[] = []
   object.traverse((part) => {
-    const marker = part.userData.pascalFenceGateLeaf as { openRotationY?: number } | undefined
+    const marker = part.userData.pascalFenceGateLeaf as
+      | { openRotationY?: number; slide?: [number, number, number, number][] }
+      | undefined
+    // A sliding leaf steps off the fence, then runs along it (turning with a curved fence): its
+    // clip follows the recorded path, so it never cuts across the jamb in a straight line.
+    if (marker?.slide && marker.slide.length > 1) {
+      const times = marker.slide.map(([time]) => time)
+      const positions = marker.slide.flatMap(([, x, z]) => [x, 0, z])
+      const rotations = marker.slide.flatMap(([, , , rotationY]) => {
+        part.rotation.y = rotationY
+        return part.quaternion.toArray()
+      })
+      part.position.set(positions[0]!, 0, positions[2]!)
+      part.rotation.y = marker.slide[0]![3]
+      tracks.push(
+        new VectorKeyframeTrack(`${part.uuid}.position`, times, positions),
+        new QuaternionKeyframeTrack(`${part.uuid}.quaternion`, times, rotations),
+      )
+      return
+    }
     if (typeof marker?.openRotationY !== 'number' || Math.abs(marker.openRotationY) < 1e-5) return
     part.rotation.y = 0
     const closed = part.quaternion.clone()

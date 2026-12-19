@@ -1,13 +1,16 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  type FenceFeatureData,
   type FenceFeatureNode,
   type FenceNode,
+  type FenceWithFeatures,
   fenceFeatureData,
   type GeometryContext,
   getFenceCenterlineFrameAt,
   getFenceCenterlineLength,
   getFenceGateLeaves,
+  isFenceFeatureNode,
 } from '@pascal-app/core'
 import {
   geometryBounds,
@@ -19,7 +22,7 @@ import {
   type PlainGeometryResult,
 } from '@pascal-app/core/geometry'
 import { BoxGeometry, Matrix4, Quaternion, Vector3 } from 'three'
-import { getFenceFeatureDimensions } from '../fence/geometry-parts'
+import { getFenceFeatureDimensions, getFenceGateSlideClearance } from '../fence/geometry-parts'
 import {
   buildPlainFenceGeometry,
   createHeadlessFenceContext,
@@ -33,6 +36,8 @@ import { copyPlainMeshPart } from '../shared/plain-geometry'
 
 export type FenceFeatureGeometryDeps = {
   host?: JsonValue
+  /** The host fence's other gates and openings: a sliding gate parks its leaves clear of them. */
+  neighbors?: JsonValue[]
   fenceDeps?: FenceGeometryDeps
   pickSupport?: number
 }
@@ -69,8 +74,14 @@ export function resolveFenceFeatureGeometryDependencies(
         (ctx?.supportHeightAt?.(...host.start, selectedHost) ?? 0)
       : 0
   const pickSupport = Math.max(relativeHeight(a.x, a.y), relativeHeight(b.x, b.y))
+  const neighbors = (host.children ?? [])
+    .map((id) => ctx?.resolve(id as AnyNodeId))
+    .filter(isFenceFeatureNode)
+    .filter((other) => other.id !== node.id && other.visible !== false)
+    .map(fenceFeatureData)
   return {
     host: host as unknown as JsonValue,
+    ...(neighbors.length > 0 && { neighbors: neighbors as unknown as JsonValue[] }),
     fenceDeps,
     pickSupport,
   }
@@ -116,8 +127,10 @@ export const buildPlainFenceFeatureGeometry: PlainGeometryBuilder<
   }
 
   const featureData = fenceFeatureData(input.node)
+  const neighborFeatures = (input.deps?.neighbors ?? []) as unknown as FenceFeatureData[]
+  const hostWithNeighbors: FenceWithFeatures = { ...host, neighborFeatures }
   const baseResult = buildPlainFenceGeometry({
-    node: { ...host, features: [featureData] },
+    node: { ...hostWithNeighbors, features: [featureData] },
     detail: input.detail,
     depsVersion: input.depsVersion,
     previewGeneration: input.previewGeneration,
@@ -129,7 +142,7 @@ export const buildPlainFenceFeatureGeometry: PlainGeometryBuilder<
   })
 
   const frame = getFenceLocalFrame(host)
-  const localHost = rebaseFenceNodeToFrame(host, frame, true)
+  const localHost = rebaseFenceNodeToFrame(hostWithNeighbors, frame, true)
   const lift = input.deps?.fenceDeps?.lift ?? 0
   const meshParentMatrix = fenceMeshParentMatrix(frame, lift)
   const meshParentId = baseResult.groups?.[1]?.id ?? 'fence-mesh-parent'
@@ -151,7 +164,13 @@ export const buildPlainFenceFeatureGeometry: PlainGeometryBuilder<
     bottom
   const spans =
     input.node.type === 'fence-gate'
-      ? getFenceGateLeaves(localHost, resolvedFeature).map((leaf) => ({
+      ? getFenceGateLeaves(
+          localHost,
+          resolvedFeature,
+          resolvedFeature.operation === 'slide'
+            ? getFenceGateSlideClearance(localHost, featureData)
+            : undefined,
+        ).map((leaf) => ({
           a: leaf.hinge,
           b: leaf.end,
         }))
