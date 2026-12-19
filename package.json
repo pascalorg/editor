@@ -64,7 +64,7 @@
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@types/three": "0.187.0",
-    "@hono/node-server": "^2.1.11",
+    "@hono/node-server": "^2.1.13",
     "hono": "^4.13.26",
     "next": "16.5.3",
     "react-grab": "0.2.0",
