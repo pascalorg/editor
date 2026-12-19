@@ -33,6 +33,12 @@ export const authorSceneOpening = z.object({
   transomHeight: doorDetailFields.transomHeight,
   slidingStyle: doorDetailFields.slidingStyle,
   slideDirection: doorDetailFields.slideDirection,
+  operator: doorDetailFields.operator,
+  operatorHeight: doorDetailFields.operatorHeight,
+  mounting: doorDetailFields.mounting,
+  mountingOverlap: doorDetailFields.mountingOverlap,
+  mountingOffset: doorDetailFields.mountingOffset,
+  floorGuide: doorDetailFields.floorGuide,
   ...windowDetailFields,
   kind: z
     .enum(['door', 'window', 'passage'])
@@ -69,10 +75,10 @@ export const authorSceneOpening = z.object({
     .enum([...DOOR_STYLES, ...WINDOW_STYLES])
     .optional()
     .describe(
-      "Its look, by name. A door's leaf: panel (default), glass, modern, paneled-glass, french, shaker, six-panel, craftsman, half-louvered, barn. A fixed window's panes: single (default), double-hung, triple-hung, casement, sliding, grid, tall-grid, wide-grid, horizontal-bands, transom, picture; an operable window draws its own sashes, so a style on one is dropped and reported.",
+      "Its look, by name. A door's leaf: panel (default), glass, modern, paneled-glass, french, shaker, six-panel, craftsman, half-louvered, barn, all-glass. A fixed window's panes: single (default), double-hung, triple-hung, casement, sliding, grid, tall-grid, wide-grid, horizontal-bands, transom, picture; an operable window draws its own sashes, so a style on one is dropped and reported.",
     ),
   leaves: doorDetailFields.leafCount.describe(
-    "A door's leaves: sliding 2–4; folding 2, 4, 6 or 8 (default: what its type has; 2 for double, french and sliding).",
+    "A door's leaves: sliding 2–4 (single 1, bi-parting 2, telescopic 2 or 3, telescopic-bi-parting 4 or 6; another count is written as the style's and reported, leaf_count_mismatch); folding 2, 4, 6 or 8 (default: what its type has; 2 for double, french and sliding).",
   ),
   code: z
     .string()

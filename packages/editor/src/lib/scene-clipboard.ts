@@ -6,6 +6,7 @@ import {
   generateId,
   generateSceneMaterialId,
   getArtifactStore,
+  getDoorHeadroom,
   isDerivedNode,
   isElementNode,
   isNodeDuplicable,
@@ -25,6 +26,7 @@ import {
   seatRoofs,
   storeyOf,
   useScene,
+  type WallNode,
 } from '@pascal-app/core'
 import { clampDoorToWall, clampWindowToWall } from '@pascal-app/core/building'
 import { useViewer } from '@pascal-app/viewer'
@@ -677,7 +679,12 @@ function applyClipboardPayloadToLevel(
   const get = (id: string) => copiedNodes.get(id) ?? scene.nodes[id]
   const destinationBuilding = ancestorOfKind(get, targetLevel, 'building') ?? null
   for (const node of pastedNodes) remapCopiedBindings(node, idMap, destinationBuilding, get)
-  fitOpeningsToPastedWalls(pastedNodes, scene.nodes)
+  const unfit = fitOpeningsToPastedWalls(pastedNodes, scene.nodes)
+  if (unfit.size) {
+    for (const [source, copy] of idMap) if (unfit.has(copy)) skippedIds.push(source)
+    for (let index = pastedNodes.length - 1; index >= 0; index--)
+      if (unfit.has(pastedNodes[index]!.id as AnyNodeId)) pastedNodes.splice(index, 1)
+  }
 
   if (pastedNodes.length === 0) {
     return {
@@ -729,9 +736,17 @@ function applyClipboardPayloadToLevel(
 
 /**
  * A door or window pasted with its wall is held inside it the way the door and window tools place
- * one: a wall pasted under a lower storey would otherwise leave a tall window poking above it.
+ * one: a wall pasted under a lower storey would otherwise leave a tall window poking above it. A
+ * door whose leaves carry something the wall has no room for (an operator box, or on the wall face
+ * the leaves lapping the head and their rail) is left out, as the panel refuses such an edit: its
+ * id is returned and its wall no longer lists it. Any other door keeps today's paste.
  */
-function fitOpeningsToPastedWalls(pasted: AnyNode[], sceneNodes: Record<AnyNodeId, AnyNode>) {
+function fitOpeningsToPastedWalls(
+  pasted: AnyNode[],
+  sceneNodes: Record<AnyNodeId, AnyNode>,
+): Set<AnyNodeId> {
+  const unfit = new Set<AnyNodeId>()
+  const hosts = new Set<string>()
   const byId = Object.fromEntries(pasted.map((node) => [node.id, node])) as Record<
     AnyNodeId,
     AnyNode
@@ -747,12 +762,38 @@ function fitOpeningsToPastedWalls(pasted: AnyNode[], sceneNodes: Record<AnyNodeI
       : [node.width, node.height]
     nodes ??= { ...sceneNodes, ...byId }
     const [x, y, z] = node.position
-    const { clampedY } =
-      node.type === 'door'
-        ? clampDoorToWall(wall, x, width, height)
-        : clampWindowToWall(wall, x, y, width, height, nodes)
+    if (node.type === 'door') {
+      // A door whose leaves carry parts over its cutout (an operator box, or on the wall face the
+      // leaves lapping the head and their rail) is clamped whole, as the tool does; any other door
+      // is stood on the floor, as before.
+      if (!node.source && getDoorHeadroom({ ...node, transomHeight: 0 }) > node.height) {
+        const fit = clampDoorToWall(wall, x, width, height, node, nodes)
+        if (!fit.fits) {
+          unfit.add(node.id as AnyNodeId)
+          hosts.add(wall.id)
+          return
+        }
+        const transomHeight = fit.transomHeight ?? node.transomHeight
+        if (fit.clampedX !== x || fit.clampedY !== y || transomHeight !== node.transomHeight)
+          pasted[index] = { ...node, position: [fit.clampedX, fit.clampedY, z], transomHeight }
+        return
+      }
+      const { clampedY } = clampDoorToWall(wall, x, width, height)
+      if (clampedY !== y) pasted[index] = { ...node, position: [x, clampedY, z] }
+      return
+    }
+    const { clampedY } = clampWindowToWall(wall, x, y, width, height, nodes)
     if (clampedY !== y) pasted[index] = { ...node, position: [x, clampedY, z] }
   })
+  pasted.forEach((node, index) => {
+    if (!hosts.has(node.id)) return
+    const wall = node as WallNode
+    pasted[index] = {
+      ...wall,
+      children: wall.children.filter((id) => !unfit.has(id as AnyNodeId)),
+    } as AnyNode
+  })
+  return unfit
 }
 
 function withoutRefusedSubtrees(

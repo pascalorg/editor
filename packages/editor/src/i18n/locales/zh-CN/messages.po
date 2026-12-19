@@ -17869,6 +17869,16 @@ msgstr "添加转角 · 点击第一个点闭合"
 msgid "editor.toolHint.addAnOutlinePoint.18dq97f"
 msgstr "添加轮廓点"
 
+# Source-Hash: 5cd02c53bd195cd0
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "All glass"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.allGlass.91cbmo"
+msgstr "全玻璃"
+
 # Source-Hash: 441124187e7da2fc
 # Review: required
 # AI-Provider: claude-code
@@ -24690,6 +24700,16 @@ msgstr "自动跟随墙体"
 msgid "node.door.panel.barHeight"
 msgstr "横档高度"
 
+# Source-Hash: 19043b52dbe171a3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Clear width"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.clearWidth"
+msgstr "净通行宽度"
+
 # Source-Hash: 30edd1c180aac9b4
 # Review: required
 # AI-Provider: claude-code
@@ -24869,6 +24889,46 @@ msgstr "饰面"
 #, fuzzy
 msgid "node.door.panel.flipSide"
 msgstr "翻转方向"
+
+# Source-Hash: d84418f2f6f50305
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Floor guide"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.floorGuide"
+msgstr "地面导向"
+
+# Source-Hash: f2953d2931e36d0c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "None"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.floorGuideNone"
+msgstr "无"
+
+# Source-Hash: 4ad44fd55fdd67c4
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Pins"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.floorGuidePins"
+msgstr "导向销"
+
+# Source-Hash: 43ca97343510d96e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Track"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.floorGuideTrack"
+msgstr "导轨"
 
 # Source-Hash: 7e8fdd28f9d54d1f
 # Review: required
@@ -25080,6 +25140,56 @@ msgstr "左"
 msgid "node.door.panel.leftSidelight"
 msgstr "左侧边窗"
 
+# Source-Hash: 81d365ccef73068c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Mounting"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.mounting"
+msgstr "安装方式"
+
+# Source-Hash: b699c75cbe102257
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "On the face"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.mountingFace"
+msgstr "墙面安装"
+
+# Source-Hash: f7a7d56a6ce05fd2
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Offset from wall"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.mountingOffset"
+msgstr "离墙距离"
+
+# Source-Hash: e1d62060312170d4
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Overlap"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.mountingOverlap"
+msgstr "搭接"
+
+# Source-Hash: 3bdf2d6c86d3c67a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "In the reveal"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.mountingReveal"
+msgstr "洞口内"
+
 # Source-Hash: bd02c614454fbd2b
 # Review: required
 # AI-Provider: claude-code
@@ -25119,6 +25229,66 @@ msgstr "开口"
 #, fuzzy
 msgid "node.door.panel.openingShape"
 msgstr "开洞形状"
+
+# Source-Hash: 28bffd10bd1cd083
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Operator"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.operator"
+msgstr "驱动装置"
+
+# Source-Hash: f40d470b49e54c06
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Exposed"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.operatorExposed"
+msgstr "外露"
+
+# Source-Hash: eaaa20f3b603140f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Flush"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.operatorFlush"
+msgstr "嵌入式"
+
+# Source-Hash: 2694d0ead2b89288
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Operator height"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.operatorHeight"
+msgstr "驱动装置高度"
+
+# Source-Hash: 229199467e9cf2db
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Hidden"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.operatorHidden"
+msgstr "隐藏"
+
+# Source-Hash: f2953d2931e36d0c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "None"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.operatorNone"
+msgstr "无"
 
 # Source-Hash: ccd8f06b8f8d27c9
 # Review: required
@@ -25290,6 +25460,16 @@ msgstr "尺寸受墙体限制，包括洞口框的间隙。"
 msgid "node.door.panel.slide"
 msgstr "推拉"
 
+# Source-Hash: d0872b5d730a9cd3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Bi-parting"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.slidingBiParting"
+msgstr "双向分开"
+
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
 # Source-Hash: 5aebb26f969d5fa4
@@ -25319,6 +25499,16 @@ msgstr "布局"
 #, fuzzy
 msgid "node.door.panel.slidingPatio"
 msgstr "露台推拉门"
+
+# Source-Hash: 62ab2eb3c775da95
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Single"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.slidingSingle"
+msgstr "单扇"
 
 # Source-Hash: 1a79a485d91f3f28
 # Review: required
@@ -25429,6 +25619,16 @@ msgstr "墙体"
 #, fuzzy
 msgid "node.door.panel.width"
 msgstr "宽度"
+
+# Source-Hash: 5cd02c53bd195cd0
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "All glass"
+#: packages/nodes/src/shared/opening-labels.ts
+#, fuzzy
+msgid "node.door.style.allGlass"
+msgstr "全玻璃"
 
 # Source-Hash: 8421deea35cb5afc
 # Review: required

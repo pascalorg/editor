@@ -1,6 +1,7 @@
 import type { AnyNode, AnyNodeId, DoorNode, WallNode, WindowNode, ZoneNode } from '@pascal-app/core'
 import {
   deriveZoneQuantityReport,
+  doorOperator,
   type FloorplanSchedule,
   resolveHostedOpeningFrameDepth,
   resolveMarkDetail,
@@ -209,6 +210,7 @@ function doorHardware(door: DoorNode): string {
   const hardware: string[] = []
   if (door.doorCloser) hardware.push('Closer')
   if (door.panicBar) hardware.push('Panic bar')
+  if (doorOperator(door)) hardware.push('Automatic operator')
   if (door.threshold) hardware.push('Threshold')
   return hardware.length > 0 ? hardware.join(', ') : 'Standard'
 }
