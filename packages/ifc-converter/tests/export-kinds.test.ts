@@ -108,7 +108,9 @@ const KINDS: Record<string, (s: Scene) => Case | Promise<Case>> = {
       // Slabs: one merged shell, one per painted segment, the landing; no 0-area placeholder.
       elements: { IFCROOF: 2, IFCSLAB: 4, IFCSTAIR: 1, IFCSTAIRFLIGHT: 1, IFCRAILING: 2 },
       check: (get, _, byTag) => {
-        for (const node of [painted, allPainted, flight, landing, item]) get(node.id)
+        // Flight solids live on the IfcStair aggregate; the flight product stays body-less.
+        for (const node of [painted, allPainted, landing, item, stair]) get(node.id)
+        expect(byTag.has(flight.id)).toBe(false)
         expect(get(landing.id).type).toBe(WebIFC.IFCSLAB)
         expect(get(scripted.id).triangles).toBe(36)
         close([get(scripted.id).min[0]!, get(scripted.id).max[0]!], [25.5, 34.5], 5)
