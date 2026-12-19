@@ -1,4 +1,4 @@
-import { preserveGltfUnlit } from '@pascal-app/viewer'
+import { isAllowedLoaderUrl, preserveGltfUnlit, REFUSED_LOADER_URL } from '@pascal-app/viewer'
 import { DefaultLoadingManager, Group, LoadingManager } from 'three'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import { type GLTF, GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
@@ -94,7 +94,13 @@ export class ItemGLTFLoader extends GLTFLoader {
   constructor(manager?: LoadingManager, retryDelaysMs = DEFAULT_RETRY_DELAYS_MS) {
     super(new LoadingManager())
     this.register(preserveGltfUnlit)
+    this.manager.setURLModifier((url) => {
+      if (isAllowedLoaderUrl(url)) return url
+      this.resourceFailures.set(url, ++this.resourceFailureVersion)
+      return REFUSED_LOADER_URL
+    })
     this.manager.onError = (url) => {
+      if (url === REFUSED_LOADER_URL) return
       this.resourceFailures.set(url, ++this.resourceFailureVersion)
     }
     this.setMeshoptDecoder(MeshoptDecoder)

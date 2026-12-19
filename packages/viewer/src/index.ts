@@ -251,6 +251,7 @@ export {
   ZONE_LAYER,
 } from './lib/layers'
 export { holdLiveFrame } from './lib/live-frame-hold'
+export { isAllowedLoaderUrl, REFUSED_LOADER_URL } from './lib/loader-url-policy'
 export { materialShows } from './lib/material-shows'
 export {
   applyMaterialPresetToMaterials,
