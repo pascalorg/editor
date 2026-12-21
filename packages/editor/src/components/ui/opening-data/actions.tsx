@@ -12,7 +12,7 @@ import { useViewer } from '@pascal-app/viewer'
 import { PanelsTopLeft, Table2 } from 'lucide-react'
 import { useEffect, useMemo } from 'react'
 import { create } from 'zustand'
-import { openEditorView } from '../../../lib/editor-views'
+import { DATA_VIEW, openEditorView } from '../../../lib/editor-views'
 import { selectionEnabled } from '../../../lib/interaction/scope'
 import { levelEligibleIds, wallWindowIds } from '../../../lib/opening-review/query'
 import { hasSill, isHost, isOpening, offersOpeningData } from '../../../lib/opening-review/roles'
@@ -23,7 +23,7 @@ import useSessionGroups from '../../../store/use-session-groups'
 import { ActionMenuButton } from '../../editor/action-menu-button'
 import { useCommandPalette } from '../command-palette'
 
-export const DATA_VIEW = 'pascal:opening-data'
+export { DATA_VIEW }
 
 function editingLevel(editor: ReturnType<typeof useEditor.getState>) {
   return (
