@@ -674,6 +674,20 @@ describe('face-mounted parts stay on their wall, end to end', () => {
     expect(onWall(planned.node.position[0])).toBe(true)
   })
 
+  test('the curtain perimeter frame does not lift the leaf off the finished floor', () => {
+    const { nodes } = scene({ wallType: 'curtain' })
+    for (const sillHeight of [undefined, 0, 0.01]) {
+      const placed = planWallOpening(nodes as never, {
+        kind: 'door',
+        wallId: 'wall_slope',
+        t: 0.4,
+        ...fields,
+        sillHeight,
+      })
+      expect(placed.node.position[1] - fields.height / 2).toBeCloseTo(sillHeight ?? 0, 6)
+    }
+  })
+
   test('a curtain wall keeps the rail off its frame', () => {
     const draft = { ...fields, frameThickness: NEW_DOOR_FRAME_THICKNESS }
     const reach = envelopeReach(doorWallEnvelope(draft))

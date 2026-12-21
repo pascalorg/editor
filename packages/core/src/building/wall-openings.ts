@@ -177,10 +177,8 @@ function doorSillAt(
   requested: number,
 ) {
   if (!rail && requested >= 0) return requested
-  return Math.max(
-    requested,
-    openingFloor(wall, nodes, centre, width, rail) + wallOpeningMargin(wall),
-  )
+  // The perimeter frame bounds the sides and head. A door can meet the floor.
+  return Math.max(requested, openingFloor(wall, nodes, centre, width, rail))
 }
 
 /**
