@@ -26,7 +26,7 @@ import {
 import { steppedRotation } from '../components/tools/item/placement-math'
 import { keyCyclableContinuationContext } from '../lib/continuation'
 import { resolveDirectManipulationNode } from '../lib/direct-manipulation'
-import { isSceneView } from '../lib/editor-views'
+import { DATA_VIEW, isSceneView } from '../lib/editor-views'
 import { cancelGestures } from '../lib/gesture-lifecycle'
 import { guideEmitter } from '../lib/guide-events'
 import { isHistoryShortcut, runRedo, runUndo, shouldCancelDraftOnHistoryJump } from '../lib/history'
@@ -61,9 +61,11 @@ const pickKeyFields = (e: KeyboardEvent) => ({
   altKey: e.altKey,
 })
 
-export function hasSceneKeyboardFocus(): boolean {
+export function hasSceneKeyboardFocus(historyShortcut = false): boolean {
   const layout = activeViewLayout(useEditor.getState())
-  return isSceneView(layout.panes[layout.focus])
+  const view = layout.panes[layout.focus]
+  // Data edits the same document, but ordinary scene shortcuts stay on the canvas.
+  return isSceneView(view) || (historyShortcut && view === DATA_VIEW)
 }
 
 // References (guide/scan) are selected via `useEditor.selectedReferenceId`, not
@@ -368,7 +370,7 @@ export const useKeyboard = ({
     let shiftTapClean = false
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || !hasSceneKeyboardFocus()) {
+      if (e.defaultPrevented || !hasSceneKeyboardFocus(isHistoryShortcut(e))) {
         ctrlTapClean = false
         shiftTapClean = false
         return
