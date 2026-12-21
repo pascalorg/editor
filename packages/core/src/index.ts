@@ -116,6 +116,12 @@ export {
   useRegistry,
 } from './hooks/scene-registry/scene-registry'
 export {
+  nearestSoundEmitter,
+  registerSoundEmitter,
+  type SoundEmitter,
+  soundEmitterRegistry,
+} from './hooks/scene-registry/sound-emitter-registry'
+export {
   type FloorPlacedElevationArgs,
   GROUND_SUPPORT_ID,
   getFloorPlacedElevation,

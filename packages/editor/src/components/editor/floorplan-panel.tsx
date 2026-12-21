@@ -97,12 +97,14 @@ import {
   useState,
 } from 'react'
 import { createPortal } from 'react-dom'
+import { Box3, Matrix4, Vector3 } from 'three'
 import { shallow } from 'zustand/shallow'
 import {
   hoverRoomFromHit,
   resolvePlanRoomHit,
   roomPickingEnabled,
 } from '../../hooks/use-selected-room'
+import { useSpaceMouseNavigation } from '../../hooks/use-spacemouse-navigation'
 import {
   alignFloorplanDraftPoint,
   buildFloorplanItemEntry,
@@ -148,6 +150,7 @@ import { enterBuildingFromPlanHit } from '../../lib/selection-routing'
 import { sfxEmitter } from '../../lib/sfx-bus'
 import { SITE_BOUNDARY_DRAG_LABEL, siteBoundaryHandlesEnabled } from '../../lib/site-boundary'
 import { resolveSlabPlanPointSnap } from '../../lib/slab-plan-snap'
+import type { SpaceMouseView } from '../../lib/spacemouse-session'
 import { planDraftColors } from '../../lib/tool-preview-colors'
 import {
   cancelPendingZonePaint,
@@ -7785,6 +7788,65 @@ export function FloorplanPanel({
     [publishFloorplanNavigationPose],
   )
 
+  // One step of a continuous move: drawn now, handed to React and 3D by `commitFloorplanPan`.
+  const moveFloorplanView = useCallback(
+    (next: FloorplanViewport) => {
+      const userRotationDeg = latestFloorplanUserRotationDegRef.current
+      floorplanViewportInteractionInProgressRef.current = true
+      applyFloorplanViewportImperatively(next)
+      floorplanPanPoseRef.current = {
+        localCenter: rotateSvgPoint(
+          { x: next.centerX, y: next.centerY },
+          -(FLOORPLAN_VIEW_ROTATION_DEG + userRotationDeg - buildingRotationDeg),
+        ),
+        userRotationDeg,
+        viewWidth: next.width,
+      }
+    },
+    [applyFloorplanViewportImperatively, buildingRotationDeg],
+  )
+
+  // The plan as drawn, seen from above: x to the right, y up the screen.
+  const spaceMouseView: SpaceMouseView = {
+    read: () => {
+      const viewport = latestViewportRef.current ?? latestFittedViewportRef.current
+      if (!viewport) return null
+      const fitted = latestFittedViewportRef.current
+      const halfWidth = (fitted?.width ?? 0) / 2
+      const halfHeight = halfWidth / svgAspectRatio
+      return {
+        kind: 'plan',
+        camera: new Matrix4().setPosition(viewport.centerX, -viewport.centerY, 1),
+        distance: 1,
+        viewWidth: viewport.width,
+        aspect: svgAspectRatio,
+        bounds: () =>
+          fitted &&
+          new Box3(
+            new Vector3(fitted.centerX - halfWidth, -fitted.centerY - halfHeight, 0),
+            new Vector3(fitted.centerX + halfWidth, -fitted.centerY + halfHeight, 0),
+          ),
+      }
+    },
+    begin: stopFloorplanViewAnimation,
+    move: (motion) => {
+      const viewport = latestViewportRef.current ?? latestFittedViewportRef.current
+      if (!viewport) return
+      moveFloorplanView({
+        centerX: viewport.centerX + motion.right,
+        centerY: viewport.centerY - motion.up,
+        width: resolveFloorplanViewWidth(
+          viewport.width * motion.widthFactor,
+          viewport.width,
+          latestFittedViewportRef.current,
+          true,
+        ),
+      })
+    },
+    end: commitFloorplanPan,
+  }
+  useSpaceMouseNavigation(spaceMouseView, shownScene === '2d')
+
   // WASD and the orbit buttons in 2D-only view. The 3D canvas is paused there
   // (`renderPaused`), so the plan drives them itself — same keys and speed as
   // the camera — and hands the pose to 3D when the move ends.
@@ -7810,22 +7872,11 @@ export function FloorplanPanel({
         return
       }
       const speed = keyboardPanSpeed(viewport.width)
-      const next = {
+      moveFloorplanView({
         centerX: viewport.centerX + motion.stepX * speed,
         centerY: viewport.centerY - motion.stepY * speed,
         width: viewport.width,
-      }
-      const userRotationDeg = latestFloorplanUserRotationDegRef.current
-      floorplanViewportInteractionInProgressRef.current = true
-      applyFloorplanViewportImperatively(next)
-      floorplanPanPoseRef.current = {
-        localCenter: rotateSvgPoint(
-          { x: next.centerX, y: next.centerY },
-          -sceneRotationDeg(userRotationDeg),
-        ),
-        userRotationDeg,
-        viewWidth: next.width,
-      }
+      })
       frame = requestAnimationFrame(step)
     }
     const start = () => {
@@ -7886,9 +7937,9 @@ export function FloorplanPanel({
       }
     }
   }, [
-    applyFloorplanViewportImperatively,
     buildingRotationDeg,
     commitFloorplanPan,
+    moveFloorplanView,
     publishFloorplanNavigationPose,
     smoothFloorplanNavigationView,
     shownScene,

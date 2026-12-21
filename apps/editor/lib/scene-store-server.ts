@@ -44,10 +44,7 @@ export function __resetSceneStoreForTests(): void {
 }
 
 /**
- * Test-only injection: other test files in the same bun process may have
- * mock.module'd the '@pascal-app/mcp/*' subpaths (the mocks stick for
- * later dynamic imports on some platforms), so route tests inject REAL
- * instances built from relative source imports instead.
+ * Test-only injection: lets route tests run against a store they control.
  */
 export function __setSceneStoreForTests(store: SceneStore, operations: SceneOperations): void {
   cachedStore = Promise.resolve(store)

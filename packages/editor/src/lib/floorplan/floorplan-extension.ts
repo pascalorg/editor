@@ -2,6 +2,7 @@ import type {
   AnyNode,
   AnyNodeId,
   ConstructionDrawingType,
+  DoorNode,
   FloorplanAnnotationRole,
   FloorplanGeometry,
   FloorplanMetricNotation,
@@ -10,6 +11,9 @@ import type {
   GeometryContext,
   NodeDefinition,
   SceneApi,
+  WallNode,
+  WindowNode,
+  ZoneNode,
 } from '@pascal-app/core'
 import type { ComponentType } from 'react'
 import type { WallSelectionDimension } from '../room-push-dimensions'
@@ -73,6 +77,23 @@ export type FloorplanNodeExtension<N extends AnyNode = AnyNode> = {
     node: N
     nodes: Readonly<Record<AnyNodeId, AnyNode>>
   }) => AnyNodeId[]
+  /** Opt into level Data. Editable schedules use the same limits and handle rules as the inspector. */
+  data?: N extends WallNode
+    ? { role: 'host' }
+    : N extends ZoneNode
+      ? { role: 'space' }
+      : N extends DoorNode | WindowNode
+        ? {
+            role: 'opening'
+            minWidth: number
+            minHeight: number
+          } & (N extends WindowNode
+            ? { sill: true }
+            : {
+                sill: false
+                scaleHandleHeight: (handle: number, previous: number, height: number) => number
+              })
+        : never
   schedule?: (args: {
     siblings: ReadonlyArray<N>
     nodes: Readonly<Record<string, AnyNode>>

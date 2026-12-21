@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, mock, test } from 'bun:test'
+import { beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -153,6 +153,26 @@ describe('scene clipboard', () => {
   beforeEach(() => {
     seedCabinetRun()
     useScene.temporal.getState().clear()
+  })
+
+  test('copying a run still works with a cycle above it', () => {
+    const { nodes } = useScene.getState()
+    let reads = 0
+    const level = {
+      ...nodes[sourceLevelId]!,
+      get parentId() {
+        if (++reads > 100) throw new Error('Unbounded clipboard parent walk')
+        return sourceLevelId
+      },
+    }
+    // Normal edits reject cycles. Supply the already-loaded snapshot at the clipboard boundary.
+    const snapshot = { ...useScene.getState(), nodes: { ...nodes, [sourceLevelId]: level } }
+    const read = spyOn(useScene, 'getState').mockReturnValue(snapshot)
+    try {
+      expect(copySelectedNodesToEditorClipboard([runId])).toBe(true)
+    } finally {
+      read.mockRestore()
+    }
   })
 
   test('leaves derived room surfaces out of a group copy while retaining authored slabs', () => {

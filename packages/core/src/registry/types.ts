@@ -2305,6 +2305,18 @@ export type MechanismCapability = {
   verb?: 'open' | 'run'
   /** Action-menu glyph: openable kinds show their own instead of Play/Stop. */
   icon?: 'door' | 'window'
+  /**
+   * `false`: the editor's action menu leaves out the generic Open/Close (or Play/Stop) button,
+   * because the kind's own action-menu contribution operates the node there (a gate's button
+   * saves its open angle). The walkthrough and the viewer's callout still run the mechanism.
+   */
+  actionMenu?: false
+  /**
+   * `true`: the parts move through the node's own geometry and the kind emits
+   * `mechanism:settled` once they are at rest. The walkthrough's close sound waits for it,
+   * so the latch lands with the parts, as a built-in door's does.
+   */
+  settles?: true
 }
 
 /**
