@@ -323,6 +323,9 @@ free XZ movement with grid snapping; they do not elect module or span centers. T
 provider chooses the real span or bar height from the hit, while the optional `origin`
 keeps a grabbed or off-origin child's pose separate from the contact that elected it.
 Full rotated footprints are checked after snapping against the span and its holes.
+A standalone cabinet module hosts catalog items only on its finished countertop,
+not on internal shelves. Modules in a cabinet run still leave countertop hits to
+that run.
 Counter stickiness intersects the published surface regions, never the run's bounding
 volume, so real gaps and sink openings remain exits. The hit run owns the child,
 including a nested corner leg. Run inspector edits and registered resize handles stage
