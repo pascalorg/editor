@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { afterEach, beforeEach, expect, jest, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -113,6 +113,7 @@ const onTick = () => {
 }
 let models: ReturnType<typeof stubModels>
 beforeEach(() => {
+  jest.useFakeTimers()
   models = stubModels(() => () => catalog.asset.dimensions as [number, number, number])
   ticks = 0
   sfxEmitter.on('sfx:grid-snap', onTick)
@@ -171,6 +172,7 @@ beforeEach(() => {
   sceneRegistry.nodes.set(level.id, new Group())
 })
 afterEach(() => {
+  jest.useRealTimers()
   sfxEmitter.off('sfx:grid-snap', onTick)
   sceneRegistry.nodes.clear()
   spatialGridManager.clear()
@@ -248,6 +250,7 @@ async function mount(mover: Mover) {
   useEditor.getState().setMovingNode(child)
   return create(mover === 'catalog' ? <CatalogMover /> : <MoveRegistryNodeTool node={child} />)
 }
+// Let act drain grid and host microtasks before running the deferred sound timer.
 async function sendHost(
   event: NodeEvent,
   order: 'grid first' | 'host first' | 'host only',
@@ -261,8 +264,8 @@ async function sendHost(
     emitter.emit(`${event.node.type}:${suffix}` as never, event as never)
     emitter.emit(`node:${suffix}` as never, event as never)
     if (order === 'host first') emitter.emit('grid:move', grid as never)
-    await new Promise((resolve) => setTimeout(resolve, 5))
   })
+  jest.advanceTimersByTime(1)
 }
 async function sendGrid(x: number, altKey = false) {
   await act(async () => {
@@ -271,8 +274,8 @@ async function sendGrid(x: number, altKey = false) {
       localPosition: [x, 0, 0],
       nativeEvent: { altKey },
     } as never)
-    await new Promise((resolve) => setTimeout(resolve, 5))
   })
+  jest.advanceTimersByTime(1)
 }
 for (const mover of ['catalog', 'procedural', 'registry catalog'] as const) {
   for (const kind of [
@@ -426,8 +429,8 @@ for (const finish of ['commit', 'cancel', 'unmount'] as const) {
         localPosition: [0, 0, 0],
         nativeEvent: {},
       } as never)
-      await new Promise((resolve) => setTimeout(resolve, 5))
     })
+    jest.advanceTimersByTime(1)
     const sounds: string[] = []
     const record = (type: string) => {
       sounds.push(type)
@@ -444,13 +447,9 @@ for (const finish of ['commit', 'cancel', 'unmount'] as const) {
         emitter.emit('grid:move', event as never)
         if (finish === 'commit') emitter.emit('grid:click', event as never)
         else if (finish === 'cancel') emitter.emit('tool:cancel')
-        // Unmount inside act(): the cue is scheduled on a 0ms timer, and act()
-        // yields before resolving, so unmounting after it races the timer.
         else if (finish === 'unmount') await renderer.unmount()
       })
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 5))
-      })
+      jest.advanceTimersByTime(1)
       expect(sounds).toEqual(finish === 'commit' ? ['sfx:grid-snap', 'sfx:item-place'] : [])
     } finally {
       sfxEmitter.off('*', record)

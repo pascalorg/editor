@@ -5,9 +5,9 @@ import {
   type GeometryContext,
   getScaledDimensions,
   type ItemNode,
+  itemFloorPlanUrl,
   readFloorplanContext,
   readFloorplanMetricNotationOverride,
-  scriptImages,
 } from '@pascal-app/core'
 import { restingNodePlanFrame } from '../shared/resting-surface-plan'
 import { buildPlanItemSymbol, classifyPlanItem, PLAN_SYMBOL_METADATA_KEY } from './plan-symbols'
@@ -171,7 +171,7 @@ export function buildItemFloorplan(node: ItemNode, ctx: GeometryContext): Floorp
   const isHighlighted = ctx.viewState?.highlighted ?? false
   const showSelection = isSelected || isHighlighted
   const selectedStroke = ctx.viewState?.palette?.selectedStroke ?? '#3b82f6'
-  const floorPlanUrl = scriptImages(node)?.floorPlan ?? node.asset.floorPlanUrl
+  const floorPlanUrl = itemFloorPlanUrl(node)
   const children: FloorplanGeometry[] = [
     {
       kind: 'polygon',
