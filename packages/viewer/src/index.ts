@@ -32,6 +32,11 @@ export {
   type DroneControllerProps,
 } from './components/viewer/drone-controller'
 export {
+  buildFirstPersonColliderWorldFromRegistry,
+  type FirstPersonColliderWorld,
+} from './components/viewer/first-person/build-collider-world'
+export { mechanismHudInteract } from './components/viewer/first-person/mechanism-targets'
+export {
   buildGlbInteractiveItems,
   GlbInteractive,
   type GlbInteractiveItem,
@@ -98,6 +103,7 @@ export {
   ViewerPresentations,
   viewerPresentationRegistry,
 } from './components/viewer/viewer-presentations'
+export { type WalkerStatus, walkerStatus } from './components/viewer/walker-status'
 export { worldBounds } from './engine/compiler/stand-in'
 export { useAssetUrl } from './hooks/use-asset-url'
 export { useGLTFKTX2 } from './hooks/use-gltf-ktx2'

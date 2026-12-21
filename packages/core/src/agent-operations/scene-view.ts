@@ -1060,8 +1060,12 @@ function eyeObstacles(
     let box: { minX: number; maxX: number; minZ: number; maxZ: number } | null = null
     if (node.type === 'stair') box = stairFootprintAABB(node, nodes)
     else if (node.type === 'item') {
+      const seen = new Set<string>([node.id])
       let parent = byId.get(node.parentId ?? '')
-      while (parent?.type === 'item') parent = byId.get(parent.parentId ?? '')
+      while (parent?.type === 'item' && !seen.has(parent.id)) {
+        seen.add(parent.id)
+        parent = byId.get(parent.parentId ?? '')
+      }
       if (parent?.id !== levelId) return []
       const height = itemLevelHeightRange(node, byId)
       if (!height || height.max < eyeHeight - 0.4 || height.min > eyeHeight + 0.2) return []
