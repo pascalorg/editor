@@ -28,6 +28,7 @@ import { treeSkeleton } from './branches'
 import { buildTree } from './build'
 import { buildTreeFloorplan } from './floorplan'
 import { buildTreeFarGeometry, buildTreeGeometry } from './geometry'
+import { treeParametrics } from './parametrics'
 import { placeTree } from './placement'
 import { seasonFoliage } from './season'
 
@@ -429,6 +430,17 @@ test('ground invalidation and plan dependencies remain restricted to the owning 
     treesOnChangedGround({ ...nodes, [node.id]: { ...node, seed: 42 } }, initial.parts).dirty,
   ).toEqual([])
   expect(treeFloorplanDependencies(node, nodes)).toEqual([site.id, slab.id])
+})
+
+test('picking a season in the inspector sets the foliage to that season', () => {
+  const summer = TreeNode.parse({ form: 'conifer', foliage: '#123456' })
+  const winter = { ...summer, season: 'winter' as const }
+  expect(treeParametrics.derive?.(winter, { season: 'winter' }, summer)).toEqual({
+    foliage: seasonFoliage('conifer', 'winter'),
+  })
+  // Re-picking the same season, or editing anything else, keeps a tuned colour.
+  expect(treeParametrics.derive?.(summer, { season: 'summer' }, summer)).toEqual({})
+  expect(treeParametrics.derive?.(summer, { foliage: '#654321' }, summer)).toEqual({})
 })
 
 test('a season turns the leaves and keeps the wood', () => {

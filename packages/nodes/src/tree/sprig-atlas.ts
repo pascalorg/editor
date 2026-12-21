@@ -334,7 +334,7 @@ function tintBarkTile(bytes: Uint8Array) {
 
 /** The sprigs and bark trees sample. Pear keeps the painted bark; a bark photo replaces
  * only the bark tile, once it has decoded. */
-export function treeAtlas(bark: TreeBark = 'pear') {
+export function treeAtlas(bark: TreeBark = 'pear'): DataTexture {
   const cached = atlases.get(bark)
   if (cached) return cached
   const bytes = bark === 'pear' ? paintAtlas() : (treeAtlas().image.data as Uint8Array).slice()

@@ -1,19 +1,29 @@
 import {
   type ParametricDescriptor,
+  resolveTreeParameters,
   TREE_BARKS,
   TREE_FORMS,
   TREE_LEAF_SCALE,
   TREE_LIMITS,
+  TREE_SEASONS,
   TREE_TRUNK_THICKNESS,
   TREE_WEATHERS,
   type TreeNode,
   useScene,
 } from '@pascal-app/core'
-import { TreeSeasonControl } from './season-control'
+import { seasonFoliage } from './season'
 import { TreeSpreadControl } from './spread-control'
 
 // The auto-inspector translates definition labels and options at display time.
 export const treeParametrics: ParametricDescriptor<TreeNode> = {
+  // Picking a season also sets the foliage to that season's colour, so the colour picker
+  // always shows what the leaves are drawn in and tunes them from there.
+  derive: (next, patch, previous) => {
+    if (!('season' in patch)) return {}
+    const { form, season } = resolveTreeParameters(next)
+    if (previous && resolveTreeParameters(previous).season === season) return {}
+    return { foliage: seasonFoliage(form, season) }
+  },
   groups: [
     {
       label: 'Tree',
@@ -51,7 +61,7 @@ export const treeParametrics: ParametricDescriptor<TreeNode> = {
     },
     {
       label: 'Season',
-      fields: [{ key: 'season', kind: 'custom', component: TreeSeasonControl }],
+      fields: [{ key: 'season', kind: 'enum', options: TREE_SEASONS }],
     },
     {
       label: 'Weather',
