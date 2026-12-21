@@ -7,6 +7,7 @@ import {
   useScene,
 } from '@pascal-app/core'
 import {
+  isTypingTarget,
   LiveWalkthroughController,
   useFirstPersonHud,
   useViewer,
@@ -16,6 +17,7 @@ import { DroneHud, WalkthroughHud } from '@pascal-app/viewer/ui'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { Vector3 } from 'three'
+import { isHouseLightsKey, toggleHouseLights } from '../../lib/house-lights'
 import { enterPointMode } from '../../lib/point-ask/session'
 import {
   advanceStride,
@@ -44,6 +46,24 @@ export function FirstPersonControls() {
     const editor = useEditor.getState()
     if (editor.isCaptureMode) editor.setCaptureMode(false)
     else editor.setFirstPersonMode(false)
+  }, [])
+
+  // L switches every light in the project, house and garden, as the walk goes into the night.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const blocked = {
+        typing: isTypingTarget(event.target),
+        suspended:
+          useViewer.getState().walkthroughSuspended ||
+          selectPointAskEngaged(usePointAsk.getState()),
+        capturing: useEditor.getState().captureShutterHold,
+      }
+      if (!isHouseLightsKey(event, blocked)) return
+      event.preventDefault()
+      toggleHouseLights()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
 
   return (
@@ -131,8 +151,15 @@ export const FirstPersonOverlay = ({ onExit }: { onExit: () => void }) => {
   const canComment = hasPointAsk && !isCaptureMode && workspaceMode === 'edit'
 
   const extraHints = useMemo(
-    () =>
-      canComment
+    () => [
+      {
+        keys: ['L'],
+        action: i18n._({ id: 'editor.walkthroughHud.allLights', message: 'all lights' }),
+        onClick: () => {
+          toggleHouseLights()
+        },
+      },
+      ...(canComment
         ? [
             {
               keys: ['C'],
@@ -142,7 +169,8 @@ export const FirstPersonOverlay = ({ onExit }: { onExit: () => void }) => {
               },
             },
           ]
-        : undefined,
+        : []),
+    ],
     [canComment, i18n],
   )
 
