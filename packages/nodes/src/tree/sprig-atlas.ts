@@ -2,8 +2,9 @@ import type { TreeBark } from '@pascal-app/core'
 import { DataTexture, LinearFilter, LinearMipmapLinearFilter, SRGBColorSpace } from 'three'
 import { TREE_BARK_TEXTURES } from './bark-textures'
 import { TREE_BARK_TONE } from './mesh-writer'
+import { TREE_PINE_SPRIGS } from './pine-sprigs'
 
-const TILE = 128
+const TILE = 256
 const SIZE = 4 * TILE
 type Point = [number, number]
 type Surface = { bytes: Uint8Array; left: number; bottom: number }
@@ -152,29 +153,42 @@ function sprig(
       )
     }
   } else {
-    for (let j = 0; j < 13; j++) {
-      const side = j % 2 === 0 ? -1 : 1
-      const t = 0.06 + ((j + random() * 0.65) * 0.78) / 13
-      const span = side * (0.25 + 0.11 * Math.sin(Math.PI * t)) * (0.74 + random() * 0.34)
-      const rise = 0.08 + 0.16 * random()
-      const x = bend * t * t
-      stroke(tile, stem(t), point(x + span, t + rise), length * 0.008, 178)
-      for (let n = 0; n < 19; n++) {
-        const u = (n + random() * 0.6) / 20
-        const px = x + u * span,
-          py = t + u * rise
-        const needle = (0.135 - 0.074 * u) * (0.52 + 0.7 * random())
-        const tilt = (n % 2 === 0 ? -1 : 1) * (0.48 + 0.72 * random())
+    // A flat spray: side shoots sweep forward off the stem and every shoot is
+    // clothed in short needles that point toward its tip, darker toward the base.
+    const needles = (from: Point, to: Point, count: number) => {
+      const dx = to[0] - from[0],
+        dy = to[1] - from[1]
+      const span = Math.sqrt(dx * dx + dy * dy)
+      if (!span) return
+      const ax = dx / span,
+        ay = dy / span
+      for (let n = 0; n < count; n++) {
+        const u = (n + random() * 0.8) / count
+        const side = n % 2 === 0 ? -1 : 1
+        const reach = (0.05 + 0.025 * random()) * (1 - 0.35 * u)
+        const sweep = 0.55 + 0.4 * random()
+        const px = from[0] + dx * u,
+          py = from[1] + dy * u
         stroke(
           tile,
           point(px, py),
-          point(px + side * needle * (0.38 + 0.46 * u), py + needle * tilt),
-          length * (0.005 + 0.004 * random()),
-          180 + 67 * random(),
+          point(px + reach * (-ay * side + ax * sweep), py + reach * (ax * side + ay * sweep)),
+          length * (0.0075 + 0.003 * random()),
+          150 + 55 * u + 40 * random(),
           'pine',
         )
       }
     }
+    for (let j = 0; j < 11; j++) {
+      const side = j % 2 === 0 ? -1 : 1
+      const t = 0.05 + j * 0.072 + 0.02 * random()
+      const span = 0.36 * (1 - 0.55 * t) * (0.8 + 0.3 * random())
+      const x = bend * t * t
+      const tip: Point = [x + side * span * 0.8, t + span * 0.6]
+      stroke(tile, stem(t), point(...tip), length * 0.006, 172)
+      needles([x, t], tip, 26)
+    }
+    needles([0, 0.02], [bend, 1], 60)
   }
   stroke(tile, stem(0.84), stem(1.025), length * 0.019, 222, style)
 }
@@ -333,31 +347,54 @@ export function treeAtlas(bark: TreeBark = 'pear') {
   atlas.magFilter = LinearFilter
   atlas.needsUpdate = true
   atlases.set(bark, atlas)
-  if (bark !== 'pear') void paintBarkPhoto(atlas, bark)
+  // The pine row shares its bark tile, so its needle photos fill columns 0, 1 and 3.
+  const photos: Promise<boolean>[] = TREE_PINE_SPRIGS.map((url, i) =>
+    paintTilePhoto(atlas, url, i < 2 ? i : 3, 3),
+  )
+  if (bark !== 'pear') photos.push(paintTilePhoto(atlas, TREE_BARK_TEXTURES[bark], 2, 3))
+  void Promise.all(photos).then((done) => {
+    if (!done.some(Boolean)) return
+    atlas.needsUpdate = true
+    for (const listener of painted) listener()
+  })
   return atlas
 }
 
-async function paintBarkPhoto(atlas: DataTexture, bark: Exclude<TreeBark, 'pear'>) {
-  // Tests and servers have no image decoder; their trees keep the tinted painted bark.
-  if (typeof createImageBitmap !== 'function' || typeof OffscreenCanvas !== 'function') return
+/** Replaces one tile with a photo once it decodes. Tests and servers have no image
+ * decoder, so their trees keep the painted tile, as does a failed decode. */
+async function paintTilePhoto(atlas: DataTexture, url: string, col: number, row: number) {
+  if (typeof createImageBitmap !== 'function' || typeof OffscreenCanvas !== 'function') return false
   try {
-    const blob = await (await fetch(TREE_BARK_TEXTURES[bark])).blob()
-    const image = await createImageBitmap(blob)
+    const blob = await (await fetch(url)).blob()
+    const image = await createImageBitmap(blob, {
+      premultiplyAlpha: 'none',
+      colorSpaceConversion: 'none',
+    })
     const context = new OffscreenCanvas(TILE, TILE).getContext('2d')
-    if (!context) return
+    if (!context) return false
     context.drawImage(image, 0, 0, TILE, TILE)
     image.close()
     const pixels = context.getImageData(0, 0, TILE, TILE).data
+    // The canvas drops the colour of clear texels. Give them the photo's mean tone, so
+    // mipmaps fade the cutout's edge toward foliage rather than black.
+    const mean = [0, 0, 0]
+    let solid = 0
+    for (let i = 0; i < pixels.length; i += 4)
+      if ((pixels[i + 3] as number) > 128) {
+        solid++
+        for (let c = 0; c < 3; c++) mean[c]! += pixels[i + c] as number
+      }
+    for (let i = 0; solid && i < pixels.length; i += 4)
+      if (!pixels[i + 3]) for (let c = 0; c < 3; c++) pixels[i + c] = mean[c]! / solid
     const bytes = atlas.image.data as Uint8Array
-    // Image rows run top down; atlas rows run bottom up. The bark tile is column 2, row 3.
+    // Image rows run top down; atlas rows run bottom up.
     for (let y = 0; y < TILE; y++) {
       const from = (TILE - 1 - y) * TILE * 4
-      bytes.set(pixels.subarray(from, from + TILE * 4), ((3 * TILE + y) * SIZE + 2 * TILE) * 4)
+      bytes.set(pixels.subarray(from, from + TILE * 4), ((row * TILE + y) * SIZE + col * TILE) * 4)
     }
-    atlas.needsUpdate = true
-    for (const listener of painted) listener()
+    return true
   } catch {
-    // A failed decode leaves the tinted painted bark in place.
+    return false
   }
 }
 
@@ -369,8 +406,8 @@ export function disposeTreeAtlas() {
 export function treeAtlasUV(bark: Float32Array, sprigs: Uint8Array, corners: 3 | 4, style: Style) {
   const uv = new Float32Array(bark.length + sprigs.length * 2 * corners)
   for (let i = 0; i < bark.length; i += 2) {
-    uv[i] = (2 + (2 + 124 * (bark[i] ?? 0)) / TILE) / 4
-    uv[i + 1] = (3 + (2 + 124 * (bark[i + 1] ?? 0)) / TILE) / 4
+    uv[i] = (2 + (2 + (TILE - 4) * (bark[i] ?? 0)) / TILE) / 4
+    uv[i + 1] = (3 + (2 + (TILE - 4) * (bark[i + 1] ?? 0)) / TILE) / 4
   }
   const row = STYLES.indexOf(style)
   for (const [i, id] of sprigs.entries()) {
