@@ -118,6 +118,7 @@ import { EditorCommands } from '../ui/command-palette/editor-commands'
 import { useSwatchImage } from '../ui/controls/material-swatch-fill'
 import { FloatingLevelSelector } from '../ui/floating-level-selector'
 import { HelperManager } from '../ui/helpers/helper-manager'
+import { DATA_VIEW } from '../ui/opening-data/actions'
 import { PanelManager } from '../ui/panels/panel-manager'
 import { ErrorBoundary } from '../ui/primitives/error-boundary'
 import { useSidebarStore } from '../ui/primitives/sidebar'
@@ -2212,19 +2213,21 @@ function EditorContent({
                     {sceneOverlay}
                   </SceneRegion>
                   {/* The inspector and the shortcuts card share one right column. */}
-                  <RightStack
-                    belowTopMenu={topMenuShown}
-                    reserveBottomMenu={!dockMenuOnTop}
-                    helper={isCaptureMode ? null : <HelperManager pointAsk={pointAsk} />}
-                    inspector={
-                      isVersionPreviewMode || isCaptureMode || isStudioMode ? null : (
-                        <PanelManager
-                          inspectorFooter={inspectorFooter}
-                          multiSelectionFooter={multiSelectionFooter}
-                        />
-                      )
-                    }
-                  />
+                  <InspectorRegion>
+                    <RightStack
+                      belowTopMenu={topMenuShown}
+                      reserveBottomMenu={!dockMenuOnTop}
+                      helper={isCaptureMode ? null : <HelperManager pointAsk={pointAsk} />}
+                      inspector={
+                        isVersionPreviewMode || isCaptureMode || isStudioMode ? null : (
+                          <PanelManager
+                            inspectorFooter={inspectorFooter}
+                            multiSelectionFooter={multiSelectionFooter}
+                          />
+                        )
+                      }
+                    />
+                  </InspectorRegion>
                   {/* Capture mode drives walk / drone from its own overlay, which
                       owns the framing chrome — the walkthrough HUD would both
                       clutter the frame and offer a second, conflicting exit. */}
@@ -2298,14 +2301,16 @@ function EditorContent({
 
           {/* Fixed UI overlays scoped to the viewer area */}
           <ViewerOverlays left={overlayLeft}>
-            <div className="pointer-events-auto">
-              <ActionMenu placement={actionMenuPlacement} pointAskIcon={pointAskIcon} />
-            </div>
-            <RightStack
-              helper={<HelperManager pointAsk={pointAsk} />}
-              inspector={<PanelManager />}
-              reserveBottomMenu={actionMenuPlacement !== 'top' || isMobile}
-            />
+            <InspectorRegion>
+              <div className="pointer-events-auto">
+                <ActionMenu placement={actionMenuPlacement} pointAskIcon={pointAskIcon} />
+              </div>
+              <RightStack
+                helper={<HelperManager pointAsk={pointAsk} />}
+                inspector={<PanelManager />}
+                reserveBottomMenu={actionMenuPlacement !== 'top' || isMobile}
+              />
+            </InspectorRegion>
             <RiserDiagramPanel />
             {isFirstPersonMode && (
               <FirstPersonOverlay onExit={() => useEditor.getState().setFirstPersonMode(false)} />
@@ -2315,6 +2320,12 @@ function EditorContent({
       )}
     </div>
   )
+}
+
+// A fixed inspector must not sit over the schedule or its Apply button.
+function InspectorRegion({ children }: { children: ReactNode }) {
+  const layout = useActiveViewLayout()
+  return paneOfView(layout, DATA_VIEW) === null ? children : <SceneRegion>{children}</SceneRegion>
 }
 
 function EditorFrame(props: EditorProps) {

@@ -270,6 +270,12 @@ export const windowEditContribution: NodeEditContribution<typeof WindowNode> = {
   facingIndicator: true,
   extensions: {
     'pascal:editor/floorplan': {
+      data: {
+        role: 'opening',
+        sill: true,
+        minWidth: MIN_WINDOW_WIDTH,
+        minHeight: MIN_WINDOW_HEIGHT,
+      },
       contextualDimensions: buildWindowContextualDimensions,
       schedule: buildWindowFloorplanSchedule,
       // Swap a casement's hinge side from the action bar, in 2D and 3D.

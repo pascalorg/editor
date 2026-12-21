@@ -343,3 +343,39 @@ test('unsupported slots remain available for editing', () => {
     PipeSegmentNode.safeParse({ ...pipe, hangerOverrides: { '0:0': { fraction: 2 } } }).success,
   ).toBe(false)
 })
+
+test('dense supports stay bounded and cover the whole run, including the last bend', () => {
+  const { pipe } = fixture()
+  // Rounding 2.5 up per segment used to exhaust the entire budget before the last 33 segments.
+  const path: PipeSegmentNode['path'] = Array.from({ length: 201 }, (_, i) => [i, 2, i % 2])
+  const slots = planRunHangerSlots({ ...pipe, path, hangerSpacing: 0.001 }, {})
+  expect(slots).toHaveLength(500)
+  expect(new Set(slots.map((slot) => slot.segmentIndex)).size).toBe(200)
+  expect(slots.at(-1)?.segmentIndex).toBe(199)
+})
+
+test('a very dense duct still gets supports at both ends', () => {
+  const { level } = fixture()
+  const duct = DuctSegmentNode.parse({
+    parentId: level.id,
+    path: [
+      [0, 2, 0],
+      [5, 2, 0],
+    ],
+    autoHangers: true,
+    hangerSpacing: 1e-8,
+  })
+  const slots = planRunHangerSlots(duct, {})
+  expect(slots.length).toBeLessThanOrEqual(500)
+  expect(slots[0]!.fraction).toBeLessThan(0.1)
+  expect(slots.at(-1)!.fraction).toBeGreaterThan(0.9)
+})
+
+test('when there are more bends than slots, both ends still have supports', () => {
+  const { pipe } = fixture()
+  const path: PipeSegmentNode['path'] = Array.from({ length: 1002 }, (_, i) => [i, 2, i % 2])
+  const slots = planRunHangerSlots({ ...pipe, path }, {})
+  expect(slots).toHaveLength(500)
+  expect(slots[0]!.segmentIndex).toBe(0)
+  expect(slots.at(-1)!.segmentIndex).toBe(1000)
+})
