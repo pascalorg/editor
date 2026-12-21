@@ -1,6 +1,7 @@
 import { GROUND_SUPPORT_ID } from '../hooks/spatial-grid/support-host-id'
 import { hidesDescendants } from '../lib/node-visibility'
 import { getOpeningFloorDatum, wallSupportForNodes } from '../lib/opening-floor-datum'
+import { resolveSelectionProxyId } from '../lib/selection-proxy'
 import { queryNodes } from '../runtime/node-queries'
 import {
   type AnyNode,
@@ -158,6 +159,7 @@ function propose(nodes: Nodes, edit: OpeningEdit, wall: WallNode | null | undefi
   const level = nodes[wall?.parentId ?? '']
   if (
     !wall ||
+    resolveSelectionProxyId(before, nodes) !== id ||
     !matches(level, LevelNode) ||
     !wall.start ||
     !wall.end ||
@@ -219,6 +221,10 @@ function propose(nodes: Nodes, edit: OpeningEdit, wall: WallNode | null | undefi
     after.position[1] += targetSill - actualSill
     actualSill = openingSill(after, nodes)
   }
+  // If the proposed size loses floor support, its fallback elevation is not the
+  // requested geometry. Do not display that fallback as a valid after value.
+  if (!Number.isFinite(actualSill) || Math.abs(targetSill - actualSill) > EPSILON)
+    return blocked('bounds')
   // Both the stored placement and the resolved elevation must fit. A floor
   // lift can otherwise conceal an invalid placement that jumps on the next drag.
   // Placement already accounts for walls extending down by a sunken slab.
@@ -228,12 +234,10 @@ function propose(nodes: Nodes, edit: OpeningEdit, wall: WallNode | null | undefi
     clampWindowToWall(wall, x, lowerSill, width, 0, nodes).clampedY > lowerSill + EPSILON
   if (
     !Number.isFinite(ceiling) ||
-    !Number.isFinite(actualSill) ||
     left < -EPSILON ||
     right > length + EPSILON ||
     belowWall ||
-    targetSill + height > ceiling + EPSILON ||
-    Math.abs(targetSill - actualSill) > EPSILON
+    targetSill + height > ceiling + EPSILON
   )
     return { id, before, after, issue: 'bounds' }
   const unchanged =

@@ -1,4 +1,4 @@
-import { BuildingNode, DoorNode, LevelNode, WallNode, WindowNode } from '../../schema'
+import { BuildingNode, DoorNode, LevelNode, SlabNode, WallNode, WindowNode } from '../../schema'
 import type { AgentToolCase, SceneGraph } from './cases'
 
 const levelId = 'level_main'
@@ -187,6 +187,72 @@ export const REVIEW_OPENINGS_CASES: AgentToolCase[] = [
     expect: {
       result: { ready: true, proposedIds: ['window_2'], affectedWallIds: [wallId] },
       contains: { rows: [{ id: 'door_side', issue: 'unchanged' }] },
+    },
+  },
+  {
+    ...review,
+    name: 'a selection proxy cannot be reviewed as an independent window',
+    scene() {
+      const graph = scene()
+      const window = graph.nodes.window_2 as WindowNode
+      window.metadata = { nodeSelectionProxyId: wallId }
+      return graph
+    },
+    input: { levelId, openingIds: ['window_2'], height: 1.6 },
+    expect: {
+      result: { ready: false, proposedIds: [] },
+      contains: { rows: [{ id: 'window_2', issue: 'unsupported' }] },
+    },
+  },
+  {
+    ...review,
+    name: 'a blocked height cannot silently move the sill down to the lower floor',
+    scene() {
+      const graph = scene()
+      const level = graph.nodes[levelId] as LevelNode
+      // These placements use current wall-relative coordinates, not legacy floor offsets.
+      level.metadata = { floorOwnershipMigrated: true }
+      const upper = graph.nodes.level_upper as LevelNode
+      upper.metadata = { floorOwnershipMigrated: true }
+      const rear = graph.nodes[wallId] as WallNode
+      const window = graph.nodes.window_2 as WindowNode
+      const high = SlabNode.parse({
+        id: 'slab_house',
+        parentId: levelId,
+        polygon: [
+          [0, -4],
+          [9, -4],
+          [9, 0],
+          [0, 0],
+        ],
+        elevation: 0.4,
+      })
+      const low = SlabNode.parse({
+        id: 'slab_garage',
+        parentId: levelId,
+        polygon: [
+          [9, -4],
+          [18, -4],
+          [18, 0],
+          [9, 0],
+        ],
+        elevation: -0.2,
+      })
+      graph.nodes[high.id] = high
+      graph.nodes[low.id] = low
+      level.children.push(high.id, low.id)
+      rear.supportSlabId = low.id
+      window.position = [3, 0.4, 0]
+      return graph
+    },
+    input: { levelId, openingIds: ['window_2'], height: 3.2 },
+    expect: {
+      result: { ready: false, proposedIds: [] },
+      contains: { rows: [{ id: 'window_2', issue: 'bounds', after: null }] },
+      check(result) {
+        const rows = result.rows as { before: { sill: number } }[]
+        return Math.abs(rows[0]!.before.sill - 0.6) < 1e-9 ? [] : ['Expected a raised opening.']
+      },
     },
   },
 ]
