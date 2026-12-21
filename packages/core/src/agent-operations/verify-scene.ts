@@ -427,7 +427,7 @@ export const verifySceneSteps: AgentOperationSteps<VerifySceneInput | undefined>
   const report = (type: string, message: string, informational = false) =>
     issues.push({ type, message, ...(informational ? { severity: 'info' as const } : {}) })
 
-  const empty = levels.filter((level) => level.isEmpty && !level.unread)
+  const empty = levels.filter((level) => level.role !== 'support' && level.isEmpty && !level.unread)
   if (empty.length > 0)
     report(
       'empty_levels',

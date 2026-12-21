@@ -149,3 +149,55 @@ describe('verify_scene asked for one finding type, with the usage checks on', ()
     )
   })
 })
+
+describe('foundation levels in the storey report', () => {
+  test.each([
+    [{ role: 'support' }, 'support'],
+    [{}, 'occupied'],
+  ] as const)('level metadata %j gives role %s', (metadata, role) => {
+    const lower = LevelNode.parse({
+      id: 'level_lower',
+      parentId: 'building_1',
+      level: -1,
+      name: 'Foundation',
+      metadata,
+    })
+    const building = BuildingNode.parse({
+      id: 'building_1',
+      children: [lower.id, 'level_1'],
+    })
+    const groundWall = wall('wall_ground', [0, 0], [4, 0])
+    const ground = LevelNode.parse({
+      id: 'level_1',
+      parentId: building.id,
+      level: 0,
+      children: [groundWall.id],
+    })
+    const { result } = verifyScene(
+      {
+        [ground.id]: ground,
+        [groundWall.id]: groundWall,
+        [lower.id]: lower,
+        [building.id]: building,
+      },
+      {},
+      context,
+    )
+    const occupied = role === 'occupied'
+    expect(result.levels).toContainEqual(
+      expect.objectContaining({
+        levelId: lower.id,
+        role,
+        isEmpty: true,
+        isOccupiedStory: occupied,
+      }),
+    )
+    expect(result.levelCount).toBe(2)
+    expect(result.occupiedStoryCount).toBe(occupied ? 2 : 1)
+    expect(result.supportLevelCount).toBe(occupied ? 0 : 1)
+    expect(result.emptyLevelIds).toEqual(occupied ? [lower.id] : [])
+    const types = (result as Report).issues.map((issue) => issue.type)
+    expect(types.includes('empty_levels')).toBe(occupied)
+    expect(types.includes('missing_stair')).toBe(occupied)
+  })
+})

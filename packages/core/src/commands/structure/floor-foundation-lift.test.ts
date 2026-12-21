@@ -372,6 +372,23 @@ test('shared roof and custom ceiling require both footprints, and translate only
   }
 })
 
+test('a resized or deleted ceiling no longer blocks an independent wing lift', () => {
+  const nodes = scene()
+  const ceiling = CeilingNode.parse({
+    id: 'ceiling_shared',
+    parentId: 'level_lift0',
+    polygon: rect(0, 14),
+    height: 2.5,
+  })
+  nodes[ceiling.id] = ceiling
+  const move = { id: base(nodes).id, data: { floorHeight: 0.55 } }
+  expect(floorIntentConflicts(nodes, [move])[0]?.code).toBe('floor-foundation-shared-storey')
+  expect(
+    floorIntentConflicts(nodes, [move, { id: ceiling.id, data: { polygon: rect(0) } }]),
+  ).toEqual([])
+  expect(floorIntentConflicts(nodes, [move], [], [ceiling.id])).toEqual([])
+})
+
 test('roomless and tiny footprint remnants do not block the upper storey and follow its lift', () => {
   const nodes = scene()
   const sliver = SlabNode.parse({

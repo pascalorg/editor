@@ -227,21 +227,20 @@ export function planRoofLevel(nodes: Nodes, storeyId: string, roofHeight: number
   }
 }
 
+function storeysBelow(nodes: Nodes, level: LevelNode): LevelNode[] {
+  return stackOf(nodes, level.id, 'below').filter(
+    (candidate) => !isSupportLevel(candidate) && !servesAsRoofLevel(nodes, candidate),
+  )
+}
+
 /**
  * The storey under a roof level: the highest below it that holds something (levels still to be
  * built and support levels between are passed over), else the level directly below; the level
  * itself with none below.
  */
 function storeyUnder(nodes: Nodes, level: LevelNode): string {
-  const below = stackOf(nodes, level.id, 'below')
-  return (
-    below.find(
-      (other) =>
-        !servesAsRoofLevel(nodes, other) && !isSupportLevel(other) && other.children.length > 0,
-    ) ??
-    below[0] ??
-    level
-  ).id
+  const below = storeysBelow(nodes, level)
+  return (below.find((other) => other.children.length > 0) ?? below[0] ?? level).id
 }
 
 /**
@@ -256,14 +255,17 @@ export function storeyOf(nodes: Nodes, levelId: string): string {
 }
 
 /**
- * How high a roof stands over the floor of the level holding it (m): where its container stands,
- * its segments rising from there; a roof of faces (`capabilities.roofs`), which carry their own
+ * How high a roof stands over the floor of the level holding it (m): the lowest segment base
+ * relative to the level; a roof of faces (`capabilities.roofs`), which carry their own
  * heights, stands at their lowest eave.
  */
 function roofStandingHeight(nodes: Nodes, roof: RoofNode): number {
   const eaves = roofFaceShapes(roof, nodes).map((face) => face.low)
-  const holdsSegment = (roof.children ?? []).some((id) => nodes[id]?.type === 'roof-segment')
-  return Math.min(...(holdsSegment || !eaves.length ? [roof.position[1]] : []), ...eaves)
+  for (const id of roof.children ?? []) {
+    const segment = nodes[id]
+    if (segment?.type === 'roof-segment') eaves.push(roof.position[1] + segment.position[1])
+  }
+  return eaves.length ? Math.min(...eaves) : roof.position[1]
 }
 
 /**
@@ -276,7 +278,7 @@ export function coveredStoreyId(nodes: Nodes, roof: RoofNode): string | null {
   const level = roof.parentId ? nodes[roof.parentId] : undefined
   if (level?.type !== 'level') return null
   if (servesAsRoofLevel(nodes, level)) return storeyUnder(nodes, level)
-  const below = stackOf(nodes, level.id, 'below')
+  const below = storeysBelow(nodes, level)
   if (!below.length) return level.id
   const height = elevationsOf(nodes).get(level.id)?.height ?? 0
   return roofStandingHeight(nodes, roof) < height / 2 ? below[0]!.id : level.id
