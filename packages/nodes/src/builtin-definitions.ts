@@ -65,8 +65,7 @@ import { wallRenderDefinition } from './wall/definition.render'
 import { windowRenderDefinition } from './window/definition.render'
 import { zoneRenderDefinition } from './zone/definition.render'
 
-// Named member by member: inferred whole, this type is past what the compiler will write out.
-type BuiltinRenderDefinitions = readonly [
+export const builtinRenderDefinitions: readonly [
   typeof elementRenderDefinition,
   typeof elementTypeRenderDefinition,
   typeof shelfRenderDefinition,
@@ -131,9 +130,7 @@ type BuiltinRenderDefinitions = readonly [
   typeof pipeFittingRenderDefinition,
   typeof pipeTrapRenderDefinition,
   typeof robotRenderDefinition,
-]
-
-export const builtinRenderDefinitions: BuiltinRenderDefinitions = [
+] = [
   elementRenderDefinition,
   elementTypeRenderDefinition,
   shelfRenderDefinition,

@@ -4,11 +4,8 @@ import {
   type AnyNode,
   type AnyNodeId,
   type Cursor,
-  cascadeDirty,
   createSceneApi,
   type HandleDragModifiers,
-  runAsSingleSceneHistoryStep,
-  useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
 import { isTypingTarget, useViewer } from '@pascal-app/viewer'
@@ -23,14 +20,16 @@ import {
   Vector2,
   type Vector3,
 } from 'three'
-import { beginGesture, scopeMatcher } from '../../../lib/gesture-lifecycle'
+import { scopeMatcher } from '../../../lib/gesture-lifecycle'
+import { handleDragFrame } from '../../../lib/handle-frame'
 import { isHistoryShortcut } from '../../../lib/history'
+import { runGesture } from '../../../lib/run-gesture'
 import { sfxEmitter } from '../../../lib/sfx-bus'
 import { intersectSpatialDragPlane } from '../../../lib/spatial-drag-plane'
 import { getSpatialPointerId, spatialPointerInput } from '../../../lib/spatial-pointer-input'
 import useInteractionScope from '../../../store/use-interaction-scope'
 import { suppressBoxSelectForPointer } from '../../tools/select/box-select-state'
-import { commitHandleDragPatch } from './handle-drag-history'
+import { runHandleGesture } from './handle-gesture'
 
 export type HandleDragControls = {
   onStart: (index: number, snapshot: AnyNode) => void
@@ -67,6 +66,7 @@ export type HandleDragMoveContext = {
 
 type HandleDragSession = {
   move: (context: HandleDragMoveContext) => Partial<AnyNode> | null
+  related?: () => ReadonlyArray<readonly [AnyNodeId, Partial<AnyNode>]>
   commit?: (patch: Partial<AnyNode>) => void
   markDirty?: boolean
   onBegin?: () => void
@@ -172,12 +172,19 @@ export function startHandleDrag(
     swallowNextClick()
     sfxEmitter.emit('sfx:item-pick')
     document.body.style.cursor = ''
-    args.onTap(event)
+    runGesture<void>(
+      {
+        begin: () => {},
+        preview: () => ({}),
+        cancel: () => {},
+        commit: () => args.onTap(event),
+      },
+      { kind: 'handle-action' },
+    ).commit()
     return
   }
 
-  const { cursor, dragControls, handleIndex, node, rideObject, setIsDragging } = args
-  rideObject.updateMatrixWorld()
+  const { cursor, dragControls, handleIndex, node, setIsDragging } = args
   const spatialRay = spatialPointerId ? event.ray.clone() : null
 
   const ndc = new Vector2()
@@ -211,18 +218,16 @@ export function startHandleDrag(
     initialNode,
     node,
     nodeId,
-    rideObject,
+    rideObject: handleDragFrame(nodeId),
     sceneApi,
   })
   if (!session) return
 
   const overrideId = session.overrideId ?? nodeId
-  const markDirty = session.markDirty !== false
   const scopeBefore = useInteractionScope.getState().scope
   document.body.style.cursor = cursor
   sfxEmitter.emit('sfx:item-pick')
   useViewer.getState().setInputDragging(true)
-  useScene.temporal.getState().pause()
   setIsDragging(true)
   dragControls.onStart(handleIndex, initialNode)
   session.onBegin?.()
@@ -230,35 +235,13 @@ export function startHandleDrag(
   const scopeAfter = useInteractionScope.getState().scope
   const nodeInScene = !!useScene.getState().nodes[nodeId]
 
-  let lastPatch: Partial<AnyNode> | null = null
-  let historyPaused = true
   let releaseSpatialCapture: (() => void) | null = null
   let altKey = event.nativeEvent.altKey
   let shiftKey = event.nativeEvent.shiftKey
   let pendingMoveEvent: PointerEvent | null = null
   let moveFrame = 0
 
-  const resumeHistory = () => {
-    if (!historyPaused) return
-    historyPaused = false
-    useScene.temporal.getState().resume()
-  }
-
-  const processMove = (moveEvent: PointerEvent) => {
-    const patch = session.move({
-      event: moveEvent,
-      modifiers: { altKey, shiftKey },
-      getPointerRay,
-      intersectPlane,
-    })
-    if (!patch) return
-    lastPatch = patch
-    useLiveNodeOverrides.getState().set(overrideId, patch as Record<string, unknown>)
-    if (markDirty) {
-      for (const id of cascadeDirty(overrideId, { scene: createSceneApi(useScene) }))
-        useScene.getState().markDirty(id)
-    }
-  }
+  const processMove = (moveEvent: PointerEvent) => gesture.preview(moveEvent)
 
   // Coalesce high-frequency pointer events so live React/store updates happen
   // at most once per animation frame while retaining the newest position.
@@ -297,7 +280,6 @@ export function startHandleDrag(
       if (document.body.style.cursor === cursor) {
         document.body.style.cursor = ''
       }
-      resumeHistory()
       useViewer.getState().setInputDragging(false)
       setIsDragging(false)
     } finally {
@@ -309,58 +291,37 @@ export function startHandleDrag(
     }
   }
 
-  const clearOverride = () => {
-    useLiveNodeOverrides.getState().clear(overrideId)
-    if (markDirty) {
-      for (const id of cascadeDirty(overrideId, { scene: createSceneApi(useScene) }))
-        useScene.getState().markDirty(id)
-    }
-  }
-
-  const gesture = beginGesture({
-    kind: 'handle-drag',
-    onCancel: () => {
-      try {
-        session.onCancel?.()
-      } finally {
-        try {
-          clearOverride()
-        } finally {
-          cleanup()
-        }
-      }
+  const gesture = runHandleGesture<PointerEvent>(
+    {
+      overrideId,
+      move: (moveEvent) =>
+        session.move({
+          event: moveEvent,
+          modifiers: { altKey, shiftKey },
+          getPointerRay,
+          intersectPlane,
+        }),
+      commit: session.commit,
+      related: session.related,
+      onCancel: session.onCancel,
     },
-    ownsScope:
-      scopeAfter !== scopeBefore && scopeAfter.kind !== 'idle'
-        ? scopeMatcher(scopeAfter)
-        : undefined,
-    // A draft handle's node is not in the scene yet; only a real node can go stale.
-    stale: nodeInScene ? () => !useScene.getState().nodes[nodeId] : undefined,
-  })
+    {
+      nodeId,
+      onEnd: cleanup,
+      ownsScope:
+        scopeAfter !== scopeBefore && scopeAfter.kind !== 'idle'
+          ? scopeMatcher(scopeAfter)
+          : undefined,
+      stale: nodeInScene ? () => !useScene.getState().nodes[nodeId] : undefined,
+    },
+  )
 
   const onUp = () => {
     if (moveFrame !== 0) window.cancelAnimationFrame?.(moveFrame)
     flushMove()
     swallowNextClick()
     sfxEmitter.emit('sfx:item-place')
-    gesture.finish(() => {
-      try {
-        if (lastPatch) {
-          commitHandleDragPatch({
-            patch: lastPatch,
-            resumeHistory,
-            runAsSingleHistoryStep: (run) => runAsSingleSceneHistoryStep(useScene, run),
-            commit: session.commit ?? ((patch) => sceneApi.update(overrideId, patch)),
-          })
-        }
-      } finally {
-        try {
-          clearOverride()
-        } finally {
-          cleanup()
-        }
-      }
-    })
+    gesture.commit()
   }
 
   const onCancel = () => gesture.cancel('cancel')

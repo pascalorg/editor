@@ -1,7 +1,9 @@
 import { wallSupportForNodes } from '../lib/opening-floor-datum'
+import { itemFrame } from '../procedural-items/node-frames'
+import { surfaceHostOf } from '../registry/surface-host'
 import { indexedNodeRecord } from '../runtime/node-queries'
 import { isElementNode } from '../schema/element-classes'
-import { Binding, PlanBinding } from '../schema/intent'
+import { Binding, PlanBinding, SurfaceBinding } from '../schema/intent'
 import type { AnyNode } from '../schema/types'
 import { getLevelElevations, getStoredLevelHeight } from '../services/storey'
 import { areSemanticValuesEqual } from '../utils/semantic-equal'
@@ -15,6 +17,7 @@ import {
   MIN_AXIS_SINE,
 } from './datums'
 import { heightParameter, type IntentGet } from './derived'
+import { resolveNodeSurfacePose, surfaceFeatures } from './surfaces'
 
 export type IntentReader = {
   get: IntentGet
@@ -39,7 +42,9 @@ export function wouldCycle(get: IntentGet, follower: string, target: string): bo
     if (id === follower) return true
     if (seen.has(id)) continue
     seen.add(id)
-    for (const { binding } of bindingEntries(get(id))) pending.push(binding.target)
+    const node = get(id)
+    if (node?.parentId) pending.push(node.parentId)
+    for (const { binding } of bindingEntries(node)) pending.push(binding.target)
   }
   return false
 }
@@ -67,16 +72,27 @@ export function validateBindings(reader: IntentReader, node: AnyNode, resolved =
     throw new Error('Base binding must target containedIn')
   if (top !== undefined) Binding.parse(top)
   if (fields.planBinding !== undefined) PlanBinding.parse(fields.planBinding)
+  if (fields.surfaceBinding !== undefined) {
+    SurfaceBinding.parse(fields.surfaceBinding)
+    if (base || top || fields.planBinding)
+      throw new Error('Surface binding cannot share pose ownership')
+  }
   for (const { binding, feature, path } of bindingEntries(node)) {
     if (wouldCycle(reader.get, node.id, binding.target)) throw new BindingCycleError()
     const target = reader.get(binding.target)
-    if (!target || !datumFeatures(target).includes(feature))
+    if (
+      !target ||
+      !(
+        path === 'surfaceBinding' ? surfaceFeatures(target, reader.get) : datumFeatures(target)
+      ).includes(feature)
+    )
       throw new Error(`Invalid binding target: ${node.id}.${path}`)
     if (
       ancestorOfKind(reader.get, node, 'building') !==
       ancestorOfKind(reader.get, target, 'building')
     )
       throw new Error('Binding target belongs to another building')
+    if (path === 'surfaceBinding') continue
     if (path.startsWith('planBinding') !== (feature === 'axis'))
       throw new Error('Incompatible datum feature')
     if (resolved && !Number.isFinite(binding.value)) throw new Error('Unresolved binding')
@@ -106,6 +122,27 @@ export function freezeBindings(
         if (node.type === 'wall') data.height = node.height
       }
     }
+  if (fields.surfaceBinding && lost.has(fields.surfaceBinding.target)) {
+    removeFields.push('surfaceBinding', 'surfaceRotation')
+    if ('position' in node) data.position = node.position
+    if ('rotation' in node) data.rotation = node.rotation
+    // Shelf storage is floor-relative when unbound. Preserve its resolved pose
+    // while returning to that representation after a surface disappears.
+    if (node.type === 'shelf') {
+      const unbound = { ...node, surfaceBinding: undefined }
+      const nodes = indexedNodeRecord(
+        get,
+        () => [],
+        () => [],
+      )
+      const local = itemFrame(unbound, {
+        nodes,
+        parent: node.parentId ? (get(node.parentId) ?? null) : null,
+        builtinOnly: true,
+      })
+      data.position = node.position.map((value, axis) => 2 * value - local.position[axis]!)
+    }
+  }
   if ('showOnLevels' in node && node.showOnLevels?.some((id) => lost.has(id)))
     data.showOnLevels = node.showOnLevels.filter((id) => !lost.has(id))
   const plan = 'planBinding' in node ? node.planBinding : undefined
@@ -154,12 +191,16 @@ function collectAffectedIds(reader: IntentReader, changedIds: Iterable<string>):
     const id = pending[i]!,
       node = reader.get(id) ?? reader.previous?.(id)
     dependents(id)
-    if (
-      node?.type === 'level' ||
-      node?.type === 'building' ||
-      node?.type === 'slab' ||
-      node?.type === 'site'
-    ) {
+    // A declared composite surface can depend on its child geometry.
+    let parentId = node?.parentId
+    const ancestors = new Set<string>()
+    while (parentId && !ancestors.has(parentId)) {
+      ancestors.add(parentId)
+      for (const follower of reader.followers(targetKey(parentId, '*'))) enqueue(follower)
+      parentId = reader.get(parentId)?.parentId
+    }
+    for (const follower of reader.followers(targetKey(id, 'ancestor'))) enqueue(follower)
+    if (node && surfaceHostOf(node)?.supportScope) {
       levels ??= reader.byKind('level')
       const buildings = new Set([
         ancestorOfKind(reader.get, reader.get(id), 'building'),
@@ -169,7 +210,10 @@ function collectAffectedIds(reader: IntentReader, changedIds: Iterable<string>):
         if (expandedBuildings.has(building)) continue
         expandedBuildings.add(building)
         for (const level of levels)
-          if (node?.type === 'site' || ancestorOfKind(reader.get, level, 'building') === building)
+          if (
+            surfaceHostOf(node)?.supportScope === 'site' ||
+            ancestorOfKind(reader.get, level, 'building') === building
+          )
             dependents(level.id)
       }
     }
@@ -245,16 +289,14 @@ function collectPreviewFollowers(
       continue
     }
     dependentsFor(id, dependencyFeatures)
-    if (
-      node?.type === 'level' ||
-      node?.type === 'building' ||
-      node?.type === 'slab' ||
-      node?.type === 'site'
-    ) {
+    if (node && surfaceHostOf(node)?.supportScope) {
       levels ??= reader.byKind('level')
       const building = ancestorOfKind(reader.get, node, 'building')
       for (const level of levels) {
-        if (node?.type === 'site' || ancestorOfKind(reader.get, level, 'building') === building) {
+        if (
+          surfaceHostOf(node)?.supportScope === 'site' ||
+          ancestorOfKind(reader.get, level, 'building') === building
+        ) {
           dependentsFor(level.id, dependencyFeatures)
         }
       }
@@ -404,6 +446,7 @@ export function* resolveIntentSteps(
     get,
     (kind) => reader.byKind(kind),
     () => reader.ids(),
+    true,
   )
   let elevations: ReturnType<typeof getLevelElevations> | undefined
   const elevation = (node: AnyNode): number => {
@@ -418,11 +461,15 @@ export function* resolveIntentSteps(
     const original = reader.get(id)
     done.add(id)
     if (!original) return
-    reader.evaluated?.(id)
     const entries = bindingEntries(original)
-    if (!entries.length) return
+    if (affected.has(id) || entries.length) reader.evaluated?.(id)
     active.add(id)
-    for (const { binding } of entries) if (affected.has(binding.target)) visit(binding.target)
+    if (original.parentId) visit(original.parentId)
+    for (const { binding } of entries) visit(binding.target)
+    if (!entries.length) {
+      active.delete(id)
+      return
+    }
     validateBindings({ ...reader, get }, original)
     if (!supportsIntent(original)) throw new Error('This node does not support intent bindings')
     const data: Record<string, unknown> = {},
@@ -493,6 +540,17 @@ export function* resolveIntentSteps(
           ? { secondary: { ...plan.secondary, value: plan.secondary.offset } }
           : {}),
       }
+    }
+    if ('surfaceBinding' in original && original.surfaceBinding) {
+      const pose = resolveNodeSurfacePose(
+        original,
+        original.surfaceBinding,
+        original.parentId,
+        supportNodes,
+        original.surfaceRotation ?? 0,
+      )
+      position = pose.position
+      data.rotation = pose.rotation
     }
     if ('position' in original) data.position = position
     for (const key of Object.keys(data))

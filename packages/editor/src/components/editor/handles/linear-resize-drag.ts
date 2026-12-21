@@ -1,23 +1,27 @@
 import {
   type AnyNode,
   type AnyNodeId,
-  cascadeDirty,
+  type ExtentHandle,
   type HandleDragModifiers,
-  type LinearResizeHandle,
-  type RadialResizeHandle,
+  relativeSurfaceFrame,
+  resolveNodeSurfacePose,
   type SceneApi,
-  useLiveNodeOverrides,
-  useScene,
+  surfaceCoordinates,
+  worldPoses,
 } from '@pascal-app/core'
-import { replacePreviewOverrideIds } from './preview-overrides'
+import { frame, transformPoint } from '@pascal-app/core/procedural-items'
 
-export function linearResizeFactor<N>(
-  descriptor: LinearResizeHandle<N> | RadialResizeHandle<N>,
-): number {
-  if (descriptor.kind === 'radial-resize') return 1
-  return descriptor.anchor === 'center' ? 2 : descriptor.anchor === 'min' ? 1 : -1
+export function linearResizeFactor<N>(descriptor: ExtentHandle<N>): number {
+  return descriptor.anchor === 'center' ? 2 : descriptor.anchor === 'max' ? -1 : 1
 }
 
+export type RelatedPreview = ReadonlyArray<readonly [AnyNodeId, Partial<AnyNode>]>
+
+/**
+ * An extent's apply, commit and related-node previews. Related previews are
+ * returned, never written: the handle runner publishes them on its transient
+ * channel with the edited node's patch and clears them when the drag ends.
+ */
 export function createLinearResizeDragBinding({
   descriptor,
   initialNode,
@@ -25,15 +29,15 @@ export function createLinearResizeDragBinding({
   sceneApi,
   initialModifiers,
 }: {
-  descriptor: LinearResizeHandle<AnyNode>
+  descriptor: ExtentHandle<AnyNode>
   initialNode: AnyNode
   nodeId: AnyNodeId
   sceneApi: SceneApi
   initialModifiers: HandleDragModifiers
 }) {
-  const overrideId = descriptor.overrideTarget?.(initialNode, sceneApi) ?? nodeId
+  const overrideId = descriptor.target?.(initialNode, sceneApi) ?? nodeId
   let lastModifiers = initialModifiers
-  let previewOverrideIds = new Set<AnyNodeId>()
+  let related: RelatedPreview = []
 
   return {
     overrideId,
@@ -43,36 +47,49 @@ export function createLinearResizeDragBinding({
       : undefined,
     apply(next: number, modifiers: HandleDragModifiers): Partial<AnyNode> {
       lastModifiers = modifiers
+      related = descriptor.previewOverrides?.(initialNode, next, sceneApi, modifiers) ?? []
       const patch = descriptor.apply(initialNode, next, sceneApi, modifiers) as Partial<AnyNode>
-      const previewEntries = descriptor.previewOverrides?.(initialNode, next, sceneApi, modifiers)
-      if (!previewEntries) return patch
-
-      previewOverrideIds = replacePreviewOverrideIds(
-        previewOverrideIds,
-        previewEntries,
-        (previewId) => {
-          useLiveNodeOverrides.getState().clear(previewId)
-          useScene.getState().markDirty(previewId)
-        },
-      )
-      useLiveNodeOverrides
-        .getState()
-        .setMany(
-          previewEntries.map(([id, previewPatch]) => [id, previewPatch as Record<string, unknown>]),
-        )
-      for (const [previewId] of previewEntries) {
-        for (const id of cascadeDirty(previewId, { scene: sceneApi }))
-          useScene.getState().markDirty(id)
+      if (
+        overrideId === nodeId &&
+        'surfaceBinding' in initialNode &&
+        initialNode.surfaceBinding &&
+        'position' in patch &&
+        patch.position
+      ) {
+        const nodes = sceneApi.nodes()
+        const binding = initialNode.surfaceBinding
+        const host = nodes[binding.target as AnyNodeId]
+        if (host) {
+          const poses = worldPoses(nodes, { explicitParents: true })
+          const parent = initialNode.parentId ? poses.pose(initialNode.parentId) : null
+          const world = parent ? transformPoint(parent, patch.position) : patch.position
+          const local = relativeSurfaceFrame(
+            frame(world),
+            poses.pose(host.id) ?? frame([0, 0, 0]),
+          ).position
+          const at = surfaceCoordinates(
+            host,
+            binding.feature,
+            local,
+            (id) => nodes[id as AnyNodeId],
+          )
+          const surfaceBinding = { ...binding, u: at.u, v: at.v }
+          return {
+            ...patch,
+            surfaceBinding,
+            ...resolveNodeSurfacePose(
+              initialNode,
+              surfaceBinding,
+              initialNode.parentId,
+              nodes,
+              initialNode.surfaceRotation,
+            ),
+          } as Partial<AnyNode>
+        }
       }
       return patch
     },
-    clearPreview(): void {
-      for (const previewId of previewOverrideIds) {
-        useLiveNodeOverrides.getState().clear(previewId)
-        for (const id of cascadeDirty(previewId, { scene: sceneApi }))
-          useScene.getState().markDirty(id)
-      }
-      previewOverrideIds = new Set()
-    },
+    /** The related nodes' previews for the last applied value. */
+    related: (): RelatedPreview => related,
   }
 }

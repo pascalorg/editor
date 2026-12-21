@@ -24,7 +24,6 @@ import {
   SITE_GROUND_DEPENDENCY_TYPES,
   SiteNode,
   SlabNode,
-  useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
 import { SceneDocument } from '@pascal-app/core/document'
@@ -32,9 +31,7 @@ import { Mesh, PerspectiveCamera, Scene } from 'three'
 import { WebGPURenderer } from 'three/webgpu'
 import { siteKindsOnChangedGround } from '../shared/site-ground-invalidation'
 import { hedgeDefinition } from './definition'
-import { extendedHedge, nearestHedgeEnd } from './draft'
 import { buildHedgeFloorplan } from './floorplan'
-import { hedgeFloorplanMoveTarget } from './floorplan-move'
 import { buildHedgeGeometry } from './geometry'
 import { clearHedgeProbes, hedgeGeometryKey } from './ground-probe'
 import { buildHedgeArrays, buildHedgeArraysOn, hedgeArrayTransfers } from './hedge-arrays'
@@ -402,38 +399,6 @@ describe('a hedge’s meshes', () => {
       }
   })
 
-  test('drawn on before its start, a curved hedge keeps its openings where they were', () => {
-    const node = hedge({
-      path: [
-        [0, 0],
-        [4, 1],
-        [8, 0],
-      ],
-      curve: true,
-      gaps: [{ at: 6, width: 1 }],
-    })
-    const drawn: [number, number][] = [
-      [0, 0],
-      [-2, 1.5],
-      [-4, 0],
-    ]
-    const data = extendedHedge(node, { id: node.id, atStart: true }, drawn)
-    const pointAt = (path: [number, number][], at: number) => {
-      const { points } = hedgeCentreline({ ...node, path })
-      let left = at
-      for (let i = 1; i < points.length; i++) {
-        const [a, b] = [points[i - 1]!, points[i]!]
-        const d = Math.hypot(b[0] - a[0], b[1] - a[1])
-        if (left <= d) return [a[0] + ((b[0] - a[0]) * left) / d, a[1] + ((b[1] - a[1]) * left) / d]
-        left -= d
-      }
-      return points.at(-1)!
-    }
-    const before = pointAt(node.path as [number, number][], 6)
-    const after = pointAt(data.path, data.gaps![0]!.at)
-    expect(Math.hypot(after[0]! - before[0]!, after[1]! - before[1]!)).toBeLessThan(0.05)
-  })
-
   test('on stilts with an edging, it says how many triangles it holds', () => {
     const group = buildHedgeGeometry(
       hedge({ stilts: true, edging: 'stone', clip: 0.3, trunkSpacing: 0.9 }),
@@ -659,44 +624,6 @@ describe('a hedge’s meshes', () => {
   })
 })
 
-describe('drawing near a hedge’s end', () => {
-  test('snaps onto the nearest open end within reach, never a closed hedge’s', () => {
-    const open = hedge()
-    const other = hedge({
-      id: 'hedge_other' as HedgeNode['id'],
-      path: [
-        [8.2, 0],
-        [8.2, 5],
-      ],
-    })
-    const loop = hedge({
-      id: 'hedge_loop' as HedgeNode['id'],
-      path: [
-        [0, 0.1],
-        [3, 3],
-        [-3, 3],
-      ],
-      closed: true,
-    })
-    const nodes = { [open.id]: open, [other.id]: other, [loop.id]: loop }
-    expect(nearestHedgeEnd(nodes, [0.1, 0.05])).toEqual({
-      id: open.id,
-      atStart: true,
-      point: [0, 0],
-    })
-    // Between two ends, the nearer one wins.
-    expect(nearestHedgeEnd(nodes, [8.15, 0])?.id).toBe(other.id)
-    expect(nearestHedgeEnd(nodes, [7.95, 0])).toEqual({
-      id: open.id,
-      atStart: false,
-      point: [8, 0],
-    })
-    // Out of reach, or the hedge being drawn on itself: no end.
-    expect(nearestHedgeEnd(nodes, [1, 1])).toBeNull()
-    expect(nearestHedgeEnd(nodes, [0.1, 0], open.id)).toBeNull()
-  })
-})
-
 describe('a hedge on the plan', () => {
   const view = (selected: boolean) =>
     ({
@@ -774,12 +701,7 @@ describe('the hedge definition', () => {
     expect(hedgeDefinition.capabilities.drawTool).toBe(true)
     expect(hedgeDefinition.floorplanScope).toBe('site')
     expect(hedgeDefinition.system).toBeDefined()
-    expect(typeof (await hedgeDefinition.tool?.())?.default).toBe('function')
-    const extension = hedgeDefinition.extensions?.['pascal:editor/floorplan'] as
-      | { tool?: () => Promise<{ default: unknown }> }
-      | undefined
-    expect(typeof (await extension?.tool?.())?.default).toBe('function')
-    expect(hedgeDefinition.floorplanMoveTarget).toBe(hedgeFloorplanMoveTarget)
+    expect(hedgeDefinition.placement?.family).toBe('draw-along-path')
     expect(HedgeNode.parse({ id: 'hedge_x', ...hedgeDefinition.defaults() }).path).toHaveLength(2)
   })
 
@@ -890,54 +812,6 @@ describe('a hedge in the scene', () => {
     }
     expect(seeds.size).toBeGreaterThan(1)
     expect(hedges()).toHaveLength(1)
-  })
-
-  test('moving previews its whole line without persistence and commits once with its openings', () => {
-    const node = hedge({ gaps: [{ at: 4, width: 1 }] })
-    useScene.setState({ nodes: { [site.id]: site, [node.id]: node } } as never)
-    const session = hedgeFloorplanMoveTarget({
-      node: useScene.getState().nodes[node.id as AnyNodeId],
-      nodes: useScene.getState().nodes as Record<AnyNodeId, AnyNode>,
-    } as never)
-    // The first point is where the hedge is grabbed; it then follows the cursor from there.
-    for (const planPoint of [
-      [4, 0],
-      [7, 2],
-    ])
-      session?.apply({
-        planPoint,
-        modifiers: { shiftKey: true, altKey: false, ctrlKey: false, metaKey: false },
-      } as never)
-
-    expect(useScene.getState().nodes[node.id as AnyNodeId]).toEqual(node)
-    expect(useLiveNodeOverrides.getState().get(node.id)).toMatchObject({
-      path: [
-        [3, 2],
-        [11, 2],
-      ],
-    })
-    let writes = 0
-    const unsubscribe = useScene.subscribe((next, before) => {
-      if (next.nodes !== before.nodes) writes++
-    })
-    try {
-      expect(session?.canCommit?.()).toBe(true)
-      expect(session?.canCommit?.()).toBe(true)
-      expect(writes).toBe(0)
-      session?.commit?.()
-      expect(writes).toBe(1)
-      expect(useScene.getState().nodes[node.id as AnyNodeId]).toMatchObject({
-        path: [
-          [3, 2],
-          [11, 2],
-        ],
-        gaps: [{ at: 4, width: 1 }],
-      })
-      expect(useLiveNodeOverrides.getState().get(node.id)).toBeUndefined()
-    } finally {
-      unsubscribe()
-      useLiveNodeOverrides.getState().clear(node.id)
-    }
   })
 })
 

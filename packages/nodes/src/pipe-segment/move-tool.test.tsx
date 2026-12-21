@@ -16,6 +16,7 @@ import { Html } from '@react-three/drei'
 import { act, create } from '@react-three/test-renderer'
 import { isValidElement, type ReactNode } from 'react'
 import type { LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial } from 'three'
+import { linkedPortFixture } from '../__tests__/linked-ports'
 import { pipeFittingDefinition } from '../pipe-fitting/definition'
 import { INVALID_GHOST_COLOR, VALID_GHOST_COLOR } from '../shared/ghost-materials'
 import { pipeSegmentDefinition } from './definition'
@@ -101,7 +102,7 @@ function loadScene(nodes: AnyNode[]) {
     children: nodes.map((node) => node.id),
   })
   useScene.setState({
-    nodes: Object.fromEntries([level, ...nodes].map((node) => [node.id, node])),
+    nodes: linkedPortFixture(Object.fromEntries([level, ...nodes].map((node) => [node.id, node]))),
     rootNodeIds: [LEVEL_ID],
     dirtyNodes: new Set<AnyNodeId>(),
     collections: {},

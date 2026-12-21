@@ -3,7 +3,7 @@ import {
   type AnyNodeId,
   getScaledDimensions,
   getSurfaceProvider,
-  type HandleDescriptor,
+  type CanonicalHandleDescriptor as HandleDescriptor,
   type HandleDragModifiers,
   nodeRegistry,
   type SceneApi,
@@ -181,24 +181,13 @@ export function withHostedChildren<N extends AnyNode>(
   descriptor: HandleDescriptor<N>,
   policy: HostedEditPolicy,
 ): HandleDescriptor<N> {
-  if (descriptor.kind === 'radial-resize')
-    return {
-      ...descriptor,
-      apply(node: N, value: number, scene: SceneApi) {
-        const patch = descriptor.apply(node, value, scene)
-        if (planHostedEdit(scene, (staged) => staged.update(node.id, patch), policy)) return patch
-        return Object.fromEntries(
-          Object.keys(patch).map((key) => [key, (node as Record<string, unknown>)[key]]),
-        ) as Partial<N>
-      },
-    }
-  if (descriptor.kind !== 'linear-resize') return descriptor
+  if (descriptor.kind !== 'extent') return descriptor
   const plan = (node: N, patch: Partial<N>, sceneApi: SceneApi, modifiers?: { altKey: boolean }) =>
     planHostedEdit(
       sceneApi,
       (staged) => {
         if (descriptor.commit) descriptor.commit(node, patch, staged, modifiers)
-        else staged.update(descriptor.overrideTarget?.(node, staged) ?? node.id, patch)
+        else staged.update(descriptor.target?.(node, staged) ?? node.id, patch)
       },
       policy,
     )
@@ -219,7 +208,7 @@ export function withHostedChildren<N extends AnyNode>(
     apply(node: N, value: number, sceneApi: SceneApi, modifiers?: HandleDragModifiers) {
       const patch = descriptor.apply(node, value, sceneApi, modifiers)
       if (!hasHostedChildren(sceneApi, node) || plan(node, patch, sceneApi, modifiers)) return patch
-      const target = sceneApi.get(descriptor.overrideTarget?.(node, sceneApi) ?? node.id) ?? node
+      const target = sceneApi.get(descriptor.target?.(node, sceneApi) ?? node.id) ?? node
       return Object.fromEntries(
         Object.keys(patch).map((key) => [key, (target as Record<string, unknown>)[key]]),
       ) as Partial<N>
@@ -233,7 +222,7 @@ export function withHostedChildren<N extends AnyNode>(
     commit(node, patch, sceneApi, modifiers) {
       if (!hasHostedChildren(sceneApi, node)) {
         if (descriptor.commit) descriptor.commit(node, patch, sceneApi, modifiers)
-        else sceneApi.update(descriptor.overrideTarget?.(node, sceneApi) ?? node.id, patch)
+        else sceneApi.update(descriptor.target?.(node, sceneApi) ?? node.id, patch)
         return
       }
       const updates = plan(node, patch, sceneApi, modifiers)

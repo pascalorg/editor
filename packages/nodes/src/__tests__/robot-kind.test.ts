@@ -124,11 +124,11 @@ describe('the robot kind in the registry', () => {
     expect(definition!.mcp?.description).toBeTruthy()
   })
 
-  test('the full entry adds placement and posing by hand: a tool, its hints and an inspector', () => {
+  test('the full entry adds placement and posing by hand: a family and an inspector', () => {
     const definition = definitionIn(builtinPlugin)
     expect(definition, 'robot is a definition of @pascal-app/nodes').toBeDefined()
-    expect(typeof definition!.tool).toBe('function')
-    expect(definition!.toolHints?.length).toBeGreaterThan(0)
+    expect(definition!.placement?.family).toBe('place-on-surface')
+    expect(definition!.tool).toBeUndefined()
     expect(definition!.parametrics).toBeDefined()
     expect(nodeRegistry.get('robot')?.kind).toBe('robot')
   })

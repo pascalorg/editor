@@ -1,8 +1,10 @@
 import {
   type AnyNode,
+  allowedAssetUrl,
   type FloorplanGeometry,
   getEffectiveNode,
   proceduralItemSlots,
+  proceduralItemSurfacePose,
 } from '@pascal-app/core'
 import {
   evaluateRecipe,
@@ -28,6 +30,8 @@ export const proceduralItemRenderDefinition: NodeRenderDefinition<typeof Procedu
   schemaVersion: FAMILY_VERSIONS['procedural-item'],
   schema: ProceduralItemNode,
   frame: itemFrame,
+
+  surfacePose: proceduralItemSurfacePose,
   category: 'furnish',
   surfaceRole: 'furnishing',
   defaults: () => ({
@@ -114,8 +118,8 @@ export const proceduralItemRenderDefinition: NodeRenderDefinition<typeof Procedu
     }
     const q = queryProceduralItem(node, chain),
       b = q.levelBounds
-    const floorPlanUrl = node.metadata.floorPlanUrl
-    if (typeof floorPlanUrl === 'string' && floorPlanUrl.trim()) {
+    const floorPlanUrl = allowedAssetUrl(node.metadata.floorPlanUrl)
+    if (floorPlanUrl) {
       const local = q.localBounds
       const center = transformPoint(
         q.frame,

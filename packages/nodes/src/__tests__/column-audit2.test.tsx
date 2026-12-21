@@ -301,7 +301,14 @@ for (const mover of ['catalog', 'registry'] as const)
             )
           await paired(pointer, point, order)
           await settle(renderer)
-          await act(async () => pointer(point, 'onPointerUp').dispatch())
+          await act(async () => {
+            pointer(point, 'onPointerUp').dispatch()
+            emitter.emit('grid:click', {
+              position: [8, 0, 8],
+              localPosition: [8, 0, 8],
+              nativeEvent: {},
+            } as never)
+          })
           await settle(renderer)
           expect(useInteractionScope.getState().scope.kind).toBe('moving')
           expect(ancestor).not.toHaveBeenCalled()
@@ -331,6 +338,14 @@ for (const order of ['grid first', 'host first'])
     emitter.on('node:move', observe)
     try {
       await settle(renderer)
+      // This host fallback case starts with an origin grab.
+      await act(async () =>
+        emitter.emit('grid:move', {
+          position: [-4, 0, -4],
+          localPosition: [-4, 0, -4],
+          nativeEvent: {},
+        } as never),
+      )
       const pointer = pointerDispatcher(true)
       await paired(pointer, new Vector3(-4, 0, -4), order, [-4, 0, -4])
       await settle(renderer)
@@ -341,7 +356,14 @@ for (const order of ['grid first', 'host first'])
       const draft = useScene.getState().nodes[child.id] as ItemNode
       expect(draft.parentId).toBe(level.id)
       expect(world(child.id).toArray()).toEqual([8, 0, 8])
-      await act(async () => pointer(point, 'onPointerUp').dispatch())
+      await act(async () => {
+        pointer(point, 'onPointerUp').dispatch()
+        emitter.emit('grid:click', {
+          position: [8, 0, 8],
+          localPosition: [8, 0, 8],
+          nativeEvent: {},
+        } as never)
+      })
       await settle(renderer)
       expect(useInteractionScope.getState().scope.kind).toBe('idle')
       expect(useScene.getState().nodes[child.id]!.parentId).toBe(level.id)

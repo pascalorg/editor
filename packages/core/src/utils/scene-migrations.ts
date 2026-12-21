@@ -26,6 +26,7 @@ export {
   repairClaimedParentLinks,
   repairHostChildLinks,
 } from './heal-scene-graph'
+export { sanitizeItemAssetUrls } from './item-asset-urls'
 export { migrateStructuralMaterialSlots } from './legacy-material-slots'
 export { materializeNodeDefaults, STRUCTURE_NODE_KINDS } from './node-defaults'
 export { normalizeLegacyStructure } from './normalize-legacy-structure'

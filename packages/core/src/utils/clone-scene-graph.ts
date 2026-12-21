@@ -13,6 +13,7 @@ import { generateId } from '../schema/base'
 import type { Collection, CollectionId } from '../schema/collections'
 import { isElementNode } from '../schema/element-classes'
 import type { SceneMaterial, SceneMaterialId } from '../schema/scene-material'
+import { remapPortLinks } from '../services/port-links'
 
 export type SceneGraph = SceneVersionFields & {
   nodes: Record<AnyNodeId, AnyNode>
@@ -76,10 +77,20 @@ function remapNodeIdStrings(value: unknown, ids: Map<string, string>): unknown {
 // or the first load re-sorts them and the clone saves a change.
 const SORTED_ID_LISTS = ['boundaryWallIds', 'boundarySeparatorIds', 'zoneIds', 'openingIds']
 
+function remapSurfaceFeature(node: AnyNode, ids: ReadonlyMap<string, string>): void {
+  if (!('surfaceBinding' in node) || !node.surfaceBinding) return
+  const feature = node.surfaceBinding.feature
+  if (feature?.startsWith('countertop:')) {
+    const anchor = feature.slice('countertop:'.length)
+    node.surfaceBinding.feature = `countertop:${ids.get(anchor) ?? anchor}`
+  }
+}
+
 /** Remap authored links; external shared types and owner-local keys survive. */
 export function remapElementReferences(node: AnyNode, ids: ReadonlyMap<string, string>): void {
   const remap = <T extends string>(id: T): T => (ids.get(id) ?? id) as T
   for (const { binding } of bindingEntries(node)) binding.target = remap(binding.target)
+  remapSurfaceFeature(node, ids)
   if ('showOnLevels' in node && node.showOnLevels) node.showOnLevels = node.showOnLevels.map(remap)
   if (isElementNode(node)) {
     if (node.typeId) node.typeId = remap(node.typeId)
@@ -93,7 +104,12 @@ export function remapElementReferences(node: AnyNode, ids: ReadonlyMap<string, s
   }
 }
 
-export function remapNodeReferences(node: AnyNode, ids: Map<string, string>): AnyNode {
+export function remapNodeReferences(
+  node: AnyNode,
+  ids: Map<string, string>,
+  stripExternalLinks = true,
+): AnyNode {
+  node = remapPortLinks(node, ids, stripExternalLinks)
   if (isElementNode(node) || node.type === 'element-type') {
     const copy = structuredClone(node)
     copy.id = (ids.get(node.id) ?? node.id) as typeof copy.id
@@ -118,6 +134,7 @@ export function remapNodeReferences(node: AnyNode, ids: Map<string, string>): An
     )
       remapped[key] = [...after].sort()
   }
+  remapSurfaceFeature(remapped as AnyNode, ids)
   return remapped as AnyNode
 }
 
@@ -497,6 +514,7 @@ export function cloneLevelSubtree(
     if (cloned.type === 'construction-dimension') {
       cloned = remapConstructionDimensionReferences(cloned, idMap)
     }
+    cloned = remapPortLinks(cloned, idMap)
     remapElementReferences(cloned, idMap)
     copyFloor(node, cloned)
     clonedNodes.push(cloned)

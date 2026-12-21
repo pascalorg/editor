@@ -121,6 +121,47 @@ describe('item physical dimension scale math (#1307)', () => {
   })
 })
 
+describe('ItemPanel header icon', () => {
+  function headerIcon(): string | undefined {
+    let icon: string | undefined
+    const spy = spyOn(editor, 'PanelWrapper').mockImplementation(((props: { icon?: string }) => {
+      icon = props.icon
+      return null
+    }) as never)
+    const useSyncExternalStore = React.useSyncExternalStore
+    const storeSpy = spyOn(React, 'useSyncExternalStore').mockImplementation(
+      (subscribe, getSnapshot) => useSyncExternalStore(subscribe, getSnapshot, getSnapshot),
+    )
+    try {
+      renderToStaticMarkup(<ItemPanel />)
+    } finally {
+      spy.mockRestore()
+      storeSpy.mockRestore()
+    }
+    return icon
+  }
+
+  test('an unvalidated thumbnail outside the asset allowlist is not shown', () => {
+    const item = makeItem()
+    for (const thumbnail of [
+      'http://203.0.113.11/thumb.png',
+      'http://169.254.169.254/latest/meta-data/',
+      'javascript:alert(1)',
+      '//evil.example/thumb.png',
+    ]) {
+      // Written straight into the store, as live sync or a plugin could, skipping the schema.
+      selectItem({ ...item, asset: { ...item.asset, thumbnail } })
+      expect(headerIcon()).toBe('/icons/item.webp')
+    }
+  })
+
+  test('an allowlisted thumbnail is shown', () => {
+    const item = makeItem()
+    selectItem({ ...item, asset: { ...item.asset, thumbnail: 'https://cdn.example.com/t.png' } })
+    expect(headerIcon()).toBe('https://cdn.example.com/t.png')
+  })
+})
+
 describe('ItemPanel editable dimensions (#1307)', () => {
   test('renders unit-aware W/H/D controls, updates scale, and undoes in one step', () => {
     const item = makeItem()
@@ -423,7 +464,7 @@ describe('ItemPanel editable dimensions (#1307)', () => {
     }
     expect(markup).toContain('aria-label="Lock Aspect Ratio"')
     expect(markup).toContain('aria-pressed="true"')
-    expect(markup).toContain('aria-label="Uniform Scale"')
+    expect(markup).toContain('aria-label="Uniform scale"')
   })
 
   test('falls back to scale controls when asset.dimensions are zero', () => {

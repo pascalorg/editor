@@ -98,12 +98,14 @@ export {
   ViewerPresentations,
   viewerPresentationRegistry,
 } from './components/viewer/viewer-presentations'
+export { worldBounds } from './engine/compiler/stand-in'
 export { useAssetUrl } from './hooks/use-asset-url'
 export { useGLTFKTX2 } from './hooks/use-gltf-ktx2'
 export { useLibraryMaterialsVersion } from './hooks/use-library-materials-version'
 export { useNodeEvents } from './hooks/use-node-events'
 export { resolveAssetUrl, resolveCdnUrl } from './lib/asset-url'
 export { backdropColors, backdropGradient, deepSkyColor, horizonHazeColor } from './lib/backdrop'
+export { warmRenderPipelines } from './lib/background-pipelines'
 export { applyWorldScaleBoxUVs } from './lib/box-uv'
 export { createBatchSettleWindow, notifyUserEditCommitted } from './lib/committed-edit'
 export { pendingCompiledFrameCount, settleCompiledFrames } from './lib/compiled-frame-sync'

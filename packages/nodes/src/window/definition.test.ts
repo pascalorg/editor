@@ -3,7 +3,7 @@ import {
   type AnyNode,
   type AnyNodeId,
   DormerNode,
-  type HandleDescriptor,
+  type CanonicalHandleDescriptor as HandleDescriptor,
   LevelNode,
   RoofNode,
   RoofSegmentNode,
@@ -31,13 +31,13 @@ function sceneWith(...nodes: AnyNode[]): SceneApi {
 
 function handleMax(index: number, window: WindowNode, scene: SceneApi): number {
   const handle = windowHandles[index]
-  if (handle?.kind !== 'linear-resize') throw new Error(`Expected linear window handle ${index}`)
+  if (handle?.kind !== 'extent') throw new Error(`Expected linear window handle ${index}`)
   return typeof handle.max === 'function' ? handle.max(window, scene) : (handle.max ?? Infinity)
 }
 
 function resizeToMax(index: number, window: WindowNode, scene: SceneApi): Partial<WindowNode> {
   const handle = windowHandles[index]
-  if (handle?.kind !== 'linear-resize') throw new Error(`Expected linear window handle ${index}`)
+  if (handle?.kind !== 'extent') throw new Error(`Expected linear window handle ${index}`)
   return handle.apply(window, handleMax(index, window, scene), scene)
 }
 
@@ -50,7 +50,10 @@ describe('window handle presentation', () => {
 
   test('opts every resize arrow into live grid snapping', () => {
     expect(
-      windowHandles.every((handle) => handle.kind !== 'linear-resize' || handle.gridSnap === true),
+      windowHandles.every(
+        (handle) =>
+          handle.kind !== 'extent' || handle.shape === 'radius' || handle.gridSnap === true,
+      ),
     ).toBe(true)
   })
 

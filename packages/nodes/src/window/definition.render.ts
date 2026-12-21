@@ -5,7 +5,7 @@ import type {
   WindowNode as WindowNodeType,
 } from '@pascal-app/core'
 import { windowSlots } from '@pascal-app/core'
-import { NEW_WINDOW_FRAME_THICKNESS } from '@pascal-app/core/building'
+import { NEW_WINDOW_FRAME_THICKNESS, strayCornerClears } from '@pascal-app/core/building'
 import { openingFrame } from '@pascal-app/core/procedural-items'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
@@ -40,6 +40,11 @@ export const windowRenderDefinition: NodeRenderDefinition<typeof WindowNode> & {
     schemaVersion: FAMILY_VERSIONS['window'],
     schema: WindowNode,
     frame: openingFrame,
+    reconcileUpdate: (next, nodes) =>
+      Object.entries(strayCornerClears(nodes, next.id)).map(([id, data]) => ({
+        id: id as AnyNodeId,
+        data,
+      })),
     category: 'structure',
     // Same schema-driven defaults trick as door: parse a stub, strip
     // id/type. Window also has many fields with zod `.default()` set.
@@ -55,6 +60,7 @@ export const windowRenderDefinition: NodeRenderDefinition<typeof WindowNode> & {
       return rest
     },
     capabilities: {
+      movable: { axes: ['x'], gridSnap: true },
       reveal: { phase: 'openings', style: 'cut' },
       exterior: openingSeenFromOutside,
       revealOnEdit: ['position', 'width', 'height', 'openingShape', 'windowType'],

@@ -3,7 +3,7 @@ import {
   type AnyNode,
   type AnyNodeId,
   getEffectiveRoofSurfaceMaterial,
-  type HandleDescriptor,
+  type CanonicalHandleDescriptor as HandleDescriptor,
   type RoofNode,
   type RoofSegmentNode,
   RoofSegmentNode as RoofSegmentSchema,
@@ -37,8 +37,8 @@ function handles(node: RoofNode = roof()): HandleDescriptor<RoofNode>[] {
 describe('roof handles', () => {
   test('an explicit Y move detaches while XZ moves and epsilon drift retain following', () => {
     const node = roof({ support: { kind: 'walls' }, position: [2, 1, 1] })
-    const handle = handles(node).find((entry) => entry.kind === 'translate')!
-    if (handle.kind !== 'translate') throw new Error('Missing roof translate handle')
+    const handle = handles(node).find((entry) => entry.kind === 'point')!
+    if (handle.kind !== 'point') throw new Error('Missing roof translate handle')
     expect(handle.apply(node, [8, 2, 3], undefined as never)).toEqual({
       position: [8, 2, 3],
       support: { kind: 'level' },

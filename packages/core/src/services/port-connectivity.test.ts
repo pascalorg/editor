@@ -93,6 +93,21 @@ function makeNode(type: string, fields: Record<string, unknown>): AnyNode {
 }
 
 function sceneOf(...nodes: AnyNode[]): Record<AnyNodeId, AnyNode> {
+  // These fixtures describe welded joints; author both halves before the edit.
+  for (const a of nodes) {
+    const links = []
+    for (const b of nodes) {
+      if (a.id === b.id) continue
+      for (const p of nodeRegistry.get(a.type)?.ports?.(a) ?? [])
+        for (const q of nodeRegistry.get(b.type)?.ports?.(b) ?? [])
+          if (
+            (!p.system || !q.system || p.system === q.system) &&
+            Math.hypot(...p.position.map((v, i) => v - q.position[i]!)) <= 0.05
+          )
+            links.push({ port: p.id, target: b.id, targetPort: q.id, mode: 'linked' })
+    }
+    Object.assign(a, { links })
+  }
   return Object.fromEntries(nodes.map((n) => [n.id, n])) as Record<AnyNodeId, AnyNode>
 }
 

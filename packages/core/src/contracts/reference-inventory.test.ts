@@ -482,7 +482,13 @@ function scenario(kind: string, row: ExistingReference): Scenario {
     parentId: building.id,
     children: [] as string[],
   }
-  const owner: Loose = { id: idFor(kind, 'owner'), type: kind, name: 'owner', parentId: level.id }
+  const owner: Loose = {
+    id: idFor(kind, 'owner'),
+    type: kind,
+    name: 'owner',
+    parentId: level.id,
+    ...(kind === 'procedural-item' ? { attachments: {} } : {}),
+  }
   const targetKind = row.targetKinds?.[0] ?? 'item'
   const target: Loose = {
     id: idFor(targetKind, 'target'),

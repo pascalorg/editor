@@ -1,4 +1,5 @@
 import type { AnyNode, AnyNodeId, DuctFittingNode, PipeFittingNode } from '@pascal-app/core'
+import { linkedPortLinks } from '@pascal-app/core'
 import { getDuctFittingPorts } from '../duct-fitting/ports'
 import { getPipeFittingPorts } from '../pipe-fitting/ports'
 import { planElbowRealign, planPipeElbowRealign, planTeeBranchRealign } from './auto-fitting'
@@ -27,10 +28,6 @@ import { planElbowRealign, planPipeElbowRealign, planTeeBranchRealign } from './
  */
 
 type Point = [number, number, number]
-
-/** Distance (m) under which a run end counts as sitting on a fitting collar —
- *  matches core's port-coincidence epsilon. */
-const COINCIDENT_EPS_M = 0.05
 
 /** Which run kind we're editing decides which fitting kind to look for. */
 type ReaimFitting = DuctFittingNode | PipeFittingNode
@@ -66,13 +63,6 @@ function fittingTypeForRun(runKind: string): 'duct-fitting' | 'pipe-fitting' | n
   return null
 }
 
-function distSq(a: Point | readonly number[], b: Point | readonly number[]): number {
-  const dx = a[0]! - b[0]!
-  const dy = a[1]! - b[1]!
-  const dz = a[2]! - b[2]!
-  return dx * dx + dy * dy + dz * dz
-}
-
 /**
  * If `runPath` is a straight two-point run whose NON-dragged end sits on a
  * fitting collar that can re-aim, return that fitting snapshot + the mated
@@ -86,13 +76,17 @@ export function detectFittingEndpoint(
   runPath: ReadonlyArray<readonly [number, number, number]>,
   draggedIndex: number,
   nodes: Record<string, AnyNode>,
+  runId: string,
 ): FittingEndpoint | null {
   if (runPath.length !== 2) return null
   const fittingType = fittingTypeForRun(runKind)
   if (!fittingType) return null
-  const fittingEnd = runPath[draggedIndex === 0 ? 1 : 0]!
-  const eps2 = COINCIDENT_EPS_M * COINCIDENT_EPS_M
-  for (const node of Object.values(nodes)) {
+  const portId = draggedIndex === 0 ? 'end' : 'start'
+  const run = nodes[runId]
+  if (!run) return null
+  for (const link of linkedPortLinks(run, (id) => nodes[id])) {
+    if (link.port !== portId) continue
+    const node = nodes[link.target]
     if (!node || node.type !== fittingType) continue
     const fitting = node as ReaimFitting
     const isElbow = fitting.fittingType === 'elbow'
@@ -107,7 +101,7 @@ export function detectFittingEndpoint(
     for (const port of ports) {
       if (isElbow && port.id !== 'inlet' && port.id !== 'outlet') continue
       if (isDuctTee && port.id !== 'branch') continue
-      if (distSq(port.position, fittingEnd) > eps2) continue
+      if (port.id !== link.targetPort) continue
       if (isElbow) {
         return {
           fitting,

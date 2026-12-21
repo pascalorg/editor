@@ -29,6 +29,16 @@ export function derivedParts(node: unknown, get: IntentGet = () => undefined): D
       : ['primary.value']
   const position = [...(planBinding ? ['x', 'z'] : []), ...(base ? ['y'] : [])].sort()
   if (position.length) result.position = position
+  if ('surfaceBinding' in node && node.surfaceBinding) {
+    result.position = ['x', 'y', 'z']
+    if ('rotation' in node && typeof node.rotation === 'number') {
+      if (
+        node.surfaceBinding.pose !== 'vertical' ||
+        /^(ridge|eave):/.test(node.surfaceBinding.feature)
+      )
+        result.rotation = ['*']
+    } else result.rotation = node.surfaceBinding.pose === 'vertical' ? ['x', 'z'] : ['x', 'y', 'z']
+  }
   if (top && node.type === 'wall') result.height = ['*']
   if (top) {
     const key = heightParameter(node, get)
@@ -44,7 +54,7 @@ export function projectDerivedParts(
 ): unknown {
   if (parts.includes('*')) return null
   if (!parts.length || value === undefined || value === null) return value
-  if (field === 'position' && Array.isArray(value))
+  if ((field === 'position' || field === 'rotation') && Array.isArray(value))
     return value.map((entry, index) => (parts.includes(['x', 'y', 'z'][index]!) ? 0 : entry))
   const result = structuredClone(value) as Record<string, unknown>
   for (const part of parts) {
@@ -88,7 +98,7 @@ export function mergeAuthoredParts(
 ): unknown {
   if (parts.includes('*')) return current
   if (!parts.length) return incoming
-  if (field === 'position' && Array.isArray(incoming))
+  if ((field === 'position' || field === 'rotation') && Array.isArray(incoming))
     return incoming.map((entry, index) =>
       parts.includes(['x', 'y', 'z'][index]!)
         ? Array.isArray(current)

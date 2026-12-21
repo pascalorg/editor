@@ -115,6 +115,7 @@ export * from './search-materials'
 export * from './site'
 export * from './site-works'
 export * from './slab-surface-script'
+export * from './spawn'
 export * from './stairs'
 export * from './tree'
 export * from './types'
@@ -214,6 +215,7 @@ export {
   createFetchAssetViewIO,
   readGlbSurfaces,
 } from './asset-views'
+export { addLiquidLineBeside, offsetPathHorizontal } from './liquid-line'
 export { type PhotoFacePlan, planPhotoElevation } from './photo-elevation'
 export { recordMade } from './record-made'
 export {

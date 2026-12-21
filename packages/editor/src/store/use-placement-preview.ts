@@ -29,6 +29,15 @@ type PlacementPreviewState = {
   /** Transient preview node, already positioned + rotated at the (snapped,
    *  aligned) cursor. `null` when no placement is active. */
   node: AnyNode | null
+  valid: boolean
+  reason: string | null
+  /** Level-local cursor point a refusal reason is shown beside, in both views. */
+  reasonAt: [number, number, number] | null
+  setValidity(
+    valid: boolean,
+    reason?: string | null,
+    reasonAt?: [number, number, number] | null,
+  ): void
   contextNodes: AnyNode[]
   /** Optional synthetic parent for the preview's `def.floorplan` context.
    *  Door / window glyph builders need `ctx.parent` to be a wall to draw their
@@ -52,14 +61,22 @@ type PlacementPreviewState = {
   clear(): void
 }
 
+// Shared empties: a cursor-rate publish without dimensions must not wake their subscribers.
+const NO_DIMENSIONS: PlacementPreviewDimension[] = []
+const NO_NODES: AnyNode[] = []
+
 const usePlacementPreview = create<PlacementPreviewState>((set) => ({
   node: null,
+  valid: true,
+  reason: null,
+  reasonAt: null,
+  setValidity: (valid, reason = null, reasonAt = null) => set({ valid, reason, reasonAt }),
   contextNodes: [],
   parentNode: null,
   dimensions: [],
   activeDimensionId: null,
   dimensionInput: '',
-  set: (node, parentNode = null, dimensions = [], contextNodes = []) =>
+  set: (node, parentNode = null, dimensions = NO_DIMENSIONS, contextNodes = NO_NODES) =>
     set((state) => {
       const activeDimensionId = dimensions.some(
         (dimension) => dimension.id === state.activeDimensionId,
@@ -79,14 +96,29 @@ const usePlacementPreview = create<PlacementPreviewState>((set) => ({
   setDimensionInput: (dimensionInput) => set({ dimensionInput }),
   clearDimensionEditor: () => set({ activeDimensionId: null, dimensionInput: '' }),
   clear: () =>
-    set({
-      node: null,
-      contextNodes: [],
-      parentNode: null,
-      dimensions: [],
-      activeDimensionId: null,
-      dimensionInput: '',
-    }),
+    set((state) =>
+      state.node === null &&
+      state.valid &&
+      state.reason === null &&
+      state.reasonAt === null &&
+      state.parentNode === null &&
+      state.contextNodes.length === 0 &&
+      state.dimensions.length === 0 &&
+      state.activeDimensionId === null &&
+      state.dimensionInput === ''
+        ? state
+        : {
+            node: null,
+            valid: true,
+            reason: null,
+            reasonAt: null,
+            contextNodes: [],
+            parentNode: null,
+            dimensions: [],
+            activeDimensionId: null,
+            dimensionInput: '',
+          },
+    ),
 }))
 
 export default usePlacementPreview

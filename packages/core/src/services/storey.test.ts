@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'bun:test'
-import { BuildingNode, LevelNode, SlabNode, type WallNode } from '../schema'
+import { freeze } from '../document/values'
+import { registerNodeQueries } from '../runtime/node-queries'
+import { editRecord } from '../runtime/record-edits'
+import { BuildingNode, DoorNode, LevelNode, SlabNode, WallNode, ZoneNode } from '../schema'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import { wallPlaneTopBoundaryRepro as reproFixture } from './__fixtures__/wall-plane-top-boundary-repro'
 import { DEFAULT_LEVEL_HEIGHT } from './level-height'
@@ -77,6 +80,91 @@ describe('getStoredLevelHeight', () => {
   test('falls back to the default for unmigrated legacy levels', () => {
     expect(getStoredLevelHeight(level('level_a', 0))).toBe(DEFAULT_LEVEL_HEIGHT)
     expect(getStoredLevelHeight(level('level_a', 0))).toBe(2.5)
+  })
+})
+
+function immutableSnapshot(list: AnyNode[]): Record<AnyNodeId, AnyNode> {
+  const nodes: Record<string, AnyNode> = {}
+  for (const node of list) nodes[node.id] = freeze(node)
+  const all = Object.values(nodes)
+  const query = (where: { type?: string | string[]; parentId?: string }) =>
+    all.filter(
+      (n) =>
+        (!where.type || [where.type].flat().includes(n.type)) &&
+        (where.parentId === undefined || n.parentId === where.parentId),
+    )
+  registerNodeQueries(nodes, query as never, undefined, { immutable: true })
+  return nodes as Record<AnyNodeId, AnyNode>
+}
+
+describe('getLevelElevations on a preview overlay', () => {
+  // A raised ground floor plate carries the storey above it, so the stack depends on the plate.
+  const room = ZoneNode.parse({
+    id: 'zone_room',
+    parentId: 'level_0',
+    name: 'Room',
+    spaceRole: 'room',
+    polygon: [
+      [0, 0],
+      [6, 0],
+      [6, 6],
+      [0, 6],
+    ],
+  })
+  const plate = SlabNode.parse({
+    id: 'slab_plate',
+    parentId: 'level_0',
+    plateRole: 'base',
+    elevation: 0.6,
+    floorHeight: 0.6,
+    polygon: room.polygon,
+    zoneIds: [room.id],
+  })
+  const upper = WallNode.parse({ id: 'wall_up', parentId: 'level_1', start: [1, 1], end: [5, 1] })
+  const lower = WallNode.parse({
+    id: 'wall_low',
+    parentId: 'level_0',
+    start: [0, 0],
+    end: [6, 0],
+    children: [],
+  })
+  const door = DoorNode.parse({ id: 'door_draft', parentId: lower.id, wallId: lower.id })
+  const scene = () =>
+    immutableSnapshot([
+      building('building_a', ['level_0', 'level_1']),
+      level('level_0', 0, { height: 3, parentId: 'building_a' }),
+      level('level_1', 1, { height: 3, parentId: 'building_a' }),
+      room,
+      plate,
+      lower,
+      upper,
+    ])
+  // The plain copy shares no memo: it is the stack computed from scratch.
+  const fresh = (nodes: Record<AnyNodeId, AnyNode>) =>
+    getLevelElevations({ ...nodes } as Record<AnyNodeId, AnyNode>)
+
+  test('a draft opening and its host wall children share the source stack', () => {
+    const base = scene()
+    const overlay = editRecord(base)
+    overlay[door.id] = door
+    overlay[lower.id] = { ...lower, children: [door.id] } as AnyNode
+    expect(getLevelElevations(overlay)).toBe(getLevelElevations(base))
+    expect(getLevelElevations(overlay)).toEqual(fresh(overlay))
+  })
+
+  test('an edit the stack reads rebuilds it', () => {
+    const base = scene()
+    const lifted = editRecord(base)
+    lifted[plate.id] = { ...plate, elevation: 1.2, floorHeight: 1.2 } as AnyNode
+    const moved = editRecord(base)
+    moved[upper.id] = { ...upper, start: [20, 20], end: [24, 20] } as AnyNode
+    for (const overlay of [lifted, moved]) {
+      expect(getLevelElevations(overlay)).not.toBe(getLevelElevations(base))
+      expect(getLevelElevations(overlay)).toEqual(fresh(overlay))
+    }
+    expect(getLevelElevations(lifted).get('level_1')!.baseY).not.toBe(
+      getLevelElevations(base).get('level_1')!.baseY,
+    )
   })
 })
 

@@ -10,6 +10,7 @@ import {
   Frustum,
   Group,
   Matrix4,
+  Mesh,
   MeshStandardMaterial,
   OrthographicCamera,
   PointLight,
@@ -611,6 +612,26 @@ test('source and framing bounds follow a moved root above a frozen storey withou
     const framed = worldBounds(standIn)
     expect(framed.min.toArray()).toEqual([21.5, 31.5, 29.5])
     expect(framed.max.toArray()).toEqual([26.5, 32.5, 30.5])
+    expect(standIn.children).toHaveLength(0)
+    expect([...c.identity.slots.values()].every((slot) => !slot.proxy)).toBe(true)
+  } finally {
+    c.clear()
+  }
+})
+
+test('bounds of a group holding stand-ins (a building) materialise none of them', () => {
+  const c = compiler()
+  try {
+    c.apply({ revision, upsert: [entry(0, 2), entry(1, 6)] })
+    const standIn = c.standIns.get('element_table')!
+    const building = new Group()
+    const wing = new Mesh(new BoxGeometry(2, 2, 2))
+    wing.position.set(-10, 0, 0)
+    building.add(wing)
+    building.add(standIn)
+    const framed = worldBounds(building)
+    expect(framed.min.x).toBeCloseTo(-11)
+    expect(framed.max.x).toBeGreaterThan(6)
     expect(standIn.children).toHaveLength(0)
     expect([...c.identity.slots.values()].every((slot) => !slot.proxy)).toBe(true)
   } finally {

@@ -1,6 +1,5 @@
 import dedent from 'dedent'
 import { z } from 'zod'
-import { validateRoofRelations } from '../../registry/roofs'
 import { Assembly } from '../assembly'
 import { BaseNode, nodeType, objectId } from '../base'
 import type { MaterialSchema as MaterialSchemaType } from '../material'
@@ -56,9 +55,8 @@ export const RoofNode = BaseNode.extend({
   // whose ids core cannot enumerate. The registry says which kinds a roof holds, checked against
   // the scene (`validateRoofRelations`).
   children: z.array(z.string()).default([]),
-})
-  .describe(
-    dedent`
+}).describe(
+  dedent`
   Roof node - a container for roof segments and roof faces.
   Acts as a group that holds one or more RoofSegmentNodes, and faces of plugin kinds that roof (capabilities.roofs).
   When not being edited, segments are visually combined into a single solid; faces render as their own kind, in the roof's frame.
@@ -67,8 +65,7 @@ export const RoofNode = BaseNode.extend({
   - support: custom level placement, spatial wall-top following, or a roof-surface attachment
   - children: array of RoofSegmentNode IDs and roof face IDs
   `,
-  )
-  .meta({ validateRelations: validateRoofRelations })
+)
 
 export type RoofNode = z.infer<typeof RoofNode>
 

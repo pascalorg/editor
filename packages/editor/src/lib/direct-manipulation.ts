@@ -1,9 +1,9 @@
 import {
+  type AngleHandle,
   type AnyNode,
-  type ArcResizeHandle,
   createSceneApi,
   DEFAULT_ANGLE_STEP,
-  type HandleDescriptor,
+  type CanonicalHandleDescriptor as HandleDescriptor,
   hasRegistry3DMoveTool,
   isMovable,
   nodeRegistry,
@@ -11,6 +11,7 @@ import {
   type SceneApi,
   useScene,
 } from '@pascal-app/core'
+import { ownsRotationKey } from './node-rotation'
 
 function resolveHandles(node: AnyNode): HandleDescriptor<AnyNode>[] {
   const handles = nodeRegistry.get(node.type)?.handles
@@ -20,19 +21,26 @@ function resolveHandles(node: AnyNode): HandleDescriptor<AnyNode>[] {
   ) as HandleDescriptor<AnyNode>[]
 }
 
-export function getDirectRotateHandle(node: AnyNode): ArcResizeHandle<AnyNode> | null {
+/** The kind's yaw rotate handle: a wall-face spin is not a turn. */
+export function getDirectRotateHandle(node: AnyNode): AngleHandle<AnyNode> | null {
   for (const handle of resolveHandles(node)) {
-    if (handle.kind === 'arc-resize' && handle.shape === 'rotate') {
-      return handle as ArcResizeHandle<AnyNode>
+    if (
+      handle.kind === 'angle' &&
+      handle.shape === 'rotate' &&
+      handle.rotationPlane !== 'node-normal'
+    ) {
+      return handle as AngleHandle<AnyNode>
     }
   }
   return null
 }
 
+/** Cmd-drag rotate follows the free-rotation rule: never on a node whose R flips or opens it. */
 export function canDirectRotateNode(node: AnyNode): boolean {
   return (
-    getDirectRotateHandle(node) !== null ||
-    nodeRegistry.get(node.type)?.capabilities?.rotatable !== undefined
+    !ownsRotationKey(node) &&
+    (getDirectRotateHandle(node) !== null ||
+      nodeRegistry.get(node.type)?.capabilities?.rotatable !== undefined)
   )
 }
 
@@ -41,8 +49,6 @@ const BESPOKE_SELECTION_MOVE_KINDS = new Set([
   'duct-fitting',
   'pipe-segment',
   'pipe-fitting',
-  'lineset',
-  'liquid-line',
 ])
 
 export const EDITOR_HANDLE_HIT_AREA_USER_DATA_KEY = 'editorHandleHitArea'

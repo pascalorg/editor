@@ -2,11 +2,12 @@ import {
   type AnyNodeId,
   type ChimneyNode as ChimneyNodeType,
   getActiveRoofHeight,
-  type HandleDescriptor,
+  type CanonicalHandleDescriptor as HandleDescriptor,
   type RoofSegmentNode as RoofSegmentNodeType,
   type SceneApi,
 } from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
+import { roofBindingFields } from '../shared/roof-binding-fields'
 import { chimneyPaint } from './paint'
 import { chimneyParametrics } from './parametrics'
 import type { ChimneyNode } from './schema'
@@ -14,8 +15,6 @@ import type { ChimneyNode } from './schema'
 // Side handle offsets in metres. Match the roof-segment values so a
 // segment + chimney selected back-to-back use the same visual rhythm.
 const SIDE_HANDLE_OFFSET = 0.25
-
-const ROTATE_CORNER_OFFSET = 0.35
 
 const MIN_BODY_DIM = 0.3
 
@@ -66,7 +65,7 @@ function getBodyTopY(node: ChimneyNodeType, segment: RoofSegmentNodeType): numbe
 function chimneyWidthHandle(side: 'left' | 'right'): HandleDescriptor<ChimneyNodeType> {
   const sign = side === 'right' ? 1 : -1
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'x',
     anchor: side === 'right' ? 'min' : 'max',
     // Portal into the roof (grandparent), not the segment (parent). Unpainted
@@ -111,7 +110,7 @@ function chimneyWidthHandle(side: 'left' | 'right'): HandleDescriptor<ChimneyNod
 // bodies.
 function chimneyDepthHandle(): HandleDescriptor<ChimneyNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'z',
     anchor: 'center',
     min: MIN_BODY_DIM,
@@ -136,7 +135,7 @@ function chimneyDepthHandle(): HandleDescriptor<ChimneyNodeType> {
 // adjusts `heightAboveRidge` 1:1.
 function chimneyHeightAboveRidgeHandle(): HandleDescriptor<ChimneyNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     shape: 'tracker',
@@ -172,27 +171,6 @@ function chimneyHeightAboveRidgeHandle(): HandleDescriptor<ChimneyNodeType> {
 // footprint. The registered inner group already centers on the chimney
 // and applies its yaw, so the default rotation pivot (rideObject origin)
 // is correct — no `rotationCenter` override needed.
-function chimneyRotateHandle(): HandleDescriptor<ChimneyNodeType> {
-  return {
-    kind: 'arc-resize',
-    axis: 'angular',
-    shape: 'rotate',
-    apply: (initial, delta) => ({ rotation: (initial.rotation ?? 0) - delta }),
-    placement: {
-      position: (n, sceneApi) => {
-        const segment = resolveHostSegment(n, sceneApi)
-        const y = segment ? getBodyMidY(n, segment) : FALLBACK_BODY_MID_Y
-        const isRound = n.bodyShape === 'round'
-        const halfX = n.width / 2 + ROTATE_CORNER_OFFSET
-        const halfZ = (isRound ? n.width : n.depth) / 2 + ROTATE_CORNER_OFFSET
-        return [halfX, y, halfZ]
-      },
-      // The two-headed icon's natural bias points along +X; aim it
-      // toward the corner (45° outward from the chimney's local frame).
-      rotationY: () => -Math.PI / 4,
-    },
-  }
-}
 
 const chimneyHandles = (node: ChimneyNodeType): HandleDescriptor<ChimneyNodeType>[] => {
   const descriptors: HandleDescriptor<ChimneyNodeType>[] = [
@@ -200,7 +178,7 @@ const chimneyHandles = (node: ChimneyNodeType): HandleDescriptor<ChimneyNodeType
     chimneyWidthHandle('left'),
   ]
   if (node.bodyShape !== 'round') descriptors.push(chimneyDepthHandle())
-  descriptors.push(chimneyHeightAboveRidgeHandle(), chimneyRotateHandle())
+  descriptors.push(chimneyHeightAboveRidgeHandle())
   // Conditional flue/cap handles are temporarily disabled — they fired
   // a "Color target has no corresponding fragment stage output" WebGPU
   // validation error that the original four handles don't trigger. The
@@ -218,24 +196,19 @@ const chimneyHandles = (node: ChimneyNodeType): HandleDescriptor<ChimneyNodeType
 
 export const chimneyEditContribution: NodeEditContribution<typeof ChimneyNode> = {
   snapProfile: 'item',
+  placement: {
+    placedFields: roofBindingFields,
+    family: 'place-on-surface',
+    options: { surfaces: ['roof'], pose: 'vertical', parent: 'host' },
+  },
+
   capabilities: {
     // Paint dispatch for the body / top surface split. The editor's
     // selection-manager routes paint hover / click / preview through
     // this entry rather than carrying a kind-name arm.
     paint: chimneyPaint,
   },
-  affordanceTools: {
-    // Drag-to-place tool for duplicate + move. Reuses the placement
-    // ghost preview but seeds it from the moving (cloned) node so the
-    // duplicate keeps the source's body shape, materials, panels, etc.
-    move: () => import('./move-tool'),
-  },
   parametrics: chimneyParametrics,
   handles: chimneyHandles,
   preview: () => import('./preview'),
-  tool: () => import('./tool'),
-  toolHints: [
-    { key: 'Left click', label: 'Place chimney on roof' },
-    { key: 'Esc', label: 'Cancel' },
-  ],
 }

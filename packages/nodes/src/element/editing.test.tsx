@@ -134,6 +134,8 @@ test('selecting a placement row shows generated identity, parameter and repetiti
   const labels = actions.map((a) => a.props.label)
   expect(labels).toEqual([
     'Move whole communications appliance',
+    'Duplicate',
+    'Select parent',
     'Detach part',
     'Delete whole communications appliance',
   ])
@@ -142,6 +144,8 @@ test('selecting a placement row shows generated identity, parameter and repetiti
   useViewer.getState().setSelectedSubId(null)
   expect(renderInspector().actions.map((a) => a.props.label)).toEqual([
     'Move communications appliance',
+    'Duplicate',
+    'Select parent',
     'Delete communications appliance',
   ])
 })
@@ -285,6 +289,8 @@ test('a selected part is named by its class, and the actions by the whole elemen
   expect(html).toContain('>Column<')
   expect(actions.map((a) => a.props.label)).toEqual([
     'Move whole assembly',
+    'Duplicate',
+    'Select parent',
     'Detach part',
     'Delete whole assembly',
   ])

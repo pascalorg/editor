@@ -18,6 +18,7 @@ export const hvacEquipmentRenderDefinition: NodeRenderDefinition<typeof HvacEqui
   category: 'utility',
   distributionRole: 'equipment',
   defaults: () => ({
+    links: [],
     object: 'node',
     parentId: null,
     visible: true,

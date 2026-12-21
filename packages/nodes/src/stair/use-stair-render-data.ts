@@ -3,6 +3,7 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  editRecord,
   resolveStairTotalRise,
   type StairNode,
   type StairSegmentNode,
@@ -26,7 +27,9 @@ function effectiveRiseNodes(nodes: Nodes, overrides: Overrides): Nodes {
   }
   const cached = cache.get(overrides)
   if (cached) return cached
-  const effective = { ...nodes }
+  // A copy-on-write view keeps the document's indexes and lets derived memos see which
+  // nodes the overrides touch (a live opening preview touches only its host wall).
+  const effective = editRecord(nodes) as Nodes
   for (const [id, override] of overrides) {
     const node = nodes[id as AnyNodeId]
     if (node) effective[id as AnyNodeId] = { ...node, ...override } as AnyNode

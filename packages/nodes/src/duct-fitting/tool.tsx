@@ -1,6 +1,13 @@
 'use client'
 
-import { DuctFittingNode, emitter, type GridEvent, usePascalI18n, useScene } from '@pascal-app/core'
+import {
+  DuctFittingNode,
+  emitter,
+  type GridEvent,
+  usePascalI18n,
+  useScene,
+  withPortPlacementLinks,
+} from '@pascal-app/core'
 import {
   CursorSphere,
   EDITOR_LAYER,
@@ -261,7 +268,11 @@ const DuctFittingTool = () => {
         position: resolved.position,
         rotation: resolved.rotation,
       })
-      useScene.getState().createNode(fitting, activeLevelId)
+      useScene.getState().applyNodeChanges(
+        withPortPlacementLinks(useScene.getState().nodes, {
+          create: [{ node: fitting, parentId: activeLevelId }],
+        }),
+      )
       useViewer.getState().setSelection({ selectedIds: [fitting.id] })
       triggerSFX('sfx:item-place')
     }

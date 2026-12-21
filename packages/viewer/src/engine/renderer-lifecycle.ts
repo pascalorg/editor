@@ -1,5 +1,6 @@
 import { ACESFilmicToneMapping, type BufferGeometry, PCFShadowMap, type ToneMapping } from 'three'
 import { WebGPURenderer } from 'three/webgpu'
+import { disposeBackgroundPipelines, installBackgroundPipelines } from '../lib/background-pipelines'
 import { hasDrawableGeometry } from '../lib/drawable-geometry'
 import { installGpuPassTiming, installGpuWorkCounters } from '../lib/gpu-pass-timing'
 import { PERF_OVERLAY_ENABLED } from '../lib/gpu-perf'
@@ -275,6 +276,7 @@ export async function acquireEngineRenderer(
   }
 
   installEngineEmptyDrawGuard(renderer)
+  installBackgroundPipelines(renderer)
   shareBatchBuilds(renderer)
   if (supportsKtx2Detection(renderer)) ensureKtx2Support(renderer)
   if (
@@ -322,6 +324,7 @@ export async function acquireEngineRenderer(
       device?.removeEventListener?.('uncapturederror', onUncapturedError)
       disposePromise = (async () => {
         try {
+          disposeBackgroundPipelines(renderer)
           await (renderer.dispose as () => void | Promise<void>)?.()
         } finally {
           // `WebGPURenderer` treats a caller-supplied device as externally owned

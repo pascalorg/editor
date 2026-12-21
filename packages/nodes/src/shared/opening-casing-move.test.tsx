@@ -4,8 +4,8 @@ import {
   type AnyNodeId,
   BuildingNode,
   DoorNode,
-  emitter,
   LevelNode,
+  movedOpeningCasingFaces,
   sceneRegistry,
   spatialGridManager,
   useLiveNodeOverrides,
@@ -14,16 +14,11 @@ import {
   WallNode,
   WindowNode,
 } from '@pascal-app/core'
-import { useEditor } from '@pascal-app/editor'
+import { createPlacementFamilyGesture, useEditor } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
-import { act, create } from '@react-three/test-renderer'
 import { Group } from 'three'
-import { RegistryToolProvider } from '../../../editor/src/components/tools/registry-tool-context'
-import { doorFloorplanMoveTarget } from '../door/floorplan-move'
-import MoveDoorTool from '../door/move-tool'
-import { windowFloorplanMoveTarget } from '../window/floorplan-move'
-import MoveWindowTool from '../window/move-tool'
-import { movedOpeningCasingFaces } from './opening-casing-move'
+import { doorDefinition } from '../door/definition'
+import { windowDefinition } from '../window/definition'
 
 // Casing is kept per host face (`a` / `b`), and walls name their faces by the way they were
 // drawn. Two outside walls of one box, both drawn left to right: wall A's `a` looks in, wall B's
@@ -156,43 +151,40 @@ function wallEvent(wallId: AnyNodeId, localX: number, localY: number) {
 async function drag3d(kind: 'door' | 'window', wallId: AnyNodeId, toLocalX: number) {
   const node = seedScene(kind)
   const y = node.position[1]
-  const Tool = kind === 'door' ? MoveDoorTool : MoveWindowTool
-  const renderer = await create(
-    <RegistryToolProvider
-      value={{
-        activeLevelId: LEVEL_ID as LevelNode['id'],
-        isCameraDragging: () => false,
-        sceneApi: undefined as never,
-        selectNode: () => {},
-        unit: 'metric',
-      }}
-    >
-      <Tool node={node as never} />
-    </RegistryToolProvider>,
-  )
-  await act(async () => {
-    emitter.emit('wall:enter', wallEvent(WALL_A_ID, node.position[0], y))
-    emitter.emit('wall:move', wallEvent(wallId, toLocalX, y))
-    emitter.emit('wall:click', wallEvent(wallId, toLocalX, y))
+  const gesture = createPlacementFamilyGesture({
+    node,
+    definition: (kind === 'door' ? doorDefinition : windowDefinition).placement!,
+    moving: true,
+  }).start()
+  gesture.preview({
+    host: current(wallId),
+    point: [toLocalX, y, 0],
+    parentId: LEVEL_ID,
+    gridStep: 0,
+    view: '3d',
   })
-  await act(async () => renderer.unmount())
-  return current(node.id) as DoorNode | WindowNode
+  gesture.commit()
+  return current(node.id) as WindowNode
 }
 
 function drag2d(kind: 'door' | 'window', planPoint: [number, number]) {
   const node = seedScene(kind)
   const nodes = useScene.getState().nodes
-  const session =
-    kind === 'door'
-      ? doorFloorplanMoveTarget({ node: node as DoorNode, nodes })
-      : windowFloorplanMoveTarget({ node: node as WindowNode, nodes })
-  session.apply({
-    planPoint,
-    modifiers: { shiftKey: false, altKey: false, ctrlKey: false, metaKey: false },
+  const wallId = planPoint[1] > 2 ? WALL_B_ID : WALL_A_ID
+  const gesture = createPlacementFamilyGesture({
+    node,
+    definition: (kind === 'door' ? doorDefinition : windowDefinition).placement!,
+    moving: true,
+  }).start()
+  gesture.preview({
+    host: current(wallId),
+    point: [planPoint[0], node.position[1], 0],
+    parentId: LEVEL_ID,
+    gridStep: 0,
+    view: '2d',
   })
-  expect(session.canCommit()).toBe(true)
-  session.commit()
-  return current(node.id) as DoorNode | WindowNode
+  gesture.commit()
+  return current(node.id) as WindowNode
 }
 
 const casingOf = (node: Pick<DoorNode, 'casingFaceA' | 'casingFaceB'>) => ({
