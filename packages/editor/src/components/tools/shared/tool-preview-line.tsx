@@ -1,14 +1,14 @@
 'use client'
 
-import { EDITOR_LAYER } from '@pascal-app/editor'
 import { useEffect, useMemo, useState } from 'react'
 import { type ColorRepresentation, NormalBlending } from 'three'
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js'
 import { Line2 } from 'three/addons/lines/webgpu/Line2.js'
 import { Fn, materialColor, materialOpacity, uv, vec4 } from 'three/tsl'
 import { Line2NodeMaterial } from 'three/webgpu'
+import { EDITOR_LAYER } from '../../../lib/constants'
 
-function createGardenPreviewMaterial() {
+function createToolPreviewMaterial() {
   const material = new Line2NodeMaterial({ blending: NormalBlending, alphaToCoverage: false })
   // Stock transparent fat lines sample the opaque framebuffer; editor overlays composite separately.
   material.fragmentNode = Fn(() => {
@@ -20,7 +20,11 @@ function createGardenPreviewMaterial() {
   return material
 }
 
-export function GardenPreviewLine({
+/**
+ * A fat line for tool drafts and refused outlines. Use this rather than drei's `<Line>`, whose
+ * WebGL `LineMaterial` makes every frame of the WebGPU renderer fail once it is in the scene.
+ */
+export function ToolPreviewLine({
   points,
   color,
   lineWidth,
@@ -32,7 +36,7 @@ export function GardenPreviewLine({
   opacity?: number
 }) {
   const geometry = useMemo(() => new LineGeometry().setPositions(points.flat()), [points])
-  const [material] = useState(createGardenPreviewMaterial)
+  const [material] = useState(createToolPreviewMaterial)
   const line = useMemo(() => new Line2(geometry, material), [geometry, material])
 
   // R3F does not dispose primitives. Geometry changes with the cursor; material lives until unmount.

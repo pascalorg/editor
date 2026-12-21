@@ -3695,6 +3695,24 @@ msgstr "Girar"
 msgid "editor.cameraHint.zoom"
 msgstr "Zoom"
 
+# Source-Hash: 46dffdbd9033ea83
+# Review: required
+# AI-Provider: OpenAI
+# English: "Export 3D Model (GLB)"
+#: packages/editor/src/components/ui/command-palette/editor-commands.tsx
+#, fuzzy
+msgid "editor.commandPalette.exportGlb"
+msgstr "Exportar modelo 3D (GLB)"
+
+# Source-Hash: a86b486a13f0064a
+# Review: required
+# AI-Provider: OpenAI
+# English: "Exporting 3D Model (GLB)…"
+#: packages/editor/src/components/ui/command-palette/editor-commands.tsx
+#, fuzzy
+msgid "editor.commandPalette.exportGlbBusy"
+msgstr "Exportando modelo 3D (GLB)…"
+
 # Source-Hash: 0ed86b2246d7bbeb
 # Review: required
 # AI-Provider: anthropic
@@ -3724,6 +3742,22 @@ msgstr "Cambiar nombre de la planta"
 #, fuzzy
 msgid "editor.commandPalette.wallMode"
 msgstr "Modo de muros"
+
+# Source-Hash: cbf83d9fa0f2a012
+# Review: required
+# English: "Turn all lights off"
+#: packages/editor/src/components/ui/command-palette/editor-commands.tsx
+#, fuzzy
+msgid "editor.commands.allLightsOff"
+msgstr "Apagar todas las luces"
+
+# Source-Hash: cb2308095c3db221
+# Review: required
+# English: "Turn all lights on"
+#: packages/editor/src/components/ui/command-palette/editor-commands.tsx
+#, fuzzy
+msgid "editor.commands.allLightsOn"
+msgstr "Encender todas las luces"
 
 # Source-Hash: 5299816622fc73be
 # Review: required
@@ -5034,6 +5068,7 @@ msgstr "Muro o suelo detrás de una habitación"
 # English: "Cancel"
 #: packages/editor/src/components/ui/helpers/item-helper.tsx
 #: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
+#: packages/editor/src/components/ui/opening-data/review.tsx
 #, fuzzy
 msgid "editor.helpers.itemHelper.cancel"
 msgstr "Cancelar"
@@ -12354,10 +12389,488 @@ msgstr "Ventana"
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
 # English: "Zone"
+#: packages/editor/src/components/ui/opening-data/index.tsx
 #: packages/editor/src/components/ui/panels/node-display.ts
 #, fuzzy
 msgid "editor.nodeDisplay.zone"
 msgstr "Zona"
+
+# Source-Hash: 06fa39cf6f25a444
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "After"
+#: packages/editor/src/components/ui/opening-data/review.tsx
+#, fuzzy
+msgid "editor.openings.after"
+msgstr "Después"
+
+# Source-Hash: 663175a9c461a96d
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "All"
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#, fuzzy
+msgid "editor.openings.all"
+msgstr "Todo"
+
+# Source-Hash: 417cf9c08b0b8d6c
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Apply"
+#: packages/editor/src/components/ui/opening-data/review.tsx
+#, fuzzy
+msgid "editor.openings.apply"
+msgstr "Aplicar"
+
+# Source-Hash: e024857dfc737812
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Before"
+#: packages/editor/src/components/ui/opening-data/review.tsx
+#, fuzzy
+msgid "editor.openings.before"
+msgstr "Antes"
+
+# Source-Hash: 17cafd99e081426d
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "{count, plural, one {# needs review} other {# need review}}"
+#: packages/editor/src/components/ui/opening-data/review.tsx
+#, fuzzy
+msgid "editor.openings.blocked"
+msgstr "{count, plural, one {# requiere revisión} many {# requieren revisión} other {# requieren revisión}}"
+
+# Source-Hash: 4dafa87b6c0880f0
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Outside the wall limits"
+#: packages/editor/src/components/ui/opening-data/review.tsx
+#, fuzzy
+msgid "editor.openings.bounds"
+msgstr "Fuera de los límites del muro"
+
+# Source-Hash: 9dbfe00da249a44c
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Data"
+#: packages/editor/src/components/editor/views/use-editor-views.ts
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#, fuzzy
+msgid "editor.openings.data"
+msgstr "Datos"
+
+# Source-Hash: 787e10f5db16904e
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Door"
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#, fuzzy
+msgid "editor.openings.door"
+msgstr "Puerta"
+
+# Source-Hash: 20f60b98de67849b
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Doors"
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#, fuzzy
+msgid "editor.openings.doors"
+msgstr "Puertas"
+
+# Source-Hash: 8b7cf4762dbe6c45
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "No matching objects on this level."
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#, fuzzy
+msgid "editor.openings.empty"
+msgstr "No hay objetos coincidentes en esta planta."
+
+# Source-Hash: 6aabee5301ec1d8b
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Find objects in Data"
+#: packages/editor/src/components/ui/opening-data/actions.tsx
+#, fuzzy
+msgid "editor.openings.find"
+msgstr "Buscar objetos en Datos"
+
+# Source-Hash: b036b16fa7473610
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Handle height"
+#: packages/editor/src/components/ui/opening-data/review.tsx
+#, fuzzy
+msgid "editor.openings.handle"
+msgstr "Altura de la manilla"
+
+# Source-Hash: 920f8252ad2ad28d
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Head"
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#: packages/editor/src/components/ui/opening-data/review.tsx
+#, fuzzy
+msgid "editor.openings.head"
+msgstr "Cota del dintel"
+
+# Source-Hash: 646ef0fbcbc58edf
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Height"
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#: packages/editor/src/components/ui/opening-data/review.tsx
+#, fuzzy
+msgid "editor.openings.height"
+msgstr "Altura"
+
+# Source-Hash: 80f6117dde7e53a6
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Host"
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#, fuzzy
+msgid "editor.openings.host"
+msgstr "Anfitrión"
+
+# Source-Hash: 5a4a6c373d3f83fd
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Include {mark}"
+#: packages/editor/src/components/ui/opening-data/review.tsx
+#, fuzzy
+msgid "editor.openings.include"
+msgstr "Incluir {mark}"
+
+# Source-Hash: 8344079157e2342f
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Enter a valid dimension."
+#: packages/editor/src/components/ui/opening-data/review.tsx
+#, fuzzy
+msgid "editor.openings.invalid"
+msgstr "Introduce una dimensión válida."
+
+# Source-Hash: 3a72ccd23e293854
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Keep sill"
+#: packages/editor/src/components/ui/opening-data/review.tsx
+#, fuzzy
+msgid "editor.openings.keepSill"
+msgstr "Mantener la altura del alféizar"
+
+# Source-Hash: 3cf0b3a0f9456702
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Locked"
+#: packages/editor/src/components/ui/opening-data/review.tsx
+#, fuzzy
+msgid "editor.openings.locked"
+msgstr "Bloqueado"
+
+# Source-Hash: 60ef26f5981ac5b4
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Mark"
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#, fuzzy
+msgid "editor.openings.mark"
+msgstr "Marca"
+
+# Source-Hash: e0ca7e27e8256312
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Choose a window on a single wall."
+#: packages/editor/src/components/ui/opening-data/actions.tsx
+#, fuzzy
+msgid "editor.openings.noHost"
+msgstr "Elige una ventana alojada en un solo muro."
+
+# Source-Hash: 280b1ecf9dae44a1
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "No selectable windows on this wall."
+#: packages/editor/src/components/ui/opening-data/actions.tsx
+#, fuzzy
+msgid "editor.openings.noWindows"
+msgstr "No hay ventanas seleccionables en este muro."
+
+# Source-Hash: ad52def612bc269b
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Overlaps another opening"
+#: packages/editor/src/components/ui/opening-data/review.tsx
+#, fuzzy
+msgid "editor.openings.overlap"
+msgstr "Se solapa con otro hueco"
+
+# Source-Hash: 52805c75c6883ff2
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Read only"
+#: packages/editor/src/components/ui/opening-data/review.tsx
+#, fuzzy
+msgid "editor.openings.readOnly"
+msgstr "Solo lectura"
+
+# Source-Hash: f648e73020c275fe
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "{count} ready"
+#: packages/editor/src/components/ui/opening-data/review.tsx
+#, fuzzy
+msgid "editor.openings.ready"
+msgstr "Listos para aplicar ({count})"
+
+# Source-Hash: e4efcdc4f181232e
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "{count, plural, one {# result} other {# results}}"
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#, fuzzy
+msgid "editor.openings.results"
+msgstr "{count, plural, one {# resultado} many {# resultados} other {# resultados}}"
+
+# Source-Hash: 552e425de43e12fc
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Review"
+#: packages/editor/src/components/ui/opening-data/review.tsx
+#, fuzzy
+msgid "editor.openings.review"
+msgstr "Revisar"
+
+# Source-Hash: 612dcd5bf06a79c4
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Room"
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#, fuzzy
+msgid "editor.openings.room"
+msgstr "Estancia"
+
+# Source-Hash: e420094d642f46a5
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Rough opening"
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#, fuzzy
+msgid "editor.openings.rough"
+msgstr "Hueco de obra"
+
+# Source-Hash: 2413a904210539d6
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Choose a level and switch to Select to work with Data."
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#, fuzzy
+msgid "editor.openings.scope"
+msgstr "Elige una planta y activa Seleccionar para trabajar con Datos."
+
+# Source-Hash: 0e61ac551c3e56a8
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Find a mark, room or dimension"
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#, fuzzy
+msgid "editor.openings.search"
+msgstr "Buscar marca, estancia o dimensión"
+
+# Source-Hash: 91ac42d4330822a3
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Select all ({count})"
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#, fuzzy
+msgid "editor.openings.selectAll"
+msgstr "Seleccionar todo ({count})"
+
+# Source-Hash: 170b2049ef0f9131
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Selection"
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#, fuzzy
+msgid "editor.openings.selection"
+msgstr "Selección"
+
+# Source-Hash: d885ece7ab7f49f6
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Show selection"
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#, fuzzy
+msgid "editor.openings.show"
+msgstr "Mostrar selección"
+
+# Source-Hash: 62ded63b01564969
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Sill"
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#: packages/editor/src/components/ui/opening-data/review.tsx
+#, fuzzy
+msgid "editor.openings.sill"
+msgstr "Altura del alféizar"
+
+# Source-Hash: 49d471213a75b468
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Select similar ({count})"
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#, fuzzy
+msgid "editor.openings.similar"
+msgstr "Seleccionar similares ({count})"
+
+# Source-Hash: ebbec82d61379e20
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "The scene or selection changed. Restore the selection or cancel. Review again before applying."
+#: packages/editor/src/components/ui/opening-data/review.tsx
+#, fuzzy
+msgid "editor.openings.stale"
+msgstr "La escena o la selección ha cambiado. Restaura la selección o cancela. Vuelve a revisar antes de aplicar."
+
+# Source-Hash: cb416efe6b57223e
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "{count} selected"
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#: packages/editor/src/components/ui/opening-data/review.tsx
+#, fuzzy
+msgid "editor.openings.targets"
+msgstr "Selección ({count})"
+
+# Source-Hash: c44f7ab8bbd24858
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Type"
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#, fuzzy
+msgid "editor.openings.type"
+msgstr "Tipo"
+
+# Source-Hash: 382e15134f9c1823
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Unchanged"
+#: packages/editor/src/components/ui/opening-data/review.tsx
+#, fuzzy
+msgid "editor.openings.unchanged"
+msgstr "Sin cambios"
+
+# Source-Hash: edfca2d22674597f
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Only standard openings in straight walls can be edited."
+#: packages/editor/src/components/ui/opening-data/review.tsx
+#, fuzzy
+msgid "editor.openings.unsupported"
+msgstr "Solo se pueden editar huecos estándar en muros rectos."
+
+# Source-Hash: d698076e87b37256
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Verify"
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#, fuzzy
+msgid "editor.openings.verify"
+msgstr "Verificar"
+
+# Source-Hash: 2210e5ee50b74dc9
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Wall"
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#, fuzzy
+msgid "editor.openings.wall"
+msgstr "Muro"
+
+# Source-Hash: 29da59fc9d36e8ae
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Select windows on this wall ({count})"
+#: packages/editor/src/components/ui/opening-data/actions.tsx
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#, fuzzy
+msgid "editor.openings.wallWindows"
+msgstr "Seleccionar ventanas en este muro ({count})"
+
+# Source-Hash: 3a0ccd6c46877a87
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Width"
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#: packages/editor/src/components/ui/opening-data/review.tsx
+#, fuzzy
+msgid "editor.openings.width"
+msgstr "Anchura"
+
+# Source-Hash: aa3c35ed33e181e5
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Window"
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#, fuzzy
+msgid "editor.openings.window"
+msgstr "Ventana"
+
+# Source-Hash: 0b1d1e9a36456a50
+# Review: required
+# AI-Provider: openai
+# AI-Model: gpt-6
+# English: "Windows"
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#, fuzzy
+msgid "editor.openings.windows"
+msgstr "Ventanas"
 
 # Source-Hash: 4a91d681a23e60b8
 # Review: required
@@ -13505,6 +14018,7 @@ msgstr "Sus muros no se encuentran en una esquina."
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
 # English: "Mixed"
+#: packages/editor/src/components/ui/opening-data/review.tsx
 #: packages/editor/src/components/ui/panels/multi-height-mode.tsx
 #: packages/editor/src/components/ui/panels/parametric-field-control.tsx
 #, fuzzy
@@ -16773,6 +17287,24 @@ msgstr "Todavía se está cargando el proyecto. La edición está en pausa hasta
 msgid "editor.sceneUpgradeNotice.objectsKept"
 msgstr "Algunos objetos no se pudieron actualizar. Están ocultos y se conservan en el archivo."
 
+# Source-Hash: b6e625780ac021d6
+# Review: required
+# AI-Provider: OpenAI
+# English: "Include node metadata in GLB"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.export.includeNodeMetadata"
+msgstr "Incluir metadatos de los nodos en el GLB"
+
+# Source-Hash: d48cb605ab160ed9
+# Review: required
+# AI-Provider: OpenAI
+# English: "Adds custom node data to the next GLB download. Review it before sharing the file."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.export.includeNodeMetadataHelp"
+msgstr "Añade los datos personalizados de los nodos a la próxima descarga en GLB. Revísalos antes de compartir el archivo."
+
 # Source-Hash: de08a723510c9449
 # Review: required
 # AI-Provider: claude-code
@@ -16828,6 +17360,36 @@ msgstr "Mantener el movimiento"
 #, fuzzy
 msgid "editor.settings.soundAndShortcuts.title"
 msgstr "Sonido y atajos"
+
+# Source-Hash: 9bcf904bcb16c844
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Connected. Move the cap to pan, zoom and orbit."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.spaceMouse.connected"
+msgstr "Conectado. Mueve el mando para desplazar, acercar y orbitar."
+
+# Source-Hash: c860fd79cf29f5b0
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Pan, zoom and orbit with a 3Dconnexion SpaceMouse. Needs its driver."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.spaceMouse.description"
+msgstr "Desplaza, acerca y orbita con un SpaceMouse de 3Dconnexion. Necesita su controlador."
+
+# Source-Hash: 68c4cb117c21db85
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "The 3Dconnexion driver did not answer. Check that it is installed and running, then return to this page."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.spaceMouse.unavailable"
+msgstr "El controlador de 3Dconnexion no respondió. Comprueba que esté instalado y en ejecución y vuelve a esta página."
 
 # Source-Hash: 99926cd22134f3db
 # Review: required
@@ -18008,6 +18570,16 @@ msgstr "Añadir esquina · haz clic en la primera para cerrar"
 #, fuzzy
 msgid "editor.toolHint.addAnOutlinePoint.18dq97f"
 msgstr "Añadir un punto del contorno"
+
+# Source-Hash: 5cd02c53bd195cd0
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "All glass"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.allGlass.91cbmo"
+msgstr "Todo vidrio"
 
 # Source-Hash: 441124187e7da2fc
 # Review: required
@@ -19464,6 +20036,7 @@ msgstr "Cerrar vista dividida (\\)"
 # English: "Close this view"
 #: packages/editor/src/components/editor/views/host-view.tsx
 #: packages/editor/src/components/editor/views/view-bar.tsx
+#: packages/editor/src/components/ui/opening-data/index.tsx
 #, fuzzy
 msgid "editor.views.viewBar.closeUnavailableView"
 msgstr "Cerrar esta vista"
@@ -19647,6 +20220,14 @@ msgstr "Velar el terreno sobre una planta bajo rasante"
 #, fuzzy
 msgid "editor.views.viewBar.views"
 msgstr "Vistas"
+
+# Source-Hash: 582215157876f780
+# Review: required
+# English: "all lights"
+#: packages/editor/src/components/editor/first-person-controls.tsx
+#, fuzzy
+msgid "editor.walkthroughHud.allLights"
+msgstr "todas las luces"
 
 # Source-Hash: 1ac494e5da5f59df
 # Review: required
@@ -24830,6 +25411,16 @@ msgstr "Auto sigue el muro"
 msgid "node.door.panel.barHeight"
 msgstr "Altura de la barra"
 
+# Source-Hash: 19043b52dbe171a3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Clear width"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.clearWidth"
+msgstr "Paso libre"
+
 # Source-Hash: 30edd1c180aac9b4
 # Review: required
 # AI-Provider: claude-code
@@ -25009,6 +25600,46 @@ msgstr "Acabado"
 #, fuzzy
 msgid "node.door.panel.flipSide"
 msgstr "Invertir lado"
+
+# Source-Hash: d84418f2f6f50305
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Floor guide"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.floorGuide"
+msgstr "Guía de suelo"
+
+# Source-Hash: f2953d2931e36d0c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "None"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.floorGuideNone"
+msgstr "Ninguna"
+
+# Source-Hash: 4ad44fd55fdd67c4
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Pins"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.floorGuidePins"
+msgstr "Pernos"
+
+# Source-Hash: 43ca97343510d96e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Track"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.floorGuideTrack"
+msgstr "Carril"
 
 # Source-Hash: 7e8fdd28f9d54d1f
 # Review: required
@@ -25220,6 +25851,56 @@ msgstr "Izquierda"
 msgid "node.door.panel.leftSidelight"
 msgstr "Luz lateral izquierda"
 
+# Source-Hash: 81d365ccef73068c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Mounting"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.mounting"
+msgstr "Montaje"
+
+# Source-Hash: b699c75cbe102257
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "On the face"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.mountingFace"
+msgstr "Sobre el muro"
+
+# Source-Hash: f7a7d56a6ce05fd2
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Offset from wall"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.mountingOffset"
+msgstr "Separación del muro"
+
+# Source-Hash: e1d62060312170d4
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Overlap"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.mountingOverlap"
+msgstr "Solape"
+
+# Source-Hash: 3bdf2d6c86d3c67a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "In the reveal"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.mountingReveal"
+msgstr "En el vano"
+
 # Source-Hash: bd02c614454fbd2b
 # Review: required
 # AI-Provider: claude-code
@@ -25259,6 +25940,66 @@ msgstr "Abertura"
 #, fuzzy
 msgid "node.door.panel.openingShape"
 msgstr "Forma del hueco"
+
+# Source-Hash: 28bffd10bd1cd083
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Operator"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.operator"
+msgstr "Operador"
+
+# Source-Hash: f40d470b49e54c06
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Exposed"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.operatorExposed"
+msgstr "Visible"
+
+# Source-Hash: eaaa20f3b603140f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Flush"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.operatorFlush"
+msgstr "Integrado"
+
+# Source-Hash: 2694d0ead2b89288
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Operator height"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.operatorHeight"
+msgstr "Altura del operador"
+
+# Source-Hash: 229199467e9cf2db
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Hidden"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.operatorHidden"
+msgstr "Oculto"
+
+# Source-Hash: f2953d2931e36d0c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "None"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.operatorNone"
+msgstr "Ninguno"
 
 # Source-Hash: ccd8f06b8f8d27c9
 # Review: required
@@ -25430,6 +26171,16 @@ msgstr "El tamaño está limitado al muro, incluida la holgura del marco del hue
 msgid "node.door.panel.slide"
 msgstr "Deslizar"
 
+# Source-Hash: d0872b5d730a9cd3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Bi-parting"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.slidingBiParting"
+msgstr "Bipartida"
+
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
 # Source-Hash: 5aebb26f969d5fa4
@@ -25459,6 +26210,16 @@ msgstr "Disposición"
 #, fuzzy
 msgid "node.door.panel.slidingPatio"
 msgstr "Corredera de patio"
+
+# Source-Hash: 62ab2eb3c775da95
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Single"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.slidingSingle"
+msgstr "Simple"
 
 # Source-Hash: 1a79a485d91f3f28
 # Review: required
@@ -25569,6 +26330,16 @@ msgstr "muro"
 #, fuzzy
 msgid "node.door.panel.width"
 msgstr "Ancho"
+
+# Source-Hash: 5cd02c53bd195cd0
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "All glass"
+#: packages/nodes/src/shared/opening-labels.ts
+#, fuzzy
+msgid "node.door.style.allGlass"
+msgstr "Todo vidrio"
 
 # Source-Hash: 8421deea35cb5afc
 # Review: required

@@ -2,6 +2,7 @@ import {
   type AnyNodeId,
   DEFAULT_WALL_THICKNESS,
   type DoorNode,
+  doorOperator,
   getDoorOpeningSize,
   getEffectiveNode,
   getLibraryMaterialsVersion,
@@ -123,7 +124,13 @@ function canPoseInPlace(node: DoorNode): boolean {
   return true
 }
 
-function doorStaticSignature(
+/**
+ * What the door's built geometry depends on, the key of the in-place pose and the worker's cache:
+ * the node less its pose, the wall's thickness and casing host, and for an automatic door whose
+ * parts stand off the wall's faces (face-mounted leaves, an exposed box) how far it is set off
+ * the wall's centre plane, which moves them.
+ */
+export function doorStaticSignature(
   node: DoorNode,
   wallThickness: number,
   casingHost: unknown,
@@ -141,7 +148,10 @@ function doorStaticSignature(
     name: _name,
     ...shape
   } = node as DoorNode & Record<string, unknown>
-  return JSON.stringify([shape, wallThickness, casingHost ?? null, renderContent])
+  // Face-mounted leaves, and an exposed box through the wall, stand off the wall's faces.
+  const offWallFaces = node.mounting === 'face' || doorOperator(node) === 'exposed'
+  const shift = offWallFaces ? (node.position?.[2] ?? 0) * Math.cos(node.rotation?.[1] ?? 0) : 0
+  return JSON.stringify([shape, wallThickness, casingHost ?? null, renderContent, shift])
 }
 
 function applySwingLeafPose(node: DoorNode, mesh: THREE.Object3D, clampedSwingAngle: number): void {

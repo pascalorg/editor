@@ -1125,6 +1125,19 @@
       }
     },
     {
+      "name": "review_openings",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "It calculates proposed dimensions and reports conflicts using doors, windows and their hosts in the current scene.",
+        "destructiveHint": "The review leaves the scene unchanged and cannot approve or apply an edit.",
+        "openWorldHint": "All checks use the connected scene and supplied dimensions without accessing the public internet."
+      }
+    },
+    {
       "name": "rotate_zone",
       "annotations": {
         "readOnlyHint": false,

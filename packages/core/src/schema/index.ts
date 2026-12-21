@@ -195,11 +195,23 @@ export {
   getCurtainWallConfig,
 } from './nodes/curtain-wall'
 export {
+  DoorFloorGuide,
   DoorHandleStyle,
+  DoorMounting,
   DoorNode,
+  DoorOperator,
   DoorSegment,
+  DoorSlidingStyle,
+  doorFloorGuide,
   doorHandleStyle,
+  doorMounting,
+  doorMountingOffset,
+  doorMountingOverlap,
+  doorOperator,
+  doorOperatorHeight,
+  doorSlidingStyle,
   FRENCH_DOOR_SEGMENTS,
+  isOutboardSlidingStyle,
   OpeningConstructionType,
   OpeningDimensionReference,
 } from './nodes/door'
@@ -314,6 +326,7 @@ export {
   type ImportedMeshPrimitive as ImportedMeshPrimitiveValue,
 } from './nodes/imported-mesh'
 export type {
+  AmbientSound,
   AnimationEffect,
   Asset,
   AssetInput,
