@@ -32,6 +32,11 @@ export {
   type DroneControllerProps,
 } from './components/viewer/drone-controller'
 export {
+  buildFirstPersonColliderWorldFromRegistry,
+  type FirstPersonColliderWorld,
+} from './components/viewer/first-person/build-collider-world'
+export { mechanismHudInteract } from './components/viewer/first-person/mechanism-targets'
+export {
   buildGlbInteractiveItems,
   GlbInteractive,
   type GlbInteractiveItem,
