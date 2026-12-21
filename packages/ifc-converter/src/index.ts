@@ -29,7 +29,12 @@ import * as WebIFC from 'web-ifc'
 import { extractBeamGeometry } from './beam-geometry'
 import { type IfcConversionSimplificationOptions, simplifyConvertedSceneGraph } from './cleanup'
 import { importCollections } from './collections'
-import { doorDriveStyle, doorGlazingStyle, doorStyleFromIfcOperation } from './door-semantics'
+import {
+  doorDriveStyle,
+  doorGlazingStyle,
+  doorParkingStyle,
+  doorStyleFromIfcOperation,
+} from './door-semantics'
 import {
   importElementProperties,
   type ProjectUnits,
@@ -2785,11 +2790,12 @@ export async function convertIfcToPascalWithReport(
     /* no property rels */
   }
 
-  // Door presentation is derived only from standardized IFC semantics.
+  // Read Pascal parking dimensions before checking operator clearance.
   // OperationType is available on IfcDoor itself; glazing is conventionally
   // carried by Pset_DoorCommon.GlazingAreaFraction.
   for (const node of Object.values(nodes)) {
     if (node.type !== 'door') continue
+    Object.assign(node, doorParkingStyle(node, meta(node).properties?.Pascal, unitFactor))
     const common = meta(node).properties?.Pset_DoorCommon
     Object.assign(node, doorGlazingStyle(node, common?.GlazingAreaFraction))
     // Held to its wall's top as the door tools hold it.

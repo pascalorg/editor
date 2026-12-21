@@ -7,6 +7,7 @@ import {
   type Collection,
   type ColumnNode,
   type DoorNode,
+  getDoorClearSpan,
   getLevelElevations,
   ItemNode,
   type SlabNode,
@@ -474,6 +475,10 @@ describe('IFC export — sample house round trip', () => {
 describe('IFC export — automatic sliding doors', () => {
   for (const [fields, userDefined] of [
     [
+      { slidingStyle: 'single', leafCount: 1, mounting: 'face', mountingOverlap: 0.08 },
+      'AUTOMATIC_SLIDING_TO_LEFT',
+    ],
+    [
       { slidingStyle: 'single', leafCount: 1, slideDirection: 'right', sidelightRight: 1.1 },
       'AUTOMATIC_SLIDING_TO_RIGHT',
     ],
@@ -535,6 +540,12 @@ describe('IFC export — automatic sliding doors', () => {
         api.CloseModel(modelID)
       }
       const [door] = nodesOf<DoorNode>(await reimport(ifc), 'door')
+      const before = getDoorClearSpan(nodes.door_front as DoorNode)
+      const after = getDoorClearSpan(door!)
+      expect(after.right - after.left).toBeGreaterThan(0)
+      expect(after.left).toBeCloseTo(before.left, MM)
+      expect(after.right).toBeCloseTo(before.right, MM)
+      expect(door).toMatchObject(fields)
       expect(door).toMatchObject({
         doorType: 'sliding',
         slidingStyle: fields.slidingStyle,
