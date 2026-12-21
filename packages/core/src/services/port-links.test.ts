@@ -246,20 +246,22 @@ describe('stored port links', () => {
           }),
       )
     const work = links.derivePortLinksSteps(nodes)
-    let max = 0,
+    // Work per step, not wall-clock time, is the signal: a step that scanned earlier nodes would
+    // read thousands of coordinates, while a GC pause on a loaded runner reads none.
+    let maxStepReads = 0,
       count = 0
     let result: ReturnType<typeof work.next>
     do {
-      const start = performance.now()
+      const start = reads
       result = work.next()
-      max = Math.max(max, performance.now() - start)
+      maxStepReads = Math.max(maxStepReads, reads - start)
       count++
     } while (!result.done)
     expect(result.value.size).toBe(10000)
     expect([...result.value.values()].reduce((n, l) => n + l.length, 0)).toBe(19998)
     expect(reads).toBeLessThan(nodes.length * 80)
     expect(count).toBeLessThan(40002)
-    expect(max).toBeLessThan(50)
+    expect(maxStepReads).toBeLessThan(32)
   })
 })
 

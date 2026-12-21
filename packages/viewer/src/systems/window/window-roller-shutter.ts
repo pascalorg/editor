@@ -28,6 +28,9 @@ export function getWindowRollerCurtainZ(mesh: Object3D, exterior: number): numbe
   return exterior * (extent + 0.015)
 }
 
+/** Width and height are unbounded in saved scenes; past this count the slats widen instead. */
+const WINDOW_ROLLER_MAX_SLATS = 128
+
 export function buildWindowRollerCurtain(
   node: WindowNode,
   material: Material | Material[],
@@ -38,13 +41,18 @@ export function buildWindowRollerCurtain(
   curtain.name = 'window-roller-curtain'
   curtain.position.z = z
   const width = node.width - (node.rollerShutter === 'concealed' ? 2 * 0.025 : 0)
-  const slatCount = Math.floor(((1 - open) * node.height) / 0.04)
-  if (slatCount <= 0) return curtain
+  const pitch = Math.max(0.04, node.height / WINDOW_ROLLER_MAX_SLATS)
+  const slatHeight = pitch * 0.9
+  const slatCount = Math.min(
+    WINDOW_ROLLER_MAX_SLATS,
+    Math.floor(((1 - open) * node.height) / pitch),
+  )
+  if (!(slatCount > 0)) return curtain
   const slats: BoxGeometry[] = []
   for (let i = 0; i < slatCount; i++) {
-    const slat = new BoxGeometry(width, 0.036, 0.01)
-    applyWorldScaleBoxUVs(slat, width, 0.036, 0.01)
-    slat.translate(0, node.height / 2 - i * 0.04 - 0.018, 0)
+    const slat = new BoxGeometry(width, slatHeight, 0.01)
+    applyWorldScaleBoxUVs(slat, width, slatHeight, 0.01)
+    slat.translate(0, node.height / 2 - i * pitch - slatHeight / 2, 0)
     slats.push(slat)
   }
   const geometry = mergeGeometries(slats)!
