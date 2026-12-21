@@ -63,25 +63,58 @@ export type RunHangerSlot = {
   hanger: RunHanger | null
 }
 
+/** Matches the inspector's spacing minimum; saved scenes may hold any positive value. */
+const MIN_HANGER_SPACING = 0.05
+/** Supports are planned on the main thread for every open view of the run. */
+const MAX_RUN_HANGERS = 500
+const MIN_SEGMENT_LENGTH = 0.05
+
 export function planRunHangerSlots(
   run: SupportedRun,
   nodes: Record<AnyNodeId, AnyNode>,
 ): RunHangerSlot[] {
   if (!(run.autoHangers && run.parentId)) return []
-  const spacing = run.hangerSpacing ?? 1.5
+  const requested = run.hangerSpacing ?? 1.5
   const reach = run.hangerMaxReach ?? 2
-  if (!(Number.isFinite(spacing) && spacing > 0 && Number.isFinite(reach) && reach > 0)) return []
+  if (!(Number.isFinite(requested) && requested > 0 && Number.isFinite(reach) && reach > 0))
+    return []
+  const spacing = Math.max(requested, MIN_HANGER_SPACING)
+  const demand = (length: number) => Math.ceil(length / spacing)
+  let total = 0
+  let segments = 0
+  for (let i = 1; i < run.path.length; i++) {
+    const length = new Vector3(...run.path[i]!).distanceTo(new Vector3(...run.path[i - 1]!))
+    if (!Number.isFinite(length)) return []
+    if (length < MIN_SEGMENT_LENGTH) continue
+    total += demand(length)
+    segments++
+  }
+  if (!Number.isFinite(total)) return []
+  // Reserve one per segment when possible. Round cumulative demand so the final
+  // bends still receive their share, even if every segment needs rounding up.
+  let visited = 0
+  let processed = 0
   const hosts = Object.values(nodes).filter(
     (n) => n.parentId === run.parentId && (n.type === 'wall' || n.type === 'ceiling'),
   )
   const result: RunHangerSlot[] = []
-  for (let i = 1; i < run.path.length; i++) {
+  for (let i = 1; i < run.path.length && result.length < MAX_RUN_HANGERS; i++) {
     const start = new Vector3(...run.path[i - 1]!)
     const delta = new Vector3(...run.path[i]!).sub(start)
     const length = delta.length()
-    if (length < 0.05) continue
+    if (length < MIN_SEGMENT_LENGTH) continue
     const direction = delta.clone().normalize()
-    const count = Math.max(1, Math.ceil(length / spacing))
+    processed += demand(length)
+    visited++
+    let target = processed
+    if (segments > MAX_RUN_HANGERS) {
+      // More bends than slots. Sample across the run, retaining both end segments.
+      target = 1 + Math.floor(((visited - 1) / (segments - 1)) * (MAX_RUN_HANGERS - 1))
+    } else if (total > MAX_RUN_HANGERS) {
+      const share = (processed - visited) / (total - segments)
+      target = visited + Math.round(share * (MAX_RUN_HANGERS - segments))
+    }
+    const count = target - result.length
     for (let j = 0; j < count; j++) {
       const id = `${i - 1}:${j}`
       const override = run.hangerOverrides?.[id]

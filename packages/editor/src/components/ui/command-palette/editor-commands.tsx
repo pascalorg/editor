@@ -52,7 +52,9 @@ import { createUnitInBuilding, enterUnitFocus, leaveUnitFocus } from '../../../l
 import { useCommandRegistry } from '../../../store/use-command-registry'
 import type { StructureTool } from '../../../store/use-editor'
 import useEditor from '../../../store/use-editor'
+import { useModelDownload } from '../../../store/use-model-download'
 import { OpeningCommands } from '../opening-data/actions'
+import { glbDownloadCommand } from './glb-download-command'
 import { useCommandPalette } from './index'
 
 export function EditorCommands() {
@@ -66,6 +68,7 @@ export function EditorCommands() {
   const setPreviewMode = useEditor((s) => s.setPreviewMode)
 
   const exportScene = useViewer((s) => s.exportScene)
+  const downloadingGlb = useModelDownload((s) => s.downloadingGlb)
   // Focusable units are listed one command each; the key changes only when a
   // unit is added, removed or renamed.
   const unitListKey = useScene((s) =>
@@ -75,9 +78,10 @@ export function EditorCommands() {
       .join('|'),
   )
 
-  // Re-register when exportScene availability changes (it's a conditional action)
+  // Re-register when a GLB download starts or ends so an open palette updates.
   useEffect(() => {
     void unitListKey
+    void downloadingGlb
     const run = (fn: () => void) => {
       fn()
       setOpen(false)
@@ -432,11 +436,19 @@ export function EditorCommands() {
         ? [
             {
               id: 'editor.export.glb',
-              label: 'Export 3D Model (GLB)',
+              ...glbDownloadCommand(exportScene, {
+                ready: i18n._({
+                  id: 'editor.commandPalette.exportGlb',
+                  message: 'Export 3D Model (GLB)',
+                }),
+                busy: i18n._({
+                  id: 'editor.commandPalette.exportGlbBusy',
+                  message: 'Exporting 3D Model (GLB)…',
+                }),
+              }),
               group: 'Export and share',
               icon: <Box className="h-4 w-4" />,
               keywords: ['export', 'glb', 'gltf', '3d', 'model', 'download'],
-              execute: () => run(() => exportScene()),
             },
           ]
         : []),
@@ -475,6 +487,7 @@ export function EditorCommands() {
     isPreviewMode,
     setPreviewMode,
     exportScene,
+    downloadingGlb,
     unitListKey,
     i18n,
   ])

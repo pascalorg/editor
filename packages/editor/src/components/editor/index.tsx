@@ -98,6 +98,7 @@ import { cn } from '../../lib/utils'
 import { type CameraHintAction, useCameraHintFocus } from '../../store/use-camera-hint-focus'
 import useEditor from '../../store/use-editor'
 import useFloorplanMode from '../../store/use-floorplan-mode'
+import { useModelDownload } from '../../store/use-model-download'
 import useSessionGroups from '../../store/use-session-groups'
 import { paneOfView, VIEW_2D, VIEW_3D, type ViewPaneIndex } from '../../store/view-layout'
 import { FloorplanDimensionHitsGate } from '../editor-2d/renderers/floorplan-dimension-edit-overlay'
@@ -1811,6 +1812,7 @@ function EditorContent({
     return () => {
       useViewer.getState().setProjectId(null)
       useFloorplanMode.getState().setProjectId(null)
+      useModelDownload.setState({ includeNodeMetadata: false })
     }
   }, [projectId])
 

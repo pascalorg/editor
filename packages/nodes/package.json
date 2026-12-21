@@ -85,6 +85,7 @@
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@types/three": "^0.187",
+    "happy-dom": "^21.0.4",
     "typescript": "7.1.2"
   },
   "keywords": [

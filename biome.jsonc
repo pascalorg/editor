@@ -442,6 +442,7 @@
         "!packages/nodes/src/downspout/definition.edit.ts",
         "!packages/nodes/src/duct-segment/definition.edit.ts",
         "!packages/nodes/src/fence-feature/interaction.ts",
+        "!packages/nodes/src/fence-feature/walk-pose.ts",
         "!packages/nodes/src/hedge/parametrics.ts",
         "!packages/nodes/src/pipe-fitting/definition.edit.ts",
         "!packages/nodes/src/planting/parametrics.ts",
