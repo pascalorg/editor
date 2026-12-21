@@ -1,4 +1,11 @@
-import type { AnyNode, AnyNodeId } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  type Collection,
+  getSceneHistoryPauseDepth,
+  hasSceneHistoryDrafts,
+  useScene,
+} from '@pascal-app/core'
 import type { PascalSceneGraph } from '@pascal-app/ifc-converter'
 
 export type SceneImportOperation = {
@@ -83,6 +90,34 @@ export function createIfcImportOperations(
     return {
       node,
       ...(parentId ? { parentId } : {}),
+    }
+  })
+}
+
+// A host patch is ignored by autosave. Publish nodes and their collections as
+// one local transaction so save, undo and redo see the same import.
+export function commitIfcImport(operations: SceneImportOperation[], collections: Collection[]) {
+  const scene = useScene.getState()
+  if (
+    scene.readOnly ||
+    !useScene.temporal.getState().isTracking ||
+    getSceneHistoryPauseDepth() > 0 ||
+    hasSceneHistoryDrafts()
+  ) {
+    throw new Error('Finish the current edit before importing an IFC model.')
+  }
+  const ids = new Set<string>()
+  for (const { node, parentId } of operations) {
+    if (scene.nodes[node.id] || ids.has(node.id) || (parentId && !ids.has(parentId)))
+      throw new Error('Invalid IFC hierarchy. The scene was left unchanged.')
+    ids.add(node.id)
+  }
+  useScene.transaction(() => {
+    scene.createNodes(operations)
+    if (collections.length) {
+      const next = { ...useScene.getState().collections }
+      for (const collection of collections) next[collection.id] = collection
+      useScene.setState({ collections: next })
     }
   })
 }

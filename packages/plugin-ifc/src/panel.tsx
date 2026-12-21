@@ -1,15 +1,9 @@
 'use client'
 
-import {
-  applySceneOperationPatch,
-  computeSceneBoundsXZ,
-  emitter,
-  generateCollectionId,
-  useScene,
-} from '@pascal-app/core'
+import { computeSceneBoundsXZ, emitter, generateCollectionId, useScene } from '@pascal-app/core'
 import { useEditor, useViewer } from '@pascal-app/editor'
 import { type ChangeEvent, type DragEvent, useCallback, useRef, useState } from 'react'
-import { createIfcImportOperations } from './import-scene'
+import { commitIfcImport, createIfcImportOperations } from './import-scene'
 import styles from './panel.module.css'
 
 type PanelStatus = {
@@ -65,24 +59,9 @@ export default function IfcPanel() {
           throw new Error('No importable elements were found in the IFC file.')
 
         const scene = useScene.getState()
-        if (scene.readOnly || scene.rootNodeIds !== initial.rootNodeIds || !importFileRef.current) {
+        if (scene.readOnly || scene.hydrationId !== initial.hydrationId || !importFileRef.current) {
           throw new Error('The destination scene changed. Choose the file again to import it here.')
         }
-        const nodesById = new Map(operations.map(({ node }) => [node.id, node]))
-        const rootOffset = scene.rootNodeIds.length
-        let rootCount = 0
-        const nodeCreates = operations.map(({ node, parentId }) => {
-          if (!parentId) {
-            return { node, position: rootOffset + rootCount++ }
-          }
-          const parent = nodesById.get(parentId)
-          const siblings = parent && 'children' in parent ? parent.children : []
-          const position = siblings.indexOf(node.id)
-          if (!parent || position < 0) {
-            throw new Error(`Imported parent ${parentId} is missing child ${node.id}.`)
-          }
-          return { node, position }
-        })
         const collectionChanges = Object.entries(graph.collections ?? {}).map(
           ([sourceId, collection]) => {
             const id = importedCollectionIds.get(sourceId) as typeof collection.id
@@ -93,29 +72,14 @@ export default function IfcPanel() {
               ? importedNodeIds.get(collection.controlNodeId)
               : undefined
             return {
+              ...collection,
               id,
-              collection: {
-                ...collection,
-                id,
-                nodeIds: nodeIds as typeof collection.nodeIds,
-                ...(controlNodeId
-                  ? { controlNodeId: controlNodeId as typeof collection.controlNodeId }
-                  : {}),
-              },
+              nodeIds: nodeIds as typeof collection.nodeIds,
+              controlNodeId: controlNodeId as typeof collection.controlNodeId,
             }
           },
         )
-        const imported = applySceneOperationPatch(
-          {
-            nodeUpdates: [],
-            materialChanges: [],
-            nodeCreates,
-            nodeDeletes: [],
-            collectionChanges,
-          },
-          { undoable: true },
-        )
-        if (!imported) throw new Error('Pascal could not add the converted model to this scene.')
+        commitIfcImport(operations, collectionChanges)
         const building = operations.find(({ node }) => node.type === 'building')?.node
         const level = operations.find(({ node }) => node.type === 'level')?.node
         if (building?.type === 'building' && level?.type === 'level') {
@@ -148,6 +112,7 @@ export default function IfcPanel() {
   const onChooseFile = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
       const file = event.currentTarget.files?.[0]
+      event.currentTarget.value = ''
       if (file) void importFile(file)
     },
     [importFile],

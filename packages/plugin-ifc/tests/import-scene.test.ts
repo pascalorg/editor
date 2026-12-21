@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'bun:test'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { subscribeSceneCommits, useScene } from '@pascal-app/core'
 import type { PascalSceneGraph } from '@pascal-app/ifc-converter'
 import { convertIfcToPascal } from '@pascal-app/ifc-converter'
-import { createIfcImportOperations } from '../src/import-scene'
+import { commitIfcImport, createIfcImportOperations } from '../src/import-scene'
 
 describe('createIfcImportOperations', () => {
   it('gives imported nodes fresh ids and keeps the hierarchy and cross references', () => {
@@ -63,5 +64,21 @@ it('can import the same IFC model twice with separate, complete hierarchies', as
     if (!parentId) continue
     const parent = imported.get(parentId)
     expect(parent && 'children' in parent && parent.children).toContain(node.id)
+  }
+  const original = [...useScene.getState().rootNodeIds]
+  const origins: string[] = []
+  const stop = subscribeSceneCommits((commit) => origins.push(commit.origin))
+  try {
+    commitIfcImport(first, [])
+    expect(origins).toEqual(['local'])
+    for (const id of imported.keys()) expect(useScene.getState().nodes[id]).toBeDefined()
+    useScene.temporal.getState().undo()
+    expect(useScene.getState().rootNodeIds).toEqual(original)
+    for (const id of imported.keys()) expect(useScene.getState().nodes[id]).toBeUndefined()
+    useScene.temporal.getState().redo()
+    for (const id of imported.keys()) expect(useScene.getState().nodes[id]).toBeDefined()
+    useScene.temporal.getState().undo()
+  } finally {
+    stop()
   }
 })
