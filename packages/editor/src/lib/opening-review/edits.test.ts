@@ -15,7 +15,7 @@ import {
 import { beginGesture } from '../gesture-lifecycle'
 import { applyOpeningEdits, openingSill, prepareOpeningEdits } from './edits'
 
-import { registerFixtureNodes } from './fixtures'
+import { registerFixtureNodes, splitFloor } from './fixtures'
 
 let restore: () => void
 beforeAll(() => {
@@ -243,50 +243,6 @@ test('ground is a valid support, while unresolved siblings or supports cannot be
   expect(withWall({ supportSlabId: 'slab_removed' }).canApply).toBe(false)
   expect(withWall({ children: [...wall.children, 'door_missing'] }).canApply).toBe(false)
 })
-
-function splitFloor(supportSlabId: string, x: number) {
-  const slab = (id: string, left: number, right: number, elevation: number) =>
-    SlabNode.parse({
-      id,
-      parentId: 'level_sill',
-      polygon: [
-        [left, -4],
-        [right, -4],
-        [right, 4],
-        [left, 4],
-      ],
-      elevation,
-    })
-  const wall = WallNode.parse({
-    id: 'wall_sill',
-    parentId: 'level_sill',
-    start: [5, 4],
-    end: [-5, 4],
-    thickness: 0.2,
-    height: 3,
-    children: ['window_sill'],
-    supportSlabId,
-  })
-  const window = WindowNode.parse({
-    id: 'window_sill',
-    parentId: wall.id,
-    wallId: wall.id,
-    position: [x, 0.5, 0],
-    width: 2,
-    height: 1,
-  })
-  const nodes: Record<string, AnyNode> = {
-    level_sill: LevelNode.parse({
-      id: 'level_sill',
-      children: ['slab_house', 'slab_garage', wall.id],
-    }),
-    slab_house: slab('slab_house', -5, 0, 0.4),
-    slab_garage: slab('slab_garage', 0, 5, -0.2),
-    [wall.id]: wall,
-    [window.id]: window,
-  }
-  return { nodes, window }
-}
 
 test('raising a window off a higher floor resolves its new sill from the wall support', () => {
   const { nodes, window } = splitFloor('slab_garage', 8)

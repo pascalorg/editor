@@ -11,7 +11,7 @@ import { useViewer } from '@pascal-app/viewer'
 import { Window } from 'happy-dom'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { fixture, registerFixtureNodes } from '../../../lib/opening-review/fixtures'
+import { fixture, registerFixtureNodes, splitFloor } from '../../../lib/opening-review/fixtures'
 import { useCommandRegistry } from '../../../store/use-command-registry'
 import useEditor from '../../../store/use-editor'
 import { useCommandPalette } from '../command-palette'
@@ -300,4 +300,35 @@ test('the contextual window action selects the full wall and applies a reviewed 
   await act(async () => button('Apply').click())
   for (const id of ids) expect(useScene.getState().nodes[id]).toMatchObject({ height: 1.6 })
   expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+})
+
+test('signed sills are absolute while -= explicitly lowers a sill', async () => {
+  const { nodes, window } = splitFloor('slab_house', 2)
+  useScene.getState().setScene(nodes, ['level_sill'])
+  // Hydration migrates legacy floor anchors. Seat this opening on the lower slab.
+  useScene.getState().updateNode(window.id, { position: [2, 0.5, 0] })
+  useScene.getState().invalidateHydration()
+  clearSceneHistory()
+  useEditor.setState({ phase: 'building', mode: 'select' })
+  useViewer.getState().setSelection({ levelId: 'level_sill', selectedIds: [] })
+  await act(async () => root.render(<OpeningData />))
+  const cell = () => document.querySelector<HTMLButtonElement>(`[data-cell=${window.id}sill]`)!
+  expect(cell().textContent).toBe('-600')
+  await act(async () => cell().click())
+  await enter('-600mm')
+  expect(document.body.textContent).toContain('Unchanged')
+  await enter('−400mm')
+  expect(button('Apply').disabled).toBe(false)
+  await act(async () => button('Apply').click())
+  expect(cell().textContent).toBe('-400')
+  await act(async () => cell().click())
+  await enter('-=50mm')
+  await act(async () => button('Apply').click())
+  expect(cell().textContent).toBe('-450')
+})
+
+test('height keeps leading minus as a relative reduction', async () => {
+  await render()
+  await enter('-50mm')
+  expect(useLiveNodeOverrides.getState().get(first.id)).toMatchObject({ height: 0.75 })
 })

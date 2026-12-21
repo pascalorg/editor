@@ -19,7 +19,7 @@ import {
 import { resolveCanvasSelectionNode } from '../selection-routing'
 import { liveSessionGroups, type SessionSelectionGroup } from '../session-groups'
 
-import { directHosts } from './edits'
+import { directHosts, openingSill } from './edits'
 import { dataRole, hasHandle, hasSill, isHost, isLevel, isOpening, isSpace } from './roles'
 
 type Nodes = Readonly<Record<string, AnyNode>>
@@ -31,6 +31,8 @@ export type LevelRow = {
   mark: string
   host: WallNode | null
   schedule: OpeningScheduleRow | null
+  sill?: number
+  head?: number
 }
 
 function visibleLevel(nodes: Nodes, levelId: string | null) {
@@ -122,7 +124,9 @@ export function buildLevelRows(
     const node = nodes[schedule.id]
     if (!eligibleIds.has(schedule.id) || !isOpening(node)) continue
     const host = owners.get(node.id) ?? null
-    rows.set(node.id, { id: node.id, node, mark: schedule.mark, host, schedule })
+    const sill = hasSill(node) && host ? openingSill(node, nodes) : undefined
+    const head = sill === undefined ? undefined : sill + schedule.height
+    rows.set(node.id, { id: node.id, node, mark: schedule.mark, host, schedule, sill, head })
   }
   for (const id of level.children) {
     const node = nodes[id]
@@ -200,13 +204,15 @@ function matches(row: LevelRow, term: string): boolean {
     const wall = isHost(node) ? node : host
     return wall?.frontSide === 'exterior' || wall?.backSide === 'exterior'
   }
-  const dimension = /^(\d+(?:\.\d+)?)(mm|cm|m|in|")$/.exec(term)
+  const dimension = /^([+-]?\d+(?:\.\d+)?)(mm|cm|m|in|")$/.exec(term)
   if (dimension) {
     const unit = dimension[2]
     const metres =
       Number(dimension[1]) *
       (unit === 'mm' ? 0.001 : unit === 'cm' ? 0.01 : unit === 'm' ? 1 : 0.0254)
-    const values = isHost(node) ? [node.thickness] : [schedule?.width, schedule?.height]
+    const values = isHost(node)
+      ? [node.thickness]
+      : [schedule?.width, schedule?.height, row.sill, row.head]
     return values.some((value) => value !== undefined && Math.abs(value - metres) < 1e-8)
   }
   return [mark, node.name, node.id, host?.name, schedule?.type].some((field) =>
@@ -218,6 +224,7 @@ export function filterLevelRows(rows: readonly LevelRow[], text: string): LevelR
   const terms = text
     .trim()
     .toLowerCase()
+    .replaceAll('−', '-')
     .replace(/(\d)\s+(mm|cm|m|in)\b/g, '$1$2')
     .split(/\s+/)
   return rows.filter((row) => terms.every((term) => matches(row, term)))

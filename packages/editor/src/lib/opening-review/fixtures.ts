@@ -5,6 +5,7 @@ import {
   LevelNode,
   nodeRegistry,
   registerNode,
+  SlabNode,
   WallNode,
   WindowNode,
   ZoneNode,
@@ -125,4 +126,48 @@ export function fixture() {
     return buildLevelRows(nodes, level.id, eligible, 'metric')
   }
   return { windows, door, ids, rear, other, extra, room, level, nodes, rows }
+}
+
+export function splitFloor(supportSlabId: string, x: number) {
+  const slab = (id: string, left: number, right: number, elevation: number) =>
+    SlabNode.parse({
+      id,
+      parentId: 'level_sill',
+      polygon: [
+        [left, -4],
+        [right, -4],
+        [right, 4],
+        [left, 4],
+      ],
+      elevation,
+    })
+  const wall = WallNode.parse({
+    id: 'wall_sill',
+    parentId: 'level_sill',
+    start: [5, 4],
+    end: [-5, 4],
+    thickness: 0.2,
+    height: 3,
+    children: ['window_sill'],
+    supportSlabId,
+  })
+  const window = WindowNode.parse({
+    id: 'window_sill',
+    parentId: wall.id,
+    wallId: wall.id,
+    position: [x, 0.5, 0],
+    width: 2,
+    height: 1,
+  })
+  const nodes: Record<string, AnyNode> = {
+    level_sill: LevelNode.parse({
+      id: 'level_sill',
+      children: ['slab_house', 'slab_garage', wall.id],
+    }),
+    slab_house: slab('slab_house', -5, 0, 0.4),
+    slab_garage: slab('slab_garage', 0, 5, -0.2),
+    [wall.id]: wall,
+    [window.id]: window,
+  }
+  return { nodes, window }
 }

@@ -12,7 +12,6 @@ import { frameViewerNode } from '@pascal-app/viewer/ui'
 import { ArrowDown, ArrowUp, Search, Table2, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatScheduleLength } from '../../../lib/floorplan/schedules'
-import { openingSill } from '../../../lib/opening-review/edits'
 import {
   buildLevelRows,
   filterLevelRows,
@@ -114,18 +113,15 @@ export default function OpeningData() {
     () =>
       rows.map((row) => {
         const { node, host, schedule } = row
-        const sill = hasSill(node) && host ? openingSill(node, nodes) : Number.NaN
         return {
           ...row,
           type: schedule?.type ?? node.type,
           hostLabel: host?.name || host?.id || '',
           width: schedule?.width,
           height: schedule?.height,
-          sill,
-          head: sill + (schedule?.height ?? 0),
         }
       }),
-    [nodes, rows],
+    [rows],
   )
   const selectionFilter = filter === 'selection' ? selected : null
   const visible = useMemo(() => {

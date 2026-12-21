@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { fixture, registerFixtureNodes } from './fixtures'
+import { fixture, registerFixtureNodes, splitFloor } from './fixtures'
 import {
   buildLevelRows,
   filterLevelRows,
@@ -129,4 +129,13 @@ test('eligibility cannot conceal conflicting host relationships', () => {
   expect(select()).toBeNull()
   level.parentId = 'building_missing'
   expect(levelEligibleIds(nodes, level.id, 'building', []).size).toBe(0)
+})
+
+test('search includes the signed sill and head measured from the wall support', () => {
+  const { nodes, window } = splitFloor('slab_house', 2)
+  const rows = buildLevelRows(nodes, 'level_sill', new Set([window.id]), 'metric')
+  for (const term of ['-600 mm', '−60cm', '400mm', '0.4m']) {
+    expect(filterLevelRows(rows, term).map((row) => row.id)).toEqual([window.id])
+  }
+  expect(filterLevelRows(rows, '600mm')).toEqual([])
 })

@@ -33,23 +33,32 @@ type ReviewProps = {
   onFocusRow: (id: string) => void
 }
 
-function parseAdjustment(text: string, unit: 'metric' | 'imperial', locale: string) {
+function parseAdjustment(
+  text: string,
+  unit: 'metric' | 'imperial',
+  locale: string,
+  field: ReviewProps['field'],
+) {
   const raw = text.trim().replace('−', '-').replace(/[′’]/g, "'").replace(/[″”]/g, '"')
-  const operator = /^[×x*+-]/i.exec(raw)?.[0]
-  const operand = (operator ? raw.slice(1) : raw).trim()
+  const operator = /^(-=|[×x*+-])/i.exec(raw)?.[0]
+  const operand = (operator ? raw.slice(operator.length) : raw).trim()
   if (!operand || /^[+-]/.test(operand)) return null
   const bare = parseLocalizedNumber(operand, locale)
-  if (operator && operator !== '+' && operator !== '-') {
+  if (operator && /^[×x*]$/i.test(operator)) {
     return bare !== null && bare > 0 ? (value: number) => value * bare : null
   }
-  if (/^0+\s*(mm|cm|m|in|ft|"|')$/i.test(operand)) return (value: number) => (operator ? value : 0)
   const length =
-    bare === null
-      ? parseDimensionInput(operand, unit, locale)
-      : bare * (unit === 'metric' ? 0.001 : 0.0254)
+    bare !== null
+      ? bare * (unit === 'metric' ? 0.001 : 0.0254)
+      : /^0+\s*(mm|cm|m|in|ft|"|')$/i.test(operand)
+        ? 0
+        : parseDimensionInput(operand, unit, locale)
   if (length === null) return null
-  return (value: number) =>
-    operator === '+' ? value + length : operator === '-' ? value - length : length
+  if (operator === '+') return (value: number) => value + length
+  // A sill can sit below the wall support. Its displayed sign must round-trip.
+  if (operator === '-' && field === 'sill') return () => -length
+  if (operator === '-' || operator === '-=') return (value: number) => value - length
+  return () => length
 }
 
 function useOpeningPreview(review: OpeningReview | null) {
@@ -178,7 +187,7 @@ export function OpeningReviewForm({
       setIssueCode('stale')
       return
     }
-    const adjust = parseAdjustment(draft, unit, locale)
+    const adjust = parseAdjustment(draft, unit, locale, field)
     if (!adjust) {
       setIssueCode('invalid')
       input.current?.focus()
@@ -258,7 +267,13 @@ export function OpeningReviewForm({
             {i18n._({ id: 'editor.openings.review', message: 'Review' })}
           </button>
           <span className="text-muted-foreground tabular-nums">
-            {unit === 'metric' ? '1600 · +50 · ×2' : '60″ · +2″ · ×2'}
+            {field === 'sill'
+              ? unit === 'metric'
+                ? '800 · +50 · -=50'
+                : '30″ · +2″ · -=2″'
+              : unit === 'metric'
+                ? '1600 · +50 · ×2'
+                : '60″ · +2″ · ×2'}
           </span>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
