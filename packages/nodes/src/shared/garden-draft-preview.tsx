@@ -8,6 +8,7 @@ import {
   TOOL_DRAFT_FILL_OPACITY,
   TOOL_INVALID_COLOR,
   TOOL_PREVIEW_COLOR,
+  ToolPreviewLine,
 } from '@pascal-app/editor'
 import { useEffect, useMemo } from 'react'
 import {
@@ -18,7 +19,6 @@ import {
   Vector2,
   Vector3,
 } from 'three'
-import { GardenPreviewLine } from './garden-preview-line'
 
 type Point = [number, number]
 type Ground = { heightAt: (x: number, z: number) => number }
@@ -129,7 +129,7 @@ export function GardenDraftPreview({
       ))}
       {area && !invalid && <GardenAreaFill outline={outline} />}
       {loop.length >= 2 && (
-        <GardenPreviewLine
+        <ToolPreviewLine
           color={invalid ? TOOL_INVALID_COLOR : TOOL_PREVIEW_COLOR}
           lineWidth={3}
           points={loop}

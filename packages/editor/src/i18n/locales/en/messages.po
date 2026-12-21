@@ -6798,6 +6798,18 @@ msgid "editor.settings.soundAndShortcuts.title"
 msgstr "Sound and shortcuts"
 
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.spaceMouse.connected"
+msgstr "Connected. Move the cap to pan, zoom and orbit."
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.spaceMouse.description"
+msgstr "Pan, zoom and orbit with a 3Dconnexion SpaceMouse. Needs its driver."
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.spaceMouse.unavailable"
+msgstr "The 3Dconnexion driver did not answer. Check that it is installed and running, then return to this page."
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
 msgid "editor.settings.tab.export"
 msgstr "Export"
 
