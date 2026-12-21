@@ -9,18 +9,18 @@ import {
   usePascalI18n,
   useScene,
 } from '@pascal-app/core'
+import {
+  type OpeningIssue,
+  type OpeningReview,
+  openingSill,
+  prepareOpeningEdits,
+} from '@pascal-app/core/building'
 import { useViewer } from '@pascal-app/viewer'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { parseDimensionInput } from '../../../lib/floorplan/dimension-drive'
 import { hasLiveGestures } from '../../../lib/gesture-lifecycle'
 import { nodePatchesPreview } from '../../../lib/node-patch-preview'
-import {
-  applyOpeningEdits,
-  type OpeningIssue,
-  type OpeningReview,
-  openingSill,
-  prepareOpeningEdits,
-} from '../../../lib/opening-review/edits'
+import { applyOpeningEdits } from '../../../lib/opening-review/edits'
 import { hasHandle, hasSill, isOpening } from '../../../lib/opening-review/roles'
 import { SegmentedControl } from '../controls/segmented-control'
 

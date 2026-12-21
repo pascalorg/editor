@@ -10,6 +10,7 @@ import {
   WindowNode,
   ZoneNode,
 } from '@pascal-app/core'
+import { openingRules } from '@pascal-app/core/building'
 import { buildLevelRows, levelEligibleIds } from './query'
 
 export function registerFixtureNodes() {
@@ -17,15 +18,7 @@ export function registerFixtureNodes() {
   nodeRegistry._reset()
 
   const roles = {
-    window: { role: 'opening', sill: true, minWidth: 0.3, minHeight: 0.3 },
-    door: {
-      role: 'opening',
-      sill: false,
-      minWidth: 0.5,
-      minHeight: 1,
-      scaleHandleHeight: (handle: number, previous: number, height: number) =>
-        (handle * height) / previous,
-    },
+    ...openingRules,
     wall: { role: 'host' },
     zone: { role: 'space' },
   }
