@@ -9,6 +9,7 @@ import {
   type WindowNode,
   type ZoneNode,
 } from '@pascal-app/core'
+import { directOpeningHosts, openingSill } from '@pascal-app/core/building'
 import type { Phase } from '../../store/use-editor'
 import {
   doorSchedule,
@@ -18,8 +19,6 @@ import {
 } from '../floorplan/schedules'
 import { resolveCanvasSelectionNode } from '../selection-routing'
 import { liveSessionGroups, type SessionSelectionGroup } from '../session-groups'
-
-import { directHosts, openingSill } from './edits'
 import { dataRole, hasHandle, hasSill, isHost, isLevel, isOpening, isSpace } from './roles'
 
 type Nodes = Readonly<Record<string, AnyNode>>
@@ -112,7 +111,7 @@ export function buildLevelRows(
 ): LevelRow[] {
   const level = visibleLevel(nodes, levelId)
   if (!level || !eligibleIds.size) return []
-  const owners = directHosts(nodes)
+  const owners = directOpeningHosts(nodes)
   const rows = new Map<string, LevelRow>()
   const options = { unit, group: false }
   // Resolve marks against the whole level first. Filtering out an ineligible
@@ -148,7 +147,7 @@ export function buildLevelRows(
 export function wallWindowIds(nodes: Nodes, eligible: ReadonlySet<string>, sourceId: string) {
   const source = nodes[sourceId]
   if (!eligible.has(sourceId) || (!isHost(source) && !hasSill(source))) return null
-  const hosts = directHosts(nodes)
+  const hosts = directOpeningHosts(nodes)
   const wall = isHost(source) ? source : hosts.get(source.id)
   if (!wall || !eligible.has(wall.id)) return null
   // Validate ownership before visibility filtering. A hidden or grouped half of a corner

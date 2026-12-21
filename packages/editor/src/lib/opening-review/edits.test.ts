@@ -12,8 +12,9 @@ import {
   WallNode,
   WindowNode,
 } from '@pascal-app/core'
+import { openingSill, prepareOpeningEdits } from '@pascal-app/core/building'
 import { beginGesture } from '../gesture-lifecycle'
-import { applyOpeningEdits, openingSill, prepareOpeningEdits } from './edits'
+import { applyOpeningEdits } from './edits'
 
 import { registerFixtureNodes, splitFloor } from './fixtures'
 

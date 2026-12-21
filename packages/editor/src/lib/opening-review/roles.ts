@@ -4,7 +4,6 @@ import {
   isNodeKindEnabled,
   LevelNode,
   nodeRegistry,
-  SlabNode,
   type WallNode,
   type WindowNode,
   type ZoneNode,
@@ -49,11 +48,7 @@ export function hasHandle(node: AnyNode | null | undefined): node is DoorNode {
   return data?.role === 'opening' && !data.sill
 }
 
-// The level and optional elected support are structural references, not schedule rows.
+// The level provides the schedule scope.
 export function isLevel(node: AnyNode | null | undefined): node is LevelNode {
   return node?.type === LevelNode.shape.type.unwrap().value
-}
-
-export function isSlab(node: AnyNode | undefined): node is SlabNode {
-  return node?.type === SlabNode.shape.type.unwrap().value
 }

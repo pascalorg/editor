@@ -15,7 +15,13 @@ import {
   usePascalI18n,
   useScene,
 } from '@pascal-app/core'
-import { DOOR_STYLES, doorStyleLook, doorStylesOf, doorTypeChange } from '@pascal-app/core/building'
+import {
+  DOOR_STYLES,
+  doorStyleLook,
+  doorStylesOf,
+  doorTypeChange,
+  scaleHandleHeight,
+} from '@pascal-app/core/building'
 import {
   ActionButton,
   ActionGroup,
@@ -40,7 +46,6 @@ import { OpeningDepthPositionControl } from '../shared/opening-depth-position'
 import { DOOR_STYLE_MESSAGES } from '../shared/opening-labels'
 import { createOpeningPropertyPreview } from '../shared/opening-property-preview'
 import { openingPropertyPreviewHost } from '../shared/opening-property-preview-host'
-import { scaleHandleHeight } from './door-math'
 import { hingesSidePatch } from './swing'
 import { doorTypeOptions } from './type-options'
 
