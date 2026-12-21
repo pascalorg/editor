@@ -52,6 +52,7 @@ import { createUnitInBuilding, enterUnitFocus, leaveUnitFocus } from '../../../l
 import { useCommandRegistry } from '../../../store/use-command-registry'
 import type { StructureTool } from '../../../store/use-editor'
 import useEditor from '../../../store/use-editor'
+import { OpeningCommands } from '../opening-data/actions'
 import { useCommandPalette } from './index'
 
 export function EditorCommands() {
@@ -478,5 +479,5 @@ export function EditorCommands() {
     i18n,
   ])
 
-  return null
+  return <OpeningCommands />
 }
