@@ -41,6 +41,8 @@ export type PatchRefusalCode =
   | 'lawn_work_budget'
   | 'lawn_empty'
   | 'lawn_terrain_budget'
+  // The door wall-top rule (doorStandsUnderWallTop).
+  | 'wall_too_low'
 
 export type LawnPatchFacts = LawnFacts & { lawnId: string }
 
