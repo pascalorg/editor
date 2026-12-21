@@ -29507,6 +29507,22 @@ msgstr "Ancho de tabla"
 msgid "node.fenceFeature.inspector.bracing"
 msgstr "Arriostramiento"
 
+# Source-Hash: 207f24e183269e70
+# Review: required
+# English: "The fence curves too sharply beside this gate for it to slide open, so it swings for now."
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.curveFallsBackToSwing"
+msgstr "La valla se curva demasiado junto a esta puerta para que se deslice al abrirse, así que por ahora se abre batiendo."
+
+# Source-Hash: e9a229339503cad1
+# Review: required
+# English: "The fence curves too sharply beside this gate for it to slide open."
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.curveTooTightToSlide"
+msgstr "La valla se curva demasiado junto a esta puerta para que se deslice al abrirse."
+
 # Source-Hash: d09ec3d9565734c3
 # Review: required
 # AI-Provider: claude-code
@@ -29677,6 +29693,14 @@ msgstr "Igualar altura de la valla"
 msgid "node.fenceFeature.inspector.matchFenceStyle"
 msgstr "Igualar el estilo de la valla"
 
+# Source-Hash: 0266b42bce468951
+# Review: required
+# English: "There isn’t enough fence beside this gate for it to slide open."
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.noRoomToSlide"
+msgstr "No hay suficiente valla junto a esta puerta para que se deslice al abrirse."
+
 # Source-Hash: 51b7ab6a0a78d90a
 # Review: required
 # AI-Provider: claude-code
@@ -29706,6 +29730,14 @@ msgstr "Ancho de la abertura"
 #, fuzzy
 msgid "node.fenceFeature.inspector.openRails"
 msgstr "Barandas abiertas"
+
+# Source-Hash: 393d0f2291f792fd
+# Review: required
+# English: "Opens by"
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.opensBy"
+msgstr "Tipo de apertura"
 
 # Source-Hash: d500c4b7827d3390
 # Review: required
@@ -29797,6 +29829,22 @@ msgstr "Derecha"
 msgid "node.fenceFeature.inspector.option.singleGate"
 msgstr "Puerta simple"
 
+# Source-Hash: 18cbc73c5e1590aa
+# Review: required
+# English: "Sliding"
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.option.sliding"
+msgstr "Corredera"
+
+# Source-Hash: 7af52994f72aac6a
+# Review: required
+# English: "Swinging"
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.option.swinging"
+msgstr "Batiente"
+
 # Source-Hash: 9295ddc2805b21e2
 # Review: required
 # AI-Provider: claude-code
@@ -29836,6 +29884,14 @@ msgstr "Quitar puerta"
 #, fuzzy
 msgid "node.fenceFeature.inspector.removeOpening"
 msgstr "Quitar abertura"
+
+# English: "There isn’t room beside this gate for it to slide open, so it swings for now."
+# Source-Hash: 4ccebb251806365b
+# Review: required
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.slideFallsBackToSwing"
+msgstr "No hay espacio junto a esta puerta para que se deslice al abrirse, así que por ahora se abre batiendo."
 
 # Source-Hash: af6f8885fe0fa4e9
 # Review: required

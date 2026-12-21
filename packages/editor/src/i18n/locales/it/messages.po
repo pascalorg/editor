@@ -29303,6 +29303,22 @@ msgstr "Larghezza assi"
 msgid "node.fenceFeature.inspector.bracing"
 msgstr "Controventatura"
 
+# Source-Hash: 207f24e183269e70
+# Review: required
+# English: "The fence curves too sharply beside this gate for it to slide open, so it swings for now."
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.curveFallsBackToSwing"
+msgstr "La recinzione curva troppo accanto a questo cancello perché si apra scorrendo, quindi per ora si apre a battente."
+
+# Source-Hash: e9a229339503cad1
+# Review: required
+# English: "The fence curves too sharply beside this gate for it to slide open."
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.curveTooTightToSlide"
+msgstr "La recinzione curva troppo accanto a questo cancello perché si apra scorrendo."
+
 # Source-Hash: d09ec3d9565734c3
 # Review: required
 # AI-Provider: claude-code
@@ -29473,6 +29489,14 @@ msgstr "Uguale altezza recinzione"
 msgid "node.fenceFeature.inspector.matchFenceStyle"
 msgstr "Uguale stile recinzione"
 
+# Source-Hash: 0266b42bce468951
+# Review: required
+# English: "There isn’t enough fence beside this gate for it to slide open."
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.noRoomToSlide"
+msgstr "Non c’è abbastanza recinzione accanto a questo cancello per farlo scorrere."
+
 # Source-Hash: 51b7ab6a0a78d90a
 # Review: required
 # AI-Provider: claude-code
@@ -29502,6 +29526,14 @@ msgstr "Larghezza apertura"
 #, fuzzy
 msgid "node.fenceFeature.inspector.openRails"
 msgstr "Traverse aperte"
+
+# Source-Hash: 393d0f2291f792fd
+# Review: required
+# English: "Opens by"
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.opensBy"
+msgstr "Tipo di apertura"
 
 # Source-Hash: d500c4b7827d3390
 # Review: required
@@ -29593,6 +29625,22 @@ msgstr "Destra"
 msgid "node.fenceFeature.inspector.option.singleGate"
 msgstr "Cancello singolo"
 
+# Source-Hash: 18cbc73c5e1590aa
+# Review: required
+# English: "Sliding"
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.option.sliding"
+msgstr "Scorrevole"
+
+# Source-Hash: 7af52994f72aac6a
+# Review: required
+# English: "Swinging"
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.option.swinging"
+msgstr "A battente"
+
 # Source-Hash: 9295ddc2805b21e2
 # Review: required
 # AI-Provider: claude-code
@@ -29632,6 +29680,14 @@ msgstr "Rimuovi cancello"
 #, fuzzy
 msgid "node.fenceFeature.inspector.removeOpening"
 msgstr "Rimuovi apertura"
+
+# English: "There isn’t room beside this gate for it to slide open, so it swings for now."
+# Source-Hash: 4ccebb251806365b
+# Review: required
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.slideFallsBackToSwing"
+msgstr "Non c’è spazio accanto a questo cancello per farlo scorrere, quindi per ora si apre a battente."
 
 # Source-Hash: af6f8885fe0fa4e9
 # Review: required

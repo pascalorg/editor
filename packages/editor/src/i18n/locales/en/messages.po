@@ -11959,6 +11959,14 @@ msgid "node.fenceFeature.inspector.bracing"
 msgstr "Bracing"
 
 #: packages/nodes/src/fence-feature/inspector.tsx
+msgid "node.fenceFeature.inspector.curveFallsBackToSwing"
+msgstr "The fence curves too sharply beside this gate for it to slide open, so it swings for now."
+
+#: packages/nodes/src/fence-feature/inspector.tsx
+msgid "node.fenceFeature.inspector.curveTooTightToSlide"
+msgstr "The fence curves too sharply beside this gate for it to slide open."
+
+#: packages/nodes/src/fence-feature/inspector.tsx
 msgid "node.fenceFeature.inspector.distanceFromStart"
 msgstr "Distance from start"
 
@@ -12027,6 +12035,10 @@ msgid "node.fenceFeature.inspector.matchFenceStyle"
 msgstr "Match fence style"
 
 #: packages/nodes/src/fence-feature/inspector.tsx
+msgid "node.fenceFeature.inspector.noRoomToSlide"
+msgstr "There isn’t enough fence beside this gate for it to slide open."
+
+#: packages/nodes/src/fence-feature/inspector.tsx
 msgid "node.fenceFeature.inspector.openingAngle"
 msgstr "Opening angle"
 
@@ -12037,6 +12049,10 @@ msgstr "Opening width"
 #: packages/nodes/src/fence-feature/inspector.tsx
 msgid "node.fenceFeature.inspector.openRails"
 msgstr "Open rails"
+
+#: packages/nodes/src/fence-feature/inspector.tsx
+msgid "node.fenceFeature.inspector.opensBy"
+msgstr "Opens by"
 
 #: packages/nodes/src/fence-feature/inspector.tsx
 msgid "node.fenceFeature.inspector.option.cross"
@@ -12075,6 +12091,14 @@ msgid "node.fenceFeature.inspector.option.singleGate"
 msgstr "Single gate"
 
 #: packages/nodes/src/fence-feature/inspector.tsx
+msgid "node.fenceFeature.inspector.option.sliding"
+msgstr "Sliding"
+
+#: packages/nodes/src/fence-feature/inspector.tsx
+msgid "node.fenceFeature.inspector.option.swinging"
+msgstr "Swinging"
+
+#: packages/nodes/src/fence-feature/inspector.tsx
 msgid "node.fenceFeature.inspector.picket"
 msgstr "Picket"
 
@@ -12089,6 +12113,10 @@ msgstr "Remove gate"
 #: packages/nodes/src/fence-feature/inspector.tsx
 msgid "node.fenceFeature.inspector.removeOpening"
 msgstr "Remove opening"
+
+#: packages/nodes/src/fence-feature/inspector.tsx
+msgid "node.fenceFeature.inspector.slideFallsBackToSwing"
+msgstr "There isn’t room beside this gate for it to slide open, so it swings for now."
 
 #: packages/nodes/src/fence-feature/inspector.tsx
 msgid "node.fenceFeature.inspector.solidPrivacy"
