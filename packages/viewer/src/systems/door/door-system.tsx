@@ -2,6 +2,7 @@ import {
   type AnyNodeId,
   DEFAULT_WALL_THICKNESS,
   type DoorNode,
+  doorOperator,
   getDoorOpeningSize,
   getEffectiveNode,
   getLibraryMaterialsVersion,
@@ -25,6 +26,7 @@ import * as THREE from 'three'
 import { disposeObject3DResources } from '../../lib/dispose-object3d'
 import { frameWorkStartedAt } from '../../lib/frame-work'
 import { isWorkerGeometryPending, readWorkerGeometry } from '../../lib/geometry-workers'
+import { subscribeLiveOverrideChanges } from '../../lib/live-override-changes'
 import { registerMaterialCacheCleanup } from '../../lib/materials'
 import { timeSpan } from '../../lib/perf-tracks'
 import { type PlainGeometryAppearance, plainGeometryToObject3D } from '../../lib/plain-geometry'
@@ -122,7 +124,13 @@ function canPoseInPlace(node: DoorNode): boolean {
   return true
 }
 
-function doorStaticSignature(
+/**
+ * What the door's built geometry depends on, the key of the in-place pose and the worker's cache:
+ * the node less its pose, the wall's thickness and casing host, and for an automatic door whose
+ * parts stand off the wall's faces (face-mounted leaves, an exposed box) how far it is set off
+ * the wall's centre plane, which moves them.
+ */
+export function doorStaticSignature(
   node: DoorNode,
   wallThickness: number,
   casingHost: unknown,
@@ -140,7 +148,10 @@ function doorStaticSignature(
     name: _name,
     ...shape
   } = node as DoorNode & Record<string, unknown>
-  return JSON.stringify([shape, wallThickness, casingHost ?? null, renderContent])
+  // Face-mounted leaves, and an exposed box through the wall, stand off the wall's faces.
+  const offWallFaces = node.mounting === 'face' || doorOperator(node) === 'exposed'
+  const shift = offWallFaces ? (node.position?.[2] ?? 0) * Math.cos(node.rotation?.[1] ?? 0) : 0
+  return JSON.stringify([shape, wallThickness, casingHost ?? null, renderContent, shift])
 }
 
 function applySwingLeafPose(node: DoorNode, mesh: THREE.Object3D, clampedSwingAngle: number): void {
@@ -178,33 +189,23 @@ export const DoorSystem = () => {
   // Subscribe so an override-only update (no scene write) marks the affected door
   // — and any door hosted by an overridden wall / roof segment / dormer — dirty
   // on both set and clear.
-  const liveOverrides = useLiveNodeOverrides((s) => s.overrides)
-  const prevLiveOverridesRef = useRef(liveOverrides)
-  useEffect(() => {
-    const prev = prevLiveOverridesRef.current
-    prevLiveOverridesRef.current = liveOverrides
-    if (prev === liveOverrides) return
-    const changedIds = new Set<string>()
-    for (const [id, value] of liveOverrides) {
-      if (prev.get(id) !== value) changedIds.add(id)
-    }
-    for (const id of prev.keys()) {
-      if (!liveOverrides.has(id)) changedIds.add(id)
-    }
-    if (changedIds.size === 0) return
-    const nodes = useScene.document.view().nodes
-    const dirty = useScene.getState().dirtyNodes
-    for (const node of Object.values(nodes)) {
-      if (node?.type !== 'door') continue
-      if (
-        changedIds.has(node.id) ||
-        (node.parentId && changedIds.has(node.parentId)) ||
-        (node.roofSegmentId && changedIds.has(node.roofSegmentId))
-      ) {
-        dirty.add(node.id as AnyNodeId)
-      }
-    }
-  }, [liveOverrides])
+  useEffect(
+    () =>
+      subscribeLiveOverrideChanges((changedIds) => {
+        const dirty = useScene.getState().dirtyNodes
+        for (const node of useScene.document.byKind('door')) {
+          if (node.type !== 'door') continue
+          if (
+            changedIds.has(node.id) ||
+            (node.parentId && changedIds.has(node.parentId)) ||
+            (node.roofSegmentId && changedIds.has(node.roofSegmentId))
+          ) {
+            dirty.add(node.id as AnyNodeId)
+          }
+        }
+      }),
+    [],
+  )
 
   useEffect(() => {
     const materialRevision = `${shading}:${textures ? 'textures' : 'solid'}:${colorPreset}:${sceneTheme ?? ''}`

@@ -1,8 +1,9 @@
-import type { ComponentType } from 'react'
+import type { ComponentType, ReactNode } from 'react'
 import type { AnimationClip, BufferGeometry, Object3D, Ray } from 'three'
 import type { ZodObject, z } from 'zod'
 import type { JsonValue, PlainGeometryInput, PlainGeometryResult } from '../geometry/types'
-import type { MessageDescriptor } from '../i18n'
+import type { MessageDescriptor, PascalI18n } from '../i18n'
+import type { SurfacePose, SurfacePoseContext } from '../intent/surface-pose-adapters'
 import type { Frame } from '../procedural-items/spatial'
 import type { CutIntent } from '../schema/cut'
 import type { MaterialSchema, MaterialTarget } from '../schema/material'
@@ -13,7 +14,10 @@ import type { AnyNode, AnyNodeId, Discipline, DisplayFamily, PartKey } from '../
 import type { SurfaceProvider } from '../services/surface-hosting'
 import type { InteractiveState } from '../store/use-interactive'
 import type { HandleList } from './handles'
+import type { HandleListInput } from './legacy-handles'
+import type { PlacementDefinition } from './placement'
 import type { CloneNodesIntoOptions, Subtree } from './subtree'
+import type { WallOpeningContribution } from './wall-opening'
 
 // ─── GeometryContext ─────────────────────────────────────────────────
 //
@@ -857,6 +861,7 @@ export type FloorplanAffordanceModifiers = {
 }
 
 export type FloorplanAffordanceSession = {
+  cancel?(): void
   /** Node IDs the drag may mutate. Used by the dispatcher for the snapshot. */
   affectedIds: AnyNodeId[]
   /**
@@ -936,6 +941,7 @@ export type FloorplanAffordance<N> = {
 // translate when `floorplanMoveTarget` is unset on the kind.
 
 export type FloorplanMoveTargetSession = {
+  cancel?(): void
   /** Node IDs the move may mutate. Used by the dispatcher for snapshot capture. */
   affectedIds: AnyNodeId[]
   /**
@@ -1046,6 +1052,8 @@ export type Plugin = {
  * given. See wiki/architecture/frames.md.
  */
 export type FrameContext = {
+  /** Resolve only built-in document semantics, without registered capability overrides. */
+  builtinOnly?: boolean
   /** The scene being read, as above. Never a store. */
   nodes: Readonly<Record<string, AnyNode>>
   /** The node's parent in `nodes` (`nodes[node.parentId]`), or null at the root. */
@@ -1053,6 +1061,10 @@ export type FrameContext = {
 }
 
 export type AnyNodeDefinition = NodeDefinition<ZodObject<any>>
+
+export type RegisteredNodeDefinition = Omit<AnyNodeDefinition, 'handles'> & {
+  handles?: HandleList<any>
+}
 
 export type SurfaceRole =
   | 'wall'
@@ -1175,6 +1187,9 @@ export type NodeDefinition<S extends ZodObject<any>> = {
    * top handle generation, and inspector binding chips/menus without per-kind UI.
    */
   intent?: IntentConfig<z.infer<S>>
+  placement?: PlacementDefinition<z.infer<S>>
+  /** What the kind adds to the shared checks when it sits in a wall cutout. */
+  wallOpening?: WallOpeningContribution<z.infer<S>>
   category: NodeCategory
   /** Opaque host/plugin contributions. Core stores but never interprets them. */
   extensions?: Readonly<Record<string, unknown>>
@@ -1222,6 +1237,20 @@ export type NodeDefinition<S extends ZodObject<any>> = {
   connectedMove?: (
     node: z.infer<S>,
     preview: z.infer<S>,
+    nodes: Readonly<Record<string, AnyNode>>,
+  ) => { id: AnyNodeId; data: Partial<AnyNode> }[]
+
+  /**
+   * Pure companion patches for a committed update. Runs after each store write that updates
+   * the node (inside a multi-call transaction that is after each call, so an intermediate
+   * state can trigger it: write related changes in one batch). Runs for local store and
+   * headless writes, never previews, history replay or remote (`host`) commits. Patches join
+   * the initiating write. Must be idempotent. Return data fields only (no identity, hierarchy
+   * or collection changes). Unlike `parametrics.reconcile`, which only runs for inspector
+   * edits, this covers every committed write.
+   */
+  reconcileUpdate?: (
+    node: z.infer<S>,
     nodes: Readonly<Record<string, AnyNode>>,
   ) => { id: AnyNodeId; data: Partial<AnyNode> }[]
 
@@ -1418,6 +1447,8 @@ export type NodeDefinition<S extends ZodObject<any>> = {
     node: z.infer<S>,
     ctx: { nodes: Readonly<Record<string, AnyNode>>; live?: LiveTransformLike },
   ) => PlacementNotice | null
+  /** Adapts the resolved surface pose to the kind's authored geometry conventions. Pure. */
+  surfacePose?: (node: z.infer<S>, context: SurfacePoseContext) => SurfacePose | undefined
   /**
    * The node's frame in its parent's frame, or null when the node has no pose of its own. Pure.
    * `worldPose` composes it on the parent's pose. A kind without one gets core's frame for it when
@@ -1643,6 +1674,9 @@ export type NodeDefinition<S extends ZodObject<any>> = {
    */
   snapProfile?: SnapProfile
 
+  /** Structural target offered to drawing and point-handle snaps in every snapping mode. */
+  drawingSnap?: 'point' | 'segment'
+
   /**
    * For `structural` kinds: does drafting this kind set a DIRECTION (so the
    * angle-lock snapping mode is meaningful)? Wall/fence/slab/ceiling drafting
@@ -1698,7 +1732,7 @@ export type NodeDefinition<S extends ZodObject<any>> = {
    * leader dashes, fence curving, items with `attachTo`) stays as a
    * custom React component mounted alongside.
    */
-  handles?: HandleList<z.infer<S>>
+  handles?: HandleListInput<z.infer<S>>
 }
 
 export type NodeCategory = 'site' | 'structure' | 'furnish' | 'analysis' | 'utility'
@@ -1736,6 +1770,14 @@ export type KeyboardAction = {
    * state.
    */
   run: (node: AnyNode) => void
+  /**
+   * Set when this key is not a turn: flipping an opening or a wall-mounted
+   * object to its host's other face, or opening a skylight. A node whose R
+   * applies with a verb never turns freely (no R/T steps, rotate handle or
+   * Cmd-drag rotate), and T without its own action does nothing on it.
+   * Unset (plugin API v1, fittings) means the action is the node's turn.
+   */
+  verb?: 'flip' | 'open'
 }
 
 // ─── Presentation (tool palette + UI surface) ────────────────────────
@@ -1999,6 +2041,12 @@ export type Capabilities = {
    */
   mechanism?: MechanismCapability
   /**
+   * Lights a viewer switches on and off: the editor's all-lights switch reads
+   * this instead of a field name, so only kinds that declare it are switched.
+   * See `LightingCapability`.
+   */
+  lighting?: LightingCapability
+  /**
    * Declares the kind's paintable slots — the `{ slotId, label, default }`
    * contract shared by items (scanned from the GLB) and procedural kinds
    * (declared here). Procedural generators tag their emitted geometry with
@@ -2260,6 +2308,34 @@ export type MechanismCapability = {
   verb?: 'open' | 'run'
   /** Action-menu glyph: openable kinds show their own instead of Play/Stop. */
   icon?: 'door' | 'window'
+  /**
+   * `false`: the editor's action menu leaves out the generic Open/Close (or Play/Stop) button,
+   * because the kind's own action-menu contribution operates the node there (a gate's button
+   * saves its open angle). The walkthrough and the viewer's callout still run the mechanism.
+   */
+  actionMenu?: false
+  /**
+   * `true`: the parts move through the node's own geometry and the kind emits
+   * `mechanism:settled` once they are at rest. The walkthrough's close sound waits for it,
+   * so the latch lands with the parts, as a built-in door's does.
+   */
+  settles?: true
+}
+
+/**
+ * A kind's lights, as a viewer switches them (a lamp, a street light). Like a
+ * mechanism, the switch is transient: `set` writes `useInteractive`, never the
+ * node, so it never enters undo, autosave or collaboration, and works in a
+ * read-only scene. The saved node keeps its authored state. A kind with a single
+ * switch keeps it in `useInteractive.lights`.
+ */
+export type LightingCapability = {
+  /** Whether this node has lights to switch. */
+  has: (node: AnyNode) => boolean
+  /** Whether its lights are lit as shown now, a viewer's switch included. */
+  isOn: (node: AnyNode, state: InteractiveState) => boolean
+  /** Lights or darkens all of them, for viewing only. */
+  set: (node: AnyNode, on: boolean) => void
 }
 
 export type NodeQuickActionIcon = 'add-left' | 'add-right' | 'add' | 'convert'
@@ -2651,6 +2727,13 @@ export type PlacementNotice = { line: string; detail?: string }
 
 export type RotatableConfig = {
   axes: ReadonlyArray<'x' | 'y' | 'z'>
+  /**
+   * Where R/T and the rotate gizmo turn the node. Defaults to its origin, so
+   * plan bindings and port positions stay put; `bounds` turns it about the
+   * centre of its rendered bounds (a building, whose origin is far from its
+   * content).
+   */
+  pivot?: 'origin' | 'bounds'
   snapAngles?: readonly number[]
   override?: (ctx: CapabilityCtx) => RotatableConfig | null
 }
@@ -3114,6 +3197,8 @@ export type PascalBakeExtras =
 
 export type ParametricDescriptor<N> = {
   groups: ParamGroup<N>[]
+  /** Display copy for target-computed groups that cannot be evaluated without a scene. */
+  extractionGroups?: ParamGroup<ParamValues>[]
   invariants?: ReadonlyArray<(n: N) => Issue[]>
   /**
    * Co-update hook for fields that must stay consistent when edited
@@ -3139,6 +3224,8 @@ export type ParametricDescriptor<N> = {
    * (with `derive` already folded in). Applied in the same gesture via
    * `updateNodes`. The third argument contains all pending edits in
    * the gesture, so reconciliation can read updated siblings during a multi-edit.
+   * Inspector edits only; for repairs on every committed write use the definition's
+   * `reconcileUpdate`.
    */
   reconcile?: (
     prev: N,
@@ -3246,6 +3333,19 @@ export type ParamGroup<N> = {
   defaultExpanded?: boolean
 }
 
+export type ParamPresetOption<N> = {
+  /** Stable identifier for this preset (e.g. `'residential'`, `'brick'`, `'opening'`). */
+  id: string
+  /** Localized or plain English label shown in the preset gallery. */
+  label: string | MessageDescriptor
+  /** Optional secondary line (e.g. dimensions) shown under the label. */
+  detail?: string | MessageDescriptor | ((i18n: PascalI18n) => string)
+  /** Authored fields committed together; a preset cannot replace node identity. */
+  patch: Partial<Omit<N, 'id' | 'type' | 'object'>>
+  /** Optional thumbnail renderer owned by this preset. */
+  thumbnail?: (active: boolean) => ReactNode
+}
+
 export type ParamField<N> = {
   overridden?: boolean
   resetOverride?: () => void
@@ -3257,6 +3357,8 @@ export type ParamField<N> = {
       unit?: string
       min?: number
       max?: number
+      /** Optional node/host-dependent bounds overriding static `min`/`max` when present. */
+      bounds?: (node: N, host: AnyNode | null) => { min?: number; max?: number }
       step?: number
       /** Shown when the node omits the key (an optional field with a schema-level fallback). */
       default?: number
@@ -3300,6 +3402,17 @@ export type ParamField<N> = {
   | { key: keyof N; label?: string; kind: 'color'; visibleIf?: (n: N) => boolean }
   | { key: keyof N; label?: string; kind: 'material'; visibleIf?: (n: N) => boolean }
   | { key: keyof N; label?: string; kind: 'ref'; refKind: string; visibleIf?: (n: N) => boolean }
+  /** Named preset gallery: each card applies its `patch` in one commit, and
+   *  the active card tracks whichever preset matches the node's current fields
+   *  (showing "Custom" when fields differ). */
+  | {
+      key: string
+      label?: string
+      kind: 'preset'
+      match?: 'key' | 'patch'
+      presets: readonly ParamPresetOption<N>[]
+      visibleIf?: (n: N) => boolean
+    }
   /** Escape hatch for fields that don't map to a single node key —
    *  derived values (`length` from `start`/`end`), sliders with
    *  dynamic min/max (curve sagitta bounded by chord length),
@@ -3405,9 +3518,9 @@ export type SceneApi = {
 
 export interface NodeRegistry {
   has: (kind: string) => boolean
-  get: (kind: string) => AnyNodeDefinition | undefined
-  entries: () => IterableIterator<[string, AnyNodeDefinition]>
-  kindEntries: () => IterableIterator<[string, AnyNodeDefinition]>
+  get: (kind: string) => RegisteredNodeDefinition | undefined
+  entries: () => IterableIterator<[string, RegisteredNodeDefinition]>
+  kindEntries: () => IterableIterator<[string, RegisteredNodeDefinition]>
   schemas: () => ZodObject<any>[]
   readonly size: number
 }

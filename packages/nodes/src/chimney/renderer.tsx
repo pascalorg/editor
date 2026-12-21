@@ -4,6 +4,7 @@ import {
   type AnyNodeId,
   type ChimneyNode,
   type RoofSegmentNode,
+  useLiveNode,
   useLiveNodeOverrides,
   useRegistry,
   useScene,
@@ -67,13 +68,7 @@ const ChimneyRenderer = ({ node: storeNode }: { node: ChimneyNode }) => {
   const sceneTheme = useViewer((s) => s.sceneTheme)
   const sceneMaterials = useScene((s) => s.materials)
 
-  const overrides = useLiveNodeOverrides(
-    (state) => state.get(storeNode.id as AnyNodeId) as Partial<ChimneyNode> | undefined,
-  )
-  const node = useMemo<ChimneyNode>(
-    () => (overrides ? { ...storeNode, ...overrides } : storeNode),
-    [storeNode, overrides],
-  )
+  const node: ChimneyNode = useLiveNode(storeNode)
 
   const segmentStore = useScene((state) =>
     node.roofSegmentId
@@ -85,15 +80,7 @@ const ChimneyRenderer = ({ node: storeNode }: { node: ChimneyNode }) => {
       ? (s.get(node.roofSegmentId as AnyNodeId) as Partial<RoofSegmentNode> | undefined)
       : undefined,
   )
-  const segment = useMemo<RoofSegmentNode | undefined>(
-    () =>
-      segmentStore
-        ? segmentOverrides
-          ? ({ ...segmentStore, ...segmentOverrides } as RoofSegmentNode)
-          : segmentStore
-        : undefined,
-    [segmentStore, segmentOverrides],
-  )
+  const segment: RoofSegmentNode | undefined = useLiveNode(segmentStore)
   const brushSegment = useMemo<RoofSegmentNode | undefined>(() => {
     if (!segmentStore) return undefined
     if (!segmentOverrides) return segmentStore

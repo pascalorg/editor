@@ -1,8 +1,13 @@
-import { type AnyNode, getScaledDimensions, type ItemNode as ItemNodeType } from '@pascal-app/core'
+import {
+  type AnyNode,
+  getScaledDimensions,
+  type ItemNode as ItemNodeType,
+  itemSurfacePose,
+} from '@pascal-app/core'
 import { itemFrame } from '@pascal-app/core/procedural-items'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
-import { itemMechanism } from '../shared/item-interactions'
+import { itemLighting, itemMechanism } from '../shared/item-interactions'
 import { itemBatchable } from '../shared/node-batch/batchable'
 import { authoredItemFaceHost } from './authored-face-host'
 import { buildItemFloorplan } from './floorplan'
@@ -26,6 +31,8 @@ export const itemRenderDefinition: NodeRenderDefinition<typeof ItemNode> & { kin
   schemaVersion: FAMILY_VERSIONS['item'],
   schema: ItemNode,
   frame: itemFrame,
+
+  surfacePose: itemSurfacePose,
   category: 'furnish',
   surfaceRole: 'furnishing',
   // Defaults shape is cast: the schema requires a fully-typed `asset`
@@ -47,7 +54,7 @@ export const itemRenderDefinition: NodeRenderDefinition<typeof ItemNode> & { kin
         category: 'misc',
         name: 'Item',
         thumbnail: '',
-        src: 'asset:placeholder',
+        src: 'asset://placeholder',
         dimensions: [1, 1, 1],
         source: 'library',
       },
@@ -57,6 +64,8 @@ export const itemRenderDefinition: NodeRenderDefinition<typeof ItemNode> & { kin
     revealOnEdit: ['scale'],
     batchable: itemBatchable,
     selectable: { hitVolume: 'bbox' },
+    movable: { axes: ['x', 'y', 'z'], gridSnap: true },
+    rotatable: { axes: ['y'] },
     // Authored objects host ceiling items on their undersides; catalog items do not.
     faceHost: authoredItemFaceHost,
     surfaces: {
@@ -70,6 +79,7 @@ export const itemRenderDefinition: NodeRenderDefinition<typeof ItemNode> & { kin
     duplicable: { subtree: 'with-children' },
     deletable: true,
     mechanism: itemMechanism,
+    lighting: itemLighting,
     // Items participate in compositions — e.g. "table-with-plants",
     // "shelf-with-books-on-top" — so they're presettable in their own
     // right (and as descendants of presettable parents). The GLB-kind

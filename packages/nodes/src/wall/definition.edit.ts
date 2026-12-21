@@ -60,6 +60,7 @@ const whenWallVariant = (variant: WallDrawVariant) => ({
 })
 
 export const wallEditContribution: NodeEditContribution<typeof WallNode> = {
+  drawingSnap: 'segment',
   snapProfile: 'structural',
   extensions: {
     [PANEL_MODEL_EXTENSION]: {
@@ -97,6 +98,7 @@ export const wallEditContribution: NodeEditContribution<typeof WallNode> = {
       },
     } satisfies DraftingSurfaceExtension,
     'pascal:editor/floorplan': {
+      data: { role: 'host' },
       tool: () => import('./floorplan-tool'),
       reshapeLayers: { split: () => import('./split-floorplan-layer') },
       contextualDimensions: buildWallContextualDimensions,

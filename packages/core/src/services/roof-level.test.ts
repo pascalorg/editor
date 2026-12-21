@@ -32,7 +32,6 @@ import {
 import { resolveRoofElevation } from '../systems/roof/roof-elevation'
 import {
   coveredStoreyId,
-  isFoundationSupportLevel,
   isRoofLevel,
   liftRoofLevels,
   planRoofLevel,
@@ -298,124 +297,15 @@ describe('roofsOver', () => {
     )
   })
 
-  test('a low porch covers ground above a support or imported foundation, unless it is a basement', () => {
-    for (const [metadata, foundation, expected] of [
-      [{ role: 'support' }, 'basement', 'level_1'],
-      [{ homeDesigner: 'foundation' }, 'crawlspace', 'level_1'],
-      [{ homeDesigner: 'foundation' }, 'basement', 'level_g'],
+  test('a porch skips support levels and can cover an occupied basement', () => {
+    for (const [metadata, expected] of [
+      [{ role: 'support' }, 'level_1'],
+      [{}, 'level_g'],
     ] as const) {
       const nodes = wingHouse([['roof_porch', 'level_1', 9, 0.1532, 6]])
       nodes.level_g = { ...(nodes.level_g as LevelNode), metadata }
-      nodes.building_h = {
-        ...(nodes.building_h as BuildingNode),
-        metadata: { foundation: { type: foundation } },
-      }
       expect(coveredStoreyId(nodes, nodes.roof_porch as RoofNode)).toBe(expected)
     }
-
-    // Real Home Designer scenes leave foundation metadata null and publish the real type on
-    // home-designer:project (while building.metadata.foundation.type is 'raised' even for basements).
-    for (const [publishedType, buildingType, expected] of [
-      ['slab', 'slab', 'level_1'],
-      ['raised', 'raised', 'level_1'],
-      ['basement', 'raised', 'level_g'],
-    ] as const) {
-      const nodes = wingHouse([['roof_porch', 'level_1', 9, 0.1532, 6]])
-      nodes.level_g = { ...(nodes.level_g as LevelNode), metadata: {} }
-      nodes.building_h = {
-        ...(nodes.building_h as BuildingNode),
-        metadata: { foundation: { type: buildingType } },
-      }
-      nodes.hdproject_1 = {
-        id: 'hdproject_1',
-        type: 'home-designer:project',
-        settings: {
-          foundation: {
-            type: publishedType,
-            published: {
-              building_h: {
-                type: publishedType,
-                floor: buildingType,
-                groundLevelId: 'level_1',
-                foundationLevelId: 'level_g',
-              },
-            },
-          },
-        },
-      } as unknown as AnyNode
-      nodes.hdseat_ground = {
-        id: 'hdseat_ground',
-        type: 'home-designer:foundation-seat',
-        parentId: 'level_1',
-        foundationLevelId: 'level_g',
-      } as unknown as AnyNode
-      expect(coveredStoreyId(nodes, nodes.roof_porch as RoofNode)).toBe(expected)
-    }
-
-    // Multi-building isolation: another building's project-wide settings.foundation.type does not
-    // override Building B's own basement metadata when Building B has no published entry.
-    const multi = wingHouse([['roof_porch', 'level_1', 9, 0.1532, 6]])
-    multi.building_b = BuildingNode.parse({
-      id: 'building_b',
-      children: ['level_b_fnd', 'level_b_0'],
-      metadata: { foundation: { type: 'basement' } },
-    })
-    const bFoundation = LevelNode.parse({
-      id: 'level_b_fnd',
-      parentId: 'building_b',
-      level: -1,
-      metadata: { homeDesigner: 'foundation' },
-    })
-    multi.level_b_fnd = bFoundation
-    multi.level_b_0 = LevelNode.parse({ id: 'level_b_0', parentId: 'building_b', level: 0 })
-    multi.hdproject_1 = {
-      id: 'hdproject_1',
-      type: 'home-designer:project',
-      settings: {
-        foundation: {
-          type: 'slab',
-          published: {
-            building_h: {
-              type: 'slab',
-              foundationLevelId: 'level_g',
-            },
-          },
-        },
-      },
-    } as unknown as AnyNode
-    expect(isFoundationSupportLevel(multi, bFoundation)).toBe(false)
-  })
-
-  test('resolves array-shaped settings.foundation.published entries for raised and basement foundations', () => {
-    const raised = wingHouse([['roof_porch', 'level_1', 9, 0.1532, 6]])
-    raised.hdproject_1 = {
-      id: 'hdproject_1',
-      type: 'home-designer:project',
-      settings: {
-        foundation: {
-          published: [{ buildingId: 'building_h', foundationLevelId: 'level_g', type: 'raised' }],
-        },
-      },
-    } as unknown as AnyNode
-    expect(isFoundationSupportLevel(raised, raised.level_g as LevelNode)).toBe(true)
-    expect(coveredStoreyId(raised, raised.roof_porch as RoofNode)).toBe('level_1')
-
-    const basement = wingHouse([['roof_porch', 'level_1', 9, 0.1532, 6]])
-    basement.building_h = {
-      ...(basement.building_h as BuildingNode),
-      metadata: { foundation: { type: 'raised' } },
-    }
-    basement.hdproject_1 = {
-      id: 'hdproject_1',
-      type: 'home-designer:project',
-      settings: {
-        foundation: {
-          published: [{ buildingId: 'building_h', foundationLevelId: 'level_g', type: 'basement' }],
-        },
-      },
-    } as unknown as AnyNode
-    expect(isFoundationSupportLevel(basement, basement.level_g as LevelNode)).toBe(false)
-    expect(coveredStoreyId(basement, basement.roof_porch as RoofNode)).toBe('level_g')
   })
 
   // A porch roof drawn by hand stands on the upper storey, by the rule, at its floor: it covered

@@ -26,6 +26,8 @@ import type { AnyNode, AnyNodeId } from '../schema/types'
 import { migrateElementShape } from '../utils/element-shape-migration'
 import { migrateFloorPlates, migrateSlabSlots } from '../utils/floor-plate-migration'
 import { healSceneNodes } from '../utils/heal-scene-graph'
+import { migrateItemAmbientSound } from '../utils/item-ambient-sound-migration'
+import { sanitizeItemAssetUrls } from '../utils/item-asset-urls'
 import {
   legacySpecToMaterialRef,
   migrateSingleMaterialSlots,
@@ -602,7 +604,9 @@ export function* migrateLegacyNodes(nodes: Record<string, any>): Generator<
     if (nextId !== id) {
       delete patchedNodes[id]
     }
-    patchedNodes[nextId] = migrateBlockHostedItem(nextNode)
+    patchedNodes[nextId] = migrateItemAmbientSound(
+      sanitizeItemAssetUrls(migrateBlockHostedItem(nextNode)),
+    )
   }
 
   // Pass 1: all node types except elevator.

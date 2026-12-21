@@ -29,6 +29,7 @@ import { paint } from './paint'
 import { placeInRoom } from './place-in-room'
 import { placeItems } from './place-items'
 import { addPlanting } from './planting'
+import { reviewOpenings } from './review-openings'
 import { addRock } from './rock'
 import { ROOM_OPERATIONS } from './room-structure'
 import { searchAssets } from './search-assets'
@@ -115,6 +116,7 @@ export * from './search-materials'
 export * from './site'
 export * from './site-works'
 export * from './slab-surface-script'
+export * from './spawn'
 export * from './stairs'
 export * from './tree'
 export * from './types'
@@ -162,6 +164,7 @@ const SINGLE_OPERATIONS = {
   move_node: moveNode,
   duplicate_node: duplicateNode,
   find_by_type: findByType,
+  review_openings: reviewOpenings,
   create_room: createRoom,
   furnish_room: gatedByBrief('furnish_room', furnishRoom),
   paint,
@@ -214,6 +217,7 @@ export {
   createFetchAssetViewIO,
   readGlbSurfaces,
 } from './asset-views'
+export { addLiquidLineBeside, offsetPathHorizontal } from './liquid-line'
 export { type PhotoFacePlan, planPhotoElevation } from './photo-elevation'
 export { recordMade } from './record-made'
 export {

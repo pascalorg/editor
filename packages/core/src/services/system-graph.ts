@@ -1,12 +1,13 @@
 import { type NodePort, nodeRegistry } from '../registry'
 import type { AnyNode, AnyNodeId, BuildingNode } from '../schema'
+import { linkPorts, linksOf, portLinkIndex } from './port-links'
+import { portDistributionRole } from './ports'
 import { getLevelElevations } from './storey'
 
 /**
  * The "System" primitive: connected components over the port graph.
  *
- * Two nodes are joined when a port of one coincides in space with a port
- * of the other — the same mated-joint relationship `port-connectivity`
+ * Two nodes are joined by matching stored linked halves — the same mated-joint relationship `port-connectivity`
  * uses for drag propagation, read here at whole-scene scope. A component
  * is one distribution system: a furnace, its trunk, the tees, branches,
  * and registers hanging off it.
@@ -18,7 +19,6 @@ import { getLevelElevations } from './storey'
 
 /** Distance (meters) under which two ports count as the same joint —
  *  matches port-connectivity's tolerance for hand-placed joints. */
-const COINCIDENT_EPS_M = 0.05
 
 export type SystemSummary = {
   /** Every node in this connected component. */
@@ -49,7 +49,7 @@ export function collectSystemPorts(nodes: Readonly<Record<AnyNodeId, AnyNode>>):
   const result: SystemPort[] = []
   for (const node of Object.values(nodes)) {
     if (!node) continue
-    const ports = nodeRegistry.get(node.type)?.ports?.(node)
+    const ports = linkPorts(node)
     if (!ports) continue
     for (const port of ports) {
       const [x, y, z] = distributionPointToWorld(node, port.position, nodes)
@@ -132,32 +132,20 @@ function pathLength(path: ReadonlyArray<readonly [number, number, number]>): num
  * without `def.ports` don't participate at all.
  */
 export function buildPortComponents(nodes: Readonly<Record<AnyNodeId, AnyNode>>): AnyNodeId[][] {
-  const ports = collectSystemPorts(nodes)
+  const participants = Object.values(nodes).filter((node) => (linkPorts(node)?.length ?? 0) > 0)
+  const matches = portLinkIndex(participants)
   const components = new Components()
-  const epsSq = COINCIDENT_EPS_M * COINCIDENT_EPS_M
-
-  for (let i = 0; i < ports.length; i++) {
-    const a = ports[i]!
-    for (let j = i + 1; j < ports.length; j++) {
-      const b = ports[j]!
-      if (a.nodeId === b.nodeId) continue
-      if (a.system && b.system && a.system !== b.system) continue
-      const dx = a.x - b.x
-      const dy = a.y - b.y
-      const dz = a.z - b.z
-      if (dx * dx + dy * dy + dz * dz <= epsSq) components.union(a.nodeId, b.nodeId)
+  for (const node of participants)
+    for (const link of linksOf(node)) {
+      if (link.mode === 'linked' && matches(node, link))
+        components.union(node.id, link.target as AnyNodeId)
     }
-  }
-
   const grouped = new Map<AnyNodeId, AnyNodeId[]>()
-  const seen = new Set<AnyNodeId>()
-  for (const port of ports) {
-    if (seen.has(port.nodeId)) continue
-    seen.add(port.nodeId)
-    const root = components.find(port.nodeId)
+  for (const node of participants) {
+    const root = components.find(node.id)
     const group = grouped.get(root)
-    if (group) group.push(port.nodeId)
-    else grouped.set(root, [port.nodeId])
+    if (group) group.push(node.id)
+    else grouped.set(root, [node.id])
   }
   return [...grouped.values()]
 }
@@ -176,7 +164,7 @@ function summarize(
   for (const id of nodeIds) {
     const node = nodes[id]
     if (!node) continue
-    const role = nodeRegistry.get(node.type)?.distributionRole
+    const role = portDistributionRole(node) ?? nodeRegistry.get(node.type)?.distributionRole
     const fields = node as {
       path?: ReadonlyArray<readonly [number, number, number]>
       system?: string
@@ -222,7 +210,7 @@ export function summarizeSystemFor(
 ): SystemSummary | null {
   const node = nodes[nodeId]
   if (!node) return null
-  const ports = nodeRegistry.get(node.type)?.ports?.(node)
+  const ports = linkPorts(node)
   if (!ports || ports.length === 0) return null
   for (const component of buildPortComponents(nodes)) {
     if (component.includes(nodeId)) return summarize(component, nodes)

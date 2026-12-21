@@ -1,4 +1,6 @@
+import { applySceneChanges } from '../agent-operations/apply-changes'
 import { boundaries, roomFace } from '../commands/structure/shared'
+import { queryNodes } from '../runtime/node-queries'
 import type {
   AnyNode,
   AnyNodeId,
@@ -10,7 +12,7 @@ import type {
   ZoneNode,
 } from '../schema'
 import { DEFAULT_SLAB_ELEVATION } from '../schema/nodes/slab'
-import { coveredStoreyId, servesAsRoofLevel } from '../services/roof-level'
+import { coveredStoreyId } from '../services/roof-level'
 import {
   findLevelBelowId,
   getLevelElevations,
@@ -28,6 +30,7 @@ import {
 import {
   changedLevelConstructionDisplacements,
   footprintStackChanges,
+  isMeaningfulFloorFootprint,
 } from './floor-foundation-stack'
 import { floorRoomFaces } from './floor-room-faces'
 import { getOpeningFloorTarget, wallSupportForNodes } from './opening-floor-datum'
@@ -147,6 +150,58 @@ function normalizeBasePlateIntent(
   })
 }
 
+function basePlateMove(nodes: Readonly<Record<string, AnyNode>>, { id, data }: Update) {
+  const plate = nodes[id]
+  if (
+    plate?.type !== 'slab' ||
+    plate.plateRole !== 'base' ||
+    (!Object.hasOwn(data, 'floorHeight') && !Object.hasOwn(data, 'elevation'))
+  )
+    return null
+  const patch = data as Partial<SlabNode>
+  const delta =
+    (patch.elevation ?? patch.floorHeight ?? automaticFloorHeight(nodes, plate)) -
+    (plate.floorHeight ?? plate.elevation)
+  return { plate, delta }
+}
+
+/**
+ * Plan the stack, roof and ceiling moves together, against the same set of
+ * surviving supports. Apply topology edits first, leaving the original plate
+ * heights in place so the stack computes their displacement exactly once.
+ */
+function floorConstructionPlan(
+  nodes: Readonly<Record<string, AnyNode>>,
+  updates: readonly Update[],
+  created: readonly AnyNode[],
+  deleted: readonly string[],
+) {
+  const intent = normalizeBasePlateIntent(nodes, updates)
+  let supports = nodes
+  if (intent.some((update) => basePlateMove(nodes, update)?.delta)) {
+    supports = applySceneChanges(nodes, {
+      update: intent.map((update) => {
+        const move = basePlateMove(nodes, update)
+        if (!move) return update
+        return {
+          id: update.id,
+          data: {
+            ...update.data,
+            floorHeight: move.plate.floorHeight,
+            elevation: move.plate.elevation,
+          },
+        }
+      }),
+      create: created.map((node) => ({ node })),
+      delete: [...deleted],
+    })
+  }
+  const stack = footprintStackChanges(supports, intent)
+  const constructionUpdates = [...intent, ...stack.updates]
+  const shared = movedRoofAndCeilingPlans(supports, constructionUpdates)
+  return { constructionUpdates, conflicts: stack.conflicts, ...shared }
+}
+
 function movedRoofAndCeilingPlans(
   nodes: Readonly<Record<string, AnyNode>>,
   constructionUpdates: readonly Update[],
@@ -154,98 +209,58 @@ function movedRoofAndCeilingPlans(
   roofs: Map<string, { node: RoofNode; plateIds: string[]; deltas: number[] }>
   ceilings: Map<string, { node: CeilingNode; plateIds: string[]; deltas: number[] }>
 } {
-  const plateDeltas = new Map<string, { plate: SlabNode; delta: number }>()
-  for (const update of constructionUpdates) {
-    const plate = nodes[update.id]
-    if (
-      plate?.type !== 'slab' ||
-      plate.plateRole !== 'base' ||
-      (!Object.hasOwn(update.data, 'floorHeight') && !Object.hasOwn(update.data, 'elevation'))
-    )
-      continue
-    const patch = update.data as Partial<SlabNode>
-    const delta =
-      (patch.elevation ?? patch.floorHeight ?? automaticFloorHeight(nodes, plate)) -
-      (plate.floorHeight ?? plate.elevation)
-    plateDeltas.set(plate.id, { plate, delta })
-  }
-  const movedPlateIds = new Set<string>()
-  const movedLevels = new Set<string>()
-  for (const { plate, delta } of plateDeltas.values()) {
-    if (Math.abs(delta) < 1e-6) continue
-    movedPlateIds.add(plate.id)
-    if (plate.parentId) movedLevels.add(plate.parentId)
-  }
   const roofs = new Map<string, { node: RoofNode; plateIds: string[]; deltas: number[] }>()
   const ceilings = new Map<string, { node: CeilingNode; plateIds: string[]; deltas: number[] }>()
-  if (movedPlateIds.size === 0) {
-    return { roofs, ceilings }
+  const plateDeltas = new Map<string, number>()
+  for (const update of constructionUpdates) {
+    const move = basePlateMove(nodes, update)
+    if (move && Math.abs(move.delta) >= 1e-6) plateDeltas.set(move.plate.id, move.delta)
   }
-  // A roof on a separate level may inherit part of the floor move through the level stack.
-  let beforeElevations: ReturnType<typeof getLevelElevations> | undefined
-  let afterElevations: ReturnType<typeof getLevelElevations> | undefined
-  const levelShift = (levelId: string) => {
-    if (!beforeElevations || !afterElevations) {
-      beforeElevations = getLevelElevations(nodes)
-      const after = { ...nodes }
-      for (const { id, data } of constructionUpdates)
-        if (after[id]) after[id] = { ...after[id], ...data } as AnyNode
-      afterElevations = getLevelElevations(after)
-    }
-    return (afterElevations.get(levelId)?.baseY ?? 0) - (beforeElevations.get(levelId)?.baseY ?? 0)
+  if (!plateDeltas.size) return { roofs, ceilings }
+
+  // The roof holder and the storey it covers can move independently. Even an
+  // unchanged plate may rise with its storey or need to offset a moving holder.
+  const before = getLevelElevations(nodes)
+  const after = { ...nodes }
+  for (const { id, data } of constructionUpdates) {
+    if (after[id]) after[id] = { ...after[id], ...data } as AnyNode
   }
-  // Evaluate both moved and stationary base plates on affected levels so a shared roof or ceiling
-  // spanning a moved plate and an unmoved plate detects the height mismatch.
-  const orderedPlates = Object.values(nodes)
-    .filter(
-      (node): node is SlabNode =>
-        node.type === 'slab' &&
-        node.plateRole === 'base' &&
-        !!node.parentId &&
-        movedLevels.has(node.parentId),
-    )
-    .sort((a, b) => a.id.localeCompare(b.id))
-    .map((plate) => ({ plate, delta: plateDeltas.get(plate.id)?.delta ?? 0 }))
-  const orderedNodes = Object.values(nodes).sort((a, b) => a.id.localeCompare(b.id))
-  for (const { plate, delta } of orderedPlates) {
-    for (const node of orderedNodes) {
-      const holder = node.parentId ? nodes[node.parentId] : undefined
-      if (
-        node.type === 'roof' &&
-        (!node.support || node.support.kind === 'level') &&
-        (node.parentId === plate.parentId ||
-          (holder?.type === 'level' &&
-            servesAsRoofLevel(nodes, holder) &&
-            coveredStoreyId(nodes, node) === plate.parentId)) &&
-        footprintSupportsNode(plate, node, nodes)
-      ) {
-        const roofDelta =
-          node.parentId === plate.parentId
-            ? delta
-            : delta + levelShift(plate.parentId!) - levelShift(node.parentId!)
-        const entry = roofs.get(node.id) ?? { node, plateIds: [], deltas: [] }
-        entry.plateIds.push(plate.id)
-        entry.deltas.push(roofDelta)
-        roofs.set(node.id, entry)
-      }
-      if (
-        node.type === 'ceiling' &&
-        node.parentId === plate.parentId &&
-        node.height !== undefined &&
-        footprintSupportsNode(plate, node, nodes)
-      ) {
-        const entry = ceilings.get(node.id) ?? { node, plateIds: [], deltas: [] }
-        entry.plateIds.push(plate.id)
-        entry.deltas.push(delta)
-        ceilings.set(node.id, entry)
-      }
-    }
+  const next = getLevelElevations(after)
+  const shift = (id: string) => (next.get(id)?.baseY ?? 0) - (before.get(id)?.baseY ?? 0)
+  const plates = new Map<string, SlabNode[]>()
+  for (const plate of queryNodes<SlabNode>(after, { type: 'slab' })) {
+    if (plate.plateRole !== 'base' || !plate.parentId) continue
+    const group = plates.get(plate.parentId) ?? []
+    group.push(plate)
+    plates.set(plate.parentId, group)
   }
-  for (const [id, entry] of roofs) {
-    if (!entry.plateIds.some((plateId) => movedPlateIds.has(plateId))) roofs.delete(id)
-  }
-  for (const [id, entry] of ceilings) {
-    if (!entry.plateIds.some((plateId) => movedPlateIds.has(plateId))) ceilings.delete(id)
+  const byId = (a: AnyNode, b: AnyNode) => a.id.localeCompare(b.id)
+  for (const group of plates.values()) group.sort(byId)
+  for (const node of [
+    ...queryNodes<RoofNode | CeilingNode>(after, { type: ['roof', 'ceiling'] }),
+  ].sort(byId)) {
+    if (!node.parentId) continue
+    const isRoof = node.type === 'roof'
+    if (isRoof ? node.support && node.support.kind !== 'level' : node.height === undefined) continue
+    const owner = isRoof ? coveredStoreyId(after, node) : node.parentId
+    if (!owner) continue
+    const group = plates.get(owner)
+    if (!group) continue
+    const relativeShift = shift(owner) - shift(node.parentId)
+    if (Math.abs(relativeShift) < 1e-6 && !group.some((plate) => plateDeltas.has(plate.id)))
+      continue
+
+    // Include stationary plates in the conflict check for a shared roof.
+    const overlaps = group.filter((plate) => footprintSupportsNode(plate, node, after))
+    // Legacy scenes may have no room annotations. When rooms do exist,
+    // leftover slivers inside those footprints are not independent supports.
+    const occupied = overlaps.filter((plate) => isMeaningfulFloorFootprint(after, plate))
+    const supports = occupied.length ? occupied : overlaps
+    const deltas = supports.map((plate) => (plateDeltas.get(plate.id) ?? 0) + relativeShift)
+    if (!deltas.some((delta) => Math.abs(delta) >= 1e-6)) continue
+    const plateIds = supports.map((plate) => plate.id)
+    if (isRoof) roofs.set(node.id, { node, plateIds, deltas })
+    else ceilings.set(node.id, { node, plateIds, deltas })
   }
   return { roofs, ceilings }
 }
@@ -253,23 +268,20 @@ function movedRoofAndCeilingPlans(
 export function expandFloorIntentChanges(
   nodes: Readonly<Record<string, AnyNode>>,
   updates: readonly Update[],
+  created: readonly AnyNode[] = [],
+  deleted: readonly string[] = [],
 ): Update[] {
-  const intent = normalizeBasePlateIntent(nodes, updates)
-  const stack = footprintStackChanges(nodes, intent)
-  const constructionUpdates = [...intent, ...stack.updates]
-  const result = [...constructionUpdates]
+  const { constructionUpdates, roofs, ceilings } = floorConstructionPlan(
+    nodes,
+    updates,
+    created,
+    deleted,
+  )
+  const result = constructionUpdates.map((update) => ({ ...update }))
   for (const update of constructionUpdates) {
-    const plate = nodes[update.id]
-    if (
-      plate?.type !== 'slab' ||
-      plate.plateRole !== 'base' ||
-      (!Object.hasOwn(update.data, 'floorHeight') && !Object.hasOwn(update.data, 'elevation'))
-    )
-      continue
-    const patch = update.data as Partial<typeof plate>
-    const delta =
-      (patch.elevation ?? patch.floorHeight ?? automaticFloorHeight(nodes, plate)) -
-      (plate.floorHeight ?? plate.elevation)
+    const move = basePlateMove(nodes, update)
+    if (!move) continue
+    const { plate, delta } = move
     if (!delta) continue
     for (const zone of Object.values(nodes)) {
       if (
@@ -299,7 +311,6 @@ export function expandFloorIntentChanges(
       else result.push(translated)
     }
   }
-  const { roofs, ceilings } = movedRoofAndCeilingPlans(nodes, constructionUpdates)
   for (const { node, deltas } of roofs.values()) {
     const roofDelta = Math.max(...deltas)
     if (Math.abs(roofDelta) < 1e-6) continue
@@ -333,8 +344,8 @@ export function floorIntentConflicts(
   created: readonly AnyNode[] = [],
   deleted: readonly string[] = [],
 ) {
-  const stack = footprintStackChanges(nodes, updates)
-  if (stack.conflicts.length) return stack.conflicts
+  const sharedPlans = floorConstructionPlan(nodes, updates, created, deleted)
+  if (sharedPlans.conflicts.length) return sharedPlans.conflicts
   const groundOnly: RoomFloorConflict[] = updates.flatMap(({ id, data }) => {
     const plate = nodes[id]
     if (plate?.type !== 'slab' || plate.plateRole !== 'base') return []
@@ -352,9 +363,37 @@ export function floorIntentConflicts(
     return []
   })
   if (groundOnly.length) return groundOnly
-  const intent = normalizeBasePlateIntent(nodes, updates)
-  const intentStack = footprintStackChanges(nodes, intent)
-  const sharedPlans = movedRoofAndCeilingPlans(nodes, [...intent, ...intentStack.updates])
+  // The edit as an overlay of the ids it touches: reading the whole scene is left to an edit that
+  // reaches a level (below), so an unrelated edit reads only what it names.
+  const overlay = new Map<string, AnyNode | undefined>()
+  const at = (id: string) => (overlay.has(id) ? overlay.get(id) : nodes[id])
+  const normalized = updates.map((update) => {
+    const { id, data } = update
+    const node = at(id)
+    if (!node) return update
+    const plate = { ...node, ...data } as AnyNode
+    if (
+      plate.type === 'slab' &&
+      plate.plateRole === 'base' &&
+      Object.hasOwn(data, 'floorHeight') &&
+      !Object.hasOwn(data, 'elevation')
+    ) {
+      const elevation = plate.floorHeight ?? automaticFloorHeight(nodes, plate)
+      overlay.set(id, { ...plate, elevation })
+      return { id, data: { ...data, elevation } }
+    }
+    overlay.set(id, plate)
+    return update
+  })
+  for (const node of created) overlay.set(node.id, node)
+  for (const id of deleted) overlay.set(id, undefined)
+  let whole: Record<string, AnyNode> | undefined
+  const draft = () =>
+    (whole ??= applySceneChanges(nodes, {
+      update: normalized,
+      create: created.map((node) => ({ node })),
+      delete: [...deleted],
+    }))
   const sharedConflicts: RoomFloorConflict[] = []
   for (const { node, plateIds, deltas } of sharedPlans.roofs.values()) {
     if (Math.max(...deltas) - Math.min(...deltas) > 1e-6) {
@@ -363,7 +402,7 @@ export function floorIntentConflicts(
         severity: 'error',
         nodeIds: [node.id, ...plateIds],
         message:
-          'The roof sits over floors moving by different heights; move them by the same amount.',
+          'The roof sits over floors moving by different heights. Move them by the same amount.',
       })
     }
   }
@@ -374,51 +413,11 @@ export function floorIntentConflicts(
         severity: 'error',
         nodeIds: [node.id, ...plateIds],
         message:
-          'The ceiling sits over floors moving by different heights; move them by the same amount.',
+          'The ceiling sits over floors moving by different heights. Move them by the same amount.',
       })
     }
   }
   if (sharedConflicts.length) return sharedConflicts
-  // The edit as an overlay of the ids it touches: reading the whole scene is left to an edit that
-  // reaches a level (below), so an unrelated edit reads only what it names.
-  const overlay = new Map<string, AnyNode | undefined>()
-  const at = (id: string) => (overlay.has(id) ? overlay.get(id) : nodes[id])
-  for (const id of deleted) overlay.set(id, undefined)
-  for (const node of created) overlay.set(node.id, node)
-  for (const { id, data } of updates) {
-    const node = at(id)
-    if (node) overlay.set(id, { ...node, ...data } as AnyNode)
-  }
-  for (const node of created) {
-    const parent = node.parentId ? at(node.parentId) : undefined
-    if (parent && 'children' in parent)
-      overlay.set(parent.id, {
-        ...parent,
-        children: [...new Set([...parent.children, node.id])],
-      } as AnyNode)
-  }
-  for (const { id, data } of updates) {
-    const plate = at(id)
-    if (
-      plate?.type === 'slab' &&
-      plate.plateRole === 'base' &&
-      Object.hasOwn(data, 'floorHeight') &&
-      !Object.hasOwn(data, 'elevation')
-    )
-      overlay.set(id, {
-        ...plate,
-        elevation: plate.floorHeight ?? automaticFloorHeight(nodes, plate),
-      })
-  }
-  let whole: Record<string, AnyNode> | undefined
-  const draft = () => {
-    if (whole) return whole
-    whole = { ...nodes }
-    for (const [id, node] of overlay)
-      if (node) whole[id] = node
-      else delete whole[id]
-    return whole
-  }
   // Only slabs displace a level's construction.
   const changedDisplacements = [...overlay].some(
     ([id, node]) => node?.type === 'slab' || nodes[id]?.type === 'slab',
@@ -446,7 +445,10 @@ export function floorIntentConflicts(
     )
   ) {
     const translated = new Map(
-      expandFloorIntentChanges(nodes, baseHeightChanges).map((update) => [update.id, update.data]),
+      expandFloorIntentChanges(nodes, baseHeightChanges, created, deleted).map((update) => [
+        update.id,
+        update.data,
+      ]),
     )
     if (
       updates.every(({ id, data }) =>

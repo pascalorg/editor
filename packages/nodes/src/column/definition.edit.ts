@@ -1,15 +1,16 @@
-import type { ColumnNode as ColumnNodeType, HandleDescriptor } from '@pascal-app/core'
+import type {
+  ColumnNode as ColumnNodeType,
+  CanonicalHandleDescriptor as HandleDescriptor,
+} from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
 import { withHostedChildren } from '../shared/hosted-resize'
 import { rebuildScriptedSize } from '../shared/scripted-opening-handles'
-import { columnFootprintHalf } from './bounds'
 import { columnEditPatch, isManagedColumn } from './edit-policy'
-import { columnResizeAffordance, columnRotateAffordance } from './floorplan-affordances'
-import { columnFloorplanMoveTarget } from './floorplan-move'
 import { columnHostedPolicy } from './hosted-resize'
 import { columnPaint } from './paint'
 import { columnParametrics } from './parametrics'
 import { columnPlaceOption, postBaseOption } from './post-options'
+import { electedPostFoot, framingPostAt, framingPostToolChoices } from './post-placement'
 import type { ColumnNode } from './schema'
 
 const ROUND_CROSS_SECTIONS = new Set<ColumnNodeType['crossSection']>([
@@ -33,8 +34,6 @@ const ROTATE_CORNER_OFFSET = 0.32
 
 const ROTATE_RING_OFFSET = 0.04
 
-const MOVE_FRONT_OFFSET = 0.35
-
 const MIN_COLUMN_HEIGHT = 0.2
 
 const MIN_COLUMN_WIDTH = 0.1
@@ -51,7 +50,7 @@ const MIN_BRACE_TOP_SPREAD = 0
 
 function columnHeightHandle(): HandleDescriptor<ColumnNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     min: MIN_COLUMN_HEIGHT,
@@ -65,7 +64,9 @@ function columnHeightHandle(): HandleDescriptor<ColumnNodeType> {
 
 function columnRadiusHandle(): HandleDescriptor<ColumnNodeType> {
   return {
-    kind: 'radial-resize',
+    kind: 'extent',
+    field: 'radius',
+    anchor: 'min',
     axis: 'x',
     min: MIN_COLUMN_RADIUS,
     currentValue: (n) => n.radius,
@@ -86,7 +87,7 @@ function columnRadiusHandle(): HandleDescriptor<ColumnNodeType> {
 
 function columnAxisHandle(axis: 'x' | 'z'): HandleDescriptor<ColumnNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis,
     anchor: 'center',
     min: axis === 'x' ? MIN_COLUMN_WIDTH : MIN_COLUMN_DEPTH,
@@ -108,7 +109,7 @@ function columnUniformHandle(): HandleDescriptor<ColumnNodeType> {
   // Square columns keep width === depth. We anchor the arrow on the +X
   // side and write BOTH fields from the same delta.
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'x',
     anchor: 'center',
     min: MIN_COLUMN_WIDTH,
@@ -127,7 +128,7 @@ function columnUniformHandle(): HandleDescriptor<ColumnNodeType> {
 // moving ±d. Defaults mirror the renderer fall-throughs.
 function columnBraceBottomSpreadHandle(): HandleDescriptor<ColumnNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'x',
     anchor: 'center',
     min: MIN_BRACE_BOTTOM_SPREAD,
@@ -151,7 +152,7 @@ function columnBraceBottomSpreadHandle(): HandleDescriptor<ColumnNodeType> {
 // "pinch" at the top; for y/v-frame and x-brace it's the wider opening.
 function columnBraceTopSpreadHandle(): HandleDescriptor<ColumnNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'x',
     anchor: 'center',
     min: MIN_BRACE_TOP_SPREAD,
@@ -168,7 +169,7 @@ function columnBraceTopSpreadHandle(): HandleDescriptor<ColumnNodeType> {
 
 function columnBraceHandle(axis: 'x' | 'z'): HandleDescriptor<ColumnNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis,
     anchor: 'center',
     min: MIN_BRACE_DIMENSION,
@@ -206,59 +207,6 @@ const STYLES_WITH_TOP_SPREAD = new Set<ColumnNodeType['supportStyle']>([
 // at the corner-diagonal radius on hover/drag. `apply` negates the
 // angular delta so dragging the cursor CCW around the column rotates
 // the column CCW (cursor atan2 ticks opposite-handed from three.js Ry).
-function columnRotateHandle(): HandleDescriptor<ColumnNodeType> {
-  return {
-    kind: 'arc-resize',
-    axis: 'angular',
-    shape: 'rotate',
-    apply: (initial, delta) => ({ rotation: (initial.rotation ?? 0) - delta }),
-    placement: {
-      // Offset along +Z only so the gizmo sticks out the front of the
-      // column rather than diagonally at the corner — keeps the rotate
-      // arrow from crowding the +X side handles (radius / axis / uniform)
-      // while still reading as attached to the column.
-      position: (n) => {
-        const { halfX, halfZ } = columnFootprintHalf(n)
-        const yMid = Math.max(n.height, MIN_COLUMN_HEIGHT) / 2
-        return [halfX, yMid, halfZ + ROTATE_CORNER_OFFSET]
-      },
-      // Fixed −45° tilt — leans the curve clockwise (as seen from above)
-      // toward the column's front face.
-      rotationY: () => -Math.PI / 4,
-    },
-    decoration: {
-      kind: 'ring',
-      radius: (n) => {
-        const { halfX, halfZ } = columnFootprintHalf(n)
-        return Math.hypot(halfX, halfZ) + ROTATE_RING_OFFSET
-      },
-      y: (n) => Math.max(n.height, MIN_COLUMN_HEIGHT) / 2,
-    },
-  }
-}
-
-function columnMoveHandle(): HandleDescriptor<ColumnNodeType> {
-  return {
-    kind: 'translate',
-    placement: {
-      // Low to the floor at the front edge (matches the item move grip) so it
-      // reads as a floor-move grip and stays clear of the body resize / rotate
-      // handles that sit at mid-height.
-      position: (n) => {
-        const { halfZ } = columnFootprintHalf(n)
-        return [0, 0.02, halfZ + MOVE_FRONT_OFFSET]
-      },
-    },
-    apply: (_n, pos) => ({ position: [pos[0], pos[1], pos[2]] }),
-    snapExtents: (n) => {
-      const { halfX, halfZ } = columnFootprintHalf(n)
-      const dimX = Math.max(halfX * 2, MIN_COLUMN_WIDTH)
-      const dimZ = Math.max(halfZ * 2, MIN_COLUMN_DEPTH)
-      const swap = Math.abs(Math.sin(n.rotation ?? 0)) > 0.9
-      return [swap ? dimZ : dimX, swap ? dimX : dimZ]
-    },
-  }
-}
 
 function columnHandles(node: ColumnNodeType): HandleDescriptor<ColumnNodeType>[] {
   if (node.source) {
@@ -273,8 +221,6 @@ function columnHandles(node: ColumnNodeType): HandleDescriptor<ColumnNodeType>[]
         commit: (initial: ColumnNodeType, patch: Partial<ColumnNodeType>) =>
           rebuildScriptedSize(initial, patch),
       })),
-      columnRotateHandle(),
-      columnMoveHandle(),
     ]
   }
   // 1. Height (universal).
@@ -305,12 +251,27 @@ function columnHandles(node: ColumnNodeType): HandleDescriptor<ColumnNodeType>[]
   } else {
     handles.push(columnAxisHandle('x'), columnAxisHandle('z'))
   }
-  handles.push(columnRotateHandle())
-  if (!managedByLeanTo) handles.push(columnMoveHandle())
   return handles.map((handle) => withHostedChildren(handle, columnHostedPolicy))
 }
 
 export const columnEditContribution: NodeEditContribution<typeof ColumnNode> = {
+  drawingSnap: 'point',
+  placement: {
+    family: 'place-on-surface',
+    options: { surfaces: ['floor', 'item'], pose: 'vertical', parent: 'level', snapTo: ['axis'] },
+    create: (node, nodes) => {
+      const choices = framingPostToolChoices(node)
+      if (!choices || !node.parentId) return { node }
+      const { post } = framingPostAt({
+        nodes,
+        levelId: node.parentId,
+        point: [node.position[0], node.position[2]],
+        choices,
+        foot: electedPostFoot(nodes, node.parentId),
+      })
+      return { node: { ...node, height: post.height } }
+    },
+  },
   snapProfile: 'item',
   facingIndicator: true,
   capabilities: {
@@ -319,31 +280,7 @@ export const columnEditContribution: NodeEditContribution<typeof ColumnNode> = {
   parametrics: columnParametrics,
   handles: columnHandles,
   preview: () => import('./renderer').then(({ ColumnPreview }) => ({ default: ColumnPreview })),
-  // Registry-driven placement tool — renders a translucent `ColumnPreview`
-  // ghost at the cursor (mirroring the shelf build tool) instead of the
-  // bare sphere the legacy editor-side `ColumnTool` showed. `ToolManager`'s
-  // registry-first path mounts this and skips the legacy `<ColumnTool>`.
-  tool: () => import('./tool'),
   // One family with the Post tool: a column, or a framing post that stands up to the beam over it.
   toolOptions: [columnPlaceOption, postBaseOption],
-  toolHints: [
-    { key: 'Left click', label: 'Place column' },
-    { key: 'Esc', label: 'Cancel' },
-  ],
   floorplanDependsOnSiblings: true,
-  // 2D body move routes through this kind-specific target so the column
-  // aligns by its footprint *edges* (and snaps flush to wall faces) instead
-  // of the overlay's generic free-translate path, which aligned by bbox
-  // centre and gathered candidates from SVG bounding boxes only. Mirrors the
-  // shelf move target.
-  floorplanMoveTarget: columnFloorplanMoveTarget,
-  // 2D drag affordances — `column-resize` handles every dimension arrow
-  // the floor-plan builder emits per cross-section / support style (the
-  // payload's `dim` field discriminates radius / uniform / width / depth
-  // / brace-width / brace-depth / spreads). `column-rotate` powers the
-  // corner rotate-arrow.
-  floorplanAffordances: {
-    'column-resize': columnResizeAffordance,
-    'column-rotate': columnRotateAffordance,
-  },
 }

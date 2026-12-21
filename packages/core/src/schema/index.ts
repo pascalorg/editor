@@ -1,3 +1,7 @@
+export type {
+  AutoDownspoutPlacement,
+  AutomaticDownspoutInput,
+} from '../systems/roof/automatic-downspout'
 // Base
 
 export { ProceduralItemNode } from '../procedural-items/node'
@@ -16,6 +20,7 @@ export {
   ALLOWED_SCHEMES,
   type AllowedOriginIssue,
   AssetUrl,
+  allowedAssetUrl,
   allowedOriginsFrom,
   parseAllowedOrigins,
 } from './asset-url'
@@ -110,12 +115,6 @@ export {
   TextureWrapMode,
 } from './material'
 export {
-  type AutoDownspoutPlacement,
-  type AutomaticDownspoutInput,
-  planAutomaticDownspouts,
-  resolveAutomaticDownspoutLength,
-} from './nodes/automatic-downspout'
-export {
   BEAM_SIZE_PRESETS,
   BeamMaterial,
   BeamNode,
@@ -196,11 +195,23 @@ export {
   getCurtainWallConfig,
 } from './nodes/curtain-wall'
 export {
+  DoorFloorGuide,
   DoorHandleStyle,
+  DoorMounting,
   DoorNode,
+  DoorOperator,
   DoorSegment,
+  DoorSlidingStyle,
+  doorFloorGuide,
   doorHandleStyle,
+  doorMounting,
+  doorMountingOffset,
+  doorMountingOverlap,
+  doorOperator,
+  doorOperatorHeight,
+  doorSlidingStyle,
   FRENCH_DOOR_SEGMENTS,
+  isOutboardSlidingStyle,
   OpeningConstructionType,
   OpeningDimensionReference,
 } from './nodes/door'
@@ -291,6 +302,7 @@ export {
   type ImportedMeshPrimitive as ImportedMeshPrimitiveValue,
 } from './nodes/imported-mesh'
 export type {
+  AmbientSound,
   AnimationEffect,
   Asset,
   AssetInput,

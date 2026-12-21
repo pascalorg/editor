@@ -1,6 +1,7 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import { SurfaceBinding } from '../intent'
 import { MaterialSchema } from '../material'
 
 export const SkylightMaterialRole = z.enum(['frame', 'glass'])
@@ -159,6 +160,8 @@ export const SkylightNode = BaseNode.extend({
   glassMaterialPreset: z.string().optional(),
 
   roofSegmentId: z.string().optional(),
+  surfaceBinding: SurfaceBinding.optional(),
+  surfaceRotation: z.number().finite().optional(),
   position: z.tuple([z.number(), z.number(), z.number()]).default([0, 0, 0]),
   rotation: z.number().default(0),
 

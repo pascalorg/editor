@@ -221,7 +221,6 @@
       "Drag the area you want to capture",
       "Drone",
       "Esc to cancel",
-      "Field of view",
       "Format",
       "Lens",
       "Orbit",
@@ -327,7 +326,6 @@
       "Delete Selection",
       "Door Tool",
       "Exit unit focus",
-      "Export 3D Model (GLB)",
       "Export Scene (JSON)",
       "Focus unit: {?}",
       "Go to Level",
@@ -584,10 +582,6 @@
       "Export 3D print 3MF",
       "Export 3D print STL"
     ],
-    "packages/editor/src/components/ui/slider-demo.tsx": [
-      "Temperature",
-      "Temperature"
-    ],
     "packages/editor/src/lib/floor-region-session.ts": [
       "Pick a material first",
       "Pick a material first",
@@ -628,7 +622,6 @@
       "Invert selection",
       "LOOP CUT",
       "Loop Cut and Slide",
-      "Loop cut count",
       "Loop cut requires a connected ring of quad faces",
       "Merge vertices",
       "Mesh operations",
@@ -702,15 +695,6 @@
       "Create",
       "Extrusion height",
       "Extrusion height"
-    ],
-    "packages/nodes/src/spawn/panel.tsx": [
-      "Actions",
-      "Delete",
-      "Facing",
-      "Move",
-      "Position",
-      "Spawn Point",
-      "Yaw"
     ],
     "packages/nodes/src/wall/move-endpoint-tool.tsx": [
       "Alt to detach",

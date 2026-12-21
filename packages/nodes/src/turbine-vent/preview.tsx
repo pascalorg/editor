@@ -48,7 +48,7 @@ const TurbineVentPreview = ({ node, invalid }: { node: TurbineVentNode; invalid?
   )
 
   return (
-    <group rotation-y={node.rotation ?? 0}>
+    <group>
       <mesh
         geometry={geometry}
         material={material}

@@ -1,7 +1,7 @@
 import { levelBoundaries } from '../intent/graph'
 import { hasNodeQueries, queryNodes } from '../runtime/node-queries'
 import { editRecord, recordEdits } from '../runtime/record-edits'
-import type { AnyNode, AnyNodeId } from '../schema'
+import type { AnyNode, AnyNodeId, CeilingNode, SlabNode } from '../schema'
 import { earcut } from './earcut'
 import { floorFootprintSupportClass } from './floor-foundation-datum'
 import { createFloorOpeningIndex, openingsForSurface } from './floor-opening-intent'
@@ -376,13 +376,11 @@ export function reconcileSceneStructure({
       }
   }
   for (const levelId of levels) {
-    for (const surface of queryNodes(draft, { type: ['slab', 'ceiling'], parentId: levelId })) {
-      if (
-        (surface.type !== 'slab' && surface.type !== 'ceiling') ||
-        surface.boundary === 'auto' ||
-        surface.parentId !== levelId
-      )
-        continue
+    for (const surface of queryNodes<SlabNode | CeilingNode>(draft, {
+      type: ['slab', 'ceiling'],
+      parentId: levelId,
+    })) {
+      if (surface.boundary === 'auto') continue
       const desired = [...(legacyCutsBySurface.get(surface.id)?.values() ?? [])]
       if (surface.type === 'slab') {
         // Only cut material that remains after authored holes and the preceding openings.

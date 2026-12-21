@@ -78,6 +78,7 @@ import {
   snappingModesFor,
 } from '../lib/snapping-mode'
 import useInteractionScope from './use-interaction-scope'
+import { usePointAsk } from './use-point-ask'
 import {
   clampViewPaneRatio,
   DEFAULT_VIEW_LAYOUT,
@@ -1099,9 +1100,10 @@ function syncBrushModeScope(mode: Mode): void {
   // `isBrushMode` is the same set as the two branches above — kept as one
   // predicate so an added brush mode cannot be handled here and missed there.
   else {
-    scope.endIf((s) => s.kind === 'painting' || s.kind === 'sculpting')
+    scope.endIf((s) => s.kind === 'painting' || s.kind === 'sculpting' || s.kind === 'pointing')
     if (useEditor.getState().terrainSampling) useEditor.getState().setTerrainSampling(false)
   }
+  if (usePointAsk.getState().active) usePointAsk.getState().setActive(false)
   // Erasing and a refused-gesture notice end with the paint session, whatever left it.
   if (mode !== 'material-paint') endPaintSession()
   // Paint never starts empty-handed: with nothing chosen, the brush holds the

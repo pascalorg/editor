@@ -6,7 +6,7 @@ import { beamBox, buildBeamGeometry } from './geometry'
 
 const IN = 0.0254
 
-test('a beam is a selectable, duplicable, deletable structural kind drawn with its own tool', () => {
+test('a beam is a selectable, duplicable, deletable structural kind drawn with the path family', () => {
   expect(beamDefinition).toMatchObject({
     kind: 'beam',
     category: 'structure',
@@ -19,41 +19,27 @@ test('a beam is a selectable, duplicable, deletable structural kind drawn with i
     deletable: true,
     drawTool: true,
   })
-  expect(typeof beamDefinition.tool).toBe('function')
-  expect(Object.keys(beamDefinition.affordanceTools ?? {}).sort()).toEqual([
-    'move',
-    'move-endpoint',
-  ])
-  expect(Object.keys(beamDefinition.floorplanAffordances ?? {})).toEqual(['move-endpoint'])
+  expect(beamDefinition.placement?.family).toBe('draw-along-path')
+  expect(beamDefinition.tool).toBeUndefined()
+  expect(beamDefinition.affordanceTools).toBeUndefined()
+  expect(beamDefinition.floorplanAffordances).toBeUndefined()
   const defaults = beamDefinition.defaults()
   expect(defaults).toMatchObject({ plies: 1, material: 'sawn', placement: 'dropped' })
 })
 
-test('selected, it has a move arrow either side, a picker at each end and a top tracker', () => {
+test('endpoints are point handles and the top remains a structural extent', () => {
   const beam = createBeam({ start: [0, 0], end: [4, 0], preset: '6x8', topElevation: 2.4 })
+  const scene = createSceneApi(useScene)
   const handles =
     typeof beamDefinition.handles === 'function'
-      ? beamDefinition.handles(beam, createSceneApi(useScene))
-      : (beamDefinition.handles ?? [])
-  expect(handles.map((handle) => handle.kind)).toEqual([
-    'tap-action',
-    'tap-action',
-    'tap-action',
-    'tap-action',
-    'linear-resize',
-  ])
-  const sceneApi = createSceneApi(useScene)
-  const [side, , startPicker, , top] = handles
-  // the side arrow sits beside the beam at its mid-depth
-  const at = side!.placement.position(beam, sceneApi)
-  expect(at[1]).toBeCloseTo(2.4 - 3.75 * IN)
-  expect(Math.abs(at[2])).toBeGreaterThan(beam.width / 2)
-  // the end picker stands at the beam's underside at its start
-  expect(startPicker!.placement.position(beam, sceneApi)).toEqual([0, 2.4 - 7.5 * IN, 0])
-  // the top tracker writes the top it is dragged to
-  if (top?.kind !== 'linear-resize') throw new Error('the top handle resizes')
-  expect(top.currentValue(beam)).toBeCloseTo(2.4)
-  expect(top.apply(beam, 2.1, sceneApi)).toEqual({ topElevation: 2.1 } as Partial<BeamNode>)
+      ? beamDefinition.handles(beam, scene)
+      : beamDefinition.handles!
+  expect(handles.map((h) => h.kind)).toEqual(['point', 'point', 'extent'])
+  const [start, end, top] = handles
+  expect(start!.placement.position(beam, scene)).toEqual([0, 2.4, 0])
+  if (end?.kind !== 'point' || top?.kind !== 'extent') throw new Error('Expected point and extent')
+  expect(end.apply(beam, [5, 2.4, 1], scene)).toEqual({ end: [5, 1] })
+  expect(top.apply(beam, 2.1, scene)).toEqual({ topElevation: 2.1 } as Partial<BeamNode>)
 })
 
 test('the box sits along the centreline with its top where the beam resolves it', () => {

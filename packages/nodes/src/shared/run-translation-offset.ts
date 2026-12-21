@@ -13,10 +13,10 @@ import {
   planElbowRealign,
   profileDiameterIn,
 } from './auto-fitting'
+import { linkedScenePorts } from './linked-port'
 
 type Point = [number, number, number]
 
-const COINCIDENT_EPS_M = 0.05
 const MIN_CONNECTOR_M = 0.05
 
 export type RunTranslationOffsetPlan = {
@@ -24,13 +24,6 @@ export type RunTranslationOffsetPlan = {
   fittings: DuctFittingNode[]
   connectors: DuctSegmentNode[]
   updates: { id: AnyNodeId; data: Partial<AnyNode> }[]
-}
-
-function distSq(a: Point | readonly number[], b: Point | readonly number[]): number {
-  const dx = a[0]! - b[0]!
-  const dy = a[1]! - b[1]!
-  const dz = a[2]! - b[2]!
-  return dx * dx + dy * dy + dz * dz
 }
 
 function sub(a: Point, b: Point): Point {
@@ -109,7 +102,6 @@ export function planRunTranslationOffsets(args: {
 
   const leg = fittingLegLength(profileDiameterIn(profile))
   const minOffset = 2 * leg + MIN_CONNECTOR_M
-  const eps2 = COINCIDENT_EPS_M * COINCIDENT_EPS_M
   const ductPath = translatedPath.map((p) => [...p] as Point)
   const fittings: DuctFittingNode[] = []
   const connectors: DuctSegmentNode[] = []
@@ -123,11 +115,7 @@ export function planRunTranslationOffsets(args: {
     const offsetDir = unit(delta)
     if (!offsetDir || Math.hypot(delta[0], delta[1], delta[2]) < minOffset) continue
 
-    const partnerPort = scenePorts.find(
-      (sp) =>
-        distSq(sp.position, startEnd) <= eps2 &&
-        connections.some((conn) => conn.nodeId === sp.nodeId),
-    )
+    const partnerPort = linkedScenePorts(duct, endIdx === 0 ? 'start' : 'end', nodesById)[0]
     if (!partnerPort) continue
     const conn = connections.find((c) => c.nodeId === partnerPort.nodeId)
     if (!conn) continue
@@ -156,7 +144,7 @@ export function planRunTranslationOffsets(args: {
       ductPath[endIdx] = top.trimmedPortPoint
 
       const path = conn.startPath.map((p) => [...p] as Point)
-      const tip = path.findIndex((p) => distSq(p, startEnd) <= eps2)
+      const tip = partnerPort.id === 'start' ? 0 : path.length - 1
       if (tip !== -1) {
         path[tip] = bottom.trimmedPortPoint
         updates.push({ id: conn.nodeId, data: { path } as Partial<AnyNode> })

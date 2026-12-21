@@ -1,4 +1,4 @@
-import { Box3, Group, Matrix4, type Object3D } from 'three'
+import { Box3, type BufferGeometry, Group, Matrix4, type Object3D } from 'three'
 import { BATCHED_LAYER } from '../../lib/layers'
 import { SCENE_VISIBILITY_CHANGED } from '../../lib/scene-visibility'
 import type { RenderCompiler } from './render-compiler'
@@ -18,14 +18,29 @@ export function traverseCompiled(
   for (const child of root.children) traverseCompiled(child, visit, visitStandIn)
 }
 
+const _geometryBounds = new Box3()
+
 /**
- * `Box3.setFromObject` for scene-wide measurements: a stand-in is measured through its compiled
- * parts (the same boxes its proxies would give) instead of materializing a proxy per part.
+ * `Box3.setFromObject` for scene-wide measurements: every stand-in in the subtree (the root or a
+ * descendant, as under a building's group) is measured through its compiled parts (the same boxes
+ * its proxies would give) instead of materializing a proxy per part.
  */
 export function worldBounds(object: Object3D, target = new Box3()): Box3 {
-  if (!(object instanceof CompilerStandIn)) return target.setFromObject(object)
   target.makeEmpty()
-  object.compiler.forEachSource(object.nodeId, (source) => target.union(source.bounds))
+  traverseCompiled(
+    object,
+    (visited) => {
+      // As `Box3.expandByObject`: each object's world matrix from its parent's, never recursing.
+      visited.updateWorldMatrix(false, false)
+      const geometry = (visited as Object3D & { geometry?: BufferGeometry }).geometry
+      if (!geometry) return
+      if (!geometry.boundingBox) geometry.computeBoundingBox()
+      if (!geometry.boundingBox) return
+      target.union(_geometryBounds.copy(geometry.boundingBox).applyMatrix4(visited.matrixWorld))
+    },
+    (standIn) =>
+      standIn.compiler.forEachSource(standIn.nodeId, (source) => target.union(source.bounds)),
+  )
   return target
 }
 

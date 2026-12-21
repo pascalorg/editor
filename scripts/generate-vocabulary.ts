@@ -33,7 +33,7 @@ export function renderVocabulary(rows: readonly VocabularyRow[] = VOCABULARY): s
     'It counts distinct persisted node-reference paths across all kinds (shared paths count once),',
     'including historical node IDs in provenance. Scene-root collections and open metadata are',
     'not node schema fields. Unknown reference candidates require inventory classification.',
-    'referenceSpellings excludes canonical target fields owned by shared Reference / Binding schemas (including PlanBinding) and the top-level showOnLevels field using the shared ShowOnLevels schema by identity; copied shapes and every other node-id path count.',
+    'referenceSpellings excludes canonical target fields owned by shared Reference / Binding / SurfaceBinding / PortLink schemas (including PlanBinding), the canonical SurfaceBinding feature and the top-level showOnLevels field using the shared ShowOnLevels schema by identity; copied shapes and every other node-id path count.',
     '',
     'Both ratchets must equal vocabulary-ratchet.json: remove debt first, then lower the stored',
     'count to the measured value. Raising the baseline is not a way to accept new debt.',

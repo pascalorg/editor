@@ -6,11 +6,18 @@ import type {
   WallNode,
 } from '@pascal-app/core'
 import {
+  getDoorDepth,
   getDoorOpeningSize,
+  getDoorOperatorBox,
+  getSlidingLeaves,
   getWallBodyCenterOffset,
+  getWallThickness,
+  isOutboardSlidingStyle,
   openingHostFacing,
   readFloorplanContext,
   readFloorplanGeometryMetadata,
+  SLIDING_LEAF_DEPTH,
+  slidingTrackZ,
   withFloorplanGeometryMetadata,
 } from '@pascal-app/core'
 import { buildOpeningCasingPlan } from '../shared/opening-casing'
@@ -19,7 +26,7 @@ import {
   type OpeningFloorplanLevelData,
 } from '../shared/opening-documentation'
 import { buildOpeningPlacementDimensions } from '../shared/opening-placement-dimensions'
-import { resolveOpeningPlanPlane } from '../shared/opening-plane-offset'
+import { buildDetachedOpeningPlan, resolveOpeningPlanPlane } from '../shared/opening-plane-offset'
 
 /**
  * Stage C floor-plan builder for door. 1:1 visual port of the legacy
@@ -48,9 +55,8 @@ import { resolveOpeningPlanPlane } from '../shared/opening-plane-offset'
  *   5. Casing legs standing proud of each cased wall face beside the
  *      cutout (`buildOpeningCasingPlan`).
  *
- * Requires `ctx.parent` to be a wall (door.parentId is the wall it's
- * mounted on). Returns null when the parent isn't a wall (orphaned
- * doors during placement etc.).
+ * Uses the parent wall's frame, or a detached symbol at the cursor while
+ * placement has no host yet.
  *
  * Swing leaves include hinge / strike indicators and panic hardware
  * when present. Rounded and arched heads are shown as dashed overhead
@@ -58,7 +64,7 @@ import { resolveOpeningPlanPlane } from '../shared/opening-plane-offset'
  */
 export function buildDoorFloorplan(node: DoorNode, ctx: GeometryContext): FloorplanGeometry | null {
   const wall = ctx.parent as WallNode | null
-  if (wall?.type !== 'wall') return null
+  if (wall?.type !== 'wall') return buildDetachedOpeningPlan(node, ctx, buildDoorFloorplan)
 
   const [x1, z1] = wall.start
   const [x2, z2] = wall.end
@@ -357,6 +363,7 @@ export function buildDoorFloorplan(node: DoorNode, ctx: GeometryContext): Floorp
   const isDoubleLeaf = node.doorType === 'double' || node.doorType === 'french'
   const isFolding = node.doorType === 'folding'
   const isSliding = node.doorType === 'sliding'
+  const isOutboardSliding = isSliding && isOutboardSlidingStyle(node.slidingStyle)
   const isPocket = node.doorType === 'pocket'
   const isBarn = node.doorType === 'barn'
   const isGarageSectional = node.doorType === 'garage-sectional'
@@ -422,6 +429,112 @@ export function buildDoorFloorplan(node: DoorNode, ctx: GeometryContext): Floorp
       strokeLinejoin: 'round',
       vectorEffect: 'non-scaling-stroke',
     })
+  } else if (isOutboardSliding && width > 1e-3) {
+    // Automatic sliding door (single, bi-parting, telescopic): each leaf drawn closed on its own
+    // track line, in front of the frame on the door's front face as the 3D door has it, a dashed
+    // outline where it parks open behind the side panel, and an arrow per moving side. Static,
+    // whatever the open state.
+    const facing = openingHostFacing(node)
+    const leaves = getSlidingLeaves(node)
+    // The leaves follow the frame's real depth and the wall's faces, as the 3D door has them,
+    // even where the symbol draws a centred frame as deep as the wall.
+    const sliding = getDoorDepth(node, getWallThickness(wall))
+    const at = (along: number, across: number): FloorplanPoint => [
+      cx + dirX * along * facing + perpX * across * facing,
+      cz + dirZ * along * facing + perpZ * across * facing,
+    ]
+    const leafRect = (centre: number, halfLen: number, z: number): FloorplanPoint[] => [
+      at(centre - halfLen, z - SLIDING_LEAF_DEPTH / 2),
+      at(centre + halfLen, z - SLIDING_LEAF_DEPTH / 2),
+      at(centre + halfLen, z + SLIDING_LEAF_DEPTH / 2),
+      at(centre - halfLen, z + SLIDING_LEAF_DEPTH / 2),
+    ]
+    let front = 0
+    for (const leaf of leaves) {
+      const z = slidingTrackZ(node, leaf.track, sliding)
+      front = Math.max(front, z + SLIDING_LEAF_DEPTH / 2)
+      children.push({
+        kind: 'polygon',
+        points: leafRect(leaf.x + leaf.travel, leaf.width / 2, z),
+        fill: 'none',
+        stroke: accentColor,
+        strokeWidth: showSelectedChrome ? 1.4 : 1,
+        strokeDasharray: '5 4',
+        vectorEffect: 'non-scaling-stroke',
+        strokeLinejoin: 'round',
+      })
+      children.push({
+        kind: 'polygon',
+        points: leafRect(leaf.x, leaf.width / 2, z),
+        fill: fillColor,
+        stroke: accentColor,
+        strokeWidth: showSelectedChrome ? 2 : 1.4,
+        vectorEffect: 'non-scaling-stroke',
+        strokeLinejoin: 'round',
+      })
+    }
+    // The operator overhead, dashed as above the plan cut: an exposed box's outline, or the line
+    // of a flush operator's cover strip.
+    const operator = getDoorOperatorBox(node, sliding)
+    if (operator?.kind === 'exposed') {
+      front = Math.max(front, operator.front)
+      children.push({
+        kind: 'polygon',
+        points: [
+          at(operator.left, operator.back),
+          at(operator.right, operator.back),
+          at(operator.right, operator.front),
+          at(operator.left, operator.front),
+        ],
+        fill: 'none',
+        stroke: accentColor,
+        strokeWidth: showSelectedChrome ? 1.4 : 1,
+        strokeDasharray: '2 3',
+        vectorEffect: 'non-scaling-stroke',
+        strokeLinejoin: 'round',
+      })
+    } else if (operator) {
+      const [x1, y1] = at(operator.left, operator.front)
+      const [x2, y2] = at(operator.right, operator.front)
+      children.push({
+        kind: 'line',
+        x1,
+        y1,
+        x2,
+        y2,
+        stroke: accentColor,
+        strokeWidth: showSelectedChrome ? 1.4 : 1,
+        strokeDasharray: '2 3',
+        vectorEffect: 'non-scaling-stroke',
+      })
+    }
+    // One arrow per moving side, from its leading edge toward where it parks, clear of the leaves.
+    const arrowZ = Math.max(front, halfDepth) + Math.max(0.08, halfWidth * 0.18)
+    const headLen = Math.min(0.12, halfWidth * 0.18)
+    for (const side of ['left', 'right'] as const) {
+      const lead = leaves.filter((leaf) => leaf.side === side).at(-1)
+      if (!lead) continue
+      const dir = side === 'left' ? -1 : 1
+      const from = lead.x - (dir * lead.width) / 2
+      const to = from + lead.travel * 0.8
+      const [tailX, tailZ] = at(from, arrowZ)
+      const [tipX, tipZ] = at(to, arrowZ)
+      const [backLX, backLZ] = at(to - dir * headLen, arrowZ + headLen * 0.6)
+      const [backRX, backRZ] = at(to - dir * headLen, arrowZ - headLen * 0.6)
+      children.push({
+        kind: 'path',
+        d:
+          `M ${tailX} ${tailZ} L ${tipX} ${tipZ} ` +
+          `M ${backLX} ${backLZ} L ${tipX} ${tipZ} L ${backRX} ${backRZ}`,
+        fill: 'none',
+        stroke: accentColor,
+        strokeWidth: showSelectedChrome ? 1.4 : 1,
+        strokeOpacity: 0.85,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        vectorEffect: 'non-scaling-stroke',
+      })
+    }
   } else if (isSliding && width > 1e-3) {
     // Sliding (bypass) door: two panels on parallel tracks that slide
     // past each other. Each spans a bit over half the opening and they
@@ -858,42 +971,6 @@ export function buildDoorFloorplan(node: DoorNode, ctx: GeometryContext): Floorp
         dirZ * width * hingeTangentSign,
         swingAngle * swingSign * hingeTangentSign,
       )
-    }
-  }
-
-  // Move handle — orange dot at the door center. Only visible when
-  // selected. Pointer-down on this triggers `setMovingNode(door)`
-  // → `FloorplanRegistryMoveOverlay` → `def.floorplanMoveTarget`.
-  if (isSelected) {
-    children.push({
-      kind: 'move-handle',
-      point: [cx, cz],
-    })
-
-    // Width-resize arrows at each side of the door (along the wall
-    // direction). Pointer-down on either routes through the door's
-    // `resize-width` affordance — anchored at the opposite edge, clamped
-    // to wall bounds. Mirrors the 3D `DoorSideArrow` width drag.
-    // A scripted opening's width is its script's: its size arrows live in 3D, on its params.
-    if (!node.source) {
-      const startEdgeX = cx - dirX * halfWidth
-      const startEdgeZ = cz - dirZ * halfWidth
-      const endEdgeX = cx + dirX * halfWidth
-      const endEdgeZ = cz + dirZ * halfWidth
-      children.push({
-        kind: 'move-arrow',
-        point: [startEdgeX, startEdgeZ],
-        angle: Math.atan2(-dirZ, -dirX),
-        affordance: 'resize-width',
-        payload: { side: 'start' },
-      })
-      children.push({
-        kind: 'move-arrow',
-        point: [endEdgeX, endEdgeZ],
-        angle: Math.atan2(dirZ, dirX),
-        affordance: 'resize-width',
-        payload: { side: 'end' },
-      })
     }
   }
 

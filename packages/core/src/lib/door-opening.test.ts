@@ -11,7 +11,12 @@ for (const doorType of ['hinged', 'double', 'french'] as const) {
       sidelightRight: 0.5,
       transomHeight: 0.4,
     })
-    expect(getDoorOpeningSize(door)).toEqual({ width: 1.8, height: 2.4, leafOffsetX: -0.1 })
+    expect(getDoorOpeningSize(door)).toEqual({
+      width: 1.8,
+      height: 2.4,
+      leafOffsetX: -0.1,
+      headHeight: 0,
+    })
     expect(door.width).toBe(1)
     expect(door.height).toBe(2)
   })
@@ -21,7 +26,12 @@ test('old scenes and zero lights retain their opening size; other mechanisms ign
   const door = DoorNode.parse({})
   expect(door).not.toHaveProperty('sidelightLeft')
   expect(door).not.toHaveProperty('slidingStyle')
-  expect(getDoorOpeningSize(door)).toEqual({ width: 0.9, height: 2.1, leafOffsetX: 0 })
+  expect(getDoorOpeningSize(door)).toEqual({
+    width: 0.9,
+    height: 2.1,
+    leafOffsetX: 0,
+    headHeight: 0,
+  })
   expect(getDoorOpeningSize({ ...door, sidelightLeft: 0, transomHeight: 0 })).toEqual(
     getDoorOpeningSize(door),
   )

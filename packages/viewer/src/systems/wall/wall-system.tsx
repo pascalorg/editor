@@ -179,7 +179,6 @@ export const WallSystem = ({ geometryAdapter }: { geometryAdapter?: WallGeometry
     () => registerPerfPendingReader('wall-rebuilds', () => getPendingWallRebuildCount() > 0),
     [],
   )
-  useLiveNodeOverrides((s) => s.overrides)
   useEffect(
     () => () => {
       clearLevelMiterCache()
@@ -856,7 +855,14 @@ export function wallGeometryChildren(
   nodes: Readonly<Record<string, AnyNode>>,
 ): AnyNode[] {
   return (node.children ?? [])
-    .map((childId) => nodes[childId])
+    .map((childId) => {
+      const child = nodes[childId]
+      if (child) return child
+      const draft = useLiveNodeOverrides.getState().get(childId)
+      return draft?.id === childId && typeof draft.type === 'string'
+        ? (draft as AnyNode)
+        : undefined
+    })
     .filter((child): child is AnyNode => child !== undefined && !isRevealWaiting(child.id))
     .map((child) => {
       if (child.type !== 'door' && child.type !== 'window') return child

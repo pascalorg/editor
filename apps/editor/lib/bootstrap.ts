@@ -136,7 +136,8 @@ extendPluginDiscovery(async () => {
     ...streetscapeHostPanel,
     creator: { name: 'Sudhir Yadav', url: 'https://github.com/sudhir9297' },
   })
-  return [streetscapePlugin]
+  const { withStreetscapeLighting } = await import('./streetscape-lighting')
+  return [withStreetscapeLighting(streetscapePlugin)]
 })
 extendPluginDiscovery(async () => [webXRPlugin])
 registerEditorHostPanel(webXRHostPanel)

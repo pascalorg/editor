@@ -4,6 +4,7 @@ import {
   itemClipRegistry,
   useInteractive,
 } from '@pascal-app/core'
+import { isFenceGateSwinging } from '../../fence-feature/walk-pose'
 
 /** One packed allocation per node mesh, for geometry each rebuild replaces. */
 export const nodeMeshBatchKey = (node: AnyNode, meshIndex: number) => `${node.id}:${meshIndex}`
@@ -71,4 +72,10 @@ export const staticBatchable: BatchableConfig = {
 export const turbineVentBatchable: BatchableConfig = {
   scope: 'level',
   excluded: (node) => Boolean((node as { spinSpeed?: number }).spinSpeed),
+}
+
+/** A gate swinging in the walkthrough rebuilds every frame; the rebuild that lands it joins again. */
+export const fenceGateBatchable: BatchableConfig = {
+  scope: 'level',
+  excluded: (node) => isFenceGateSwinging(node.id),
 }

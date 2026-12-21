@@ -1,11 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 import type { AuthorScenePayload } from '../agent-tools/author-scene'
 import { authorScenePayload } from '../agent-tools/author-scene'
+import { wallOpeningFaceBand } from '../building/wall-opening-of'
 import { getDoorOpeningSize, openingHostFacing } from '../index'
 import { floorScriptInputs } from '../lib/floor-script'
 import { reconcileSceneStructure } from '../lib/structure-reconcile'
 import { cloneNodesInto } from '../registry/subtree'
-import type { AnyNode, CompiledGeometryScript, SceneMaterial } from '../schema'
+import type { AnyNode, CompiledGeometryScript, DoorNode, SceneMaterial } from '../schema'
 import { CEILING_DRAW_OFFSET, resolveCeilingHeight } from '../services'
 import { roofsOver, servesAsRoofLevel } from '../services/roof-level'
 import { assertDerivedNodeWrites, filterDerivedNodeWrites } from '../store/derived-node-guard'
@@ -1520,6 +1521,38 @@ describe('author_scene', () => {
           : [],
       )
     }
+  })
+
+  test('reports an authored house slab at the same top as the derived room floor', () => {
+    const payload = authorScenePayload.parse({
+      levels: [
+        {
+          ...bedroom.levels[0],
+          items: [],
+          lights: [],
+          slabs: [
+            {
+              name: 'House slab',
+              top: 0.05,
+              polygon: [
+                [-2, -2.5],
+                [2, -2.5],
+                [2, 2.5],
+                [-2, 2.5],
+              ],
+            },
+          ],
+        },
+      ],
+    })
+    const outcome = run(payload, {})
+    expect(outcome.result.warnings).toContainEqual(
+      expect.objectContaining({
+        id: 'slab/0/0',
+        code: 'slab_floor_overlap',
+        message: expect.stringContaining('set_room_floor_construction'),
+      }),
+    )
   })
 
   test('warns about thin and many slabs and many regions, refuses a slab that would cap a wall', () => {
@@ -3340,6 +3373,187 @@ test('author_scene writes native entry lights and the chosen folding panel count
   expect(doors[1]).toMatchObject({ doorType: 'folding', leafCount: 8, slideDirection: 'right' })
   const folded = doors[1]
   expect(folded?.type === 'door' && folded.segments.some((s) => s.type === 'glass')).toBe(false)
+})
+
+test("author_scene writes an automatic sliding door with its style's leaves", () => {
+  const payload = authorScenePayload.parse({
+    levels: [
+      {
+        name: 'Entry',
+        walls: [
+          {
+            id: 'front',
+            start: [0, 0],
+            end: [10, 0],
+            height: 3,
+            thickness: 0.2,
+            openings: [
+              {
+                kind: 'door',
+                along: 2.5,
+                width: 1.1,
+                height: 2.1,
+                type: 'sliding',
+                slidingStyle: 'bi-parting',
+                sidelightLeft: 0.6,
+                sidelightRight: 0.6,
+                style: 'all-glass',
+              },
+              {
+                kind: 'door',
+                along: 7,
+                width: 1,
+                height: 2.1,
+                type: 'sliding',
+                slidingStyle: 'single',
+                leaves: 3,
+                sidelightLeft: 1.1,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  })
+  const outcome = run(payload, {})
+  const doors =
+    outcome.changes?.create?.map(({ node }) => node).filter((node) => node.type === 'door') ?? []
+  expect(doors[0]).toMatchObject({ slidingStyle: 'bi-parting', leafCount: 2, sidelightLeft: 0.6 })
+  expect(doors[1]).toMatchObject({ slidingStyle: 'single', leafCount: 1 })
+  expect(outcome.result.defects).toContainEqual(
+    expect.objectContaining({ code: 'leaf_count_mismatch' }),
+  )
+})
+
+test('author_scene stands an automatic door with an operator box on the floor', () => {
+  const opening = (mounting: 'reveal' | 'face', transomHeight?: number) => ({
+    kind: 'door' as const,
+    along: 2.5,
+    width: 1.1,
+    height: 2.1,
+    type: 'sliding' as const,
+    slidingStyle: 'bi-parting' as const,
+    sidelightLeft: 0.6,
+    sidelightRight: 0.6,
+    operator: 'exposed' as const,
+    mounting,
+    ...(transomHeight === undefined ? {} : { transomHeight }),
+  })
+  const payload = authorScenePayload.parse({
+    levels: [
+      {
+        name: 'Entry',
+        walls: [
+          {
+            id: 'front',
+            start: [0, 0],
+            end: [20, 0],
+            height: 3,
+            thickness: 0.2,
+            openings: [
+              opening('face'),
+              { ...opening('face', 0.4), along: 7.5 },
+              { ...opening('reveal', 0.4), along: 12.5 },
+            ],
+          },
+        ],
+      },
+    ],
+  })
+  const outcome = run(payload, {})
+  const doors =
+    outcome.changes?.create?.map(({ node }) => node).filter((node) => node.type === 'door') ?? []
+  expect(doors).toHaveLength(3)
+  for (const door of doors) expect((door as DoorNode).position[1]).toBeCloseTo(2.1 / 2, 9)
+})
+
+test('author_scene refuses face-mounted leaves and rail above the wall, whatever the operator', () => {
+  // 2.35 m leaves lapping the head by 0.15 m, the rail over them: 2.53 m on a 2.40 m wall.
+  for (const operator of ['hidden', 'flush', undefined] as const) {
+    const payload = authorScenePayload.parse({
+      levels: [
+        {
+          name: 'Entry',
+          walls: [
+            {
+              id: 'front',
+              start: [0, 0],
+              end: [10, 0],
+              height: 2.4,
+              thickness: 0.2,
+              openings: [
+                {
+                  kind: 'door',
+                  along: 5,
+                  width: 1,
+                  height: 2.35,
+                  type: 'sliding',
+                  slidingStyle: 'single',
+                  mounting: 'face',
+                  mountingOverlap: 0.15,
+                  ...(operator ? { operator } : {}),
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    })
+    const outcome = run(payload, {})
+    const doors =
+      outcome.changes?.create?.map(({ node }) => node).filter((node) => node.type === 'door') ?? []
+    expect(doors).toHaveLength(0)
+    expect(outcome.result.defects).toContainEqual(expect.objectContaining({ code: 'wall_too_low' }))
+  }
+})
+
+test('author_scene keeps a face-mounted rail and parked leaf between the wall ends', () => {
+  // A 1 m single leaf parking right, asked for at 1.5 m on a 3 m wall: its rail would run to
+  // 3.12 m. On a 1.8 m wall the cutout fits but its rail cannot.
+  const opening = {
+    kind: 'door' as const,
+    along: 2.5,
+    width: 1,
+    height: 2.1,
+    type: 'sliding' as const,
+    slidingStyle: 'single' as const,
+    slideDirection: 'right' as const,
+    mounting: 'face' as const,
+  }
+  const payload = (length: number, curtain = false) =>
+    authorScenePayload.parse({
+      levels: [
+        {
+          name: 'Entry',
+          walls: [
+            {
+              id: 'front',
+              start: [0, 0],
+              end: [length, 0],
+              height: 3,
+              thickness: 0.2,
+              ...(curtain ? { curtain: {} } : {}),
+              openings: [{ ...opening, along: Math.min(opening.along, length / 2) }],
+            },
+          ],
+        },
+      ],
+    })
+  const doorsOf = (outcome: ReturnType<typeof run>) =>
+    (outcome.changes?.create?.map(({ node }) => node).filter((node) => node.type === 'door') ??
+      []) as DoorNode[]
+  const [door] = doorsOf(run(payload(3), {}))
+  const band = wallOpeningFaceBand(door!)!
+  expect(band.left).toBeGreaterThanOrEqual(-1e-6)
+  expect(band.right).toBeLessThanOrEqual(3 + 1e-6)
+  // On a curtain wall it keeps off the 5 cm frame too, as add_door has it.
+  const [glazed] = doorsOf(run(payload(3, true), {}))
+  expect(wallOpeningFaceBand(glazed!)!.right).toBeLessThanOrEqual(3 - 0.05 + 1e-6)
+  const short = run(payload(1.8), {})
+  expect(doorsOf(short)).toHaveLength(0)
+  expect(short.result.defects).toContainEqual(
+    expect.objectContaining({ code: 'opening_wider_than_wall' }),
+  )
 })
 
 for (const sill of [0, 0.2]) {

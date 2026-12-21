@@ -1,6 +1,13 @@
 import { describe, expect, test } from 'bun:test'
 import type { PointAskSubmit } from '../agent-operations/point-context'
-import { hasPointAskHandler, registerPointAskHandler, submitPointAsk } from './point-ask'
+import {
+  hasPointAskHandler,
+  hasPointAskSaveHandler,
+  registerPointAskHandler,
+  registerPointAskSaveHandler,
+  submitPointAsk,
+  submitPointAskSave,
+} from './point-ask'
 
 // Point and ask is offered only where a host answers it (the open-source editor has no chat), and
 // an ask is never lost silently: no handler or a throwing one comes back as a reason in words.
@@ -51,5 +58,37 @@ describe('the point-ask handler', () => {
 
     expect(hasPointAskHandler()).toBe(true)
     offNew()
+  })
+
+  test('save handler registers independently and routes submitPointAskSave without invoking ask handler', async () => {
+    expect(hasPointAskSaveHandler()).toBe(false)
+    expect(await submitPointAskSave(submit)).toEqual({
+      ok: false,
+      code: 'unavailable',
+      message: 'Saving comments is not available here.',
+    })
+
+    const askCalls: string[] = []
+    const saveCalls: string[] = []
+    const offAsk = registerPointAskHandler(async (s) => {
+      askCalls.push(s.askId)
+      return { ok: true }
+    })
+    const offSave = registerPointAskSaveHandler(async (s) => {
+      saveCalls.push(s.askId)
+      return { ok: true }
+    })
+    expect(hasPointAskSaveHandler()).toBe(true)
+
+    expect(await submitPointAskSave(submit)).toEqual({ ok: true })
+    expect(saveCalls).toEqual(['ask_1'])
+    expect(askCalls).toEqual([])
+
+    const offSaveNext = registerPointAskSaveHandler(async () => ({ ok: true }))
+    offSave()
+    expect(hasPointAskSaveHandler()).toBe(true)
+    offSaveNext()
+    expect(hasPointAskSaveHandler()).toBe(false)
+    offAsk()
   })
 })

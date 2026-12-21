@@ -3,12 +3,11 @@ import {
   type AnyNode,
   type AnyNodeId,
   BuildingNode,
+  type ExtentHandle,
   getActiveRoofHeight,
-  type HandleDescriptor,
+  type CanonicalHandleDescriptor as HandleDescriptor,
   LevelNode,
-  type LinearResizeHandle,
   nodeRegistry,
-  type RadialResizeHandle,
   RoofNode,
   type RoofSegmentNode,
   registerNode,
@@ -58,19 +57,19 @@ function handles(node: RoofSegmentNode = segment()): HandleDescriptor<RoofSegmen
   ) as HandleDescriptor<RoofSegmentNode>[]
 }
 
-function linear(axis: 'x' | 'z', anchor: 'min' | 'max'): LinearResizeHandle<RoofSegmentNode> {
+function linear(axis: 'x' | 'z', anchor: 'min' | 'max'): ExtentHandle<RoofSegmentNode> {
   const handle = handles().find(
-    (h): h is LinearResizeHandle<RoofSegmentNode> =>
-      h.kind === 'linear-resize' && h.axis === axis && h.anchor === anchor,
+    (h): h is ExtentHandle<RoofSegmentNode> =>
+      h.kind === 'extent' && h.axis === axis && h.anchor === anchor,
   )
   if (!handle) throw new Error(`Missing ${axis}/${anchor} handle`)
   return handle
 }
 
-function pitchHandle(): LinearResizeHandle<RoofSegmentNode> {
+function pitchHandle(): ExtentHandle<RoofSegmentNode> {
   const handle = handles().find(
-    (h): h is LinearResizeHandle<RoofSegmentNode> =>
-      h.kind === 'linear-resize' && h.axis === 'y' && typeof h.min === 'function',
+    (h): h is ExtentHandle<RoofSegmentNode> =>
+      h.kind === 'extent' && h.axis === 'y' && typeof h.min === 'function',
   )
   if (!handle) throw new Error('Missing pitch handle')
   return handle
@@ -85,10 +84,14 @@ describe('roof-segment resize handles', () => {
     const node = segment({ roofType: 'conical', width: 6, depth: 6 })
     const conicalHandles = handles(node)
     const radiusHandles = conicalHandles.filter(
-      (handle): handle is RadialResizeHandle<RoofSegmentNode> => handle.kind === 'radial-resize',
+      (handle): handle is ExtentHandle<RoofSegmentNode> =>
+        handle.kind === 'extent' && handle.field === 'radius',
     )
     const sideHandles = conicalHandles.filter(
-      (handle) => handle.kind === 'linear-resize' && (handle.axis === 'x' || handle.axis === 'z'),
+      (handle) =>
+        handle.kind === 'extent' &&
+        handle.field !== 'radius' &&
+        (handle.axis === 'x' || handle.axis === 'z'),
     )
     const radiusHandle = radiusHandles[0]
 
@@ -100,7 +103,7 @@ describe('roof-segment resize handles', () => {
       depth: 8,
       position: [10, 0, 20],
     })
-    expect(conicalHandles.some((handle) => handle.kind === 'arc-resize')).toBe(false)
+    expect(conicalHandles.some((handle) => handle.kind === 'angle')).toBe(false)
   })
 
   test('place shed side handles at roof level', () => {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { type AnyNode, DoorNode, LevelNode, WallNode, WindowNode } from '@pascal-app/core'
+import { type AnyNode, DoorNode, LevelNode, SlabNode, WallNode, WindowNode } from '@pascal-app/core'
 import {
   buildDoorFloorplanSchedule,
   buildOpeningMarkAnnotation,
@@ -113,6 +113,46 @@ describe('opening construction documentation', () => {
     })
   })
 
+  test('names an automatic sliding door by how its leaves part', () => {
+    const { doorA, level, nodes } = fixture()
+    const operation = (fields: Partial<DoorNode>) =>
+      buildDoorFloorplanSchedule({
+        siblings: [DoorNode.parse({ ...doorA, doorType: 'sliding', ...fields })],
+        nodes,
+        levelId: level.id,
+        unit: 'metric',
+      })?.rows[0]?.cells.operation
+    expect(operation({ slidingStyle: 'bi-parting', leafCount: 2 })).toBe('Bi-parting')
+    expect(operation({ slidingStyle: 'single', leafCount: 1, slideDirection: 'right' })).toBe(
+      'Slide Right',
+    )
+    expect(operation({ slidingStyle: 'telescopic', leafCount: 3, slideDirection: 'right' })).toBe(
+      'Telescopic Right',
+    )
+    expect(operation({ slidingStyle: 'telescopic-bi-parting', leafCount: 6 })).toBe(
+      'Telescopic Bi-parting',
+    )
+    expect(operation({ slidingStyle: 'patio', leafCount: 2 })).toBe('Slide Left')
+  })
+
+  test('lists an automatic door operator, hidden or not, in its hardware', () => {
+    const { doorA, level, nodes } = fixture()
+    const hardware = (fields: Partial<DoorNode>) =>
+      buildDoorFloorplanSchedule({
+        siblings: [
+          DoorNode.parse({ ...doorA, doorType: 'sliding', handle: false, leafCount: 2, ...fields }),
+        ],
+        nodes,
+        levelId: level.id,
+        unit: 'metric',
+      })?.rows[0]?.cells.hardware
+    for (const operator of ['exposed', 'flush', 'hidden'] as const)
+      expect(hardware({ slidingStyle: 'bi-parting', operator })).toBe('Automatic operator')
+    expect(hardware({ slidingStyle: 'bi-parting' })).toBe('Standard')
+    // A patio door's operator is not read.
+    expect(hardware({ slidingStyle: 'patio', operator: 'exposed' })).toBe('Standard')
+  })
+
   test('includes verified window rough opening, sill, and head heights', () => {
     const { level, nodes, windowA } = fixture()
     const documented = WindowNode.parse({
@@ -133,6 +173,63 @@ describe('opening construction documentation', () => {
       sill: `3'-0"`,
       head: `7'-0"`,
     })
+  })
+
+  test('retains a signed sill and head above a sunken floor in both schedule units', () => {
+    const { level, wall, windowA } = fixture()
+    const slab = (id: string, left: number, right: number, elevation: number) =>
+      SlabNode.parse({
+        id,
+        parentId: level.id,
+        polygon: [
+          [left, -4],
+          [right, -4],
+          [right, 4],
+          [left, 4],
+        ],
+        elevation,
+      })
+    const house = slab('slab_house', -5, 0, 0)
+    const garage = slab('slab_garage', 0, 5, -2 * FOOT)
+    const window = WindowNode.parse({ ...windowA, position: [2, 2 * FOOT, 0] })
+    const nodes: Record<string, AnyNode> = {
+      [level.id]: { ...level, children: [house.id, garage.id, wall.id] },
+      [wall.id]: {
+        ...wall,
+        start: [5, 4],
+        end: [-5, 4],
+        supportSlabId: house.id,
+        children: [window.id],
+      },
+      [window.id]: window,
+      [house.id]: house,
+      [garage.id]: garage,
+    }
+    const schedule = (unit: 'metric' | 'imperial') =>
+      buildWindowFloorplanSchedule({
+        siblings: [window],
+        nodes,
+        levelId: level.id,
+        unit,
+        drafting: true,
+      })?.rows[0]
+    expect(schedule('metric')).toMatchObject({
+      id: window.id,
+      cells: { sill: '-610', head: '610' },
+    })
+    expect(schedule('imperial')?.cells).toMatchObject({ sill: `-2'-0"`, head: `2'-0"` })
+  })
+
+  test('a sill just below the datum rounds to unsigned zero', () => {
+    const { level, nodes, windowA } = fixture()
+    const window = WindowNode.parse({ ...windowA, position: [2, 2 * FOOT - 0.0001, 0] })
+    const schedule = buildWindowFloorplanSchedule({
+      siblings: [window],
+      nodes,
+      levelId: level.id,
+      unit: 'imperial',
+    })
+    expect(schedule?.rows[0]?.cells.sill).toBe('0"')
   })
 
   test('resolves explicit opening dimension documentation without inventing missing values', () => {

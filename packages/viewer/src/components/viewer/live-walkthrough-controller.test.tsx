@@ -1,11 +1,18 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import {
+  BuildingNode,
+  CeilingNode,
   DoorNode,
+  ItemNode,
+  LevelNode,
   nodeRegistry,
   SiteNode,
+  StairNode,
+  StairSegmentNode,
   sceneRegistry,
   useInteractive,
   useScene,
+  WallNode,
 } from '@pascal-app/core'
 import {
   createWalkthroughInput,
@@ -13,22 +20,29 @@ import {
   GlbWalkthroughController,
   LiveWalkthroughController,
   type LiveWalkthroughControllerProps,
+  pendingSceneBuildCount,
+  StairSystem,
   useFirstPersonHud,
   useViewer,
+  walkerStatus,
 } from '@pascal-app/viewer'
 import { useFirstPersonHud as uiHud, WalkthroughTouchControls } from '@pascal-app/viewer/ui'
 import { useGLTF } from '@react-three/drei'
 import { act, create } from '@react-three/test-renderer'
+import type { ReactNode } from 'react'
 import {
   AnimationClip,
   BoxGeometry,
+  BufferGeometry,
   Euler,
+  Float32BufferAttribute,
   Group,
   Mesh,
   MeshBasicMaterial,
   NumberKeyframeTrack,
   PerspectiveCamera,
 } from 'three'
+import { runWallBuildFrame } from '../../systems/wall/wall-system'
 
 // Exercise the real controller with deterministic frames and pointer/key events, without a browser.
 const originalGlobals = new Map(
@@ -233,20 +247,28 @@ async function mountWalk(
   kind: 'live' | 'baked',
   touch = true,
   props: Pick<LiveWalkthroughControllerProps, 'speeds' | 'seeDistance'> = {},
+  seedScene = ground,
+  systems?: ReactNode,
 ) {
   if (touch) useViewer.getState().setWalkthroughInputMode('touch')
   useViewer.getState().setWalkthroughMode(true)
   const camera = new PerspectiveCamera(47)
   camera.position.set(0, 1.65, 0)
   if (kind === 'live') {
-    ground()
-    renderer = await create(<LiveWalkthroughController {...props} />, {
-      camera,
-      beforeReturn: (element) => {
-        canvas = element as HTMLCanvasElement
-        configureCanvas(canvas)
+    seedScene()
+    renderer = await create(
+      <>
+        {systems}
+        <LiveWalkthroughController {...props} />
+      </>,
+      {
+        camera,
+        beforeReturn: (element) => {
+          canvas = element as HTMLCanvasElement
+          configureCanvas(canvas)
+        },
       },
-    })
+    )
   } else {
     const scene = new Group()
     const floor = new Mesh(new BoxGeometry(100, 0.1, 100), new MeshBasicMaterial())
@@ -417,6 +439,252 @@ for (const kind of ['live', 'baked'] as const) {
     expect(camera.position.y).toBeCloseTo(groundedY, 1)
   })
 }
+
+test('live: the walker status follows the ground, the pause and the end of the walk', async () => {
+  await mountWalk('live')
+  await frames(120)
+  expect(walkerStatus).toMatchObject({
+    active: true,
+    paused: false,
+    grounded: true,
+    listening: true,
+  })
+  createWalkthroughInput().requestJump()
+  await frames(12)
+  expect(walkerStatus.grounded).toBe(false)
+  await frames(210)
+  expect(walkerStatus.grounded).toBe(true)
+
+  // Every pause the controller obeys: a host's still, a host overlay, a lost pointer lock.
+  const pausedWith = async (props: LiveWalkthroughControllerProps) => {
+    await act(async () => renderer!.update(<LiveWalkthroughController {...props} />))
+    await frames(2)
+    return walkerStatus.paused
+  }
+  expect(await pausedWith({ paused: true })).toBe(true)
+  expect(await pausedWith({})).toBe(false)
+  expect(await pausedWith({ externalOverlayActive: true })).toBe(true)
+  // The overlay closed, the walk waits for the pointer to lock again.
+  expect(await pausedWith({})).toBe(true)
+  await act(async () => useViewer.getState().setWalkthroughSuspended(false))
+  await frames(2)
+  expect(walkerStatus.paused).toBe(false)
+  await act(async () => useViewer.getState().setWalkthroughSuspended(true))
+  await frames(2)
+  expect(walkerStatus.paused).toBe(true)
+
+  await act(async () => useViewer.getState().setWalkthroughMode(false))
+  expect(walkerStatus).toEqual({
+    active: false,
+    paused: false,
+    grounded: false,
+    running: false,
+    listening: false,
+    levelId: null,
+  })
+})
+
+for (const variant of [
+  'every build settles',
+  'another node never settles',
+  'the scene root mounts after the walk started',
+  'the scene root mounts and the wall builds between two frames',
+  'item models keep settling',
+] as const) {
+  test(`live: walls that build after the walk started block the player (${variant})`, async () => {
+    const settling = variant === 'item models keep settling'
+    const stalled = variant !== 'every build settles' && !settling
+    const rootLater = variant.startsWith('the scene root mounts')
+    const site = SiteNode.parse({ id: 'site_late', children: ['building_late'] })
+    const building = BuildingNode.parse({
+      id: 'building_late',
+      parentId: site.id,
+      children: ['level_late'],
+    })
+    const level = LevelNode.parse({ id: 'level_late', parentId: building.id, height: 3 })
+    const wall = WallNode.parse({ parentId: level.id, start: [1, -2], end: [1, 2], height: 3 })
+    // Nothing builds a ceiling in this test, so it stays pending for good.
+    const ceiling = CeilingNode.parse({
+      parentId: level.id,
+      polygon: [
+        [-3, -3],
+        [-2, -3],
+        [-2, -2],
+      ],
+    })
+    // Items hold their dirty mark until their model loads; these load one after another.
+    const items = Array.from({ length: settling ? 12 : 0 }, (_, index) =>
+      ItemNode.parse({
+        parentId: level.id,
+        position: [-2, 0, index - 6],
+        asset: { id: 'chair', name: 'Chair', category: 'seating', thumbnail: '', src: '/c.glb' },
+      }),
+    )
+    level.children = [wall.id, ...(stalled ? [ceiling.id] : []), ...items.map((item) => item.id)]
+    // The wall mounts as its renderer mounts it, on a placeholder the wall system replaces later.
+    const placeholder = new BufferGeometry()
+    placeholder.setAttribute('position', new Float32BufferAttribute(new Float32Array(9), 3))
+    const mesh = new Mesh(placeholder, new MeshBasicMaterial())
+    const mountGraph = () => {
+      for (const node of [site, building, level]) {
+        sceneRegistry.nodes.set(node.id, new Group())
+        sceneRegistry.byType[node.type]!.add(node.id)
+      }
+      sceneRegistry.nodes.set(wall.id, mesh)
+      sceneRegistry.byType.wall!.add(wall.id)
+    }
+    const restoreRegistry = nodeRegistry._snapshot()
+    let now = 0
+    const clock = spyOn(performance, 'now').mockImplementation(() => now)
+    try {
+      nodeRegistry._register({
+        kind: 'wall',
+        schemaVersion: 1,
+        category: 'structure',
+        capabilities: {},
+      } as never)
+      const camera = await mountWalk('live', true, {}, () => {
+        const nodes = [site, building, level, wall, ...(stalled ? [ceiling] : []), ...items]
+        useScene
+          .getState()
+          .setScene(Object.fromEntries(nodes.map((node) => [node.id, node])), [site.id])
+        if (!rootLater) mountGraph()
+      })
+      const buildWall = () => {
+        for (let frame = 0; frame < 20 && useScene.getState().dirtyNodes.has(wall.id); frame++) {
+          now += 200
+          runWallBuildFrame()
+        }
+        expect(useScene.getState().dirtyNodes.has(wall.id)).toBe(false)
+      }
+      if (rootLater) {
+        // Before the graph mounts the count reads 1, the same as the ceiling left pending later.
+        expect(pendingSceneBuildCount()).toBe(1)
+        mountGraph()
+        if (variant === 'the scene root mounts after the walk started') {
+          await act(async () => {
+            await frames(2)
+          })
+        } else {
+          // No frame sees the graph before the wall is built: the count goes from 1 to 1.
+          buildWall()
+          expect(pendingSceneBuildCount()).toBe(1)
+        }
+      }
+      if (useScene.getState().dirtyNodes.has(wall.id)) {
+        expect(pendingSceneBuildCount()).toBe(1 + (stalled ? 1 : 0) + items.length)
+        buildWall()
+      }
+      await act(async () => {
+        await frames(2)
+      })
+      if (stalled) {
+        now += 1500
+        await act(async () => {
+          await frames(2)
+        })
+      }
+      // A model loads every 400 ms, too soon for the count to stall, and two are still loading
+      // as the player walks.
+      for (const item of items.slice(0, -2)) {
+        now += 400
+        useScene.getState().clearDirty(item.id)
+        await act(async () => {
+          await frames(1)
+        })
+      }
+      expect(pendingSceneBuildCount()).toBe((stalled ? 1 : 0) + (settling ? 2 : 0))
+      createWalkthroughInput().setMove(1, 0)
+      await frames(90)
+      expect(camera.position.x).toBeGreaterThan(0.3)
+      expect(camera.position.x).toBeLessThan(0.9)
+    } finally {
+      for (const node of [ceiling, ...items]) useScene.getState().clearDirty(node.id)
+      clock.mockRestore()
+      restoreRegistry()
+    }
+  })
+}
+
+test('live: a stair merged frames after its dirty mark cleared blocks the player', async () => {
+  const site = SiteNode.parse({ id: 'site_stairs', children: ['building_stairs'] })
+  const building = BuildingNode.parse({
+    id: 'building_stairs',
+    parentId: site.id,
+    children: ['level_stairs'],
+  })
+  const level = LevelNode.parse({ id: 'level_stairs', parentId: building.id, height: 3 })
+  // The stair system clears a stair's dirty mark as it queues the merged body and merges two
+  // stairs a frame, so the last of three keeps its placeholder a frame longer. That one runs up
+  // beside the player's path: its side, over 2 m high there, stands at x = 1.
+  const stairs = [
+    [-4, -6],
+    [-4, 4],
+    [1.5, -2.5],
+  ].map(([x, z], index) => ({
+    stair: StairNode.parse({
+      id: `stair_late_${index}`,
+      parentId: level.id,
+      children: [`sseg_late_${index}`],
+      position: [x, 0, z],
+      totalRise: 2.5,
+    }),
+    segment: StairSegmentNode.parse({ id: `sseg_late_${index}`, parentId: `stair_late_${index}` }),
+  }))
+  level.children = stairs.map(({ stair }) => stair.id)
+  const restoreRegistry = nodeRegistry._snapshot()
+  try {
+    nodeRegistry._register({
+      kind: 'stair',
+      schemaVersion: 1,
+      category: 'structure',
+      capabilities: {},
+    } as never)
+    const camera = await mountWalk(
+      'live',
+      true,
+      {},
+      () => {
+        const nodes = [site, building, level, ...stairs.flatMap((s) => [s.stair, s.segment])]
+        useScene
+          .getState()
+          .setScene(Object.fromEntries(nodes.map((node) => [node.id, node])), [site.id])
+        for (const node of [site, building, level]) {
+          sceneRegistry.nodes.set(node.id, new Group())
+          sceneRegistry.byType[node.type]!.add(node.id)
+        }
+        // As the stair renderer mounts a straight stair: the merged body on a placeholder, the
+        // flights in a hidden wrapper.
+        for (const { stair, segment } of stairs) {
+          const placeholder = new BufferGeometry()
+          placeholder.setAttribute('position', new Float32BufferAttribute(new Float32Array(9), 3))
+          const body = new Mesh(placeholder, new MeshBasicMaterial())
+          body.name = 'merged-stair'
+          const flight = new Mesh(new BufferGeometry(), new MeshBasicMaterial())
+          const wrapper = new Group()
+          wrapper.name = 'segments-wrapper'
+          wrapper.visible = false
+          wrapper.add(flight)
+          const group = new Group()
+          group.position.set(...stair.position)
+          group.add(body, wrapper)
+          sceneRegistry.nodes.set(stair.id, group)
+          sceneRegistry.byType.stair!.add(stair.id)
+          sceneRegistry.nodes.set(segment.id, flight)
+          sceneRegistry.byType['stair-segment']!.add(segment.id)
+        }
+      },
+      <StairSystem />,
+    )
+    expect(pendingSceneBuildCount()).toBe(0)
+    createWalkthroughInput().setMove(1, 0)
+    await frames(90)
+    expect(camera.position.x).toBeGreaterThan(0.3)
+    expect(camera.position.x).toBeLessThan(0.9)
+  } finally {
+    restoreRegistry()
+  }
+})
 
 test('live touch Interact operates the reticle target exactly once', async () => {
   await mountWalk('live')

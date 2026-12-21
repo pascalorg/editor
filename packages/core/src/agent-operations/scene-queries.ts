@@ -1,11 +1,6 @@
 import { queryNodes } from '../runtime/node-queries'
 import type { AnyNode } from '../schema'
-import {
-  isCeilingGeometry,
-  isFoundationSupportLevel,
-  isRoofGeometry,
-  servesAsRoofLevel,
-} from '../services/roof-level'
+import { isCeilingGeometry, isRoofGeometry, servesAsRoofLevel } from '../services/roof-level'
 import type { SceneNodes } from './types'
 
 export { orderedChildIds, queryNodes } from '../runtime/node-queries'
@@ -93,8 +88,7 @@ export function levelRole(nodes: SceneNodes, level: AnyNode) {
   const role: LevelRole =
     level.type === 'level' && servesAsRoofLevel(nodes, level)
       ? 'roof'
-      : metadataString(level, 'role') === 'support' ||
-          (level.type === 'level' && isFoundationSupportLevel(nodes, level))
+      : metadataString(level, 'role') === 'support'
         ? 'support'
         : 'occupied'
   return {

@@ -105,6 +105,7 @@ describe('live draft preview stores', () => {
         slots: undefined,
         system: 'supply' as const,
         type: 'duct-fitting' as const,
+        links: [],
         visible: true,
         width: 14,
         width2: 14,

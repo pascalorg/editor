@@ -1,6 +1,7 @@
 'use client'
 
 import { type AnyNodeId, type DuctSegmentNode, usePascalI18n, useScene } from '@pascal-app/core'
+import { SliderControl } from '@pascal-app/editor'
 import { useMemo, useState } from 'react'
 import RunHangerInspector from '../shared/run-hanger-inspector'
 import { type DuctEditInput, editDuct } from './edit-operation'
@@ -58,17 +59,17 @@ function DuctEditForm({ node }: { node: DuctSegmentNode }) {
     key: 'diameter' | 'width' | 'height' | 'from' | 'to' | 'offset',
     label: string,
   ) => (
-    <label className="flex items-center justify-between gap-2">
-      {label}
-      <input
-        aria-label={label}
-        type="number"
-        step={input.action === 'offset' ? 0.05 : 1}
-        className="w-20 rounded border bg-background p-1"
-        value={Number.isFinite(input[key]) ? input[key] : ''}
-        onChange={(event) => update({ [key]: event.target.valueAsNumber })}
-      />
-    </label>
+    <SliderControl
+      ariaLabel={label}
+      className="h-7"
+      label={label}
+      onChange={(next) => update({ [key]: next })}
+      precision={2}
+      restoreOnCommit={false}
+      step={input.action === 'offset' ? 0.05 : 1}
+      unit={input.action === 'offset' ? 'm' : 'in'}
+      value={Number.isFinite(input[key]) ? (input[key] as number) : 0}
+    />
   )
   const changes = preview.outcome?.changes
   const count = (changes?.update?.length ?? 0) + (changes?.create?.length ?? 0)

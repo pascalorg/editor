@@ -69,6 +69,41 @@ test('raising or lowering a plate carries overlapping level-supported roofs on i
     expect(floorIntentConflicts(nodes, changes)).toEqual([])
   }
 
+  // Emptying an intermediate storey leaves the ground floor under the roof.
+  const middle = LevelNode.parse({ parentId: building.id, level: 1 })
+  const last = ZoneNode.parse({ parentId: middle.id, polygon: plate.polygon, name: 'Removed' })
+  const stacked = {
+    ...nodes,
+    [building.id]: { ...building, children: [ground.id, middle.id, roofLevel.id] },
+    [roofLevel.id]: { ...roofLevel, level: 2, children: [roof.id, distant.id, wallSupported.id] },
+    [middle.id]: { ...middle, children: [last.id] },
+    [last.id]: last,
+  }
+  const lift = [{ id: plate.id, data: { floorHeight: 0.35 } }]
+  const emptied = expandFloorIntentChanges(stacked, lift, [], [last.id])
+  expect(emptied.find((u) => u.id === roof.id)?.data).toEqual({ position: [0, -0.15, 0] })
+
+  // A roomless sliver under the same roof is not another occupied wing.
+  const remnant = SlabNode.parse({
+    ...plate,
+    id: 'slab_remnant',
+    zoneIds: [],
+    polygon: [
+      [2, 2],
+      [2.2, 2],
+      [2.2, 4],
+      [2, 4],
+    ],
+  })
+  const withRemnant = {
+    ...nodes,
+    [remnant.id]: remnant,
+    [ground.id]: { ...ground, children: [zone.id, plate.id, remnant.id] },
+  }
+  expect(
+    floorIntentConflicts(withRemnant, [{ id: plate.id, data: { floorHeight: 0.35 } }]),
+  ).toEqual([])
+
   // A roof level that also holds a ceiling follows the plate through its own level elevation.
   const ceiling = CeilingNode.parse({ parentId: roofLevel.id, polygon: plate.polygon })
   const withCeiling: Record<string, AnyNode> = {
@@ -165,6 +200,27 @@ test('a roof spanning two plates moved by different heights is order-independent
     ])
   }
 
+  // This edit shrinks the roof to the moved wing in the same batch.
+  const shrink = {
+    id: segment.id,
+    data: { position: [2, 0, 2] as [number, number, number], width: 3 },
+  }
+  expect(floorIntentConflicts(nodes, [moveA, shrink])).toEqual([])
+  expect(floorIntentConflicts(nodes, [moveA], [], [roof.id, segment.id])).toEqual([])
+
+  // Lowering A follows only its remaining support when B is removed.
+  const lower = { id: plateA.id, data: { floorHeight: 0.15 } }
+  const retained = expandFloorIntentChanges(nodes, [lower], [], [plateB.id])
+  expect(retained.find((change) => change.id === roof.id)?.data).toEqual({
+    position: [0, -0.35, 0],
+  })
+  expect(floorIntentConflicts(nodes, retained, [], [plateB.id])).toEqual([])
+
+  const transient = SlabNode.parse({ ...plateB, id: 'slab_temporary' })
+  const deleted = [plateB.id, transient.id]
+  expect(expandFloorIntentChanges(nodes, [lower], [transient], deleted)).toEqual(retained)
+  expect(floorIntentConflicts(nodes, retained, [transient], deleted)).toEqual([])
+
   // Moving both plates by the same height succeeds with zero conflicts.
   const same = expandFloorIntentChanges(nodes, [
     { id: plateA.id, data: { floorHeight: 0.35 } },
@@ -172,4 +228,99 @@ test('a roof spanning two plates moved by different heights is order-independent
   ])
   expect(same.find((u) => u.id === roof.id)?.data).toEqual({ position: [0, -0.15, 0] })
   expect(floorIntentConflicts(nodes, same)).toEqual([])
+})
+
+function wingStack(layout: 'two-storey' | 'stationary-wing' | 'porch') {
+  const building = BuildingNode.parse({})
+  const ground = LevelNode.parse({ parentId: building.id, level: 0 })
+  const upper = LevelNode.parse({ parentId: building.id, level: 1 })
+  const attic = LevelNode.parse({
+    parentId: building.id,
+    level: layout === 'stationary-wing' ? 1 : 2,
+    metadata: { role: 'roof' },
+  })
+  const nodes: Record<string, AnyNode> = {}
+  function add(node: AnyNode) {
+    nodes[node.id] = node
+    const parent = node.parentId && nodes[node.parentId]
+    if (parent && 'children' in parent)
+      nodes[parent.id] = { ...parent, children: [...parent.children, node.id] } as AnyNode
+  }
+  add(building)
+  add(ground)
+  if (layout !== 'stationary-wing') add(upper)
+  add(attic)
+  function plate(parent: LevelNode, x: number) {
+    const polygon = [
+      [x, 0],
+      [x + 4, 0],
+      [x + 4, 4],
+      [x, 4],
+    ]
+    const zone = ZoneNode.parse({ parentId: parent.id, polygon, name: 'Room', spaceRole: 'room' })
+    const base = SlabNode.parse({
+      parentId: parent.id,
+      polygon,
+      zoneIds: [zone.id],
+      plateRole: 'base',
+      elevation: 0.25,
+      floorHeight: 0.25,
+    })
+    add(zone)
+    add(base)
+    return base
+  }
+  const left = plate(ground, 0)
+  if (layout === 'stationary-wing') {
+    plate(ground, 6)
+    add(CeilingNode.parse({ parentId: attic.id, polygon: left.polygon }))
+  } else {
+    plate(upper, layout === 'porch' ? 6 : 0)
+  }
+  function roof(parent: LevelNode, x: number) {
+    const node = RoofNode.parse({
+      parentId: parent.id,
+      position: [0, 0, 0],
+      support: { kind: 'level' },
+    })
+    add(node)
+    add(RoofSegmentNode.parse({ parentId: node.id, position: [x, 0, 2], width: 2, depth: 2 }))
+    return node
+  }
+  const ownerRoof = roof(layout === 'porch' ? upper : attic, 2)
+  const otherRoof = layout === 'stationary-wing' ? roof(attic, 8) : null
+  function height(graph: Record<string, AnyNode>, node: RoofNode) {
+    return (
+      getLevelElevations(graph).get(node.parentId!)!.baseY +
+      (graph[node.id] as RoofNode).position[1]
+    )
+  }
+  const changes = expandFloorIntentChanges(nodes, [{ id: left.id, data: { floorHeight: 0.35 } }])
+  const after = { ...nodes }
+  for (const { id, data } of changes) after[id] = { ...after[id], ...data } as AnyNode
+  const displacement = (node: RoofNode) => height(after, node) - height(nodes, node)
+  return {
+    owner: displacement(ownerRoof),
+    other: otherRoof && displacement(otherRoof),
+    conflicts: floorIntentConflicts(nodes, changes),
+  }
+}
+
+test('a ground floor lift carries the roof above an unchanged upper plate', () => {
+  const result = wingStack('two-storey')
+  expect(result.owner).toBeCloseTo(0.1)
+  expect(result.conflicts).toEqual([])
+})
+
+test('a stationary wing stays at its world height when the other wing lifts the roof level', () => {
+  const result = wingStack('stationary-wing')
+  expect(result.owner).toBeCloseTo(0.1)
+  expect(result.other).toBeCloseTo(0)
+  expect(result.conflicts).toEqual([])
+})
+
+test('a low porch roof on an occupied level follows the plate below', () => {
+  const result = wingStack('porch')
+  expect(result.owner).toBeCloseTo(0.1)
+  expect(result.conflicts).toEqual([])
 })

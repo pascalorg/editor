@@ -47,7 +47,7 @@ function handleClamp(nodes: Record<AnyNodeId, AnyNode>, ceilingId: string, propo
       ? ceilingDefinition.handles(node)
       : (ceilingDefinition.handles ?? [])
   const handle = handles[0]
-  if (handle?.kind !== 'linear-resize') throw new Error('no ceiling height handle')
+  if (handle?.kind !== 'extent') throw new Error('no ceiling height handle')
   const resolve = (bound: typeof handle.min, fallback: number) =>
     bound === undefined ? fallback : typeof bound === 'function' ? bound(node, sceneApi) : bound
   const min = resolve(handle.min, Number.NEGATIVE_INFINITY)

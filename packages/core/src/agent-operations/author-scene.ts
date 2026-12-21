@@ -9,7 +9,14 @@ import {
   WINDOW_STYLES,
   type WindowStyle,
 } from '../building/opening-style-presets'
-import { doorFacing, wallOpeningCeilingOver } from '../building/wall-openings'
+import { wallOpeningOf } from '../building/wall-opening-of'
+import {
+  doorFacing,
+  doorWallEnvelope,
+  envelopeReach,
+  wallEnvelopeUnderTop,
+  wallOpeningMargin,
+} from '../building/wall-openings'
 import {
   NEW_WINDOW_FRAME_THICKNESS,
   windowTakesStyle,
@@ -51,7 +58,6 @@ import {
   type FloorOpeningNode,
   type GeometryArtifactManifest,
   getActiveRoofHeight,
-  getCurtainWallConfig,
   getSegmentSlopeFrame,
   LevelNode,
   RoofNode,
@@ -92,6 +98,7 @@ import { authoredSceneChanges } from './authored-scene-merge'
 import { createStair } from './create-stair'
 import { paint } from './paint'
 import { pointInPolygon, projectWorldPointToWallLocalX, type Vec2 } from './plan-geometry'
+import { slabFloorOverlaps } from './room-findings'
 import { type ColorSurface, exactColorMaterial, exactScriptSlots, MATTE } from './scene-materials'
 import { queryNodes } from './scene-queries'
 import type { AgentContext, AgentOperationOutcome, SceneChanges, SceneNodes } from './types'
@@ -1122,14 +1129,15 @@ export function authorScene(
           if (o.style) say(`${o.kind} ${id}: style ignored, its module builds it`)
         }
         const [width, height] = compiled ? scriptedSize(compiled.manifest) : [o.width, o.height]
+        const door = {
+          ...o,
+          width,
+          height,
+          doorType: o.type && isDoorType(o.type) ? o.type : 'hinged',
+        }
         const size =
           o.kind === 'door' && !compiled
-            ? getDoorOpeningSize({
-                ...o,
-                width,
-                height,
-                doorType: o.type && isDoorType(o.type) ? o.type : 'hinged',
-              })
+            ? getDoorOpeningSize(door)
             : { width, height, leafOffsetX: 0 }
         if (size.width > length + 0.01) {
           defect(
@@ -1139,19 +1147,48 @@ export function authorScene(
           )
           return
         }
+        // The leaf count a door is written with: its own, or the first its style allows.
+        const allowed = wallOpeningOf(o.kind)?.leafCounts?.({
+          doorType: o.type,
+          slidingStyle: o.slidingStyle,
+        })
+        const leaves =
+          allowed && !(o.leaves && allowed.counts.includes(o.leaves)) ? allowed.counts[0] : o.leaves
+        // What the opening takes on its wall: its cutout and, for a face-mounted door, the rail
+        // and parked leaves it runs along the face past it, which stay between the wall's ends.
+        const parts =
+          wallOpeningOf(o.kind)?.faceBand && !compiled
+            ? doorWallEnvelope({
+                ...door,
+                ...(leaves ? { leafCount: leaves } : {}),
+              } as Parameters<typeof doorWallEnvelope>[0])
+            : [{ left: -size.width / 2, right: size.width / 2, bottom: 0, top: size.height }]
+        const reach = envelopeReach(parts)
+        // A face band keeps off a curtain wall's frame, as add_door has it; a cutout alone keeps
+        // the check it had.
+        const band = parts.length > 1
+        const margin = band ? wallOpeningMargin(node) : 0
+        if (reach.right - reach.left > length - 2 * margin + 0.01) {
+          defect(
+            id,
+            'opening_wider_than_wall',
+            `${o.kind} ${width.toFixed(2)} m wide on a ${length.toFixed(2)} m wall, ${(reach.right - reach.left).toFixed(2)} m along it with the leaves it parks on the wall face.`,
+          )
+          return
+        }
+        const centre = Math.min(
+          Math.max(o.along, margin - reach.left),
+          length - margin - reach.right,
+        )
+        // Parts on the wall face over the cutout (leaves lapping the head, their rail, an operator
+        // box) need the wall up to their top, over the rail they run along, where the door lands.
         if (o.kind === 'door') {
-          const wallHeight =
-            wallOpeningCeilingOver(
-              node,
-              draft,
-              o.along - size.width / 2,
-              o.along + size.width / 2,
-            ) - (node.wallType === 'curtain' ? getCurtainWallConfig(node).perimeterWidth : 0)
-          if (o.sill + size.height > wallHeight + 1e-6) {
+          const top = wallEnvelopeUnderTop(node, draft, parts, band ? centre : o.along, o.sill)
+          if (!top.fits) {
             defect(
               id,
               'wall_too_low',
-              `Wall ${w.spec.id} is ${metres(wallHeight)} high, too low for a ${metres(size.height)} door at sill ${metres(o.sill)}.`,
+              `Wall ${w.spec.id} is ${metres(top.wallHeight)} high, too low for a ${metres(top.height - o.sill)} door at sill ${metres(o.sill)}.`,
             )
             return
           }
@@ -1169,7 +1206,6 @@ export function authorScene(
               `The ${metres(width)} ${o.kind} is flat on wall ${w.spec.id}, an arc of radius ${metres(radius)}: its ends stand ${metres(standoff)} off the curve, past the wall's faces. Set narrower ones side by side, at most ${metres(2 * Math.sqrt(radius ** 2 - (radius - half) ** 2))} wide.`,
             )
         }
-        const centre = Math.min(Math.max(o.along, size.width / 2), length - size.width / 2)
         const x = centre + size.leafOffsetX
         if (Math.abs(centre - o.along) > 0.01)
           say(
@@ -1218,6 +1254,12 @@ export function authorScene(
               'style_mismatch',
               `${style} is a window style; the door keeps its panel leaf.`,
             )
+          if (allowed && o.leaves && !allowed.counts.includes(o.leaves))
+            defect(
+              id,
+              'leaf_count_mismatch',
+              `A ${allowed.label} has ${[...allowed.counts].sort((a, b) => a - b).join(' or ')} leaves; the door is written with ${allowed.counts[0]}.`,
+            )
           const hingesSide = o.hinge === 'end' ? 'right' : 'left'
           const handleSide = hingesSide === 'right' ? 'left' : 'right'
           if (o.hinge) say(`door ${id}: handle set opposite the hinge (${handleSide})`)
@@ -1228,12 +1270,18 @@ export function authorScene(
             position: [x, o.sill + height / 2, 0],
             ...(type && isDoorType(type) ? doorTypeFields(type) : {}),
             ...(style && isDoorStyle(style) ? doorStyleLook(style) : {}),
-            ...(o.leaves ? { leafCount: o.leaves } : {}),
+            ...(leaves ? { leafCount: leaves } : {}),
             sidelightLeft: o.sidelightLeft,
             sidelightRight: o.sidelightRight,
             transomHeight: o.transomHeight,
             slidingStyle: o.slidingStyle,
             ...(o.slideDirection ? { slideDirection: o.slideDirection } : {}),
+            operator: o.operator,
+            operatorHeight: o.operatorHeight,
+            mounting: o.mounting,
+            mountingOverlap: o.mountingOverlap,
+            mountingOffset: o.mountingOffset,
+            floorGuide: o.floorGuide,
             hingesSide,
             handleSide,
             handleStyle: o.handleStyle,
@@ -2534,6 +2582,20 @@ export function authorScene(
     }
     // A roof level made for it is as tall as the roof rises over it.
     if (created) written[levelId] = { ...written[levelId], height: Math.max(rises, 0.2) } as AnyNode
+  }
+
+  if (report.slabs) {
+    const authoredSlabs = new Map(
+      Object.entries(report.ids)
+        .filter(([key]) => key.startsWith('slab/'))
+        .map(([key, id]) => [id, key]),
+    )
+    for (const levelId of levelIds) {
+      for (const issue of slabFloorOverlaps(written, levelId)) {
+        const key = issue.nodeIds.map((id) => authoredSlabs.get(id)).find(Boolean)
+        if (key) warn(key, issue.type, issue.message)
+      }
+    }
   }
 
   const nodes = plain(

@@ -439,10 +439,13 @@ export function createDocumentFacade(
       }
     },
   }
+  // Next wraps inline hooks in a Fast Refresh call that can return undefined
+  // inside a dev worker. Keep the store bound to the function itself.
+  function useDocumentStore(selector = (value: SceneState) => value) {
+    return useStore(api, selector)
+  }
   const store = Object.assign(
-    ((selector = (value: SceneState) => value) => useStore(api, selector)) as UseBoundStore<
-      StoreApi<SceneState>
-    >,
+    useDocumentStore as UseBoundStore<StoreApi<SceneState>>,
     api,
   ) as DocumentSceneStore
   store.subscribeChanges = (listener) => {
@@ -576,6 +579,13 @@ export function createDocumentFacade(
   store.temporal = temporal
   document.history.project = (record) => {
     const { commit } = record
+    // A fresh draft can leave without a store write (undo, a direct document commit); a stale id
+    // would send every later commit through the projection against an older store state.
+    for (const id of freshDrafts) {
+      const isNew = (nodes: SceneState['nodes']) =>
+        (nodes[id]?.metadata as Record<string, unknown> | undefined)?.isNew === true
+      if (!isNew(beforeTransaction.nodes) && !isNew(state.nodes)) freshDrafts.delete(id)
+    }
     const beforeHasFreshDraft = [...commit.changedIds].some(
       (id) =>
         (beforeTransaction.nodes[id]?.metadata as Record<string, unknown> | undefined)?.isNew ===

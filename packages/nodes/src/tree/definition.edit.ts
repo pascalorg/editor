@@ -1,25 +1,46 @@
-import { SITE_GROUND_DEPENDENCY_TYPES, type TreeNode } from '@pascal-app/core'
-import type { FloorplanNodeExtension } from '@pascal-app/editor'
+import { defaultI18n, SITE_GROUND_DEPENDENCY_TYPES, type TreeNode } from '@pascal-app/core'
+import { addTree } from '@pascal-app/core/agent-operations'
 import type { NodeEditContribution } from '../definition-contributions'
 import { siteFloorplanDependencies } from '../shared/site-ground-invalidation'
-import { treeFloorplanMoveTarget } from './floorplan-move'
+import { isTreePositionAllowed } from './movement'
 import { treeParametrics } from './parametrics'
 
 export const treeEditContribution: NodeEditContribution<typeof TreeNode> = {
   snapProfile: 'item',
-  floorplanMoveTarget: treeFloorplanMoveTarget,
+  placement: {
+    family: 'place-on-surface',
+    options: { surfaces: ['floor'], pose: 'vertical', parent: 'site' },
+    create: (node, nodes) => {
+      if (!isTreePositionAllowed(node, node.position, nodes)) return { node }
+      const result = addTree(
+        nodes,
+        {
+          siteId: node.parentId!,
+          seed: node.seed,
+          trees: [
+            {
+              at: [node.position[0], node.position[2]],
+              form: node.form,
+              heightM: node.heightM,
+              spreadM: node.spreadM,
+              foliage: node.foliage,
+              density: node.density,
+            },
+          ],
+        },
+        { activeLevelId: null },
+      )
+      return { node: { ...result.changes?.create?.[0]?.node, ...node } }
+    },
+    validate: (node, nodes) =>
+      isTreePositionAllowed(node, node.position, nodes)
+        ? null
+        : defaultI18n._({
+            id: 'node.tree.placement.insideBuilding',
+            message: 'Plant the trunk outside the building footprint.',
+          }),
+  },
   floorplanDependencies: (node, nodes) =>
     siteFloorplanDependencies(node, nodes, SITE_GROUND_DEPENDENCY_TYPES),
   parametrics: treeParametrics,
-  tool: () => import('./tool'),
-  affordanceTools: { move: () => import('./move-tool') },
-  extensions: {
-    'pascal:editor/floorplan': {
-      tool: () => import('./floorplan-tool'),
-    } satisfies FloorplanNodeExtension<TreeNode>,
-  },
-  toolHints: [
-    { key: 'Left click', label: 'Plant the tree' },
-    { key: 'Esc', label: 'Cancel' },
-  ],
 }

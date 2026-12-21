@@ -2,6 +2,7 @@ import {
   type AnyNode,
   buildNodeIntentHeightPatch,
   defaultI18n,
+  type ExtentHandle,
   findLevelAncestorId,
   getIntentTopConfig,
   getLocale,
@@ -11,7 +12,6 @@ import {
   getNodeIntentPlanAnchor,
   getNodeTopBinding,
   type LevelNode,
-  type LinearResizeHandle,
   type PascalI18n,
   resolveTopBindingSnap,
   type SceneApi,
@@ -91,7 +91,7 @@ export function withIntentTopPreviewPatch({
 export function buildIntentTopHandleDescriptor(
   node: AnyNode,
   sceneApi: SceneApi,
-): LinearResizeHandle<AnyNode> | null {
+): ExtentHandle<AnyNode> | null {
   const topConfig = getIntentTopConfig(node)
   if (!topConfig) return null
 
@@ -104,7 +104,7 @@ export function buildIntentTopHandleDescriptor(
   }
 
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     direction: 1,

@@ -42,6 +42,7 @@ import {
   resolveSlotDefaultRef,
   resolveSurfaceColor,
 } from '../../lib/materials'
+import type { WallUnderpinningPalette } from './wall-finish-data'
 
 type SceneMaterials = Record<SceneMaterialId, SceneMaterial> | undefined
 
@@ -83,6 +84,7 @@ export type WallMaterialsResolver = (
   sceneTheme?: string,
   sceneMaterials?: SceneMaterials,
   finishRefs?: readonly string[],
+  underpinning?: WallUnderpinningPalette,
 ) => WallMaterials
 
 const wallMaterialCache = new Map<string, WallMaterials>()
@@ -90,14 +92,7 @@ const structureMaterials = new Map<ExposedStructure, Material>()
 
 registerMaterialCacheCleanup(() => {
   for (const entry of wallMaterialCache.values()) {
-    disposeOwnedMaterials([
-      ...(entry.ownedVisible ? [entry.ownedVisible] : []),
-      entry.invisible,
-      entry.translucent,
-      entry.deleteVisible,
-      entry.deleteInvisible,
-      entry.deleteTranslucent,
-    ])
+    disposeWallMaterials(entry)
   }
   wallMaterialCache.clear()
   for (const material of structureMaterials.values()) {
@@ -454,16 +449,31 @@ function mapWallMaterialArray(
   return materials.map(iteratee) as WallMaterialArray
 }
 
-function disposeOwnedMaterials(materials: WallMaterialArray[]) {
+function disposeWallMaterials(entry: WallMaterials) {
   const owned = new Set<Material>()
-  materials.forEach((entry) => {
-    entry.forEach((material) => {
+  for (const group of [
+    entry.invisible,
+    entry.translucent,
+    entry.deleteVisible,
+    entry.deleteInvisible,
+    entry.deleteTranslucent,
+  ]) {
+    for (const material of group) {
       owned.add(material)
-    })
-  })
-  owned.forEach((material) => {
+    }
+  }
+  // Below-base underpinning reuses shared `visible` materials in `invisible`
+  // and `translucent`; never dispose a shared visible material on eviction.
+  const sharedVisible = new Set(entry.visible)
+  for (const material of owned) {
+    if (sharedVisible.has(material)) owned.delete(material)
+  }
+  for (const material of entry.ownedVisible ?? []) {
+    owned.add(material)
+  }
+  for (const material of owned) {
     material.dispose()
-  })
+  }
 }
 
 export function getWallMaterialHash(
@@ -472,6 +482,7 @@ export function getWallMaterialHash(
   sceneMaterials?: SceneMaterials,
   finishRefs: readonly string[] = [],
   overrideHash?: string,
+  underpinning?: WallUnderpinningPalette,
 ): string {
   return JSON.stringify({
     shading,
@@ -479,14 +490,44 @@ export function getWallMaterialHash(
     a: wallFaceMaterialSignature(wallNode, 'a', sceneMaterials),
     b: wallFaceMaterialSignature(wallNode, 'b', sceneMaterials),
     finishes: finishRefs.map((ref) => refMaterialSignature(ref, sceneMaterials)),
+    ...(underpinning ? { underpinning } : {}),
   })
+}
+
+function isWallMaterialOverride(
+  value: WallMaterialOverride | WallUnderpinningPalette | undefined,
+): value is WallMaterialOverride {
+  return Boolean(value && 'create' in value && typeof value.create === 'function')
 }
 
 /**
  * A wall's material palette: 0 caps/edges (themed role), 1 face a, 2 face b,
  * then one entry per `finishRefs` — the region and room finishes the built
- * geometry's groups point at (`getWallFinishRefs(mesh.geometry)`).
+ * geometry's groups point at (`getWallFinishRefs(mesh.geometry)`), followed by
+ * opaque underpinning reuse slots when the wall carries an underpinning skirt.
  */
+export function getMaterialsForWall(
+  wallNode: WallNode,
+  shading?: RenderShading,
+  textures?: boolean,
+  colorPreset?: ColorPreset,
+  sceneTheme?: string,
+  sceneMaterials?: SceneMaterials,
+  finishRefs?: readonly string[],
+  override?: WallMaterialOverride,
+  underpinning?: WallUnderpinningPalette,
+): WallMaterials
+export function getMaterialsForWall(
+  wallNode: WallNode,
+  shading?: RenderShading,
+  textures?: boolean,
+  colorPreset?: ColorPreset,
+  sceneTheme?: string,
+  sceneMaterials?: SceneMaterials,
+  finishRefs?: readonly string[],
+  underpinning?: WallUnderpinningPalette,
+  override?: WallMaterialOverride,
+): WallMaterials
 export function getMaterialsForWall(
   wallNode: WallNode,
   shading: RenderShading = 'rendered',
@@ -495,17 +536,37 @@ export function getMaterialsForWall(
   sceneTheme?: string,
   sceneMaterials?: SceneMaterials,
   finishRefs: readonly string[] = [],
-  override?: WallMaterialOverride,
+  overrideOrUnderpinning?: WallMaterialOverride | WallUnderpinningPalette,
+  underpinningOrOverride?: WallUnderpinningPalette | WallMaterialOverride,
 ): WallMaterials {
-  const cacheKey = `${wallNode.id}-${shading}-${textures}-${colorPreset}-${sceneTheme ?? 'base'}`
+  const override = isWallMaterialOverride(overrideOrUnderpinning)
+    ? overrideOrUnderpinning
+    : isWallMaterialOverride(underpinningOrOverride)
+      ? underpinningOrOverride
+      : undefined
+  const underpinning = isWallMaterialOverride(overrideOrUnderpinning)
+    ? isWallMaterialOverride(underpinningOrOverride)
+      ? undefined
+      : underpinningOrOverride
+    : (overrideOrUnderpinning ??
+      (isWallMaterialOverride(underpinningOrOverride) ? undefined : underpinningOrOverride))
+  const cacheKey = `${wallNode.id}-${shading}-${textures}-${colorPreset}-${sceneTheme ?? 'base'}${underpinning ? '-u' : ''}`
   const materialHash = textures
-    ? getWallMaterialHash(wallNode, shading, sceneMaterials, finishRefs, override?.hash)
+    ? getWallMaterialHash(
+        wallNode,
+        shading,
+        sceneMaterials,
+        finishRefs,
+        override?.hash,
+        underpinning,
+      )
     : JSON.stringify({
         textures,
         colorPreset,
         sceneTheme,
         wallType: wallNode.wallType ?? 'standard',
         finishes: finishRefs.length,
+        ...(underpinning ? { underpinning } : {}),
       })
 
   const existing = wallMaterialCache.get(cacheKey)
@@ -514,14 +575,7 @@ export function getMaterialsForWall(
   }
 
   if (existing) {
-    disposeOwnedMaterials([
-      ...(existing.ownedVisible ? [existing.ownedVisible] : []),
-      existing.invisible,
-      existing.translucent,
-      existing.deleteVisible,
-      existing.deleteInvisible,
-      existing.deleteTranslucent,
-    ])
+    disposeWallMaterials(existing)
   }
 
   const wallRoleMaterial = createSurfaceRoleMaterial('wall', colorPreset, undefined, sceneTheme)
@@ -531,8 +585,22 @@ export function getMaterialsForWall(
   // fields → declared slot default, parity with the retired DEFAULT_WALL_MATERIAL).
   // Textures-off collapses every face to the themed wall role (the guaranteed
   // escape hatch). The edge/cap slot (index 0) stays role-based.
-  const visible: WallMaterialArray = resolvedOverride
-    ? resolvedOverride.visible
+  const baseCount = 3 + finishRefs.length
+  const baseVisible: WallMaterialArray = resolvedOverride
+    ? resolvedOverride.visible.length < baseCount
+      ? [
+          ...resolvedOverride.visible,
+          ...Array.from(
+            { length: Math.max(0, 3 - resolvedOverride.visible.length) },
+            () => wallRoleMaterial,
+          ),
+          ...finishRefs
+            .slice(Math.max(0, resolvedOverride.visible.length - 3))
+            .map((ref) => resolveWallFinishMaterial(ref, shading, sceneMaterials)),
+        ]
+      : underpinning && resolvedOverride.visible.length > baseCount
+        ? resolvedOverride.visible.slice(0, baseCount)
+        : resolvedOverride.visible
     : textures
       ? [
           wallRoleMaterial,
@@ -545,6 +613,7 @@ export function getMaterialsForWall(
             wallRoleMaterial,
             createSurfaceRoleMaterial('glazing', colorPreset, undefined, sceneTheme),
             wallRoleMaterial,
+            ...Array.from({ length: finishRefs.length }, () => wallRoleMaterial),
           ]
         : Array.from({ length: 3 + finishRefs.length }, () => wallRoleMaterial)
 
@@ -561,22 +630,49 @@ export function getMaterialsForWall(
       textures ? resolveRefColor(ref, sceneMaterials, wallRoleColor) : wallRoleColor,
     ),
   ]
-  const invisible: WallMaterialArray = paletteColors.map((color) =>
-    createInvisibleWallMaterial(color, variantShading),
+  const opaqueSet = new Set(underpinning?.opaqueIndices ?? [])
+  const baseInvisible: WallMaterialArray = paletteColors.map((color, index) =>
+    opaqueSet.has(index)
+      ? (baseVisible[index] ?? baseVisible[0]!)
+      : createInvisibleWallMaterial(color, variantShading),
   )
-  const translucent: WallMaterialArray = paletteColors.map((color) =>
-    createTranslucentWallMaterial(color, variantShading),
+  const baseTranslucent: WallMaterialArray = paletteColors.map((color, index) =>
+    opaqueSet.has(index)
+      ? (baseVisible[index] ?? baseVisible[0]!)
+      : createTranslucentWallMaterial(color, variantShading),
   )
+  const underpinningMaterials = underpinning
+    ? underpinning.sources.map((src) => baseVisible[src] ?? baseVisible[0]!)
+    : []
+  const visible: WallMaterialArray = [...baseVisible, ...underpinningMaterials]
+  const invisible: WallMaterialArray = [...baseInvisible, ...underpinningMaterials]
+  const translucent: WallMaterialArray = [...baseTranslucent, ...underpinningMaterials]
 
-  const deleteVisible = mapWallMaterialArray(visible, (material) =>
+  const baseDeleteVisible = mapWallMaterialArray(baseVisible, (material) =>
     createHighlightedWallMaterial(material, 'delete'),
   )
-  const deleteInvisible = mapWallMaterialArray(invisible, (material) =>
-    createHighlightedWallMaterial(material, 'delete'),
+  const baseDeleteInvisible = baseInvisible.map((material, index) =>
+    opaqueSet.has(index)
+      ? (baseDeleteVisible[index] ?? baseDeleteVisible[0]!)
+      : createHighlightedWallMaterial(material, 'delete'),
   )
-  const deleteTranslucent = mapWallMaterialArray(translucent, (material) =>
-    createHighlightedWallMaterial(material, 'delete'),
+  const baseDeleteTranslucent = baseTranslucent.map((material, index) =>
+    opaqueSet.has(index)
+      ? (baseDeleteVisible[index] ?? baseDeleteVisible[0]!)
+      : createHighlightedWallMaterial(material, 'delete'),
   )
+  const underpinningDeleteMaterials = underpinning
+    ? underpinning.sources.map((src) => baseDeleteVisible[src] ?? baseDeleteVisible[0]!)
+    : []
+  const deleteVisible: WallMaterialArray = [...baseDeleteVisible, ...underpinningDeleteMaterials]
+  const deleteInvisible: WallMaterialArray = [
+    ...baseDeleteInvisible,
+    ...underpinningDeleteMaterials,
+  ]
+  const deleteTranslucent: WallMaterialArray = [
+    ...baseDeleteTranslucent,
+    ...underpinningDeleteMaterials,
+  ]
 
   const result: WallMaterials = {
     visible,
@@ -593,6 +689,354 @@ export function getMaterialsForWall(
   return result
 }
 
+type CachedNormalizedWallMaterials = {
+  inputHash: string
+  opaqueState: string
+  inputs: readonly WallMaterialArray[]
+  result: WallMaterials
+}
+
+const normalizedUnderpinningCache = new WeakMap<
+  WallMaterials,
+  Map<string, CachedNormalizedWallMaterials>
+>()
+
+function hasDefinedSlots(materials: WallMaterialArray, expectedLength: number): boolean {
+  if (materials.length < expectedLength) return false
+  for (let i = 0; i < expectedLength; i += 1) {
+    if (!materials[i]) return false
+  }
+  return true
+}
+
+function isCutawayMaterial(target: Material, opaqueSource: Material): boolean {
+  if (target === opaqueSource) return false
+  if (opaqueSource.visible !== false && target.visible === false) return true
+  if (!opaqueSource.transparent && target.transparent) return true
+  if (opaqueSource.depthWrite !== false && target.depthWrite === false) return true
+  if (opaqueSource.opacity >= 1 && target.opacity < 1) return true
+  return false
+}
+
+function effectiveNormalizedSlot(
+  source: WallMaterialArray,
+  fallback: WallMaterialArray,
+  index: number,
+  baseCount: number,
+  sources: readonly number[],
+  fallbackVisible: Material,
+): Material | undefined {
+  const baseSlot = (at: number): Material | undefined => {
+    if (at < 0) return undefined
+    if (at < baseCount) {
+      return source[at] ?? fallback[at] ?? fallback[0] ?? fallbackVisible
+    }
+    return source[at]
+  }
+  if (index >= baseCount && index < baseCount + sources.length) {
+    const src = sources[index - baseCount]!
+    return baseSlot(src) ?? baseSlot(0) ?? fallbackVisible
+  }
+  return baseSlot(index)
+}
+
+function opaqueCutawaySignature(
+  materials: WallMaterials,
+  baseCount: number,
+  underpinning: WallUnderpinningPalette,
+): string {
+  const { opaqueIndices, sources } = underpinning
+  if (opaqueIndices.length === 0) return ''
+  const fallbackVisible = materials.visible[0]!
+  const hasDeleteVisible = materials.deleteVisible.length > 0
+  const effectiveVisible = (index: number) =>
+    effectiveNormalizedSlot(
+      materials.visible,
+      materials.visible,
+      index,
+      baseCount,
+      sources,
+      fallbackVisible,
+    )
+  const effectiveDeleteVisible = (index: number) =>
+    hasDeleteVisible
+      ? effectiveNormalizedSlot(
+          materials.deleteVisible,
+          materials.deleteVisible,
+          index,
+          baseCount,
+          sources,
+          fallbackVisible,
+        )
+      : effectiveVisible(index)
+  const checks: ReadonlyArray<
+    readonly [WallMaterialArray, (index: number) => Material | undefined]
+  > = [
+    [materials.invisible, effectiveVisible],
+    [materials.translucent, effectiveVisible],
+    [materials.deleteInvisible, effectiveDeleteVisible],
+    [materials.deleteTranslucent, effectiveDeleteVisible],
+  ]
+  let sig = ''
+  for (const [targetArr, resolveSource] of checks) {
+    for (const index of opaqueIndices) {
+      const target = targetArr[index]
+      const source = resolveSource(index)
+      if (!target) sig += 'x'
+      else if (!source) sig += 's'
+      else sig += isCutawayMaterial(target, source) ? '1' : '0'
+    }
+  }
+  return sig
+}
+
+function needsOpaqueNormalization(
+  materials: WallMaterialArray,
+  opaqueSource: WallMaterialArray,
+  opaqueIndices: readonly number[],
+): boolean {
+  for (const index of opaqueIndices) {
+    const target = materials[index]
+    const source = opaqueSource[index]
+    if (!target) return true
+    if (source && isCutawayMaterial(target, source)) return true
+  }
+  return false
+}
+
+function needsSourceNormalization(
+  target: WallMaterialArray,
+  sourcePalette: WallMaterialArray,
+  baseCount: number,
+  sources: readonly number[],
+): boolean {
+  const fallbackFirst = sourcePalette[0]
+  for (let i = 0; i < sources.length; i += 1) {
+    const slot = baseCount + i
+    const expected = sourcePalette[sources[i]!] ?? fallbackFirst
+    if (!target[slot] || (expected && target[slot] !== expected)) return true
+  }
+  return false
+}
+
+function sameMaterialList(a: WallMaterialArray, b: WallMaterialArray): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
+}
+
+function padMaterialBase(
+  source: WallMaterialArray,
+  fallback: WallMaterialArray,
+  baseCount: number,
+  fallbackVisible: Material,
+): WallMaterialArray {
+  const length = Math.max(source.length, baseCount)
+  const out: WallMaterialArray = new Array(length)
+  const fallbackFirst = fallback[0] ?? fallbackVisible
+  for (let i = 0; i < baseCount; i += 1) {
+    out[i] = source[i] ?? fallback[i] ?? fallbackFirst
+  }
+  for (let i = baseCount; i < source.length; i += 1) {
+    out[i] = source[i]!
+  }
+  return out
+}
+
+function applyOpaqueUnderpinningSlots(
+  target: WallMaterialArray,
+  opaqueSource: WallMaterialArray,
+  opaqueIndices: readonly number[],
+): WallMaterialArray {
+  for (const index of opaqueIndices) {
+    if (index < 0 || index >= target.length) continue
+    const source = opaqueSource[index]
+    if (!source) continue
+    const existing = target[index]
+    if (!existing || isCutawayMaterial(existing, source)) {
+      target[index] = source
+    }
+  }
+  return target
+}
+
+function appendUnderpinningSources(
+  target: WallMaterialArray,
+  sourcePalette: WallMaterialArray,
+  baseCount: number,
+  sources: readonly number[],
+  fallbackVisible: Material,
+): WallMaterialArray {
+  const fallbackFirst = sourcePalette[0] ?? fallbackVisible
+  for (let i = 0; i < sources.length; i += 1) {
+    const slot = baseCount + i
+    const src = sources[i]!
+    target[slot] = sourcePalette[src] ?? fallbackFirst
+  }
+  return target
+}
+
+/**
+ * Normalizes a custom `WallMaterialsResolver` result so older 7-argument host
+ * wrappers (which omit the 8th `underpinning` parameter) still provide a valid
+ * material for every geometry group and keep below-base underpinning slots opaque.
+ * Derived strictly from `finishRefsLength` and `underpinning` so deferred
+ * multi-wall paint previews continue to be guarded by `hasMaterialsForGroups`.
+ */
+export function normalizeWallMaterialsForUnderpinning(
+  materials: WallMaterials,
+  finishRefsLength: number,
+  underpinning: WallUnderpinningPalette | undefined,
+): WallMaterials {
+  if (
+    !underpinning ||
+    (underpinning.sources.length === 0 && underpinning.opaqueIndices.length === 0) ||
+    materials.visible.length === 0
+  ) {
+    return materials
+  }
+
+  const baseCount = 3 + finishRefsLength
+  const expectedLength = baseCount + underpinning.sources.length
+  const { opaqueIndices, sources } = underpinning
+
+  if (
+    hasDefinedSlots(materials.visible, expectedLength) &&
+    hasDefinedSlots(materials.invisible, expectedLength) &&
+    hasDefinedSlots(materials.translucent, expectedLength) &&
+    hasDefinedSlots(materials.deleteVisible, expectedLength) &&
+    hasDefinedSlots(materials.deleteInvisible, expectedLength) &&
+    hasDefinedSlots(materials.deleteTranslucent, expectedLength) &&
+    !needsOpaqueNormalization(materials.invisible, materials.visible, opaqueIndices) &&
+    !needsOpaqueNormalization(materials.translucent, materials.visible, opaqueIndices) &&
+    !needsOpaqueNormalization(materials.deleteInvisible, materials.deleteVisible, opaqueIndices) &&
+    !needsOpaqueNormalization(
+      materials.deleteTranslucent,
+      materials.deleteVisible,
+      opaqueIndices,
+    ) &&
+    !needsSourceNormalization(materials.visible, materials.visible, baseCount, sources) &&
+    !needsSourceNormalization(materials.invisible, materials.visible, baseCount, sources) &&
+    !needsSourceNormalization(materials.translucent, materials.visible, baseCount, sources) &&
+    !needsSourceNormalization(
+      materials.deleteVisible,
+      materials.deleteVisible,
+      baseCount,
+      sources,
+    ) &&
+    !needsSourceNormalization(
+      materials.deleteInvisible,
+      materials.deleteVisible,
+      baseCount,
+      sources,
+    ) &&
+    !needsSourceNormalization(
+      materials.deleteTranslucent,
+      materials.deleteVisible,
+      baseCount,
+      sources,
+    )
+  ) {
+    return materials
+  }
+
+  const inputArrays = [
+    materials.visible,
+    materials.invisible,
+    materials.translucent,
+    materials.deleteVisible,
+    materials.deleteInvisible,
+    materials.deleteTranslucent,
+  ] as const
+  const opaqueState = opaqueCutawaySignature(materials, baseCount, underpinning)
+  const cacheKey = `${baseCount}:${opaqueIndices.join(',')}:${sources.join(',')}`
+  let byLayout = normalizedUnderpinningCache.get(materials)
+  const cached = byLayout?.get(cacheKey)
+  if (
+    cached &&
+    cached.inputHash === materials.materialHash &&
+    cached.opaqueState === opaqueState &&
+    inputArrays.every((arr, index) => sameMaterialList(arr, cached.inputs[index]!))
+  ) {
+    return cached.result
+  }
+
+  const fallbackVisible = materials.visible[0]!
+  const paddedVisible = padMaterialBase(
+    materials.visible,
+    materials.visible,
+    baseCount,
+    fallbackVisible,
+  )
+  const visible = appendUnderpinningSources(
+    paddedVisible,
+    paddedVisible,
+    baseCount,
+    sources,
+    fallbackVisible,
+  )
+
+  const deleteBaseFallback = materials.deleteVisible.length > 0 ? materials.deleteVisible : visible
+  const paddedDeleteVisible = padMaterialBase(
+    materials.deleteVisible,
+    deleteBaseFallback,
+    baseCount,
+    fallbackVisible,
+  )
+  const deleteVisible = appendUnderpinningSources(
+    paddedDeleteVisible,
+    paddedDeleteVisible,
+    baseCount,
+    sources,
+    fallbackVisible,
+  )
+
+  const completeVariant = (
+    source: WallMaterialArray,
+    opaqueSource: WallMaterialArray,
+  ): WallMaterialArray =>
+    appendUnderpinningSources(
+      applyOpaqueUnderpinningSlots(
+        padMaterialBase(source, opaqueSource, baseCount, fallbackVisible),
+        opaqueSource,
+        opaqueIndices,
+      ),
+      opaqueSource,
+      baseCount,
+      sources,
+      fallbackVisible,
+    )
+
+  const invisible = completeVariant(materials.invisible, visible)
+  const translucent = completeVariant(materials.translucent, visible)
+  const deleteInvisible = completeVariant(materials.deleteInvisible, deleteVisible)
+  const deleteTranslucent = completeVariant(materials.deleteTranslucent, deleteVisible)
+
+  const normalized: WallMaterials = {
+    ...materials,
+    visible,
+    invisible,
+    translucent,
+    deleteVisible,
+    deleteInvisible,
+    deleteTranslucent,
+    materialHash: `${materials.materialHash}#u:${cacheKey}`,
+  }
+  if (!byLayout) {
+    byLayout = new Map()
+    normalizedUnderpinningCache.set(materials, byLayout)
+  }
+  byLayout.set(cacheKey, {
+    inputHash: materials.materialHash,
+    opaqueState,
+    inputs: inputArrays.map((arr) => arr.slice()),
+    result: normalized,
+  })
+  return normalized
+}
+
 export function getVisibleWallMaterials(
   wallNode: WallNode,
   shading: RenderShading = 'rendered',
@@ -601,6 +1045,7 @@ export function getVisibleWallMaterials(
   sceneTheme?: string,
   sceneMaterials?: SceneMaterials,
   finishRefs: readonly string[] = [],
+  underpinning?: WallUnderpinningPalette,
 ): WallMaterialArray {
   return getMaterialsForWall(
     wallNode,
@@ -610,5 +1055,6 @@ export function getVisibleWallMaterials(
     sceneTheme,
     sceneMaterials,
     finishRefs,
+    underpinning,
   ).visible
 }

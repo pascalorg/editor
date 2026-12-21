@@ -7,7 +7,12 @@ import {
 import { area, intersection } from '../lib/polygon-boolean'
 import { isSiteFlatwork } from '../lib/site-flatwork'
 import { queryNodes } from '../runtime/node-queries'
-import { hasImmutableNodeBase, nodeRecordVersion } from '../runtime/record-edits'
+import {
+  hasImmutableNodeBase,
+  nodeRecordVersion,
+  recordBase,
+  recordEdits,
+} from '../runtime/record-edits'
 import type { BuildingNode, LevelNode, SlabNode, WallNode } from '../schema'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import {
@@ -84,10 +89,59 @@ const authoredElevationMemo = new WeakMap<
   { version: number | undefined; elevations: Map<string, LevelElevation> }
 >()
 
+/**
+ * Kinds the stack reads: storeys, their base plates and everything a plate's footprint support or
+ * resting height is decided from (`levelConstructionDisplacements`, `supportDerivedFloorHeight`).
+ */
+const STACK_KINDS = new Set<string>([
+  'site',
+  'building',
+  'level',
+  'slab',
+  'zone',
+  'wall',
+  'separator',
+  'ceiling',
+  'roof',
+  'roof-segment',
+])
+
+/** Stack kinds whose `children` the stack reads: a building's storeys, a roof's segments. */
+const STACK_CHILDREN_KINDS = new Set<string>(['building', 'roof'])
+
+/** Whether replacing `before` by `after` leaves every storey elevation as it was. */
+function stackNeutral(before: AnyNode | undefined, after: AnyNode | undefined): boolean {
+  if (!(before && STACK_KINDS.has(before.type)) && !(after && STACK_KINDS.has(after.type)))
+    return true
+  // Hosted children (a wall's openings and items, a ceiling's fixtures) never enter the stack:
+  // a live opening preview rewrites only its host wall's `children`.
+  if (!(before && after) || before.type !== after.type || STACK_CHILDREN_KINDS.has(before.type))
+    return false
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)]))
+    if (key !== 'children' && before[key as keyof AnyNode] !== after[key as keyof AnyNode])
+      return false
+  return true
+}
+
 export function getLevelElevations(nodes: Record<AnyNodeId, AnyNode>): Map<string, LevelElevation> {
   const version = nodeRecordVersion(nodes)
   const hit = elevationMemo.get(nodes)
   if (hit && version !== undefined && hit.version === version) return hit.elevations
+  // A preview overlay (a draft door, a moved item) shares its source's stack unless it edits
+  // something the stack reads; rebuilding it costs polygon clipping across every storey.
+  const base = recordBase(nodes)
+  const edits = base && recordEdits(nodes, base)
+  if (
+    base &&
+    edits &&
+    [...edits.keys()].every((id) =>
+      stackNeutral((base as Record<string, AnyNode>)[id], nodes[id as AnyNodeId]),
+    )
+  ) {
+    const elevations = getLevelElevations(base as Record<AnyNodeId, AnyNode>)
+    elevationMemo.set(nodes, { version, elevations })
+    return elevations
+  }
   const elevations = new Map(getAuthoredLevelElevations(nodes))
   if (
     queryNodes(nodes, { type: 'slab' }).some(
