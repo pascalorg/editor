@@ -10,6 +10,7 @@ import {
   type CollectionId,
   ColumnNode,
   configureArtifactStore,
+  DoorNode,
   getArtifactStore,
   ItemNode,
   LevelNode,
@@ -375,6 +376,141 @@ describe('scene clipboard', () => {
     expect(fanlightY).toBeCloseTo(2.5 - 1.5 / 2)
     expect(scriptedY).toBeCloseTo(3 / 2)
   })
+
+  test('doors pasted with their wall fit with their side panels, transom and operator box', () => {
+    const wall = WallNode.parse({
+      id: 'wall_clipboard-entrance',
+      parentId: sourceLevelId,
+      start: [0, 0],
+      end: [6, 0],
+      height: 2.5,
+    })
+    // Its 0.9 m side panels reach past the wall's start: the leaf centre is only 0.9 m along.
+    const entrance = DoorNode.parse({
+      id: 'door_clipboard-entrance',
+      parentId: wall.id,
+      wallId: wall.id,
+      position: [0.9, 1.05, 0],
+      doorType: 'sliding',
+      slidingStyle: 'bi-parting',
+      leafCount: 2,
+      width: 1.6,
+      height: 2.1,
+      sidelightLeft: 0.9,
+      sidelightRight: 0.9,
+      transomHeight: 0.5,
+      operator: 'exposed',
+    })
+    useScene.setState((state) => ({
+      nodes: {
+        ...state.nodes,
+        [sourceLevelId]: makeLevel(sourceLevelId, [wall.id]),
+        [wall.id]: { ...wall, children: [entrance.id] },
+        [entrance.id]: entrance,
+      },
+    }))
+
+    expect(copySelectedNodesToEditorClipboard([wall.id])).toBe(true)
+    const pastedWallId = pasteEditorClipboardToLevel(targetLevelId)!.pastedIds[0]!
+    const pasted = useScene.getState().nodes[pastedWallId] as WallNode
+    const door = useScene.getState().nodes[pasted.children[0] as AnyNodeId] as DoorNode
+    // Slid along so the whole 3.4 m cutout is on the wall…
+    expect(door.position[0]).toBeCloseTo(1.7)
+    // …and the transom shrunk to what the leaves and the 0.15 m head leave of the 2.5 m wall.
+    expect(door.transomHeight).toBeCloseTo(0.25)
+  })
+
+  test('an ordinary door pasted with its wall keeps its transom and place, as before', () => {
+    // A hinged door 2.1 m high under a 0.5 m transom, its wall 2.4 m: only the door tools shrink it.
+    const wall = WallNode.parse({
+      id: 'wall_clipboard-plain',
+      parentId: sourceLevelId,
+      start: [0, 0],
+      end: [6, 0],
+      height: 2.4,
+    })
+    const plain = DoorNode.parse({
+      id: 'door_clipboard-transom',
+      parentId: wall.id,
+      wallId: wall.id,
+      position: [0.3, 1.05, 0],
+      width: 0.9,
+      height: 2.1,
+      sidelightLeft: 0.4,
+      transomHeight: 0.5,
+    })
+    useScene.setState((state) => ({
+      nodes: {
+        ...state.nodes,
+        [sourceLevelId]: makeLevel(sourceLevelId, [wall.id]),
+        [wall.id]: { ...wall, children: [plain.id] },
+        [plain.id]: plain,
+      },
+    }))
+
+    expect(copySelectedNodesToEditorClipboard([wall.id])).toBe(true)
+    const pastedWallId = pasteEditorClipboardToLevel(targetLevelId)!.pastedIds[0]!
+    const pasted = useScene.getState().nodes[pastedWallId] as WallNode
+    const door = useScene.getState().nodes[pasted.children[0] as AnyNodeId] as DoorNode
+    expect(door.transomHeight).toBe(0.5)
+    expect(door.position).toEqual([0.3, 1.05, 0])
+  })
+
+  for (const [name, top] of [
+    ['flat', { height: 2.2 }],
+    ['sloped', { height: 2.2, endHeightOffset: -0.6 }],
+  ] as const)
+    test(`a door the ${name} wall pasted with it is too low for is left out, as the panel refuses`, () => {
+      const wall = WallNode.parse({
+        id: 'wall_clipboard-too-low',
+        parentId: sourceLevelId,
+        start: [0, 0],
+        end: [6, 0],
+        ...top,
+      })
+      const door = (id: DoorNode['id'], x: number, fields: Partial<DoorNode>) =>
+        DoorNode.parse({
+          id,
+          parentId: wall.id,
+          wallId: wall.id,
+          position: [x, 1.05, 0],
+          width: 1,
+          height: 2.1,
+          ...fields,
+        })
+      const automatic = { doorType: 'sliding', slidingStyle: 'single', sidelightLeft: 1.1 } as const
+      // 2.1 m leaves under a 0.15 m box in the reveal need 2.25 m; nowhere is the wall that high.
+      const boxed = door('door_clipboard-boxed', 2, { ...automatic, operator: 'exposed' })
+      // 2.1 m leaves lapping the head by 0.15 m, their rail over them: 2.28 m on the face.
+      const lapping = door('door_clipboard-lapping', 4.5, {
+        ...automatic,
+        mounting: 'face',
+        mountingOverlap: 0.15,
+      })
+      // A plain door keeps today's paste.
+      const plain = door('door_clipboard-plain', 1, { width: 0.9 })
+      useScene.setState((state) => ({
+        nodes: {
+          ...state.nodes,
+          [sourceLevelId]: makeLevel(sourceLevelId, [wall.id]),
+          [wall.id]: { ...wall, children: [boxed.id, lapping.id, plain.id] },
+          [boxed.id]: boxed,
+          [lapping.id]: lapping,
+          [plain.id]: plain,
+        },
+      }))
+
+      expect(copySelectedNodesToEditorClipboard([wall.id])).toBe(true)
+      const result = pasteEditorClipboardToLevel(targetLevelId)!
+      const nodes = useScene.getState().nodes
+      const pasted = nodes[result.pastedIds[0]!] as WallNode
+      const doors = Object.values(nodes).filter(
+        (node) => node.type === 'door' && node.parentId === pasted.id,
+      )
+      expect(doors.map((node) => (node as DoorNode).doorType)).toEqual(['hinged'])
+      expect(pasted.children as string[]).toEqual([doors[0]!.id])
+      expect(result.skippedIds).toEqual([boxed.id, lapping.id])
+    })
 
   // A roof lives on the level above the walls that carry it: a paste puts it there, and walls
   // pasted on the roof level's row go to the storey it covers.

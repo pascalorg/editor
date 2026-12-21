@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { type AnyNode, BuildingNode, DoorNode, LevelNode, WallNode, WindowNode } from '../../schema'
-import { openingBodies } from './openings'
+import { doorwayRing, openingBodies } from './openings'
 import type { Prism } from './types'
 import type { Nodes } from './walls'
 
@@ -76,6 +76,70 @@ describe('door frames', () => {
     )
     expect(prisms.some((p) => p.kind === 'door-head')).toBe(false)
     expect(prisms.filter((p) => p.kind === 'jamb').every((p) => p.shape === 'approx')).toBe(true)
+  })
+})
+
+describe('parked automatic leaves', () => {
+  test('on the wall face they stand in front of the wall, not of a shallower frame', () => {
+    // A 70 mm frame in a 300 mm wall, 20 mm off its face: the face is at 0.15, not 0.035.
+    const thick = { ...wall(['door_1']), thickness: 0.3 }
+    const door = DoorNode.parse({
+      id: 'door_1',
+      parentId: 'wall_1',
+      wallId: 'wall_1',
+      position: [3, 1.05, 0],
+      doorType: 'sliding',
+      slidingStyle: 'single',
+      leafCount: 1,
+      width: 1,
+      height: 2.1,
+      sidelightLeft: 1.1,
+      mounting: 'face',
+      mountingOffset: 0.02,
+      frameDepth: 0.07,
+    })
+    const leaves = openingBodies(scene([thick, door]), 'level_1').filter((p) =>
+      p.id.includes('#leaf.'),
+    )
+    expect(leaves).toHaveLength(1)
+    expect(box(leaves[0]!).z0).toBeGreaterThanOrEqual(0.15 + 0.02 - 1e-9)
+  })
+})
+
+describe('doorway', () => {
+  const along = (ring: [number, number][] | null) => {
+    const xs = ring!.map(([x]) => x)
+    return [Math.min(...xs), Math.max(...xs)]
+  }
+  const door = (over: Record<string, unknown> = {}) =>
+    DoorNode.parse({
+      id: 'door_1',
+      parentId: 'wall_1',
+      position: [3, 1.05, 0],
+      width: 0.9,
+      frameThickness: 0.05,
+      ...over,
+    })
+
+  test('a door is walked through between its frame members, whichever way it faces', () => {
+    for (const rotation of [0, Math.PI])
+      expect(along(doorwayRing(wall(['door_1']), door({ rotation: [0, rotation, 0] })))).toEqual([
+        expect.closeTo(2.6, 9),
+        expect.closeTo(3.4, 9),
+      ])
+  })
+
+  test('a single automatic leaf held back by a short side panel leaves an off-centre doorway', () => {
+    // leaf opening 0.9, parked stack 0.38 into it on the left
+    const single = { doorType: 'sliding', slidingStyle: 'single', width: 1, sidelightLeft: 0.6 }
+    expect(along(doorwayRing(wall(['door_1']), door(single)))).toEqual([
+      expect.closeTo(2.55 + 0.38, 9),
+      expect.closeTo(3.45, 9),
+    ])
+    // facing the other way, the door's left is the wall's far end
+    expect(
+      along(doorwayRing(wall(['door_1']), door({ ...single, rotation: [0, Math.PI, 0] }))),
+    ).toEqual([expect.closeTo(2.55, 9), expect.closeTo(3.45 - 0.38, 9)])
   })
 })
 
