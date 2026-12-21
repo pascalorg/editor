@@ -381,6 +381,15 @@ type ProceduralMotionEvents = {
   'procedural:motion-settled': { nodeId: AnyNodeId; sequence: number }
 }
 
+type MechanismEvents = {
+  /**
+   * A mechanism that moves solid parts through the node's own geometry (`capabilities.mechanism`)
+   * has brought them to rest at the pose it was switched to, and that geometry is rebuilt there.
+   * What reads the built geometry (the walkthrough's collider) can read it again.
+   */
+  'mechanism:settled': { nodeId: AnyNodeId }
+}
+
 type ThumbnailEvents = {
   /** `wholeWalls`: every wall drawn whole for the frame, whatever the wall mode (an authored pose, an interior view). */
   'thumbnail:before-capture': { wholeWalls?: boolean } | undefined
@@ -468,6 +477,7 @@ type EditorEvents = GridEvents &
   RoomPresetEvents &
   SelectionEvents &
   InteractionEvents &
-  ProceduralMotionEvents
+  ProceduralMotionEvents &
+  MechanismEvents
 
 export const emitter = mitt<EditorEvents>()

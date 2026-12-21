@@ -76,6 +76,7 @@ import {
 import { cn } from './../../../../../lib/utils'
 import useEditor, { selectDefaultBuildingAndLevel } from './../../../../../store/use-editor'
 import useFloorplanMode from './../../../../../store/use-floorplan-mode'
+import { downloadModel, useModelDownload } from './../../../../../store/use-model-download'
 import { type SendToAppStep, useSendToApp } from './../../../../../store/use-send-to-app'
 import useSpaceMouse from './../../../../../store/use-spacemouse'
 import { AnimationSpeedSetting } from './animation-speed-setting'
@@ -683,9 +684,14 @@ export function SettingsPanel({
   const floorplanMode = useFloorplanMode((state) => state.mode)
   const registryVersion = useRegistryVersion()
   const visibleOnlySwitchId = useId()
+  const includeMetadataSwitchId = useId()
+  const includeMetadataDescriptionId = useId()
   const includeNodeTypeIdPrefix = useId()
   const includePresentationIdPrefix = useId()
   const [exportOnlyVisible, setExportOnlyVisible] = useState(true)
+  const includeNodeMetadata = useModelDownload((state) => state.includeNodeMetadata)
+  const setIncludeNodeMetadata = useModelDownload((state) => state.setIncludeNodeMetadata)
+  const downloadingGlb = useModelDownload((state) => state.downloadingGlb)
   const [excludedNodeTypes, setExcludedNodeTypes] = useState<string[]>([])
   const [includedPresentationIds, setIncludedPresentationIds] = useState<string[]>([])
   const [activeModelExport, setActiveModelExport] = useState<ModelExportFormat | null>(null)
@@ -949,7 +955,7 @@ export function SettingsPanel({
     setModelExportError(null)
     setModelExportWarning(null)
     try {
-      const artifact = await modelExport(format, {
+      const artifact = await downloadModel(modelExport, format, {
         projectName,
         onlyVisible: exportOnlyVisible,
         excludedNodeTypes,
@@ -1255,6 +1261,30 @@ export function SettingsPanel({
                     />
                   </div>
 
+                  <div className="flex items-center justify-between gap-4 rounded-md border p-3">
+                    <div className="min-w-0">
+                      <label className="font-medium text-sm" htmlFor={includeMetadataSwitchId}>
+                        {i18n._({
+                          id: 'editor.settings.export.includeNodeMetadata',
+                          message: 'Include node metadata in GLB',
+                        })}
+                      </label>
+                      <div className="text-muted-foreground text-xs" id={includeMetadataDescriptionId}>
+                        {i18n._({
+                          id: 'editor.settings.export.includeNodeMetadataHelp',
+                          message: 'Adds custom node data to the next GLB download. Review it before sharing the file.',
+                        })}
+                      </div>
+                    </div>
+                    <Switch
+                      aria-describedby={includeMetadataDescriptionId}
+                      checked={includeNodeMetadata}
+                      disabled={activeModelExport !== null || downloadingGlb}
+                      id={includeMetadataSwitchId}
+                      onCheckedChange={setIncludeNodeMetadata}
+                    />
+                  </div>
+
                   <fieldset className="space-y-2 rounded-md border p-3">
                     <legend className="px-1 font-medium text-sm">Include in file</legend>
                     <p className="text-muted-foreground text-xs">
@@ -1340,7 +1370,10 @@ export function SettingsPanel({
                       aria-busy={isActive}
                       className="w-full justify-start gap-2"
                       disabled={
-                        activeModelExport !== null || sendToBlenderStep !== null || !modelExport
+                        activeModelExport !== null ||
+                        (format === 'glb' && downloadingGlb) ||
+                        sendToBlenderStep !== null ||
+                        !modelExport
                       }
                       key={format}
                       onClick={() => void handleModelExport(format, label)}

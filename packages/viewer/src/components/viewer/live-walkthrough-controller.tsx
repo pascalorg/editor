@@ -437,8 +437,11 @@ function resolveHudInteract(target: FirstPersonInteractableTarget | null): Walkt
   return { label: node.name || 'door', verb: isOpen ? 'close' : 'open' }
 }
 
+/** The latest close of each mechanism whose latch waits for its parts to land. */
+const pendingMechanismLatches = new Map<string, object>()
+
 /** E plays what the viewer's callout plays for the same door, window or switch. */
-function playTargetSound(target: FirstPersonInteractableTarget) {
+export function playTargetSound(target: FirstPersonInteractableTarget) {
   const verb = resolveHudInteract(target)?.verb
   if (!verb || verb === 'press') return
   const node = useScene.getState().nodes[target.id]
@@ -468,6 +471,24 @@ function playTargetSound(target: FirstPersonInteractableTarget) {
     void openingSettled(node).then(() => emitter.emit('interaction:sound', sound))
     return
   }
+  // So does a mechanism that reports when its parts land (a gate's leaves), unless another E
+  // has sent them elsewhere before they land: only the latest close, still closed, latches.
+  const mechanism = node && target.type === 'mechanism' ? nodeMechanism(node) : undefined
+  if (sound === 'door-close' && node && mechanism?.settles === true) {
+    const close = {}
+    pendingMechanismLatches.set(node.id, close)
+    emitter.emit('interaction:sound', 'door-swing')
+    void openingSettled(node).then(() => {
+      if (pendingMechanismLatches.get(node.id) !== close) return
+      pendingMechanismLatches.delete(node.id)
+      const current = useScene.getState().nodes[node.id as AnyNodeId]
+      if (current && !mechanism.isOn(current, useInteractive.getState()))
+        emitter.emit('interaction:sound', sound)
+    })
+    return
+  }
+  // Any other press supersedes a close still waiting for its parts.
+  if (node) pendingMechanismLatches.delete(node.id)
   emitter.emit('interaction:sound', sound)
 }
 
@@ -1447,9 +1468,12 @@ function LiveWalkthroughSession({
     emitter.on('window:animation-completed', rebuildColliderWorld)
     // A door built from a script opens by its model's clip, which reports no animation end.
     const stopWatching = watchScriptedDoors(rebuildColliderWorld)
+    // Any kind whose mechanism moves solid parts through its own geometry (a fence gate's leaves).
+    emitter.on('mechanism:settled', rebuildColliderWorld)
     return () => {
       emitter.off('door:animation-completed', rebuildColliderWorld)
       emitter.off('window:animation-completed', rebuildColliderWorld)
+      emitter.off('mechanism:settled', rebuildColliderWorld)
       stopWatching()
     }
   }, [isDroneMode, rebuildColliderWorld])

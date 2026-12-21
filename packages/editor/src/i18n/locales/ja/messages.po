@@ -3695,6 +3695,24 @@ msgstr "回転"
 msgid "editor.cameraHint.zoom"
 msgstr "ズーム"
 
+# Source-Hash: 46dffdbd9033ea83
+# Review: required
+# AI-Provider: OpenAI
+# English: "Export 3D Model (GLB)"
+#: packages/editor/src/components/ui/command-palette/editor-commands.tsx
+#, fuzzy
+msgid "editor.commandPalette.exportGlb"
+msgstr "3Dモデル（GLB）をエクスポート"
+
+# Source-Hash: a86b486a13f0064a
+# Review: required
+# AI-Provider: OpenAI
+# English: "Exporting 3D Model (GLB)…"
+#: packages/editor/src/components/ui/command-palette/editor-commands.tsx
+#, fuzzy
+msgid "editor.commandPalette.exportGlbBusy"
+msgstr "3Dモデル（GLB）をエクスポート中…"
+
 # Source-Hash: 0ed86b2246d7bbeb
 # Review: required
 # AI-Provider: anthropic
@@ -16732,6 +16750,24 @@ msgstr "プロジェクトを読み込み中です。完了するまで編集は
 #, fuzzy
 msgid "editor.sceneUpgradeNotice.objectsKept"
 msgstr "一部のオブジェクトを更新できませんでした。非表示のままファイルに保持されています。"
+
+# Source-Hash: b6e625780ac021d6
+# Review: required
+# AI-Provider: OpenAI
+# English: "Include node metadata in GLB"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.export.includeNodeMetadata"
+msgstr "ノードのメタデータをGLBに含める"
+
+# Source-Hash: d48cb605ab160ed9
+# Review: required
+# AI-Provider: OpenAI
+# English: "Adds custom node data to the next GLB download. Review it before sharing the file."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.export.includeNodeMetadataHelp"
+msgstr "次にダウンロードするGLBにノードのカスタムデータを追加します。ファイルを共有する前に内容を確認してください。"
 
 # Source-Hash: de08a723510c9449
 # Review: required

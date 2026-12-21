@@ -349,6 +349,19 @@ describe('duplicate_node', () => {
     expect(z.object(duplicateNodeTool.input).safeParse({ ids: ['door_a'] }).success).toBe(true)
   })
 
+  test('a cycle above the floor does not prevent a single copy', () => {
+    const nodes = scene()
+    let reads = 0
+    Object.defineProperty(nodes.level_a, 'parentId', {
+      get() {
+        if (++reads > 100) throw new Error('Unbounded duplicate parent walk')
+        return 'level_a'
+      },
+    })
+    const { result } = duplicateNode(nodes, { ids: ['item_chair'] } as never, context)
+    expect(result.copies).toHaveLength(1)
+  })
+
   test('a floor item copy is the node the editor duplicate makes: same fields, fresh id', () => {
     const nodes = scene()
     const { result, changes } = duplicateNode(nodes, { ids: ['item_chair'] } as never, context)
