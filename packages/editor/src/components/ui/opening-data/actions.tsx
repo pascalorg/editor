@@ -90,6 +90,10 @@ function wallLabel(i18n: PascalI18n, count: number) {
 
 export const useDataSearchRequest = create<{ focus: boolean }>(() => ({ focus: false }))
 
+function canShowData() {
+  return canSelect() && offersOpeningData(useScene.getState().installedPlugins)
+}
+
 function showData() {
   openEditorView(DATA_VIEW, { beside: true })
 }
@@ -133,9 +137,9 @@ export function OpeningCommands() {
         group: 'Scene',
         icon: <Table2 size={16} />,
         keywords: ['search', 'schedule', 'mark', 'door', 'window', 'data'],
-        when: canSelect,
+        when: canShowData,
         execute: () => {
-          if (canSelect()) {
+          if (canShowData()) {
             useCommandPalette.getState().setOpen(false)
             useDataSearchRequest.setState({ focus: true })
             showData()
@@ -171,6 +175,9 @@ export function OpeningCommands() {
 }
 
 export function OpeningActions() {
+  const version = useRegistryVersion()
+  const installed = useScene((s) => s.installedPlugins)
+  const available = useMemo(() => offersOpeningData(installed), [installed, version])
   const selected = useViewer((s) => s.selection.selectedIds)
   const active = useEditor(editingLevel)
   const idle = useInteractionScope((s) => selectionEnabled(s.scope))
@@ -183,7 +190,7 @@ export function OpeningActions() {
       ? 'data'
       : null
   })
-  if (!active || !idle || focused) return null
+  if (!available || !active || !idle || focused) return null
   if (action === 'siblings') return <WallActions source={selected[0]!} />
   if (action === 'data') return <DataAction />
   return null
@@ -196,7 +203,7 @@ function DataAction() {
       label={dataLabel(i18n)}
       onClick={(e) => {
         e.stopPropagation()
-        if (canSelect()) showData()
+        if (canShowData()) showData()
       }}
     >
       <Table2 size={16} />

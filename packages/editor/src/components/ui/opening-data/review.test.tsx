@@ -2,6 +2,8 @@ import { afterEach, beforeEach, expect, test } from 'bun:test'
 import {
   clearSceneHistory,
   LevelNode,
+  nodeRegistry,
+  registerNode,
   useLiveNodeOverrides,
   useScene,
   WallNode,
@@ -263,6 +265,20 @@ test('a new zone invalidates an open cell proposal and returning requires fresh 
   expect(button('Apply').disabled).toBe(false)
   await act(async () => button('Cancel').click())
   expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+})
+
+test('a wall alone cannot offer or reopen an unavailable Data view', async () => {
+  useEditor.setState({ phase: 'building', mode: 'select' })
+  useViewer.getState().setSelection({ levelId: level.id, selectedIds: [wall.id] })
+  const find = '[aria-label="Find objects in Data"]'
+  await act(async () => root.render(<OpeningActions />))
+  expect(document.querySelector(find)).not.toBeNull()
+  const host = nodeRegistry.get('wall')!
+  await act(async () => {
+    nodeRegistry._reset()
+    registerNode(host)
+  })
+  expect(document.querySelector(find)).toBeNull()
 })
 
 test('the contextual window action selects the full wall and applies a reviewed batch once', async () => {
