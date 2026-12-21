@@ -69,6 +69,20 @@ test('raising or lowering a plate carries overlapping level-supported roofs on i
     expect(floorIntentConflicts(nodes, changes)).toEqual([])
   }
 
+  // Emptying an intermediate storey leaves the ground floor under the roof.
+  const middle = LevelNode.parse({ parentId: building.id, level: 1 })
+  const last = ZoneNode.parse({ parentId: middle.id, polygon: plate.polygon, name: 'Removed' })
+  const stacked = {
+    ...nodes,
+    [building.id]: { ...building, children: [ground.id, middle.id, roofLevel.id] },
+    [roofLevel.id]: { ...roofLevel, level: 2, children: [roof.id, distant.id, wallSupported.id] },
+    [middle.id]: { ...middle, children: [last.id] },
+    [last.id]: last,
+  }
+  const lift = [{ id: plate.id, data: { floorHeight: 0.35 } }]
+  const emptied = expandFloorIntentChanges(stacked, lift, [], [last.id])
+  expect(emptied.find((u) => u.id === roof.id)?.data).toEqual({ position: [0, -0.15, 0] })
+
   // A roomless sliver under the same roof is not another occupied wing.
   const remnant = SlabNode.parse({
     ...plate,
@@ -201,6 +215,11 @@ test('a roof spanning two plates moved by different heights is order-independent
     position: [0, -0.35, 0],
   })
   expect(floorIntentConflicts(nodes, retained, [], [plateB.id])).toEqual([])
+
+  const transient = SlabNode.parse({ ...plateB, id: 'slab_temporary' })
+  const deleted = [plateB.id, transient.id]
+  expect(expandFloorIntentChanges(nodes, [lower], [transient], deleted)).toEqual(retained)
+  expect(floorIntentConflicts(nodes, retained, [transient], deleted)).toEqual([])
 
   // Moving both plates by the same height succeeds with zero conflicts.
   const same = expandFloorIntentChanges(nodes, [

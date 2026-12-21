@@ -1,3 +1,4 @@
+import { applySceneChanges } from '../agent-operations/apply-changes'
 import { boundaries, roomFace } from '../commands/structure/shared'
 import { queryNodes } from '../runtime/node-queries'
 import type {
@@ -178,31 +179,22 @@ function floorConstructionPlan(
   const intent = normalizeBasePlateIntent(nodes, updates)
   let supports = nodes
   if (intent.some((update) => basePlateMove(nodes, update)?.delta)) {
-    const proposed = { ...nodes }
-    for (const id of deleted) delete proposed[id]
-    for (const node of created) proposed[node.id] = node
-    for (const node of created) {
-      const parent = node.parentId ? proposed[node.parentId] : undefined
-      if (parent && 'children' in parent)
-        proposed[parent.id] = {
-          ...parent,
-          children: [...new Set([...parent.children, node.id])],
-        } as AnyNode
-    }
-    for (const update of intent) {
-      const current = proposed[update.id]
-      if (!current) continue
-      const move = basePlateMove(nodes, update)
-      proposed[update.id] = {
-        ...current,
-        ...update.data,
-        ...(move && {
-          floorHeight: move.plate.floorHeight,
-          elevation: move.plate.elevation,
-        }),
-      } as AnyNode
-    }
-    supports = proposed
+    supports = applySceneChanges(nodes, {
+      update: intent.map((update) => {
+        const move = basePlateMove(nodes, update)
+        if (!move) return update
+        return {
+          id: update.id,
+          data: {
+            ...update.data,
+            floorHeight: move.plate.floorHeight,
+            elevation: move.plate.elevation,
+          },
+        }
+      }),
+      create: created.map((node) => ({ node })),
+      delete: [...deleted],
+    })
   }
   const stack = footprintStackChanges(supports, intent)
   const constructionUpdates = [...intent, ...stack.updates]
@@ -375,42 +367,33 @@ export function floorIntentConflicts(
   // reaches a level (below), so an unrelated edit reads only what it names.
   const overlay = new Map<string, AnyNode | undefined>()
   const at = (id: string) => (overlay.has(id) ? overlay.get(id) : nodes[id])
-  for (const id of deleted) overlay.set(id, undefined)
-  for (const node of created) overlay.set(node.id, node)
-  for (const { id, data } of updates) {
+  const normalized = updates.map((update) => {
+    const { id, data } = update
     const node = at(id)
-    if (node) overlay.set(id, { ...node, ...data } as AnyNode)
-  }
-  for (const node of created) {
-    const parent = node.parentId ? at(node.parentId) : undefined
-    if (parent && 'children' in parent)
-      overlay.set(parent.id, {
-        ...parent,
-        children: [...new Set([...parent.children, node.id])],
-      } as AnyNode)
-  }
-  for (const { id, data } of updates) {
-    const plate = at(id)
+    if (!node) return update
+    const plate = { ...node, ...data } as AnyNode
     if (
-      plate?.type === 'slab' &&
+      plate.type === 'slab' &&
       plate.plateRole === 'base' &&
       Object.hasOwn(data, 'floorHeight') &&
       !Object.hasOwn(data, 'elevation')
-    )
-      overlay.set(id, {
-        ...plate,
-        elevation: plate.floorHeight ?? automaticFloorHeight(nodes, plate),
-      })
-  }
+    ) {
+      const elevation = plate.floorHeight ?? automaticFloorHeight(nodes, plate)
+      overlay.set(id, { ...plate, elevation })
+      return { id, data: { ...data, elevation } }
+    }
+    overlay.set(id, plate)
+    return update
+  })
+  for (const node of created) overlay.set(node.id, node)
+  for (const id of deleted) overlay.set(id, undefined)
   let whole: Record<string, AnyNode> | undefined
-  const draft = () => {
-    if (whole) return whole
-    whole = { ...nodes }
-    for (const [id, node] of overlay)
-      if (node) whole[id] = node
-      else delete whole[id]
-    return whole
-  }
+  const draft = () =>
+    (whole ??= applySceneChanges(nodes, {
+      update: normalized,
+      create: created.map((node) => ({ node })),
+      delete: [...deleted],
+    }))
   const sharedConflicts: RoomFloorConflict[] = []
   for (const { node, plateIds, deltas } of sharedPlans.roofs.values()) {
     if (Math.max(...deltas) - Math.min(...deltas) > 1e-6) {
