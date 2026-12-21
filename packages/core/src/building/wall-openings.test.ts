@@ -9,6 +9,7 @@ import { openingHostFacing } from '../lib/opening-casing'
 import { getOpeningWallCut } from '../lib/opening-floor-datum'
 import {
   type AnyNode,
+  type DoorNode,
   type LevelNode,
   RAILING_GUARD_HEIGHT,
   railingWallDefaults,
@@ -17,7 +18,12 @@ import {
   type WallNode as WallNodeType,
 } from '../schema'
 import { OPENING_SCENE, openingScene, WALL_OPENING_CASES } from './__fixtures__/wall-opening-cases'
-import { clampDoorToWall, placedDoorFace, planWallOpening } from './wall-openings'
+import {
+  clampDoorToWall,
+  doorStandsUnderWallTop,
+  placedDoorFace,
+  planWallOpening,
+} from './wall-openings'
 
 // Layer 1 of 3: the operation both agent surfaces call. The cases are the spec.
 describe('planWallOpening', () => {
@@ -149,6 +155,17 @@ describe('a door given a sill', () => {
       const wall = nodes[OPENING_SCENE.main] as WallNodeType
       expect(getOpeningWallCut(wall, place(nodes, -2).node, nodes).bottom).toBeCloseTo(-0.68, 6)
       expect(place(nodes, -0.3).sillHeight).toBeCloseTo(-0.3, 6)
+      const lowered = { ...nodes, [wall.id]: { ...wall, height: 2.15 } } as Record<string, AnyNode>
+      const lowWall = lowered[wall.id] as WallNodeType
+      const door = place(lowered, -0.3).node as DoorNode
+      expect(doorStandsUnderWallTop(lowWall, door, lowered)).toBe(true)
+      expect(
+        doorStandsUnderWallTop(
+          lowWall,
+          { ...door, position: [door.position[0], 1.05, 0] },
+          lowered,
+        ),
+      ).toBe(false)
       // Parking on the left crosses onto the higher floor only for the face-mounted rail.
       if (mounting === 'face') expect(place(nodes, -0.3, 'left').sillHeight).toBeCloseTo(0, 6)
     })
