@@ -43,6 +43,7 @@ const TOOL_POLICIES = [
       'measure_stair',
       'get_source',
       'list_collections',
+      'review_openings',
       'search_assets',
       'search_materials',
       'validate_design',

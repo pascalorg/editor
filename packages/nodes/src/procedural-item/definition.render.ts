@@ -19,7 +19,7 @@ import {
 } from '@pascal-app/core/procedural-items'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
-import { proceduralMechanism } from '../shared/item-interactions'
+import { itemLighting, proceduralMechanism } from '../shared/item-interactions'
 import { bakeProceduralAnimationClips, isProceduralMotionPlaying } from './animation'
 
 export const proceduralItemRenderDefinition: NodeRenderDefinition<typeof ProceduralItemNode> & {
@@ -60,6 +60,7 @@ export const proceduralItemRenderDefinition: NodeRenderDefinition<typeof Procedu
     },
     selectable: { hitVolume: 'bbox' },
     mechanism: proceduralMechanism,
+    lighting: itemLighting,
     dragBounds: (n) => {
       const node = n as unknown as ProceduralItemNode
       const e = evaluateRecipe(node.recipe, node.parameters)

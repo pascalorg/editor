@@ -181,7 +181,13 @@ export {
   type ResolvedAssemblyLayer,
   resolveAssemblyStack,
 } from './lib/assembly-stack'
-export { loadAssetUrl, saveAsset } from './lib/asset-storage'
+export {
+  deleteAsset,
+  listLocalAssetUrls,
+  loadAssetUrl,
+  saveAsset,
+  sweepLocalAssetsExcept,
+} from './lib/asset-storage'
 export {
   BEAM_MATERIAL_LABELS,
   BEAM_MATERIAL_LIBRARY_REFS,
@@ -325,6 +331,30 @@ export {
   isOperationDoorType,
   SECTIONAL_GARAGE_RENDER_OPEN_SCALE,
 } from './lib/door-operation'
+export {
+  type DoorDepth,
+  type DoorLocalBox,
+  doorSlidingLeafCount,
+  doorWallFaces,
+  getDoorClearSpan,
+  getDoorDepth,
+  getDoorFloorGuides,
+  getDoorHeadroom,
+  getDoorOperatorBox,
+  getSlidingLeafStack,
+  getSlidingLeaves,
+  getSlidingRail,
+  OPERATOR_BOX_CLEARANCE,
+  OPERATOR_COVER_HEIGHT,
+  SLIDING_LEAF_DEPTH,
+  SLIDING_LEAF_LAP,
+  SLIDING_RAIL_HEIGHT,
+  SLIDING_TRACK_GAP,
+  type SlidingLeaf,
+  slidingStyleLeafCounts,
+  slidingTrackZ,
+} from './lib/door-sliding'
+export { doorWallOpening } from './lib/door-wall-opening'
 export { triangulatePlanPolygon } from './lib/earcut'
 export { createElementTransformResolver, resolveElementTransform } from './lib/element-transform'
 export {
@@ -538,6 +568,7 @@ export {
   roomClearPolygon,
 } from './lib/level-footprints'
 export { getDefaultLevelName, getLevelDisplayName } from './lib/level-name'
+export { collectLocalAssetUrls } from './lib/local-asset-lifecycle'
 export {
   areMeasurementPointsCoplanar,
   closestMeasurementFeatureBinding,

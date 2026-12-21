@@ -43,7 +43,7 @@ import { addTreeTool } from './tree'
 import { UNIT_TOOL_CONTRACTS } from './units'
 import { verifySceneTool } from './verify-scene'
 import { viewSceneTool } from './view-scene'
-import { addDoorTool, addWindowTool } from './wall-openings'
+import { addDoorTool, addWindowTool, reviewOpeningsTool } from './wall-openings'
 import { addWallTool, setWallTypeTool } from './walls'
 
 export * from './achieved'
@@ -99,6 +99,7 @@ export * from './write-target'
 export const AGENT_TOOL_CONTRACTS = [
   addColumnTool,
   measureStairTool,
+  reviewOpeningsTool,
   fitStairTool,
   viewSceneTool,
   addDoorTool,

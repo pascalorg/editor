@@ -8,7 +8,11 @@ import {
   openingHostFacing,
   type WindowNode,
 } from '@pascal-app/core'
-import { clampDoorToWall, wallOpeningCeilingOver } from '@pascal-app/core/building'
+import {
+  clampDoorToWall,
+  doorStandsUnderWallTop,
+  wallOpeningCeilingOver,
+} from '@pascal-app/core/building'
 
 type Opening = DoorNode | WindowNode
 
@@ -72,7 +76,27 @@ export function curtainOpeningLimits(
   }
 }
 
+/**
+ * A panel or preview edit as it may be written: kept on a curtain wall's frame, the transom shrunk
+ * under the wall's top, and dropped when it would leave a door that stood under its wall's top
+ * (an operator box chosen or raised) no longer under it.
+ */
 export function constrainCurtainOpening<T extends Opening>(
+  opening: T,
+  patch: Partial<T>,
+  nodes: Readonly<Record<AnyNodeId, AnyNode>>,
+): Partial<T> {
+  const constrained = constrainToWall(opening, patch, nodes)
+  const wall = nodes[(opening.parentId ?? opening.wallId) as AnyNodeId]
+  if (opening.type !== 'door' || wall?.type !== 'wall') return constrained
+  const next = { ...opening, ...constrained } as DoorNode
+  return doorStandsUnderWallTop(wall, next, nodes) ||
+    !doorStandsUnderWallTop(wall, opening as DoorNode, nodes)
+    ? constrained
+    : {}
+}
+
+function constrainToWall<T extends Opening>(
   opening: T,
   patch: Partial<T>,
   nodes: Readonly<Record<AnyNodeId, AnyNode>>,

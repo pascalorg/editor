@@ -16,6 +16,7 @@ import {
   clampWindowToWall,
   findWallChildOverlap,
   getWindowStyleOverrides,
+  openingRules,
   SILLLESS_WINDOW_TYPES,
   WINDOW_STYLE_CHOICES,
   WINDOW_STYLE_LABELS,
@@ -44,9 +45,9 @@ const SIDE_HANDLE_OFFSET = 0.24
 
 const HEIGHT_HANDLE_OFFSET = 0.24
 
-const MIN_WINDOW_HEIGHT = 0.3
+const MIN_WINDOW_HEIGHT = openingRules.window.minHeight
 
-const MIN_WINDOW_WIDTH = 0.3
+const MIN_WINDOW_WIDTH = openingRules.window.minWidth
 
 function readWallLength(w: WindowNodeType, scene: { get: (id: AnyNodeId) => unknown }): number {
   const hostId = w.wallId || w.parentId
@@ -270,12 +271,7 @@ export const windowEditContribution: NodeEditContribution<typeof WindowNode> = {
   facingIndicator: true,
   extensions: {
     'pascal:editor/floorplan': {
-      data: {
-        role: 'opening',
-        sill: true,
-        minWidth: MIN_WINDOW_WIDTH,
-        minHeight: MIN_WINDOW_HEIGHT,
-      },
+      data: openingRules.window,
       contextualDimensions: buildWindowContextualDimensions,
       schedule: buildWindowFloorplanSchedule,
       // Swap a casement's hinge side from the action bar, in 2D and 3D.
