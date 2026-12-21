@@ -15,6 +15,7 @@ import type {
   WindowNode,
   ZoneNode,
 } from '@pascal-app/core'
+import type { openingRules } from '@pascal-app/core/building'
 import type { ComponentType } from 'react'
 import type { WallSelectionDimension } from '../room-push-dimensions'
 
@@ -83,16 +84,7 @@ export type FloorplanNodeExtension<N extends AnyNode = AnyNode> = {
     : N extends ZoneNode
       ? { role: 'space' }
       : N extends DoorNode | WindowNode
-        ? {
-            role: 'opening'
-            minWidth: number
-            minHeight: number
-          } & (N extends WindowNode
-            ? { sill: true }
-            : {
-                sill: false
-                scaleHandleHeight: (handle: number, previous: number, height: number) => number
-              })
+        ? (typeof openingRules)[N['type']]
         : never
   schedule?: (args: {
     siblings: ReadonlyArray<N>

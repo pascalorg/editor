@@ -16,6 +16,16 @@ In Edit, choose a level and switch to Select. Open **Data** from More views or r
 - The [floorplan extension](../../packages/editor/src/lib/floorplan/floorplan-extension.ts) opts kinds into Data. The built-in nodes provide space, host and opening roles. The opening definitions specify size limits, sill support and door handle scaling. Pair the editor and nodes packages from the same release. Hosts without an opening contribution keep their existing views.
 
 - The [query](../../packages/editor/src/lib/opening-review/query.ts) reads active-level, visible, selectable objects. It excludes transient nodes, selection proxies and session-group members. The [schedule](../../packages/editor/src/lib/floorplan/schedules.ts) resolves marks before filtering, with grouping off. IDs survive sort, filtering and mark changes.
-- The [planner](../../packages/editor/src/lib/opening-review/edits.ts) supports ordinary rectangular openings on straight standard walls. It checks horizontal and vertical fit, support, locks and sibling overlap against the complete proposed set. Scripted, corner, non-rectangular, roof, curtain wall and compound door cases require their own tools.
-- The [review](../../packages/editor/src/components/ui/opening-data/review.tsx) publishes temporary overrides under its own owner. Apply rechecks the document, current selection, edit permissions and history state before one batched update. The host retains its own save and collaboration lifecycle. This feature adds no agent write endpoint.
+- The [planner](../../packages/core/src/building/opening-review.ts) supports ordinary rectangular openings on straight standard walls. It checks horizontal and vertical fit, support, locks and sibling overlap against the complete proposed set. Scripted, corner, non-rectangular, roof, curtain wall and compound door cases require their own tools.
+- The [review](../../packages/editor/src/components/ui/opening-data/review.tsx) publishes temporary overrides under its own owner. Apply rechecks the document, current selection, edit permissions and history state before one batched update. The host retains its own save and collaboration lifecycle. Only [the editor](../../packages/editor/src/lib/opening-review/edits.ts) can apply this proposal.
 - Run `bun test packages/editor/src/lib/opening-review packages/editor/src/components/ui/opening-data` after building the workspace dependencies. The nine-window example starts at a height of 800 mm with a sill of 800 mm. At a height of 1600 mm the head is at 2400 mm and the center at 1600 mm.
+
+## Preview from an agent
+
+Use `find_by_type` to identify objects, then ask `review_openings` about one level. An example request for two windows follows.
+
+```json
+{ "levelId": "level_main", "openingIds": ["window_1", "window_2"], "height": "1600 mm" }
+```
+
+An agent can review 1–50 unique IDs and exactly one absolute dimension. Use unit-bearing text or numbers in metres. This operation checks geometry on the current snapshot. Each row includes its ID, wall ID, before and proposed dimensions and any issue. Rows marked `unchanged` already meet the target. Any other issue blocks the batch and leaves `proposedIds` and `affectedWallIds` empty. A ready result predicts geometry only. The tool never applies changes, grants permission or reserves the objects. To commit, review the selection and values in Data against the current scene.

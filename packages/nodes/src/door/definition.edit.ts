@@ -22,7 +22,9 @@ import {
   doorStyleLook,
   doorTypeFields,
   findWallChildOverlap,
+  openingRules,
   placedDoorFace,
+  scaleHandleHeight,
 } from '@pascal-app/core/building'
 import type { FloorplanNodeExtension } from '@pascal-app/editor'
 import type { NodeEditContribution } from '../definition-contributions'
@@ -36,7 +38,6 @@ import { scriptedOpeningHandles } from '../shared/scripted-opening-handles'
 import { readHostWallCeiling, readHostWallCeilingMaxWidth } from '../shared/wall-opening-ceiling'
 import { wallFloorplanSiblingOverrides } from '../wall/floorplan-overrides'
 import { buildDoorContextualDimensions } from './contextual-dimensions'
-import { scaleHandleHeight } from './door-math'
 import { flipDoor } from './flip'
 import { doorPaint } from './paint'
 import { doorParametrics } from './parametrics'
@@ -258,7 +259,7 @@ export const doorEditContribution: NodeEditContribution<typeof DoorNode> = {
   facingIndicator: true,
   extensions: {
     'pascal:editor/floorplan': {
-      data: { role: 'opening', sill: false, minWidth: 0.5, minHeight: 1, scaleHandleHeight },
+      data: openingRules.door,
       contextualDimensions: buildDoorContextualDimensions,
       schedule: buildDoorFloorplanSchedule,
       // Swap hinge / swing side from the action bar, in 2D and 3D.

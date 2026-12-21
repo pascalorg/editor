@@ -31,6 +31,7 @@ import {
   doorStyleLook,
   doorStylesOf,
   doorTypeChange,
+  scaleHandleHeight,
   slideDirectionChange,
   slidingStyleChange,
 } from '@pascal-app/core/building'
@@ -58,7 +59,6 @@ import { OpeningDepthPositionControl } from '../shared/opening-depth-position'
 import { DOOR_STYLE_MESSAGES } from '../shared/opening-labels'
 import { createOpeningPropertyPreview } from '../shared/opening-property-preview'
 import { openingPropertyPreviewHost } from '../shared/opening-property-preview-host'
-import { scaleHandleHeight } from './door-math'
 import { hingesSidePatch } from './swing'
 import { doorTypeOptions } from './type-options'
 
