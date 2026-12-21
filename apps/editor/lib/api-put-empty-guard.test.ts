@@ -2,6 +2,8 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createSceneOperations } from '@pascal-app/mcp/operations'
+import { SqliteSceneStore } from '@pascal-app/mcp/storage'
 import { NextRequest } from 'next/server'
 
 /**
@@ -23,10 +25,6 @@ const POPULATED_GRAPH = {
   },
   rootNodeIds: ['n1'],
 }
-// FILE NAME MATTERS: scene-store-server.test.ts calls mock.module() on
-// '@pascal-app/mcp/operations', and bun module mocks leak process-wide to
-// every LATER test file in the same worker — this file must sort BEFORE it
-// alphabetically to see the real module (CI runs single-worker).
 const EMPTY_GRAPH = { nodes: {}, rootNodeIds: [] }
 
 let PUT: typeof import('../app/api/scenes/[id]/route')['PUT']
@@ -52,15 +50,6 @@ beforeAll(async () => {
   const storeServer = await import('./scene-store-server')
   storeServer.__resetSceneStoreForTests()
 
-  // Build REAL store+operations from relative SOURCE imports and inject
-  // them: '@pascal-app/mcp/*' subpaths may be mock.module'd by other test
-  // files in the same process (the stubs stick for later dynamic imports
-  // on linux), which starved this fixture of saveScene/loadStoredScene in
-  // CI three runs straight.
-  const { SqliteSceneStore } = await import('../../../packages/mcp/src/storage/sqlite-scene-store')
-  const { createSceneOperations } = await import(
-    '../../../packages/mcp/src/operations/scene-operations'
-  )
   const store = new SqliteSceneStore({ env: process.env })
   const operations = createSceneOperations({ store })
   storeServer.__setSceneStoreForTests(store, operations)
