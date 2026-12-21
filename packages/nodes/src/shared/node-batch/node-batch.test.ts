@@ -1733,3 +1733,22 @@ test('a settled frame cancels the outstanding wake instead of just forgetting it
   await Bun.sleep(220)
   expect(wakes).toBe(0)
 })
+
+test('a frame reclaims deleted slab reservations while the other slabs remain batched', () => {
+  const { root, meshes } = setup('slab', 5)
+  settle()
+  const batch = batches(root)[0]!
+  const originalCount = batch.geometry.index!.count
+  const nodes = { ...useScene.getState().nodes }
+  for (let i = 0; i < 3; i++) {
+    const id = `slab_${i}` as AnyNodeId
+    root.remove(meshes[i]!)
+    sceneRegistry.nodes.delete(id)
+    sceneRegistry.byType.slab.delete(id)
+    delete nodes[id]
+  }
+  useScene.setState({ nodes })
+  settle()
+  expect(batch.instanceCount).toBe(2)
+  expect(batch.geometry.index!.count).toBe((originalCount * 2) / 5)
+})

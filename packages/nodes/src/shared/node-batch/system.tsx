@@ -591,6 +591,9 @@ function processBatchFrame(
     for (const nodeId of knownNodeIds) {
       if (nodeIds.has(nodeId)) continue
       if (store.has(nodeId)) releaseNode(nodeId)
+      // A removed member will never reach the pending candidate pass. Drop
+      // its reserved geometry even if a preview already released its draw.
+      store.forgetReleased(nodeId)
       staleNodes.delete(nodeId)
       changed = true
     }
