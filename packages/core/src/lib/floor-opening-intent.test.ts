@@ -796,3 +796,40 @@ test('a floor opening enclosing a concave C-shaped manual hole cuts all remainin
   expect(area(union(updated.holes))).toBeCloseTo(36, 6)
   expect(reconcileSceneStructure({ nodes: opened, mintId }).patches).toEqual([])
 })
+
+test('removing a cut heals an associated manual slab before generating the surrounding floor', () => {
+  const before = house()
+  const levelId = 'level_openings_0'
+  const level = before[levelId] as LevelNode
+  const plate = surface(before, levelId, 'slab') as SlabNode
+  const platform = SlabNode.parse({
+    parentId: levelId,
+    elevation: plate.elevation,
+    thickness: plate.thickness,
+    associatedZoneIds: plate.zoneIds ?? [],
+    polygon: [
+      [1, 1],
+      [4, 1],
+      [4, 4],
+      [1, 4],
+    ],
+  })
+  const nodes = {
+    ...before,
+    [platform.id]: platform,
+    [levelId]: { ...level, children: [...level.children, platform.id] },
+  }
+  const plan = cutFloorOpening(nodes, { levelId, polygon: aperture, cutsAdjacent: false, mintId })
+  const cut = reconcileSceneStructure({
+    nodes: applyToScratch(nodes, structureChangeBatch(plan.changes)),
+    mintId,
+  }).nodes
+  expect((cut[platform.id] as SlabNode).holes).toHaveLength(1)
+  const removal = removeFloorOpening(cut, plan.openingIds[0]!)
+  const healed = reconcileSceneStructure({
+    nodes: applyToScratch(cut, structureChangeBatch(removal.changes)),
+    mintId,
+  }).nodes
+  expect((healed[platform.id] as SlabNode).holes).toEqual([])
+  expect(reconcileSceneStructure({ nodes: healed, mintId }).patches).toEqual([])
+})

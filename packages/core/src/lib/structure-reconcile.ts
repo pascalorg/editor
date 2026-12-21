@@ -265,94 +265,8 @@ export function reconcileSceneStructure({
       (nodes[b]?.type === 'level' ? nodes[b].level : 0) -
         (nodes[a]?.type === 'level' ? nodes[a].level : 0) || (a < b ? -1 : a > b ? 1 : 0),
   )
-  const reconcileLevel = (levelId: string) => {
-    if (draft[levelId]?.type !== 'level') return
-    const children = levelChildren(draft, levelId)
-    const previousChildren = previousNodes ? levelChildren(previousNodes, levelId) : []
-    const plates = children.filter((node) => node.type === 'slab')
-    for (const surface of previousChildren) {
-      if (
-        (surface.type !== 'ceiling' && surface.type !== 'slab') ||
-        surface.boundary !== 'auto' ||
-        draft[surface.id]
-      )
-        continue
-      // The rooms it was the floor or ceiling of: a porch on a plate of its own keeps its floor.
-      for (const id of surfaceIntentZoneIds(surface, plates)) {
-        const zone = id ? draft[id] : undefined
-        if (zone?.type === 'zone')
-          draft[zone.id] = {
-            ...zone,
-            [surface.type === 'ceiling' ? 'hasCeiling' : 'hasFloor']: false,
-          }
-      }
-    }
-    let floorPreviewCache = floorPreviewCacheByLevel?.get(levelId)
-    if (floorPreviewCacheByLevel && !floorPreviewCache) {
-      floorPreviewCache = { polygons: new Map() }
-      floorPreviewCacheByLevel.set(levelId, floorPreviewCache)
-    }
-    const structure = reconcileLevelStructure({
-      levelId,
-      nodes: draft,
-      mintId,
-      previousNodes,
-      openingIndex,
-      extractedRooms: extractedRoomsByLevel?.get(levelId),
-      examinedWallIds:
-        miterChangedWallIdsByLevel?.get(levelId) ?? examinedWallIdsByLevel?.get(levelId),
-      floorPreviewCache,
-    })
-    levelMetrics.push(structure.metrics)
-    let wallIdsResolved = false
-    let wallIds: ReadonlySet<string> | undefined
-    const getWallIds = () => {
-      if (!wallIdsResolved) {
-        wallIdsResolved = true
-        wallIds = previousNodes
-          ? (examinedWallIdsByLevel?.get(levelId) ??
-            affectedWalls(levelId, nodes, previousNodes, children, previousChildren))
-          : undefined
-      }
-      return wallIds
-    }
-    for (const patch of structure.patches) {
-      // Preserve the indexed edit's wall scope: remote legacy walls must not
-      // become a full-level rebuild merely because their sides were unclassified.
-      if (patch.op === 'update' && draft[patch.id]?.type === 'wall') {
-        const scopedWallIds = getWallIds()
-        if (scopedWallIds && !scopedWallIds.has(patch.id)) continue
-      }
-      applyPatch(draft, patch)
-    }
-    events.push(...structure.events)
-  }
-  for (const levelId of levels) reconcileLevel(levelId)
-  const flipped = new Set<string | null>()
-  if (supportInputsChanged(nodes, draft)) {
-    const supportClasses = new Map(
-      queryNodes(nodes, { type: 'slab' }).flatMap((node) =>
-        node.type === 'slab' && node.plateRole === 'base'
-          ? [[node.id, floorFootprintSupportClass(nodes, node)] as const]
-          : [],
-      ),
-    )
-    for (const node of queryNodes(draft, { type: 'slab' }))
-      if (
-        node.type === 'slab' &&
-        node.plateRole === 'base' &&
-        floorFootprintSupportClass(draft, node) !==
-          (supportClasses.get(node.id) ?? 'ground-bearing')
-      )
-        flipped.add(node.parentId)
-  }
-  if (flipped.size) {
-    for (const levelId of [...flipped]) {
-      const index = levels.indexOf(levelId!)
-      if (index >= 0 && index + 1 < levels.length) flipped.add(levels[index + 1]!)
-    }
-    for (const levelId of levels) if (flipped.has(levelId)) reconcileLevel(levelId)
-  }
+  // Plate generation subtracts occupied slab volumes. Refresh authored holes
+  // before reading them so a removed opening cannot leave a phantom plate.
   const legacyCutsBySurface = new Map<
     string,
     Map<
@@ -440,6 +354,94 @@ export function reconcileSceneStructure({
           holeMetadata: holes.map((entry) => entry.metadata),
         }
     }
+  }
+  const reconcileLevel = (levelId: string) => {
+    if (draft[levelId]?.type !== 'level') return
+    const children = levelChildren(draft, levelId)
+    const previousChildren = previousNodes ? levelChildren(previousNodes, levelId) : []
+    const plates = children.filter((node) => node.type === 'slab')
+    for (const surface of previousChildren) {
+      if (
+        (surface.type !== 'ceiling' && surface.type !== 'slab') ||
+        surface.boundary !== 'auto' ||
+        draft[surface.id]
+      )
+        continue
+      // The rooms it was the floor or ceiling of: a porch on a plate of its own keeps its floor.
+      for (const id of surfaceIntentZoneIds(surface, plates)) {
+        const zone = id ? draft[id] : undefined
+        if (zone?.type === 'zone')
+          draft[zone.id] = {
+            ...zone,
+            [surface.type === 'ceiling' ? 'hasCeiling' : 'hasFloor']: false,
+          }
+      }
+    }
+    let floorPreviewCache = floorPreviewCacheByLevel?.get(levelId)
+    if (floorPreviewCacheByLevel && !floorPreviewCache) {
+      floorPreviewCache = { polygons: new Map() }
+      floorPreviewCacheByLevel.set(levelId, floorPreviewCache)
+    }
+    const structure = reconcileLevelStructure({
+      levelId,
+      nodes: draft,
+      mintId,
+      previousNodes,
+      openingIndex,
+      extractedRooms: extractedRoomsByLevel?.get(levelId),
+      examinedWallIds:
+        miterChangedWallIdsByLevel?.get(levelId) ?? examinedWallIdsByLevel?.get(levelId),
+      floorPreviewCache,
+    })
+    levelMetrics.push(structure.metrics)
+    let wallIdsResolved = false
+    let wallIds: ReadonlySet<string> | undefined
+    const getWallIds = () => {
+      if (!wallIdsResolved) {
+        wallIdsResolved = true
+        wallIds = previousNodes
+          ? (examinedWallIdsByLevel?.get(levelId) ??
+            affectedWalls(levelId, nodes, previousNodes, children, previousChildren))
+          : undefined
+      }
+      return wallIds
+    }
+    for (const patch of structure.patches) {
+      // Preserve the indexed edit's wall scope: remote legacy walls must not
+      // become a full-level rebuild merely because their sides were unclassified.
+      if (patch.op === 'update' && draft[patch.id]?.type === 'wall') {
+        const scopedWallIds = getWallIds()
+        if (scopedWallIds && !scopedWallIds.has(patch.id)) continue
+      }
+      applyPatch(draft, patch)
+    }
+    events.push(...structure.events)
+  }
+  for (const levelId of levels) reconcileLevel(levelId)
+  const flipped = new Set<string | null>()
+  if (supportInputsChanged(nodes, draft)) {
+    const supportClasses = new Map(
+      queryNodes(nodes, { type: 'slab' }).flatMap((node) =>
+        node.type === 'slab' && node.plateRole === 'base'
+          ? [[node.id, floorFootprintSupportClass(nodes, node)] as const]
+          : [],
+      ),
+    )
+    for (const node of queryNodes(draft, { type: 'slab' }))
+      if (
+        node.type === 'slab' &&
+        node.plateRole === 'base' &&
+        floorFootprintSupportClass(draft, node) !==
+          (supportClasses.get(node.id) ?? 'ground-bearing')
+      )
+        flipped.add(node.parentId)
+  }
+  if (flipped.size) {
+    for (const levelId of [...flipped]) {
+      const index = levels.indexOf(levelId!)
+      if (index >= 0 && index + 1 < levels.length) flipped.add(levels[index + 1]!)
+    }
+    for (const levelId of levels) if (flipped.has(levelId)) reconcileLevel(levelId)
   }
   const patches: NodePatch[] = []
   for (const id of [
