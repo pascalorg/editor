@@ -6,6 +6,7 @@ import {
   clearSceneHistory,
   DoorNode,
   LevelNode,
+  SiteNode,
   SlabNode,
   useScene,
   WallNode,
@@ -353,4 +354,31 @@ test('a declined store write cannot be reported as an applied batch', () => {
   } finally {
     ignore.mockRestore()
   }
+})
+
+test('hiding the site boundary does not lock visible buildings', () => {
+  const { nodes, level } = fixture()
+  const building = BuildingNode.parse({
+    id: 'building_1',
+    parentId: 'site_1',
+    children: [level.id],
+  })
+  const site = SiteNode.parse({ id: 'site_1', visible: false, children: [building.id] })
+  nodes[level.id] = { ...level, parentId: building.id }
+  nodes[building.id] = building
+  nodes[site.id] = site
+  expect(prepareOpeningEdits(nodes, edits).canApply).toBe(true)
+  nodes[site.id] = { ...site, metadata: { locked: true } }
+  expect(prepareOpeningEdits(nodes, edits).canApply).toBe(false)
+})
+
+test('a raised slab cannot force the stored sill below the wall when floor anchoring switches on', () => {
+  const { nodes, window } = splitFloor('slab_garage', 8)
+  nodes[window.id] = { ...window, position: [8, 1.5, 0] }
+  for (const sill of [0, 0.005]) {
+    const review = prepareOpeningEdits(nodes, [{ id: window.id, sill }])
+    expect(review.rows[0]?.issue).toBe('bounds')
+    expect(review.updates).toHaveLength(0)
+  }
+  expect(prepareOpeningEdits(nodes, [{ id: window.id, sill: 0.8 }]).canApply).toBe(true)
 })

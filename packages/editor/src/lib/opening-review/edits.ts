@@ -6,6 +6,7 @@ import {
   getOpeningFloorDatum,
   getWallCurveLength,
   hasSceneHistoryDrafts,
+  hidesDescendants,
   isCurvedWall,
   isMoveLocked,
   queryNodes,
@@ -101,7 +102,7 @@ function ancestryIssue(node: AnyNode, nodes: Nodes): OpeningIssue | null {
     if (seen.has(current.id)) return 'unsupported'
     seen.add(current.id)
     if (
-      current.visible === false ||
+      (current.visible === false && hidesDescendants(current)) ||
       current.metadata?.isTransient ||
       current.metadata?.locked === true ||
       isMoveLocked(current)
@@ -187,11 +188,13 @@ function propose(nodes: Nodes, edit: OpeningEdit, wall: WallNode | null | undefi
     after.position[1] += targetSill - actualSill
     actualSill = openingSill(after, nodes)
   }
-  // A wall can fill down beside a sunken floor. Probe the same lower bound
-  // as placement, never writing a clamped value.
+  // Both the stored placement and the resolved elevation must fit. A floor
+  // lift can otherwise conceal an invalid placement that jumps on the next drag.
+  // Placement already accounts for walls extending down by a sunken slab.
+  const lowerSill = Math.min(actualSill, after.position[1] - height / 2)
   const belowWall =
-    targetSill < -EPSILON &&
-    clampWindowToWall(wall, x, targetSill, width, 0, nodes).clampedY > targetSill + EPSILON
+    lowerSill < -EPSILON &&
+    clampWindowToWall(wall, x, lowerSill, width, 0, nodes).clampedY > lowerSill + EPSILON
   if (
     !Number.isFinite(ceiling) ||
     !Number.isFinite(actualSill) ||
