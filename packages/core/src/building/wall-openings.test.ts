@@ -78,7 +78,7 @@ describe('a window taller than its wall, with no sill given', () => {
 // add_door's sill is rare: a door down to a floor sunk beside its wall (a garage under the house).
 describe('a door given a sill', () => {
   /** The opening scene with a garage sunk 0.73 m beside the house, under wall_main past x = 2. */
-  const sunken = () => {
+  const sunken = (stepped = false) => {
     const { nodes } = openingScene()
     const slab = (id: string, x0: number, x1: number, elevation: number) =>
       SlabNode.parse({
@@ -92,14 +92,19 @@ describe('a door given a sill', () => {
         ],
         elevation,
       })
-    const house = slab('slab_house', -1, 2, 0.05)
-    const garage = slab('slab_garage', 2, 5, -0.68)
+    const house = slab('slab_house', -1, stepped ? 2.3 : 2, 0.05)
+    const garage = slab('slab_garage', stepped ? 3.5 : 2, 5, -0.68)
+    const step = slab('slab_step', 2.3, 3.5, -0.2)
     const level = nodes[OPENING_SCENE.levelId] as LevelNode
     return {
       ...nodes,
       [house.id]: house,
       [garage.id]: garage,
-      [level.id]: { ...level, children: [...level.children, house.id, garage.id] },
+      ...(stepped ? { [step.id]: step } : {}),
+      [level.id]: {
+        ...level,
+        children: [...level.children, house.id, garage.id, ...(stepped ? [step.id] : [])],
+      },
     } as Record<string, AnyNode>
   }
   const bottomOf = (nodes: Record<string, AnyNode>, sillHeight: number) => {
@@ -159,6 +164,16 @@ describe('a door given a sill', () => {
       const lowWall = lowered[wall.id] as WallNodeType
       const door = place(lowered, -0.3).node as DoorNode
       expect(doorStandsUnderWallTop(lowWall, door, lowered)).toBe(true)
+      const moved = clampDoorToWall(
+        lowWall,
+        door.position[0],
+        door.width,
+        door.height,
+        door,
+        lowered,
+      )
+      expect(moved.fits).toBe(true)
+      expect(moved.clampedY).toBeCloseTo(door.position[1], 6)
       expect(
         doorStandsUnderWallTop(
           lowWall,
@@ -169,6 +184,32 @@ describe('a door given a sill', () => {
       // Parking on the left crosses onto the higher floor only for the face-mounted rail.
       if (mounting === 'face') expect(place(nodes, -0.3, 'left').sillHeight).toBeCloseTo(0, 6)
     })
+
+  test('a slope can drive a door up two floor steps before the operator clears', () => {
+    const nodes = sunken(true)
+    const wall = {
+      ...(nodes[OPENING_SCENE.main] as WallNodeType),
+      height: 2.85,
+      endHeightOffset: -1.65,
+    }
+    const placed = planWallOpening(
+      { ...nodes, [wall.id]: wall },
+      {
+        kind: 'door',
+        wallId: wall.id,
+        t: 0.94,
+        width: 0.4,
+        height: 2.1,
+        doorType: 'sliding',
+        slidingStyle: 'single',
+        mounting: 'reveal',
+        operator: 'exposed',
+        sillHeight: -2,
+      },
+    )
+    expect(placed.sillHeight).toBeCloseTo(0, 6)
+    expect(placed.node.position[0]).toBeCloseTo((0.6 * 4) / 1.65 - 0.2, 5)
+  })
 
   test('without one, a door stands on the floor and says no sill', () => {
     const planned = planWallOpening(sunken(), { kind: 'door', wallId: OPENING_SCENE.main, t: 0.5 })

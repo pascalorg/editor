@@ -108,6 +108,8 @@ function fixture(): Record<string, AnyNode> {
 
 describe('formatScheduleLength', () => {
   test('imperial to sixteenths', () => {
+    expect(formatScheduleLength(-0.0001, 'imperial')).toBe('0"')
+    expect(formatScheduleLength(-0.0254, 'imperial')).toBe('-1"')
     expect(formatScheduleLength(0.9144, 'imperial')).toBe(`3'-0"`)
     expect(formatScheduleLength(2.0574, 'imperial')).toBe(`6'-9"`)
     expect(formatScheduleLength(0.1524, 'imperial')).toBe(`6"`)

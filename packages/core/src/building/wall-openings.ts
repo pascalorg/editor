@@ -200,7 +200,7 @@ export function clampDoorToWall(
   door?: Partial<DoorNode>,
   nodes: Readonly<Record<AnyNodeId, AnyNode>> = {},
   keepTransom = false,
-  requestedSill = 0,
+  requestedSill?: number,
 ): { clampedX: number; clampedY: number; fits: boolean; transomHeight?: number } {
   const margin = wallOpeningMargin(wall)
   const length = getWallCurveLength(wall)
@@ -216,6 +216,10 @@ export function clampDoorToWall(
   const reach = envelopeReach(parts)
   const min = margin - reach.left
   const max = length - margin - reach.right
+  // Drag and paste supply an existing leaf. Keep its recessed sill when the host allows it.
+  const targetSill =
+    requestedSill ??
+    (door?.position && overHead > height ? Math.min(0, door.position[1] - height / 2) : 0)
   const place = (bottom: number) => {
     const fit = parts.reduce<[number, number] | null>(
       (range, part) =>
@@ -233,14 +237,25 @@ export function clampDoorToWall(
     )
     const [lo, hi] = fit ?? [min, max]
     const centre = Math.max(lo, Math.min(hi, localX - offset))
-    const sill = doorSillAt(wall, nodes, centre, size.width, parts[1], requestedSill)
+    const sill = doorSillAt(wall, nodes, centre, size.width, parts[1], targetSill)
     return { centre, sill, fit }
   }
-  // A step can lift a negative sill. Refit under a slope at that height and check the
-  // floor again at the new location. The final envelope test checks both constraints.
-  const initial = place(requestedSill)
-  const { centre, sill, fit } =
-    initial.sill > requestedSill && wallTopSlopes(wall, nodes) ? place(initial.sill) : initial
+  // Each lift moves the allowable range up the slope. Cross at most one step per
+  // support segment before using the level floor as a conservative upper bound.
+  let fitAt = targetSill
+  let placement = place(fitAt)
+  if (placement.sill > fitAt && wallTopSlopes(wall, nodes)) {
+    const support = wallSupportForNodes(wall, nodes)
+    for (
+      let steps = support.baseSegments.length;
+      steps >= 0 && placement.sill > fitAt + TOUCHING;
+      steps--
+    ) {
+      fitAt = steps > 0 ? placement.sill : margin
+      placement = place(fitAt)
+    }
+  }
+  const { centre, sill, fit } = placement
   const room =
     wallOpeningCeilingOver(wall, nodes, centre - size.width / 2, centre + size.width / 2) - margin
   const transomHeight =

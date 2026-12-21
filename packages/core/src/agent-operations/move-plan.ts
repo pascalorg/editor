@@ -314,7 +314,7 @@ function planOpeningMove(
         )
       : null
   const { clampedX, clampedY, fits } = doorClamp
-    ? { clampedX: doorClamp.clampedX, clampedY: rawY, fits: doorClamp.fits }
+    ? doorClamp
     : clampWindowToWall(
         wall,
         rawX,

@@ -56,6 +56,7 @@ import { useCommandRegistry } from '../../../store/use-command-registry'
 import type { StructureTool } from '../../../store/use-editor'
 import useEditor from '../../../store/use-editor'
 import { useModelDownload } from '../../../store/use-model-download'
+import { OpeningCommands } from '../opening-data/actions'
 import { glbDownloadCommand } from './glb-download-command'
 import { useCommandPalette } from './index'
 
@@ -510,5 +511,5 @@ export function EditorCommands() {
     i18n,
   ])
 
-  return null
+  return <OpeningCommands />
 }
