@@ -7871,6 +7871,12 @@ msgstr "Hauteur du soubassement"
 msgid "editor.inspector.field.wallThickness.17wn4iv"
 msgstr "Épaisseur du mur"
 
+# English: "Weather"
+# Review: missing
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.weather.sk09wz"
+msgstr ""
+
 # Source-Hash: ba6dea89d42791a8
 # Review: required
 # AI-Provider: anthropic
@@ -8500,6 +8506,12 @@ msgstr "Répétition"
 msgid "editor.inspector.group.return.1klrjrz"
 msgstr "Reprise"
 
+# English: "Season"
+# Review: missing
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.season.5t5ldk"
+msgstr ""
+
 # Source-Hash: 83909f82446ee9c3
 # Review: required
 # AI-Provider: claude-code
@@ -8669,6 +8681,12 @@ msgstr "Arbre"
 #, fuzzy
 msgid "editor.inspector.group.type.1m2zofh"
 msgstr "Type"
+
+# English: "Weather"
+# Review: missing
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.weather.sk09wz"
+msgstr ""
 
 # Source-Hash: c8fd17853839516f
 # Review: required
@@ -9855,6 +9873,12 @@ msgstr "Chevrons"
 msgid "editor.inspector.option.rail.39zqc9"
 msgstr "Lisse"
 
+# English: "Rain"
+# Review: missing
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.rain.2q0iyb"
+msgstr ""
+
 # Source-Hash: bd50bd18e682db41
 # Review: required
 # AI-Provider: claude-code
@@ -10126,6 +10150,12 @@ msgstr "Pente"
 #, fuzzy
 msgid "editor.inspector.option.sloped.lo4sh0"
 msgstr "En pente"
+
+# English: "Snow"
+# Review: missing
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.snow.1auyaa"
+msgstr ""
 
 # Source-Hash: fa3774de133240ba
 # Review: required
@@ -30732,6 +30762,18 @@ msgstr "Supprimer la descente"
 msgid "node.gutter.label"
 msgstr "Gouttière"
 
+# English: "Body color"
+# Review: missing
+#: packages/nodes/src/hedge/body-color-control.tsx
+msgid "node.hedge.bodyColor"
+msgstr ""
+
+# English: "Match the body to the leaves"
+# Review: missing
+#: packages/nodes/src/hedge/body-color-control.tsx
+msgid "node.hedge.bodyColor.reset"
+msgstr ""
+
 # Source-Hash: 46367a7a5f34ea3f
 # Review: required
 # AI-Provider: anthropic
@@ -30830,6 +30872,36 @@ msgstr "Inclinaison des feuilles"
 #, fuzzy
 msgid "node.hedge.leafWander"
 msgstr "Dispersion des feuilles"
+
+# English: "Autumn"
+# Review: missing
+#: packages/nodes/src/hedge/season-control.tsx
+msgid "node.hedge.season.autumn"
+msgstr ""
+
+# English: "Season"
+# Review: missing
+#: packages/nodes/src/hedge/season-control.tsx
+msgid "node.hedge.season.label"
+msgstr ""
+
+# English: "Spring"
+# Review: missing
+#: packages/nodes/src/hedge/season-control.tsx
+msgid "node.hedge.season.spring"
+msgstr ""
+
+# English: "Summer"
+# Review: missing
+#: packages/nodes/src/hedge/season-control.tsx
+msgid "node.hedge.season.summer"
+msgstr ""
+
+# English: "Winter"
+# Review: missing
+#: packages/nodes/src/hedge/season-control.tsx
+msgid "node.hedge.season.winter"
+msgstr ""
 
 # AI-Provider: anthropic
 # AI-Model: claude-opus-5-5

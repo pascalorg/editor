@@ -83,6 +83,36 @@ export const HEDGE_SPECIES = {
 
 export type HedgeSpecies = keyof typeof HEDGE_SPECIES
 
+/** The seasons a hedge can be shown in: the year turns its leaves, never its shape. */
+export const HEDGE_SEASONS = ['spring', 'summer', 'autumn', 'winter'] as const
+export type HedgeSeason = (typeof HEDGE_SEASONS)[number]
+
+/** The weather a hedge stands in: dry, wet with rain, or under settled snow. */
+export const HEDGE_WEATHERS = ['none', 'rain', 'snow'] as const
+export type HedgeWeather = (typeof HEDGE_WEATHERS)[number]
+
+/**
+ * The leaf colour each plant shows in each season; summer is its usual one. Evergreens only
+ * freshen in spring and dull in winter (boxwood bronzes); beech and hornbeam hedges turn in
+ * autumn and hold their dead leaves through winter, so a hedge keeps its leaves all year.
+ */
+export const HEDGE_SEASON_COLORS = {
+  default: { spring: '#6aa83c', summer: '#4c8a32', autumn: '#5a7e30', winter: '#3f6a3a' },
+  boxwood: { spring: '#6f8a3e', summer: '#536736', autumn: '#5f6634', winter: '#6e6236' },
+  yew: { spring: '#5f7d38', summer: '#435933', autumn: '#43572f', winter: '#3b4c30' },
+  privet: { spring: '#78a040', summer: '#607e39', autumn: '#5e7535', winter: '#556a36' },
+  laurel: { spring: '#5f8430', summer: '#466223', autumn: '#465e25', winter: '#3f5626' },
+  beech: { spring: '#84ac3a', summer: '#5b7e28', autumn: '#b8732a', winter: '#8c5a2e' },
+  copperBeech: { spring: '#8a4b3a', summer: '#6b4239', autumn: '#8f4a28', winter: '#7c5232' },
+  hornbeam: { spring: '#7aa23c', summer: '#53722d', autumn: '#b49a3a', winter: '#8b6a3c' },
+  leylandii: { spring: '#58783f', summer: '#47623b', autumn: '#47603a', winter: '#42583c' },
+} as const satisfies Record<HedgePlant, Record<HedgeSeason, string>>
+
+/** The leaf colour a plant shows in a season: what picking either writes to the hedge. */
+export function hedgeSeasonLeafColor(plant: HedgePlant, season: HedgeSeason): string {
+  return HEDGE_SEASON_COLORS[plant][season]
+}
+
 /**
  * How a plant carries its leaves, read off close photographs of each: the shape of one leaf, how
  * many grow along one shoot and at what angle, how flat and level those shoots lie, and the

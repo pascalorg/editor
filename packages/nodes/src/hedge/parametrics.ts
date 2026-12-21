@@ -2,6 +2,7 @@ import {
   HEDGE_EDGINGS,
   HEDGE_LIMITS,
   HEDGE_PROFILES,
+  HEDGE_WEATHERS,
   type HedgeNode,
   hedgePlantOf,
   type ParametricDescriptor,
@@ -10,6 +11,7 @@ import {
 import { HedgeBodyColorControl } from './body-color-control'
 import { HedgeLeafDensityControl } from './leaf-density-control'
 import { HedgeLeafDirectionControl } from './leaf-direction-control'
+import { HedgeSeasonControl } from './season-control'
 import { HedgeSpeciesControl } from './species-control'
 
 export const hedgeParametrics: ParametricDescriptor<HedgeNode> = {
@@ -77,6 +79,14 @@ export const hedgeParametrics: ParametricDescriptor<HedgeNode> = {
           step: 0.05,
         },
       ],
+    },
+    {
+      label: 'Season',
+      fields: [{ key: 'season', kind: 'custom', component: HedgeSeasonControl }],
+    },
+    {
+      label: 'Weather',
+      fields: [{ key: 'weather', kind: 'enum', options: HEDGE_WEATHERS, display: 'segmented' }],
     },
     {
       label: 'Stilts',

@@ -1,3 +1,4 @@
+import type { HedgeWeather } from '@pascal-app/core'
 import {
   DataTexture,
   DoubleSide,
@@ -10,34 +11,27 @@ import { texture } from 'three/tsl'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 import { treeAtlas } from '../tree/sprig-atlas'
 import { hedgeLeafMaps } from './leaf-atlas'
+import { weatherHedgeMaterial } from './weather'
 
 const DEFAULT_ROUGHNESS = 0.88
 
-let foliage: MeshStandardNodeMaterial | undefined
-const finishes = new Map<number, MeshStandardNodeMaterial>()
-const cards = new Map<number, MeshStandardNodeMaterial>()
+const finishes = new Map<string, MeshStandardNodeMaterial>()
+const cards = new Map<string, MeshStandardNodeMaterial>()
 
 /**
  * The material hedges share. Its whole look is the vertex colour its generator bakes (leaf tone,
  * patches, the shade it keeps toward its base): no texture is sampled and no UV is read, so a
  * hedge costs a lit material no sampled texture. Both faces are drawn because a leaf is one sheet
  * of two triangles. A plant whose leaves are glossier or more matte than plain foliage's, such as
- * a laurel's, has one of its own for that roughness: one a finish, shared by every hedge of it.
+ * a laurel's, has one of its own for that roughness: one a finish and weather, shared by every
+ * hedge of it.
  */
-export function hedgeMaterial(roughness = DEFAULT_ROUGHNESS): MeshStandardNodeMaterial {
-  if (roughness === DEFAULT_ROUGHNESS) {
-    if (!foliage) {
-      foliage = new MeshStandardNodeMaterial({
-        vertexColors: true,
-        roughness: DEFAULT_ROUGHNESS,
-        metalness: 0,
-        side: DoubleSide,
-      })
-      foliage.name = 'hedge-foliage'
-    }
-    return foliage
-  }
-  let finish = finishes.get(roughness)
+export function hedgeMaterial(
+  roughness = DEFAULT_ROUGHNESS,
+  weather: HedgeWeather = 'none',
+): MeshStandardNodeMaterial {
+  const key = `${roughness}:${weather}`
+  let finish = finishes.get(key)
   if (!finish) {
     finish = new MeshStandardNodeMaterial({
       vertexColors: true,
@@ -45,8 +39,9 @@ export function hedgeMaterial(roughness = DEFAULT_ROUGHNESS): MeshStandardNodeMa
       metalness: 0,
       side: DoubleSide,
     })
-    finish.name = `hedge-foliage-${roughness}`
-    finishes.set(roughness, finish)
+    finish.name = `hedge-foliage${roughness === DEFAULT_ROUGHNESS ? '' : `-${roughness}`}${weather === 'none' ? '' : `-${weather}`}`
+    weatherHedgeMaterial(finish, weather)
+    finishes.set(key, finish)
   }
   return finish
 }
@@ -54,11 +49,15 @@ export function hedgeMaterial(roughness = DEFAULT_ROUGHNESS): MeshStandardNodeMa
 /**
  * The material of a plant's leaf cards: the leaf atlas's sprig, cut out round its leaves, its
  * colour times the vertex colour (the shade toward the base, one plant's tone to the next), lit
- * through a normal map raised from the picture. One a finish, shared by every hedge of it. Until
- * the atlas is decoded its cards are wholly cut out; they fill in together when it is.
+ * through a normal map raised from the picture. One a finish and weather, shared by every hedge of
+ * it. Until the atlas is decoded its cards are wholly cut out; they fill in together when it is.
  */
-export function hedgeCardMaterial(roughness: number): MeshStandardNodeMaterial {
-  const known = cards.get(roughness)
+export function hedgeCardMaterial(
+  roughness: number,
+  weather: HedgeWeather = 'none',
+): MeshStandardNodeMaterial {
+  const key = `${roughness}:${weather}`
+  const known = cards.get(key)
   if (known) return known
   const card = new MeshStandardNodeMaterial({
     vertexColors: true,
@@ -73,8 +72,9 @@ export function hedgeCardMaterial(roughness: number): MeshStandardNodeMaterial {
     card.needsUpdate = true
   }
   apply(hedgeLeafMaps(apply))
-  card.name = `hedge-cards-${roughness}`
-  cards.set(roughness, card)
+  card.name = `hedge-cards-${roughness}${weather === 'none' ? '' : `-${weather}`}`
+  weatherHedgeMaterial(card, weather)
+  cards.set(key, card)
   return card
 }
 
@@ -99,15 +99,33 @@ export function hedgePlainCardMaterial(color: string): MeshStandardNodeMaterial 
   return plainCards
 }
 
-let bark: MeshStandardNodeMaterial | undefined
+const barks = new Map<HedgeWeather, MeshStandardNodeMaterial>()
+let barkMap: DataTexture | undefined
 
 /**
  * The bark a hedge's trunks wear: the trees' own picture of it, lifted out of their atlas into a
  * texture of its own that repeats mirrored, so a trunk's `uv` can run on round it and up it
- * without a seam. Its colour times the vertex colour (darker at the foot). One for every hedge.
+ * without a seam. Its colour times the vertex colour (darker at the foot). One a weather, for
+ * every hedge.
  */
-export function hedgeBarkMaterial(): MeshStandardNodeMaterial {
-  if (bark) return bark
+export function hedgeBarkMaterial(weather: HedgeWeather = 'none'): MeshStandardNodeMaterial {
+  const known = barks.get(weather)
+  if (known) return known
+  barkMap ??= hedgeBarkMap()
+  const map = barkMap
+  const bark = new MeshStandardNodeMaterial({
+    vertexColors: true,
+    map,
+    roughness: 0.92,
+    metalness: 0,
+  })
+  bark.name = `hedge-bark${weather === 'none' ? '' : `-${weather}`}`
+  weatherHedgeMaterial(bark, weather)
+  barks.set(weather, bark)
+  return bark
+}
+
+function hedgeBarkMap(): DataTexture {
   const atlas = treeAtlas()
   const { data, width } = atlas.image as { data: Uint8Array; width: number }
   // The bark is the atlas's tile in the third column of its fourth row.
@@ -126,7 +144,5 @@ export function hedgeBarkMaterial(): MeshStandardNodeMaterial {
   map.minFilter = LinearMipmapLinearFilter
   map.magFilter = LinearFilter
   map.needsUpdate = true
-  bark = new MeshStandardNodeMaterial({ vertexColors: true, map, roughness: 0.92, metalness: 0 })
-  bark.name = 'hedge-bark'
-  return bark
+  return map
 }

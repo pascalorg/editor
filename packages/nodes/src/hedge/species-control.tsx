@@ -6,13 +6,15 @@ import {
   type HedgeNode,
   type HedgePlant,
   hedgePlantOf,
+  hedgeSeasonLeafColor,
   usePascalI18n,
 } from '@pascal-app/core'
 import { SelectControl } from '@pascal-app/editor'
 
 /**
  * Picks the plant a hedge is grown from. The plant is stored and shapes and arranges its leaves;
- * choosing one also writes its usual leaf size, colour and section, which stay editable, and
+ * choosing one also writes its usual leaf size, its colour in the hedge's season and its section,
+ * which stay editable, and
  * clears any leaf direction set for the last plant. Height, width and leaf density stay as they are.
  * None is the plain foliage and changes nothing else.
  */
@@ -42,10 +44,11 @@ export function HedgeSpeciesControl({
         const plant = next as HedgePlant
         // Another plant points its leaves its own way: the last one's direction goes with it.
         const direction = { leafTilt: undefined, leafLean: undefined, leafWander: undefined }
+        const leafColor = hedgeSeasonLeafColor(plant, node.season ?? 'summer')
         onUpdate(
           plant === 'default'
             ? { ...direction, species: plant }
-            : { ...HEDGE_SPECIES[plant], ...direction, species: plant },
+            : { ...HEDGE_SPECIES[plant], leafColor, ...direction, species: plant },
         )
       }}
       options={HEDGE_PLANTS.map((name) => ({ label: names[name], value: name as string }))}

@@ -289,7 +289,10 @@ export {
   HEDGE_LIMITS,
   HEDGE_PLANTS,
   HEDGE_PROFILES,
+  HEDGE_SEASON_COLORS,
+  HEDGE_SEASONS,
   HEDGE_SPECIES,
+  HEDGE_WEATHERS,
   HedgeEdging,
   type HedgeFoliage,
   HedgeGap,
@@ -298,9 +301,12 @@ export {
   type HedgePlant,
   HedgePlantName,
   HedgeProfile,
+  type HedgeSeason,
   type HedgeSpecies,
+  type HedgeWeather,
   hedgeLeafDirectionOf,
   hedgePlantOf,
+  hedgeSeasonLeafColor,
 } from './nodes/hedge'
 export { HvacEquipmentNode } from './nodes/hvac-equipment'
 export {

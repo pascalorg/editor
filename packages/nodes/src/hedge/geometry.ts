@@ -56,20 +56,22 @@ export function assembleHedgeGeometry(
   const group = new Group()
   group.name = 'hedge-geometry'
   recordHedgeBuild(hedge, arrays.probe)
+  // Rain and snow are drawn on the dry meshes, by the material each takes.
+  const weather = hedge.weather ?? 'none'
   if (!textures)
     plain ??= new MeshStandardNodeMaterial({ color: '#b9c4ae', roughness: 0.95, side: DoubleSide })
   arrays.meshes.forEach((data, index) => {
     const material = data.bark
       ? textures
-        ? hedgeBarkMaterial()
+        ? hedgeBarkMaterial(weather)
         : (plain as MeshStandardNodeMaterial)
       : !textures
         ? data.uv
           ? [plain as MeshStandardNodeMaterial, hedgePlainCardMaterial('#b9c4ae')]
           : (plain as MeshStandardNodeMaterial)
         : data.uv
-          ? [hedgeMaterial(), hedgeCardMaterial(data.roughness ?? 0.88)]
-          : hedgeMaterial(data.roughness)
+          ? [hedgeMaterial(undefined, weather), hedgeCardMaterial(data.roughness ?? 0.88, weather)]
+          : hedgeMaterial(data.roughness, weather)
     const mesh = new Mesh(hedgeBufferGeometry(data), material)
     mesh.name = data.bark ? `hedge-trunks-${index}` : `hedge-body-${index}`
     mesh.castShadow = true

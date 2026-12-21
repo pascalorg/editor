@@ -34,7 +34,17 @@ export const hedgeRenderDefinition: NodeRenderDefinition<typeof HedgeNode> & { k
   },
   capabilities: {
     exterior: true,
-    revealOnEdit: ['path', 'closed', 'curve', 'height', 'width', 'clip', 'gaps'],
+    revealOnEdit: [
+      'path',
+      'closed',
+      'curve',
+      'height',
+      'width',
+      'clip',
+      'gaps',
+      'season',
+      'weather',
+    ],
     drawTool: true,
     selectable: { hitVolume: 'mesh' },
     deletable: true,
@@ -69,6 +79,6 @@ export const hedgeRenderDefinition: NodeRenderDefinition<typeof HedgeNode> & { k
   },
   mcp: {
     description:
-      'A hedge planted along a line on the Site ground: a path, a height and a width, clip from loose to clipped, a leaf size and colour, openings along the line, and a seed for its form.',
+      'A hedge planted along a line on the Site ground: a path, a height and a width, clip from loose to clipped, a leaf size and colour, a season (which sets the leaf colour) and weather (none, rain or snow), openings along the line, and a seed for its form.',
   },
 }

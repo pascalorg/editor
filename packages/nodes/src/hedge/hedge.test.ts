@@ -19,6 +19,7 @@ import {
   HEDGE_TRUNK_VERTICES,
   HedgeNode,
   hedgeCentreline,
+  hedgeSeasonLeafColor,
   LevelNode,
   SITE_GROUND_DEPENDENCY_TYPES,
   SiteNode,
@@ -197,6 +198,41 @@ describe('a hedge’s meshes', () => {
     expect(laurel?.geometry.groups.map((group) => group.materialIndex)).toEqual([0, 1])
     expect(card.alphaTest).toBeGreaterThan(0)
     expect(card.roughness).toBeLessThan(hedgeMaterial().roughness)
+  })
+
+  test('a season sets the leaf colour and weather is drawn, never grown', () => {
+    // Every plant's summer colour is its usual one; beech and hornbeam turn warm in autumn.
+    for (const plant of HEDGE_PLANTS)
+      expect(hedgeSeasonLeafColor(plant, 'summer')).toBe(
+        plant === 'default'
+          ? HedgeNode.parse({ id: 'hedge_x', path: line }).leafColor
+          : HEDGE_SPECIES[plant].leafColor,
+      )
+    const warmth = (hex: string) =>
+      Number.parseInt(hex.slice(1, 3), 16) / Number.parseInt(hex.slice(3, 5), 16)
+    for (const plant of ['beech', 'hornbeam'] as const)
+      expect(warmth(hedgeSeasonLeafColor(plant, 'autumn'))).toBeGreaterThan(
+        warmth(hedgeSeasonLeafColor(plant, 'summer')) * 1.4,
+      )
+    // Rain and snow keep the dry meshes and take their own shared materials.
+    const laurel = { ...HEDGE_SPECIES.laurel, species: 'laurel' as const }
+    const [dry] = meshesOf(hedge(laurel))
+    for (const weather of ['rain', 'snow'] as const) {
+      const [wet] = meshesOf(hedge({ ...laurel, weather }))
+      expect(wet?.geometry.getAttribute('position').array).toEqual(
+        dry?.geometry.getAttribute('position').array as Float32Array,
+      )
+      const roughness = HEDGE_FOLIAGE.laurel.roughness
+      expect(wet?.material).toEqual([
+        hedgeMaterial(undefined, weather),
+        hedgeCardMaterial(roughness, weather),
+      ])
+      expect(hedgeCardMaterial(roughness, weather)).not.toBe(hedgeCardMaterial(roughness))
+      expect(hedgeCardMaterial(roughness, weather).colorNode).toBeTruthy()
+      // Its colour node holds the vertex colour; the material does not multiply it in twice.
+      expect(hedgeCardMaterial(roughness, weather).vertexColors).toBe(false)
+    }
+    expect(hedgeMaterial().colorNode).toBeFalsy()
   })
 
   test('the leaf atlas is a WebP of four tiles across, colour over cut-out', () => {
@@ -747,7 +783,7 @@ describe('the hedge definition', () => {
     expect(HedgeNode.parse({ id: 'hedge_x', ...hedgeDefinition.defaults() }).path).toHaveLength(2)
   })
 
-  test('its panel edits height, width, profile, clip, seed, species, body colour, colour variation, stilts and edging, and offers Randomise', () => {
+  test('its panel edits height, width, profile, clip, seed, species, body colour, colour variation, season, weather, stilts and edging, and offers Randomise', () => {
     expect(hedgeParametrics.groups.flatMap((g) => g.fields.map((f) => f.key))).toEqual([
       'height',
       'width',
@@ -763,6 +799,8 @@ describe('the hedge definition', () => {
       'leafColor',
       'bodyColor',
       'colorVariation',
+      'season',
+      'weather',
       'stilts',
       'trunkHeight',
       'trunkSpacing',

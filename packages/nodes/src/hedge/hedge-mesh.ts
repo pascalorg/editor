@@ -460,7 +460,7 @@ function buildRun(
   }
   const fresh = linearColor(foliage.fresh)
   // A plant with cards shows its sprig's own colours, turned by however far its leaf colour has
-  // been moved off its usual one.
+  // been moved off its usual one: far enough for a green sprig to turn russet in autumn.
   const cards = foliage.card > 0
   const tile = HEDGE_PLANTS.indexOf(input.species) - 1
   const tint: Rgb = [1, 1, 1]
@@ -470,7 +470,7 @@ function buildRun(
       linearColor(HEDGE_SPECIES[input.species].leafColor),
     ]
     for (let k = 0; k < 3; k++)
-      tint[k] = Math.min(2.5, (own[k] as number) / Math.max(1e-4, usual[k] as number))
+      tint[k] = Math.min(6, (own[k] as number) / Math.max(1e-4, usual[k] as number))
   }
   // The shared writer brightens leaf tips by 10%; reserve that headroom for any input colour.
   for (const tone of [palette.dark, palette.mid, palette.light]) {
