@@ -94,6 +94,7 @@ export const EXPECTED_OPENAI_TOOL_ANNOTATIONS = {
   redo: policy(false, true, false),
   remove_floor_opening: policy(false, true, false),
   rename_scene: policy(false, true, false),
+  review_openings: policy(true, false, false),
   rotate_zone: policy(false, true, false),
   run_batch: policy(false, true, false),
   save_scene: policy(false, true, false),

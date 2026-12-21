@@ -6,7 +6,10 @@ import { chatGptPackageEntries, chatGptSkillNames } from './chatgpt-plugin-packa
 import { validateClaudeMcpPolicy } from './claude-mcp-config-policy'
 import { validateClawHubIgnorePolicy } from './clawhub-ignore-policy'
 import { validateCursorPluginPackage } from './cursor-plugin-policy'
-import { validateOpenAiToolAnnotationPacket } from './openai-tool-annotation-policy'
+import {
+  EXPECTED_OPENAI_TOOL_ANNOTATIONS,
+  validateOpenAiToolAnnotationPacket,
+} from './openai-tool-annotation-policy'
 import { isPathInside } from './path-containment'
 import {
   collectSkillDiscoveryEntries,
@@ -449,14 +452,17 @@ if (
   fail('Publishing suite must list what is ready for submission')
 }
 const annotationValidation = publishing.tool_annotation_validation
+const expectedToolCount = Object.keys(EXPECTED_OPENAI_TOOL_ANNOTATIONS).length
 if (
   annotationValidation?.status !== 'local_pass' ||
-  annotationValidation.registered_tools !== 106 ||
+  annotationValidation.registered_tools !== expectedToolCount ||
   JSON.stringify(annotationValidation.required_hints) !==
     JSON.stringify(['readOnlyHint', 'destructiveHint', 'openWorldHint']) ||
   annotationValidation.justification_packet !== 'plugin-evals/tool-annotation-justifications.json'
 ) {
-  fail('Publishing suite must reference the locally validated exact 106-tool justification packet')
+  fail(
+    `Publishing suite must reference the locally validated exact ${expectedToolCount}-tool justification packet`,
+  )
 }
 const publishingCases = publishing.cases ?? []
 let positivePublishingCases = 0
