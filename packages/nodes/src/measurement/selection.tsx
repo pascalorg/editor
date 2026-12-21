@@ -18,13 +18,12 @@ import {
   boundaryReshapeScope,
   EDITOR_LAYER,
   isAlignmentGuideActive,
-  MEASUREMENT_ACTIVE_COLOR,
   type MeasurementAxis,
   type MeasurementAxisGuide,
   swallowNextClick,
   useInteractionScope,
 } from '@pascal-app/editor'
-import { useViewer } from '@pascal-app/viewer'
+import { MEASUREMENT_ACTIVE_COLOR, useViewer } from '@pascal-app/viewer'
 import { Html } from '@react-three/drei'
 import { createPortal, type ThreeEvent, useFrame, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -216,12 +215,16 @@ function MeasurementEditHandles({
   )
   useScene(useShallow((state) => dependencyIds.map((id) => state.nodes[id])))
   useLiveNodeOverrides(useShallow((state) => dependencyIds.map((id) => state.overrides.get(id))))
-  const resolved = resolveMeasurementNode(effectiveNode, (id) => {
-    const dependency = useScene.getState().nodes[id]
-    if (!dependency) return undefined
-    const override = useLiveNodeOverrides.getState().overrides.get(id)
-    return override ? ({ ...dependency, ...override } as AnyNode) : dependency
-  })
+  const resolved = resolveMeasurementNode(
+    effectiveNode,
+    (id) => {
+      const dependency = useScene.getState().nodes[id]
+      if (!dependency) return undefined
+      const override = useLiveNodeOverrides.getState().overrides.get(id)
+      return override ? ({ ...dependency, ...override } as AnyNode) : dependency
+    },
+    useScene.getState().nodes,
+  )
   const points = measurementResolvedEditPoints(resolved.payload)
   const polygon =
     resolved.payload.kind === 'area' ||
@@ -253,12 +256,16 @@ function MeasurementEditHandles({
       event.nativeEvent.preventDefault()
       event.nativeEvent.stopImmediatePropagation()
 
-      const baseResolved = resolveMeasurementNode(node, (id) => {
-        const dependency = useScene.getState().nodes[id]
-        if (!dependency) return undefined
-        const override = useLiveNodeOverrides.getState().overrides.get(id)
-        return override ? ({ ...dependency, ...override } as AnyNode) : dependency
-      })
+      const baseResolved = resolveMeasurementNode(
+        node,
+        (id) => {
+          const dependency = useScene.getState().nodes[id]
+          if (!dependency) return undefined
+          const override = useLiveNodeOverrides.getState().overrides.get(id)
+          return override ? ({ ...dependency, ...override } as AnyNode) : dependency
+        },
+        useScene.getState().nodes,
+      )
       const basePayload = refreshMeasurementAnchorFallbacks(node.measurement, baseResolved.payload)
       const basePoints = measurementResolvedEditPoints(baseResolved.payload)
       if (!basePoints[index]) return

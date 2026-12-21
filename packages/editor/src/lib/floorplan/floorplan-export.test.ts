@@ -4,6 +4,7 @@ import {
   type AnyNodeDefinition,
   BuildingNode,
   type FloorplanGeometry,
+  floorplanGeometryMetadata,
   type GeometryContext,
   LevelNode,
   loadPlugin,
@@ -36,7 +37,6 @@ import {
   resolveFloorplanScreenUnitsPerPixel,
   rotateFloorplanExportBounds,
 } from './floorplan-export'
-import { floorplanGeometryMetadata } from './floorplan-extension'
 import { FloorplanPdfDocument, loadFloorplanPdfFonts } from './floorplan-pdfkit-document'
 import { renderFloorplanGeometryToPdfKit } from './floorplan-pdfkit-renderer'
 
@@ -311,9 +311,19 @@ describe('floor plan export policy', () => {
       stairAnnotations: true,
     }
 
-    expect(resolveFloorplanExportAnnotationVisibility('expert', liveVisibility)).toEqual(
+    expect(resolveFloorplanExportAnnotationVisibility('expert', liveVisibility, true)).toEqual(
       liveVisibility,
     )
+  })
+
+  test('exports no automatic dimensions while Display → Dimensions is off', () => {
+    expect(
+      resolveFloorplanExportAnnotationVisibility(
+        'expert',
+        DEFAULT_FLOORPLAN_ANNOTATION_VISIBILITY,
+        false,
+      ),
+    ).toEqual({ ...DEFAULT_FLOORPLAN_ANNOTATION_VISIBILITY, automaticDimensions: false })
   })
 
   test('exports only model geometry and room labels in Default', () => {
@@ -321,6 +331,7 @@ describe('floor plan export policy', () => {
       resolveFloorplanExportAnnotationVisibility(
         'default',
         DEFAULT_FLOORPLAN_ANNOTATION_VISIBILITY,
+        true,
       ),
     ).toEqual({
       automaticDimensions: false,
@@ -700,7 +711,7 @@ describe('collectFloorplanGeometry', () => {
         'meters',
         DEFAULT_FLOORPLAN_ANNOTATION_VISIBILITY,
         'floor-plan',
-        'finished-faces',
+        'both',
         [enabledPluginId],
       )
 
@@ -758,7 +769,7 @@ describe('collectFloorplanGeometry', () => {
         'meters',
         DEFAULT_FLOORPLAN_ANNOTATION_VISIBILITY,
         'floor-plan',
-        'finished-faces',
+        'both',
         [enabledPluginId],
       )
       expect(upper.map(({ id }) => id)).toEqual(['site_overlay', 'level_upper_architecture'])
@@ -775,7 +786,7 @@ describe('collectFloorplanGeometry', () => {
         'meters',
         DEFAULT_FLOORPLAN_ANNOTATION_VISIBILITY,
         'floor-plan',
-        'finished-faces',
+        'both',
         [enabledPluginId],
       )
       // A hidden Site hides only its own ground and boundary; the site-scoped
@@ -790,7 +801,7 @@ describe('collectFloorplanGeometry', () => {
         'meters',
         DEFAULT_FLOORPLAN_ANNOTATION_VISIBILITY,
         'floor-plan',
-        'finished-faces',
+        'both',
         [enabledPluginId],
       )
       expect(structure.map(({ id }) => id)).toEqual(['level_architecture'])
@@ -856,4 +867,59 @@ describe('resolveExportLevels', () => {
       { id: attic.id, label: 'Floor 3' },
     ])
   })
+})
+
+test('PDF collection traverses building-scoped nodes with the requested level as context', () => {
+  const restoreRegistry = nodeRegistry._snapshot()
+  const kind = 'test:building-datum'
+  const building = BuildingNode.parse({
+    id: 'building_datum',
+    children: ['level_datum', 'structural-grid_pdf'],
+  })
+  const level = LevelNode.parse({ id: 'level_datum', parentId: building.id })
+  const axis = {
+    id: 'structural-grid_pdf',
+    type: kind,
+    parentId: building.id,
+    visible: true,
+  } as unknown as AnyNode
+  const other = { ...axis, id: 'structural-grid_pdf_other', parentId: 'building_other' } as AnyNode
+  const model: FloorplanGeometry = { kind: 'line', x1: 0, y1: 3, x2: 8, y2: 3, stroke: '#475569' }
+  const parents: string[] = []
+  registerNode({
+    kind,
+    schemaVersion: 1,
+    schema: z.object({ type: z.literal(kind) }),
+    category: 'structure',
+    defaults: () => ({}),
+    capabilities: {},
+    floorplanScope: 'building',
+    floorplan: (_node, ctx) => {
+      parents.push(ctx.parent!.id)
+      return model
+    },
+  } as AnyNodeDefinition)
+  const nodes = Object.fromEntries([building, level, axis, other].map((node) => [node.id, node]))
+  try {
+    const collect = () =>
+      collectFloorplanGeometry(
+        nodes,
+        level.id,
+        'full',
+        'metric',
+        'meters',
+        DEFAULT_FLOORPLAN_ANNOTATION_VISIBILITY,
+        'floor-plan',
+        'both',
+        undefined,
+      )
+    const geometry = collect()
+    expect(geometry.map(({ id }) => id)).toEqual([axis.id])
+    expect(geometry[0]!.model).toEqual(model)
+    expect(parents).toEqual([level.id])
+    building.visible = false
+    expect(collect()).toEqual([])
+  } finally {
+    restoreRegistry()
+  }
 })

@@ -1,4 +1,4 @@
-import { type AnyNodeId, type GutterNode, useScene } from '@pascal-app/core'
+import { type AnyNodeId, type GutterNode, useSceneNodeSelector, usePascalI18n } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import Image from 'next/image'
 import { memo, useCallback, useState } from 'react'
@@ -6,6 +6,7 @@ import { SnapTargetIcon } from '../../../snap-target-badge'
 import { InlineRenameInput } from './inline-rename-input'
 import { focusTreeNode, handleTreeSelection, TreeNodeWrapper } from './tree-node'
 import { TreeNodeActions } from './tree-node-actions'
+import { nodeLabelDescriptor } from '../../../../../i18n/node-messages'
 
 interface GutterTreeNodeProps {
   nodeId: AnyNodeId
@@ -18,9 +19,10 @@ export const GutterTreeNode = memo(function GutterTreeNode({
   depth,
   isLast,
 }: GutterTreeNodeProps) {
+  const i18n = usePascalI18n()
   const [isEditing, setIsEditing] = useState(false)
-  const isVisible = useScene((s) => s.nodes[nodeId]?.visible !== false)
-  const node = useScene((s) => s.nodes[nodeId] as GutterNode | undefined)
+  const isVisible = useSceneNodeSelector((nodes) => nodes[nodeId]?.visible !== false)
+  const node = useSceneNodeSelector((nodes) => nodes[nodeId] as GutterNode | undefined)
   const isSelected = useViewer((state) => state.selection.selectedIds.includes(nodeId))
   const isHovered = useViewer((state) => state.hoveredId === nodeId)
   const setSelection = useViewer((state) => state.setSelection)
@@ -39,7 +41,7 @@ export const GutterTreeNode = memo(function GutterTreeNode({
     [nodeId, setSelection],
   )
 
-  const defaultName = node?.name || 'Gutter'
+  const defaultName = node?.name || i18n._(nodeLabelDescriptor('gutter', 'Gutter'))
 
   return (
     <TreeNodeWrapper

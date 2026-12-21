@@ -1,5 +1,8 @@
 import type { DoorNode, WindowNode } from '@pascal-app/core'
+import { getDoorOpeningSize } from '@pascal-app/core'
 import * as THREE from 'three'
+
+export { getOpeningCutoutBottomPadding, hasFlatOpeningCutoutBottom } from '@pascal-app/core'
 
 export type OpeningCutoutNode = DoorNode | WindowNode
 
@@ -18,7 +21,6 @@ export type OpeningCutoutRect = {
 // keeps the hit target useful without blanketing the room floor in a top-down
 // view (the bug a 1m-deep proxy caused in narrow hallways).
 const OPENING_CUTOUT_PROXY_PROUD_MARGIN = 0.08
-const OPENING_CUTOUT_BOTTOM_PADDING = 0.02
 
 export function getOpeningCutoutProxyDepth(wallThickness: number): number {
   return Math.max(wallThickness, 0) + OPENING_CUTOUT_PROXY_PROUD_MARGIN
@@ -46,7 +48,9 @@ export function buildOpeningCutoutShape(
   const height = Math.max(top - bottom, 1e-6)
   const shape = new THREE.Shape()
 
-  if (opening.openingShape === 'arch') {
+  const size = getDoorOpeningSize(opening)
+  const fixedLights = size.width !== opening.width || size.height !== opening.height
+  if (!fixedLights && opening.openingShape === 'arch') {
     const halfWidth = width / 2
     const centerX = (left + right) / 2
     const archHeight = Math.min(Math.max(opening.archHeight ?? width / 2, 0.01), height)
@@ -67,7 +71,7 @@ export function buildOpeningCutoutShape(
     return shape
   }
 
-  if (opening.openingShape === 'rounded') {
+  if (!fixedLights && opening.openingShape === 'rounded') {
     const radii = getRoundedOpeningRadii(opening, width, height)
     applyRoundedOpeningShape(shape, left, right, bottom, top, radii)
     return shape
@@ -109,34 +113,8 @@ export function buildOpeningCutoutGeometry(
   return geometry
 }
 
-/**
- * Whether the cutout profile's bottom edge is a flat chord. Cuts whose
- * bottom sits coplanar with the host wall base get extended slightly
- * downward to keep CSG away from coplanar faces — but only a flat chord
- * may extend; shifting a rounded bottom would distort the profile.
- */
-export function hasFlatOpeningCutoutBottom(opening: OpeningCutoutNode): boolean {
-  if (opening.openingShape !== 'rounded' || opening.type !== 'window') return true
-
-  if (opening.openingRadiusMode === 'individual') {
-    const [, , bottomRight = 0, bottomLeft = 0] = opening.openingCornerRadii ?? [
-      0.15, 0.15, 0.15, 0.15,
-    ]
-    return bottomRight <= 1e-6 && bottomLeft <= 1e-6
-  }
-
-  return Math.max(opening.cornerRadius ?? 0.15, 0) <= 1e-6
-}
-
-/**
- * Extends floor-level flat cutouts below the host wall so CSG never has to
- * subtract a face exactly coplanar with the wall base.
- */
-export function getOpeningCutoutBottomPadding(opening: OpeningCutoutNode, bottom: number): number {
-  return bottom < 0.005 && hasFlatOpeningCutoutBottom(opening) ? OPENING_CUTOUT_BOTTOM_PADDING : 0
-}
-
-function getRoundedOpeningRadii(
+/** The corner radii a rounded opening's cutout is cut with, clamped to fit `width` × `height`. */
+export function getRoundedOpeningRadii(
   opening: OpeningCutoutNode,
   width: number,
   height: number,

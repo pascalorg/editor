@@ -1,6 +1,7 @@
 import type { DuctFittingNode } from '@pascal-app/core'
-import { Group, type Material } from 'three'
+import { Group } from 'three'
 import { addBox, addProfile, hardwareMaterial } from '../shared/accessory-geometry'
+import type { GeometryMaterial as Material } from '../shared/geometry-draft'
 
 export function buildDuctAccessory(node: DuctFittingNode, material: Material): Group | null {
   if (!['end-cap', 'damper', 'access-panel', 'coupling'].includes(node.fittingType)) return null

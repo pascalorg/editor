@@ -64,7 +64,6 @@ export function createIfcImportOperations(
     if (!sourceNodes[id] || visited.has(id)) return
     visited.add(id)
     orderedIds.push(id)
-    const node = sourceNodes[id]
     for (const childId of childrenByParent.get(id) ?? []) visit(childId)
   }
   for (const id of graph.rootNodeIds) visit(id)
@@ -75,14 +74,14 @@ export function createIfcImportOperations(
     const node = remapReferences(sourceNode, ids) as AnyNode
     const sourceParentId = parentById.get(id)
     const parentId = sourceParentId ? (ids.get(sourceParentId) as AnyNodeId) : undefined
+    node.parentId = parentId ?? null
+    if ('children' in node) {
+      node.children = (childrenByParent.get(id) ?? []).map(
+        (childId) => ids.get(childId) as AnyNodeId,
+      )
+    }
     return {
-      node: {
-        ...node,
-        parentId: parentId ?? null,
-        ...('children' in sourceNode
-          ? { children: (childrenByParent.get(id) ?? []).map((childId) => ids.get(childId)!) }
-          : {}),
-      },
+      node,
       ...(parentId ? { parentId } : {}),
     }
   })

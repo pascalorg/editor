@@ -1,5 +1,6 @@
 import z from 'zod'
 import { ProceduralItemNode } from '../procedural-items/node'
+import { BeamNode } from './nodes/beam'
 import { BlockNode } from './nodes/block'
 import { BoxVentNode } from './nodes/box-vent'
 import { BuildingNode } from './nodes/building'
@@ -15,6 +16,7 @@ import { DownspoutNode } from './nodes/downspout'
 import { DuctFittingNode } from './nodes/duct-fitting'
 import { DuctSegmentNode } from './nodes/duct-segment'
 import { DuctTerminalNode } from './nodes/duct-terminal'
+import { ClassElementNode, ElementNode, ElementTypeNode } from './nodes/element'
 import { ElevatorNode } from './nodes/elevator'
 import { EyebrowVentNode } from './nodes/eyebrow-vent'
 import { FenceNode } from './nodes/fence'
@@ -22,9 +24,11 @@ import { FenceGateNode, FenceOpeningNode } from './nodes/fence-feature'
 import { FloorOpeningNode } from './nodes/floor-opening'
 import { GuideNode } from './nodes/guide'
 import { GutterNode } from './nodes/gutter'
+import { HedgeNode } from './nodes/hedge'
 import { HvacEquipmentNode } from './nodes/hvac-equipment'
 import { ImportedMeshNode } from './nodes/imported-mesh'
 import { ItemNode } from './nodes/item'
+import { LawnNode } from './nodes/lawn'
 import { LeanToExtensionNode } from './nodes/lean-to-extension'
 import { LevelNode } from './nodes/level'
 import { LinesetNode } from './nodes/lineset'
@@ -33,7 +37,10 @@ import { MeasurementNode } from './nodes/measurement'
 import { PipeFittingNode } from './nodes/pipe-fitting'
 import { PipeSegmentNode } from './nodes/pipe-segment'
 import { PipeTrapNode } from './nodes/pipe-trap'
+import { PlantingNode } from './nodes/planting'
 import { RidgeVentNode } from './nodes/ridge-vent'
+import { RobotNode } from './nodes/robot'
+import { RockNode } from './nodes/rock'
 import { RoofNode } from './nodes/roof'
 import { RoofSegmentNode } from './nodes/roof-segment'
 import { ScanNode } from './nodes/scan'
@@ -47,22 +54,27 @@ import { SpawnNode } from './nodes/spawn'
 import { StairNode } from './nodes/stair'
 import { StairSegmentNode } from './nodes/stair-segment'
 import { StructuralGridNode } from './nodes/structural-grid'
+import { TreeNode } from './nodes/tree'
 import { TurbineVentNode } from './nodes/turbine-vent'
 import { UnitNode } from './nodes/unit'
 import { WallNode } from './nodes/wall'
 import { WindowNode } from './nodes/window'
 import { ZoneNode } from './nodes/zone'
 
-/** A node schema as authored: `type` is a literal wrapped by `nodeType()`'s `.default()`. */
-type NodeMember = z.ZodObject<{ type: z.ZodDefault<z.ZodLiteral<string>> } & z.core.$ZodLooseShape>
+/** Authored nodes default a literal; class elements name one value of a shared enum. */
+type NodeMember = z.ZodObject<
+  { type: z.ZodDefault<z.ZodLiteral<string>> | z.ZodEnum } & z.core.$ZodLooseShape
+>
 
 /** The same schema with the discriminator narrowed back to its bare literal. */
 type BareDiscriminator<T extends NodeMember> = z.ZodObject<
-  Omit<T['shape'], 'type'> & { type: ReturnType<T['shape']['type']['unwrap']> }
+  Omit<T['shape'], 'type'> & {
+    type: T['shape']['type'] extends z.ZodDefault<infer D> ? D : T['shape']['type']
+  }
 >
 
 /**
- * Assembles the node union on discriminators that claim exactly one value.
+ * Assembles the node union on non-overlapping, defined discriminators.
  *
  * `nodeType()` defaults the literal so a per-kind schema can fill `type` in
  * (`WallNode.parse({ start, end })`), but a `.default()`-wrapped discriminator
@@ -71,8 +83,8 @@ type BareDiscriminator<T extends NodeMember> = z.ZodObject<
  * `undefined` and throws `Duplicate discriminator value` — as a plain Error,
  * so it escapes `safeParse` and surfaces as a crash at the first parse.
  *
- * Each member is therefore projected to a clone whose `type` is the bare
- * literal. Per-kind schemas keep their default; only the union's view of the
+ * Defaulted members are projected to a clone whose `type` is the bare
+ * literal. Enum discriminators already require a type and pass through. Per-kind schemas keep their default; only the union's view of the
  * discriminator narrows. `safeExtend` retains member refinements, including
  * procedural recipe/parameter validation. Metadata lives in zod's global registry keyed by
  * instance, so `.describe()` text has to be carried over to the clone by hand.
@@ -81,6 +93,7 @@ export const nodeUnion = <const T extends readonly [NodeMember, ...NodeMember[]]
   z.discriminatedUnion(
     'type',
     members.map((member) => {
+      if (!(member.shape.type instanceof z.ZodDefault)) return member
       const projected = member.safeExtend({ type: member.shape.type.unwrap() })
       const meta = z.globalRegistry.get(member)
       return meta ? projected.meta(meta) : projected
@@ -95,6 +108,7 @@ export const AnyNode = nodeUnion([
   LevelNode,
   LeanToExtensionNode,
   ColumnNode,
+  BeamNode,
   ConstructionDimensionNode,
   BlockNode,
   StructuralGridNode,
@@ -111,6 +125,11 @@ export const AnyNode = nodeUnion([
   ImportedMeshNode,
   ZoneNode,
   SlabNode,
+  HedgeNode,
+  LawnNode,
+  PlantingNode,
+  TreeNode,
+  RockNode,
   CeilingNode,
   RoofNode,
   RoofSegmentNode,
@@ -143,6 +162,10 @@ export const AnyNode = nodeUnion([
   PipeSegmentNode,
   PipeFittingNode,
   PipeTrapNode,
+  RobotNode,
+  ElementNode,
+  ClassElementNode,
+  ElementTypeNode,
 ])
 
 export type AnyNode = z.infer<typeof AnyNode>
@@ -152,8 +175,11 @@ export type AnyNodeId = AnyNode['id']
 /** One member schema of `AnyNode`, discriminator already projected to a bare literal. */
 export type AnyNodeOption = (typeof AnyNode)['options'][number]
 
-/** The node kind a union member accepts, read off its bare-literal discriminator. */
-export const nodeKindOf = (option: AnyNodeOption): AnyNodeType => option.shape.type.value
+/** All kinds accepted by one member; class elements share an enum discriminator. */
+export const nodeKindsOf = (option: AnyNodeOption): readonly AnyNodeType[] =>
+  option.shape.type instanceof z.ZodEnum ? option.shape.type.options : [option.shape.type.value]
+
+export const ANY_NODE_KINDS: ReadonlySet<string> = new Set(AnyNode.options.flatMap(nodeKindsOf))
 
 // ─── Fidelity F0 contract names (frozen, type-only) ─────────────────────
 //
@@ -397,19 +423,4 @@ export type DisplayFamily =
 
 export type Discipline = 'mechanical' | 'plumbing' | 'electrical' | 'low-voltage' | 'fire'
 
-/**
- * The project's saved look on the `site` node (owner decision O3, frozen), never
- * a scene-root key. `display` is the saved default for the personal display
- * state; SI-R5 adds `theme`, `sun`, `exposure`, `edges` and `shading` beside
- * it. Precedence: explicit local viewer toggles > `site.presentation` >
- * theme defaults. The canonical bake ignores it.
- */
-export type SitePresentation = {
-  display?: {
-    mode?: DisplayMode
-    families?: Partial<Record<DisplayFamily, boolean>>
-    disciplines?: Partial<Record<Discipline, boolean>>
-    xray?: boolean
-    colorBy?: 'material' | 'service'
-  }
-}
+export type { SitePresentation } from './site-presentation'

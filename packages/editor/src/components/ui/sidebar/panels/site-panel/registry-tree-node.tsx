@@ -1,5 +1,5 @@
 import { Icon as IconifyIcon } from '@iconify/react'
-import { type AnyNodeId, nodeRegistry, useScene } from '@pascal-app/core'
+import { type AnyNodeId, nodeRegistry, useScene, useSceneNodeSelector, usePascalI18n} from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import Image from 'next/image'
 import { memo, useCallback, useEffect, useState, useSyncExternalStore } from 'react'
@@ -15,6 +15,7 @@ import {
 } from './tree-node'
 import { TreeNodeActions } from './tree-node-actions'
 import { resolveTreeChildIds, treeContainsDescendant } from './tree-structure'
+import { nodeSubjectDescriptor } from '../../../../../lib/node-subject'
 
 interface RegistryTreeNodeProps {
   nodeId: AnyNodeId
@@ -34,11 +35,12 @@ export const RegistryTreeNode = memo(function RegistryTreeNode({
   depth,
   isLast,
 }: RegistryTreeNodeProps) {
+  const i18n = usePascalI18n()
   const [isEditing, setIsEditing] = useState(false)
   const [expanded, setExpanded] = useState(true)
-  const isVisible = useScene((s) => s.nodes[nodeId]?.visible !== false)
-  const node = useScene((s) => s.nodes[nodeId])
-  const children = useScene(useShallow((s) => resolveTreeChildIds(nodeId, s.nodes)))
+  const isVisible = useSceneNodeSelector((nodes) => nodes[nodeId]?.visible !== false)
+  const node = useSceneNodeSelector((nodes) => nodes[nodeId])
+  const children = useSceneNodeSelector(useShallow((nodes) => resolveTreeChildIds(nodeId, nodes)))
   const isSelected = useViewer((state) => state.selection.selectedIds.includes(nodeId))
   const isHovered = useViewer((state) => state.hoveredId === nodeId)
   const setSelection = useViewer((state) => state.setSelection)
@@ -71,8 +73,13 @@ export const RegistryTreeNode = memo(function RegistryTreeNode({
       />
     )
   const snapTarget = resolveNodeSnapTarget(node)
+  const subject = node ? nodeSubjectDescriptor(node, useScene.getState().nodes) : undefined
   const defaultName =
-    node ? tree?.label?.(node, useScene.getState().nodes) || node.name || presentation?.label || 'Node' : 'Node'
+    (node &&
+      (tree?.label?.(node, useScene.getState().nodes) ||
+        node.name ||
+        (subject && i18n._(subject)))) ||
+    i18n._({ id: 'editor.layers.defaultName.node', message: 'Node' })
   const hasChildren = children.length > 0 || hasHostChildren
 
   useEffect(() => {

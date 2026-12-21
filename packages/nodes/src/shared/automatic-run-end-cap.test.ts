@@ -7,6 +7,7 @@ import {
   PipeFittingNode,
   PipeSegmentNode,
 } from '@pascal-app/core'
+import { linkedPortFixture } from '../__tests__/linked-ports'
 import { getDuctFittingPorts } from '../duct-fitting/ports'
 import { builtinPlugin } from '../index'
 import { getPipeFittingPorts } from '../pipe-fitting/ports'
@@ -70,6 +71,28 @@ describe('automatic run end caps', () => {
       ),
     ).toEqual([cap.id])
     expect(isRunEndCapPort({ ...inlet, nodeId: cap.id }, nodes)).toBe(true)
+  })
+
+  test('spiral ducts use sheet-metal end caps at both collars', () => {
+    const duct = DuctSegmentNode.parse({
+      path: [
+        [0, 1, 0],
+        [3, 1, 0],
+      ],
+      shape: 'round',
+      diameter: 6,
+      ductMaterial: 'spiral',
+    })
+    for (const endpoint of ['start', 'end'] as const) {
+      const cap = createDuctRunEndCap(duct, endpoint)!
+      expect(cap.ductMaterial).toBe('sheet-metal')
+      expect(cap.diameter).toBe(6)
+      const inlet = getDuctFittingPorts(cap)[0]!
+      expect(inlet.position[0]).toBeCloseTo(endpoint === 'start' ? 0 : 3)
+      expect(inlet.position[1]).toBeCloseTo(1)
+      expect(inlet.position[2]).toBeCloseTo(0)
+    }
+    expect(duct.ductMaterial).toBe('spiral')
   })
 
   test('closes a vertical vent pipe and preserves its material', () => {
@@ -205,7 +228,7 @@ describe('automatic run end caps', () => {
         [0, 1, 4],
       ],
     } as typeof run
-    const nodes = { [run.id]: run, [cap.id]: cap } as Record<string, AnyNode>
+    const nodes = linkedPortFixture({ [run.id]: run, [cap.id]: cap } as Record<string, AnyNode>)
 
     const [update] = planRunEndCapFollowUpdates(run, nextRun, 'end', nodes)
 
@@ -220,5 +243,8 @@ describe('automatic run end caps', () => {
     expect(inlet.position[2]).toBeCloseTo(4)
     expect(inlet.direction[0]).toBeCloseTo(0)
     expect(inlet.direction[2]).toBeCloseTo(-1)
+    for (const node of Object.values(nodes))
+      if ('links' in node) node.links = node.links.map((link) => ({ ...link, mode: 'free' }))
+    expect(planRunEndCapFollowUpdates(run, nextRun, 'end', nodes)).toEqual([])
   })
 })

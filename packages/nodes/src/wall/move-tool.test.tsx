@@ -18,8 +18,8 @@ import {
   useScene,
   WallNode,
 } from '@pascal-app/core'
-import { useEditor } from '@pascal-app/editor'
-import { useViewer } from '@pascal-app/viewer'
+import { runUndo, useEditor } from '@pascal-app/editor'
+import { createBatchSettleWindow, useViewer } from '@pascal-app/viewer'
 import { act, create } from '@react-three/test-renderer'
 import { FloorplanRegistryMoveOverlay } from '../../../editor/src/components/editor-2d/floorplan-registry-move-overlay'
 import { wallDefinition } from './definition'
@@ -42,6 +42,13 @@ let reconcilePasses = 0
 let savedWindow: PropertyDescriptor | undefined
 let savedRaf: typeof requestAnimationFrame
 let savedCancelRaf: typeof cancelAnimationFrame
+let frameId = 0
+const frames = new Map<number, FrameRequestCallback>()
+function advanceFrame() {
+  const callbacks = [...frames.values()]
+  frames.clear()
+  for (const callback of callbacks) callback(0)
+}
 
 function nodesOfType(type: AnyNode['type']) {
   return Object.values(useScene.getState().nodes).filter((node) => node.type === type)
@@ -56,8 +63,9 @@ beforeEach(() => {
   savedRaf = globalThis.requestAnimationFrame
   savedCancelRaf = globalThis.cancelAnimationFrame
   globalThis.window = new EventTarget() as Window & typeof globalThis
-  globalThis.requestAnimationFrame = () => 0
-  globalThis.cancelAnimationFrame = () => {}
+  frames.clear()
+  globalThis.requestAnimationFrame = (callback) => frames.set(++frameId, callback) && frameId
+  globalThis.cancelAnimationFrame = (id) => frames.delete(id)
 
   useScene.setState({
     nodes: { [LEVEL_ID]: LevelNode.parse({ id: LEVEL_ID, level: 0, height: 3, children: [] }) },
@@ -122,13 +130,14 @@ async function armWall(id: AnyNodeId) {
   return renderer!
 }
 
-async function moveCursor(x: number) {
+async function moveCursor(x: number, advance = true) {
   await act(async () => {
     emitter.emit('grid:move', {
       position: [x, 0, 2],
       localPosition: [x, 0, 2],
       nativeEvent: {},
     } as never)
+    if (advance) advanceFrame()
   })
 }
 
@@ -300,10 +309,12 @@ describe('3D wall move', () => {
   })
 
   test('drop rejoins a moved endpoint within the connect radius in one reversible step', async () => {
+    // Slanted, so the move's line-up with parallel walls leaves the drop at 2.5
+    // and only the rejoin carries the endpoint onto it.
     const target = WallNode.parse({
       id: 'wall_drop_target',
       parentId: LEVEL_ID,
-      start: [2.53, -2],
+      start: [3.53, -2],
       end: [2.53, 0.04],
     })
     useScene.getState().applyNodeChanges({
@@ -348,11 +359,18 @@ describe('3D wall move', () => {
     expect(useScene.getState().nodes).toEqual(before)
     expect(useScene.temporal.getState().pastStates).toHaveLength(0)
 
+    const batch = createBatchSettleWindow(180)
+    expect(batch.delay(useLiveNodeOverrides.getState().overrides.size > 0)).toBe(180)
     const commitDetect = spyOn(core, 'detectSpacesForLevel')
     reconcilePasses = 0
+    // This is a discrete drag commit, separated from earlier commits in the suite.
+    await new Promise((resolve) => setTimeout(resolve, 180))
     await act(async () => {
       window.dispatchEvent(new Event('pointerup'))
     })
+    expect(batch.delay(useLiveNodeOverrides.getState().overrides.size > 0)).toBe(32)
+    expect(batch.delay(true)).toBe(180)
+    expect(batch.delay(false)).toBe(32)
     await act(async () => renderer.unmount())
     // Rooms are detected once at commit: the live sync's indexed pass, nothing else.
     expect(commitDetect.mock.calls.length).toBe(0)
@@ -748,3 +766,78 @@ describe('3D wall move', () => {
     expect(getSceneHistoryPauseDepth()).toBe(0)
   })
 })
+
+test('wall pointer bursts publish one surface plan on the frame, with the last proposal', async () => {
+  const renderer = await armWall(DIVIDER_ID)
+  const zoneId = nodesOfType('zone')[0]!.id
+  const polygons: number[][][] = []
+  const stop = useLiveNodeOverrides.subscribe(({ overrides }, previous) => {
+    const polygon = overrides.get(zoneId)?.polygon as number[][] | undefined
+    if (polygon && polygon !== previous.overrides.get(zoneId)?.polygon) polygons.push(polygon)
+  })
+  try {
+    await moveCursor(2)
+    for (const x of [2.5, 3, 3.5]) await moveCursor(x, false)
+    expect(polygons).toHaveLength(0)
+    await act(async () => advanceFrame())
+    expect(polygons.map((polygon) => polygon.some(([x]) => x === 3.5))).toEqual([true])
+  } finally {
+    stop()
+    await act(async () => emitter.emit('tool:cancel'))
+    await renderer.unmount()
+  }
+})
+
+test('release before the preview frame commits the latest wall and leaves no deferred overrides', async () => {
+  const before = sceneNodes()
+  const renderer = await armWall(DIVIDER_ID)
+  try {
+    await moveCursor(2)
+    await moveCursor(2.5, false)
+    await act(async () => window.dispatchEvent(new Event('pointerup')))
+    await act(async () => advanceFrame())
+    expect((useScene.getState().nodes[DIVIDER_ID] as WallNode).start[0]).toBe(2.5)
+    expect(useLiveNodeOverrides.getState().overrides.size).toBe(0)
+    useScene.temporal.getState().undo()
+    expect(sceneNodes()).toEqual(before)
+  } finally {
+    await renderer.unmount()
+  }
+})
+
+test('repeated wall carries and undo keep previews quiet and every commit fast', async () => {
+  const before = sceneNodes()
+  const batch = createBatchSettleWindow(180)
+  for (let repeat = 0; repeat < 6; repeat++) {
+    const renderer = await armWall(DIVIDER_ID)
+    try {
+      await moveCursor(2)
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      for (let step = 0; step <= 10; step++) {
+        await moveCursor(2 + step / 10)
+        if (step > 0) {
+          expect(useLiveNodeOverrides.getState().overrides.size).toBeGreaterThan(0)
+          expect(batch.delay(useLiveNodeOverrides.getState().overrides.size > 0)).toBe(180)
+        }
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      }
+      await act(async () => window.dispatchEvent(new Event('pointerup')))
+      expect((useScene.getState().nodes[DIVIDER_ID] as WallNode).start[0]).toBe(3)
+      expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+      expect(useLiveNodeOverrides.getState().overrides.size).toBe(0)
+      expect(batch.delay(false)).toBe(32)
+    } finally {
+      await act(async () => renderer.unmount())
+    }
+    expect(batch.delay(false)).toBe(32)
+    batch.drained()
+
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    await act(async () => {
+      expect(runUndo().kind).toBe('applied')
+    })
+    expect(sceneNodes()).toEqual(before)
+    expect(useLiveNodeOverrides.getState().overrides.size).toBe(0)
+    expect(batch.delay(false)).toBe(32)
+  }
+}, 20_000)

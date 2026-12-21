@@ -3,7 +3,7 @@
   gap: 16px;
   padding: 16px;
   color: var(--text, #e8edf2);
-  font: 13px/1.45 var(--font-body, system-ui, sans-serif);
+  font: 13px / 1.45 var(--font-body, system-ui, sans-serif);
 }
 
 .intro {

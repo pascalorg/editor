@@ -36,11 +36,14 @@ export function relativeFrame(parent: PlanFrame, child: PlanFrame): PlanFrame {
 }
 
 export function signedArea(points: readonly Vec2[]): number {
+  if (points.length < 3) return 0
+  // Survey coordinates can dwarf the profile. Use a vertex as the origin of the signed triangles.
+  const [x, y] = points[0]!
   let area = 0
-  for (let i = 0; i < points.length; i++) {
+  for (let i = 1; i < points.length - 1; i++) {
     const a = points[i]!
-    const b = points[(i + 1) % points.length]!
-    area += a[0] * b[1] - b[0] * a[1]
+    const b = points[i + 1]!
+    area += (a[0] - x) * (b[1] - y) - (b[0] - x) * (a[1] - y)
   }
   return area / 2
 }
@@ -79,6 +82,8 @@ export interface TriangleSet {
 }
 
 const MESH_DECIMALS = 5
+
+type QuantityKind = 'length' | 'area' | 'volume' | 'count'
 
 /**
  * IFC4 entity builders shared by the scene mapper. Keeps attribute order for
@@ -169,6 +174,26 @@ export class IfcModel {
     return solid
   }
 
+  /**
+   * `solid` with everything above a plane cut away. The plane passes through `point` and rises
+   * `slope` per unit of local +X; its normal points up into the removed half-space, which an
+   * AgreementFlag of false places on the normal's side.
+   */
+  clipAboveSlope(solid: StepRef, point: Vec3, slope: number): StepRef {
+    const length = Math.hypot(1, slope)
+    const plane = this.step.add(
+      'IFCPLANE',
+      this.step.add(
+        'IFCAXIS2PLACEMENT3D',
+        this.point3(point),
+        this.direction([-slope / length, 0, 1 / length]),
+        this.direction([1 / length, 0, slope / length]),
+      ),
+    )
+    const halfSpace = this.step.add('IFCHALFSPACESOLID', plane, false)
+    return this.step.add('IFCBOOLEANCLIPPINGRESULT', enumValue('DIFFERENCE'), solid, halfSpace)
+  }
+
   triangulatedFaceSet(set: TriangleSet): StepRef | null {
     const { positions, indices } = set
     const vertexCount = Math.floor(positions.length / 3)
@@ -224,7 +249,7 @@ export class IfcModel {
     return this.step.add('IFCPRODUCTDEFINITIONSHAPE', null, null, representations)
   }
 
-  bodyRepresentation(type: 'SweptSolid' | 'Tessellation', items: StepRef[]): StepRef {
+  bodyRepresentation(type: 'SweptSolid' | 'Clipping' | 'Tessellation', items: StepRef[]): StepRef {
     return this.step.add('IFCSHAPEREPRESENTATION', this.bodyContext, 'Body', type, items)
   }
 
@@ -236,21 +261,91 @@ export class IfcModel {
     return this.step.add(type, this.guid(seed), this.ownerHistory, null, null, ...args)
   }
 
+  /**
+   * Source property sets carried in node metadata, waiting for the writer's own
+   * set of the same name on the same node: a set name is written once per
+   * object, so the two are merged and the writer's values win. Whatever is
+   * left is written on its own by {@link flushStoredSets}.
+   */
+  private readonly storedPsets = new Map<
+    string,
+    {
+      seed: string
+      name: string
+      properties: Array<[string, StepValue]>
+      relatedObjects: StepRef[]
+    }
+  >()
+  /**
+   * Source quantity sets. The writer's computed quantities replace stored members
+   * of the same name; the other stored members are kept in the same set.
+   */
+  private readonly storedQuantities = new Map<
+    string,
+    {
+      seed: string
+      name: string
+      quantities: Array<[string, QuantityKind, number]>
+      relatedObjects: StepRef[]
+    }
+  >()
+  private readonly writtenSets = new Set<string>()
+
+  storedPropertySet(
+    seed: string,
+    name: string,
+    properties: Array<[string, StepValue]>,
+    relatedObjects: StepRef[],
+  ): boolean {
+    const key = `${seed}:pset:${name}`
+    if (this.writtenSets.has(key)) return false
+    this.storedPsets.set(key, { seed, name, properties, relatedObjects })
+    return true
+  }
+
+  storedQuantitySet(
+    seed: string,
+    name: string,
+    quantities: Array<[string, QuantityKind, number]>,
+    relatedObjects: StepRef[],
+  ): void {
+    const key = `${seed}:qto:${name}`
+    if (!this.writtenSets.has(key))
+      this.storedQuantities.set(key, { seed, name, quantities, relatedObjects })
+  }
+
+  /** Writes the stored sets nothing merged or replaced; returns how many quantity sets that was. */
+  flushStoredSets(): number {
+    for (const { seed, name, properties, relatedObjects } of [...this.storedPsets.values()])
+      this.propertySet(seed, name, properties, relatedObjects)
+    let quantitySets = 0
+    for (const { seed, name, quantities, relatedObjects } of [...this.storedQuantities.values()])
+      if (this.quantities(seed, name, quantities, relatedObjects)) quantitySets++
+    return quantitySets
+  }
+
   propertySet(
     seed: string,
     name: string,
     properties: Array<[string, StepValue]>,
     relatedObjects: StepRef[],
   ): void {
-    const props = properties
-      .filter(([, value]) => value !== undefined && value !== null)
-      .map(([propName, value]) =>
-        this.step.add('IFCPROPERTYSINGLEVALUE', propName, null, value, null),
-      )
-    if (props.length === 0 || relatedObjects.length === 0) return
+    const key = `${seed}:pset:${name}`
+    let entries = properties.filter(([, value]) => value !== undefined && value !== null)
+    const stored = this.storedPsets.get(key)
+    if (stored) {
+      this.storedPsets.delete(key)
+      const own = new Set(entries.map(([propName]) => propName))
+      entries = [...stored.properties.filter(([propName]) => !own.has(propName)), ...entries]
+    }
+    if (entries.length === 0 || relatedObjects.length === 0) return
+    this.writtenSets.add(key)
+    const props = entries.map(([propName, value]) =>
+      this.step.add('IFCPROPERTYSINGLEVALUE', propName, null, value, null),
+    )
     const pset = this.step.add(
       'IFCPROPERTYSET',
-      this.guid(`${seed}:pset:${name}`),
+      this.guid(key),
       this.ownerHistory,
       name,
       null,
@@ -265,12 +360,47 @@ export class IfcModel {
     quantities: Array<[string, number]>,
     relatedObjects: StepRef[],
   ): void {
-    const refs = quantities.map(([qName, value]) =>
-      this.step.add('IFCQUANTITYLENGTH', qName, null, null, value, null),
+    this.quantities(
+      seed,
+      name,
+      quantities.map(([qName, value]) => [qName, 'length', value]),
+      relatedObjects,
+    )
+  }
+
+  /**
+   * One IfcElementQuantity set with quantities of mixed kinds. IFC has a
+   * separate entity per kind, so the kind is explicit: writing a 2.9 m height
+   * as an area (or a NetFloorArea as a length) is the classic quantity bug.
+   */
+  quantities(
+    seed: string,
+    name: string,
+    quantities: Array<[string, QuantityKind, number]>,
+    relatedObjects: StepRef[],
+  ): boolean {
+    const key = `${seed}:qto:${name}`
+    const stored = this.storedQuantities.get(key)
+    if (stored) {
+      this.storedQuantities.delete(key)
+      const computed = new Set(quantities.map(([qName]) => qName))
+      quantities = [...stored.quantities.filter(([qName]) => !computed.has(qName)), ...quantities]
+    }
+    const entity = {
+      length: 'IFCQUANTITYLENGTH',
+      area: 'IFCQUANTITYAREA',
+      volume: 'IFCQUANTITYVOLUME',
+      count: 'IFCQUANTITYCOUNT',
+    } as const
+    const finite = quantities.filter(([, , value]) => Number.isFinite(value))
+    if (finite.length === 0 || relatedObjects.length === 0) return false
+    this.writtenSets.add(key)
+    const refs = finite.map(([qName, kind, value]) =>
+      this.step.add(entity[kind], qName, null, null, value, null),
     )
     const set = this.step.add(
       'IFCELEMENTQUANTITY',
-      this.guid(`${seed}:qto:${name}`),
+      this.guid(key),
       this.ownerHistory,
       name,
       null,
@@ -278,6 +408,7 @@ export class IfcModel {
       refs,
     )
     this.rel('IFCRELDEFINESBYPROPERTIES', `${seed}:rel:${name}`, relatedObjects, set)
+    return true
   }
 }
 
@@ -285,6 +416,7 @@ export const label = (value: string) => typed('IFCLABEL', value)
 export const identifier = (value: string) => typed('IFCIDENTIFIER', value)
 export const text = (value: string) => typed('IFCTEXT', value)
 export const bool = (value: boolean) => typed('IFCBOOLEAN', value)
+export const logical = (value: boolean) => typed('IFCLOGICAL', value)
 export const length = (value: number) => typed('IFCLENGTHMEASURE', value)
 export const ratio = (value: number) => typed('IFCPOSITIVERATIOMEASURE', value)
 export { DERIVED, enumValue, int }

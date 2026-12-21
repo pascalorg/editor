@@ -2,7 +2,10 @@ import type { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { apiGraphSchema } from '@/lib/graph-schema'
 import { guardSceneApiRequest, sceneApiJson, sceneApiPreflight } from '@/lib/scene-api-security'
+import { updateSharedSceneArtifacts } from '@/lib/scene-sharing'
 import { getSceneOperations } from '@/lib/scene-store-server'
+import { sceneThumbnailUrl } from '@/lib/scene-thumbnails'
+import { sessionPrincipal } from '@/lib/self-host-auth'
 
 export const dynamic = 'force-dynamic'
 
@@ -45,7 +48,13 @@ export async function GET(request: NextRequest) {
     projectId: parsed.data.projectId,
     limit: parsed.data.limit,
   })
-  return sceneApiJson(request, { scenes })
+  const scenesWithThumbnails = await Promise.all(
+    scenes.map(async (scene) => ({
+      ...scene,
+      thumbnailUrl: scene.thumbnailUrl ?? (await sceneThumbnailUrl(scene.id)),
+    })),
+  )
+  return sceneApiJson(request, { scenes: scenesWithThumbnails })
 }
 
 export async function POST(request: NextRequest) {
@@ -78,12 +87,15 @@ export async function POST(request: NextRequest) {
       id: parsed.data.id,
       name: parsed.data.name,
       projectId: parsed.data.projectId ?? null,
+      // A signed-in save is attributable; agent saves through the bearer stay unowned.
+      ownerId: sessionPrincipal(request),
       graph: parsed.data.graph as never,
       thumbnailUrl: parsed.data.thumbnailUrl ?? null,
     })
+    await updateSharedSceneArtifacts(meta.id)
     return sceneApiJson(request, meta, {
       status: 201,
-      headers: { Location: `/scene/${meta.id}` },
+      headers: { Location: `/project/${meta.id}` },
     })
   } catch (error) {
     return handleStoreError(request, error)

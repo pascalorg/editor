@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test'
-import { type AnyNode, type AnyNodeId, PipeFittingNode, PipeSegmentNode } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  derivePortLinks,
+  PipeFittingNode,
+  PipeSegmentNode,
+} from '@pascal-app/core'
 import { pipeFittingParametrics } from './parametrics'
 import { getPipeFittingPorts } from './ports'
 
@@ -61,13 +67,15 @@ describe('pipeFittingParametrics', () => {
       [inletRun.id]: inletRun as AnyNode,
       [outletRun.id]: outletRun as AnyNode,
     }
+    for (const [id, links] of derivePortLinks(Object.values(nodes)))
+      Object.assign(nodes[id]!, { links })
 
     const updates = pipeFittingParametrics.onDelete?.(fitting, nodes) ?? []
     const inletUpdate = updates.find((u) => u.id === inletRun.id)
     const outletUpdate = updates.find((u) => u.id === outletRun.id)
 
-    expect((inletUpdate?.data as Partial<PipeSegmentNode>).path?.[1]).toEqual([...fitting.position])
-    expect((outletUpdate?.data as Partial<PipeSegmentNode>).path?.[0]).toEqual([
+    expect((inletUpdate!.data as Partial<PipeSegmentNode>).path?.[1]).toEqual([...fitting.position])
+    expect((outletUpdate!.data as Partial<PipeSegmentNode>).path?.[0]).toEqual([
       ...fitting.position,
     ])
   })
@@ -83,10 +91,12 @@ describe('pipeFittingParametrics', () => {
       [fitting.id]: fitting as AnyNode,
       [inletRun.id]: inletRun as AnyNode,
     }
+    for (const [id, links] of derivePortLinks(Object.values(nodes)))
+      Object.assign(nodes[id]!, { links })
 
     const updates = pipeFittingParametrics.onDelete?.(fitting, nodes) ?? []
 
-    expect((updates[0]?.data as Partial<PipeSegmentNode>).path?.[1]).toEqual([...fitting.position])
+    expect((updates[0]!.data as Partial<PipeSegmentNode>).path?.[1]).toEqual([...fitting.position])
   })
 
   test('deleting a branch fitting leaves mated pipe ends untouched', () => {
@@ -100,6 +110,8 @@ describe('pipeFittingParametrics', () => {
       [wye.id]: wye as AnyNode,
       [inletRun.id]: inletRun as AnyNode,
     }
+    for (const [id, links] of derivePortLinks(Object.values(nodes)))
+      Object.assign(nodes[id]!, { links })
 
     expect(pipeFittingParametrics.onDelete?.(wye, nodes) ?? []).toEqual([])
   })

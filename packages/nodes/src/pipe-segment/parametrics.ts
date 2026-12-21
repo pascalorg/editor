@@ -16,13 +16,17 @@ export const pipeSegmentParametrics: ParametricDescriptor<PipeSegmentNode> = {
     fittingDeletionPlansForRun(pipe, nodes, requestedDeleteIds, true).flatMap(
       (plan) => plan.updates,
     ),
-  onDeleteCascade: (pipe, nodes, _pendingDeleteIds, requestedDeleteIds) => [
-    ...findAutomaticRunEndCapIds(pipe.id, nodes, 'pipe-fitting'),
-    ...fittingDeletionPlansForRun(pipe, nodes, requestedDeleteIds, false).flatMap((plan) =>
-      plan.deleteFitting ? [plan.fittingId, ...plan.cascadeDeleteIds] : [],
-    ),
-  ],
-  trailingSection: () => import('../shared/run-hanger-inspector'),
+  onDeleteCascade: (pipe, nodes, _pendingDeleteIds, requestedDeleteIds) => {
+    const plans = fittingDeletionPlansForRun(pipe, nodes, requestedDeleteIds, false)
+    const absorbed = plans.some((plan) => plan.cascadeDeleteIds.includes(pipe.id))
+    return [
+      ...(absorbed ? [] : findAutomaticRunEndCapIds(pipe.id, nodes, 'pipe-fitting')),
+      ...plans.flatMap((plan) =>
+        plan.deleteFitting ? [plan.fittingId, ...plan.cascadeDeleteIds] : [],
+      ),
+    ]
+  },
+  trailingSection: () => import('./grade-inspector'),
   groups: [
     {
       label: 'Hangers',
@@ -66,14 +70,6 @@ export const pipeSegmentParametrics: ParametricDescriptor<PipeSegmentNode> = {
           kind: 'enum',
           options: ['waste', 'vent'],
           display: 'segmented',
-        },
-        {
-          key: 'diameter',
-          kind: 'number',
-          unit: 'in',
-          min: 1.25,
-          max: 6,
-          step: 0.25,
         },
       ],
     },

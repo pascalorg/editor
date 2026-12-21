@@ -1,8 +1,12 @@
 import type { AnyNode, AnyNodeId, DoorNode, WallNode, WindowNode, ZoneNode } from '@pascal-app/core'
-import { deriveZoneQuantityReport } from '@pascal-app/core'
+import {
+  deriveZoneQuantityReport,
+  doorOperator,
+  type FloorplanSchedule,
+  resolveHostedOpeningFrameDepth,
+  resolveMarkDetail,
+} from '@pascal-app/core'
 import { collectFloorplanSchedules } from './floorplan-export'
-import type { FloorplanSchedule } from './floorplan-extension'
-import { resolveMarkDetail } from './marks'
 
 /**
  * Construction-document schedule DATA — WS3.
@@ -150,7 +154,7 @@ function openingRow(
         ? `${formatScheduleLength(opening.roughOpeningWidth, unit)} x ${formatScheduleLength(opening.roughOpeningHeight, unit)}`
         : null,
     material: openingMaterial(opening),
-    frame: openingFrame(opening, unit),
+    frame: openingFrame(opening, nodes, unit),
     hardware: opening.type === 'door' ? doorHardware(opening as DoorNode) : null,
     count: 1,
     remarks: remarks.join('; '),
@@ -190,10 +194,14 @@ function openingMaterial(opening: DoorNode | WindowNode): string | null {
   return null
 }
 
-function openingFrame(opening: DoorNode | WindowNode, unit: ScheduleUnit): string | null {
-  const thickness = (opening as DoorNode).frameThickness
-  const depth = (opening as DoorNode).frameDepth
-  if (typeof thickness !== 'number' || typeof depth !== 'number') return null
+function openingFrame(
+  opening: DoorNode | WindowNode,
+  nodes: Readonly<Record<string, AnyNode>>,
+  unit: ScheduleUnit,
+): string | null {
+  const thickness = opening.frameThickness
+  if (typeof thickness !== 'number') return null
+  const depth = resolveHostedOpeningFrameDepth(opening, nodes)
   return `${formatScheduleLength(thickness, unit)} / ${formatScheduleLength(depth, unit)}`
 }
 
@@ -202,6 +210,7 @@ function doorHardware(door: DoorNode): string {
   const hardware: string[] = []
   if (door.doorCloser) hardware.push('Closer')
   if (door.panicBar) hardware.push('Panic bar')
+  if (doorOperator(door)) hardware.push('Automatic operator')
   if (door.threshold) hardware.push('Threshold')
   return hardware.length > 0 ? hardware.join(', ') : 'Standard'
 }
@@ -275,8 +284,8 @@ export function formatScheduleLength(metres: number, unit: ScheduleUnit): string
   if (!Number.isFinite(metres)) return '—'
   if (unit === 'metric') return `${Math.round(metres * 1000)}`
   const denominator = 16
-  const sign = metres < 0 ? '-' : ''
   const totalUnits = Math.round(Math.abs(metres) * INCHES_PER_METER * denominator)
+  const sign = metres < 0 && totalUnits > 0 ? '-' : ''
   const unitsPerFoot = 12 * denominator
   const feet = Math.floor(totalUnits / unitsPerFoot)
   const remainder = totalUnits - feet * unitsPerFoot

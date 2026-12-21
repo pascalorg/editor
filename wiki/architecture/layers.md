@@ -57,6 +57,8 @@ overlayPass.setLayers(overlayLayers) // only OVERLAY_LAYER
 
 The editor camera enables `OVERLAY_LAYER`; the thumbnail generator disables it so exports are clean.
 
+A scan's point cloud is the one overlay that is part of the picture: it draws on `OVERLAY_LAYER` so the scene's exposure, grade and bloom leave its colours alone, and a capture of the person's own view (a thumbnail, a snapshot) lifts it to `SCENE_LAYER` for the frame (`temporarilyShowScanPoints`). A view the caller poses itself (a sheet's, an agent's) leaves the scans out.
+
 ## Why the Grid is on its own Layer 3 (`GRID_LAYER`)
 
 The ground grid is a flat, depth-non-writing plane that must be **occluded by walls/objects** — which only works if it shares the scene's depth buffer. So unlike other overlays it is rendered *inside* the scene pass (`scenePass` enables `SCENE_LAYER` + `GRID_LAYER`), not the overlay pass. Being flat, it never triggers the screen-space ink. The thumbnail camera disables `GRID_LAYER` too, so it stays out of exports.
@@ -80,6 +82,7 @@ geometry and interacts through the node's retained proxies and children.
 - **Zone meshes must set `layers={ZONE_LAYER}`** so they are picked up by `zonePass` and excluded from `scenePass` depth buffers.
 - **Overlay/helper meshes must set `layers={EDITOR_LAYER}`** (= `OVERLAY_LAYER`) so they render on top, stay out of the ink/SSGI buffers, and are invisible to the thumbnail camera.
 - **The grid uses `GRID_LAYER`**, not the overlay layer, because it needs scene-depth occlusion.
+- **The ground veil stays on `SCENE_LAYER`** (the site's ground drawn faint where the ground window opens over a hillside, and in a capture of a level below grade, which sets the solid ground aside for the frame): it is part of the picture, and the thumbnail camera, which renders the agent's views, disables `GRID_LAYER`. Like the dust it writes no depth and alpha 0 to the normal and diffuse attachments; its raycast is a no-op. Over a level below grade seen as a whole the live ground is not a veil but solid ground with a hole in its mask (`nodes/src/site/ground-hole.tsx`; see [materials and themes](materials-and-themes.md#underground-ambiance)). The solid ground a capture sets aside is held off the scene for the `ground-aside` reason of the shared scene-visibility owner, which a capture can lift or apply for one render.
 - **Collective renderers move source geometry to `BATCHED_LAYER`** and must restore it through the shared scene-visibility owner when the batch releases it.
 - **Surface raycasters use `setSurfaceRaycastLayers`** rather than hardcoding a layer mask, so modeled surfaces remain queryable whether their source mesh or a collective batch currently draws them.
 - **Do not add new layers without updating this page** and the post-processing pipeline accordingly.

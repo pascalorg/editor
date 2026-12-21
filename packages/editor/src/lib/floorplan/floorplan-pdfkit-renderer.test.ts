@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { FloorplanGeometry } from '@pascal-app/core'
+import { floorplanGeometryMetadata } from '@pascal-app/core'
 import PDFDocument from 'pdfkit'
-import { floorplanGeometryMetadata } from './floorplan-extension'
 import { FloorplanPdfDocument, loadFloorplanPdfFonts } from './floorplan-pdfkit-document'
 import { renderFloorplanGeometryToPdfKit } from './floorplan-pdfkit-renderer'
 
@@ -98,6 +98,45 @@ describe('renderFloorplanGeometryToPdfKit', () => {
     expect(pdf).toMatch(/f\*/)
   })
 
+  test('ends an unpainted shape so the next fill does not paint it', async () => {
+    // Zones emit fill/stroke 'none' outlines; walls fill right after them.
+    const geometry = {
+      kind: 'group',
+      children: [
+        {
+          kind: 'polygon',
+          points: [
+            [0, 0],
+            [4, 0],
+            [4, 4],
+            [0, 4],
+          ],
+          fill: 'none',
+          stroke: 'none',
+        },
+        {
+          kind: 'polygon',
+          points: [
+            [0, 0],
+            [1, 0],
+            [1, 0.2],
+            [0, 0.2],
+          ],
+          fill: '#374151',
+        },
+      ],
+    } as FloorplanGeometry
+
+    const pdf = await renderTestPdf(geometry)
+    const ops = pdf.split('\n')
+    const firstClose = ops.indexOf('h')
+
+    // the unpainted outline is closed and discarded ('n') before the filled one starts
+    expect(firstClose).toBeGreaterThan(-1)
+    expect(ops[firstClose + 1]).toBe('n')
+    expect(pdf).toMatch(/\bf\n/)
+  })
+
   test('writes a data-url PNG image without resolving it as an asset', async () => {
     const geometry = {
       kind: 'image',
@@ -160,6 +199,34 @@ describe('embedded PDF fonts', () => {
     // the triangle's ring is an even-odd fill; the pointer and the angle's strokes are plain fills
     expect(pdf).toMatch(/f\*/)
     expect(pdf.match(/\nf\n/g)?.length).toBeGreaterThanOrEqual(2)
+  })
+
+  test('sets a non-breaking hyphen with a hyphen glyph the face carries, never .notdef', async () => {
+    const label = 'LIVING\u2011ROOM 2\u20111'
+    for (const [family, weight, hyphen] of [
+      ['"IBM Plex Sans", Helvetica, Arial, sans-serif', 400, '\u2010'],
+      ['"IBM Plex Sans", Helvetica, Arial, sans-serif', 700, '\u2010'],
+      ['"IBM Plex Mono", Menlo, monospace', 400, '-'],
+      ['"IBM Plex Mono", Menlo, monospace', 700, '-'],
+    ] as const) {
+      const pdf = await renderTestPdf(textAt(label, family, weight), 0, false)
+      expect([family, weight, extractPdfText(pdf)]).toEqual([
+        family,
+        weight,
+        label.replaceAll('\u2011', hyphen),
+      ])
+      // the mono substitute stays in the mono face rather than borrowing the sans hyphen
+      const baseFonts = [...pdf.matchAll(/\/BaseFont \/[A-Z]{6}\+(\w+)/g)].map((m) => m[1])
+      expect(new Set(baseFonts).size).toBe(1)
+    }
+
+    const raw = new PDFDocument({ autoFirstPage: false, compress: false })
+    const doc = new FloorplanPdfDocument(raw, [200, 200], await loadFloorplanPdfFonts())
+    for (const fontWeight of [400, 700]) {
+      const style = { fontFamily: 'sans-serif', fontWeight, fontSize: 10 }
+      expect(doc.measureText('A\u2011B', style)).toBe(doc.measureText('A\u2010B', style))
+    }
+    raw.end()
   })
 
   test('collapses runs of white space the way SVG text does', async () => {

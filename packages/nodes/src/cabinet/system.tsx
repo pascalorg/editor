@@ -11,7 +11,7 @@ import {
   type CabinetRunFootprint,
   cabinetRunFootprint,
   cabinetRunNeighborSignature,
-} from './definition'
+} from './definition.render'
 import { collectCabinetFlameObjects } from './flame-index'
 
 function materialWithOpacity(material: Material | Material[] | undefined): Material | null {
@@ -49,7 +49,7 @@ export function animateCabinetFlames(
       | undefined
     if (!materialPulse) continue
     const material = materialWithOpacity((obj as { material?: Material | Material[] }).material)
-    if (!material || !('opacity' in material)) continue
+    if (!material || !('opacity' in material) || material.userData?.__pascalCachedMaterial) continue
     material.opacity =
       materialPulse.base +
       materialPulse.amplitude * Math.sin(elapsedTime * 2.3 + materialPulse.phase)

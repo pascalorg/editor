@@ -7,20 +7,32 @@ import {
   type GridEvent,
   PipeFittingNode,
   PipeSegmentNode,
+  usePascalI18n,
+  withPortPlacementLinks,
 } from '@pascal-app/core'
 import {
   CursorSphere,
   EDITOR_LAYER,
   isGridSnapActive,
   isMagneticSnapActive,
+  isTypingTarget,
   triggerSFX,
   useEditor,
   useInteractionScope,
   useRegistryToolContext,
 } from '@pascal-app/editor'
+import {
+  alignDrawPoint,
+  clearDrawAlignment,
+  collectScenePorts,
+  findNearestRunBody3D,
+  findNearestRunBodyXZ,
+  type ScenePort,
+} from '@pascal-app/editor/distribution'
+import { prepareTranslucentPreview, usePreviewObject3D } from '@pascal-app/viewer'
 import { Html } from '@react-three/drei'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Euler, type Material, Mesh, MeshStandardMaterial, Quaternion, Vector3 } from 'three'
+import { Euler, Quaternion, Vector3 } from 'three'
 import { accessoryCursor } from '../shared/accessory-cursor'
 import { inheritFittingProfile } from '../shared/accessory-placement'
 import {
@@ -29,7 +41,6 @@ import {
   subscribeAccessorySnapping,
 } from '../shared/accessory-snapping'
 import { ConnectionFeedback } from '../shared/connection-feedback'
-import { alignDrawPoint, clearDrawAlignment } from '../shared/draw-alignment'
 import {
   AXIS_VECTORS,
   cycleRotationAxis,
@@ -38,13 +49,7 @@ import {
 } from '../shared/fitting-rotation'
 import { createFittingSurfaceSupport } from '../shared/fitting-surface-support'
 import { LevelOffsetGroup } from '../shared/level-offset-group'
-import {
-  collectScenePorts,
-  DWV_PORT_SYSTEMS,
-  findNearestRunBody3D,
-  findNearestRunBodyXZ,
-  type ScenePort,
-} from '../shared/ports'
+import { DWV_PORT_SYSTEMS } from '../shared/port-systems'
 import { pipeFittingDefinition } from './definition'
 import { buildPipeFittingGeometry } from './geometry'
 import {
@@ -205,6 +210,7 @@ export function resolvePlacement(
  * node happens to be selected.
  */
 const PipeFittingTool = () => {
+  const i18n = usePascalI18n()
   const { activeLevelId, sceneApi, selectNode } = useRegistryToolContext()
   const [placement, setPlacement] = useState<Placement | null>(null)
   const toolDefaults = useEditor((s) => s.toolDefaults['pipe-fitting'])
@@ -226,45 +232,18 @@ const PipeFittingTool = () => {
     [toolDefaults],
   )
   const displayNode = placement?.node ?? previewNode
-  const ghost = useMemo(() => {
+  const ghost = usePreviewObject3D(() => {
     const group = buildPipeFittingGeometry({
       ...displayNode,
       rotation: placement?.rotation ?? displayNode.rotation,
     })
-    group.traverse((child) => {
-      // Overlay layer keeps the placement ghost out of the ink / SSGI
-      // buffers and the thumbnail export, like every other tool preview.
-      child.layers.set(EDITOR_LAYER)
-      child.raycast = () => {}
-      if (child instanceof Mesh) {
-        const clone = (material: Material) => {
-          const copy = material.clone()
-          if (placement?.valid === false && copy instanceof MeshStandardMaterial) {
-            copy.color.set('#dc2626')
-          }
-          copy.transparent = true
-          copy.opacity = PREVIEW_OPACITY
-          return copy
-        }
-        child.material = Array.isArray(child.material)
-          ? child.material.map(clone)
-          : clone(child.material)
-      }
+    prepareTranslucentPreview(group, {
+      opacity: PREVIEW_OPACITY,
+      layer: EDITOR_LAYER,
+      tintColor: placement?.valid === false ? '#dc2626' : undefined,
     })
     return group
   }, [displayNode, placement?.rotation, placement?.valid])
-
-  useEffect(
-    () => () => {
-      ghost.traverse((object) => {
-        if (!(object instanceof Mesh)) return
-        object.geometry.dispose()
-        for (const material of Array.isArray(object.material) ? object.material : [object.material])
-          material.dispose()
-      })
-    },
-    [ghost],
-  )
 
   useEffect(() => {
     if (!activeLevelId) return
@@ -342,23 +321,29 @@ const PipeFittingTool = () => {
           id: undefined,
         })
         if (!sceneApi.applyChanges) throw new Error('Registry SceneApi must support atomic changes')
-        sceneApi.applyChanges({
-          update: [resolved.insertion.runUpdate],
-          create: [
-            { node: fitting, parentId },
-            { node: runTail, parentId },
-          ],
-        })
+        sceneApi.applyChanges(
+          withPortPlacementLinks(sceneApi.nodes(), {
+            update: [resolved.insertion.runUpdate],
+            create: [
+              { node: fitting, parentId },
+              { node: runTail, parentId },
+            ],
+          }),
+        )
       } else {
-        sceneApi.upsert(fitting, activeLevelId)
+        if (!sceneApi.applyChanges) throw new Error('Registry SceneApi must support atomic changes')
+        sceneApi.applyChanges(
+          withPortPlacementLinks(sceneApi.nodes(), {
+            create: [{ node: fitting, parentId: activeLevelId }],
+          }),
+        )
       }
       selectNode(fitting.id)
       triggerSFX('sfx:item-place')
     }
 
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return
+      if (isTypingTarget(e.target)) return
       const key = e.key
       if (key === 'r' || key === 'R' || key === 't' || key === 'T') {
         // Capture-phase + stopPropagation so the editor's selection-rotate
@@ -397,7 +382,7 @@ const PipeFittingTool = () => {
     }
   }, [activeLevelId, previewNode, sceneApi, selectNode, support])
 
-  if (!activeLevelId || !placement) return null
+  if (!activeLevelId || !placement || !ghost) return null
 
   return (
     <LevelOffsetGroup>
@@ -425,15 +410,21 @@ const PipeFittingTool = () => {
         {/* Same pill shell as DimensionPill so the placement HUD matches
             the drawing / dragging readouts. */}
         <div className="flex items-center gap-2 whitespace-nowrap rounded-full border border-border/60 bg-background/90 px-4 py-1.5 text-xs tabular-nums shadow-sm backdrop-blur">
-          <span className="font-medium text-foreground">Axis {axis.toUpperCase()}</span>
+          <span className="font-medium text-foreground">
+            {i18n._({ id: 'node.pipeFitting.tool.axis', message: 'Axis' })} {axis.toUpperCase()}
+          </span>
           <span aria-hidden className="text-muted-foreground">
             ·
           </span>
-          <span className="text-muted-foreground">R/T rotate</span>
+          <span className="text-muted-foreground">
+            {i18n._({ id: 'node.pipeFitting.tool.rTRotate', message: 'R/T rotate' })}
+          </span>
           <span aria-hidden className="text-muted-foreground">
             ·
           </span>
-          <span className="text-muted-foreground">⌥ axis</span>
+          <span className="text-muted-foreground">
+            {i18n._({ id: 'node.pipeFitting.tool.axis2', message: '⌥ axis' })}
+          </span>
         </div>
       </Html>
       {/* Port-snap halo so the user sees the click will mate, not free-place. */}

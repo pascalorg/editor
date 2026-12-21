@@ -13,8 +13,12 @@ import {
   type PaintPreviewArgs,
   parseWallPaintRole as parseCoreWallPaintRole,
   parseMaterialRef,
+  plannedWallIds,
+  planWallPaint,
+  type RailingWallSlotId,
   resolveWallFaceChain,
   resolveWallFinish,
+  type SceneMaterial,
   type SceneMaterialId,
   sceneRegistry,
   useScene,
@@ -23,6 +27,7 @@ import {
   type WallFaceChainFinish,
   type WallNode,
   type WallSurfaceSlotId,
+  wallFaceScriptPaintRefusal,
   wallRegionRole,
   wallRoomFaceRole,
   wallRoomFinishRole,
@@ -52,7 +57,7 @@ import {
   resolveSlotPaintMaterialRef,
 } from '../shared/slot-paint'
 import { swapPreviewMaterial } from '../shared/swap-preview-material'
-import { plannedWallIds, planWallPaint } from './paint-plan'
+import { RAILING_WALL_SLOTS } from './railing-wall-materials'
 
 // Roles (see `parseWallPaintRole` in core): face / trim slots write
 // `node.slots`, `region:<id>` a paint region, `room:<zoneId>/<face>` this face
@@ -61,7 +66,7 @@ import { plannedWallIds, planWallPaint } from './paint-plan'
 // shows there: a region, else the room's finish on that face, else the face slot.
 
 type ResolvedWallPaintRole =
-  | { kind: 'slot'; slotId: WallSurfaceSlotId | CurtainWallRole }
+  | { kind: 'slot'; slotId: WallSurfaceSlotId | CurtainWallRole | RailingWallSlotId }
   | Exclude<CoreWallPaintRole, { kind: 'slot' }>
 
 const WALL_SLOT_IDS = new Set<string>(Object.keys(WALL_SURFACE_SLOT_DEFAULTS))
@@ -70,6 +75,9 @@ const CURTAIN_WALL_ROLES = ['curtain-frame', 'curtain-glass', 'curtain-solid'] a
 type CurtainWallRole = (typeof CURTAIN_WALL_ROLES)[number]
 const isCurtainWallRole = (role: string): role is CurtainWallRole =>
   (CURTAIN_WALL_ROLES as readonly string[]).includes(role)
+// A railing paints its posts and rails, and its infill (palette 0..1).
+const isRailingWallRole = (role: string): role is RailingWallSlotId =>
+  (RAILING_WALL_SLOTS as readonly string[]).includes(role)
 
 const FACE_MATERIAL_INDEX: Record<WallFace, number> = { a: 1, b: 2 }
 
@@ -78,7 +86,7 @@ export { wallRegionRole, wallRoomFaceRole, wallRoomFinishRole }
 export function parseWallPaintRole(role: string): ResolvedWallPaintRole | null {
   return parseCoreWallPaintRole(
     role,
-    (slotId) => WALL_SLOT_IDS.has(slotId) || isCurtainWallRole(slotId),
+    (slotId) => WALL_SLOT_IDS.has(slotId) || isCurtainWallRole(slotId) || isRailingWallRole(slotId),
   ) as ResolvedWallPaintRole | null
 }
 
@@ -124,12 +132,13 @@ export function resolveWallRole(args: {
   nodes?: Readonly<Record<string, AnyNode | undefined>>
 }): string | null {
   const { node, hitObject, localPosition, ray } = args
-  if (node.wallType === 'curtain') {
+  if (node.wallType === 'curtain' || node.wallType === 'railing') {
     const root = sceneRegistry.nodes.get(node.id)
-    if (!(root && ray)) return null
+    if (!(root && ray && hasMaterialsForGroups(root))) return null
     wallSlotRaycaster.ray.copy(ray)
     const hit = wallSlotRaycaster.intersectObject(root, false)[0]
-    return CURTAIN_WALL_ROLES[hit?.face?.materialIndex ?? -1] ?? null
+    const roles = node.wallType === 'curtain' ? CURTAIN_WALL_ROLES : RAILING_WALL_SLOTS
+    return roles[hit?.face?.materialIndex ?? -1] ?? null
   }
   const directSlotId = hitObject?.userData?.slotId
   if (typeof directSlotId === 'string' && WALL_SLOT_IDS.has(directSlotId)) {
@@ -164,7 +173,7 @@ export function resolveWallRole(args: {
 
 function zoneOf(
   zoneId: string,
-  nodes: Readonly<Record<string, AnyNode | undefined>> = useScene.getState().nodes,
+  nodes: Readonly<Record<string, AnyNode | undefined>>,
 ): ZoneNode | null {
   const node = nodes[zoneId]
   return node?.type === 'zone' ? node : null
@@ -174,7 +183,7 @@ function zoneOf(
 function currentRoleRef(
   wall: WallNode,
   role: ResolvedWallPaintRole,
-  nodes?: Readonly<Record<string, AnyNode | undefined>>,
+  nodes: Readonly<Record<string, AnyNode | undefined>>,
 ): string | undefined {
   if (role.kind === 'region') {
     return wall.faceRegions?.find((region) => region.id === role.regionId)?.finish
@@ -190,11 +199,14 @@ function currentRoleRef(
   return wall.slots?.[role.slotId]
 }
 
-function refToEffective(ref: string | undefined) {
+function refToEffective(
+  ref: string | undefined,
+  materials: Readonly<Record<SceneMaterialId, SceneMaterial>> | undefined,
+) {
   const parsed = parseMaterialRef(ref)
   if (parsed?.kind === 'library') return { material: undefined, materialPreset: ref }
   if (parsed?.kind === 'scene') {
-    const sceneMaterial = useScene.getState().materials[parsed.id as SceneMaterialId]
+    const sceneMaterial = materials?.[parsed.id as SceneMaterialId]
     if (sceneMaterial) return { material: sceneMaterial.material, materialPreset: undefined }
   }
   return null
@@ -203,14 +215,25 @@ function refToEffective(ref: string | undefined) {
 /**
  * The wall mesh's palette entry a non-face slot draws with, when it is part of
  * the wall body rather than its own mesh: a curtain wall's frame / glass /
- * solid panels (0..2), or the underpinning's stemwall (a finish ref, 3..).
+ * solid panels (0..2), a railing's frame / infill (0..1), or the underpinning's
+ * stemwall (a finish ref, 3..).
  */
 function wallPaletteSlotIndex(wall: WallNode, slotId: string, mesh: Mesh): number | null {
   if (isCurtainWallRole(slotId)) return CURTAIN_WALL_ROLES.indexOf(slotId)
+  if (isRailingWallRole(slotId)) return RAILING_WALL_SLOTS.indexOf(slotId)
   if (slotId !== 'foundation' || !wall.underpinning) return null
   const ref = wall.slots?.foundation ?? WALL_SURFACE_SLOT_DEFAULTS.foundation
-  const at = getWallFinishRefs(mesh.geometry).indexOf(ref)
-  return at < 0 ? null : 3 + at
+  const finish = getWallFinishData(mesh.geometry)
+  const refs = finish?.refs ?? getWallFinishRefs(mesh.geometry)
+  const at = refs.indexOf(ref)
+  if (at < 0) return null
+  const baseIndex = 3 + at
+  const underpinning = finish?.underpinning
+  if (underpinning && !underpinning.opaqueIndices.includes(baseIndex)) {
+    const sharedIdx = underpinning.sources.indexOf(baseIndex)
+    if (sharedIdx >= 0) return 3 + refs.length + sharedIdx
+  }
+  return baseIndex
 }
 
 /** Swap one palette entry of a copy of the wall's material array; cleanup restores it. */
@@ -236,8 +259,8 @@ function sameChain(a: WallFaceChainFinish, b: WallFaceChainFinish) {
  * triangle of this wall is resolved again against the planned wall and rooms,
  * and takes the material that resolution draws — the paint where the click
  * paints, what shows once erased where it erases. The material array is copied
- * (never the shared cache) and the triangles are regrouped; cleanup restores
- * both.
+ * (never the shared cache) and the triangles are regrouped onto it in one swap;
+ * cleanup restores both.
  */
 function applyWallPreview(args: PaintPreviewArgs): (() => void) | null {
   const { role, material, materialPreset } = args
@@ -297,16 +320,9 @@ function applyWallPreview(args: PaintPreviewArgs): (() => void) | null {
     return lookIndex(chain.kind === 'legacy' ? chain.spec : { materialPreset: chain.ref })
   }
 
-  const geometry = mesh.geometry
-  const groups = geometry.groups.map((group) => ({ ...group }))
-  const regrouped = regroupWallFaces(geometry, before, indexFor)
+  const regrouped = regroupWallFaces(mesh.geometry, before, indexFor)
   if (!regrouped) return () => {}
-  geometry.groups = regrouped
-  const restoreMaterial = swapPreviewMaterial(mesh, materials)
-  return () => {
-    restoreMaterial()
-    if (mesh.geometry === geometry) geometry.groups = groups
-  }
+  return swapPreviewMaterial(mesh, materials, regrouped)
 }
 
 /**
@@ -324,6 +340,8 @@ export function regroupWallFaces(
   const index = geometry.getIndex()
   const vertex = (at: number) => (index ? index.getX(at) : at)
   const finish = getWallFinishData(geometry)
+  const baseCount = 3 + (finish?.refs.length ?? 0)
+  const underpinning = finish?.underpinning
   const a = new Vector3()
   const b = new Vector3()
   const c = new Vector3()
@@ -341,7 +359,8 @@ export function regroupWallFaces(
     const own = group.materialIndex ?? 0
     for (let at = group.start; at + 2 < group.start + group.count; at += 3) {
       let next = own
-      if (own !== 0) {
+      const isUnderpinningSlot = own >= baseCount
+      if (own !== 0 && (!isUnderpinningSlot || underpinning?.sources[own - baseCount] !== 0)) {
         a.fromBufferAttribute(position, vertex(at))
         b.fromBufferAttribute(position, vertex(at + 1))
         c.fromBufferAttribute(position, vertex(at + 2))
@@ -350,11 +369,23 @@ export function regroupWallFaces(
           (a.y + b.y + c.y) / 3,
           (a.z + b.z + c.z) / 3,
         ]
+        if (wall.underpinning && centre[1] < -wall.underpinning.rim + 1e-5) {
+          push(at, own)
+          continue
+        }
         const normal = ab.subVectors(b, a).cross(ac.subVectors(c, a)).normalize()
         const face = getWallFaceAtLocalPoint(wall, centre, [normal.x, normal.y, normal.z])
         if (face) {
           const v = centre[1] - getWallFaceBaseAt(finish, face, centre[0])
-          next = indexFor(face, centre[0], v) ?? own
+          const resolved = indexFor(face, centre[0], v)
+          if (resolved !== null) {
+            if (isUnderpinningSlot && resolved < baseCount && underpinning) {
+              const slotIdx = underpinning.sources.indexOf(resolved)
+              next = slotIdx >= 0 ? baseCount + slotIdx : resolved
+            } else {
+              next = resolved
+            }
+          }
         }
       }
       if (next !== own) changed = true
@@ -470,6 +501,8 @@ export const wallPaint: PaintCapability = {
   buildPatch: (args: PaintPatchArgs) =>
     parseWallPaintRole(args.role)?.kind === 'slot' ? base.buildPatch(args) : {},
   commit: (args: PaintPatchArgs) => {
+    const refusal = wallFaceScriptPaintRefusal(args.node, args.role)
+    if (refusal) return refusal
     const parsed = parseWallPaintRole(args.role)
     if (!parsed) return
     // A trim is a slot like any other; faces, regions and rooms go through the plan.
@@ -483,12 +516,6 @@ export const wallPaint: PaintCapability = {
     const parsed = parseWallPaintRole(args.role)
     if (!parsed) return null
     if (parsed.kind === 'slot') return base.getEffectiveMaterial?.(args) ?? null
-    return refToEffective(
-      currentRoleRef(
-        args.node as WallNode,
-        parsed,
-        args.nodes as Readonly<Record<string, AnyNode | undefined>> | undefined,
-      ),
-    )
+    return refToEffective(currentRoleRef(args.node as WallNode, parsed, args.nodes), args.materials)
   },
 }

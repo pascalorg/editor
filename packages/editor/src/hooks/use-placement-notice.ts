@@ -1,13 +1,15 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  editRecord,
   type LiveTransformLike,
   nodeRegistry,
   type PlacementNotice,
   useLiveTransforms,
   useScene,
 } from '@pascal-app/core'
-import { useMemo } from 'react'
+import { useCallback, useMemo, useSyncExternalStore } from 'react'
+import usePlacementPreview from '../store/use-placement-preview'
 
 /** The notice `nodeId`'s kind gives for where it stands (`placementNotice`), if it declares one. */
 export function placementNoticeOf(
@@ -21,18 +23,56 @@ export function placementNoticeOf(
   return notice(node as never, live ? { nodes, live } : { nodes })
 }
 
+export function previewPlacementNoticeOf(
+  nodes: Readonly<Record<string, AnyNode>>,
+  draft: Pick<
+    ReturnType<typeof usePlacementPreview.getState>,
+    'node' | 'parentNode' | 'contextNodes'
+  >,
+): PlacementNotice | null {
+  if (!draft.node) return null
+  const context = editRecord(nodes as Record<string, AnyNode>)
+  for (const node of draft.contextNodes) context[node.id] = node
+  if (draft.parentNode) context[draft.parentNode.id] = draft.parentNode
+  context[draft.node.id] = draft.node
+  return placementNoticeOf(context, draft.node.id)
+}
+
 /**
  * What the node in hand, or the selected node, says about where it stands, read at its live pose
  * while it is placed or moved. Subscribes to the scene only while a node is given, so an
  * always-mounted caller doesn't re-render on every write.
  */
-export function usePlacementNotice(nodeId: string | null | undefined): PlacementNotice | null {
-  const nodes = useScene((state) => (nodeId ? state.nodes : null))
-  const live = useLiveTransforms((state) => (nodeId ? state.get(nodeId) : undefined))
-  return useMemo(
-    () => (nodeId && nodes ? placementNoticeOf(nodes, nodeId, live) : null),
-    [nodes, live, nodeId],
+export function usePlacementNotice(
+  nodeId: string | null | undefined,
+  preview = false,
+): PlacementNotice | null {
+  // The notice is read as text, so a draft sliding under the cursor re-renders the caller only
+  // when the words change.
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      const stops = [usePlacementPreview.subscribe(onChange)]
+      if (nodeId) stops.push(useScene.subscribe(onChange), useLiveTransforms.subscribe(onChange))
+      else if (preview) stops.push(useScene.subscribe(onChange))
+      return () => {
+        for (const stop of stops) stop()
+      }
+    },
+    [nodeId, preview],
   )
+  const read = useCallback(() => {
+    const draft = usePlacementPreview.getState()
+    if (draft.reason) return JSON.stringify({ line: draft.reason })
+    const nodes = useScene.getState().nodes
+    const notice = nodeId
+      ? placementNoticeOf(nodes, nodeId, useLiveTransforms.getState().get(nodeId))
+      : preview && draft.node
+        ? previewPlacementNoticeOf(nodes, draft)
+        : null
+    return notice ? JSON.stringify(notice) : null
+  }, [nodeId, preview])
+  const text = useSyncExternalStore(subscribe, read, read)
+  return useMemo(() => (text ? (JSON.parse(text) as PlacementNotice) : null), [text])
 }
 
 /** The node a construction tool is placing: its transient draft. */

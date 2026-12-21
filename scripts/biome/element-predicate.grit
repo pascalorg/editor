@@ -1,0 +1,24 @@
+// Class-named nodes share the element contract. Test it through isElementNode.
+language js
+
+or {
+  JsBinaryExpression(left = $left, right = $right) as $site where {
+    or {
+      and { $left <: r"^(?:type|nodeType|[\s\S]*(?:\.|\?\.)type)$", $right <: r"^['\"]element['\"]$" },
+      and { $right <: r"^(?:type|nodeType|[\s\S]*(?:\.|\?\.)type)$", $left <: r"^['\"]element['\"]$" }
+    }
+  },
+  JsCaseClause(test = $label) as $site where {
+    $label <: r"^['\"]element['\"]$"
+  },
+  JsCallExpression(callee = $callee, arguments = $arguments) as $site where {
+    $callee <: r"^[\s\S]*\.(?:byKind|hasKind)$",
+    $arguments <: r"^\(\s*['\"]element['\"]\s*\)$"
+  }
+} where {
+  register_diagnostic(
+    span = $site,
+    message = "Use isElementNode(node) so class-named elements take the same path.",
+    severity = "error"
+  )
+}

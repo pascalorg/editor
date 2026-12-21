@@ -72,6 +72,10 @@ can supply `supportHeight(node, x, z, { nodes })`; return its height where it
 supports a point and `null` elsewhere. Keep footprint and hole rules in the
 kind's definition so viewer code can discover support through the registry.
 
+`capabilities.surfaces.renderOpeningContent(node)` can return false when a host
+renders a door as a gap, without its leaf, frame or threshold. It defaults to true;
+railing walls resolve it per node so ordinary walls keep their door content.
+
 ### `surfaceRole`
 
 A kind may declare `surfaceRole?: SurfaceRole` on its definition. It is a colour token only (`core` stores no material), used to resolve the per-role clay/theme colour for untextured surfaces. See [materials-and-themes](materials-and-themes.md).
@@ -98,6 +102,7 @@ type GeometryContext = {
 - **Shelf, spawn, item, column, fence segment** — builder reads only `node`. `ctx` argument unused.
 - **Wall** — `ctx.siblings` for corner mitering with adjacent walls. `ctx.children` for cutout footprints (doors / windows hosted on the wall).
 - **Door / window** — `ctx.parent` for parent-wall thickness, so the frame depth lines up with the wall it's cut into.
+- **Roof** — `ctx.children` (its segments) and `ctx.siblings` (the level's other roofs) for the merged outline and the ridges, hips and valleys. The editor plan outlines the eave and rake and runs those lines out to them, as the 3D shows the roof from above; a drafted sheet outlines the wall line and dashes the overhang. The roof projects its segments' and siblings' live overrides and transforms (`floorplanSiblingOverrides`), and a segment's live edit rebuilds every roof on its level (`floorplanAffectedIds`), so the plan follows a move, resize or turn as it happens. Selected or moved, the roof draws each segment's wall line too. Moving a roof or a segment, in the plan or in 3D, catches its wall line on the centre lines of its level's and the storey below's walls (`roof/wall-catch.ts`; a wall drawn by a face at its body's centre) in grid and lines, and a segment's side arrows catch the dragged side the same way, ahead of the grid; Alt and off move it freely. A segment drawn, moved or sized onto walls takes their thickness for its gable and heel walls (`bearingWallThickness`), so they stand flush with the walls below. A porch's, deck's or patio's invisible walls and railings are edges, not walls (`RoofEdgeLine`): drawing snaps to the invisible walls' lines and the railings' outside faces (`roofSnapEdges`), a move or side arrow catches the segment's outer face on them, a segment drawn or picked out to them is set in by half its wall thickness so its outer face stands there (`settleRoofOnEdges`), and Room over such a room roofs its outside edge (core's `outdoorRoomRoofOutline`); they give no wall thickness, and no roof sits on a railing's top. A segment's layers (`buildUp`, below) set its deck and covering thickness, so every reader of `deckThickness` and `shingleThickness` (the roof system, prints, sections) draws the build-up.
 
 `GeometryContext` exists so builders stay pure (no `useScene` import, no store mutation) and trivially unit-testable. The generic `<GeometrySystem>` builds `ctx` from the current scene snapshot once per dirty node; the cost is a few `Map.get` calls.
 
@@ -119,6 +124,25 @@ site-scoped output and paints that output below level architecture. A plugin
 therefore keeps one semantic Site child while the same representation appears
 from every level of every building on that Site. Scope discovery is
 registry-driven; editor code must not name plugin kinds.
+
+`def.floorplanLinkedLevelIds(node)` names other levels whose plans also draw
+the node (a stair climbing to an upper floor); the plan builds it there with
+`ctx.parent` set to that level.
+
+The read-only plan is part of a kind's render half. A built-in kind declares
+`floorplan`, `computeFloorplanLevelData`, `floorplanScope` and
+`floorplanLinkedLevelIds` in its `definition.render.ts`, and those builders
+import only `core` and `viewer` — never the editor — so
+`@pascal-app/nodes/render` draws the plan in a viewer without the editor (the
+render bundle gate holds this). The shared plan contract they use
+(`readFloorplanContext`, `floorplanGeometryMetadata`, the SVG path and plan
+math helpers, the wall grip affordance ids) lives in `core`. A builder may emit
+handles while `ctx.viewState.selected`; they are plain data, and a read-only
+host never selects. Plan editing stays in `definition.edit.ts`:
+`floorplanAffordances`, `floorplanMoveTarget`, `floorplanSiblingOverrides`,
+`floorplanAffectedIds`, `floorplanDependencies`, `floorplanDependsOnSiblings`
+and the editor's `pascal:editor/floorplan` extension (tools, contextual and
+selection dimensions, action menus, schedules).
 
 `FloorplanStyle.fillRule` is the winding rule for compound contours. Use
 `'evenodd'` when nested rings represent holes; both the interactive SVG
@@ -148,6 +172,15 @@ portaled into that level's `Object3D`, so it rides level stacking and can draw
 instanced meshes in level-local space — per-instance phase for animated
 content, and a few non-raycast meshes instead of one per node under the baked
 scene's pointer handlers.
+
+The baked viewer never loads the scene graph into `useScene`: the store is
+empty there. A `bakeReplaceRenderer` that builds from other nodes — a ground
+surface that needs its parent site's polygon and terrain, a water body that
+needs its siblings — reads them through its `resolve` prop, which looks up
+any node of the graph the artifact was baked from (same signature as
+`GeometryContext.resolve`). A renderer that reads `useScene` for that context
+draws nothing in the baked viewer. `GlbScene` builds `resolve` from its
+`sceneNodes` prop; a host that omits `sceneNodes` leaves `resolve` undefined.
 
 ## Export-only geometry
 
@@ -208,11 +241,15 @@ The registry lets a kind opt in to generic behaviour; it never forces it. Where
 a generic path would over-generalise, the kind **omits** the capability or
 **supplies its own** module, and its `definition.ts` says why:
 
+- `def.placement` — declare a placement family (see [tools](tools.md#five-tool-families))
+  and the kind needs no `tool`, floor-plan tool or mover: the family places and
+  moves it in both views. A bespoke tool is the exception for kinds no family
+  expresses, and the uniformity gate counts them.
 - `capabilities.movable` — omit it when the move is bespoke (an endpoint drag
   with a linked-corner cascade, a polygon vertex edit) and supply
-  `def.affordanceTools.move`. `MoveTool` routes to the generic
-  `MoveRegistryNodeTool` only when `movable` is set, never merely because the
-  kind is registered.
+  `def.affordanceTools.move`. For a kind without `def.placement`, `MoveTool`
+  routes to the generic `MoveRegistryNodeTool` only when `movable` is set,
+  never merely because the kind is registered.
 - `def.renderer` — set it for JSX-only features (GLB via `useGLTF`, `<Html>`,
   TSL materials, React-mounted hosted children) and skip `def.geometry`.
 - `def.system` — set it for per-frame imperative work beyond a geometry
@@ -356,6 +393,14 @@ selection state, selected-node move/rotate capabilities, and held modifiers.
 
 `placementNotice?(node, { nodes, live })` is a kind's warning about where the node stands, such as an item in a door's way, shown in the same HUD row and in the node's panel through the editor's generic `usePlacementNotice`. It is pure; `live` is the in-flight drag pose, merged in the kind's own frame. See `tools.md` § "Placement notices".
 
+## `frame`
+
+`frame?(node, { nodes, parent })` is the node's frame in its parent's frame, or null
+when the node has no pose; `worldPose` composes it into a pose in the site frame. Optional: a kind
+without one gets core's frame for its kind, or `storedPlacementFrame` for a kind core does not
+know. Built-in kinds set it in `definition.render.ts` to core's function for the kind, which a
+headless host resolves without the definition. See [frames](frames.md).
+
 ## Pitfalls
 
 ### `<GeometrySystem>` must not mutate `group.position` / `group.rotation`
@@ -451,6 +496,35 @@ capabilities: {
 
 ---
 
+### `capabilities.roofs`
+
+A kind that roofs: a node of it is one face of the roof that holds it (a plugin's solved roof plane), as a segment is one of the roof's masses. A roof lists its faces in `children` beside its segments.
+
+- **Holding.** `RoofNode.children` keeps any id, a plugin's own prefix (`roofplane_…`) included. The roof's `validateRelations` refuses a child a write adds whose kind is registered and is neither a segment nor roofs; what a roof already held stays, so an old scene still edits, and so does a kind this runtime has not registered.
+- **Rendering.** The roof system merges only the segments into the shell. The roof's renderer mounts each face through the face's own renderer inside the roof's group, so the face stands in the roof's frame, and hiding, selecting, moving or deleting the roof carries it.
+- **Reading.** The roof's readers count a face through `outline` and `heightAt`, which `roofFaceShapes(roof, nodes)` turns into the frame of what holds the roof: the storey a roof covers (`roofsOver`), where it bears and the walls it follows, the height of a roof level a seat makes, a view's frame, a floor plate's support, the site plan's roof outline and the level summary. A face is not read for the seat that moves a roof off its storey's walls (`isRoofOnStoreyWalls`): an outline and heights cannot tell a porch on posts from a roof on walls, so the face's writer seats it by the roof-level rule.
+
+```ts
+type RoofsCapability = {
+  outline: (node: AnyNode) => readonly (readonly [x: number, z: number])[] // the roof's plan
+  heightAt: (node: AnyNode, x: number, z: number) => number // over the roof's origin
+}
+```
+
+The frame is the roof's. A roof standing unturned at its level's origin holds its faces in the level's metres, as a plugin's planes store them; a roof moved or turned takes them with it. A face carries its own heights, so a roof of faces stands where it is placed (`support: { kind: 'level' }`, the default). Readers take a face's lowest and highest points at its outline's corners. A face draws in the plan only if its kind declares `floorplan`, which reads the roof's transform from `ctx.parent`.
+
+```ts
+// a plugin's roof plane
+capabilities: {
+  roofs: {
+    outline: (node) => (node as RoofPlaneNode).polygon,
+    heightAt: (node, x, z) => roofPlaneHeightAt(node as RoofPlaneNode, x, z),
+  },
+},
+```
+
+---
+
 ### `capabilities.cuts`
 
 Frozen contract (F5b cut intents), not read by any host yet. A kind that removes material from a host publishes what it removes, and each host kernel intersects the intents with its own faces. It supersedes `cuttable`, which nothing ever read: that field stays as a deprecated, ignored alias until plugin API v2.
@@ -472,7 +546,7 @@ How today's cut sources map onto it (their consumers switch in DT-03b and RL-02)
 
 | Source today | Where it is consumed | Intent |
 |---|---|---|
-| Door and window on a wall | `collectCutoutBrushes` → `createOpeningCutoutBrush` (`viewer/systems/wall/wall-system.tsx`), outline from `buildOpeningCutoutShape` | wall, `front` or `back`; the rectangle, arch or rounded outline; `through` (the 2 × thickness brush) |
+| Door and window on a wall | `collectCutoutBrushes` → `createOpeningCutoutBrush` (`packages/viewer/src/systems/wall/wall-system.tsx`), outline from `buildOpeningCutoutShape` | wall, `front` or `back`; the rectangle, arch or rounded outline; `through` (the 2 × thickness brush) |
 | Item with a `cutout` mesh on a wall | same loop: the mesh's wall-local bounding rectangle | wall, the item's side; that rectangle; `through` today, a numeric depth for recessed cabinets and niches |
 | `roofAccessory.buildCut` (skylight, dormer) | `roof-system.tsx` subtracts the segment-local geometry from the shin, deck and wall brushes | roof segment, `facet:<id>:covering`; the framed opening in slope metres; `through`, applied per segment |
 | Door or window on a roof-segment wall face (`buildRoofWallOpeningCut`, `cutScope: 'wall'`) | same, wall brush only | roof segment, `face:<wall face>`; the opening outline; `through` |
@@ -504,6 +578,8 @@ type PaintCapability = {
   } | null
 }
 ```
+
+**`scopes`** *(optional)* replaces the derived scope set for one surface: `{ scopes, labels?, roleFor? }`, where `roleFor(scope)` names the role a click paints under that scope. The roof's merged shell uses it for a gable (`nodes/src/roof/paint.ts`): `single` paints `gable-left:<segmentId>` (that segment's gable alone), `matching` ("All gables") paints `gables:all` (the roof's edge, every segment's own gable cleared). A wider-scope role carries a `:` so the fan-out routes it through the kind's `commit`.
 
 Implement the capability in a `paint.ts` file next to `definition.ts`. Keep it pure — no `useScene`, no store mutation. Reference implementations: `packages/nodes/src/chimney/paint.ts` (body/top split), `packages/nodes/src/wall/paint.ts` (interior/exterior + normal-based disambiguation).
 
@@ -537,48 +613,64 @@ type AssemblyHostConfig = {
 
 Each kind declares its own host in its definition; core ships none. `resolveAssemblyStack(assembly, host)` returns each layer's depth and thickness exactly as declared, and, on a host that accepts backing, the backing layers with their depth from the body's far face (a ceiling with no body and insulation backing resolves), never throwing; a stored thickness that disagrees with the sum is reported as `assembly.thickness-mismatch`. `getWallLayerBands(wall, assembly, miters)` slices the mitred plan footprint into one band per layer (`back`/`front` offsets from the centreline along +n, and the footprint ∩ strip rings); it draws no bands on a mismatch.
 
+**Typed build-ups: roof planes and ceilings.** A roof segment and a ceiling store their layers as product choices, not an F2 list: `buildUp` (`RoofBuildUp`, `CeilingBuildUp` in `core/src/schema/build-up.ts`), so a framing tool reads the structure it frames (system, lumber size, spacing on centre) and the inspector edits choices. Absent, a node draws as it always did.
+
+| Node | Layers | Derived | Rule |
+|---|---|---|---|
+| `roof-segment` | outside in: roofing, underlayment, sheathing, structure (rafters or trusses: size, spacing), insulation, interior finish | `deckThickness` = finish + framing + rigid insulation + sheathing; `shingleThickness` = roofing + underlayment (`roofBuildUpDepths`) | Writers set both with the layers through `roofBuildUpPatch`; while layers are set, the panel shows the two as readouts. Batt and blown fill the cavity (deeper than the framing, they set it); rigid board adds. |
+| `ceiling` | bottom up from `height`, the finished underside: finish, framing (joists or truss bottom chords), decking, insulation | the thickness (`ceilingBuildUpThickness`) | The underside stays at the height. With ceiling tops shown, the cap stands on the layers, stopped `CEILING_CLAMP_MARGIN` short of a floor slab above (`ceilingCapLift`). |
+
+Presets (`ROOF_BUILD_UP_PRESETS`, `CEILING_BUILD_UP_PRESETS`) carry their `presetId`; editing a layer clears it. The first roof preset is a 0.100 m deck, the deck of a plane without layers. Both kinds' panel models offer the preset to a multi-selection, in one undo step; the plane panel also applies its layers to the other planes of its roof.
+
 ---
 
 ### `keyboardActions`
 
-Registry-driven R / T key handlers. A kind that wants to override the R (`rotate clockwise`) or T (`rotate counter-clockwise`) keystroke sets this field on its `NodeDefinition` instead of extending the hand-written `if/else` chain in `use-keyboard.ts`.
+Registry-driven R / T / E key handlers. A kind that wants its own meaning for R (`rotate clockwise`), T (`rotate counter-clockwise`) or E (operate) sets this field on its `NodeDefinition`; the editor resolves the keys through `resolveRotationKey` (`lib/node-rotation.ts`) for the selection, the armed placement and the gizmo alike, never through a per-kind branch in `use-keyboard.ts`.
 
 ```ts
 type KeyboardActions = {
   r?: KeyboardAction  // R / Shift+R primary action
   t?: KeyboardAction  // T / Shift+T secondary action
+  e?: KeyboardAction  // E: operate the node (doors, drawers, appliances)
+  axisCycling?: boolean // R/T turn about a user-cyclable axis (fittings)
 }
 
 type KeyboardAction = {
-  /**
-   * Return false to fall through to the editor's default rotation
-   * behaviour. Use this to short-circuit the action for non-operable
-   * type variants (e.g. a fixed skylight should rotate, not toggle).
-   */
+  /** Return false to fall through to the editor's default for this node. */
   appliesTo: (node: AnyNode) => boolean
-  /**
-   * Execute the action. The editor handles preventDefault and the
-   * shared sfx; only touch scene / interactive state here.
-   */
+  /** Execute the action. The editor handles preventDefault and the shared sfx. */
   run: (node: AnyNode) => void
+  /**
+   * Set when the key is not a turn: 'flip' (an opening or wall-mounted object
+   * to its host's other face) or 'open' (a skylight). A node whose R applies
+   * with a verb never turns freely: no R/T steps, rotate handle or Cmd-drag
+   * rotate, and T without its own action does nothing. Unset means the action
+   * is the node's turn (plugin API v1, fittings).
+   */
+  verb?: 'flip' | 'open'
 }
 ```
 
+One key has one meaning per object: free objects turn in 45° steps; doors, windows, gates and wall-mounted items flip (`verb: 'flip'`); skylights open and close (`verb: 'open'`).
+
 ```ts
-// skylight — R toggles open/closed on operable types; T forces close
+// skylight — R opens or closes operable types; T forces close; a fixed one does nothing
 keyboardActions: {
   r: {
-    appliesTo: (node) => node.type === 'skylight' && isOperableSkylightNode(node),
-    run: (node) => toggleSkylightOpenState(node.id),
+    appliesTo: (node) => node.type === 'skylight',
+    run: (node) => {
+      if (isOperableSkylightNode(node)) toggleSkylightOpenState(node.id)
+    },
+    verb: 'open',
   },
   t: {
     appliesTo: (node) => node.type === 'skylight' && isOperableSkylightNode(node),
     run: (node) => closeSkylightOpenState(node.id),
+    verb: 'open',
   },
 },
 ```
-
-Door and window still use legacy direct calls in `use-keyboard.ts`; migrating them under this capability is a follow-up.
 
 ---
 
@@ -609,9 +701,86 @@ mechanism: {
 
 ---
 
+### `capabilities.exterior`
+
+Whether a change to a node is seen from outside the building. Hosts that follow a change with a camera (Follow Pascal) frame it from outdoors, with the walls up, instead of through a cutaway, and ask the registry; the editor names no kind.
+
+```ts
+exterior?: boolean | ((node: AnyNode, nodes: Readonly<Record<string, AnyNode>>) => boolean | undefined)
+```
+
+- `true` — the kind always stands outdoors: the roof, roof segments and everything mounted on them (dormer, skylight, chimney, vents, gutters, solar panels), a fence and its gates, the site.
+- `false` — the kind never does and holds what is looked at through a cutaway (level, building, zone). The walk up a node's parents stops at it.
+- a function — decided from the node's fields and its surroundings: a wall with an exterior face; a door or window in such a wall or in a roof segment (`nodes/src/wall/exterior.ts`). Return `undefined` to say nothing.
+- omitted, or `undefined` — what holds the node decides: a node under a `true` kind is outdoors, and so is one that stands in no storey (outdoor furnishing, plants). A sofa in a room is not.
+
+A plugin kind sets it in its own `definition.ts` and is treated as a built-in is (a pool deck sets `exterior: true`).
+
+### `capabilities.revealLayout`
+
+What a kind is in its floor's plan, so a build is revealed room by room instead of in one pulse (see [construction-animation](construction-animation.md)). Both fields are pure functions of the node, in metres on the level's plan.
+
+```ts
+revealLayout?: {
+  room?: (node: AnyNode) => readonly [x: number, z: number][] | null                   // an outline of a room (zone)
+  line?: (node: AnyNode) => readonly [[x: number, z: number], [x: number, z: number]] | null  // bounds rooms along a line (wall)
+}
+```
+
+What stands in a `room` (walls along it, furniture in it) is revealed together around its centre, and the rooms of a floor sweep across it. A `line` stands at its middle: the room on either side of it is its room, and lines in no room run along the lines they meet end to end. The derived plates and ceilings of a level also go out, in a deletion, with the `room` and `line` nodes a commit takes off it. A kind that declares neither is still placed by its own `position`, `polygon` or `start`/`end`.
+
+---
+
 ## See also
 
 - [renderers.md](renderers.md) — `NodeRenderer` dispatch and the contract for a custom `def.renderer`.
 - [systems.md](systems.md) — per-kind systems, frame-priority ordering, and core/viewer split.
 - [scene-registry.md](scene-registry.md) — how `sceneRegistry` indexes nodes by ID and type.
 - [Registry type definitions](../../packages/core/src/registry/types.ts) — schemas, capabilities, parametrics and MCP contracts for node kinds.
+
+### Engine-compiled geometry
+
+A definition may provide `compiledGeometry: { build, dependencies }`. `build` takes the plain
+geometry input contract and returns owned typed buffers; it must remain worker-safe. `dependencies`
+is the host-side resolver and returns serializable data. A `geometry` adapter remains useful for
+export and hosts outside ViewerEngine. When the engine claims a definition, the island omits its
+node fibers and source meshes; the compiler owns rendering, address identity and bounds.
+
+A static asset adapter may provide `compiledAsset: { eligible, load }`. The loader resolves the
+existing authored material/asset policy and returns `{ root, release }` for buffer extraction, or
+null when animation or another unsupported feature requires the island renderer. The extracted
+object is never added to the live scene. `release` relinquishes that load’s shared source ownership;
+the bridge calls it on replacement, fallback, stale completion, scene load and disposal. Pending
+assets retain their island renderer until compiled primitives are ready. See `packages/viewer/src/engine/README.md` for page and picking
+ownership.
+
+### Multi-level rendering capabilities
+
+Element-base nodes with resolved vertical bindings use the render compiler across storeys.
+When all crossed levels are visible and assembled, the node renders whole in its base level.
+Solo and exploded views use capped slices in each crossed storey, with keys prefixed by
+`address#slice:levelId`. Every slice picks the same node and participates in its highlight;
+one semantic stand-in stays in the base storey. Hosted children follow the storey containing
+their vertical centre. Only crossing elements and their hosted dependents rebuild on a level
+presentation change. `compiledGeometry.supportsBand` opts a builder into closed slices via
+`PlainGeometryInput.band`; other builders use `clipPlainGeometryToBand` from core geometry.
+
+Multi-level walls still render whole with their base level in solo and exploded 3D views.
+Wall slicing awaits the compiler wall builder, including trims, finishes and hosted openings.
+
+Plans include the active level's children and physically crossed nodes. A wall or element's
+optional top-level `showOnLevels` replaces that plan list only; it does not change ownership,
+rooms, 3D or IFC. The plan projects openings intersecting the band from the floor to its
+1.2 m cut, using the same opening floor datum as 3D. A crossed wall retains normal styling
+through the cut and becomes lighter only when wholly below it. The editable registry layer,
+read-only preview and plan exports share membership and cut context.
+
+
+### Pure host and port declarations
+
+Core's `node-behaviors/*-surfaces.ts` and `*-ports.ts` declare the built-in kinds' persistent
+surface charts, opening hosts and distribution ports. `registry/surface-host.ts` and
+`node-behaviors/ports.ts` dispatch those declarations without loading UI definitions, so
+placement, intent settlement, ingress and headless operations use the same geometry.
+The shared algorithms consume the declared capabilities; kind-specific charts and port
+profiles belong in the kind's runtime declaration, outside the schema import graph.

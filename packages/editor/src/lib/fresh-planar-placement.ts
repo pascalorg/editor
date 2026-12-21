@@ -7,15 +7,20 @@ import {
   collectionIdsOf,
   collectSubtree,
   createSceneApi,
+  type DocumentTx,
   type DuplicableConfig,
+  getEffectiveNode,
   getSceneHistoryPauseDepth,
   getSurfaceProvider,
+  isElementNode,
   nodeRegistry,
   resolveSurfacePlacement,
   runSceneHistoryDraftWrite,
   type SurfaceRejectReason,
+  seatRoofs,
   useScene,
 } from '@pascal-app/core'
+import { remapNodeReferences } from '@pascal-app/core/clone-scene-graph'
 import { evaluateRecipe, isProceduralItem } from '@pascal-app/core/procedural-items'
 import useInteractionScope from '../store/use-interaction-scope'
 import usePlacementPreview from '../store/use-placement-preview'
@@ -37,6 +42,47 @@ function cleanPlacementMetadata<N extends AnyNode>(node: N): N {
 function parentIdOf(node: AnyNode): AnyNodeId | undefined {
   const parentId = (node as { parentId?: AnyNodeId | null }).parentId
   return parentId ?? undefined
+}
+
+/**
+ * The nodes the draft root names, outside its subtree and other than its parent, that name it
+ * back (a corner window's partner, joined while the draft was in hand). The commit gives the
+ * root a new id, so they are rewritten to name the committed node, never the deleted draft.
+ */
+function peerReferenceUpdates(
+  nodes: Readonly<Record<string, AnyNode>>,
+  root: AnyNode,
+  subtreeIds: ReadonlySet<string>,
+  committedId: AnyNodeId,
+): { id: AnyNodeId; data: Partial<AnyNode> }[] {
+  const named = new Set<string>()
+  const visit = (value: unknown) => {
+    if (typeof value === 'string') {
+      if (nodes[value] && !subtreeIds.has(value) && value !== root.parentId) named.add(value)
+    } else if (Array.isArray(value)) value.forEach(visit)
+    else if (value && typeof value === 'object') Object.values(value).forEach(visit)
+  }
+  const {
+    id: _id,
+    parentId: _parentId,
+    children: _children,
+    ...fields
+  } = root as AnyNode & {
+    children?: unknown
+  }
+  visit(fields)
+  const ids = new Map([[root.id, committedId as string]])
+  return [...named].flatMap((id) => {
+    const peer = nodes[id]!
+    const remapped = remapNodeReferences(peer, ids) as Record<string, unknown>
+    const data = Object.fromEntries(
+      Object.entries(remapped).filter(
+        ([key, value]) =>
+          JSON.stringify(value) !== JSON.stringify((peer as Record<string, unknown>)[key]),
+      ),
+    )
+    return Object.keys(data).length ? [{ id: id as AnyNodeId, data: data as Partial<AnyNode> }] : []
+  })
 }
 
 /**
@@ -80,6 +126,8 @@ export function prepareFreshPlacementRootDuplicate(node: AnyNode): AnyNode {
     metadata?: unknown
   }
   delete duplicate.id
+  // A copy of one side of a corner window is a plain window: its partner stays with the original.
+  delete duplicate.corner
   if (Array.isArray(duplicate.children)) duplicate.children = []
   duplicate.metadata = {
     ...getPlacementMetadataRecord(stripPlacementMetadataFlags(duplicate.metadata)),
@@ -127,10 +175,21 @@ export function createFreshPlacementSubtree(
     prepared && Object.hasOwn(prepared, 'parentId')
       ? (prepared.parentId ?? undefined)
       : parentIdOf(root)
-  const cloned = cloneNodesInto([root, ...descendants], {
-    rootId,
-    parentId,
-  })
+  const cloned = cloneNodesInto(
+    [
+      isElementNode(subtree.root) && isElementNode(root)
+        ? { ...root, position: subtree.root.position }
+        : root,
+      ...descendants,
+    ],
+    {
+      rootId,
+      parentId,
+      position: 'position' in root ? root.position : undefined,
+    },
+    (id) => scene.nodes[id],
+  )
+  cloned.nodes = cloned.nodes.map((node) => remapNodeReferences(node, cloned.idMap))
 
   scene.applyNodeChanges({
     create: copyCreateOps(cloned, parentId),
@@ -159,7 +218,8 @@ function namedSurfaceRejection(
   if (surfaceId === null) return null
   const scene = createSceneApi(useScene)
   const host = root.parentId ? scene.get(root.parentId as AnyNodeId) : undefined
-  if (!host || !('position' in root) || !Array.isArray(root.rotation)) return 'no-surface'
+  if (!host || !('position' in root) || !('rotation' in root) || !Array.isArray(root.rotation))
+    return 'no-surface'
   const surface = getSurfaceProvider(host)
     .surfaces?.(host, { scene })
     .find((s) => s.id === surfaceId)
@@ -242,6 +302,7 @@ export function commitFreshPlacementSubtree(
   rootId: AnyNodeId,
   rootPatch: Partial<AnyNode>,
   onReject?: (reason: SurfaceRejectReason) => void,
+  transaction?: DocumentTx,
 ): AnyNodeId | null {
   const scene = useScene.getState()
   const subtree = collectSubtree(scene.nodes, rootId)
@@ -249,15 +310,40 @@ export function commitFreshPlacementSubtree(
 
   const root = cleanPlacementMetadata({ ...subtree.root, ...rootPatch } as AnyNode)
   const surfaceId =
-    root.parentId === subtree.root.parentId ? surfaceAttachmentId(subtree.root) : null
+    !('surfaceBinding' in root && root.surfaceBinding) && root.parentId === subtree.root.parentId
+      ? surfaceAttachmentId(subtree.root)
+      : null
   const rejection = namedSurfaceRejection(root, surfaceId)
   if (rejection) {
     onReject?.(rejection)
     return null
   }
-  const descendants = subtree.descendants.map((node) => cleanPlacementMetadata(node))
+  const descendants = subtree.descendants.map((node) =>
+    cleanPlacementMetadata(getEffectiveNode(node)),
+  )
   const parentId = parentIdOf(root)
-  const cloned = cloneNodesInto([root, ...descendants], { rootId, parentId })
+  const cloned = cloneNodesInto(
+    [
+      isElementNode(subtree.root) && isElementNode(root)
+        ? { ...root, position: subtree.root.position }
+        : root,
+      ...descendants,
+    ],
+    { rootId, parentId, position: 'position' in root ? root.position : undefined },
+    (id) => scene.nodes[id],
+  )
+  cloned.nodes = cloned.nodes.map((node) =>
+    remapNodeReferences(
+      node.id === cloned.rootId && 'surfaceBinding' in rootPatch && rootPatch.surfaceBinding
+        ? ({
+            ...node,
+            surfaceBinding: rootPatch.surfaceBinding,
+            surfaceRotation: rootPatch.surfaceRotation,
+          } as AnyNode)
+        : node,
+      cloned.idMap,
+    ),
+  )
   // The drafts' memberships, read before they are deleted.
   const create = copyCreateOps(cloned, parentId)
   const updates = surfaceAttachmentUpdates(rootId, null, null)
@@ -269,26 +355,34 @@ export function commitFreshPlacementSubtree(
     if (previous === -1) updates.push(merged)
     else updates[previous] = merged
   }
+  const subtreeIds = new Set([rootId, ...descendants.map((node) => node.id)])
+  for (const update of peerReferenceUpdates(scene.nodes, root, subtreeIds, cloned.rootId))
+    if (!updates.some((entry) => entry.id === update.id)) updates.push(update)
+
+  // A roof dropped onto the walls that carry it goes to the level above them, in the same step.
+  const seated = seatRoofs(scene.nodes, { create, update: updates, delete: [rootId] }).changes
 
   const scope = useInteractionScope.getState()
   const factoryCreated =
     scope.ownedSubtree?.creation.rootId === rootId || scope.pendingSubtree?.rootId === rootId
   const temporal = useScene.temporal.getState()
   const wasTracking = temporal.isTracking
-  if (!factoryCreated && descendants.length === 0 && surfaceId === null) {
+  if (transaction) {
+    transaction.applyNodeChanges(seated)
+  } else if (!factoryCreated && descendants.length === 0 && surfaceId === null) {
     // Preserve the established root-only lifecycle for placements outside the subtree factory.
     runSceneHistoryDraftWrite(() => {
       updateSurfaceNode(rootId, {}, null)
       useScene.getState().deleteNode(rootId)
     })
     recordPlacementStep(rootId, wasTracking, () =>
-      useScene.getState().applyNodeChanges({ create, update: updates }),
+      useScene.getState().applyNodeChanges({ create: seated.create, update: seated.update }),
     )
   } else {
     recordPlacementStep(rootId, wasTracking, () => {
       try {
         // applyNodeChanges validates the complete proposed graph before publishing any part of it.
-        scene.applyNodeChanges({ delete: [rootId], create, update: updates })
+        scene.applyNodeChanges(seated)
         for (const node of [subtree.root, ...subtree.descendants]) scene.clearDirty(node.id)
       } catch (error) {
         // Zustand publishes before notifying subscribers. A subscriber error must restore
@@ -304,7 +398,9 @@ export function commitFreshPlacementSubtree(
       }
     })
   }
-  useInteractionScope.getState().finishSubtree(rootId)
-  if (usePlacementPreview.getState().node?.id === rootId) usePlacementPreview.getState().clear()
+  if (!transaction) {
+    useInteractionScope.getState().finishSubtree(rootId)
+    if (usePlacementPreview.getState().node?.id === rootId) usePlacementPreview.getState().clear()
+  }
   return cloned.rootId
 }

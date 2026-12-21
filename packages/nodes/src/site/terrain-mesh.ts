@@ -1,10 +1,11 @@
 import type { HeightPatch, Ring, TerrainField } from '@pascal-app/core'
-import { BufferAttribute, BufferGeometry, DynamicDrawUsage, Sphere } from 'three'
+import { BufferAttribute, BufferGeometry, Sphere } from 'three'
 import {
   buildTerrainMesh,
   buildTerrainSkirt,
   HORIZON_PLANE_Y,
   patchUpdateRange,
+  SKIRT_DROP,
   type TerrainMeshBuffers,
   type TerrainSkirtBuffers,
   updateTerrainMesh,
@@ -30,7 +31,7 @@ import {
  *
  * Why patch instead of rebuild: a 129² field is 16 641 vertices, so a full
  * re-upload is ~400 KB per dab. There is no render-on-demand to hide behind —
- * `FrameLimiter` runs a perpetual rAF at 50 FPS — so a brush dragged across a
+ * the viewer engine draws every frame at 50 FPS while it moves — so a brush dragged across a
  * slope would re-upload the whole field dozens of times a second.
  */
 
@@ -45,18 +46,23 @@ export type TerrainGeometry = {
   readonly skirt: { readonly geometry: BufferGeometry; readonly buffers: TerrainSkirtBuffers }
 }
 
-export function createTerrainGeometry(field: TerrainField, holes: Ring[] = []): TerrainGeometry {
+/**
+ * `ring` (from `skirtRing`) runs the skirt along the lot's property line instead
+ * of the field's rectangle: the surface is cut to the lot by its material (see
+ * `lotMaskedMaterial`), and the skirt closes it as a block with a flat base.
+ */
+export function createTerrainGeometry(
+  field: TerrainField,
+  holes: Ring[] = [],
+  ring: Float32Array | null = null,
+): TerrainGeometry {
   const buffers = buildTerrainMesh(field)
   const holeBoundary = cutTerrainHoles(buffers, holes)
   const geometry = new BufferGeometry()
-  geometry.setAttribute(
-    'position',
-    new BufferAttribute(buffers.positions, 3).setUsage(DynamicDrawUsage),
-  )
-  geometry.setAttribute(
-    'normal',
-    new BufferAttribute(buffers.normals, 3).setUsage(DynamicDrawUsage),
-  )
+  // DynamicDrawUsage uploads on every WebGPU render, even without a new version.
+  // Brush patches explicitly mark their changed ranges; unchanged terrain stays on the GPU.
+  geometry.setAttribute('position', new BufferAttribute(buffers.positions, 3))
+  geometry.setAttribute('normal', new BufferAttribute(buffers.normals, 3))
   geometry.setAttribute('uv', new BufferAttribute(buffers.uvs, 2))
   geometry.setIndex(new BufferAttribute(buffers.indices, 1))
   const span = heightSpan(field)
@@ -65,17 +71,12 @@ export function createTerrainGeometry(field: TerrainField, holes: Ring[] = []): 
   // A separate geometry, not extra vertices on the surface: the surface's dirty
   // range is a row span over a `cols * rows` layout, and appending a perimeter ring
   // to it would break that indexing for a saving of one draw call.
-  const skirtBuffers = buildTerrainSkirt(field)
+  const skirtBuffers = buildTerrainSkirt(field, ring)
   const skirtGeometry = new BufferGeometry()
-  skirtGeometry.setAttribute(
-    'position',
-    new BufferAttribute(skirtBuffers.positions, 3).setUsage(DynamicDrawUsage),
-  )
-  skirtGeometry.setAttribute(
-    'normal',
-    new BufferAttribute(skirtBuffers.normals, 3).setUsage(DynamicDrawUsage),
-  )
+  skirtGeometry.setAttribute('position', new BufferAttribute(skirtBuffers.positions, 3))
+  skirtGeometry.setAttribute('normal', new BufferAttribute(skirtBuffers.normals, 3))
   skirtGeometry.setIndex(new BufferAttribute(skirtBuffers.indices, 1))
+  if (skirtBuffers.ring) skirtGeometry.userData.ring = skirtBuffers.ring
   setSkirtBounds(skirtGeometry, field, span)
 
   return {
@@ -105,6 +106,7 @@ export function applyTerrainPatch(
   updateTerrainMesh(field, target.buffers, patch)
   if (target.holeBoundary) updateTerrainHoleBoundary(target.holeBoundary, target.buffers)
   if (
+    target.skirt.buffers.ring ||
     patch.col0 <= 0 ||
     patch.row0 <= 0 ||
     patch.col0 + patch.cols >= field.cols ||
@@ -190,13 +192,26 @@ function setSkirtBounds(
   field: TerrainField,
   { minY, maxY }: { minY: number; maxY: number },
 ): void {
-  const low = Math.min(minY, HORIZON_PLANE_Y) - 1
+  const low = Math.min(minY, HORIZON_PLANE_Y) - SKIRT_DROP
   const high = Math.max(maxY, HORIZON_PLANE_Y)
 
-  const minX = field.origin[0]
-  const minZ = field.origin[1]
-  const maxX = minX + (field.cols - 1) * field.spacing
-  const maxZ = minZ + (field.rows - 1) * field.spacing
+  let minX = field.origin[0]
+  let minZ = field.origin[1]
+  let maxX = minX + (field.cols - 1) * field.spacing
+  let maxZ = minZ + (field.rows - 1) * field.spacing
+  const ring = (geometry.userData as { ring?: Float32Array }).ring
+  if (ring && ring.length >= 6) {
+    minX = maxX = ring[0] ?? 0
+    minZ = maxZ = ring[1] ?? 0
+    for (let i = 2; i < ring.length; i += 2) {
+      const x = ring[i] ?? 0
+      const z = ring[i + 1] ?? 0
+      minX = Math.min(minX, x)
+      maxX = Math.max(maxX, x)
+      minZ = Math.min(minZ, z)
+      maxZ = Math.max(maxZ, z)
+    }
+  }
 
   geometry.boundingSphere ??= new Sphere()
   const sphere = geometry.boundingSphere

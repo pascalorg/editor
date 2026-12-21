@@ -1,101 +1,80 @@
 import {
   type AnyNode,
-  getEffectiveRoofSurfaceMaterial,
-  parseMaterialRef,
+  findLevelBelowId,
+  getAuthoredLevelElevations,
   type RoofNode,
-  type RoofSegmentNode,
   type SceneMaterial,
   type SceneMaterialId,
-  wallAssemblyFinishRef,
+  useNodesOfKind,
+  type WallNode,
 } from '@pascal-app/core'
 import type * as THREE from 'three'
-import {
-  type ColorPreset,
-  createMaterial,
-  createSurfaceRoleMaterial,
-  type RenderShading,
-  resolveMaterialRef,
-  resolveSlotDefaultMaterial,
-} from '../../lib/materials'
+import type { ColorPreset, RenderShading } from '../../lib/materials'
+import { materialForGeometrySlot } from '../../lib/plain-geometry'
+import { roofMaterialSlots } from './roof-slot-descriptors'
+import { type LevelWallRefs, wallRefs } from './roof-wall-materials'
+
+export { levelWallCladdingRef, levelWallFaceRef } from './roof-wall-materials'
 
 type SceneMaterials = Record<SceneMaterialId, SceneMaterial> | undefined
 
-// Declared catalog defaults for an unpainted roof, per the 4-slot layout
-// (0 wall/trim · 1 deck · 2 interior soffit · 3 shingle top). The wall/trim
-// band mirrors the wall kind's default (WALL_SLOT_DEFAULT = concrete-drywall)
-// so a roof reads as continuous with the walls below it.
-const ROOF_DEFAULT_REFS: [string, string, string, string] = [
-  'library:concrete-drywall',
-  'library:preset-softwhite',
-  'library:preset-softwhite',
-  'library:roof-terracottatiles',
+/**
+ * One material per roof mesh slot (`roof-material-slots.ts`): 0 wall / trim
+ * (the edge role), 1 deck, 2 interior, 3 shingle top, 4 the heel band, 5 and
+ * 6 the gable ends — the merged shell's gables are the edge role's.
+ */
+export type RoofMaterialArray = [
+  THREE.Material,
+  THREE.Material,
+  THREE.Material,
+  THREE.Material,
+  THREE.Material,
+  THREE.Material,
+  THREE.Material,
 ]
 
-export type RoofMaterialArray = [THREE.Material, THREE.Material, THREE.Material, THREE.Material]
+const EMPTY_WALL_REFS: LevelWallRefs = { cladding: null, face: null }
+const wallRefsByKind = new WeakMap<readonly AnyNode[], Map<string | null, LevelWallRefs>>()
+const levelStacks = new WeakMap<
+  readonly AnyNode[],
+  WeakMap<readonly AnyNode[], ReturnType<typeof getAuthoredLevelElevations>>
+>()
 
-const roofMaterialArrayCache = new Map<string, RoofMaterialArray>()
-
-function getSurfaceMaterialSignature(
-  spec: ReturnType<typeof getEffectiveRoofSurfaceMaterial>,
-  sceneMaterials: SceneMaterials,
-): string {
-  const ref = parseMaterialRef(spec.materialPreset)
-  return JSON.stringify({
-    material: spec.material ?? null,
-    materialPreset: spec.materialPreset ?? null,
-    sceneMaterial:
-      ref?.kind === 'scene'
-        ? (sceneMaterials?.[ref.id as SceneMaterialId]?.material ?? null)
-        : null,
-  })
-}
-
-function createResolvedMaterial(
-  material: RoofNode['material'] | RoofSegmentNode['material'] | undefined,
-  materialPreset: string | undefined,
-  sceneMaterials: SceneMaterials,
-  shading: RenderShading,
-): THREE.Material | null {
-  // An unknown or dangling ref resolves to nothing: fall through to the
-  // colour, then the slot default, as the segment renderer does.
-  const preset = resolveMaterialRef(materialPreset, sceneMaterials, shading)
-  if (preset) return preset
-
-  if (material) {
-    return createMaterial(material, shading)
-  }
-
-  return null
-}
-
-/**
- * The cladding the walls under a roof declare through their ASSEMBLIES
- * (`wall.assembly.exterior.finish` → catalog ref), so the roof's gable band —
- * the triangle of wall above the plate that the roof kind builds — is skinned
- * like the walls it sits on instead of the bare drywall default. The most
- * common ref among the level's walls wins; null when none declares one.
- */
-export function levelWallCladdingRef(
-  nodes: Readonly<Record<string, AnyNode | undefined>>,
-  roof: Pick<RoofNode, 'parentId'>,
-): string | null {
-  const levelId = roof.parentId
-  if (!levelId) return null
-  const counts = new Map<string, number>()
-  for (const node of Object.values(nodes)) {
-    if (node?.type !== 'wall' || node.parentId !== levelId) continue
-    const ref = wallAssemblyFinishRef(node)
-    if (ref) counts.set(ref, (counts.get(ref) ?? 0) + 1)
-  }
-  let best: string | null = null
-  let bestCount = 0
-  for (const [ref, count] of counts) {
-    if (count > bestCount) {
-      best = ref
-      bestCount = count
+/** Shared by every roof and segment; unrelated edits never rescan the walls. */
+export function useLevelWallRefs(levelId: string | null | undefined): LevelWallRefs {
+  const walls = useNodesOfKind('wall')
+  const levels = useNodesOfKind('level')
+  // Legacy scenes can express level ownership through building.children alone.
+  const buildings = useNodesOfKind('building')
+  let refs = wallRefsByKind.get(walls)
+  if (!refs) {
+    const groups = new Map<string | null, WallNode[]>()
+    for (const node of walls) {
+      if (node.type !== 'wall') continue
+      const group = groups.get(node.parentId) ?? []
+      group.push(node)
+      groups.set(node.parentId, group)
     }
+    refs = new Map([...groups].map(([id, group]) => [id, wallRefs(group)]))
+    wallRefsByKind.set(walls, refs)
   }
-  return best
+  if (!levelId) return EMPTY_WALL_REFS
+  const own = refs.get(levelId)
+  if (own) return own
+  let byBuilding = levelStacks.get(levels)
+  if (!byBuilding) {
+    byBuilding = new WeakMap()
+    levelStacks.set(levels, byBuilding)
+  }
+  let elevations = byBuilding.get(buildings)
+  if (!elevations) {
+    elevations = getAuthoredLevelElevations(
+      Object.fromEntries([...levels, ...buildings].map((node) => [node.id, node])),
+    )
+    byBuilding.set(buildings, elevations)
+  }
+  const below = findLevelBelowId(levelId, elevations)
+  return refs.get(below) ?? EMPTY_WALL_REFS
 }
 
 export function getRoofMaterialArray(
@@ -107,77 +86,16 @@ export function getRoofMaterialArray(
   /** Catalog ref for the gable/trim band when unpainted — see `levelWallCladdingRef`. */
   wallCladdingRef: string | null = null,
   sceneMaterials?: SceneMaterials,
+  /** Catalog ref for the heel band when unpainted — see `levelWallFaceRef`. */
+  wallFaceRef: string | null = null,
 ): RoofMaterialArray | null {
-  const top = getEffectiveRoofSurfaceMaterial(node, 'top')
-  const edge = getEffectiveRoofSurfaceMaterial(node, 'edge')
-  const wall = getEffectiveRoofSurfaceMaterial(node, 'wall')
-
-  const cacheKey = JSON.stringify({
-    shading,
-    textures,
-    colorPreset,
-    sceneTheme,
-    wallCladdingRef,
-    top: getSurfaceMaterialSignature(top, sceneMaterials),
-    edge: getSurfaceMaterialSignature(edge, sceneMaterials),
-    wall: getSurfaceMaterialSignature(wall, sceneMaterials),
-  })
-
-  const cached = roofMaterialArrayCache.get(cacheKey)
-  if (cached) return cached
-
-  // Themed role colours: roof top/edge use the 'roof' role, the soffit/underside
-  // uses 'ceiling'. These also fill any untextured slot so an untextured roof is
-  // theme-coloured regardless of the textures toggle (no more white default).
-  const roofMaterial = createSurfaceRoleMaterial('roof', colorPreset, undefined, sceneTheme)
-  const ceilingMaterial = createSurfaceRoleMaterial('ceiling', colorPreset, undefined, sceneTheme)
-  const roleArray: RoofMaterialArray = [
-    roofMaterial,
-    ceilingMaterial,
-    ceilingMaterial,
-    roofMaterial,
-  ]
-
-  // Textures-off (monochrome) is the guaranteed escape hatch: themed role
-  // colours, no catalog finishes.
-  if (!textures) {
-    roofMaterialArrayCache.set(cacheKey, roleArray)
-    return roleArray
-  }
-
-  // Textures-on default appearance: catalog finishes per slot (terracotta
-  // shingle, soft-white deck/soffit, wall-coloured trim). Used both when the
-  // roof is unpainted and to fill any individual unpainted slot below.
-  const defaultArray: RoofMaterialArray = [
-    resolveSlotDefaultMaterial(wallCladdingRef ?? ROOF_DEFAULT_REFS[0], shading),
-    resolveSlotDefaultMaterial(ROOF_DEFAULT_REFS[1], shading),
-    resolveSlotDefaultMaterial(ROOF_DEFAULT_REFS[2], shading),
-    resolveSlotDefaultMaterial(ROOF_DEFAULT_REFS[3], shading),
-  ]
-
-  const resolve = (spec: typeof top) =>
-    createResolvedMaterial(spec.material, spec.materialPreset, sceneMaterials, shading)
-  const topMaterial = resolve(top)
-  const edgeMaterial = resolve(edge)
-  const wallMaterial = resolve(wall)
-
-  if (!(topMaterial || edgeMaterial || wallMaterial)) {
-    roofMaterialArrayCache.set(cacheKey, defaultArray)
-    return defaultArray
-  }
-
-  // Each slot resolves to its own role only, then the declared default — never
-  // another role. Cross-role fallback here used to splatter a single painted
-  // surface (e.g. the edge) across the shingle and soffit slots. The legacy
-  // catch-all still fills every role because `getEffectiveRoofSurfaceMaterial`
-  // returns it for top/edge/wall alike.
-  const materialArray: RoofMaterialArray = [
-    edgeMaterial ?? defaultArray[0],
-    wallMaterial ?? defaultArray[1],
-    wallMaterial ?? defaultArray[2],
-    topMaterial ?? defaultArray[3],
-  ]
-
-  roofMaterialArrayCache.set(cacheKey, materialArray)
-  return materialArray
+  return roofMaterialSlots(node, undefined, wallCladdingRef, wallFaceRef).map((slot) =>
+    materialForGeometrySlot(slot, 'front', {
+      materials: sceneMaterials,
+      shading,
+      textures,
+      colorPreset,
+      sceneTheme,
+    }),
+  ) as RoofMaterialArray
 }

@@ -1,6 +1,7 @@
 'use client'
 
 import { type Cursor, emitter, sceneRegistry } from '@pascal-app/core'
+import { markPureRaycast } from '@pascal-app/viewer'
 import type { ThreeEvent } from '@react-three/fiber'
 import { type ReactNode, useEffect, useMemo, useRef } from 'react'
 import {
@@ -38,6 +39,7 @@ export function hitAreaRaycast(this: Mesh, raycaster: Raycaster, intersects: Int
   if (useEditor.getState().placementDragMode) return
   Mesh.prototype.raycast.call(this, raycaster, intersects)
 }
+markPureRaycast(hitAreaRaycast)
 
 export const ARROW_SCALE = 0.65
 export const ARROW_COLOR = '#8381ed'
@@ -108,6 +110,7 @@ export type HandleArrowProps = {
   hover: boolean
   cursor: Cursor
   onHoverChange: (hovered: boolean) => void
+  onDoubleClick?: (event: ThreeEvent<MouseEvent>) => void
   onPointerDown: PointerHandler
   activeCursor?: Cursor
   children?: ReactNode
@@ -486,12 +489,14 @@ export function InvisibleHandleHitArea({
   geometry,
   material,
   onPointerDown,
+  onDoubleClick,
   onPointerEnter,
   onPointerLeave,
   scale,
 }: {
   geometry: BufferGeometry
   material: MeshBasicNodeMaterial
+  onDoubleClick?: (event: ThreeEvent<MouseEvent>) => void
   onPointerDown: PointerHandler
   onPointerEnter: PointerHandler
   onPointerLeave: PointerHandler
@@ -568,6 +573,7 @@ export function InvisibleHandleHitArea({
       layers={EDITOR_LAYER}
       material={material}
       onPointerDown={handlePointerDown}
+      onDoubleClick={onDoubleClick}
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
       {...({ pointerEventsOrder: HIT_AREA_POINTER_EVENTS_ORDER } as Record<string, unknown>)}
@@ -634,6 +640,7 @@ export function HandleArrow({
   indicatorRotation,
   onHoverChange,
   onPointerDown,
+  onDoubleClick,
   onPointerEnter,
   onPointerLeave,
   thin = false,
@@ -694,6 +701,7 @@ export function HandleArrow({
           geometry={hitGeometry}
           material={hitMaterial}
           onPointerDown={onPointerDown}
+          onDoubleClick={onDoubleClick}
           onPointerEnter={handleEnter}
           onPointerLeave={handleLeave}
           scale={hitScale}

@@ -2,6 +2,11 @@
 
 import {
   type AnyNode,
+  buildMeasurementAngleArcPoints,
+  formatAngleRadians,
+  formatAreaLabel,
+  formatLinearMeasurement,
+  formatVolumeLabel,
   type MeasurementNode,
   type MeasurementPoint,
   measurementAngle,
@@ -13,18 +18,16 @@ import {
   useLiveNodeOverrides,
   useRegistry,
   useScene,
+  useSceneNodeSelector,
 } from '@pascal-app/core'
 import {
-  buildMeasurementAngleArcPoints,
-  formatAngleRadians,
-  formatAreaLabel,
-  formatLinearMeasurement,
-  formatVolumeLabel,
   measurementPolygonLabelAnchor,
   measurementPresentationColor,
+  OVERLAY_LAYER,
   triangulateMeasurementPolygon,
-} from '@pascal-app/editor'
-import { OVERLAY_LAYER, useNodeEvents, useViewer } from '@pascal-app/viewer'
+  useNodeEvents,
+  useViewer,
+} from '@pascal-app/viewer'
 import { Html } from '@react-three/drei'
 import { useFrame } from '@react-three/fiber'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -346,14 +349,18 @@ export const MeasurementRenderer = ({ node }: { node: MeasurementNode }) => {
     effectiveNode.measurement,
     (id) => useScene.getState().nodes[id],
   )
-  useScene(useShallow((state) => dependencyIds.map((id) => state.nodes[id])))
+  useSceneNodeSelector(useShallow((nodes) => dependencyIds.map((id) => nodes[id])))
   useLiveNodeOverrides(useShallow((state) => dependencyIds.map((id) => state.overrides.get(id))))
-  const resolved = resolveMeasurementNode(effectiveNode, (id) => {
-    const referencedNode = useScene.getState().nodes[id]
-    if (!referencedNode) return undefined
-    const liveOverride = useLiveNodeOverrides.getState().overrides.get(id)
-    return liveOverride ? ({ ...referencedNode, ...liveOverride } as AnyNode) : referencedNode
-  })
+  const resolved = resolveMeasurementNode(
+    effectiveNode,
+    (id) => {
+      const referencedNode = useScene.getState().nodes[id]
+      if (!referencedNode) return undefined
+      const liveOverride = useLiveNodeOverrides.getState().overrides.get(id)
+      return liveOverride ? ({ ...referencedNode, ...liveOverride } as AnyNode) : referencedNode
+    },
+    useScene.getState().nodes,
+  )
   const data = buildRenderData(resolved.payload)
   const label = useMemo(() => {
     const value = formatMeasurement(resolved.payload, unit, metricNotation)

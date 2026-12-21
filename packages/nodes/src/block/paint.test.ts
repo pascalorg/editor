@@ -1,5 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { BlockNode, generateSceneMaterialId, toSceneMaterialRef, useScene } from '@pascal-app/core'
+import {
+  BlockNode,
+  generateSceneMaterialId,
+  SceneMaterial,
+  toSceneMaterialRef,
+  useScene,
+} from '@pascal-app/core'
+import { disposeObject3DResources, hideFromScene } from '@pascal-app/viewer'
+import { type Mesh, Ray, Vector3 } from 'three'
+import { isSlotPaintPreviewActive } from '../shared/slot-paint'
+import { buildBlockGeometry } from './geometry'
 import { blockPaint } from './paint'
 
 describe('block slot paint', () => {
@@ -19,6 +29,26 @@ describe('block slot paint', () => {
   afterEach(() => {
     useScene.setState({ nodes: {}, materials: {}, dirtyNodes: new Set(), readOnly: false })
     useScene.temporal.getState().clear()
+  })
+
+  test("reads a slot's shared finish from the palette it is handed, not the editor's", () => {
+    const handed = SceneMaterial.parse({
+      id: 'mat_block_handed',
+      name: 'Handed',
+      material: { properties: { color: '#ff0000' } },
+    })
+    useScene.setState({
+      materials: { [handed.id]: { ...handed, material: { properties: { color: '#0000ff' } } } },
+    })
+    const painted = { ...node, slots: { body: toSceneMaterialRef(handed.id) } } as BlockNode
+    expect(
+      blockPaint.getEffectiveMaterial?.({
+        node: painted,
+        role: 'body',
+        nodes: { [painted.id]: painted },
+        materials: { [handed.id]: handed },
+      })?.material?.properties?.color,
+    ).toBe('#ff0000')
   })
 
   test('paints the Body slot across the untouched mesh', () => {
@@ -189,5 +219,42 @@ describe('block slot paint', () => {
     if (erased?.type !== 'block') return
     expect(erased.topology.faces.find((face) => face.id === 'f-top')?.materialSlot).toBe('accent')
     expect(erased.slots).toBeUndefined()
+  })
+
+  test('resolves role on batched block meshes moved off SCENE_LAYER', () => {
+    const group = buildBlockGeometry(node)
+    try {
+      const mesh = group.children[0] as Mesh
+      hideFromScene(mesh, 'batched')
+      const ray = new Ray(new Vector3(0, 10, 0), new Vector3(0, -1, 0))
+      expect(blockPaint.resolveRole({ node, hitObject: mesh, materialIndex: 0, ray })).toBe('body')
+    } finally {
+      disposeObject3DResources(group)
+    }
+  })
+
+  test('body hover preview covers unpainted fallback-slot meshes and marks the preview active', () => {
+    const faces = node.topology.faces.map((face) =>
+      face.id === 'f-top' ? { ...face, materialSlot: 'accent' } : face,
+    )
+    const target: BlockNode = { ...node, topology: { ...node.topology, faces } }
+    const group = buildBlockGeometry(target)
+    try {
+      group.traverse((obj) => Object.assign(obj.userData, { __fromGeometry: true }))
+      const meshes = ['body', 'accent'].map(
+        (slot) => group.children.find((c) => c.userData.slotId === slot) as Mesh,
+      )
+      const previous = meshes.map((mesh) => mesh.material)
+      const material = { preset: 'custom' as const, properties: { color: '#c2410c' } }
+      const preview = { node: target, role: 'body', material, materialPreset: undefined }
+      const restore = blockPaint.applyPreview({ ...preview, root: group })!
+      expect(isSlotPaintPreviewActive(target.id)).toBe(true)
+      for (const [i, mesh] of meshes.entries()) expect(mesh.material).not.toBe(previous[i])
+      restore()
+      expect(isSlotPaintPreviewActive(target.id)).toBe(false)
+      for (const [i, mesh] of meshes.entries()) expect(mesh.material).toBe(previous[i])
+    } finally {
+      disposeObject3DResources(group)
+    }
   })
 })

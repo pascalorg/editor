@@ -7,6 +7,7 @@ import {
   type Cursor,
   type DuctFittingNode,
   DuctSegmentNode,
+  findLevelAncestorId,
   nodeRegistry,
   type PortConnectivity,
   pauseSceneHistory,
@@ -15,16 +16,21 @@ import {
   sceneRegistry,
   useLiveNodeOverrides,
   useScene,
+  withPortTopologyLinks,
 } from '@pascal-app/core'
 import {
+  AXIS_MOVE_DRAG_LABEL,
   clearPlacementSurface,
   DimensionPill,
   isAngleSnapActive,
   isGridSnapActive,
+  PATH_POINT_DRAG_LABEL,
+  ROTATE_HANDLE_DRAG_LABEL,
   swallowNextClick,
   triggerSFX,
   useEditor,
 } from '@pascal-app/editor'
+import { collectScenePorts, findNearestPortXZ } from '@pascal-app/editor/distribution'
 import { useViewer } from '@pascal-app/viewer'
 import { Html } from '@react-three/drei'
 import { createPortal, type ThreeEvent, useFrame, useThree } from '@react-three/fiber'
@@ -54,18 +60,18 @@ import {
   type FittingEndpoint,
   planFittingEndpointReaim,
 } from '../shared/fitting-endpoint-reaim'
+import { useHandleDragScope } from '../shared/handle-drag-scope'
+import { endpointLinkUpdates } from '../shared/linked-port'
 import { DuctSegmentGhost, FittingGhost } from '../shared/mep-ghost'
-import { collectScenePorts, DUCT_PORT_SYSTEMS, findNearestPortXZ } from '../shared/ports'
+import { hideNodeForPreview } from '../shared/node-batch/release'
+import { DUCT_PORT_SYSTEMS } from '../shared/port-systems'
 import { planRunTranslationOffsets } from '../shared/run-translation-offset'
 import { ContinuePlusHandle, HandleCube, MoveChevron, RotateArc } from '../shared/selection-handles'
 import { planVerticalOffsets, type VerticalOffsetResult } from '../shared/vertical-offset'
 import { refreshWallRunAttachment } from '../shared/wall-run-move'
-import {
-  activateDuctContinuation,
-  type DuctEndpoint,
-  ductContinuationHandlePlan,
-} from './continuation'
-import { INCHES_TO_METERS } from './geometry'
+import { activateDuctContinuation } from './continuation'
+import { type DuctEndpoint, ductContinuationHandlePlan } from './continuation-handle'
+import { INCHES_TO_METERS } from './profile'
 
 /** Port-snap radius for dragged run endpoints (meters, XZ). */
 const PORT_SNAP_RADIUS_M = 0.4
@@ -230,6 +236,7 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
   })
   const unit = useViewer((s) => s.unit)
   const [draggingIndex, setDraggingIndex] = useState<number | null>(null)
+  const claimHandleDrag = useHandleDragScope()
   const [rolling, setRolling] = useState(false)
   const [runMoving, setRunMoving] = useState(false)
   // Auto-routed offset preview shown while the run-center cube's ±Y arrows
@@ -276,6 +283,7 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
     // final commit must omit elbow / connectivity updates. Tracked live so
     // `onUp` knows what the last frame did.
     detached: boolean
+    snapTarget?: { nodeId: AnyNodeId; id: string }
   } | null>(null)
 
   const makeRay = (clientX: number, clientY: number) => {
@@ -445,9 +453,11 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
       ])
     }
     const path = drag.initialPath.map((p, i) => (i === drag.index ? next : p)) as Point[]
+    const followers = detached ? [] : connectivityUpdatesForPath(drag.connectivity, path)
+    if (!followers) return null
     const updates = [
       { id: duct.id as AnyNodeId, data: { path, wallAttachment: attachmentFor(path) } },
-      ...(detached ? [] : connectivityUpdatesForPath(drag.connectivity, path)),
+      ...followers,
     ]
     return detached ? updates : withEndCapFollow(path, updates)
   }
@@ -462,15 +472,18 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
 
   // Follow-updates for fittings / ducts mated to this run's endpoints, given
   // the run's live path. Endpoints whose position didn't change resolve to a
-  // zero delta, so only the dragged endpoint's partner actually moves.
+  // zero delta, so only the dragged endpoint's partner actually moves. Null
+  // when the mated joints cannot follow the path.
   const connectivityUpdatesForPath = (
     connectivity: PortConnectivity | null,
     path: Point[],
-  ): { id: AnyNodeId; data: Partial<AnyNode> }[] => {
+  ): { id: AnyNodeId; data: Partial<AnyNode> }[] | null => {
     if (!connectivity) return []
     const preview = { ...(duct as Record<string, unknown>), path } as AnyNode
-    return resolveConnectivityUpdates(connectivity, preview).filter(
-      (u) => useScene.getState().nodes[u.id],
+    return (
+      resolveConnectivityUpdates(connectivity, preview)?.filter(
+        (u) => useScene.getState().nodes[u.id],
+      ) ?? null
     )
   }
 
@@ -487,10 +500,18 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
     const livePreviewIds = new Set<AnyNodeId>()
     const publishLivePreview = (updates: { id: AnyNodeId; data: Partial<AnyNode> }[]) => {
       const scene = useScene.getState()
+      const overrides = useLiveNodeOverrides.getState()
       const entries = updates
         .filter((update) => scene.nodes[update.id])
         .map((update) => [update.id, update.data as Record<string, unknown>] as const)
-      useLiveNodeOverrides.getState().setMany(entries)
+      const previewed = new Set(entries.map(([id]) => id))
+      for (const id of livePreviewIds) {
+        if (previewed.has(id)) continue
+        overrides.clear(id)
+        if (scene.nodes[id]) scene.markDirty(id)
+        livePreviewIds.delete(id)
+      }
+      overrides.setMany(entries)
       for (const [id] of entries) {
         livePreviewIds.add(id)
         scene.markDirty(id)
@@ -507,6 +528,10 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
     useViewer.getState().setInputDragging(true)
     document.body.style.cursor = kind.axis === 'y' ? 'ns-resize' : 'grabbing'
     setDraggingIndex(index)
+    const releaseScope = claimHandleDrag(duct.id, PATH_POINT_DRAG_LABEL, () => {
+      swallowNextClick()
+      finish(false)
+    })
 
     const isEndpoint = index === 0 || index === initialPath.length - 1
 
@@ -532,7 +557,13 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
     // branch collar (run legs fixed, branch lean adapts), the fitting swings
     // to follow the drag. Detected once against a drag-start snapshot.
     const fittingEndpoint: FittingEndpoint | null = isEndpoint
-      ? detectFittingEndpoint('duct-segment', initialPath, index, useScene.getState().nodes)
+      ? detectFittingEndpoint(
+          'duct-segment',
+          initialPath,
+          index,
+          useScene.getState().nodes,
+          duct.id,
+        )
       : null
     const partnerId = fittingEndpoint?.fitting.metadata?.altJoint
       ? ((fittingEndpoint.fitting.metadata.partnerIds as string[] | undefined)?.find(
@@ -540,6 +571,13 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
         ) as AnyNodeId | undefined)
       : undefined
     const partner = partnerId ? useScene.getState().nodes[partnerId] : undefined
+    const snapPorts = collectScenePorts({
+      excludeNodeId: duct.id,
+      levelId: (findLevelAncestorId(duct.id, useScene.getState().nodes) ?? undefined) as
+        | AnyNodeId
+        | undefined,
+      systems: DUCT_PORT_SYSTEMS,
+    })
     const onMove = (event: PointerEvent) => {
       const drag = dragRef.current
       if (!drag) return
@@ -590,21 +628,18 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
         }
       }
       if (!next) return
+      drag.snapTarget = undefined
       // Port re-mate for any endpoint arrow — the along-/across-run drags AND
       // the length-preserving swings all snap onto a nearby typed port so a
       // loose run can be mated onto a fitting after the fact (the swing's fixed
       // radius yields to the port). Stays available while detaching or
       // free-dragging; suppressed only while a fitting is actively re-aiming.
       if (isEndpoint && (detached || !drag.fittingEndpoint)) {
-        const port = findNearestPortXZ(
-          [next[0], next[1], next[2]],
-          collectScenePorts({
-            excludeNodeId: duct.id,
-            systems: DUCT_PORT_SYSTEMS,
-          }),
-          PORT_SNAP_RADIUS_M,
-        )
-        if (port) next = [port.position[0], port.position[1], port.position[2]]
+        const port = findNearestPortXZ([next[0], next[1], next[2]], snapPorts, PORT_SNAP_RADIUS_M)
+        if (port) {
+          next = [port.position[0], port.position[1], port.position[2]]
+          drag.snapTarget = port
+        }
       }
       if (next[0] === drag.current[0] && next[1] === drag.current[1] && next[2] === drag.current[2])
         return
@@ -619,15 +654,9 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
       publishLivePreview(batch)
     }
 
-    const onUp = () => {
+    const finish = (commit: boolean) => {
       const drag = dragRef.current
       if (!drag) return
-      // Swallow the trailing synthetic click so it doesn't reach the
-      // background-click deselect handler — `cleanup()` drops `inputDragging`
-      // synchronously here, so without this the click that fires after
-      // pointerup would land with the drag gate already down and clear the
-      // selection. Mirrors `useHandleDrag`'s onUp.
-      swallowNextClick()
       drag.cleanup()
       dragRef.current = null
       setDraggingIndex(null)
@@ -638,7 +667,7 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
       // detached — just the duct path).
       const detached = drag.detached
       const moved = drag.current.some((v, axis) => v !== drag.initialPath[drag.index]![axis])
-      const finalBatch = buildDragBatch(drag, drag.current, detached)
+      const finalBatch = commit ? buildDragBatch(drag, drag.current, detached) : null
       resumeSceneHistory(useScene)
       if (moved && finalBatch) {
         // A manual corner edit invalidates any stored auto-offset base (the
@@ -655,14 +684,38 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
               }
             : u,
         )
-        useScene.getState().updateNodes(finalWithTagStrip)
+        useScene
+          .getState()
+          .updateNodes(
+            endpointLinkUpdates(
+              useScene.getState().nodes,
+              finalWithTagStrip,
+              duct.id,
+              drag.index === 0 ? 'start' : 'end',
+              detached,
+              drag.snapTarget,
+            ),
+          )
       }
     }
+
+    const onUp = () => {
+      if (!dragRef.current) return
+      // Swallow the trailing synthetic click so it doesn't reach the
+      // background-click deselect handler — `cleanup()` drops `inputDragging`
+      // synchronously here, so without this the click that fires after
+      // pointerup would land with the drag gate already down and clear the
+      // selection. Mirrors `useHandleDrag`'s onUp.
+      swallowNextClick()
+      finish(true)
+    }
+    const onCancel = () => finish(false)
 
     const cleanup = () => {
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
-      window.removeEventListener('pointercancel', onUp)
+      window.removeEventListener('pointercancel', onCancel)
+      releaseScope()
       useViewer.getState().setInputDragging(false)
       document.body.style.cursor = ''
     }
@@ -682,7 +735,7 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
     }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
-    window.addEventListener('pointercancel', onUp)
+    window.addEventListener('pointercancel', onCancel)
   }
 
   // Roll: spin the rect / oval cross-section about the run (length) axis. The
@@ -722,6 +775,10 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
     useViewer.getState().setInputDragging(true)
     document.body.style.cursor = 'grabbing'
     setRolling(true)
+    const releaseScope = claimHandleDrag(duct.id, ROTATE_HANDLE_DRAG_LABEL, () => {
+      swallowNextClick()
+      finish(false)
+    })
     let current = startRoll
     let lastStep = Number.NaN
 
@@ -729,14 +786,15 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
       if (startBearing === null) return
       const b = bearing(event.clientX, event.clientY)
       if (b === null) return
-      // Snap the roll to 45° steps only in the active angle mode.
+      // Snap the roll to 45° steps only in the active angle mode; held Alt rolls freely.
       const raw = b - startBearing
-      const delta = isAngleSnapActive() ? Math.round(raw / ROLL_STEP_RAD) * ROLL_STEP_RAD : raw
+      const snapped = !event.altKey && isAngleSnapActive()
+      const delta = snapped ? Math.round(raw / ROLL_STEP_RAD) * ROLL_STEP_RAD : raw
       const next = startRoll + delta
       if (next === current) return
       current = next
       // Tick the rotate SFX each time a fresh snapped step is crossed.
-      if (isAngleSnapActive()) {
+      if (snapped) {
         const step = Math.round(raw / ROLL_STEP_RAD)
         if (step !== lastStep) {
           lastStep = step
@@ -747,11 +805,11 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
       useScene.getState().markDirty(duct.id)
     }
 
-    const onUp = () => {
-      swallowNextClick()
+    const finish = (commit: boolean) => {
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
-      window.removeEventListener('pointercancel', onUp)
+      window.removeEventListener('pointercancel', onCancel)
+      releaseScope()
       useViewer.getState().setInputDragging(false)
       clearPlacementSurface()
       document.body.style.cursor = ''
@@ -759,7 +817,7 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
       useLiveNodeOverrides.getState().clear(duct.id)
       useScene.getState().markDirty(duct.id)
       resumeSceneHistory(useScene)
-      if (current !== startRoll) {
+      if (commit && current !== startRoll) {
         useScene.getState().updateNode(duct.id, {
           roll: current,
           ...(readAutoOffsetTag(duct) ? { metadata: withoutAutoOffsetTag(duct.metadata) } : {}),
@@ -767,9 +825,15 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
       }
     }
 
+    const onUp = () => {
+      swallowNextClick()
+      finish(true)
+    }
+    const onCancel = () => finish(false)
+
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
-    window.addEventListener('pointercancel', onUp)
+    window.addEventListener('pointercancel', onCancel)
   }
 
   // Move the WHOLE run, locked to one direction: the vertical world axis, or a
@@ -810,7 +874,7 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
     ) ?? initialPath) as Point[]
     const baseDy = tag?.dy ?? 0
     const mintedIds = (tag?.minted ?? []) as AnyNodeId[]
-    const previewHiddenIds = new Set<AnyNodeId>()
+    const previewHidden = new Map<AnyNodeId, () => void>()
 
     pauseSceneHistory(useScene)
 
@@ -851,16 +915,14 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
     }
     const setPreviewHidden = (ids: readonly AnyNodeId[]) => {
       const next = new Set(ids)
-      for (const id of previewHiddenIds) {
+      for (const [id, restore] of previewHidden) {
         if (next.has(id)) continue
-        const object = sceneRegistry.nodes.get(id)
-        if (object) object.visible = true
-        previewHiddenIds.delete(id)
+        restore()
+        previewHidden.delete(id)
       }
       for (const id of next) {
-        const object = sceneRegistry.nodes.get(id)
-        if (object) object.visible = false
-        previewHiddenIds.add(id)
+        if (previewHidden.has(id)) continue
+        previewHidden.set(id, hideNodeForPreview(id))
       }
     }
 
@@ -903,10 +965,14 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
     useViewer.getState().setInputDragging(true)
     document.body.style.cursor = kind.axis === 'y' ? 'ns-resize' : 'grabbing'
     setRunMoving(true)
+    const releaseScope = claimHandleDrag(duct.id, AXIS_MOVE_DRAG_LABEL, () => {
+      swallowNextClick()
+      finish(false)
+    })
     let delta = 0
     // Last frame's offset outcome (vertical move only): a valid plan to mint on
     // release, an invalid marker (preview-only, snap back), or null for a plain
-    // translate. `onUp` reads it to decide create vs. translate vs. nothing.
+    // translate. `finish` reads it to decide create vs. translate vs. nothing.
     let offsetResult: VerticalOffsetResult = null
 
     // Shift the LOGICAL L: vertical adds the carried `baseDy` plus this drag's
@@ -923,10 +989,10 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
         }
         return next
       })
-    const batchFor = (path: Point[]): { id: AnyNodeId; data: Partial<AnyNode> }[] => [
-      { id: duct.id as AnyNodeId, data: { path } },
-      ...connectivityUpdatesForPath(connectivity, path),
-    ]
+    const batchFor = (path: Point[]): { id: AnyNodeId; data: Partial<AnyNode> }[] | null => {
+      const followers = connectivityUpdatesForPath(connectivity, path)
+      return followers && [{ id: duct.id as AnyNodeId, data: { path } }, ...followers]
+    }
 
     // Patches restoring every connected partner to its post-rewind (logical-L)
     // pose — runs by path, fittings by position (+ a re-aimed elbow's rotation /
@@ -1027,18 +1093,16 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
       if (startSample === null) return
       const s = sample(event.clientX, event.clientY)
       if (s === null) return
-      const step = isGridSnapActive() ? useEditor.getState().gridSnapStep : 0
+      const step = !event.altKey && isGridSnapActive() ? useEditor.getState().gridSnapStep : 0
       const next = snap(s - startSample, step)
       if (next === delta) return
-      delta = next
-      if (step > 0) triggerSFX('sfx:grid-snap')
       const dyEff = baseDy + next
       // Vertical move: connected ends stay welded to their (stationary)
       // partner via an auto-routed elbow → riser → elbow offset, planned from
       // the LOGICAL L by the accumulated lift. The planner returns valid (offset
       // fits), invalid (connected but no clean offset at this height), or null
       // (no connections, or dyEff 0 → back at the L → plain translate).
-      offsetResult =
+      const result: VerticalOffsetResult =
         isVertical && dyEff !== 0
           ? planVerticalOffsets({
               duct: logicalDuct,
@@ -1049,6 +1113,19 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
               nodesById,
             })
           : null
+      const followUpdates =
+        result?.status === 'invalid'
+          ? []
+          : connectivityUpdatesForPath(
+              connectivity,
+              result?.status === 'valid' ? result.plan.followPath : shiftedPath(next),
+            )
+      // Joints that cannot follow hold the last shown frame, which is what
+      // release commits.
+      if (!followUpdates) return
+      delta = next
+      offsetResult = result
+      if (step > 0) triggerSFX('sfx:grid-snap')
       if (offsetResult?.status === 'valid') {
         applyLogicalBasePreview()
         // Lift the run to the offset path; trim run-offset partners back one
@@ -1060,7 +1137,6 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
         const scene = useScene.getState()
         const deletePreview = (plan.delete ?? []).filter((id) => scene.nodes[id])
         setPreviewHidden([...mintedIds, ...deletePreview])
-        const followUpdates = connectivityUpdatesForPath(connectivity, plan.followPath)
         const updates = [
           { id: duct.id as AnyNodeId, data: { path: plan.ductPath } },
           ...plan.updates.filter((u) => scene.nodes[u.id]),
@@ -1086,16 +1162,18 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
       } else {
         applyLogicalBasePreview()
         setVerticalGhost(null)
-        const updates = batchFor(shiftedPath(next))
-        publishLivePreview(updates)
+        publishLivePreview([
+          { id: duct.id as AnyNodeId, data: { path: shiftedPath(next) } },
+          ...followUpdates,
+        ])
       }
     }
 
-    const onUp = () => {
-      swallowNextClick()
+    const finish = (commit: boolean) => {
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
-      window.removeEventListener('pointercancel', onUp)
+      window.removeEventListener('pointercancel', onCancel)
+      releaseScope()
       useViewer.getState().setInputDragging(false)
       document.body.style.cursor = ''
       setRunMoving(false)
@@ -1103,7 +1181,7 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
       clearLivePreview()
       setPreviewHidden([])
       resumeSceneHistory(useScene)
-      if (delta === 0) return
+      if (!commit || delta === 0) return
       const dyEff = baseDy + delta
       const result = offsetResult
       // Invalid lift: nothing buildable at this height — keep the prior state
@@ -1127,6 +1205,7 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
           base,
         }
         const followUpdates = connectivityUpdatesForPath(connectivity, plan.followPath)
+        if (!followUpdates) return
         const updates = [
           {
             id: duct.id as AnyNodeId,
@@ -1140,14 +1219,16 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
           ...plan.updates.filter((u) => scene.nodes[u.id]),
           ...followUpdates,
         ]
-        scene.applyNodeChanges({
-          create: minted.map((node) => ({ node, parentId })),
-          delete: [
-            ...mintedIds.filter((id) => scene.nodes[id]),
-            ...(plan.delete ?? []).filter((id) => scene.nodes[id]),
-          ],
-          update: updates,
-        })
+        scene.applyNodeChanges(
+          withPortTopologyLinks(useScene.getState().nodes, {
+            create: minted.map((node) => ({ node, parentId })),
+            delete: [
+              ...mintedIds.filter((id) => scene.nodes[id]),
+              ...(plan.delete ?? []).filter((id) => scene.nodes[id]),
+            ],
+            update: updates,
+          }),
+        )
         ensureSceneObjectsVisible([
           ...minted.map((node) => node.id as AnyNodeId),
           ...updates.map((update) => update.id),
@@ -1168,10 +1249,12 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
             .filter((b) => b.id !== (duct.id as AnyNodeId) && scene.nodes[b.id])
             .map((b) => ({ id: b.id, data: b.data as Partial<AnyNode> })),
         ]
-        scene.applyNodeChanges({
-          delete: mintedIds.filter((id) => scene.nodes[id]),
-          update: updates,
-        })
+        scene.applyNodeChanges(
+          withPortTopologyLinks(useScene.getState().nodes, {
+            delete: mintedIds.filter((id) => scene.nodes[id]),
+            update: updates,
+          }),
+        )
         ensureSceneObjectsVisible(updates.map((update) => update.id))
       } else {
         // Plain translate, or a horizontal connected slide that can be
@@ -1197,13 +1280,15 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
             },
             ...translationPlan.updates,
           ]
-          scene.applyNodeChanges({
-            create: created.map((node) => ({
-              node: node as AnyNode,
-              parentId,
-            })),
-            update: updates,
-          })
+          scene.applyNodeChanges(
+            withPortTopologyLinks(useScene.getState().nodes, {
+              create: created.map((node) => ({
+                node: node as AnyNode,
+                parentId,
+              })),
+              update: updates,
+            }),
+          )
           ensureSceneObjectsVisible([
             ...created.map((node) => node.id as AnyNodeId),
             ...updates.map((update) => update.id),
@@ -1211,6 +1296,7 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
           return
         }
         const updates = batchFor(finalPath)
+        if (!updates) return
         if (isVertical && existingTag) {
           updates[0] = {
             ...updates[0]!,
@@ -1239,9 +1325,15 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
       }
     }
 
+    const onUp = () => {
+      swallowNextClick()
+      finish(true)
+    }
+    const onCancel = () => finish(false)
+
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
-    window.addEventListener('pointercancel', onUp)
+    window.addEventListener('pointercancel', onCancel)
   }
 
   const cornerArrows = useMemo(() => getCornerArrows(displayDuct), [displayDuct])

@@ -4,12 +4,18 @@ import {
   type AnyNode,
   type AnyNodeId,
   emitter,
+  formatLinearMeasurement,
   sceneRegistry,
   useScene,
   type WallFace,
   type WallNode,
 } from '@pascal-app/core'
-import { getSceneTheme, setSurfaceRaycastLayers, useViewer } from '@pascal-app/viewer'
+import {
+  getSceneTheme,
+  isTypingTarget,
+  setSurfaceRaycastLayers,
+  useViewer,
+} from '@pascal-app/viewer'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useRef } from 'react'
 import {
@@ -27,9 +33,13 @@ import {
 import { LineBasicNodeMaterial, MeshBasicNodeMaterial } from 'three/webgpu'
 import { markToolCancelConsumed } from '../../../hooks/use-keyboard'
 import { EDITOR_LAYER } from '../../../lib/constants'
-import { formatLinearMeasurement } from '../../../lib/measurements'
+import {
+  paintIsolationBoundaryChanged,
+  paintIsolationContains,
+  usePaintIsolation,
+} from '../../../lib/paint-isolation'
+import { paintableLevelIds } from '../../../lib/paint-levels'
 import { paintRegionTargets, usePaintRegionMode } from '../../../lib/paint-region-mode'
-import { isTypingTarget } from '../../../lib/typing-target'
 import {
   activeWallRegionGesture,
   activeWallRegionTarget,
@@ -142,21 +152,22 @@ function regionHit(
   }
 }
 
-/** The nearest visible wall face of the current level under the pointer. */
+/** The nearest visible wall face under the pointer, on any level the view shows. */
 function hoverHit(raycaster: Raycaster): WallRegionHit | null {
-  const levelId = useViewer.getState().selection.levelId
   const nodes = useScene.getState().nodes
-  const level = levelId ? nodes[levelId as AnyNodeId] : undefined
-  if (level?.type !== 'level') return null
   let best: {
     wall: WallNode
     mesh: Mesh
     distance: number
     hit: ReturnType<Raycaster['intersectObject']>[number]
   } | null = null
-  for (const childId of level.children) {
+  const walls = paintableLevelIds().flatMap((levelId) => {
+    const level = nodes[levelId as AnyNodeId]
+    return level?.type === 'level' ? level.children : []
+  })
+  for (const childId of walls) {
     const wall = nodes[childId as AnyNodeId]
-    if (wall?.type !== 'wall') continue
+    if (wall?.type !== 'wall' || !paintIsolationContains(wall.id, nodes)) continue
     const mesh = sceneRegistry.nodes.get(wall.id) as Mesh | undefined
     if (!(mesh?.isMesh && visibleSurface(mesh))) continue
     const hit = raycaster.intersectObject(mesh, false)[0]
@@ -304,7 +315,13 @@ function useWallRegionPointer(canvas: HTMLCanvasElement, camera: Camera) {
     window.addEventListener('keydown', onKey, true)
     window.addEventListener('keyup', onKey, true)
     emitter.on('tool:cancel', onToolCancel)
+    // A region begun under one isolation boundary (none included) must not
+    // finish on a wall the new one hides.
+    const stopIsolation = usePaintIsolation.subscribe((state, previous) => {
+      if (paintIsolationBoundaryChanged(state, previous)) cancelWallRegion()
+    })
     return () => {
+      stopIsolation()
       cancelWallRegion()
       dropPending()
       useWallPaintRegionSession.setState({ preview: null })

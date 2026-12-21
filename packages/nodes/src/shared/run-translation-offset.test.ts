@@ -5,10 +5,17 @@ import {
   DuctSegmentNode,
   type PortConnection,
 } from '@pascal-app/core'
+import type { ScenePort } from '@pascal-app/editor/distribution'
+import { linkedPortFixture } from '../__tests__/linked-ports'
 import { getDuctFittingPorts } from '../duct-fitting/ports'
 import { type DuctProfile, planElbowAtPort, profileDiameterIn } from './auto-fitting'
-import type { ScenePort } from './ports'
-import { planRunTranslationOffsets } from './run-translation-offset'
+import { planRunTranslationOffsets as storedPlan } from './run-translation-offset'
+
+// These pre-link geometry fixtures describe welded joints. Author them once before editing.
+function planRunTranslationOffsets(args: Parameters<typeof storedPlan>[0]) {
+  const nodesById = linkedPortFixture({ ...args.nodesById, [args.duct.id]: args.duct })
+  return storedPlan({ ...args, nodesById, duct: nodesById[args.duct.id] as typeof args.duct })
+}
 
 type Point = [number, number, number]
 

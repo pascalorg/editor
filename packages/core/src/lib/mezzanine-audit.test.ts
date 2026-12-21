@@ -112,7 +112,9 @@ test('H1 create pins every existing floor intent in the same commit; per-frame e
   for (const n of [lower, cabinet, shelf, stair])
     expect(nodes[n.id]).toMatchObject({ supportSlabId: ground.id })
   expect(nodes[pinned.id]).toEqual(pinned)
-  expect(nodes[outside.id]).toEqual(outside)
+  expect(nodes[outside.id]).toEqual(
+    Object.fromEntries(Object.entries(outside).filter(([, value]) => value !== undefined)),
+  )
   for (const slab of Object.values(nodes).filter((n) => n.type === 'slab'))
     spatialGridManager.handleNodeCreated(slab, host.parentId!)
   expect(

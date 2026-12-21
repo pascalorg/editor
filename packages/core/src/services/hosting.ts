@@ -103,12 +103,11 @@ export function getSurface(host: AnyNode): SurfacesConfig | null {
 
 /**
  * Resolves the stackable top height of a host (e.g. table surface, slab top,
- * stair landing). Returns `null` when the host has no `surfaces.top`.
+ * stair landing) in the scene `nodes`, which a host's height may read beyond
+ * itself (a ceiling is bound by the floor of the storey above). Returns `null`
+ * when the host has no `surfaces.top`.
  */
-export function getTopSurfaceHeight(
-  host: AnyNode,
-  nodes: Record<string, AnyNode> = { [host.id]: host },
-): number | null {
+export function getTopSurfaceHeight(host: AnyNode, nodes: Record<string, AnyNode>): number | null {
   const surfaces = getSurface(host)
   if (!surfaces?.top) return null
   const { height } = surfaces.top
@@ -158,7 +157,7 @@ export function pickHost(args: {
 export function clampYToHostTop(
   host: AnyNode,
   originalY: number,
-  nodes?: Record<string, AnyNode>,
+  nodes: Record<string, AnyNode>,
 ): number {
   const top = getTopSurfaceHeight(host, nodes)
   return top == null ? originalY : top

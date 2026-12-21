@@ -1,11 +1,31 @@
 import { afterAll, beforeAll, expect, mock, test } from 'bun:test'
 
-// The real <Viewer>, with R3F's DOM <Canvas> replaced by its children: the test
-// renderer already provides the R3F root, and no GPU is needed.
+// The real <Viewer>, with the DOM canvas host replaced by the island on a test
+// engine: the test renderer already provides the R3F root, and no GPU is needed.
 const fiber = await import('@react-three/fiber')
-mock.module('@react-three/fiber', () => ({
-  ...fiber,
-  Canvas: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
+const { useLayoutEffect, useState } = await import('react')
+const { constructTestEngine } = await import('./test-engine')
+const { ViewerIsland } = await import('../viewer-island')
+mock.module('../viewer-canvas', () => ({
+  ViewerCanvas: ({
+    children,
+    onFrameError,
+  }: {
+    children?: React.ReactNode
+    onFrameError?: (cause: unknown) => void
+  }) => {
+    // Created on commit, like the real host, so a discarded render leaves no engine running.
+    const [engine, setEngine] = useState<ReturnType<typeof constructTestEngine>['engine']>()
+    useLayoutEffect(() => {
+      const created = constructTestEngine({
+        bridgeGlobalDemand: false,
+        onFrameError: (cause) => onFrameError?.(cause),
+      }).engine
+      setEngine(created)
+      return () => void created.dispose()
+    }, [])
+    return engine ? <ViewerIsland engine={engine}>{children}</ViewerIsland> : null
+  },
 }))
 const { create } = await import('@react-three/test-renderer')
 const { default: Viewer } = await import('../index')

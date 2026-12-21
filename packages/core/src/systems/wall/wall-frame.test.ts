@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { getRenderableSlabPolygon } from '../../lib/slab-polygon'
-import { SlabNode, WallNode } from '../../schema'
+import { ItemNode, RoofSegmentNode, SlabNode, WallNode } from '../../schema'
 import { computeWallSlabSupport } from '../slab/slab-support'
 import golden from './__fixtures__/wall-frame-golden.json'
 import { getWallCurveFrameAt } from './wall-curve'
@@ -11,6 +11,7 @@ import {
   getWallFaceLine,
   getWallFaceOffsets,
   getWallLocalFaceZ,
+  getWallMountedItemZ,
   reverseWallDirection,
 } from './wall-frame'
 import { calculateLevelMiters } from './wall-mitering'
@@ -50,8 +51,21 @@ describe('wall reference frame', () => {
         legacyFaceMaterials: { a: { materialPreset: 'library:legacy-left' } },
         faceRegions: [{ id: 'r', face: 'a', u0: 1, v1: 0.9, finish: 'library:wainscot' }],
         skirting: { enabled: true, sides: 'a' },
+        finishScripts: {
+          a: {
+            kind: 'script',
+            script: 'a'.repeat(64),
+            artifact: 'b'.repeat(64),
+            inputs: 'key',
+            manifest: { bounds: { min: [0, 0, 0], max: [4, 1, 0.01] }, triangles: 2 },
+          },
+        },
       })
-      for (const original of [wall, { ...wall, curveOffset: 0.4 }]) {
+      for (const original of [
+        wall,
+        { ...wall, curveOffset: 0.4 },
+        { ...wall, height: 3, endHeightOffset: -1 },
+      ]) {
         const reversed = { ...original, ...reverseWallDirection(original) }
         expect({ ...reversed, ...reverseWallDirection(reversed) }).toEqual(original)
         // Face-keyed data follows the faces; stations are re-measured from the new start.
@@ -68,6 +82,7 @@ describe('wall reference frame', () => {
           { id: 'r', face: 'b', u1: length - 1, v1: 0.9, finish: 'library:wainscot' },
         ])
         expect(reversed.skirting?.sides).toBe('b')
+        expect(reversed.finishScripts).toEqual({ b: original.finishScripts!.a })
         expect(reversed.frontSide).toBe(original.backSide)
         expect(reversed.backSide).toBe(original.frontSide)
         expect('justification' in reversed).toBe('justification' in original)
@@ -85,6 +100,15 @@ describe('wall reference frame', () => {
       }
     })
   }
+
+  test('reversal turns a sloped top around: the old end height is the new start', () => {
+    const wall = WallNode.parse({ start: [0, 0], end: [4, 0], height: 3, endHeightOffset: -1 })
+    expect(reverseWallDirection(wall)).toMatchObject({ height: 2, endHeightOffset: 1 })
+    const storeyBound = WallNode.parse({ start: [0, 0], end: [4, 0], endHeightOffset: 0.5 })
+    const reversed = reverseWallDirection(storeyBound)
+    expect(reversed.endHeightOffset).toBe(-0.5)
+    expect('height' in reversed).toBe(false)
+  })
 
   test('local face z matches the viewer world-to-local rotation', () => {
     for (const end of [
@@ -105,6 +129,34 @@ describe('wall reference frame', () => {
         }
       }
     }
+  })
+
+  test('a wall-mounted item is seated on the body centre or its face; others keep their depth', () => {
+    const wall = WallNode.parse({ start: [0, 0], end: [4, 0], thickness: 0.3, justification: 'a' })
+    const segment = RoofSegmentNode.parse({ wallThickness: 0.24 })
+    const item = (attachTo?: 'wall' | 'wall-side' | 'ceiling', side?: 'front' | 'back') =>
+      ItemNode.parse({
+        asset: {
+          id: 'box',
+          name: 'Box',
+          category: 'decor',
+          thumbnail: '',
+          src: '/box.glb',
+          dimensions: [0.4, 0.4, 0.2],
+          attachTo,
+        },
+        side,
+        position: [1, 1, 0.02],
+      })
+    expect(getWallMountedItemZ(item('wall'), wall)).toBeCloseTo(0.17, 14)
+    expect(getWallMountedItemZ(item('wall-side', 'front'), wall)).toBeCloseTo(0.3, 14)
+    expect(getWallMountedItemZ(item('wall-side', 'back'), wall)).toBeCloseTo(0, 14)
+    expect(getWallMountedItemZ(item('wall-side', 'front'), segment)).toBeCloseTo(0.12, 14)
+    expect(getWallMountedItemZ(item('wall-side', 'back'), segment)).toBeCloseTo(-0.12, 14)
+    expect(getWallMountedItemZ(item('wall'), segment)).toBeNull()
+    expect(getWallMountedItemZ(item('wall-side', 'front'), undefined)).toBeNull()
+    expect(getWallMountedItemZ(item('ceiling'), wall)).toBeNull()
+    expect(getWallMountedItemZ(item(), wall)).toBeNull()
   })
 
   test('absence remains absent and degenerate lines stay finite', () => {

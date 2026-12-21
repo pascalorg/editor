@@ -1,27 +1,27 @@
 'use client'
 
 import {
+  type ActionHandle,
+  type AngleHandle,
   type AnyNode,
   type AnyNodeId,
-  type ArcResizeHandle,
-  type CornerRadiusHandle,
   type Cursor,
-  createAngleAccumulator,
   createSceneApi,
-  DEFAULT_ANGLE_STEP,
-  type HandleDescriptor,
+  type ExtentHandle,
+  formatAngleRadians,
+  type CanonicalHandleDescriptor as HandleDescriptor,
   type HandlePortal,
-  type LatchHandle,
-  type LinearResizeHandle,
+  linkPorts,
   nodeRegistry,
-  type RadialResizeHandle,
+  type PointHandle,
+  portDistributionRole,
   sceneRegistry,
-  type TapActionHandle,
+  type TopBindingSnapResult,
   useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
-import { Html } from '@react-three/drei'
+import { LocalizedHtml as Html } from '@pascal-app/viewer/ui'
 import { createPortal, type ThreeEvent, useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -29,6 +29,7 @@ import {
   Color,
   CylinderGeometry,
   DoubleSide,
+  Euler,
   Float32BufferAttribute,
   type Group,
   Matrix4,
@@ -41,19 +42,25 @@ import {
   Vector3,
 } from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-
 import { MeshBasicNodeMaterial } from 'three/webgpu'
 import { useCeilingEditCeilingId } from '../../lib/ceiling-edit-session'
 import { EDITOR_LAYER } from '../../lib/constants'
 import { RESIZE_HANDLE_DRAG_LABEL, ROTATE_HANDLE_DRAG_LABEL } from '../../lib/contextual-help'
 import { createEditorApi } from '../../lib/editor-api'
+import { isMoveHandle, withGizmoHandles } from '../../lib/gizmo-handles'
+import { documentFrameMatrix, handleFrameNodes } from '../../lib/handle-frame'
+import {
+  buildIntentTopHandleDescriptor,
+  commitIntentTopDrag,
+  resolveIntentTopDragStep,
+  withIntentTopPreviewPatch,
+} from '../../lib/intent-top-handle'
+import { deleteHandleListPoint } from '../../lib/polygon-point-handles'
+import { runGesture } from '../../lib/run-gesture'
 import { sfxEmitter } from '../../lib/sfx-bus'
 import useDirectManipulationFeedback from '../../store/use-direct-manipulation-feedback'
-import useEditor, {
-  isAngleSnapActive,
-  isGridSnapActive,
-  isMagneticSnapActive,
-} from '../../store/use-editor'
+import useEditor, { isGridSnapActive, isMagneticSnapActive } from '../../store/use-editor'
+import useElevationGuides from '../../store/use-elevation-guides'
 import { useHandleGroup } from '../../store/use-handle-group'
 import useInteractionScope, {
   useEndpointReshape,
@@ -61,7 +68,15 @@ import useInteractionScope, {
   useMovingNode,
 } from '../../store/use-interaction-scope'
 import useOpeningGuides from '../../store/use-opening-guides'
-import { formatAngleRadians } from '../tools/shared/segment-angle'
+import usePlacementPreview from '../../store/use-placement-preview'
+import { ToolPreviewLine } from '../tools/shared/tool-preview-line'
+import { PortEndChip } from '../ui/panels/port-link-controls'
+import {
+  createAngleDrag,
+  createExtentDrag,
+  createPointDrag,
+  resolveHandleBound,
+} from './handles/descriptor-drag'
 import {
   ARROW_COLOR,
   ARROW_HOVER_COLOR,
@@ -75,54 +90,37 @@ import {
   resolveLinearHandlePosition,
   resolveLinearHandleRotation,
 } from './handles/handle-placement'
-import { createLinearResizeDragBinding, linearResizeFactor } from './handles/linear-resize-drag'
-import { resolveResizeSnapValue } from './handles/resize-snap'
+import {
+  createAngleRayInput,
+  createExtentRayInput,
+  createPointRayInput,
+  pointDragStart,
+} from './handles/ray-input'
 import { type HandleDragControls, useHandleDrag } from './handles/use-handle-drag'
 
 // Pooled scratch for the handle rig's world-relative pose mapping.
 const _rigRelative = new Matrix4()
 const _rigScratchScale = new Vector3()
-const _resizeAxisW = new Vector3()
-const _resizeScale = new Vector3()
-const _resizeQuaternion = new Quaternion()
-const _resizeOriginW = new Vector3()
-const _resizePositionW = new Vector3()
 const _resizeRay = new Ray()
-const _resizeRayW = new Vector3()
 const MEASUREMENT_SURFACE_EXCLUDE_USER_DATA = { measurementSurface: false }
 
 // Tilt that stands a flat XZ-plane move cross up into a node's facing plane
 // (its local XY = a wall face) for `plane: 'node-normal'` handles.
 const NODE_NORMAL_TILT: [number, number, number] = [Math.PI / 2, 0, 0]
 
-function axisVector(axis: 'x' | 'y' | 'z', target: Vector3) {
-  target.set(0, 0, 0)
-  if (axis === 'x') target.x = 1
-  else if (axis === 'y') target.y = 1
-  else target.z = 1
-  return target
-}
+const _frameQuaternion = new Quaternion()
+const _axisQuaternion = new Quaternion()
+const _frameEuler = new Euler()
+const _yAxis = new Vector3(0, 1, 0)
 
-function axisScale(axis: 'x' | 'y' | 'z', scale: Vector3) {
-  return axis === 'x' ? scale.x : axis === 'y' ? scale.y : scale.z
-}
-
-function closestAxisParameterToRay(axisOrigin: Vector3, axisDirection: Vector3, ray: Ray) {
-  _resizeRayW.subVectors(axisOrigin, ray.origin)
-  const b = axisDirection.dot(ray.direction)
-  const d = axisDirection.dot(_resizeRayW)
-  const e = ray.direction.dot(_resizeRayW)
-  const denominator = 1 - b * b
-  if (Math.abs(denominator) < 1e-6) {
-    return -d
-  }
-
-  const axisParameter = (b * e - d) / denominator
-  const rayParameter = e + b * axisParameter
-  if (rayParameter < 0) {
-    return -d
-  }
-  return axisParameter
+function composeFrameRotation(
+  frame: readonly [number, number, number],
+  axisRotationY: number,
+): [number, number, number] {
+  _frameQuaternion.setFromEuler(_frameEuler.set(frame[0], frame[1], frame[2]))
+  _axisQuaternion.setFromAxisAngle(_yAxis, axisRotationY)
+  _frameEuler.setFromQuaternion(_frameQuaternion.multiply(_axisQuaternion))
+  return [_frameEuler.x, _frameEuler.y, _frameEuler.z]
 }
 
 export {
@@ -222,8 +220,15 @@ export function NodeArrowHandles() {
   // on the legacy wall handles (`WallMoveSideHandles`).
   const endpointReshape = useEndpointReshape()
   const isCurveReshape = useIsCurveReshape()
+  const drawingHole = useInteractionScope(
+    (s) => s.scope.kind === 'reshaping' && s.scope.reshape === 'hole' && s.scope.holeIndex === -1,
+  )
 
   const selectedId = selectedIds.length === 1 ? selectedIds[0] : activeRotateNodeId
+  // Handles follow the selected placement row or part when the kind has sub-targets.
+  const selectedSubId = useViewer((state) =>
+    selectedIds.length === 1 ? state.selectedSubId : null,
+  )
   const rawNode = useScene((state) => {
     if (!selectedId) return null
     return state.nodes[selectedId as AnyNodeId] ?? null
@@ -251,26 +256,38 @@ export function NodeArrowHandles() {
       : null
   const descriptorSceneApi = useMemo(() => createSceneApi(useScene), [])
   const descriptors = useMemo(() => {
-    if (!(node && def?.handles)) return null
-    const all =
-      typeof def.handles === 'function'
-        ? def.handles(node as never, descriptorSceneApi)
+    if (!(node && def)) return null
+    const declared = def.handles
+      ? typeof def.handles === 'function'
+        ? def.handles(node as never, descriptorSceneApi, { subId: selectedSubId })
         : (def.handles as HandleDescriptor[])
+      : []
+    const hasTopHandle = declared.some(
+      (descriptor) =>
+        descriptor.kind === 'extent' && descriptor.axis === 'y' && descriptor.direction !== -1,
+    )
+    const synthesizedTop =
+      !hasTopHandle && def.intent?.top && selectedSubId === null
+        ? buildIntentTopHandleDescriptor(node, descriptorSceneApi)
+        : null
+    const all = withGizmoHandles(node, synthesizedTop ? [...declared, synthesizedTop] : declared)
+    if (all.length === 0) return null
     return all.filter((descriptor) => {
-      if (activeGroup)
-        return descriptor.kind === 'linear-resize' && descriptor.latchGroup === activeGroup
-      if (descriptor.kind === 'translate') return false
+      if (activeGroup) return descriptor.kind === 'extent' && descriptor.latchGroup === activeGroup
       const visible =
         'visible' in descriptor
           ? descriptor.visible?.(node as never, descriptorSceneApi)
           : undefined
-      if ('shape' in descriptor && descriptor.shape === 'move-cross') return visible === true
       return visible !== false
     })
-  }, [node, def, descriptorSceneApi, activeGroup])
+  }, [node, def, descriptorSceneApi, activeGroup, selectedSubId])
 
   const shouldRender =
-    Boolean(node && descriptors?.length) &&
+    Boolean(
+      node &&
+        (descriptors?.length ||
+          (portDistributionRole(node) ?? nodeRegistry.get(node.type)?.distributionRole) === 'run'),
+    ) &&
     !isFloorplanHovered &&
     mode !== 'delete' &&
     // Any whole-node move (placement or press-drag) hides the rig: the item is
@@ -279,9 +296,10 @@ export function NodeArrowHandles() {
     // sets `activeHandleDrag`, not `movingNode`, so those are unaffected.
     !movingNode &&
     !endpointReshape &&
-    !isCurveReshape
+    !isCurveReshape &&
+    !drawingHole
 
-  if (!shouldRender || !node || !descriptors) return null
+  if (!shouldRender || !node) return null
   // Key by the selected node id so switching selection REMOUNTS the rig.
   // The portal target + ride-mesh refs are seeded from the scene registry
   // in `useState` initializers; without a remount they'd persist from the
@@ -289,7 +307,34 @@ export function NodeArrowHandles() {
   // (right local placements, wrong frame) until the resolve effect happened
   // to catch up. Remounting re-resolves both refs synchronously for the new
   // node, so the arrows land in the right place the instant it's selected.
-  return <NodeArrowHandlesForNode descriptors={descriptors} key={node.id} node={node} />
+  return (
+    <>
+      {descriptors && (
+        <NodeArrowHandlesForNode
+          descriptors={descriptors}
+          intentTopEnabled={Boolean(def?.intent?.top && selectedSubId === null)}
+          key={`${node.id}${selectedSubId ?? ''}`}
+          node={node}
+        />
+      )}
+      {(portDistributionRole(node) ?? nodeRegistry.get(node.type)?.distributionRole) === 'run' &&
+        (linkPorts(node) ?? []).map((port) => {
+          const position = new Vector3(...port.position).applyMatrix4(
+            documentFrameMatrix(node.parentId),
+          )
+          return (
+            <Html
+              key={port.id}
+              position={position}
+              center
+              style={{ pointerEvents: 'auto', transform: 'translateY(-20px)' }}
+            >
+              <PortEndChip node={node} port={port.id} />
+            </Html>
+          )
+        })}
+    </>
+  )
 }
 
 // Resolves the portal target + ride mesh chain. Descriptor-level `portal`
@@ -310,10 +355,13 @@ export function NodeArrowHandles() {
 function NodeArrowHandlesForNode({
   node,
   descriptors,
+  intentTopEnabled,
 }: {
   node: AnyNode
   descriptors: HandleDescriptor[]
+  intentTopEnabled: boolean
 }) {
+  const invalid = usePlacementPreview((s) => !s.valid && s.node?.id === node.id)
   const controlledGroup = useHandleGroup((s) =>
     s.active?.nodeId === node.id ? s.active.group : null,
   )
@@ -394,32 +442,18 @@ function NodeArrowHandlesForNode({
   // exclusion the wall arrow also goes without.
 
   useFrame(() => {
-    if (innerRef.current && innerRide && portalObject) {
-      // Grandparent mode: pose the rig by mapping the node's WORLD pose
-      // into the portal target's frame. Copying the parent + node
-      // registry poses (the previous approach) assumed the node mesh is
-      // a DIRECT child of the parent's registered object — roof-hosted
-      // openings break that with an intermediate face-frame group, which
-      // the world-relative mapping absorbs for free. For wall children
-      // the result is identical (portal⁻¹ ∘ node = wall.local ∘ node.local).
-      if (outerRef.current) {
-        outerRef.current.position.set(0, 0, 0)
-        outerRef.current.quaternion.identity()
-      }
-      portalObject.updateWorldMatrix(true, false)
-      innerRide.updateWorldMatrix(true, false)
-      _rigRelative.copy(portalObject.matrixWorld).invert().multiply(innerRide.matrixWorld)
-      _rigRelative.decompose(
-        innerRef.current.position,
-        innerRef.current.quaternion,
-        _rigScratchScale,
-      )
-      return
+    const rig = innerRef.current ?? outerRef.current
+    if (!rig) return
+    const nodes = handleFrameNodes()
+    _rigRelative
+      .copy(documentFrameMatrix(portalTargetId, nodes))
+      .invert()
+      .multiply(documentFrameMatrix(node.id, nodes))
+    if (innerRef.current && outerRef.current) {
+      outerRef.current.position.set(0, 0, 0)
+      outerRef.current.quaternion.identity()
     }
-    if (outerRef.current && outerRide) {
-      outerRef.current.position.copy(outerRide.position)
-      outerRef.current.quaternion.copy(outerRide.quaternion)
-    }
+    _rigRelative.decompose(rig.position, rig.quaternion, _rigScratchScale)
   })
 
   // Active-drag tracking. When a handle starts dragging, it claims its
@@ -479,7 +513,7 @@ function NodeArrowHandlesForNode({
   // with the mesh — the freeze-at-pre-drag mechanism (built for asymmetric
   // resize that re-centres the mesh) must NOT fire for the non-active arrows
   // here, or they'd lag behind the moving item.
-  const activeIsTranslate = activeIndex !== null && descriptors[activeIndex]?.kind === 'translate'
+  const activeIsTranslate = activeIndex !== null && descriptors[activeIndex]?.kind === 'point'
   // While a rotate gizmo is mid-drag, drop the opposite-side move cross: you
   // can't move and rotate at once, so it only clutters the rotation.
   const activeDescriptor = activeIndex !== null ? descriptors[activeIndex] : undefined
@@ -487,21 +521,21 @@ function NodeArrowHandlesForNode({
     !!activeDescriptor && 'shape' in activeDescriptor && activeDescriptor.shape === 'rotate'
 
   const arrows = descriptors.map((descriptor, index) => {
-    if (activeIsRotate && 'shape' in descriptor && descriptor.shape === 'move-cross') return null
+    if (activeIsRotate && isMoveHandle(descriptor)) return null
     // A `latch` cube toggles its group's visibility; render it always.
-    if (descriptor.kind === 'latch') {
+    if (descriptor.kind === 'action' && descriptor.group) {
       return (
         <LatchCube
           descriptor={descriptor}
           key={index}
           node={node}
           onToggle={toggleLatchGroup}
-          open={openLatchGroups.has(descriptor.group)}
+          open={openLatchGroups.has(descriptor.group!)}
         />
       )
     }
     // Arrows tagged with a latch group stay hidden until that group is open.
-    const latchGroup = descriptor.kind === 'linear-resize' ? descriptor.latchGroup : undefined
+    const latchGroup = descriptor.kind === 'extent' ? descriptor.latchGroup : undefined
     if (latchGroup && latchGroup !== controlledGroup && !openLatchGroups.has(latchGroup))
       return null
     return (
@@ -510,6 +544,7 @@ function NodeArrowHandlesForNode({
         descriptor={descriptor}
         dragControls={dragControls}
         handleIndex={index}
+        intentTopEnabled={intentTopEnabled}
         // Descriptors come from a per-node-kind static list, so index is a
         // stable identity within this node's selection cycle.
         key={index}
@@ -521,9 +556,31 @@ function NodeArrowHandlesForNode({
     )
   })
 
+  const outline = invalid
+    ? descriptors.flatMap((descriptor) =>
+        descriptor.kind === 'point' && descriptor.list
+          ? [descriptor.placement.position(node, descriptorSceneApi) as [number, number, number]]
+          : [],
+      )
+    : []
+  const invalidOutline =
+    outline.length >= 3 ? (
+      <ToolPreviewLine points={[...outline, outline[0]!]} color="#ef4444" lineWidth={3} />
+    ) : null
+
   return createPortal(
     <group ref={outerRef} userData={MEASUREMENT_SURFACE_EXCLUDE_USER_DATA}>
-      {innerRideId !== null ? <group ref={innerRef}>{arrows}</group> : arrows}
+      {innerRideId !== null ? (
+        <group ref={innerRef}>
+          {arrows}
+          {invalidOutline}
+        </group>
+      ) : (
+        <>
+          {arrows}
+          {invalidOutline}
+        </>
+      )}
     </group>,
     portalObject,
   )
@@ -538,6 +595,7 @@ function ArrowHandle({
   dragControls,
   rideObject,
   suppressFreeze,
+  intentTopEnabled,
 }: {
   descriptor: HandleDescriptor
   liveNode: AnyNode
@@ -549,6 +607,7 @@ function ArrowHandle({
   /** When the active drag is a translate, non-active arrows ride the moving
    *  mesh instead of freezing at their pre-drag world position. */
   suppressFreeze?: boolean
+  intentTopEnabled: boolean
 }) {
   // During a drag, non-active arrows render against the pre-drag store
   // snapshot. The active arrow always uses the live (override-merged)
@@ -560,20 +619,26 @@ function ArrowHandle({
       ? computeFreezeOffset(liveNode, preDragNode)
       : null
 
-  if (descriptor.kind === 'linear-resize' || descriptor.kind === 'radial-resize') {
+  if (descriptor.kind === 'extent' && descriptor.shape !== 'radius') {
     return (
       <LinearArrow
         descriptor={descriptor}
         dragControls={dragControls}
         freezeOffset={freezeOffset}
         handleIndex={handleIndex}
+        intentTopEnabled={
+          intentTopEnabled &&
+          descriptor.kind === 'extent' &&
+          descriptor.axis === 'y' &&
+          descriptor.direction !== -1
+        }
         liveNode={liveNode}
         node={placementNode}
         rideObject={rideObject}
       />
     )
   }
-  if (descriptor.kind === 'arc-resize') {
+  if (descriptor.kind === 'angle') {
     return (
       <ArcArrow
         descriptor={descriptor}
@@ -586,7 +651,7 @@ function ArrowHandle({
       />
     )
   }
-  if (descriptor.kind === 'corner-radius') {
+  if (descriptor.kind === 'extent') {
     return (
       <CornerRadiusKnob
         descriptor={descriptor}
@@ -597,7 +662,18 @@ function ArrowHandle({
       />
     )
   }
-  if (descriptor.kind === 'tap-action') {
+  if (descriptor.kind === 'point') {
+    return (
+      <PointGrip
+        descriptor={descriptor}
+        dragControls={dragControls}
+        handleIndex={handleIndex}
+        node={liveNode}
+        rideObject={rideObject}
+      />
+    )
+  }
+  if (descriptor.kind === 'action') {
     // Tap-action handles (fence side-move arrows, corner pickers) aren't
     // resize handles, so the freeze-at-pre-drag mechanism — which only
     // exists to stop arrows sliding when an asymmetric width/length resize
@@ -606,7 +682,6 @@ function ArrowHandle({
     // leaders span the full height) follows a height drag in real time.
     return <TapActionArrow descriptor={descriptor} node={liveNode} />
   }
-  // endpoint-move not yet implemented.
   return null
 }
 
@@ -620,7 +695,7 @@ function CornerRadiusKnob({
   dragControls,
   rideObject,
 }: {
-  descriptor: CornerRadiusHandle<AnyNode>
+  descriptor: ExtentHandle<AnyNode>
   node: AnyNode
   handleIndex: number
   dragControls: HandleDragControls
@@ -630,12 +705,12 @@ function CornerRadiusKnob({
   const [isDragging, setIsDragging] = useState(false)
   const { camera } = useThree()
   const zoom = camera instanceof OrthographicCamera ? 1 / camera.zoom : 1
-  const [sx, sy] = descriptor.corner
+  const [sx, sy] = descriptor.corner!
   const radius = descriptor.currentValue(node)
   const inset = CORNER_RADIUS_DOT_INSET + CORNER_RADIUS_POSITION_FACTOR * radius
   const position: [number, number, number] = [
-    sx * (descriptor.width(node) / 2 - inset / Math.SQRT2),
-    sy * (descriptor.height(node) / 2 - inset / Math.SQRT2),
+    sx * (descriptor.width!(node) / 2 - inset / Math.SQRT2),
+    sy * (descriptor.height!(node) / 2 - inset / Math.SQRT2),
     0,
   ]
 
@@ -648,13 +723,12 @@ function CornerRadiusKnob({
     rideObject,
     setIsDragging,
     onStart: ({ initialNode, nodeId, rideObject: dragRideObject, sceneApi: dragSceneApi }) => {
-      dragRideObject.updateMatrixWorld(true)
       const worldMatrix = dragRideObject.matrixWorld.clone()
       const inverseWorldMatrix = worldMatrix.clone().invert()
       const center = new Vector3().setFromMatrixPosition(worldMatrix)
       const normal = new Vector3().setFromMatrixColumn(worldMatrix, 2).normalize()
       const plane = new Plane().setFromNormalAndCoplanarPoint(normal, center)
-      const maxRadius = resolveBound(
+      const maxRadius = resolveHandleBound(
         descriptor.max,
         Number.POSITIVE_INFINITY,
         initialNode,
@@ -681,8 +755,8 @@ function CornerRadiusKnob({
           if (!intersectPlane(event.clientX, event.clientY, plane, hit)) return null
           hit.applyMatrix4(inverseWorldMatrix)
           const diagonalDistance =
-            (descriptor.width(initialNode) / 2 +
-              descriptor.height(initialNode) / 2 -
+            (descriptor.width!(initialNode) / 2 +
+              descriptor.height!(initialNode) / 2 -
               sx * hit.x -
               sy * hit.y) /
             Math.SQRT2
@@ -723,22 +797,9 @@ function CornerRadiusKnob({
   )
 }
 
-function pickCursor(descriptor: LinearResizeHandle<AnyNode> | RadialResizeHandle<AnyNode>): Cursor {
-  if (descriptor.kind === 'linear-resize' && descriptor.cursor) return descriptor.cursor
+function pickCursor(descriptor: ExtentHandle<AnyNode>): Cursor {
+  if (descriptor.kind === 'extent' && descriptor.cursor) return descriptor.cursor
   return descriptor.axis === 'y' ? 'ns-resize' : 'ew-resize'
-}
-
-function resolveBound(
-  bound:
-    | number
-    | ((node: AnyNode, sceneApi: ReturnType<typeof createSceneApi>) => number)
-    | undefined,
-  fallback: number,
-  node: AnyNode,
-  sceneApi: ReturnType<typeof createSceneApi>,
-): number {
-  if (bound === undefined) return fallback
-  return typeof bound === 'function' ? bound(node, sceneApi) : bound
 }
 
 function LinearArrow({
@@ -749,8 +810,9 @@ function LinearArrow({
   handleIndex,
   dragControls,
   rideObject,
+  intentTopEnabled,
 }: {
-  descriptor: LinearResizeHandle<AnyNode> | RadialResizeHandle<AnyNode>
+  descriptor: ExtentHandle<AnyNode>
   /** Effective node for placement (preDrag snapshot when another arrow is active). */
   node: AnyNode
   /** Always the live (override-merged) node — used inside drag handlers. */
@@ -760,6 +822,7 @@ function LinearArrow({
   handleIndex: number
   dragControls: HandleDragControls
   rideObject: Object3D
+  intentTopEnabled: boolean
 }) {
   const [isHovered, setIsHovered] = useState(false)
   const [isDragging, setIsDragging] = useState(false)
@@ -779,10 +842,10 @@ function LinearArrow({
   // When a handle declares `measureLabel`, its readout is routed to the
   // floating dimension pill (via `activeHandleDrag`) and its own in-world
   // chip is suppressed — matches the wall height handle.
-  const measureLabel = descriptor.kind === 'linear-resize' ? descriptor.measureLabel : undefined
+  const measureLabel = descriptor.kind === 'extent' ? descriptor.measureLabel : undefined
   // Optional per-tick feedback hook (doors/windows publish proximity/sill guides
   // for the edge being resized); cleared when the drag ends.
-  const onDrag = descriptor.kind === 'linear-resize' ? descriptor.onDrag : undefined
+  const onDrag = descriptor.kind === 'extent' ? descriptor.onDrag : undefined
   const placementSceneApi = useMemo(() => createSceneApi(useScene), [])
   const basePosition = resolveLinearHandlePosition(descriptor, node, placementSceneApi, baseScale)
   // `freezeOffset` (in node-local frame) cancels the mesh's `position`
@@ -804,6 +867,15 @@ function LinearArrow({
   // For axis === 'y' we orient the chevron up. Z-rotation by π/2 then
   // Y-rotation chains via the parent <group> below.
   const rotationY = baseRotationY + axisRotationY
+  // A descriptor on a tilted sub-frame supplies that frame's full rotation; the
+  // axis turn composes inside it so the arrow points along its `dragAxis`.
+  const frameRotation =
+    descriptor.kind === 'extent'
+      ? descriptor.placement.rotation?.(node, placementSceneApi)
+      : undefined
+  const arrowRotation = frameRotation
+    ? composeFrameRotation(frameRotation, axisRotationY)
+    : ([0, rotationY, 0] as [number, number, number])
 
   const activate = useHandleDrag({
     kind: 'drag',
@@ -821,53 +893,45 @@ function LinearArrow({
       rideObject: dragRideObject,
       sceneApi,
     }) => {
-      dragRideObject.matrixWorld.decompose(_resizePositionW, _resizeQuaternion, _resizeScale)
-      _resizeOriginW.set(...position).applyMatrix4(dragRideObject.matrixWorld)
-      const dragAxis =
-        descriptor.kind === 'linear-resize'
-          ? descriptor.dragAxis?.(initialNode as never, sceneApi)
-          : undefined
-      if (dragAxis) _resizeAxisW.set(...dragAxis).normalize()
-      else axisVector(descriptor.axis, _resizeAxisW)
-      const localToWorldScale = dragAxis
-        ? _resizeAxisW.clone().multiply(_resizeScale).length()
-        : axisScale(descriptor.axis, _resizeScale)
-      _resizeAxisW.applyQuaternion(_resizeQuaternion).normalize()
-      if (Math.abs(localToWorldScale) < 1e-6 || _resizeAxisW.lengthSq() === 0) return null
+      const travel = createExtentRayInput({
+        descriptor,
+        initialNode,
+        sceneApi,
+        handlePosition: position,
+        frame: dragRideObject.matrixWorld,
+        grabRay: getPointerRay(event.nativeEvent.clientX, event.nativeEvent.clientY, _resizeRay),
+      })
+      if (!travel) return null
 
-      const initialPointer =
-        closestAxisParameterToRay(
-          _resizeOriginW,
-          _resizeAxisW,
-          getPointerRay(event.nativeEvent.clientX, event.nativeEvent.clientY, _resizeRay),
-        ) / localToWorldScale
-
-      const linearBinding =
-        descriptor.kind === 'linear-resize'
-          ? createLinearResizeDragBinding({
-              descriptor,
-              initialNode,
-              nodeId,
-              sceneApi,
-              initialModifiers: {
-                altKey: event.nativeEvent.altKey,
-                shiftKey: event.nativeEvent.shiftKey,
-              },
-            })
-          : null
-      const overrideId = linearBinding?.overrideId ?? nodeId
-      const initialValue = descriptor.currentValue(initialNode)
-      const minBound = resolveBound(descriptor.min, Number.NEGATIVE_INFINITY, initialNode, sceneApi)
-      const maxBound = resolveBound(descriptor.max, Number.POSITIVE_INFINITY, initialNode, sceneApi)
-      const factor = linearResizeFactor(descriptor)
+      const extent = createExtentDrag({
+        descriptor,
+        initialNode,
+        nodeId,
+        sceneApi,
+        modifiers: { altKey: event.nativeEvent.altKey, shiftKey: event.nativeEvent.shiftKey },
+      })
+      const overrideId = extent.overrideId
+      const { initialValue, factor, min: minBound, max: maxBound } = extent
 
       // Last value an emitted resize tick fired at — a new tick fires only
       // when the (snapped + clamped) value actually changes, so the cue
       // tracks real size steps instead of every sub-pixel pointer jitter.
       let lastTickValue = initialValue
+      let lastTopSnap: TopBindingSnapResult | null = null
       return {
         overrideId,
-        commit: linearBinding?.commit,
+        related: extent.related,
+        commit: intentTopEnabled
+          ? (patch) =>
+              commitIntentTopDrag({
+                initialNode,
+                overrideId,
+                patch,
+                snap: lastTopSnap,
+                sceneApi,
+                baseCommit: extent.commit,
+              })
+          : extent.commit,
         onBegin: () => {
           // Always claim the handle-drag scope so the HUD knows a resize is the
           // active interaction (keeps the idle select hints off-screen). The
@@ -881,45 +945,57 @@ function LinearArrow({
         },
         onEnd: () => {
           useInteractionScope.getState().endIf((sc) => sc.kind === 'handle-drag')
-          if (descriptor.kind === 'linear-resize') {
+          if (descriptor.kind === 'extent') {
             descriptor.onDragEnd?.(initialNode as never, sceneApi)
           }
           if (onDrag) useOpeningGuides.getState().clear()
-          linearBinding?.clearPreview()
+          if (intentTopEnabled) useElevationGuides.getState().clear(nodeId)
         },
         move: ({ event: moveEvent, modifiers, getPointerRay: getMovePointerRay }) => {
-          const currentPointer =
-            closestAxisParameterToRay(
-              _resizeOriginW,
-              _resizeAxisW,
-              getMovePointerRay(moveEvent.clientX, moveEvent.clientY, _resizeRay),
-            ) / localToWorldScale
-          const delta = currentPointer - initialPointer
+          const delta = travel(getMovePointerRay(moveEvent.clientX, moveEvent.clientY, _resizeRay))
           const rawNext = initialValue + delta * factor
-          const linearDescriptor = descriptor.kind === 'linear-resize' ? descriptor : null
-          const snappedNext = resolveResizeSnapValue({
-            rawValue: rawNext,
-            fallbackValue: lastTickValue,
-            gridSnapEnabled: linearDescriptor?.gridSnap === true,
-            gridSnapActive: isGridSnapActive() && !modifiers.altKey,
-            gridSnapStep: useEditor.getState().gridSnapStep,
-            magneticSnapActive: isMagneticSnapActive() && !modifiers.altKey,
-            magneticSnap: linearDescriptor?.magneticSnap
-              ? (value) => linearDescriptor.magneticSnap?.(initialNode, value, sceneApi) ?? value
-              : undefined,
-            connectionSnapActive: !modifiers.altKey,
-            connectionSnap: linearDescriptor?.connectionSnap
-              ? (value) => linearDescriptor.connectionSnap?.(initialNode, value, sceneApi) ?? value
-              : undefined,
-          })
-          const next = Math.min(maxBound, Math.max(minBound, snappedNext))
+          const resolveStandardSnap = () => extent.value(rawNext, modifiers, lastTickValue)
+
+          let next: number
+          if (intentTopEnabled) {
+            // Resolve vertical datum snaps against unquantized height BEFORE grid quantization.
+            const rawStep = resolveIntentTopDragStep({
+              initialNode,
+              nodes: sceneApi.nodes(),
+              rawHeight: rawNext,
+              snapActive: (isMagneticSnapActive() || isGridSnapActive()) && !modifiers.altKey,
+            })
+            if (rawStep.snap) {
+              lastTopSnap = rawStep.snap
+              next = Math.min(maxBound, Math.max(minBound, rawStep.height))
+              if (rawStep.guide) useElevationGuides.getState().publish(rawStep.guide)
+              else useElevationGuides.getState().clear(nodeId)
+            } else {
+              next = resolveStandardSnap()
+              const offDatumStep = resolveIntentTopDragStep({
+                initialNode,
+                nodes: sceneApi.nodes(),
+                rawHeight: next,
+                snapActive: false,
+              })
+              lastTopSnap = null
+              if (offDatumStep.guide) useElevationGuides.getState().publish(offDatumStep.guide)
+              else useElevationGuides.getState().clear(nodeId)
+            }
+          } else {
+            next = resolveStandardSnap()
+          }
           if (next !== lastTickValue) {
             lastTickValue = next
             sfxEmitter.emit('sfx:resize')
           }
-          const patch = linearBinding
-            ? linearBinding.apply(next, modifiers)
-            : (descriptor.apply(initialNode as never, next, sceneApi) as Partial<AnyNode>)
+          let patch = extent.patch(next, modifiers)
+          if (intentTopEnabled) {
+            patch = withIntentTopPreviewPatch({
+              patch,
+              snap: lastTopSnap,
+            })
+          }
           // Let the kind publish live guides for the edge being resized.
           onDrag?.({ ...(initialNode as object), ...patch } as AnyNode, sceneApi)
           return patch
@@ -952,14 +1028,13 @@ function LinearArrow({
   // Only valid for axis='y' resize handles — the leader is rendered at
   // (0,0,0)→(0,position.y,0) in the same group as the cube, so for x/z
   // axes the leader would still climb vertically and look wrong.
-  const shape =
-    descriptor.kind === 'linear-resize' && descriptor.shape === 'tracker' ? 'tracker' : 'arrow'
+  const shape = descriptor.kind === 'extent' && descriptor.shape === 'tracker' ? 'tracker' : 'arrow'
 
   if (shape === 'tracker') {
     // Descriptors can pin the leader's bottom Y above the floor — e.g.
     // chimney body height starts at the deck plane, not at y=0, so the
     // dashed leader spans only the body's visible extent.
-    const trackerDescriptor = descriptor as LinearResizeHandle<AnyNode>
+    const trackerDescriptor = descriptor as ExtentHandle<AnyNode>
     const baseY = trackerDescriptor.trackerBaseY?.(node as never, placementSceneApi) ?? 0
     // Leader spans base ↔ cube either direction. Upward (cube above base:
     // wall / chimney height) it stops at the cube as before. Downward
@@ -1014,7 +1089,7 @@ function LinearArrow({
         indicatorRotation={innerRotation}
         onHoverChange={setIsHovered}
         onPointerDown={activate}
-        placement={{ position, rotation: [0, rotationY, 0], baseScale }}
+        placement={{ position, rotation: arrowRotation, baseScale }}
         shape="chevron"
         thin
       >
@@ -1255,7 +1330,7 @@ function ArcArrow({
   dragControls,
   rideObject,
 }: {
-  descriptor: ArcResizeHandle<AnyNode>
+  descriptor: AngleHandle<AnyNode>
   /** Effective node for placement (preDrag snapshot when another arrow is active). */
   node: AnyNode
   /** Always the live (override-merged) node — used inside drag handlers. */
@@ -1324,48 +1399,28 @@ function ArcArrow({
     node,
     rideObject,
     setIsDragging,
-    onStart: ({ event, initialNode, intersectPlane, rideObject: dragRideObject, sceneApi }) => {
-      const centerWorld =
-        descriptor.rotationCenter !== undefined
-          ? new Vector3(...descriptor.rotationCenter(node as never, sceneApi)).applyMatrix4(
-              dragRideObject.matrixWorld,
-            )
-          : new Vector3().setFromMatrixPosition(dragRideObject.matrixWorld)
-      const arrowWorld = new Vector3(...position).applyMatrix4(dragRideObject.matrixWorld)
-      const planeY = arrowWorld.y
-      const axis = isNodeNormalRot
-        ? new Vector3().setFromMatrixColumn(dragRideObject.matrixWorld, 2).normalize()
-        : new Vector3(0, 1, 0)
-      const plane = isNodeNormalRot
-        ? new Plane().setFromNormalAndCoplanarPoint(axis, centerWorld)
-        : new Plane(new Vector3(0, 1, 0), -planeY)
-
-      let basisU: Vector3
-      if (isNodeNormalRot) {
-        const up = new Vector3(0, 1, 0)
-        basisU = up.clone().addScaledVector(axis, -up.dot(axis))
-        if (basisU.lengthSq() < 1e-6) {
-          const x = new Vector3(1, 0, 0)
-          basisU = x.addScaledVector(axis, -x.dot(axis))
-        }
-        basisU.normalize()
-      } else {
-        basisU = new Vector3(1, 0, 0)
-      }
-      const basisV = isNodeNormalRot
-        ? new Vector3().crossVectors(axis, basisU).normalize()
-        : new Vector3(0, 0, 1)
-      const angleOf = (p: Vector3) => {
-        const d = new Vector3().subVectors(p, centerWorld)
-        return Math.atan2(d.dot(basisV), d.dot(basisU))
-      }
-
+    onStart: ({
+      event,
+      initialNode,
+      intersectPlane,
+      nodeId,
+      rideObject: dragRideObject,
+      sceneApi,
+    }) => {
+      const input = createAngleRayInput({
+        descriptor,
+        node,
+        sceneApi,
+        handlePosition: position,
+        frame: dragRideObject.matrixWorld,
+      })
+      const plane = input.plane
       const hitWorld = new Vector3()
       if (!intersectPlane(event.nativeEvent.clientX, event.nativeEvent.clientY, plane, hitWorld)) {
         return null
       }
-      const initialAngle = angleOf(hitWorld)
-      const accumulateAngle = createAngleAccumulator(initialAngle)
+      const sweep = input.begin(hitWorld)
+      const angle = createAngleDrag({ descriptor, initialNode, nodeId, sceneApi })
 
       // A distinct label selects rotation snapping instead of resize measurements.
       if (isRotateShape) {
@@ -1375,36 +1430,23 @@ function ArcArrow({
       }
 
       return {
+        overrideId: angle.overrideId,
         onEnd: () => {
           setRotationDelta(null)
           if (isRotateShape) {
             useInteractionScope.getState().endIf((sc) => sc.kind === 'handle-drag')
           }
         },
-        move: ({ event: moveEvent, intersectPlane: intersectMovePlane }) => {
+        move: ({ event: moveEvent, modifiers, intersectPlane: intersectMovePlane }) => {
           const hit = new Vector3()
           if (!intersectMovePlane(moveEvent.clientX, moveEvent.clientY, plane, hit)) return null
-          const currentAngle = angleOf(hit)
-          let delta = isRotateShape
-            ? Math.atan2(
-                Math.sin(currentAngle - initialAngle),
-                Math.cos(currentAngle - initialAngle),
-              )
-            : accumulateAngle(currentAngle)
-
-          if (
-            !descriptor.continuous &&
-            !moveEvent.altKey &&
-            isAngleSnapActive() &&
-            descriptor.shape === 'rotate'
-          ) {
-            delta = Math.round(delta / DEFAULT_ANGLE_STEP) * DEFAULT_ANGLE_STEP
-          }
-
+          const altKey = modifiers.altKey || moveEvent.altKey
+          const swept = sweep(hit)
+          const delta = angle.delta(swept, altKey)
           if (isRotateShape && !isNodeNormalRot) {
             setRotationDelta(Math.abs(delta) < 0.0087 ? null : delta)
           }
-          return descriptor.apply(initialNode as never, delta, sceneApi) as Partial<AnyNode>
+          return angle.move(swept, { ...modifiers, altKey })
         },
       }
     },
@@ -1458,6 +1500,118 @@ function ArcArrow({
   )
 }
 
+// A point handle, drawn as the move cross. The gizmo's point (`mover`) hands
+// the node to its registry mover, press-drag-release; a kind's own point drags
+// its position across its plane through the shared handle runner.
+function PointGrip({
+  descriptor,
+  node,
+  handleIndex,
+  dragControls,
+  rideObject,
+}: {
+  descriptor: PointHandle<AnyNode>
+  node: AnyNode
+  handleIndex: number
+  dragControls: HandleDragControls
+  rideObject: Object3D
+}) {
+  const [isHovered, setIsHovered] = useState(false)
+  const [, setIsDragging] = useState(false)
+  const { camera } = useThree()
+  const zoom = camera instanceof OrthographicCamera ? 1 / camera.zoom : 1
+  const placementSceneApi = useMemo(() => createSceneApi(useScene), [])
+  const position = descriptor.placement.position(node, placementSceneApi)
+  const nodeNormal = descriptor.plane === 'node-normal'
+
+  const engageMover = useHandleDrag({
+    kind: 'tap',
+    onTap: () => {
+      setIsHovered(false)
+      createEditorApi().engageMoveDrag(node)
+    },
+  })
+  const drag = useHandleDrag({
+    kind: 'drag',
+    cursor: 'move',
+    dragControls,
+    handleIndex,
+    node,
+    rideObject,
+    setIsDragging,
+    onStart: ({ event, initialNode, intersectPlane, nodeId, rideObject: frame, sceneApi }) => {
+      const parentFrame = documentFrameMatrix(initialNode.parentId, handleFrameNodes())
+      const input = createPointRayInput({
+        descriptor,
+        handlePosition: position,
+        frame: frame.matrixWorld,
+        parentFrame,
+      })
+      const grab = new Vector3()
+      if (!intersectPlane(event.nativeEvent.clientX, event.nativeEvent.clientY, input.plane, grab))
+        return null
+      const travel = input.begin(grab)
+      const point = createPointDrag({
+        descriptor,
+        initialNode,
+        nodeId,
+        sceneApi,
+        start: pointDragStart(initialNode, position, frame.matrixWorld, parentFrame),
+      })
+      const hit = new Vector3()
+      return {
+        onBegin: () =>
+          useInteractionScope.getState().begin({
+            kind: 'handle-drag',
+            nodeId,
+            handle: RESIZE_HANDLE_DRAG_LABEL,
+            directional: !!descriptor.endpoint,
+          }),
+        onEnd: () =>
+          useInteractionScope
+            .getState()
+            .endIf((scope) => scope.kind === 'handle-drag' && scope.nodeId === nodeId),
+        overrideId: point.overrideId,
+        move: ({ event: moveEvent, modifiers, intersectPlane: intersectMovePlane }) => {
+          if (!intersectMovePlane(moveEvent.clientX, moveEvent.clientY, input.plane, hit))
+            return null
+          return point.move(travel(hit), modifiers)
+        },
+      }
+    },
+  })
+
+  return (
+    <HandleArrow
+      cursor="move"
+      hover={isHovered}
+      onHoverChange={setIsHovered}
+      onPointerDown={descriptor.mover ? engageMover : drag}
+      onDoubleClick={(event) => {
+        if (descriptor.list) {
+          event.stopPropagation()
+          runGesture<void>(
+            {
+              begin() {},
+              preview: () => ({}),
+              cancel() {},
+              commit: () => deleteHandleListPoint(node, descriptor.list!, createSceneApi(useScene)),
+            },
+            { kind: 'handle-delete-point' },
+          ).commit()
+        }
+      }}
+      placement={{
+        position: [position[0], position[1], position[2]],
+        rotation: nodeNormal ? NODE_NORMAL_TILT : [0, 0, 0],
+        baseScale: zoom * ARROW_SCALE,
+      }}
+      shape="move-cross"
+      thin
+    />
+  )
+}
+
 // Click-to-engage affordance — no drag plumbing, just a click target. The
 // descriptor's `onActivate` receives sceneApi + editorApi so it can engage
 // move tools, endpoint drags, or any other editor-state transition without
@@ -1466,7 +1620,7 @@ function TapActionArrow({
   descriptor,
   node,
 }: {
-  descriptor: TapActionHandle<AnyNode>
+  descriptor: ActionHandle<AnyNode>
   node: AnyNode
 }) {
   const [isHovered, setIsHovered] = useState(false)
@@ -1484,7 +1638,7 @@ function TapActionArrow({
     kind: 'tap',
     onTap: () => {
       setIsHovered(false)
-      descriptor.onActivate(node as never, createSceneApi(useScene), createEditorApi())
+      descriptor.onActivate?.(node as never, createSceneApi(useScene), createEditorApi())
     },
   })
 
@@ -1534,7 +1688,7 @@ function LatchCube({
   open,
   onToggle,
 }: {
-  descriptor: LatchHandle<AnyNode>
+  descriptor: ActionHandle<AnyNode>
   node: AnyNode
   open: boolean
   onToggle: (group: string) => void
@@ -1555,7 +1709,7 @@ function LatchCube({
     kind: 'tap',
     onTap: () => {
       setIsHovered(false)
-      onToggle(descriptor.group)
+      onToggle(descriptor.group!)
     },
   })
 
@@ -1592,6 +1746,7 @@ function buildDashedVerticalGeometry(height: number) {
     dashes.push(cylinder)
     y = end + CORNER_GAP_SIZE
   }
+  if (!dashes.length) return new BufferGeometry()
   const merged = mergeGeometries(dashes, false) ?? dashes[0]
   for (const dash of dashes) dash.dispose()
   return merged

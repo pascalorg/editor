@@ -9,7 +9,7 @@ import type { AnyNodeId } from '../schema/types'
 import { runAsSingleSceneHistoryStep } from '../store/history-control'
 import useScene from '../store/use-scene'
 import { proceduralFinishLibraryColor } from './library-colors'
-import { isProceduralItem } from './query'
+import { isProceduralItem } from './node-frames'
 
 export function proceduralSlotColor(
   ref: string | undefined,

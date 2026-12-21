@@ -1,11 +1,12 @@
 {
-  "$schema": "https://v2-8-1.turborepo.dev/schema.json",
+  "$schema": "https://turborepo.dev/schema.v2.json",
   "ui": "tui",
+  "globalEnv": ["PASCAL_BLENDER"],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
       "inputs": ["$TURBO_DEFAULT$", ".env*"],
-      "outputs": [".next/**", "!.next/cache/**", "dist/**"],
+      "outputs": [".next/**", "!.next/cache/**", "dist/**", "tsconfig.tsbuildinfo"],
       "env": [
         "SKIP_ENV_VALIDATION",
         "BETTER_AUTH_SECRET",
@@ -28,6 +29,40 @@
     },
     "test": {
       "dependsOn": ["^build"],
+      "outputs": []
+    },
+    "@pascal-app/core#test": {
+      "dependsOn": ["build"],
+      "outputs": []
+    },
+    "@pascal-app/viewer#test": {
+      "dependsOn": ["build", "@pascal-app/nodes#build"],
+      "outputs": []
+    },
+    "@pascal-app/mcp#test": {
+      "dependsOn": ["build"],
+      "outputs": []
+    },
+    "@pascal-app/nodes#test": {
+      "dependsOn": ["build"],
+      "outputs": []
+    },
+    "@pascal-app/ifc-converter#test": {
+      "dependsOn": ["^build", "@pascal-app/nodes#build"],
+      "outputs": []
+    },
+    "//#test:i18n-scripts": {
+      "dependsOn": ["@pascal-app/core#build"],
+      "inputs": [
+        "scripts/i18n*.ts",
+        "lingui.config.ts",
+        "i18n/**",
+        "packages/core/src/i18n/**",
+        "packages/editor/package.json",
+        "packages/editor/src/index.tsx",
+        "packages/editor/src/i18n/**",
+        "packages/nodes/src/index.ts"
+      ],
       "outputs": []
     },
     "dev": {

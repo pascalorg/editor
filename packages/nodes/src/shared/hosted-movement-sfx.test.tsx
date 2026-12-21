@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { afterEach, beforeEach, expect, jest, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -20,8 +20,12 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { ProceduralItemNode, type Recipe } from '@pascal-app/core/procedural-items'
+import {
+  LocalizedHtml,
+  MoveRegistryNodeTool as MoveItemTool,
+  usePlacementPreview,
+} from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
-import { Html } from '@react-three/drei'
 import { act, create } from '@react-three/test-renderer'
 import { Children, cloneElement, isValidElement, type ReactNode, useMemo } from 'react'
 import { Group, Vector3 } from 'three'
@@ -29,10 +33,10 @@ import { MoveRegistryNodeTool } from '../../../editor/src/components/tools/regis
 import { sfxEmitter } from '../../../editor/src/lib/sfx-bus'
 import useEditor from '../../../editor/src/store/use-editor'
 import useInteractionScope from '../../../editor/src/store/use-interaction-scope'
+import { stubModels } from '../__tests__/harness'
 import { cabinetDefinition, cabinetModuleDefinition } from '../cabinet/definition'
 import { CabinetModuleNode, CabinetNode } from '../cabinet/schema'
 import { itemDefinition } from '../item/definition'
-import { MoveItemTool } from '../item/move-tool'
 import { proceduralItemDefinition } from '../procedural-item/definition'
 import { shelfDefinition } from '../shelf/definition'
 
@@ -99,7 +103,7 @@ let savedEditor: ReturnType<typeof useEditor.getState>
 let savedViewer: ReturnType<typeof useViewer.getState>
 let savedScope: ReturnType<typeof useInteractionScope.getState>
 let savedWindow: PropertyDescriptor | undefined
-let savedDocument: typeof document
+let savedDocument: PropertyDescriptor | undefined
 let savedRaf: typeof requestAnimationFrame
 let savedCancelRaf: typeof cancelAnimationFrame
 
@@ -107,7 +111,10 @@ let ticks = 0
 const onTick = () => {
   ticks++
 }
+let models: ReturnType<typeof stubModels>
 beforeEach(() => {
+  jest.useFakeTimers()
+  models = stubModels(() => () => catalog.asset.dimensions as [number, number, number])
   ticks = 0
   sfxEmitter.on('sfx:grid-snap', onTick)
   savedScene = useScene.getState()
@@ -115,7 +122,7 @@ beforeEach(() => {
   savedViewer = useViewer.getState()
   savedScope = useInteractionScope.getState()
   savedWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
-  savedDocument = globalThis.document
+  savedDocument = Object.getOwnPropertyDescriptor(globalThis, 'document')
   savedRaf = globalThis.requestAnimationFrame
   savedCancelRaf = globalThis.cancelAnimationFrame
   globalThis.window = new EventTarget() as Window & typeof globalThis
@@ -165,6 +172,7 @@ beforeEach(() => {
   sceneRegistry.nodes.set(level.id, new Group())
 })
 afterEach(() => {
+  jest.useRealTimers()
   sfxEmitter.off('sfx:grid-snap', onTick)
   sceneRegistry.nodes.clear()
   spatialGridManager.clear()
@@ -179,9 +187,11 @@ afterEach(() => {
   restoreRegistry()
   if (savedWindow) Object.defineProperty(globalThis, 'window', savedWindow)
   else Reflect.deleteProperty(globalThis, 'window')
-  globalThis.document = savedDocument
+  if (savedDocument) Object.defineProperty(globalThis, 'document', savedDocument)
+  else Reflect.deleteProperty(globalThis, 'document')
   globalThis.requestAnimationFrame = savedRaf
   globalThis.cancelAnimationFrame = savedCancelRaf
+  models.mockRestore()
 })
 function fixture(
   patch: Partial<Cabinet> = {},
@@ -226,7 +236,7 @@ function hit(run: AnyNode, local: [number, number, number] = [0, 0.85, 0]): Node
 // The mounted coordinator keeps its real cursor refs; DOM-only measurement labels need no canvas test coverage.
 function withoutLabels(element: ReactNode): ReactNode {
   if (!isValidElement<{ children?: ReactNode }>(element)) return element
-  if (element.type === Html) return null
+  if (element.type === LocalizedHtml) return null
   return cloneElement(element, {}, Children.map(element.props.children, withoutLabels))
 }
 function CatalogMover() {
@@ -240,6 +250,7 @@ async function mount(mover: Mover) {
   useEditor.getState().setMovingNode(child)
   return create(mover === 'catalog' ? <CatalogMover /> : <MoveRegistryNodeTool node={child} />)
 }
+// Let act drain grid and host microtasks before running the deferred sound timer.
 async function sendHost(
   event: NodeEvent,
   order: 'grid first' | 'host first' | 'host only',
@@ -251,19 +262,20 @@ async function sendHost(
   await act(async () => {
     if (order === 'grid first') emitter.emit('grid:move', grid as never)
     emitter.emit(`${event.node.type}:${suffix}` as never, event as never)
+    emitter.emit(`node:${suffix}` as never, event as never)
     if (order === 'host first') emitter.emit('grid:move', grid as never)
-    await new Promise((resolve) => setTimeout(resolve, 5))
   })
+  jest.advanceTimersByTime(1)
 }
-async function sendGrid(x: number) {
+async function sendGrid(x: number, altKey = false) {
   await act(async () => {
     emitter.emit('grid:move', {
       position: [x, 0, 0],
       localPosition: [x, 0, 0],
-      nativeEvent: {},
+      nativeEvent: { altKey },
     } as never)
-    await new Promise((resolve) => setTimeout(resolve, 5))
   })
+  jest.advanceTimersByTime(1)
 }
 for (const mover of ['catalog', 'procedural', 'registry catalog'] as const) {
   for (const kind of [
@@ -329,7 +341,8 @@ for (const mover of ['catalog', 'procedural', 'registry catalog'] as const) {
         try {
           await sendHost(hit(host, [x, y, z]), order, 'enter')
           expect(ticks).toBe(0)
-          expect(useScene.getState().nodes[child.id]!.parentId).toBe(host.id)
+          expect(usePlacementPreview.getState().node?.parentId).toBe(host.id)
+          expect(useScene.getState().nodes[child.id]!.parentId).toBe(level.id)
           for (let i = 0; i < 4; i++) {
             const event = hit(host, [x + i * 0.1, y, z])
             await sendHost(event, order)
@@ -354,14 +367,14 @@ for (const mover of ['catalog', 'procedural', 'registry catalog'] as const) {
     sceneRegistry.nodes.set(host.id, new Group())
     const renderer = await mount(mover)
     try {
-      await sendGrid(0)
+      await sendGrid(0, true)
       const initial = ticks
       await sendHost(hit(host, [0, 1, 0]), 'grid first', 'enter')
       expect(ticks).toBe(initial)
       await sendHost(hit(host, [0, 1, 0]), 'host only', 'leave')
-      await sendGrid(0)
+      await sendGrid(0, true)
       expect(ticks).toBe(initial)
-      await sendGrid(0.1)
+      await sendGrid(0.1, true)
       expect(ticks).toBe(initial + 1)
       await sendHost(hit(host, [0.1, 1, 0]), 'grid first', 'enter')
       expect(ticks).toBe(initial + 1)
@@ -373,7 +386,7 @@ for (const mover of ['catalog', 'procedural', 'registry catalog'] as const) {
     const renderer = await mount(mover)
     try {
       await sendGrid(0)
-      const initial = mover === 'catalog' ? 0 : 1
+      const initial = 0
       expect(ticks).toBe(initial)
       await sendGrid(0)
       expect(ticks).toBe(initial)
@@ -410,6 +423,14 @@ for (const finish of ['commit', 'cancel', 'unmount'] as const) {
   test(`registry pending floor sound is ${finish === 'commit' ? 'flushed before placement' : 'cancelled'} on ${finish}`, async () => {
     useScene.getState().deleteNode(catalog.id)
     const renderer = await mount('procedural')
+    await act(async () => {
+      emitter.emit('grid:move', {
+        position: [0, 0, 0],
+        localPosition: [0, 0, 0],
+        nativeEvent: {},
+      } as never)
+    })
+    jest.advanceTimersByTime(1)
     const sounds: string[] = []
     const record = (type: string) => {
       sounds.push(type)
@@ -426,13 +447,9 @@ for (const finish of ['commit', 'cancel', 'unmount'] as const) {
         emitter.emit('grid:move', event as never)
         if (finish === 'commit') emitter.emit('grid:click', event as never)
         else if (finish === 'cancel') emitter.emit('tool:cancel')
-        // Unmount inside act(): the cue is scheduled on a 0ms timer, and act()
-        // yields before resolving, so unmounting after it races the timer.
         else if (finish === 'unmount') await renderer.unmount()
       })
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 5))
-      })
+      jest.advanceTimersByTime(1)
       expect(sounds).toEqual(finish === 'commit' ? ['sfx:grid-snap', 'sfx:item-place'] : [])
     } finally {
       sfxEmitter.off('*', record)

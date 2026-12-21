@@ -1,12 +1,13 @@
 'use client'
 
-import { emitter } from '@pascal-app/core'
+import { emitter, getProjectFileSink, type ProjectFileSink } from '@pascal-app/core'
 import { disposeObject3DResources, snapLevelsToTruePositions, useViewer } from '@pascal-app/viewer'
 import { useThree } from '@react-three/fiber'
 import { useEffect } from 'react'
 import * as THREE from 'three'
 import { OBJExporter } from 'three/examples/jsm/exporters/OBJExporter.js'
 import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js'
+import { downloadProjectFile } from '../../lib/download-project-file'
 import {
   exportSceneToGlb,
   prepareSceneForExport,
@@ -28,6 +29,7 @@ import { compileSemanticPrintShellWithManifold } from '../../lib/print-shell-com
 import { getSavedSceneDocument } from '../../lib/scene'
 import { exportSceneToUsdz } from '../../lib/usdz-export'
 import useEditor from '../../store/use-editor'
+import { downloadModel } from '../../store/use-model-download'
 
 // prepareSceneForExport neutralises container meshes (door/window hitbox roots,
 // material-less renderables) with an attribute-less geometry — GLTFExporter
@@ -58,9 +60,11 @@ export function ExportManager() {
 
   useEffect(() => {
     const exportFn: ModelExport = async (format = 'glb', requested = {}) => {
+      const finishArtifact = artifactFinisher(getProjectFileSink())
       // Resolve once: scene preparation prunes hidden nodes by default, and the
       // IFC writer must drop the same nodes it rebuilds parametrically.
-      const options = { ...requested, onlyVisible: requested.onlyVisible ?? true }
+      const { includeNodeMetadata, ...requestedOptions } = requested
+      const options = { ...requestedOptions, onlyVisible: requested.onlyVisible ?? true }
       // Find the scene renderer group by name
       const sceneGroup = scene.getObjectByName('scene-renderer')
       if (!sceneGroup) {
@@ -83,6 +87,7 @@ export function ExportManager() {
           const warnings: string[] = []
           const buffer = await exportSceneToGlb(sceneGroup, nodes, {
             ...options,
+            includeNodeMetadata,
             onWarning: (warning) => warnings.push(warning),
           })
           const blob = new Blob([buffer], { type: 'model/gltf-binary' })
@@ -250,7 +255,7 @@ export function ExportManager() {
 
     setModelExport(exportFn)
     setExportScene(async (format = 'glb') => {
-      await exportFn(format, { onlyVisible: true })
+      await downloadModel(exportFn, format, { onlyVisible: true })
     })
 
     return () => {
@@ -262,22 +267,15 @@ export function ExportManager() {
   return null
 }
 
-function finishArtifact(
-  blob: Blob,
-  filename: string,
-  download: boolean | undefined,
-  metadata?: unknown,
-  warnings?: readonly string[],
-): ModelExportArtifact {
-  if (download !== false) downloadBlob(blob, filename)
-  return { blob, filename, metadata, warnings: warnings?.length ? warnings : undefined }
-}
-
-function downloadBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = filename
-  link.click()
-  URL.revokeObjectURL(url)
+function artifactFinisher(sink: ProjectFileSink | null) {
+  return async (
+    blob: Blob,
+    filename: string,
+    download: boolean | undefined,
+    metadata?: unknown,
+    warnings?: readonly string[],
+  ): Promise<ModelExportArtifact> => {
+    if (download !== false) await downloadProjectFile(blob, filename, sink)
+    return { blob, filename, metadata, warnings: warnings?.length ? warnings : undefined }
+  }
 }

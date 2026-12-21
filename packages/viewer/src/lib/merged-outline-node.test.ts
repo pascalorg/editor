@@ -16,12 +16,18 @@ import {
   SkinnedMesh,
   Sprite,
   SpriteMaterial,
+  Texture,
   type Vector2,
 } from 'three'
 import RenderObject from 'three/src/renderers/common/RenderObject.js'
 import RenderObjects from 'three/src/renderers/common/RenderObjects.js'
-import { pass } from 'three/tsl'
-import { NodeFrame } from 'three/webgpu'
+import { float, instancedBufferAttribute, pass } from 'three/tsl'
+import {
+  ClippingGroup,
+  InstancedBufferAttribute,
+  NodeFrame,
+  SpriteNodeMaterial,
+} from 'three/webgpu'
 import { mergedOutline } from './merged-outline-node'
 
 describe('merged outline rendering', () => {
@@ -276,6 +282,26 @@ describe('merged outline proxy bookkeeping', () => {
     f.dispose()
   })
 
+  test('disabled clipping keeps the proxy fast path; enabled clipping uses the model context', () => {
+    const f = makeOutlineFixture()
+    const clipping = new ClippingGroup()
+    f.scene.add(clipping)
+    clipping.add(f.root)
+    clipping.enabled = false
+    f.tick()
+    expect(f.renderer.renders).toContain(f.internals._maskSceneB)
+    clipping.enabled = true
+    f.renderer.renders.length = 0
+    f.tick()
+    expect(f.renderer.renders).not.toContain(f.internals._maskSceneB)
+    expect(f.renderer.renders.filter((root) => root === f.scene)).toHaveLength(2)
+    clipping.enabled = false
+    f.renderer.renders.length = 0
+    f.tick()
+    expect(f.renderer.renders).toContain(f.internals._maskSceneB)
+    f.dispose()
+  })
+
   test('allocates no proxies for mixed fallback groups across five frames', () => {
     const f = makeOutlineFixture()
     f.root.add(new SkinnedMesh(f.geometry, f.material))
@@ -297,13 +323,17 @@ describe('merged outline proxy bookkeeping', () => {
     }
     const renderObjects = new RenderObjects(
       renderer as any,
-      { getCacheKey: () => 0, delete: () => {} } as any,
-      {} as any,
+      {
+        getCacheKey: () => 0,
+        getCustomProgramCacheKey: (material: any) => material.customProgramCacheKey(),
+        delete: () => {},
+      } as any,
+      { deleteVertexState: () => {} } as any,
       { delete: () => disposed++ } as any,
       { deleteForRender: () => {} } as any,
       {} as any,
     )
-    const lights = {} as any
+    const lights = { addEventListener: () => {}, removeEventListener: () => {} } as any
     const context = {} as any
     const listeners = (object: any) => object._listeners?.dispose?.length ?? 0
     const initialGeometryListeners = listeners(f.geometry)
@@ -434,4 +464,46 @@ describe('merged outline passes', () => {
     ).not.toThrow()
     f.dispose()
   })
+})
+
+test('selection masks retain cutout coverage and release it when alpha testing is removed', () => {
+  const f = makeOutlineFixture()
+  const map = new Texture()
+  f.material.map = map
+  f.material.alphaTest = 0.5
+  f.tick()
+  const mask = f.renderer.draws[0].material
+  expect(mask.alphaTest).toBe(0.5)
+  expect(mask.opacityNode).toBeDefined()
+  expect(f.mesh.material).toBe(f.material)
+  f.renderer.draws.length = 0
+  f.material.alphaTest = 0
+  f.tick()
+  expect(f.renderer.draws[0].material.alphaTest).toBe(0)
+  map.dispose()
+  f.dispose()
+})
+
+test('an instanced sprite cloud is masked where its own nodes place and size each sprite', () => {
+  const f = makeOutlineFixture()
+  const cloud = new SpriteNodeMaterial()
+  cloud.positionNode = instancedBufferAttribute(
+    new InstancedBufferAttribute(new Float32Array(6), 3),
+  )
+  cloud.scaleNode = float(0.02)
+  cloud.opacityNode = float(1)
+  cloud.alphaTest = 0.5
+  const sprite = new Sprite(cloud)
+  sprite.count = 2
+  f.root.add(sprite)
+  f.tick()
+  const mask = f.renderer.draws.find((draw: any) => draw.object.isSprite)?.material
+  // Without these, every point is drawn as a 1 m quad at the origin.
+  expect(mask).not.toBe(cloud)
+  expect(mask.positionNode).toBe(cloud.positionNode)
+  expect(mask.scaleNode).toBe(cloud.scaleNode)
+  expect(mask.opacityNode).toBe(cloud.opacityNode)
+  expect(mask.alphaTest).toBe(0.5)
+  cloud.dispose()
+  f.dispose()
 })

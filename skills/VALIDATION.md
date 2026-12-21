@@ -1,5 +1,7 @@
 # Skill package validation
 
+Public discovery as of agent-skills plugin **0.1.13** ships **`pascal-3d`** and **`architect`** only; **`furniture-fit`** was removed from marketplace and skills.sh promotion in that release. Older sections below record prior bundles and are kept for audit.
+
 Candidate package source: **0.1.9**. Latest released package source: **0.1.8**. `pascal-3d` skill metadata version: **0.1.0**. `furniture-fit` skill metadata version: **0.1.4**. Recorded September 10, 2026.
 
 ## Bundle 0.1.9 Cursor startup repair candidate
@@ -129,4 +131,4 @@ Claude's three task pairs are a small diagnostic sample. Baseline and treatment 
 - Production hosted MCP, official marketplace listing, external users, and retention require their own receipts. The native task evidence above ran against the GitHub prerelease archive, so the published npm `1.0.0` CLI carries an installation and command-surface check of its own but no native task cohort. Public Git installation and npm publication are not proof of directory approval or indexing.
 - Headless GLB export, delivery-route analysis, full door-swing geometry, and vertical clearance remain unsupported by the assessed layout tools.
 
-Run the package checks with `bun scripts/validate-skills.ts` and `claude plugin validate . --strict`. Runtime regression cases live in `packages/mcp/scripts/furniture-fit-journey.ts`. Each public `evals/` directory contains representative prompts and expectations; the private 20-case release gate is not distributed there.
+Run the package checks with `bun scripts/validate-skills.ts` and `claude plugin validate . --strict`. Each public `evals/` directory contains representative prompts and expectations; the private 20-case release gate is not distributed there.

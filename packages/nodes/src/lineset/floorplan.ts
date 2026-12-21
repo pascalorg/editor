@@ -1,5 +1,5 @@
 import type { FloorplanGeometry, FloorplanPoint, GeometryContext } from '@pascal-app/core'
-import { INCHES_TO_METERS } from '../duct-segment/geometry'
+import { INCHES_TO_METERS } from '../duct-segment/profile'
 import type { LinesetNode } from './schema'
 
 const COPPER_LINE = '#b06b3f'
@@ -70,20 +70,6 @@ export function buildLinesetFloorplan(
       opacity: 0.9,
     },
   ]
-
-  // Selection chrome: one draggable handle per path vertex (2D twin of the
-  // 3D selection handles). Routes to the shared `move-path-point` affordance.
-  if (view?.selected) {
-    for (let k = 0; k < points.length; k++) {
-      children.push({
-        kind: 'endpoint-handle',
-        point: points[k]!,
-        state: 'idle',
-        affordance: 'move-path-point',
-        payload: { pointIndex: indexMap[k]! },
-      })
-    }
-  }
 
   return { kind: 'group', children }
 }

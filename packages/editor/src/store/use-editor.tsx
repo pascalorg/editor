@@ -10,16 +10,28 @@ import {
   type ChimneyMaterialRole,
   DEFAULT_BRUSH_SETTINGS,
   type DormerSurfaceMaterialRole,
+  isMoveLocked,
   type LevelNode,
   nodeRegistry,
   type RoofSurfaceMaterialRole,
   type Space,
   type StairSurfaceMaterialRole,
   type TerrainVerb,
+  toLibraryMaterialRef,
   useScene,
   type WallSurfaceSide,
 } from '@pascal-app/core'
+import { selectSceneRoot } from '@pascal-app/core/site-placement'
 import { useViewer } from '@pascal-app/viewer'
+import {
+  cameraPoseStore,
+  type NavigationSyncPose,
+  type NavigationSyncPoseInput,
+  publishNavigationSyncPose,
+  type RoomKey,
+  sameRoom,
+  subscribeNavigationSyncPose,
+} from '@pascal-app/viewer/ui'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import {
@@ -29,8 +41,10 @@ import {
   continuationContextOf,
   nextContinuation,
 } from '../lib/continuation'
+import { hydrationGatedStorage } from '../lib/hydration-gated-storage'
 import {
   type ActivePaintMaterial,
+  hasActivePaintMaterial,
   type PaintableMaterialTarget,
   resolveActivePaintMaterialFromSelection,
   resolvePaintTargetFromSelection,
@@ -54,7 +68,6 @@ import {
   type PaintHoverInfo,
   type PaintScope,
 } from '../lib/paint-scope'
-import { type RoomKey, sameRoom } from '../lib/room-selection'
 import {
   cycleSnappingModeIn,
   defaultSnappingModeFor,
@@ -64,9 +77,8 @@ import {
   snapContextOf,
   snappingModesFor,
 } from '../lib/snapping-mode'
-import { cameraPoseStore } from './camera-pose-store'
-import { publishNavigationSyncPoseToStore } from './navigation-sync-pose-store'
 import useInteractionScope from './use-interaction-scope'
+import { usePointAsk } from './use-point-ask'
 import {
   clampViewPaneRatio,
   DEFAULT_VIEW_LAYOUT,
@@ -230,18 +242,6 @@ export type CatalogCategory =
 
 export type FloorplanSelectionTool = 'click' | 'marquee'
 export type GridSnapStep = 0.5 | 0.25 | 0.1 | 0.05
-
-export type NavigationSyncSource = '2d' | '3d'
-
-export type NavigationSyncPose = {
-  source: NavigationSyncSource
-  revision: number
-  target: [number, number, number]
-  azimuth: number
-  viewWidth: number
-}
-
-export type NavigationSyncPoseInput = Omit<NavigationSyncPose, 'revision'>
 
 // Combined tool type. Known literals keep autocomplete; the `(string & {})`
 // arm lets plugin-contributed tool ids (e.g. `'trees:tree'`) typecheck without
@@ -488,12 +488,13 @@ type EditorState = {
   setViewPinned: (viewId: string, pinned: boolean) => void
   isFloorplanHovered: boolean
   setFloorplanHovered: (hovered: boolean) => void
+  /** Mirror of viewer/ui's navigation sync store, kept for plugins that read it here. */
+  navigationSyncPose: NavigationSyncPose | null
+  publishNavigationSyncPose: (pose: NavigationSyncPoseInput) => void
   // Toggleable DWV riser-diagram (plumbing isometric) overlay.
   isRiserOpen: boolean
   setRiserOpen: (open: boolean) => void
   toggleRiserOpen: () => void
-  navigationSyncPose: NavigationSyncPose | null
-  publishNavigationSyncPose: (pose: NavigationSyncPoseInput) => void
   floorplanSelectionTool: FloorplanSelectionTool
   setFloorplanSelectionTool: (tool: FloorplanSelectionTool) => void
   gridSnapStep: GridSnapStep
@@ -527,6 +528,28 @@ type EditorState = {
   setReferenceFloorOffset: (offset: number) => void
   referenceFloorOpacity: number
   setReferenceFloorOpacity: (opacity: number) => void
+  // The 2D plan's dashed outlines of the walls on the level below / above
+  // the active one. "Below" is set apart for the roof plan, where it traces
+  // the top storey's walls the roof is checked against and starts on, and the
+  // floor plans, where it starts off (`useWallsBelowSetting`). Persisted.
+  showWallsBelow: boolean
+  setShowWallsBelow: (show: boolean) => void
+  showRoofWallsBelow: boolean
+  setShowRoofWallsBelow: (show: boolean) => void
+  showWallsAbove: boolean
+  setShowWallsAbove: (show: boolean) => void
+  // Ceilings drawn solid from above as well as from below. Set apart like
+  // "Walls below": on for the roof level, where the roof is checked over closed
+  // rooms, off for the floor plans, where the camera looks into the rooms
+  // (`useCeilingsSetting`). Persisted.
+  showCeilings: boolean
+  setShowCeilings: (show: boolean) => void
+  showRoofCeilings: boolean
+  setShowRoofCeilings: (show: boolean) => void
+  // The 3D view draws every frame so ambient motion (wind, fans) keeps playing.
+  // Off, it draws only while something changes. Persisted.
+  keepMotion: boolean
+  setKeepMotion: (keep: boolean) => void
   // Development-only camera debug flag for inspecting underside geometry
   allowUndergroundCamera: boolean
   setAllowUndergroundCamera: (enabled: boolean) => void
@@ -563,12 +586,22 @@ type EditorState = {
   // Each workspace keeps its own view layout.
   workspaceMode: WorkspaceMode
   setWorkspaceMode: (mode: WorkspaceMode) => void
+  // The rail panel on screen. Setting it picks it for the current workspace.
+  // While the rail lacks the pick (a plugin panel registers once the scene's
+  // plugins load), the layout shows its first panel and leaves the pick in
+  // `sidebarPanels` (`useShownSidebarPanel`).
   activeSidebarPanel: string
   setActiveSidebarPanel: (id: string) => void
+  // The panel last picked in each workspace: entering one reopens its own.
+  sidebarPanels: Partial<Record<WorkspaceMode, string>>
   // Mobile-only: pixel height of the secondary panel sheet while open (0 when closed).
   // Read by the mobile layout so the viewer container can shrink to preview edits.
   mobilePanelSheetHeight: number
   setMobilePanelSheetHeight: (px: number) => void
+  // The loaded project's opening camera frame is over (framed, or the camera moved otherwise).
+  // Kept here, not in the camera controls, which preview unmounts; each load clears it.
+  openingCameraSettled: boolean
+  setOpeningCameraSettled: (settled: boolean) => void
   modelExport: ModelExport | null
   setModelExport: (modelExport: ModelExport | null) => void
 }
@@ -587,7 +620,7 @@ type LegacyViewModeState = {
 
 type PersistedEditorLayoutState = Pick<
   EditorState,
-  | 'activeSidebarPanel'
+  | 'sidebarPanels'
   | 'pinnedViews'
   | 'floorplanSelectionTool'
   | 'gridSnapStep'
@@ -598,6 +631,12 @@ type PersistedEditorLayoutState = Pick<
   | 'showReferenceFloor'
   | 'referenceFloorOffset'
   | 'referenceFloorOpacity'
+  | 'showWallsBelow'
+  | 'showRoofWallsBelow'
+  | 'showWallsAbove'
+  | 'showCeilings'
+  | 'showRoofCeilings'
+  | 'keepMotion'
 >
 type PersistedEditorState = PersistedEditorUiState & PersistedEditorLayoutState
 
@@ -611,7 +650,7 @@ export const DEFAULT_PERSISTED_EDITOR_UI_STATE: PersistedEditorUiState = {
 }
 
 export const DEFAULT_PERSISTED_EDITOR_LAYOUT_STATE: PersistedEditorLayoutState = {
-  activeSidebarPanel: DEFAULT_ACTIVE_SIDEBAR_PANEL,
+  sidebarPanels: {},
   pinnedViews: {},
   floorplanSelectionTool: 'click',
   gridSnapStep: 0.5,
@@ -633,6 +672,12 @@ export const DEFAULT_PERSISTED_EDITOR_LAYOUT_STATE: PersistedEditorLayoutState =
   showReferenceFloor: false,
   referenceFloorOffset: 1,
   referenceFloorOpacity: 0.35,
+  showWallsBelow: false,
+  showRoofWallsBelow: true,
+  showWallsAbove: false,
+  showCeilings: false,
+  showRoofCeilings: true,
+  keepMotion: false,
 }
 
 const GRID_SNAP_STEPS: GridSnapStep[] = [0.5, 0.25, 0.1, 0.05]
@@ -711,6 +756,16 @@ function normalizeViewLayouts(
   }
   if (state?.viewMode === undefined && state?.isFloorplanOpen === undefined) return {}
   return { edit: viewLayoutFromLegacy(state) }
+}
+
+function normalizeSidebarPanels(value: unknown): Partial<Record<WorkspaceMode, string>> {
+  if (!value || typeof value !== 'object') return {}
+  return Object.fromEntries(
+    Object.entries(value).filter(
+      (entry): entry is [string, string] =>
+        typeof entry[1] === 'string' && entry[1].trim().length > 0,
+    ),
+  )
 }
 
 function normalizePinnedViews(value: unknown): Record<string, boolean> {
@@ -856,10 +911,7 @@ export function normalizePersistedEditorLayoutState(
     | undefined,
 ): PersistedEditorLayoutState {
   return {
-    activeSidebarPanel:
-      typeof state?.activeSidebarPanel === 'string' && state.activeSidebarPanel.trim()
-        ? state.activeSidebarPanel
-        : DEFAULT_ACTIVE_SIDEBAR_PANEL,
+    sidebarPanels: normalizeSidebarPanels(state?.sidebarPanels),
     pinnedViews: normalizePinnedViews(state?.pinnedViews),
     floorplanSelectionTool: state?.floorplanSelectionTool === 'marquee' ? 'marquee' : 'click',
     gridSnapStep: GRID_SNAP_STEPS.includes(state?.gridSnapStep as GridSnapStep)
@@ -885,6 +937,12 @@ export function normalizePersistedEditorLayoutState(
       Number.isFinite(state.referenceFloorOpacity)
         ? Math.min(0.8, Math.max(0.1, state.referenceFloorOpacity))
         : DEFAULT_PERSISTED_EDITOR_LAYOUT_STATE.referenceFloorOpacity,
+    showWallsBelow: state?.showWallsBelow === true,
+    showRoofWallsBelow: state?.showRoofWallsBelow !== false,
+    showWallsAbove: state?.showWallsAbove === true,
+    showCeilings: state?.showCeilings === true,
+    showRoofCeilings: state?.showRoofCeilings !== false,
+    keepMotion: state?.keepMotion === true,
   }
 }
 
@@ -950,10 +1008,10 @@ export function selectDefaultBuildingAndLevel(options: SelectDefaultBuildingAndL
 
   // If no building selected, find the first one from site's children
   if (!buildingNode) {
-    const siteNode = scene.rootNodeIds[0] ? scene.nodes[scene.rootNodeIds[0]] : null
+    const siteNode = selectSceneRoot(useScene.document.byKind('site'), scene.rootNodeIds)
     if (siteNode?.type === 'site') {
       buildingNode =
-        siteNode.children
+        (siteNode.children ?? [])
           .map((childId) => scene.nodes[childId as AnyNodeId])
           .find((node): node is BuildingNode => node?.type === 'building') ?? null
     }
@@ -1032,6 +1090,9 @@ export function takePreviewCameraRestore(): CameraPose | null {
  * (via `noEditing`), so the sculpt tool that would otherwise release the scope
  * on unmount is gone, and a leaked scope is unrecoverable without a reload.
  */
+/** The first material the paint picker shows (Colors → White). */
+const DEFAULT_PAINT_MATERIAL_ID = 'preset-white'
+
 function syncBrushModeScope(mode: Mode): void {
   const scope = useInteractionScope.getState()
   if (mode === 'material-paint') scope.begin({ kind: 'painting' })
@@ -1039,11 +1100,21 @@ function syncBrushModeScope(mode: Mode): void {
   // `isBrushMode` is the same set as the two branches above — kept as one
   // predicate so an added brush mode cannot be handled here and missed there.
   else {
-    scope.endIf((s) => s.kind === 'painting' || s.kind === 'sculpting')
+    scope.endIf((s) => s.kind === 'painting' || s.kind === 'sculpting' || s.kind === 'pointing')
     if (useEditor.getState().terrainSampling) useEditor.getState().setTerrainSampling(false)
   }
+  if (usePointAsk.getState().active) usePointAsk.getState().setActive(false)
   // Erasing and a refused-gesture notice end with the paint session, whatever left it.
   if (mode !== 'material-paint') endPaintSession()
+  // Paint never starts empty-handed: with nothing chosen, the brush holds the
+  // picker's first material, so the first click or drawn region shows paint.
+  else if (!hasActivePaintMaterial(useEditor.getState().activePaintMaterial)) {
+    const editor = useEditor.getState()
+    editor.setActivePaintMaterial({
+      materialPreset: toLibraryMaterialRef(DEFAULT_PAINT_MATERIAL_ID),
+      sourceTarget: editor.activePaintTarget,
+    })
+  }
 }
 
 /**
@@ -1206,6 +1277,10 @@ const useEditor = create<EditorState>()(
           // side's effect cleanup — which fires after `setMovingNode(null)`
           // propagates — can still read who finalised. The next non-null
           // `setMovingNode` resets it. Always clear the press-drag flag.
+          set({ placementDragMode: false })
+          return
+        }
+        if (isMoveLocked(node)) {
           set({ placementDragMode: false })
           return
         }
@@ -1486,18 +1561,11 @@ const useEditor = create<EditorState>()(
         set((state) => ({ pinnedViews: { ...state.pinnedViews, [viewId]: pinned } })),
       isFloorplanHovered: false,
       setFloorplanHovered: (hovered) => set({ isFloorplanHovered: hovered }),
+      navigationSyncPose: null,
+      publishNavigationSyncPose,
       isRiserOpen: false,
       setRiserOpen: (open) => set({ isRiserOpen: open }),
       toggleRiserOpen: () => set((state) => ({ isRiserOpen: !state.isRiserOpen })),
-      navigationSyncPose: null,
-      publishNavigationSyncPose: (pose) => {
-        const navigationSyncPose = {
-          ...pose,
-          revision: (get().navigationSyncPose?.revision ?? 0) + 1,
-        }
-        publishNavigationSyncPoseToStore(navigationSyncPose)
-        set({ navigationSyncPose })
-      },
       floorplanSelectionTool: 'click' as FloorplanSelectionTool,
       setFloorplanSelectionTool: (tool) => set({ floorplanSelectionTool: tool }),
       gridSnapStep: DEFAULT_PERSISTED_EDITOR_LAYOUT_STATE.gridSnapStep,
@@ -1554,6 +1622,18 @@ const useEditor = create<EditorState>()(
       referenceFloorOpacity: DEFAULT_PERSISTED_EDITOR_LAYOUT_STATE.referenceFloorOpacity,
       setReferenceFloorOpacity: (opacity) =>
         set({ referenceFloorOpacity: Math.min(0.8, Math.max(0.1, opacity)) }),
+      showWallsBelow: DEFAULT_PERSISTED_EDITOR_LAYOUT_STATE.showWallsBelow,
+      setShowWallsBelow: (show) => set({ showWallsBelow: show }),
+      showRoofWallsBelow: DEFAULT_PERSISTED_EDITOR_LAYOUT_STATE.showRoofWallsBelow,
+      setShowRoofWallsBelow: (show) => set({ showRoofWallsBelow: show }),
+      showWallsAbove: DEFAULT_PERSISTED_EDITOR_LAYOUT_STATE.showWallsAbove,
+      setShowWallsAbove: (show) => set({ showWallsAbove: show }),
+      showCeilings: DEFAULT_PERSISTED_EDITOR_LAYOUT_STATE.showCeilings,
+      setShowCeilings: (show) => set({ showCeilings: show }),
+      showRoofCeilings: DEFAULT_PERSISTED_EDITOR_LAYOUT_STATE.showRoofCeilings,
+      setShowRoofCeilings: (show) => set({ showRoofCeilings: show }),
+      keepMotion: DEFAULT_PERSISTED_EDITOR_LAYOUT_STATE.keepMotion,
+      setKeepMotion: (keep) => set({ keepMotion: keep }),
       allowUndergroundCamera: false,
       setAllowUndergroundCamera: (enabled) => set({ allowUndergroundCamera: enabled }),
       show2dVoronoi: false,
@@ -1586,28 +1666,40 @@ const useEditor = create<EditorState>()(
       workspaceMode: 'edit' as WorkspaceMode,
       setWorkspaceMode: (mode) => {
         if (get().workspaceMode === mode) return
+        // Each workspace reopens on its last pick. One with no pick keeps the
+        // panel open now when its rail has it, else shows its first
+        // (`useShownSidebarPanel`).
+        const activeSidebarPanel = get().sidebarPanels[mode] ?? get().activeSidebarPanel
         // Every non-'edit' workspace (studio's clean canvas, sheets' paper
         // space) enters the same way: drop the editing chrome. The view layout
         // needs no stash — each workspace keeps its own.
         if (mode !== 'edit') {
-          set({ workspaceMode: mode, catalogCategory: null })
+          set({ workspaceMode: mode, activeSidebarPanel, catalogCategory: null })
           get().armToolMode({ mode: 'select' })
           // Clear selection so no edit affordances bleed into the clean canvas.
           useViewer.getState().setSelection({ selectedIds: [], zoneId: null })
         } else {
-          set({ workspaceMode: 'edit' })
+          set({ workspaceMode: 'edit', activeSidebarPanel })
         }
         yieldBrushToHiddenCanvas()
       },
       activeSidebarPanel: DEFAULT_ACTIVE_SIDEBAR_PANEL,
-      setActiveSidebarPanel: (id) => set({ activeSidebarPanel: id }),
+      setActiveSidebarPanel: (id) =>
+        set((state) => ({
+          activeSidebarPanel: id,
+          sidebarPanels: { ...state.sidebarPanels, [state.workspaceMode]: id },
+        })),
+      sidebarPanels: DEFAULT_PERSISTED_EDITOR_LAYOUT_STATE.sidebarPanels,
       mobilePanelSheetHeight: 0,
       setMobilePanelSheetHeight: (px) => set({ mobilePanelSheetHeight: Math.max(0, px) }),
+      openingCameraSettled: false,
+      setOpeningCameraSettled: (settled) => set({ openingCameraSettled: settled }),
       modelExport: null,
       setModelExport: (modelExport) => set({ modelExport }),
     }),
     {
       name: 'pascal-editor-ui-preferences',
+      storage: hydrationGatedStorage((): boolean => useEditor.persist.hasHydrated()),
       merge: (persistedState, currentState) => {
         const uiState = editorUiStateOnOpen(persistedState as Partial<PersistedEditorState>)
         const layoutState = normalizePersistedEditorLayoutState(
@@ -1618,6 +1710,8 @@ const useEditor = create<EditorState>()(
           ...currentState,
           ...uiState,
           ...layoutState,
+          activeSidebarPanel:
+            layoutState.sidebarPanels[currentState.workspaceMode] ?? DEFAULT_ACTIVE_SIDEBAR_PANEL,
         }
       },
       // `merge` rewrites `mode` wholesale, while the interaction scope a brush
@@ -1635,7 +1729,7 @@ const useEditor = create<EditorState>()(
       partialize: (state) => ({
         phase: state.phase,
         viewLayouts: state.viewLayouts,
-        activeSidebarPanel: state.activeSidebarPanel,
+        sidebarPanels: state.sidebarPanels,
         pinnedViews: state.pinnedViews,
         floorplanSelectionTool: state.floorplanSelectionTool,
         gridSnapStep: state.gridSnapStep,
@@ -1646,6 +1740,12 @@ const useEditor = create<EditorState>()(
         showReferenceFloor: state.showReferenceFloor,
         referenceFloorOffset: state.referenceFloorOffset,
         referenceFloorOpacity: state.referenceFloorOpacity,
+        showWallsBelow: state.showWallsBelow,
+        showRoofWallsBelow: state.showRoofWallsBelow,
+        showWallsAbove: state.showWallsAbove,
+        showCeilings: state.showCeilings,
+        showRoofCeilings: state.showRoofCeilings,
+        keepMotion: state.keepMotion,
       }),
       skipHydration: true,
     },
@@ -1783,5 +1883,8 @@ usePaintRegionMode.subscribe((state) => {
   const paintEraser = state.mode === 'erase'
   if (useEditor.getState().paintEraser !== paintEraser) useEditor.setState({ paintEraser })
 })
+
+// Published plugins read the 2D/3D navigation pose from the editor store; the shared store owns it.
+subscribeNavigationSyncPose((navigationSyncPose) => useEditor.setState({ navigationSyncPose }))
 
 export default useEditor

@@ -1,10 +1,12 @@
 'use client'
 
-import { nodeRegistry, type ToolOption } from '@pascal-app/core'
+import { type MessageDescriptor, nodeRegistry, type ToolOption, usePascalI18n } from '@pascal-app/core'
 import Image from 'next/image'
 import { useSyncExternalStore } from 'react'
 import { cn } from '../../../lib/utils'
 import { triggerSFX } from '../../../lib/sfx-bus'
+import { precisionForStep } from '../panels/parametric-field-utils'
+import { SliderControl } from './slider-control'
 
 const ALWAYS_VISIBLE = {
   subscribe: () => () => {},
@@ -22,6 +24,9 @@ function ToolOptionRow({
   getChoiceThumbnail?: (option: ToolOption, value: string) => string | undefined
   active?: boolean
 }) {
+  const i18n = usePascalI18n()
+  const text = (entry: string | MessageDescriptor) =>
+    typeof entry === 'string' ? entry : i18n._(entry)
   const visibility = option.visible ?? ALWAYS_VISIBLE
   const visible = useSyncExternalStore(visibility.subscribe, visibility.value, visibility.value)
   const value = useSyncExternalStore(option.subscribe, option.value, option.value)
@@ -33,54 +38,73 @@ function ToolOptionRow({
   const activeChoice = active && option.choices.find((choice) => choice.value === value)
   return (
     <div className="flex flex-col gap-2">
-      <div className="px-0.5 font-medium text-muted-foreground text-xs">{option.label}</div>
-      <div
-        className="grid gap-1.5"
-        style={{
-          gridTemplateColumns: `repeat(${Math.min(option.choices.length, 3)}, minmax(0, 1fr))`,
-        }}
-      >
-        {option.choices.map((choice) => {
-          const selected = active && choice.value === value
-          const thumbnail = getChoiceThumbnail?.(option, choice.value)
-          return (
-            <button
-              aria-pressed={selected}
-              className={cn(
-                'rounded-lg px-2 py-2 text-center font-medium text-xs transition-colors',
-                selected
-                  ? 'bg-primary/10 text-primary ring-1 ring-primary/50'
-                  : 'bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground',
-              )}
-              key={choice.value}
-              onClick={() => {
-                triggerSFX('sfx:menu-click')
-                option.set(choice.value)
-                onSelect?.(option, choice.value)
-              }}
-              onMouseEnter={() => triggerSFX('sfx:menu-hover')}
-              type="button"
-            >
-              {thumbnail && (
-                <Image
-                  alt=""
-                  className={cn(
-                    'mx-auto mb-1 size-14 object-contain',
-                    !selected && 'opacity-70 grayscale',
-                  )}
-                  height={56}
-                  src={thumbnail}
-                  width={56}
-                />
-              )}
-              {choice.label}
-            </button>
-          )
-        })}
-      </div>
+      <div className="px-0.5 font-medium text-muted-foreground text-xs">{text(option.label)}</div>
+      {option.input ? (
+        <SliderControl
+          ariaLabel={text(option.label)}
+          className="h-8 border border-border/50"
+          label={text(option.label)}
+          max={option.input.max}
+          min={option.input.min}
+          onChange={(next) => {
+            option.set(String(next))
+            onSelect?.(option, String(next))
+          }}
+          precision={precisionForStep(option.input.step ?? 0.01)}
+          restoreOnCommit={false}
+          step={option.input.step ?? 0.01}
+          unit={option.input.unit}
+          value={Number(value) || 0}
+        />
+      ) : (
+        <div
+          className="grid gap-1.5"
+          style={{
+            gridTemplateColumns: `repeat(${Math.min(option.choices.length, 3)}, minmax(0, 1fr))`,
+          }}
+        >
+          {option.choices.map((choice) => {
+            const selected = active && choice.value === value
+            const thumbnail = getChoiceThumbnail?.(option, choice.value)
+            return (
+              <button
+                aria-pressed={selected}
+                className={cn(
+                  'rounded-lg px-2 py-2 text-center font-medium text-xs transition-colors',
+                  selected
+                    ? 'bg-primary/10 text-primary ring-1 ring-primary/50'
+                    : 'bg-black/4 text-muted-foreground hover:bg-black/8 hover:text-foreground dark:bg-muted/40 dark:hover:bg-muted',
+                )}
+                key={choice.value}
+                onClick={() => {
+                  triggerSFX('sfx:menu-click')
+                  option.set(choice.value)
+                  onSelect?.(option, choice.value)
+                }}
+                onMouseEnter={() => triggerSFX('sfx:menu-hover')}
+                type="button"
+              >
+                {thumbnail && (
+                  <Image
+                    alt=""
+                    className={cn(
+                      'mx-auto mb-1 size-14 object-contain',
+                      !selected && 'opacity-70 grayscale',
+                    )}
+                    height={56}
+                    src={thumbnail}
+                    width={56}
+                  />
+                )}
+                {text(choice.label)}
+              </button>
+            )
+          })}
+        </div>
+      )}
       {activeChoice && activeChoice.description ? (
         <p className="px-0.5 text-[11px] text-muted-foreground leading-relaxed">
-          {activeChoice.description}
+          {text(activeChoice.description)}
         </p>
       ) : null}
     </div>

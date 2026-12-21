@@ -95,12 +95,16 @@ export function collectIfcMeshes(
       }))
     })
     for (const group of semanticGroups) {
-      const surfaceId = mesh.userData.surfaceNodeIds?.[group.materialIndex ?? 0]
+      const surfaceId =
+        mesh.userData.surfaceNodeId ?? mesh.userData.surfaceNodeIds?.[group.materialIndex ?? 0]
       const owner = typeof surfaceId === 'string' && nodes[surfaceId] ? nodes[surfaceId]! : node
       let role: string | undefined = group.role
       for (let current: THREE.Object3D | null = mesh; current; current = current.parent) {
-        if (role === undefined && typeof current.userData.pascalIfcRole === 'string') {
-          role = current.userData.pascalIfcRole
+        if (
+          role === undefined &&
+          typeof (current.userData.ifcRole ?? current.userData.pascalIfcRole) === 'string'
+        ) {
+          role = current.userData.ifcRole ?? current.userData.pascalIfcRole
           break
         }
       }

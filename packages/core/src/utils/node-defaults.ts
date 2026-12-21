@@ -1,5 +1,5 @@
 import type { z } from 'zod'
-import { AnyNode, nodeKindOf } from '../schema/types'
+import { AnyNode, nodeKindsOf } from '../schema/types'
 
 type DefaultField = { key: string; schema: z.ZodType }
 
@@ -36,10 +36,10 @@ function fieldsWithDefaults(shape: Record<string, z.ZodType>): DefaultField[] {
 
 function defaultFields(kind: string): DefaultField[] | undefined {
   defaultsByKind ??= new Map(
-    AnyNode.options.map((option) => [
-      nodeKindOf(option),
-      fieldsWithDefaults(option.shape as Record<string, z.ZodType>),
-    ]),
+    AnyNode.options.flatMap((option) => {
+      const fields = fieldsWithDefaults(option.shape as Record<string, z.ZodType>)
+      return nodeKindsOf(option).map((kind) => [kind, fields] as const)
+    }),
   )
   return defaultsByKind.get(kind)
 }

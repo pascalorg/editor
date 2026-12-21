@@ -1,13 +1,14 @@
-import { type AnyNodeId, type CeilingNode, useScene } from '@pascal-app/core'
+import { type AnyNodeId, type CeilingNode, useScene, useSceneNodeSelector, usePascalI18n} from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import Image from 'next/image'
 import { memo, useCallback, useEffect, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { startCeilingEditFromTreeSelection } from './../../../../../lib/ceiling-edit-session'
-import { formatAreaLabel } from './../../../../../lib/measurements'
+import { formatAreaLabel } from '@pascal-app/core'
 import { InlineRenameInput } from './inline-rename-input'
 import { focusTreeNode, handleTreeSelection, TreeNode, TreeNodeWrapper } from './tree-node'
 import { TreeNodeActions } from './tree-node-actions'
+import { ceilingDefaultName } from './default-names'
 
 interface CeilingTreeNodeProps {
   nodeId: AnyNodeId
@@ -20,14 +21,15 @@ export const CeilingTreeNode = memo(function CeilingTreeNode({
   depth,
   isLast,
 }: CeilingTreeNodeProps) {
+  const i18n = usePascalI18n()
   const [expanded, setExpanded] = useState(false)
   const [isEditing, setIsEditing] = useState(false)
-  const isVisible = useScene((s) => s.nodes[nodeId as AnyNodeId]?.visible !== false)
-  const children = useScene(
-    useShallow((s) => (s.nodes[nodeId as AnyNodeId] as CeilingNode | undefined)?.children ?? []),
+  const isVisible = useSceneNodeSelector((nodes) => nodes[nodeId as AnyNodeId]?.visible !== false)
+  const children = useSceneNodeSelector(
+    useShallow((nodes) => (nodes[nodeId as AnyNodeId] as CeilingNode | undefined)?.children ?? []),
   )
-  const polygon = useScene(
-    (s) => (s.nodes[nodeId as AnyNodeId] as CeilingNode | undefined)?.polygon ?? [],
+  const polygon = useSceneNodeSelector(
+    (nodes) => (nodes[nodeId as AnyNodeId] as CeilingNode | undefined)?.polygon ?? [],
   )
   const isSelected = useViewer((state) => state.selection.selectedIds.includes(nodeId))
   const isHovered = useViewer((state) => state.hoveredId === nodeId)
@@ -77,7 +79,7 @@ export const CeilingTreeNode = memo(function CeilingTreeNode({
   const handleStartEditing = useCallback(() => setIsEditing(true), [])
   const handleStopEditing = useCallback(() => setIsEditing(false), [])
 
-  const defaultName = `Ceiling (${formatAreaLabel(calculatePolygonArea(polygon), unit)})`
+  const defaultName = ceilingDefaultName(i18n, formatAreaLabel(calculatePolygonArea(polygon), unit))
 
   return (
     <TreeNodeWrapper

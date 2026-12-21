@@ -1,6 +1,8 @@
 import type { AnyNode, DoorNode, WallNode, WindowNode } from '../schema'
 import { getWallCurveFrameAt, getWallCurveLength, isCurvedWall } from '../systems/wall/wall-curve'
+import { getDoorOpeningSize } from './door-opening'
 import type { PlateRoom } from './floor-plates'
+import { openingHostFacing } from './opening-casing'
 import { openingFitsAtDatum } from './opening-floor-datum'
 import { difference, intersection, type MultiPolygon, type Ring, union } from './polygon-boolean'
 
@@ -44,34 +46,102 @@ export function wallOpeningFootprint(
   return intersection(footprint, wallOpeningBand(wall, from, to))
 }
 
-export function openingAperture(
+function ringBoundsOverlap(
+  ring: Ring,
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+): boolean {
+  let rMinX = Number.POSITIVE_INFINITY
+  let rMaxX = Number.NEGATIVE_INFINITY
+  let rMinZ = Number.POSITIVE_INFINITY
+  let rMaxZ = Number.NEGATIVE_INFINITY
+  for (let i = 0; i < ring.length; i++) {
+    const p = ring[i]!
+    if (p[0] < rMinX) rMinX = p[0]
+    if (p[0] > rMaxX) rMaxX = p[0]
+    if (p[1] < rMinZ) rMinZ = p[1]
+    if (p[1] > rMaxZ) rMaxZ = p[1]
+  }
+  return rMaxX >= minX && rMinX <= maxX && rMaxZ >= minZ && rMinZ <= maxZ
+}
+
+export function openingApertureForBounds(
   wall: WallNode,
-  opening: Pick<DoorNode | WindowNode, 'position' | 'width'>,
-  footprints: ReadonlyMap<string, Ring>,
+  opening: Pick<DoorNode | WindowNode, 'position' | 'width'> &
+    Partial<
+      Pick<
+        DoorNode,
+        'height' | 'rotation' | 'sidelightLeft' | 'sidelightRight' | 'transomHeight' | 'doorType'
+      >
+    >,
+  hostFootprint: Ring,
+  nearbyFootprints: (minX: number, maxX: number, minZ: number, maxZ: number) => Ring[],
 ): MultiPolygon {
   const length = getWallCurveLength(wall)
   if (length < 1e-9) return []
-  const from = Math.max(0, (opening.position[0] - opening.width / 2) / length)
-  const to = Math.min(1, (opening.position[0] + opening.width / 2) / length)
-  const aperture = wallOpeningFootprint(wall, footprints.get(wall.id) ?? [], from, to)
-  const points = aperture.flatMap((part) => part.outer)
-  const xs = points.map((p) => p[0]),
-    zs = points.map((p) => p[1])
-  const minX = Math.min(...xs) - 0.0001,
-    maxX = Math.max(...xs) + 0.0001
-  const minZ = Math.min(...zs) - 0.0001,
-    maxZ = Math.max(...zs) + 0.0001
-  const neighbours = [...footprints]
-    .filter(
-      ([id, ring]) =>
-        id !== wall.id &&
-        Math.max(...ring.map((p) => p[0])) >= minX &&
-        Math.min(...ring.map((p) => p[0])) <= maxX &&
-        Math.max(...ring.map((p) => p[1])) >= minZ &&
-        Math.min(...ring.map((p) => p[1])) <= maxZ,
-    )
-    .map(([, ring]) => ring)
+  const size = getDoorOpeningSize({ ...opening, height: opening.height ?? 0 })
+  const centerX = opening.position[0] - size.leafOffsetX * openingHostFacing(opening)
+  const from = Math.max(0, (centerX - size.width / 2) / length)
+  const to = Math.min(1, (centerX + size.width / 2) / length)
+  const aperture = wallOpeningFootprint(wall, hostFootprint, from, to)
+  if (aperture.length === 0) return []
+  let minX = Number.POSITIVE_INFINITY
+  let maxX = Number.NEGATIVE_INFINITY
+  let minZ = Number.POSITIVE_INFINITY
+  let maxZ = Number.NEGATIVE_INFINITY
+  for (let i = 0; i < aperture.length; i++) {
+    const outer = aperture[i]!.outer
+    for (let j = 0; j < outer.length; j++) {
+      const p = outer[j]!
+      if (p[0] < minX) minX = p[0]
+      if (p[0] > maxX) maxX = p[0]
+      if (p[1] < minZ) minZ = p[1]
+      if (p[1] > maxZ) maxZ = p[1]
+    }
+  }
+  if (!Number.isFinite(minX)) return aperture
+  minX -= 0.0001
+  maxX += 0.0001
+  minZ -= 0.0001
+  maxZ += 0.0001
+  const candidates = nearbyFootprints(minX, maxX, minZ, maxZ)
+  const neighbours: Ring[] = []
+  for (let i = 0; i < candidates.length; i++) {
+    const ring = candidates[i]!
+    if (ring.length > 0 && ringBoundsOverlap(ring, minX, maxX, minZ, maxZ)) {
+      neighbours.push(ring)
+    }
+  }
   return difference(aperture, neighbours.length ? union(neighbours) : [])
+}
+
+export function openingAperture(
+  wall: WallNode,
+  opening: Pick<DoorNode | WindowNode, 'position' | 'width'> &
+    Partial<
+      Pick<
+        DoorNode,
+        'height' | 'rotation' | 'sidelightLeft' | 'sidelightRight' | 'transomHeight' | 'doorType'
+      >
+    >,
+  footprints: ReadonlyMap<string, Ring>,
+): MultiPolygon {
+  return openingApertureForBounds(
+    wall,
+    opening,
+    footprints.get(wall.id) ?? [],
+    (minX, maxX, minZ, maxZ) => {
+      const rings: Ring[] = []
+      for (const [id, ring] of footprints) {
+        if (id !== wall.id && ringBoundsOverlap(ring, minX, maxX, minZ, maxZ)) {
+          rings.push(ring)
+        }
+      }
+      return rings
+    },
+  )
 }
 
 export type OpeningLanding = {
@@ -88,17 +158,35 @@ export function openingLandings(
   elevationOf: (room: PlateRoom) => number,
   nodes: Readonly<Record<string, AnyNode>>,
   apertures?: ReadonlyMap<string, MultiPolygon>,
+  ownerZoneIds?: ReadonlySet<string>,
 ): OpeningLanding[] {
   const result: OpeningLanding[] = []
+  if (ownerZoneIds && ownerZoneIds.size === 0) return result
   const context = rooms[0]?.context
   if (!context) return result
+  const spansByWallId = new Map<
+    string,
+    Array<{ room: PlateRoom; span: PlateRoom['spans'][number] }>
+  >()
+  for (let r = 0; r < rooms.length; r += 1) {
+    const room = rooms[r]!
+    for (let s = 0; s < room.spans.length; s += 1) {
+      const span = room.spans[s]!
+      let list = spansByWallId.get(span.boundaryId)
+      if (!list) {
+        list = []
+        spansByWallId.set(span.boundaryId, list)
+      }
+      list.push({ room, span })
+    }
+  }
   for (const wall of context.walls.values()) {
+    if (!wall.children?.length) continue
     const length = getWallCurveLength(wall)
     if (length < 1e-9) continue
-    const spans = rooms.flatMap((room) =>
-      room.spans.filter((span) => span.boundaryId === wall.id).map((span) => ({ room, span })),
-    )
-    for (const id of wall.children ?? []) {
+    const spans = spansByWallId.get(wall.id)
+    if (!spans || spans.length === 0) continue
+    for (const id of wall.children) {
       const opening = nodes[id]
       if (
         (opening?.type !== 'door' && opening?.type !== 'window') ||
@@ -113,8 +201,10 @@ export function openingLandings(
           ((point.x - wall.start[0]) * dx + (point.y - wall.start[1]) * dz) / (dx * dx + dz * dz)
         )
       }
-      const from = Math.max(0, chord(opening.position[0] - opening.width / 2))
-      const to = Math.min(1, chord(opening.position[0] + opening.width / 2))
+      const size = getDoorOpeningSize({ ...opening, height: opening.height ?? 0 })
+      const centerX = opening.position[0] - size.leafOffsetX * openingHostFacing(opening)
+      const from = Math.max(0, chord(centerX - size.width / 2))
+      const to = Math.min(1, chord(centerX + size.width / 2))
       const cuts = [
         ...new Set([
           from,
@@ -158,6 +248,7 @@ export function openingLandings(
           return Math.abs(delta) > 0.001 ? delta : a.zone.id.localeCompare(b.zone.id)
         })[0]
       if (!owner) continue
+      if (ownerZoneIds && !ownerZoneIds.has(owner.zone.id)) continue
       if (!openingFitsAtDatum(wall, opening, elevationOf(owner), nodes)) continue
       result.push({
         openingId: id,
@@ -176,9 +267,11 @@ export function floorOpeningFootprints(
   rooms: PlateRoom[],
   elevationOf: (room: PlateRoom) => number,
   nodes: Readonly<Record<string, AnyNode>>,
+  ownerZoneIds?: ReadonlySet<string>,
 ): Map<string, MultiPolygon> {
   const result = new Map<string, MultiPolygon>()
-  for (const landing of openingLandings(rooms, elevationOf, nodes)) {
+  if (ownerZoneIds && ownerZoneIds.size === 0) return result
+  for (const landing of openingLandings(rooms, elevationOf, nodes, undefined, ownerZoneIds)) {
     // Exterior ownership changes paint, not the existing step footprint.
     if (landing.exterior) continue
     result.set(landing.zoneId, union([result.get(landing.zoneId) ?? [], landing.polygons]))

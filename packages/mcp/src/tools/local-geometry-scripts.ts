@@ -1,14 +1,37 @@
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import type { CompiledGeometryScript } from '@pascal-app/core'
+import { sdfChecksOn } from '@pascal-app/core/usage-field'
+import { compileBlenderBuild } from '@pascal-app/geometry-script/blender'
+import { runBlenderLocally } from '@pascal-app/geometry-script/blender-local'
 import { DiskArtifactStore } from '../storage/disk-artifact-store'
 import type { GeometryScriptHost } from './add-object'
 
-/** Local compile is opt-in: a separate process is not an untrusted-code sandbox. */
+/**
+ * Local compile is opt-in: a separate process is not an untrusted-code sandbox.
+ * three.js modules need PASCAL_SERVER_SCRIPT_COMPILE=1; bpy modules run in the
+ * Blender binary PASCAL_BLENDER names.
+ */
 export function localGeometryScripts(projectPath: string): GeometryScriptHost {
   const artifacts = new DiskArtifactStore(projectPath)
   return {
     compile: async (input) => {
+      if (input.language === 'bpy') {
+        const blender = process.env.PASCAL_BLENDER
+        if (!blender)
+          throw new Error('bpy scripts need PASCAL_BLENDER, the path to a Blender binary')
+        const run = await runBlenderLocally({ blender, code: input.code, params: input.params })
+        const {
+          glb,
+          geometry: _geometry,
+          ...compiled
+        } = await compileBlenderBuild({
+          ...input,
+          run,
+          ...(sdfChecksOn() ? { usageShape: true } : {}),
+        })
+        return { ...compiled, glb: new Uint8Array(glb) }
+      }
       if (process.env.PASCAL_SERVER_SCRIPT_COMPILE !== '1') {
         throw new Error('Local script compilation requires PASCAL_SERVER_SCRIPT_COMPILE=1')
       }
@@ -48,7 +71,9 @@ export function localGeometryScripts(projectPath: string): GeometryScriptHost {
             reject(new Error(`Geometry script compilation failed: ${stderr}`))
           }
         })
-        child.stdin.end(JSON.stringify(input))
+        child.stdin.end(
+          JSON.stringify({ ...input, ...(sdfChecksOn() ? { usageShape: true } : {}) }),
+        )
       })
     },
     storeArtifact: async ({ sha256, bytes }) => {

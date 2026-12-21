@@ -1,6 +1,12 @@
+/// <reference path="./pdfkit-standard-fonts.d.ts" />
+import { getProjectFileSink } from '@pascal-app/core'
 import type PdfKitDocument from 'pdfkit'
+import { downloadProjectFile } from '../download-project-file'
 
 type PdfKitDocumentInstance = InstanceType<typeof PdfKitDocument>
+
+/** pdfkit 0.20's browser-build export, which @types/pdfkit does not describe. */
+type PdfKitStandardFontRegistry = { registerStdFonts?: (...fonts: unknown[]) => void }
 
 type PdfTextOptions = {
   align?: 'left' | 'center' | 'right'
@@ -54,6 +60,15 @@ const DRAWN_SYMBOLS = {
   '▸': { symbol: 'pointer', advanceEm: 0.5 },
   '∠': { symbol: 'angle', advanceEm: 0.8 },
 } as const
+
+/**
+ * No bundled face carries U+2011 NON-BREAKING HYPHEN, so it prints as U+2010
+ * HYPHEN where the face has one and as "-" otherwise. Wrapping only breaks at
+ * white space, so the no-break property needs no glyph of its own.
+ */
+const NON_BREAKING_HYPHEN = 0x2011
+const HYPHEN = 0x2010
+const HYPHEN_MINUS = 0x2d
 
 type DrawnSymbol = (typeof DRAWN_SYMBOLS)[keyof typeof DRAWN_SYMBOLS]['symbol']
 
@@ -346,8 +361,12 @@ export class FloorplanPdfDocument {
     // printable ASCII is in every face; the standard fonts have no glyph table to consult
     if (!this.embedded || /^[\x20-\x7e]*$/.test(text)) return [{ kind: 'text', face, text }]
     const runs: TextRun[] = []
-    for (const char of text) {
-      const codePoint = char.codePointAt(0) ?? 0
+    for (let char of text) {
+      let codePoint = char.codePointAt(0) ?? 0
+      if (codePoint === NON_BREAKING_HYPHEN) {
+        codePoint = this.face(face).font.hasGlyphForCodePoint(HYPHEN) ? HYPHEN : HYPHEN_MINUS
+        char = String.fromCodePoint(codePoint)
+      }
       let runFace = face
       if (!this.face(face).font.hasGlyphForCodePoint(codePoint)) {
         const drawn = DRAWN_SYMBOLS[char as keyof typeof DRAWN_SYMBOLS]
@@ -461,16 +480,30 @@ export async function createFloorplanPdfDocument(
   defaultPageSize: readonly [number, number],
   options: { title?: string } = {},
 ) {
-  const [{ default: PDFDocument }, { default: blobStream }, fonts] = await Promise.all([
-    import('pdfkit/js/pdfkit.standalone'),
-    import('blob-stream'),
-    // an export in the standard fonts beats no export when the font files are unreachable
-    loadFloorplanPdfFonts().catch((error: unknown) => {
-      console.warn('[floorplan-export] Falling back to the standard PDF fonts', error)
-      return null
-    }),
-  ])
-  const raw = new PDFDocument({
+  const fileSink = getProjectFileSink()
+  const [pdfkit, helvetica, helveticaBold, courier, courierBold, { default: blobStream }, fonts] =
+    await Promise.all([
+      import('pdfkit'),
+      import('pdfkit/standard-fonts/Helvetica'),
+      import('pdfkit/standard-fonts/HelveticaBold'),
+      import('pdfkit/standard-fonts/Courier'),
+      import('pdfkit/standard-fonts/CourierBold'),
+      import('blob-stream'),
+      // an export in the standard fonts beats no export when the font files are unreachable
+      loadFloorplanPdfFonts().catch((error: unknown) => {
+        console.warn('[floorplan-export] Falling back to the standard PDF fonts', error)
+        return null
+      }),
+    ])
+  // The browser build has no standard-font metrics until they are registered, and
+  // the constructor already sets Helvetica; the Node build loads its own and has no registry.
+  ;(pdfkit as PdfKitStandardFontRegistry).registerStdFonts?.(
+    helvetica.default,
+    helveticaBold.default,
+    courier.default,
+    courierBold.default,
+  )
+  const raw = new pdfkit.default({
     autoFirstPage: false,
     compress: true,
     margin: 0,
@@ -487,12 +520,7 @@ export async function createFloorplanPdfDocument(
         raw.on('error', reject)
         raw.end()
       })
-      const url = URL.createObjectURL(blob)
-      const anchor = document.createElement('a')
-      anchor.href = url
-      anchor.download = filename
-      anchor.click()
-      setTimeout(() => URL.revokeObjectURL(url), 0)
+      await downloadProjectFile(blob, filename, fileSink)
     },
   }
 }

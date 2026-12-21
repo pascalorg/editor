@@ -5,6 +5,7 @@ import {
   acquireSceneHistoryPause,
   collectAlignmentAnchors,
   emitter,
+  formatAngleRadians,
   type GridEvent,
   getWallBaseElevationForNodes,
   getWallCurveLength,
@@ -18,13 +19,13 @@ import {
 } from '@pascal-app/core'
 import {
   CursorSphere,
-  formatAngleRadians,
   getAngleToSegmentReference,
   getSegmentAngleReferenceAtPoint,
   isAlignmentGuideActive,
   isAngleSnapActive,
   isMagneticSnapActive,
   isSegmentLongEnough,
+  isTypingTarget,
   MeasurementPill,
   markToolCancelConsumed,
   resolveEndpointWallSplit,
@@ -404,6 +405,7 @@ export const MoveWallEndpointTool: React.FC<{ target: MovingWallEndpoint }> = ({
         start: fixedPoint,
         angleSnap: isAngleSnapActive(),
         magnetic: isMagneticSnapActive(),
+        captureWallBodies: true,
       })
       const snappedPoint = snapResult.point
 
@@ -625,9 +627,7 @@ export const MoveWallEndpointTool: React.FC<{ target: MovingWallEndpoint }> = ({
     }
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) {
-        return
-      }
+      if (isTypingTarget(event.target)) return
       if (event.key === 'Alt') {
         setAltState(true)
       }
@@ -678,7 +678,7 @@ export const MoveWallEndpointTool: React.FC<{ target: MovingWallEndpoint }> = ({
     end: previewEnd,
     curveOffset: target.wall.curveOffset,
   })
-  const wallHeight = resolveWallOpeningCeiling(effectiveWall, nodes)
+  const wallHeight = resolveWallOpeningCeiling(effectiveWall, nodes, 0.5)
   const dimMidX = (previewStart[0] + previewEnd[0]) / 2
   const dimMidZ = (previewStart[1] + previewEnd[1]) / 2
 
@@ -710,7 +710,7 @@ export const MoveWallEndpointTool: React.FC<{ target: MovingWallEndpoint }> = ({
               <div
                 className={`whitespace-nowrap rounded-full border px-2 py-1 font-medium text-[11px] shadow-lg backdrop-blur-md transition-colors ${
                   altPressed
-                    ? 'border-amber-500/80 bg-amber-500/15 text-amber-100'
+                    ? 'border-amber-500/80 bg-amber-50/95 text-amber-800 dark:bg-amber-500/15 dark:text-amber-100'
                     : 'border-border bg-background/95 text-muted-foreground'
                 }`}
               >

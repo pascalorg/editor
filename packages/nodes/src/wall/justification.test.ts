@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, jest, spyOn, test } from 'bun:test'
 import {
+  createFloorplanContextExtensions,
   DoorNode,
   emitter,
   type GeometryContext,
@@ -11,7 +12,6 @@ import {
   WallNode,
   WindowNode,
 } from '@pascal-app/core'
-import { createFloorplanContextExtensions } from '@pascal-app/editor'
 import { Html } from '@react-three/drei'
 import { act, create } from '@react-three/test-renderer'
 import { createElement, type ReactNode } from 'react'
@@ -51,7 +51,7 @@ const context = (wall: WallNode): GeometryContext => ({
   extensions: createFloorplanContextExtensions({ automaticDimensions: false, purpose: 'document' }),
 })
 
-test('door and window plan symbols and move handles sit on the body centre', () => {
+test('opening plan symbols sit on the body centre; openings use the shared gizmo', () => {
   const wall = makeWall()
   for (const geometry of [
     buildDoorFloorplan(DoorNode.parse({ position: [2, 1, 0] }), context(wall)),
@@ -63,9 +63,8 @@ test('door and window plan symbols and move handles sit on the body centre', () 
     if (polygon?.kind !== 'polygon') throw Error('Expected polygon')
     expect(Math.min(...polygon.points.map((p) => p[1]))).toBeCloseTo(0)
     expect(Math.max(...polygon.points.map((p) => p[1]))).toBeCloseTo(0.2)
-    expect(geometry.children.find((child) => child.kind === 'move-handle')).toMatchObject({
-      point: [2, 0.1],
-    })
+    const legacy = geometry.children.find((child) => child.kind === 'move-handle')
+    expect(legacy).toBeUndefined()
   }
 })
 
@@ -87,7 +86,9 @@ test('floorplan wall body, hover polygon, face dots and side arrows follow justi
         (child) => child.kind === 'endpoint-handle' && child.affordance === 'thickness',
       )
       expect(dots.map((dot) => dot.kind === 'endpoint-handle' && dot.point[1])).toEqual([0.2, 0])
-      const arrows = geometry.children.filter((child) => child.kind === 'move-arrow')
+      const arrows = geometry.children.filter(
+        (child) => child.kind === 'move-arrow' && child.variant !== 'pull',
+      )
       expect(arrows).toHaveLength(2)
       expect(arrows[0]).toMatchObject({ point: [2, 0.28500000000000003] })
       expect(arrows[1]).toMatchObject({ point: [2, -0.05] })

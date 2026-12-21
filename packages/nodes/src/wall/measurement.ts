@@ -1,4 +1,6 @@
 import {
+  type AnyNode,
+  type AnyNodeId,
   getWallArcData,
   getWallCurveFrameAt,
   getWallFaceOffsets,
@@ -7,15 +9,26 @@ import {
   type MeasurementFeatureBinding,
   type MeasurementFeatureReference,
   sampleWallCenterline,
-  useScene,
   type WallNode,
 } from '@pascal-app/core'
 import { resolveWallOpeningCeiling } from '../shared/wall-opening-ceiling'
 
+type SceneNodes = Readonly<Record<AnyNodeId, AnyNode>>
+
 const point = (x: number, y: number, z: number) => [x, y, z] as [number, number, number]
 
-export function wallMeasurementFeatures(wall: WallNode): MeasurementFeature[] {
-  const height = resolveWallOpeningCeiling(wall, useScene.getState().nodes)
+function getWallChordT(wall: WallNode, worldX: number, worldZ: number): number {
+  const dx = wall.end[0] - wall.start[0]
+  const dz = wall.end[1] - wall.start[1]
+  const lenSq = dx * dx + dz * dz
+  if (lenSq < 1e-8) return 0.5
+  const px = worldX - wall.start[0]
+  const pz = worldZ - wall.start[1]
+  return Math.max(0, Math.min(1, (px * dx + pz * dz) / lenSq))
+}
+
+export function wallMeasurementFeatures(wall: WallNode, nodes: SceneNodes): MeasurementFeature[] {
+  const midHeight = resolveWallOpeningCeiling(wall, nodes, 0.5)
   const arc = getWallArcData(wall)
   const centerline = sampleWallCenterline(wall).map(({ x, y }) => point(x, 0, y))
   const midpoint = getWallCurveFrameAt(wall, 0.5).point
@@ -91,7 +104,7 @@ export function wallMeasurementFeatures(wall: WallNode): MeasurementFeature[] {
       geometry: {
         kind: 'segment',
         start: point(midpoint.x, 0, midpoint.y),
-        end: point(midpoint.x, height, midpoint.y),
+        end: point(midpoint.x, midHeight, midpoint.y),
       },
     },
     {
@@ -101,7 +114,11 @@ export function wallMeasurementFeatures(wall: WallNode): MeasurementFeature[] {
       priority: 75,
       geometry: {
         kind: 'path',
-        points: centerline.map(([x, , z]) => point(x, height, z)),
+        points: centerline.map(([x, , z]) => {
+          const chordT = getWallChordT(wall, x, z)
+          const h = resolveWallOpeningCeiling(wall, nodes, chordT)
+          return point(x, h, z)
+        }),
       },
     },
   ]
@@ -111,6 +128,7 @@ export function matchWallMeasurementFeature(
   wall: WallNode,
   hit: [number, number, number],
   maxDistance: number,
+  nodes: SceneNodes,
 ): MeasurementFeatureBinding | null {
   // Plan drafting deliberately snaps to structural wall endpoints. Preserve
   // that semantic corner before the face matcher below expands its threshold
@@ -175,10 +193,8 @@ export function matchWallMeasurementFeature(
     const faceDistance = Math.hypot(hit[0] - faceX, hit[2] - faceZ)
     const threshold = Math.max(maxDistance, halfThickness + 0.03)
     if (faceDistance <= threshold && (!best || faceDistance < best.distance)) {
-      const height = Math.max(
-        0,
-        Math.min(resolveWallOpeningCeiling(wall, useScene.getState().nodes), hit[1]),
-      )
+      const chordT = getWallChordT(wall, faceX, faceZ)
+      const height = Math.max(0, Math.min(resolveWallOpeningCeiling(wall, nodes, chordT), hit[1]))
       best = {
         featureId: side > 0 ? 'wall:face:left' : 'wall:face:right',
         point: point(faceX, height, faceZ),
@@ -194,8 +210,9 @@ export function matchWallMeasurementFeature(
 export function resolveWallMeasurementFeature(
   wall: WallNode,
   reference: MeasurementFeatureReference,
+  nodes: SceneNodes,
 ): MeasurementFeature | null {
-  const feature = wallMeasurementFeatures(wall).find(
+  const feature = wallMeasurementFeatures(wall, nodes).find(
     (candidate) => candidate.id === reference.featureId,
   )
   if (!feature) return null
@@ -214,10 +231,8 @@ export function resolveWallMeasurementFeature(
   if (typeof heightValue !== 'number' || feature.geometry.kind !== 'path') {
     return normal ? { ...feature, normal } : feature
   }
-  const height = Math.max(
-    0,
-    Math.min(resolveWallOpeningCeiling(wall, useScene.getState().nodes), heightValue),
-  )
+  const chordT = getWallChordT(wall, frame.point.x, frame.point.y)
+  const height = Math.max(0, Math.min(resolveWallOpeningCeiling(wall, nodes, chordT), heightValue))
   return {
     ...feature,
     ...(normal ? { normal } : {}),

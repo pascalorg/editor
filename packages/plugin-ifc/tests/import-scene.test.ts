@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'bun:test'
+import { dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { PascalSceneGraph } from '@pascal-app/ifc-converter'
+import { convertIfcToPascal } from '@pascal-app/ifc-converter'
 import { createIfcImportOperations } from '../src/import-scene'
 
 describe('createIfcImportOperations', () => {
@@ -8,7 +11,12 @@ describe('createIfcImportOperations', () => {
       rootNodeIds: ['site_1'],
       nodes: {
         site_1: { id: 'site_1', type: 'site', children: ['building_1'] },
-        building_1: { id: 'building_1', type: 'building', parentId: 'site_1', children: ['level_1'] },
+        building_1: {
+          id: 'building_1',
+          type: 'building',
+          parentId: 'site_1',
+          children: ['level_1'],
+        },
         level_1: { id: 'level_1', type: 'level', parentId: 'building_1', children: [] },
       },
     } as unknown as PascalSceneGraph
@@ -20,7 +28,7 @@ describe('createIfcImportOperations', () => {
     expect(site?.parentId).toBeUndefined()
     expect(building?.node.id).toBe('building_1_imp_abc123')
     expect(building?.parentId).toBe('site_1_imp_abc123')
-    expect((site?.node as { children: string[] }).children).toEqual(['building_1_imp_abc123'])
+    expect(site?.node).toMatchObject({ children: ['building_1_imp_abc123'] })
     expect(level?.parentId).toBe('building_1_imp_abc123')
   })
 
@@ -36,6 +44,24 @@ describe('createIfcImportOperations', () => {
     const operations = createIfcImportOperations(graph, 'token')
     expect(operations).toHaveLength(2)
     expect(operations[1]?.parentId).toBeUndefined()
-    expect((operations[1]?.node.metadata as { sourceId: string }).sourceId).toBe('site_1_imp_token')
+    expect(operations[1]?.node.metadata).toMatchObject({ sourceId: 'site_1_imp_token' })
   })
+})
+
+it('can import the same IFC model twice with separate, complete hierarchies', async () => {
+  const fixture = new URL('../../ifc-converter/tests/fixtures/beams.ifc', import.meta.url)
+  const graph = await convertIfcToPascal(await Bun.file(fixture).bytes(), () => {}, {
+    wasmPath: `${dirname(fileURLToPath(import.meta.resolve('web-ifc')))}/`,
+  })
+  const first = createIfcImportOperations(graph, 'first')
+  const second = createIfcImportOperations(graph, 'second')
+  expect(first.length).toBeGreaterThan(3)
+  expect(first).toHaveLength(Object.keys(graph.nodes).length)
+  const imported = new Map(first.map(({ node }) => [node.id, node]))
+  for (const { node } of second) expect(imported.has(node.id)).toBe(false)
+  for (const { node, parentId } of first) {
+    if (!parentId) continue
+    const parent = imported.get(parentId)
+    expect(parent && 'children' in parent && parent.children).toContain(node.id)
+  }
 })

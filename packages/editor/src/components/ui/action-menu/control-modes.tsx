@@ -1,13 +1,19 @@
 'use client'
 
+import { usePascalI18n } from '@pascal-app/core'
+import type { MessageDescriptor } from '@pascal-app/core'
+
 import { Icon } from '@iconify/react'
 import { type LucideIcon, Trash2 } from 'lucide-react'
 import Image from 'next/image'
-import { Fragment } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { cn } from './../../../lib/utils'
 import useEditor from './../../../store/use-editor'
-import { ActionButton } from './action-button'
+import { usePointAsk } from './../../../store/use-point-ask'
+import { ActionButton } from '@pascal-app/viewer/ui'
+import { DOCK_BUTTON, DOCK_BUTTON_ON, DOCK_ICON, DOCK_ICON_IDLE } from './dock-styles'
 import { MeasurementControl } from './measurement-control'
+import { PointAskButton } from './point-ask-button'
 
 type ControlId = 'select' | 'box-select' | 'delete'
 
@@ -16,10 +22,8 @@ type ControlConfig = {
   icon?: LucideIcon
   iconifyIcon?: string
   imageSrc?: string
-  label: string
+  label: MessageDescriptor
   shortcut?: string
-  color: string
-  activeColor: string
 }
 
 // Fixed set of controls — always visible, never morphs
@@ -27,28 +31,27 @@ const controls: ControlConfig[] = [
   {
     id: 'select',
     imageSrc: '/icons/select.webp',
-    label: 'Select',
+    label: /* i18n */ { id: 'editor.actionMenu.controlModes.select', message: 'Select' },
     shortcut: 'V',
-    color: 'hover:bg-blue-500/20 hover:text-blue-400',
-    activeColor: 'bg-blue-500/20 text-blue-400',
   },
   {
     id: 'delete',
     icon: Trash2,
-    label: 'Delete',
+    label: /* i18n */ { id: 'editor.actionMenu.controlModes.delete', message: 'Delete' },
     shortcut: 'X',
-    color: 'hover:bg-red-500/20 hover:text-red-400',
-    activeColor: 'bg-red-500/20 text-red-400',
   },
 ]
 
-export function ControlModes() {
+export function ControlModes({ pointAskIcon }: { pointAskIcon?: ReactNode }) {
+  const i18n = usePascalI18n()
   const mode = useEditor((state) => state.mode)
   const selectionTool = useEditor((state) => state.floorplanSelectionTool)
+  const pointAskActive = usePointAsk((state) => state.active)
   const armToolMode = useEditor((state) => state.armToolMode)
   const setSelectionTool = useEditor((state) => state.setFloorplanSelectionTool)
 
   const getIsActive = (id: ControlId): boolean => {
+    if (pointAskActive) return false
     if (id === 'select') return mode === 'select' && selectionTool === 'click'
     if (id === 'box-select') return mode === 'select' && selectionTool === 'marquee'
     return mode === id
@@ -67,28 +70,31 @@ export function ControlModes() {
   }
 
   return (
-    <div className="flex items-center gap-1">
+    <div className="flex items-center gap-0.5">
       {controls.map((c) => {
         const ModeIcon = c.icon
-        const isImageMode = Boolean(c.imageSrc)
         const isActive = getIsActive(c.id)
 
         return (
           <Fragment key={c.id}>
-            {c.id === 'delete' ? <MeasurementControl /> : null}
+            {c.id === 'delete' ? (
+              <>
+                <PointAskButton icon={pointAskIcon} />
+                <MeasurementControl />
+              </>
+            ) : null}
             <ActionButton
               className={cn(
-                'group text-muted-foreground',
-                !(isImageMode || isActive) && c.color,
-                !isImageMode && isActive && c.activeColor,
-                isImageMode && isActive && 'bg-white/10 hover:bg-white/10',
-                isImageMode && !isActive && 'hover:bg-white/5',
+                'group rounded-full',
+                DOCK_BUTTON,
+                isActive && DOCK_BUTTON_ON,
+                c.id === 'delete' && !isActive && 'hover:text-destructive',
               )}
               // A static hook for a host app that wants to point a first-run
               // tour at this button. Nothing here reads it.
               data-guide-target={c.id === 'select' ? 'mode-select' : undefined}
               isActive={isActive}
-              label={c.label}
+              label={i18n._(c.label)}
               onClick={() => handleClick(c.id)}
               shortcut={c.shortcut}
               size="icon"
@@ -96,21 +102,16 @@ export function ControlModes() {
             >
               {c.imageSrc ? (
                 <Image
-                  alt={c.label}
-                  className={cn(
-                    'h-[28px] w-[28px] object-contain transition-[opacity,filter] duration-200',
-                    isActive
-                      ? 'opacity-100 grayscale-0'
-                      : 'opacity-60 grayscale group-hover:opacity-100 group-hover:grayscale-0',
-                  )}
+                  alt={i18n._(c.label)}
+                  className={cn(DOCK_ICON, !isActive && DOCK_ICON_IDLE)}
                   height={28}
                   src={c.imageSrc}
                   width={28}
                 />
               ) : c.iconifyIcon ? (
-                <Icon color="currentColor" height={18} icon={c.iconifyIcon} width={18} />
+                <Icon color="currentColor" height={16} icon={c.iconifyIcon} width={16} />
               ) : (
-                ModeIcon && <ModeIcon className="h-5 w-5" />
+                ModeIcon && <ModeIcon className="size-4" />
               )}
             </ActionButton>
           </Fragment>

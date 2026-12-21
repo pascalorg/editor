@@ -1,34 +1,42 @@
 'use client'
 
 import {
-  type AnyNodeId,
-  getEffectiveRoofSurfaceMaterial,
-  getEffectiveSegmentSurfaceMaterial,
+  isGlazedRoofSegment,
   type RoofNode,
   type RoofSegmentNode,
-  type RoofSegmentSurfaceMaterialRole,
+  useLiveNode,
+  useNode,
   useRegistry,
   useScene,
 } from '@pascal-app/core'
 import {
-  createMaterial,
-  getRoofMaterialArray,
-  levelWallCladdingRef,
+  materialForGeometrySlot,
   resolveMaterialRef,
+  SHADOW_ONLY_LAYER,
+  useLevelWallRefs,
   useNodeEvents,
   useViewer,
 } from '@pascal-app/viewer'
+import { roofMaterialSlots } from '@pascal-app/viewer/geometry'
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import * as THREE from 'three'
+import type * as THREE from 'three'
+import { syncGlazedRoofShadow } from '../roof/glazed-geometry'
+import { createGlazedRoofMaterials } from '../roof/glazed-materials'
 import { getRoofDebugMaterials, getRoofMaterials } from '../roof/roof-materials'
 import { createPlaceholderGeometry } from '../shared/placeholder-geometry'
 
-export const RoofSegmentRenderer = ({ node }: { node: RoofSegmentNode }) => {
+export const RoofSegmentRenderer = ({ node: storedNode }: { node: RoofSegmentNode }) => {
+  const node = useLiveNode(storedNode)
+  const glazed = isGlazedRoofSegment(node)
   const ref = useRef<THREE.Mesh>(null!)
-  const nodes = useScene((state) => state.nodes)
   const sceneMaterials = useScene((state) => state.materials)
 
   useRegistry(node.id, 'roof-segment', ref)
+  // A segment mounted after its roof (one dropping into an assembling roof)
+  // still gets its own build: the roof system dropped its mark while it was unmounted.
+  useLayoutEffect(() => {
+    useScene.getState().markDirty(node.id)
+  }, [node.id])
   // The renderer loads lazily, so the scene-load dirty mark can be consumed
   // before this mesh registers. A painted segment is built only from its own
   // mesh (the merged shell skips it), so it would keep its empty placeholder.
@@ -42,11 +50,10 @@ export const RoofSegmentRenderer = ({ node }: { node: RoofSegmentNode }) => {
   const textures = useViewer((s) => s.textures)
   const colorPreset = useViewer((s) => s.colorPreset)
   const sceneTheme = useViewer((s) => s.sceneTheme)
-  const parentNode = node.parentId
-    ? (nodes[node.parentId as AnyNodeId] as RoofNode | undefined)
-    : undefined
+  const parentNode = useNode(node.parentId) as RoofNode | undefined
   // 4 groups map 1:1 to the roof's 4-material array (see getRoofMaterialArray).
   const placeholderGeometry = useMemo(() => createPlaceholderGeometry(4), [])
+  const shadowPlaceholder = useMemo(() => createPlaceholderGeometry(1), [])
 
   // Segment material precedence, per-role:
   //   1. Segment's role-specific override (topMaterial, edgeMaterial, wallMaterial).
@@ -60,52 +67,28 @@ export const RoofSegmentRenderer = ({ node }: { node: RoofSegmentNode }) => {
   //   slot 1 → 'wall'  (deck top & shingle eave bands)
   //   slot 2 → 'wall'  (interior)
   //   slot 3 → 'top'   (shingle / roof surface)
+  //   slot 4 → the heel band (its own, the roof's, else the walls' below)
+  //   slot 5 / 6 → the left / right gable (its own, else slot 0's)
   // The gable band is clad like the walls below it (their assemblies).
-  const wallCladdingRef = useScene((state) =>
-    parentNode ? levelWallCladdingRef(state.nodes, parentNode) : null,
-  )
+  const { cladding: wallCladdingRef, face: wallFaceRef } = useLevelWallRefs(parentNode?.parentId)
   // biome-ignore lint/correctness/useExhaustiveDependencies: deps deliberately list the build inputs; depending on the whole object would rebuild on unrelated field changes.
   const customMaterial = useMemo(() => {
-    const resolveSlot = (role: RoofSegmentSurfaceMaterialRole): THREE.Material | null => {
-      const parentSpec = parentNode ? getEffectiveRoofSurfaceMaterial(parentNode, role) : undefined
-      const spec = getEffectiveSegmentSurfaceMaterial(node, role, parentSpec)
-      const resolved = resolveMaterialRef(spec.materialPreset, sceneMaterials, shading)
-      if (resolved) return resolved
-      if (spec.material !== undefined) {
-        return createMaterial(spec.material, shading)
-      }
-      return null
-    }
-
-    // Themed parent-roof array (per-role scene-theme colours) — used both as the
-    // full fallback and to fill any individual untextured slot below.
-    const themedArray = parentNode
-      ? getRoofMaterialArray(
-          parentNode,
-          shading,
-          textures,
-          colorPreset,
-          sceneTheme,
-          wallCladdingRef,
-          sceneMaterials,
-        )
-      : null
-
-    const edge = resolveSlot('edge')
-    const wall = resolveSlot('wall')
-    const top = resolveSlot('top')
-
-    if (!(edge || wall || top)) {
-      return themedArray
-    }
-
-    // Some slots have explicit materials; fill the rest from the themed array so
-    // an untextured slot still picks up the scene-theme role colour, not blank white.
-    // Per-role only, then the themed parent slot — no cross-role fallback, so
-    // painting one segment surface never bleeds onto its other surfaces.
-    const slot = (i: number) => themedArray?.[i] ?? new THREE.MeshStandardMaterial()
-    return [edge ?? slot(0), wall ?? slot(1), wall ?? slot(2), top ?? slot(3)] as THREE.Material[]
+    if (glazed || debugColors) return null
+    return roofMaterialSlots(node, parentNode, wallCladdingRef, wallFaceRef).map((slot) =>
+      materialForGeometrySlot(slot, 'front', {
+        materials: sceneMaterials,
+        shading,
+        // Segment paint has always remained visible when textures are hidden.
+        textures:
+          textures ||
+          !!(resolveMaterialRef(slot.materialRef, sceneMaterials, shading) || slot.material),
+        colorPreset,
+        sceneTheme,
+      }),
+    )
   }, [
+    glazed,
+    debugColors,
     node.material,
     node.materialPreset,
     node.topMaterial,
@@ -115,6 +98,15 @@ export const RoofSegmentRenderer = ({ node }: { node: RoofSegmentNode }) => {
     node.edgeMaterialPreset,
     node.wallMaterial,
     node.wallMaterialPreset,
+    node.fasciaMaterial,
+    node.fasciaMaterialPreset,
+    node.heelMaterial,
+    node.heelMaterialPreset,
+    node.gableLeftMaterial,
+    node.gableLeftMaterialPreset,
+    node.gableRightMaterial,
+    node.gableRightMaterialPreset,
+    wallFaceRef,
     parentNode,
     sceneMaterials,
     shading,
@@ -123,18 +115,57 @@ export const RoofSegmentRenderer = ({ node }: { node: RoofSegmentNode }) => {
     sceneTheme,
   ])
 
-  const material = debugColors
-    ? getRoofDebugMaterials(shading)
-    : customMaterial || getRoofMaterials(shading, textures, colorPreset)
+  const { glazing, slots } = node
+  const glazingMaterials = useMemo(
+    () =>
+      glazed
+        ? createGlazedRoofMaterials({ glazing, slots }, shading, sceneMaterials, {
+            textures,
+            colorPreset,
+            sceneTheme,
+            debugColors,
+          })
+        : null,
+    [
+      glazed,
+      glazing,
+      slots,
+      shading,
+      sceneMaterials,
+      textures,
+      colorPreset,
+      sceneTheme,
+      debugColors,
+    ],
+  )
+  useEffect(
+    () => () => {
+      for (const material of glazingMaterials?.owned ?? []) material.dispose()
+    },
+    [glazingMaterials],
+  )
+
+  const material =
+    glazingMaterials?.visible ??
+    (debugColors
+      ? getRoofDebugMaterials(shading)
+      : customMaterial || getRoofMaterials(shading, textures, colorPreset))
+
+  useLayoutEffect(() => {
+    if (glazed && ref.current) syncGlazedRoofShadow(ref.current, material)
+  }, [glazed, material])
 
   useEffect(() => {
     return () => {
       placeholderGeometry.dispose()
+      shadowPlaceholder.dispose()
     }
-  }, [placeholderGeometry])
+  }, [placeholderGeometry, shadowPlaceholder])
 
   return (
     <mesh
+      castShadow={!glazed}
+      receiveShadow
       geometry={placeholderGeometry}
       material={material}
       position={node.position}
@@ -142,7 +173,19 @@ export const RoofSegmentRenderer = ({ node }: { node: RoofSegmentNode }) => {
       rotation-y={node.rotation}
       visible={node.visible}
       {...handlers}
-    />
+    >
+      <mesh
+        name="glazed-roof-shadow"
+        userData={{ pascalExport: 'strip' }}
+        geometry={shadowPlaceholder}
+        layers={SHADOW_ONLY_LAYER}
+        castShadow
+        visible={glazed}
+        raycast={() => {}}
+      >
+        <meshBasicMaterial />
+      </mesh>
+    </mesh>
   )
 }
 

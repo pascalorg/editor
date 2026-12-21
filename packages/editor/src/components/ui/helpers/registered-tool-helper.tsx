@@ -1,3 +1,4 @@
+import { usePascalI18n } from '@pascal-app/core'
 import type { ToolHint } from '@pascal-app/core'
 import type { ContinuationContext } from '../../../lib/continuation'
 import type { HudTitle } from '../../../lib/hud-title'
@@ -29,6 +30,7 @@ export function RegisteredToolHelper({
   title?: HudTitle | null
   notice?: string | null
 }) {
+  const i18n = usePascalI18n()
   const visible = useVisibleToolHints(hints)
   if (visible.length === 0 && !snapContext && !continuationContext && !notice) return null
   // Hints carrying a live-state `chip` render as mode chips next to the
@@ -44,8 +46,10 @@ export function RegisteredToolHelper({
         const isBypassHint = hint.key === 'Shift'
         return {
           keys: [hint.key],
-          label: shiftPressed && isBypassHint ? 'Guided constraints bypassed' : hint.label,
-          active: shiftPressed && isBypassHint,
+          label: shiftPressed && isBypassHint ? i18n._({ id: 'editor.helpers.registeredToolHelper.guidedConstraintsBypassed', message: 'Guided constraints bypassed' }) : hint.label,
+          // A hint that only appears once the draft can be finished ("Enter: Finish slab") is the
+          // news of the moment: it is shown without unfolding the card, like the other live rows.
+          active: (shiftPressed && isBypassHint) || hint.minDraftVertices != null,
         }
       })}
       continuationContext={continuationContext}

@@ -1,17 +1,17 @@
 import { timingSafeEqual } from 'node:crypto'
 import { NextResponse } from 'next/server'
+import { FixedWindowLimiter, trustedClientAddress } from './rate-limit'
+import { isLoopbackHostname, resolveAuthMode, sessionPrincipal } from './self-host-auth'
 
 const DEFAULT_RATE_LIMIT_PER_MINUTE = 120
+const PUBLIC_READS_PER_CLIENT_PER_MINUTE = 240
+const PUBLIC_READS_PER_INSTANCE_PER_MINUTE = 6_000
 const WINDOW_MS = 60_000
 const ALLOWED_METHODS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS'
 const ALLOWED_HEADERS = 'authorization, content-type, if-match, last-event-id, x-pascal-scene-token'
 
-type RateBucket = {
-  resetAt: number
-  count: number
-}
-
-const rateBuckets = new Map<string, RateBucket>()
+const sceneApiWindows = new FixedWindowLimiter(WINDOW_MS)
+const publicReadWindows = new FixedWindowLimiter(WINDOW_MS)
 
 export function sceneApiPreflight(request: Request): NextResponse {
   const guard = guardSceneApiRequest(request, { skipRateLimit: true, skipAuth: true })
@@ -62,34 +62,59 @@ function validateOrigin(request: Request): NextResponse | null {
   return sceneApiJson(request, { error: 'origin_not_allowed' }, { status: 403 })
 }
 
+/**
+ * Who may call the scene API: the signed-in admin (session cookie), an agent
+ * holding `PASCAL_SCENE_API_TOKEN`, or anyone when no token is configured and
+ * `resolveAuthMode` is open. A network host with nothing configured answers 503
+ * so a misconfigured deployment is loud rather than open.
+ */
 function validateAuth(request: Request): NextResponse | null {
+  if (sessionPrincipal(request)) return null
+
   const token = process.env.PASCAL_SCENE_API_TOKEN
-  if (!token) {
-    if (isLoopbackRequest(request)) return null
-    return sceneApiJson(request, { error: 'scene_api_token_required' }, { status: 503 })
+  if (token) {
+    const supplied = bearerToken(request) ?? request.headers.get('x-pascal-scene-token')
+    if (supplied && safeEqual(supplied, token)) return null
+    return sceneApiJson(request, { error: 'unauthorized' }, { status: 401 })
   }
 
-  const supplied = bearerToken(request) ?? request.headers.get('x-pascal-scene-token')
-  if (supplied && safeEqual(supplied, token)) return null
-  return sceneApiJson(request, { error: 'unauthorized' }, { status: 401 })
+  const mode = resolveAuthMode(request)
+  if (mode === 'open') return null
+  if (mode === 'password') {
+    return sceneApiJson(request, { error: 'unauthorized' }, { status: 401 })
+  }
+  return sceneApiJson(request, { error: 'scene_api_token_required' }, { status: 503 })
 }
 
-function validateRateLimit(request: Request): NextResponse | null {
+/**
+ * Scene API budget, `PASCAL_SCENE_API_RATE_LIMIT` per minute, keyed by credential
+ * (session, scene token, or none) and, behind trusted proxies, by client address.
+ * A client-sent `X-Forwarded-For` alone never picks the bucket, or every request
+ * could claim a fresh one.
+ */
+export function validateRateLimit(request: Request): NextResponse | null {
   const limit = rateLimitPerMinute()
   if (limit <= 0) return null
+  const key = `${credentialKey(request)}:${trustedClientAddress(request) ?? '*'}`
+  return rateLimitedResponse(request, sceneApiWindows.hit(key, limit))
+}
 
-  const now = Date.now()
-  const key = clientIp(request)
-  const bucket = rateBuckets.get(key)
-  if (!bucket || bucket.resetAt <= now) {
-    rateBuckets.set(key, { count: 1, resetAt: now + WINDOW_MS })
-    return null
-  }
+/**
+ * Public share and embed reads draw on their own budget, never the scene API's or
+ * the login's: per client behind trusted proxies, otherwise one generous budget
+ * for the whole instance so a single viewer cannot starve every public share.
+ */
+export function validatePublicReadRateLimit(request: Request): NextResponse | null {
+  if (rateLimitPerMinute() <= 0) return null
+  const address = trustedClientAddress(request)
+  const retryAfter = address
+    ? publicReadWindows.hit(`address:${address}`, PUBLIC_READS_PER_CLIENT_PER_MINUTE)
+    : publicReadWindows.hit('*', PUBLIC_READS_PER_INSTANCE_PER_MINUTE)
+  return rateLimitedResponse(request, retryAfter)
+}
 
-  bucket.count++
-  if (bucket.count <= limit) return null
-
-  const retryAfter = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000))
+function rateLimitedResponse(request: Request, retryAfter: number): NextResponse | null {
+  if (retryAfter === 0) return null
   const response = sceneApiJson(request, { error: 'rate_limited' }, { status: 429 })
   response.headers.set('Retry-After', String(retryAfter))
   return response
@@ -116,10 +141,12 @@ function rateLimitPerMinute(): number {
   return Number.isFinite(n) ? n : DEFAULT_RATE_LIMIT_PER_MINUTE
 }
 
-function clientIp(request: Request): string {
-  const forwarded = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-  if (forwarded) return forwarded
-  return request.headers.get('x-real-ip') ?? 'unknown'
+function credentialKey(request: Request): string {
+  if (sessionPrincipal(request)) return 'session'
+  const token = process.env.PASCAL_SCENE_API_TOKEN
+  const supplied = bearerToken(request) ?? request.headers.get('x-pascal-scene-token')
+  if (token && supplied && safeEqual(supplied, token)) return 'token'
+  return 'anonymous'
 }
 
 function isOriginAllowed(request: Request, origin: string): boolean {
@@ -149,16 +176,6 @@ function isSameOrigin(request: Request, origin: string): boolean {
   return normalizeOrigin(parsedOrigin) === normalizeOrigin(requestUrl)
 }
 
-function isLoopbackRequest(request: Request): boolean {
-  const host = request.headers.get('host') ?? new URL(request.url).host
-  return isLoopbackHostname(stripPort(host))
-}
-
-function isLoopbackHostname(hostname: string): boolean {
-  const h = hostname.toLowerCase()
-  return h === 'localhost' || h.endsWith('.localhost') || h === '127.0.0.1' || h === '::1'
-}
-
 function parseUrl(value: string): URL | null {
   try {
     return new URL(value)
@@ -169,12 +186,4 @@ function parseUrl(value: string): URL | null {
 
 function normalizeOrigin(url: URL): string {
   return `${url.protocol}//${url.host}`.toLowerCase()
-}
-
-function stripPort(host: string): string {
-  if (host.startsWith('[')) {
-    const end = host.indexOf(']')
-    return end === -1 ? host : host.slice(1, end)
-  }
-  return host.split(':')[0] ?? host
 }

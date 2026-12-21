@@ -4,6 +4,7 @@ import { describe, expect, test } from 'bun:test'
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial } from 'three'
 import { resolveMaterialRef } from '../../lib/materials'
 import {
+  disposeGeometryChildren,
   type GeometryBuildCacheEntry,
   markGeometryBuildOutput,
   shouldReuseGeometryBuild,
@@ -53,6 +54,8 @@ describe('shouldReuseGeometryBuild', () => {
 
     expect(shouldReuseGeometryBuild(cache, 'duct_1', firstGroup, 'same-key')).toBe(false)
     expect(shouldReuseGeometryBuild(cache, 'duct_1', firstGroup, 'same-key')).toBe(true)
+    disposeGeometryChildren(firstGroup)
+    expect(shouldReuseGeometryBuild(cache, 'duct_1', firstGroup, 'same-key')).toBe(false)
     expect(shouldReuseGeometryBuild(cache, 'duct_1', remountedGroup, 'same-key')).toBe(false)
   })
 })

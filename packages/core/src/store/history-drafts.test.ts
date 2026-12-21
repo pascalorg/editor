@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { ItemNode, LevelNode, WallNode } from '../schema'
+import {
+  BuildingNode,
+  ClassElementNode,
+  generateId,
+  ItemNode,
+  LevelNode,
+  WallNode,
+} from '../schema'
+import type { ElementLike } from '../schema/nodes/element'
 import type { AnyNodeId } from '../schema/types'
 import {
   beginSceneHistoryPauseSession,
@@ -147,35 +155,35 @@ describe('scene history drafts', () => {
     expect(useScene.temporal.getState().isTracking).toBe(true)
   })
 
-  test.each([
-    true,
-    false,
-  ])('a co-holder never re-records carry metadata after restoration (metadata present=%s)', (present) => {
-    if (!present) {
-      const { metadata: _metadata, ...withoutMetadata } = node(itemId)!
-      useScene.setState({
-        nodes: { ...useScene.getState().nodes, [itemId]: withoutMetadata },
-      } as never)
-      clearSceneHistory()
-    }
-    const endMover = beginSceneHistoryDraft(itemId, node(itemId)!)
-    const endOverlay = beginSceneHistoryDraft(itemId, node(itemId)!)
-    runSceneHistoryDraftWrite(() =>
-      useScene.getState().updateNode(itemId, { metadata: { isTransient: true } }),
-    )
-    useScene.getState().updateNode(itemId, { metadata: { isTransient: true, tag: 'agent' } })
-    runSceneHistoryDraftWrite(() =>
-      useScene.getState().updateNodes(sceneHistoryDraftRevertUpdates([itemId]) as never),
-    )
-    endMover()
-    useScene.getState().updateNode(wallId, { name: 'Foreign wall edit' })
-    expect(useScene.temporal.getState().pastStates.at(-1)!.nodes![itemId]?.metadata).toEqual({
-      tag: 'agent',
-    })
-    endOverlay()
-    useScene.temporal.getState().undo()
-    expect(node(itemId)?.metadata).toEqual({ tag: 'agent' })
-  })
+  test.each([true, false])(
+    'a co-holder never re-records carry metadata after restoration (metadata present=%s)',
+    (present) => {
+      if (!present) {
+        const { metadata: _metadata, ...withoutMetadata } = node(itemId)!
+        useScene.setState({
+          nodes: { ...useScene.getState().nodes, [itemId]: withoutMetadata },
+        } as never)
+        clearSceneHistory()
+      }
+      const endMover = beginSceneHistoryDraft(itemId, node(itemId)!)
+      const endOverlay = beginSceneHistoryDraft(itemId, node(itemId)!)
+      runSceneHistoryDraftWrite(() =>
+        useScene.getState().updateNode(itemId, { metadata: { isTransient: true } }),
+      )
+      useScene.getState().updateNode(itemId, { metadata: { isTransient: true, tag: 'agent' } })
+      runSceneHistoryDraftWrite(() =>
+        useScene.getState().updateNodes(sceneHistoryDraftRevertUpdates([itemId]) as never),
+      )
+      endMover()
+      useScene.getState().updateNode(wallId, { name: 'Foreign wall edit' })
+      expect(useScene.temporal.getState().pastStates.at(-1)!.nodes![itemId]?.metadata).toEqual({
+        tag: 'agent',
+      })
+      endOverlay()
+      useScene.temporal.getState().undo()
+      expect(node(itemId)?.metadata).toEqual({ tag: 'agent' })
+    },
+  )
 
   test('foreign metadata remains undoable while carry metadata stays out of history', () => {
     const end = beginSceneHistoryDraft(itemId, node(itemId)!)
@@ -192,27 +200,27 @@ describe('scene history drafts', () => {
     end()
   })
 
-  test.each([
-    false,
-    true,
-  ])('undoing a new host keeps the carried draft attached (created=%s)', (created) => {
-    const host = WallNode.parse({ parentId: levelId, start: [0, 2], end: [4, 2] })
-    useScene.getState().createNode(host, levelId)
-    const carried = created ? ItemNode.parse({ parentId: levelId, asset: item.asset }) : item
-    const end = beginSceneHistoryDraft(carried.id as AnyNodeId, created ? null : node(itemId)!)
-    runSceneHistoryDraftWrite(() => {
-      if (created) useScene.getState().createNode(carried, levelId)
-      useScene.getState().updateNode(carried.id as AnyNodeId, { parentId: host.id })
-    })
+  test.each([false, true])(
+    'undoing a new host keeps the carried draft attached (created=%s)',
+    (created) => {
+      const host = WallNode.parse({ parentId: levelId, start: [0, 2], end: [4, 2] })
+      useScene.getState().createNode(host, levelId)
+      const carried = created ? ItemNode.parse({ parentId: levelId, asset: item.asset }) : item
+      const end = beginSceneHistoryDraft(carried.id as AnyNodeId, created ? null : node(itemId)!)
+      runSceneHistoryDraftWrite(() => {
+        if (created) useScene.getState().createNode(carried, levelId)
+        useScene.getState().updateNode(carried.id as AnyNodeId, { parentId: host.id })
+      })
 
-    useScene.temporal.getState().undo()
+      useScene.temporal.getState().undo()
 
-    expect(node(host.id as AnyNodeId)).toBeUndefined()
-    expect(node(carried.id as AnyNodeId)?.parentId).toBe(levelId)
-    expect(levelChildren()).toContain(carried.id)
-    expect(useScene.temporal.getState().futureStates).toHaveLength(1)
-    end()
-  })
+      expect(node(host.id as AnyNodeId)).toBeUndefined()
+      expect(node(carried.id as AnyNodeId)?.parentId).toBe(levelId)
+      expect(levelChildren()).toContain(carried.id)
+      expect(useScene.temporal.getState().futureStates).toHaveLength(1)
+      end()
+    },
+  )
 
   test("an adopted draft's own writes record nothing; a foreign write records it as it was", () => {
     const end = beginSceneHistoryDraft(itemId, node(itemId)!)
@@ -437,3 +445,98 @@ describe('scene history drafts', () => {
     ).toEqual([3, 0, 3])
   })
 })
+
+const frame = { origin: [0, 0, 0], uAxis: [1, 0, 0], normal: [0, 0, 1] }
+const polygon = [0, 4, 4].map((x, i) => [x, i < 2 ? 0 : 4])
+const front = { surfaceId: 'front', frame, polygon, thickness: 0.2, cutMode: 'analytic-2d' }
+const plate = { type: 'plate', contracts: { hostsOpening: [front] } } as const
+const elementHost = (parentId: string) =>
+  ClassElementNode.parse({ id: generateId(plate.type), ...plate, parentId, containedIn: parentId })
+const hostedDraft = (host: ElementLike) =>
+  ClassElementNode.parse({
+    ...elementHost(host.containedIn!),
+    parentId: host.id,
+    hostedBy: { hostId: host.id, surfaceId: 'front', cutMode: 'none' },
+  })
+/** Runs `run` inside a history draft for `draft`, always ending the draft. */
+function withDraft(draft: ElementLike, initial: ElementLike | null, run: () => void) {
+  const end = beginSceneHistoryDraft(draft.id, initial)
+  try {
+    run()
+  } finally {
+    end()
+  }
+}
+const expectValid = (...ids: AnyNodeId[]) => {
+  for (const id of ids) expect(ClassElementNode.safeParse(node(id)).success).toBe(true)
+}
+
+test('undoing a host creation detaches carried drafts and restores containment in the subtree', () => {
+  const building = BuildingNode.parse({})
+  useScene.getState().createNode(building)
+  clearSceneHistory()
+  const createdLevel = LevelNode.parse({ parentId: building.id })
+  const host = elementHost(createdLevel.id)
+  useScene.getState().createNodes([{ node: createdLevel }, { node: host }])
+  const draft = hostedDraft(host)
+  const child = hostedDraft(draft)
+  withDraft(draft, null, () => {
+    runSceneHistoryDraftWrite(() =>
+      useScene.getState().createNodes([{ node: draft }, { node: child }]),
+    )
+    useScene.temporal.getState().undo()
+    expect(node(createdLevel.id)).toBeUndefined()
+    expect(node(draft.id)).toMatchObject({ parentId: building.id, containedIn: building.id })
+    expect((node(draft.id) as ElementLike).hostedBy).toBeUndefined()
+    expect(node(child.id)).toMatchObject({
+      parentId: draft.id,
+      containedIn: building.id,
+      hostedBy: { hostId: draft.id },
+    })
+    expectValid(draft.id, child.id)
+    useScene.temporal.getState().redo()
+    expectValid(draft.id, child.id)
+  })
+})
+
+test('undo removes a created draft support even when its parent survives', () => {
+  const support = WallNode.parse({ ...wall, id: 'wall_draft_support' })
+  useScene.getState().createNode(support)
+  const draft = ClassElementNode.parse({
+    ...elementHost(levelId),
+    supportedBy: { nodeId: support.id },
+  })
+  withDraft(draft, null, () => {
+    runSceneHistoryDraftWrite(() => useScene.getState().createNode(draft))
+    useScene.temporal.getState().undo()
+    expect(node(draft.id)).toMatchObject({ parentId: levelId, containedIn: levelId })
+    expect((node(draft.id) as ElementLike).supportedBy).toBeUndefined()
+    expectValid(draft.id)
+    useScene.temporal.getState().redo()
+    expectValid(draft.id)
+  })
+})
+
+test.each(['save', 'revert'] as const)(
+  'an adopted draft retains its current binding on %s after its original host is deleted',
+  (operation) => {
+    const hostA = elementHost(levelId)
+    const hostB = elementHost(levelId)
+    const draft = hostedDraft(hostA)
+    useScene.getState().createNodes([hostA, hostB, draft].map((node) => ({ node })))
+    withDraft(draft, node(draft.id) as ElementLike, () => {
+      const hostedBy = { ...draft.hostedBy!, hostId: hostB.id }
+      runSceneHistoryDraftWrite(() =>
+        useScene.getState().updateNode(draft.id, { parentId: hostB.id, hostedBy }),
+      )
+      useScene.getState().deleteNode(hostA.id)
+      if (operation === 'revert')
+        runSceneHistoryDraftWrite(() =>
+          useScene.getState().updateNodes(sceneHistoryDraftRevertUpdates([draft.id]) as never),
+        )
+      const restored = operation === 'save' ? getSceneDocument().nodes[draft.id] : node(draft.id)
+      expect(restored).toMatchObject({ parentId: hostB.id, containedIn: levelId, hostedBy })
+      expect(ClassElementNode.safeParse(restored).success).toBe(true)
+    })
+  },
+)

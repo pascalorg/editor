@@ -1,14 +1,10 @@
+import { BoxGeometry, CylinderGeometry, ExtrudeGeometry, type Group, Path, Shape } from 'three'
 import {
-  BoxGeometry,
-  CylinderGeometry,
-  ExtrudeGeometry,
-  type Group,
-  type Material,
-  Mesh,
-  MeshStandardMaterial,
-  Path,
-  Shape,
-} from 'three'
+  type GeometryMaterial as Material,
+  GeometryMesh as Mesh,
+  type GeometryMaterial as MeshStandardMaterial,
+  standardMaterial,
+} from './geometry-draft'
 
 export function addBox(
   group: Group,
@@ -95,7 +91,7 @@ export function addProfile(
 }
 
 export function hardwareMaterial(): MeshStandardMaterial {
-  return new MeshStandardMaterial({ color: '#4b5563', metalness: 0.8, roughness: 0.3 })
+  return standardMaterial({ color: '#4b5563', metalness: 0.8, roughness: 0.3 })
 }
 
 export function addPlug(group: Group, radius: number, x: number, material: Material): void {

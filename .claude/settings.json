@@ -1,7 +1,15 @@
 {
   "permissions": {
     "allow": [
-      "Bash(npx turbo:*)"
+      "Bash(bun run:*)",
+      "Bash(bun test:*)",
+      "Bash(bunx turbo:*)",
+      "Bash(bun x turbo:*)"
+    ],
+    "deny": [
+      "Read(./**/.env)",
+      "Read(./**/.env*.local)",
+      "Read(./**/.env.production)"
     ]
   }
 }

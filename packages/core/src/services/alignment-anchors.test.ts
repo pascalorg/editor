@@ -142,12 +142,12 @@ describe('footprintAABB', () => {
   })
 
   test('returns null when the kind predicate excludes the node', () => {
-    registerNode(floorPlacedDef('lamp', (n) => !(n as { attached?: boolean }).attached))
+    registerNode(floorPlacedDef('test-lamp', (n) => !(n as { attached?: boolean }).attached))
     expect(
-      footprintAABB(node({ id: 'l1', type: 'lamp', position: [0, 0, 0], attached: true })),
+      footprintAABB(node({ id: 'l1', type: 'test-lamp', position: [0, 0, 0], attached: true })),
     ).toBeNull()
     expect(
-      footprintAABB(node({ id: 'l2', type: 'lamp', position: [0, 0, 0], attached: false })),
+      footprintAABB(node({ id: 'l2', type: 'test-lamp', position: [0, 0, 0], attached: false })),
     ).not.toBeNull()
   })
 })

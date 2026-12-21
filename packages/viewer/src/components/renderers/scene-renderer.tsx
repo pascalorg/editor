@@ -1,16 +1,17 @@
 'use client'
 
 import { useScene } from '@pascal-app/core'
-import { NodeRenderer } from './node-renderer'
+import { LiveFamilyVisibility } from '../viewer/family-visibility'
+import { SectionGroup } from '../viewer/section-group'
+import { NodeChildren } from './node-children'
 
 export const SceneRenderer = () => {
   const rootNodes = useScene((state) => state.rootNodeIds)
 
   return (
-    <group name="scene-renderer">
-      {rootNodes.map((nodeId) => (
-        <NodeRenderer key={nodeId} nodeId={nodeId} />
-      ))}
-    </group>
+    <SectionGroup name="scene-renderer">
+      <LiveFamilyVisibility />
+      <NodeChildren ids={rootNodes} />
+    </SectionGroup>
   )
 }

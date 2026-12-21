@@ -13,7 +13,7 @@ for (const name of ['fetch', 'WebSocket', 'EventSource', 'XMLHttpRequest', 'Requ
 for (const name of ['getBuiltinModule', 'binding', 'dlopen']) Reflect.deleteProperty(process, name)
 
 try {
-  const { glb, ...compiled } = await compileGeometryScript(input)
+  const { glb, geometry: _geometry, ...compiled } = await compileGeometryScript(input)
   stdout.write(JSON.stringify({ ok: true, compiled, glb: Buffer.from(glb).toString('base64') }))
 } catch (error) {
   stdout.write(

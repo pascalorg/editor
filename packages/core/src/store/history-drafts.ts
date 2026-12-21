@@ -1,4 +1,8 @@
+import { restoreAuthoredDraft } from '../intent/history'
+import { editRecord } from '../runtime/record-edits'
+import { isElementNode } from '../schema/element-classes'
 import type { AnyNode, AnyNodeId } from '../schema/types'
+import { currentSceneEnvironment } from './scene-environment'
 
 /**
  * Nodes an interaction is carrying (a placement or move draft). History never sees the carry:
@@ -44,11 +48,59 @@ type OwnedField = {
   heldKeys?: string[]
 }
 
-const sceneHistoryDrafts = new Map<AnyNodeId, SceneHistoryDraft>()
+const HISTORY_DRAFTS = Symbol('scene-history-drafts')
+
+/** The carried drafts of the current environment's store (scene-environment.ts). */
+const sceneHistoryDrafts = () =>
+  currentSceneEnvironment().slot(HISTORY_DRAFTS, () => new Map<AnyNodeId, SceneHistoryDraft>())
 
 type NodeMap = Record<AnyNodeId, AnyNode>
 
 const faceHostFields = ['roofSegmentId', 'roofFace', 'blockFaceId']
+const elementParentFields = ['hostedBy', 'partOf', 'containedIn']
+
+/** Parent, containment and bindings must be restored against the same surviving graph. */
+function restoreElementBindings(node: AnyNode, nodes: NodeMap, fallback?: AnyNode): AnyNode {
+  if (!isElementNode(node)) return node
+  const restored = { ...node }
+  const boundParent = node.hostedBy?.hostId ?? node.partOf?.assemblyId ?? node.containedIn
+  if (
+    isElementNode(fallback) &&
+    node.parentId === fallback.parentId &&
+    boundParent !== node.parentId
+  ) {
+    restored.hostedBy = fallback.hostedBy
+    restored.partOf = fallback.partOf
+    restored.containedIn = fallback.containedIn
+  }
+  const parent = restored.parentId ? nodes[restored.parentId as AnyNodeId] : undefined
+  if (isElementNode(parent)) {
+    restored.containedIn = parent.containedIn
+    if (restored.hostedBy?.hostId !== parent.id) delete restored.hostedBy
+    const assembly = restored.partOf && nodes[restored.partOf.assemblyId]
+    if (
+      !isElementNode(assembly) ||
+      assembly.containedIn !== parent.containedIn ||
+      (!restored.hostedBy && assembly.id !== parent.id)
+    )
+      delete restored.partOf
+    restored.parentId =
+      restored.hostedBy?.hostId ?? restored.partOf?.assemblyId ?? restored.containedIn
+  } else {
+    delete restored.hostedBy
+    delete restored.partOf
+    restored.containedIn =
+      parent && ['site', 'building', 'level'].includes(parent.type)
+        ? (parent.id as typeof restored.containedIn)
+        : null
+    restored.parentId = restored.containedIn
+  }
+  if (restored.supportedBy && restored.supportedBy.nodeId !== 'ground') {
+    const support = nodes[restored.supportedBy.nodeId as AnyNodeId]
+    if (!support || support.type === 'element-type') delete restored.supportedBy
+  }
+  return restored
+}
 
 const childIdsOf = (node: AnyNode | undefined): AnyNodeId[] =>
   node && 'children' in node && Array.isArray(node.children) ? (node.children as AnyNodeId[]) : []
@@ -66,10 +118,11 @@ export function beginSceneHistoryDraft(
   original: AnyNode | null,
   nodes: NodeMap,
 ): () => void {
-  const existing = sceneHistoryDrafts.get(id)
+  const drafts = sceneHistoryDrafts()
+  const existing = drafts.get(id)
   if (existing && !existing.ended) {
     existing.refs += 1
-    return releaseOnce(id, existing)
+    return releaseOnce(drafts, id, existing)
   }
   const parent = original?.parentId ? nodes[original.parentId as AnyNodeId] : undefined
   const draft: SceneHistoryDraft = {
@@ -82,11 +135,15 @@ export function beginSceneHistoryDraft(
     ended: false,
     suspended: false,
   }
-  sceneHistoryDrafts.set(id, draft)
-  return releaseOnce(id, draft)
+  drafts.set(id, draft)
+  return releaseOnce(drafts, id, draft)
 }
 
-function releaseOnce(id: AnyNodeId, draft: SceneHistoryDraft): () => void {
+function releaseOnce(
+  drafts: Map<AnyNodeId, SceneHistoryDraft>,
+  id: AnyNodeId,
+  draft: SceneHistoryDraft,
+): () => void {
   let released = false
   return () => {
     if (released) return
@@ -94,7 +151,7 @@ function releaseOnce(id: AnyNodeId, draft: SceneHistoryDraft): () => void {
     draft.refs -= 1
     if (draft.refs > 0) return
     draft.ended = true
-    if (sceneHistoryDrafts.get(id) === draft) sceneHistoryDrafts.delete(id)
+    if (drafts.get(id) === draft) drafts.delete(id)
   }
 }
 
@@ -103,7 +160,7 @@ function releaseOnce(id: AnyNodeId, draft: SceneHistoryDraft): () => void {
  * gesture drops it (the 3D mover or the 2D move overlay) records the change.
  */
 export function withSceneHistoryDraftSuspended<T>(id: string | undefined, write: () => T): T {
-  const draft = id ? sceneHistoryDrafts.get(id as AnyNodeId) : undefined
+  const draft = id ? sceneHistoryDrafts().get(id as AnyNodeId) : undefined
   if (!(id && draft)) return write()
   // Visible to history for this write, but still the carry's: its own restore can revert it.
   const wasSuspended = draft.suspended
@@ -142,7 +199,7 @@ function heldHostEntries(
 }
 
 export function hasSceneHistoryDrafts(): boolean {
-  return sceneHistoryDrafts.size > 0
+  return sceneHistoryDrafts().size > 0
 }
 
 /**
@@ -151,7 +208,7 @@ export function hasSceneHistoryDrafts(): boolean {
  * the carry wrote. A write back to that earlier value ends the hold.
  */
 export function noteSceneHistoryDraftWrite(before: NodeMap, after: NodeMap): void {
-  for (const [id, draft] of sceneHistoryDrafts) {
+  for (const [id, draft] of sceneHistoryDrafts()) {
     const previous = before[id] as Record<string, unknown> | undefined
     const next = after[id] as Record<string, unknown> | undefined
     if (!(draft.original && previous && next)) continue
@@ -233,13 +290,19 @@ export function sceneHistoryDraftRevertUpdates(
 ): Array<{ id: AnyNodeId; data: Record<string, unknown> }> {
   const updates: Array<{ id: AnyNodeId; data: Record<string, unknown> }> = []
   for (const id of ids) {
-    const draft = sceneHistoryDrafts.get(id)
+    const draft = sceneHistoryDrafts().get(id)
     const live = nodes[id]
     if (!(draft?.original && live)) continue
     const data: Record<string, unknown> = {}
     for (const [key, { baseline }] of heldFields(draft, live)) {
       if (key === 'parentId' && baseline.value && !nodes[baseline.value as AnyNodeId]) continue
       data[key] = baseline.present ? baseline.value : undefined
+    }
+    const proposed = { ...live, ...data } as AnyNode
+    const restored = restoreElementBindings(proposed, nodes, live) as Record<string, unknown>
+    for (const key of ['parentId', ...elementParentFields, 'supportedBy']) {
+      if (!sameValue(restored[key], (proposed as Record<string, unknown>)[key]))
+        data[key] = restored[key]
     }
     if (Object.keys(data).length > 0) updates.push({ id, data })
     for (const [hostId, { baseline }] of heldHostEntries(draft, id, nodes)) {
@@ -260,7 +323,7 @@ export function sceneHistoryDraftRevertUpdates(
  */
 export function settleSceneHistoryDrafts(ids: Iterable<AnyNodeId>): void {
   for (const id of ids) {
-    const draft = sceneHistoryDrafts.get(id)
+    const draft = sceneHistoryDrafts().get(id)
     if (!draft) continue
     draft.owned.clear()
     draft.hostEntries.clear()
@@ -268,12 +331,12 @@ export function settleSceneHistoryDrafts(ids: Iterable<AnyNodeId>): void {
 }
 
 export function clearSceneHistoryDrafts(): void {
-  sceneHistoryDrafts.clear()
+  sceneHistoryDrafts().clear()
 }
 
 /** Created drafts: history excludes them (and their subtrees) like fresh-placement nodes. */
 export function createdSceneHistoryDraftIds(): AnyNodeId[] {
-  return [...sceneHistoryDrafts]
+  return [...sceneHistoryDrafts()]
     .filter(([, draft]) => !(draft.original || draft.suspended))
     .map(([id]) => id)
 }
@@ -331,7 +394,7 @@ function placeChild(
  */
 export function withAdoptedDraftsAsOriginal(nodes: NodeMap, historyNodes: NodeMap): NodeMap {
   let result: NodeMap | null = null
-  for (const [id, draft] of sceneHistoryDrafts) {
+  for (const [id, draft] of sceneHistoryDrafts()) {
     if (draft.suspended) continue
     const live = nodes[id]
     const held = draft.original && live ? heldFields(draft, live) : []
@@ -347,8 +410,8 @@ export function withAdoptedDraftsAsOriginal(nodes: NodeMap, historyNodes: NodeMa
       if (baseline.present) recorded[key] = baseline.value
       else delete recorded[key]
     }
-    result ??= { ...historyNodes }
-    result[id] = recorded as AnyNode
+    result ??= editRecord(historyNodes)
+    result[id] = restoreElementBindings(recorded as AnyNode, result, live)
     if (restoreParent) {
       placeChild(
         result,
@@ -371,9 +434,13 @@ export function withAdoptedDraftsAsOriginal(nodes: NodeMap, historyNodes: NodeMa
  * whole, and on an adopted draft only its held fields, as they were just before the jump.
  * Everything else keeps the jumped-to state. Returns null when nothing needs restoring.
  */
-export function withDraftsRestored(before: NodeMap, after: NodeMap): NodeMap | null {
+export function withDraftsRestored(
+  before: NodeMap,
+  after: NodeMap,
+  resolved = after,
+): NodeMap | null {
   let result: NodeMap | null = null
-  for (const [id, draft] of sceneHistoryDrafts) {
+  for (const [id, draft] of sceneHistoryDrafts()) {
     if (draft.suspended) continue
     const live = before[id]
     if (!live) continue
@@ -383,7 +450,7 @@ export function withDraftsRestored(before: NodeMap, after: NodeMap): NodeMap | n
       for (const [hostId, { carried }] of heldHostEntries(draft, id, before)) {
         const host = (result ?? after)[hostId]
         if (!host || sameValue(hostEntry(result ?? after, hostId, id), carried)) continue
-        result ??= { ...after }
+        result ??= editRecord(after)
         result[hostId] = withHostEntry(host, id, carried)
       }
       const values = live as unknown as Record<string, unknown>
@@ -394,12 +461,18 @@ export function withDraftsRestored(before: NodeMap, after: NodeMap): NodeMap | n
           (key) => !sameValue(values[key], (jumped as unknown as Record<string, unknown>)[key]),
         )
       if (held.length === 0) continue
-      result ??= { ...after }
+      result ??= editRecord(after)
       const restored = { ...jumped } as Record<string, unknown>
       const lostParent = live.parentId && !result[live.parentId as AnyNodeId]
       for (const key of held) {
         // A missing host's binding must not replace the jumped-to parent's valid binding.
-        if (lostParent && (key === 'parentId' || faceHostFields.includes(key))) continue
+        if (
+          lostParent &&
+          (key === 'parentId' ||
+            faceHostFields.includes(key) ||
+            (isElementNode(live) && elementParentFields.includes(key)))
+        )
+          continue
         const heldKeys = heldEntries.get(key)?.heldKeys
         if (heldKeys) {
           const metadata = { ...(restored[key] as Record<string, unknown>) }
@@ -414,7 +487,11 @@ export function withDraftsRestored(before: NodeMap, after: NodeMap): NodeMap | n
         if (Object.hasOwn(values, key)) restored[key] = values[key]
         else delete restored[key]
       }
-      result[id] = restored as AnyNode
+      result[id] = restoreAuthoredDraft(
+        restoreElementBindings(restored as AnyNode, result, jumped),
+        resolved[id],
+        (id) => result![id as AnyNodeId],
+      )
       const parentId = live.parentId as AnyNodeId | undefined
       if (held.includes('parentId') && parentId && result[parentId]) {
         const beforeParent = before[parentId]
@@ -434,7 +511,7 @@ export function withDraftsRestored(before: NodeMap, after: NodeMap): NodeMap | n
       for (const childId of childIdsOf(before[subtree[index]!])) subtree.push(childId)
     }
     if (subtree.every((nodeId) => after[nodeId] === before[nodeId])) continue
-    result ??= { ...after }
+    result ??= editRecord(after)
     for (const nodeId of subtree) result[nodeId] = before[nodeId]!
     let parentId = live.parentId as AnyNodeId | undefined
     const visited = new Set<AnyNodeId>()
@@ -447,6 +524,14 @@ export function withDraftsRestored(before: NodeMap, after: NodeMap): NodeMap | n
       for (const key of faceHostFields) delete restored[key]
       result[id] = restored as AnyNode
     }
+    // Parents precede their descendants, so containment follows a carried subtree's new home.
+    for (const nodeId of subtree)
+      result[nodeId] = restoreAuthoredDraft(
+        restoreElementBindings(result[nodeId]!, result),
+        resolved[nodeId],
+        (id) => result![id as AnyNodeId],
+      )
+    parentId = result[id]!.parentId as AnyNodeId | undefined
     const previousParentId = after[id]?.parentId as AnyNodeId | undefined
     const beforeParent = parentId ? before[parentId] : undefined
     placeChild(

@@ -9,7 +9,9 @@ import {
   type AnyNode,
   BuildingNode,
   CeilingNode,
+  emitter,
   getMaterialPresetByRef,
+  itemClipRegistry,
   LevelNode,
   MATERIAL_CATALOG,
   nodeRegistry,
@@ -27,18 +29,19 @@ import {
   clearMaterialCache,
   disposeObject3DResources,
   FloorElevationSystem,
+  flushAfterViewerFrame,
   resolveSlotDefaultMaterial,
   SCENE_LAYER,
   useViewer,
 } from '@pascal-app/viewer'
-import { flushGlobalEffects } from '@react-three/fiber'
+import { useThree } from '@react-three/fiber'
 import { act, create } from '@react-three/test-renderer'
 import type { ReactElement } from 'react'
 import { BoxGeometry, BufferGeometry, Group, type Material, Mesh, MeshBasicMaterial } from 'three'
 import { GeometrySystem } from '../../__tests__/harness'
 import { buildSlabGeometry } from '../../slab/geometry'
 import { slabPaint } from '../../slab/paint'
-import { columnBatchable, itemBatchable, surfaceBatchable } from './batchable'
+import { columnBatchable, doorBatchable, itemBatchable, surfaceBatchable } from './batchable'
 import { collectBatchCandidate } from './candidates'
 import { NodeBatchSystem, resetNodeBatchState } from './system'
 
@@ -96,11 +99,11 @@ afterEach(async () => {
 async function mount(element: ReactElement) {
   const renderer = await create(element)
   mounted.push(renderer)
-  // One frame of R3F's loop: every subscriber in priority order, then the global after-effects.
+  // One engine frame: every subscriber in priority order, then the after-frame work.
   const frame = () =>
     act(async () => {
       await renderer.advanceFrames(1, 1 / 60)
-      flushGlobalEffects('after', now)
+      flushAfterViewerFrame()
     })
   return {
     frame,
@@ -167,7 +170,8 @@ test('slab top, side and skirt are collected with shared defaults; a transparent
   const [, side, skirt] = first.children as Mesh[]
   expect(side!.material).toBe((second.children[1] as Mesh).material)
   expect(side!.material).toBe(skirt!.material)
-  expect(side!.geometry).not.toBe((second.children[1] as Mesh).geometry)
+  expect(side!.geometry).toBe((second.children[1] as Mesh).geometry)
+  expect(side!.geometry.userData.shared).toBe(true)
 
   root.add(first)
   sceneRegistry.nodes.set(slab.id, first)
@@ -245,7 +249,7 @@ test('clearing the material cache disposes shared slab materials only after the 
   expect((buildSlabGeometry(slab, ctx, 'solid').children[0] as Mesh).material).toBe(
     (replacement.children[0] as Mesh).material,
   )
-  flushGlobalEffects('after', 0)
+  flushAfterViewerFrame()
   expect(topDisposals()).toBe(1)
   expect(sideDisposals()).toBe(1)
   expect(resolveSlotDefaultMaterial('#cccccc', 'solid', 0.8)).not.toBe(
@@ -533,4 +537,112 @@ test('a selected slab whose material cache is cleared never gets a disposed orig
   await frame()
   expect((slabs[0]!.children[0] as Mesh).material).toBe(current)
   expect(currentDisposed).toBe(false)
+})
+
+test('a scripted door with a clip keeps drawing its own leaves while plain doors beside it batch', async () => {
+  nodeRegistry._register({
+    kind: 'door',
+    schemaVersion: 1,
+    capabilities: { batchable: doorBatchable },
+  } as never)
+  const { node: levelNode, root } = level()
+  const wall = {
+    id: 'wall_test',
+    type: 'wall',
+    parentId: levelNode.id,
+    visible: true,
+    children: [],
+  }
+  const material = new MeshBasicMaterial()
+  const nodes: Record<string, AnyNode> = {
+    [levelNode.id]: levelNode,
+    [wall.id]: wall as unknown as AnyNode,
+  }
+  const doors = ['door_clip', 'door_a', 'door_b', 'door_c'].map((id) => {
+    nodes[id] = { id, type: 'door', parentId: wall.id, visible: true, children: [] } as never
+    const group = new Group()
+    // The leaf of a scripted door, as its model puts it under the door's registered group.
+    const leaf = new Mesh(new BoxGeometry(), material)
+    leaf.name = 'leaf_0'
+    group.add(leaf)
+    root.add(group)
+    sceneRegistry.nodes.set(id, group)
+    sceneRegistry.byType.door!.add(id)
+    return leaf
+  })
+  // What the item renderer registers once the door's artifact has loaded.
+  itemClipRegistry.set('door_clip', [] as never)
+  useScene.setState({ nodes, dirtyNodes: new Set() })
+  const { settle } = await mount(<NodeBatchSystem />)
+  try {
+    await settle()
+    expect(doors.slice(1).map(batched)).toEqual([true, true, true])
+    expect(batched(doors[0]!)).toBe(false)
+  } finally {
+    itemClipRegistry.delete('door_clip')
+  }
+})
+
+test('thumbnail release wakes a resting batch and rejoins after the settle window', async () => {
+  registerNode({
+    kind: 'column',
+    schemaVersion: 1,
+    capabilities: { batchable: columnBatchable },
+  } as never)
+  const { node: levelNode, root } = level()
+  const material = new MeshBasicMaterial(),
+    geometry = new BoxGeometry()
+  const nodes: Record<string, AnyNode> = { [levelNode.id]: levelNode }
+  const meshes = Array.from({ length: 3 }, (_, i) => {
+    const id = `column_capture${i}`
+    nodes[id] = {
+      id,
+      type: 'column',
+      parentId: levelNode.id,
+      visible: true,
+      children: [],
+      position: [i, 0, 0],
+      rotation: [0, 0, 0],
+    } as never
+    const mesh = new Mesh(geometry, material)
+    mesh.position.x = i
+    root.add(mesh)
+    sceneRegistry.nodes.set(id, mesh)
+    sceneRegistry.byType.column!.add(id)
+    return mesh
+  })
+  useScene.setState({ nodes, dirtyNodes: new Set() })
+  // The thumbnail fixture supplies completed meshes without mounting their renderer.
+  for (const node of Object.values(nodes)) useScene.getState().clearDirty(node.id)
+  let wakes = 0
+  const wake = () => {
+    wakes++
+  }
+  function Batch() {
+    useThree().invalidate = wake
+    return <NodeBatchSystem />
+  }
+  const { frame, settle } = await mount(<Batch />)
+  await settle()
+  expect(meshes.every(batched)).toBe(true)
+  const timers: (() => void)[] = []
+  const timer = spyOn(globalThis, 'setTimeout').mockImplementation(((callback: () => void) => {
+    timers.push(callback)
+    return 1
+  }) as typeof setTimeout)
+  try {
+    wakes = 0
+    emitter.emit('thumbnail:before-capture', undefined)
+    expect(meshes.some(batched)).toBe(false)
+    expect(timers).toHaveLength(1)
+    now += 201
+    timers.shift()!()
+    expect(wakes).toBe(1)
+    await frame()
+    expect(meshes.every(batched)).toBe(true)
+  } finally {
+    timer.mockRestore()
+    material.dispose()
+    geometry.dispose()
+  }
 })

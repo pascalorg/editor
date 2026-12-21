@@ -10,6 +10,8 @@ import {
 // LottieLoader/TTFLoader, whose CDN URL imports (`lottie-web`, `opentype.js`)
 // crash bun's test runtime for every consumer of the viewer barrel.
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js'
+import { pendingPerfWork } from './perf-pending-work'
+import { getViewerConfig } from './viewer-config'
 
 /** The private KTX2Loader surface this module relies on (stable across three
  *  releases but not part of the public types). */
@@ -33,6 +35,14 @@ function readMisalignedBasisSize(buffer: ArrayBuffer): { width: number; height: 
   return width % 4 !== 0 || height % 4 !== 0 ? { width, height } : null
 }
 
+const pendingTextureLoads = new Set<symbol>()
+const failedTextureUrls = new Set<string>()
+
+/** Includes GLTF textures loaded by the shared loader, not just finish textures. */
+export function ktx2TextureLoadState(): { pending: number; failed: number } {
+  return { pending: pendingTextureLoads.size, failed: failedTextureUrls.size }
+}
+
 /**
  * KTX2Loader that survives block-misaligned textures. WebGPU rejects
  * block-compressed textures whose base dimensions aren't multiples of 4;
@@ -45,7 +55,46 @@ function readMisalignedBasisSize(buffer: ArrayBuffer): { width: number; height: 
  * textures have no alignment requirement.
  */
 class AlignmentSafeKTX2Loader extends KTX2Loader {
+  private readonly perfLoads = new Set<ReturnType<typeof pendingPerfWork>>()
   private rgbaFallback: KTX2Loader | null = null
+
+  override load(
+    url: string,
+    onLoad: (texture: CompressedTexture) => void,
+    onProgress?: (event: ProgressEvent) => void,
+    onError?: (error: unknown) => void,
+  ): void {
+    const pending = pendingPerfWork('ktx2-textures')
+    pending.set(true)
+    this.perfLoads.add(pending)
+    const token = Symbol(url)
+    pendingTextureLoads.add(token)
+    const settle = (failed: boolean) => {
+      pending.set(false)
+      this.perfLoads.delete(pending)
+      pendingTextureLoads.delete(token)
+      // A later successful request cannot repair a GLTF already resolved with
+      // a missing texture. Keep failures conservative for this shared cache.
+      if (failed) failedTextureUrls.add(url)
+    }
+    try {
+      super.load(
+        url,
+        (texture) => {
+          settle(false)
+          onLoad?.(texture)
+        },
+        onProgress,
+        (error) => {
+          settle(true)
+          onError?.(error)
+        },
+      )
+    } catch (error) {
+      settle(true)
+      throw error
+    }
+  }
 
   private fallbackLoader(): KTX2LoaderInternals {
     if (!this.rgbaFallback) {
@@ -68,6 +117,21 @@ class AlignmentSafeKTX2Loader extends KTX2Loader {
   /** Both `load()` and GLTFLoader's KHR_texture_basisu path funnel through
    *  this internal — overriding it covers every entry point. */
   async _createTexture(buffer: ArrayBuffer, config?: Record<string, unknown>): Promise<unknown> {
+    const pending = pendingPerfWork('ktx2-textures')
+    pending.set(true)
+    this.perfLoads.add(pending)
+    try {
+      return await this.createAlignedTexture(buffer, config)
+    } finally {
+      pending.set(false)
+      this.perfLoads.delete(pending)
+    }
+  }
+
+  private async createAlignedTexture(
+    buffer: ArrayBuffer,
+    config?: Record<string, unknown>,
+  ): Promise<unknown> {
     const misaligned = readMisalignedBasisSize(buffer)
     if (misaligned) {
       console.warn(
@@ -102,7 +166,13 @@ class AlignmentSafeKTX2Loader extends KTX2Loader {
     )
   }
 
+  clearPendingWork(): void {
+    for (const pending of this.perfLoads) pending.set(false)
+    this.perfLoads.clear()
+  }
+
   dispose(): this {
+    this.clearPendingWork()
     this.rgbaFallback?.dispose()
     this.rgbaFallback = null
     super.dispose()
@@ -120,7 +190,6 @@ class AlignmentSafeKTX2Loader extends KTX2Loader {
  * the scene, so catalog `.ktx2` finishes still load).
  */
 export const ktx2Loader = new AlignmentSafeKTX2Loader()
-ktx2Loader.setTranscoderPath('https://cdn.jsdelivr.net/gh/pmndrs/drei-assets@master/basis/')
 
 const configuredRenderers = new WeakSet<object>()
 const warnedRenderers = new WeakSet<object>()
@@ -143,6 +212,7 @@ export function whenKtx2Ready(): Promise<void> {
 
 /** Returns true once support has been detected for this renderer (KTX2 safe to load). */
 export function ensureKtx2Support(renderer: unknown): boolean {
+  ktx2Loader.setTranscoderPath(getViewerConfig().decoders.basisPath)
   const key = renderer as object | null
   if (!key) return false
   if (configuredRenderers.has(key)) return true

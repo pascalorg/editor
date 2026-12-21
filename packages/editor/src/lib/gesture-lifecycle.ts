@@ -3,6 +3,7 @@ import { useViewer } from '@pascal-app/viewer'
 import { useEffect } from 'react'
 import useEditor, { isBrushMode } from '../store/use-editor'
 import useInteractionScope from '../store/use-interaction-scope'
+import { markGestureCancelled } from './input-marks'
 import type { ActiveInteractionScope, InteractionScope } from './interaction/scope'
 import { usePaintRegionMode } from './paint-region-mode'
 
@@ -33,7 +34,9 @@ export type GestureSpec = {
   kind: string
   /**
    * Drops the gesture's own in-flight state (draft, preview, listeners,
-   * pending frames). Never writes the scene. Runs once, on cancel only.
+   * pending frames). Runs once, on cancel only. Undo and redo cancel before
+   * they jump, so this must record no history: a gesture that previews
+   * through scene writes under paused history reverts them here, then resumes.
    */
   onCancel: (reason: GestureCancelReason) => void
   /** A scope the owner begins for the gesture and releases only while it is still this one. */
@@ -255,6 +258,8 @@ export function beginGesture(spec: GestureSpec): GestureHandle {
       if (!active) return
       active = false
       leave()
+      // Telemetry must not time the release of a reverted gesture as an edit.
+      markGestureCancelled()
       try {
         spec.onCancel(reason)
       } finally {

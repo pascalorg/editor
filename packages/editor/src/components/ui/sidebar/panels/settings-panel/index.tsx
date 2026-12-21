@@ -1,34 +1,38 @@
 import {
-  clearSceneHistory,
-  DEFAULT_LEVEL_HEIGHT,
-  emitter,
-  getArtifactStore,
-  getLevelDisplayName,
-  LevelNode,
   type AnyNodeId,
   type BuildingNode,
+  clearSceneHistory,
+  getArtifactStore,
+  getLevelDisplayName,
+  getProjectFileSink,
   isNodeKindEnabled,
+  type LevelNode,
+  type MessageDescriptor,
   nodeRegistry,
   type ParsedBuildJson,
+  usePascalI18n,
   useRegistryVersion,
   useScene,
   validateBuildJson,
 } from '@pascal-app/core'
 import { useViewer, viewerPresentationRegistry } from '@pascal-app/viewer'
+import { Button, Switch } from '@pascal-app/viewer/ui'
 import { TreeView, VisualJson } from '@visual-json/react'
 import {
   ArrowDown,
   ArrowUp,
-  Camera,
   Check,
+  ChevronDown,
   Copy,
   Download,
   Layers,
   ListTree,
   Map as MapIcon,
+  Monitor,
+  Moon,
   Save,
-  ChevronDown,
   Send,
+  Sun,
   Trash2,
   Upload,
 } from 'lucide-react'
@@ -45,17 +49,9 @@ import {
   useSyncExternalStore,
 } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import {
-  exportFloorplanPdf,
-  type FloorplanExportScope,
-} from '../../../../../lib/floorplan/floorplan-export'
-import {
-  LocalAppError,
-  probeLocalApp,
-  sendGlbToLocalApp,
-  waitForLocalImport,
-} from '../../../../../lib/send-to-app'
-import { Button } from './../../../../../components/ui/primitives/button'
+import { refusedObjectsNotice } from './../../../../../components/editor/group-actions'
+import { SegmentedControl } from './../../../../../components/ui/controls/segmented-control'
+import { offerExteriorWallCopy } from './../../../../../components/ui/level-wall-copy-prompt'
 import {
   Dialog,
   DialogContent,
@@ -63,15 +59,29 @@ import {
   DialogTrigger,
 } from './../../../../../components/ui/primitives/dialog'
 import { Input } from './../../../../../components/ui/primitives/input'
-import { Switch } from './../../../../../components/ui/primitives/switch'
-import { cn } from './../../../../../lib/utils'
-import { refusedObjectsNotice } from './../../../../../components/editor/group-actions'
+import { addStoreyBelow, addStoreyOnTop } from './../../../../../lib/add-storey'
+import { downloadProjectFile } from '../../../../../lib/download-project-file'
+import {
+  exportFloorplanPdf,
+  type FloorplanExportScope,
+} from '../../../../../lib/floorplan/floorplan-export'
 import { deleteLevelWithFallbackSelection } from './../../../../../lib/level-selection'
 import { bringBuildArtifacts } from './../../../../../lib/scene-clipboard'
+import {
+  LocalAppError,
+  probeLocalApp,
+  sendGlbToLocalApp,
+  waitForLocalImport,
+} from '../../../../../lib/send-to-app'
+import { cn } from './../../../../../lib/utils'
 import useEditor, { selectDefaultBuildingAndLevel } from './../../../../../store/use-editor'
 import useFloorplanMode from './../../../../../store/use-floorplan-mode'
+import { downloadModel, useModelDownload } from './../../../../../store/use-model-download'
 import { type SendToAppStep, useSendToApp } from './../../../../../store/use-send-to-app'
+import useSpaceMouse from './../../../../../store/use-spacemouse'
+import { AnimationSpeedSetting } from './animation-speed-setting'
 import { AudioSettingsDialog } from './audio-settings-dialog'
+import { ConstructionAnimationSetting } from './construction-animation-setting'
 import { KeyboardShortcutsDialog } from './keyboard-shortcuts-dialog'
 import { LoadBuildDialog, type PendingImport } from './load-build-dialog'
 import { PrintExportButton } from './print-export-button'
@@ -275,7 +285,8 @@ function SettingsSubheading({ children }: { children: ReactNode }) {
   return <h4 className="font-medium text-muted-foreground text-xs">{children}</h4>
 }
 
-function SettingsSwitchRow({
+/** One on/off preference: a label, a line on what it does, a switch. Hosts use it for their rows. */
+export function SettingsSwitchRow({
   checked,
   description,
   label,
@@ -300,8 +311,192 @@ function SettingsSwitchRow({
   )
 }
 
+function SpaceMouseSetting() {
+  const i18n = usePascalI18n()
+  const enabled = useSpaceMouse((state) => state.enabled)
+  const status = useSpaceMouse((state) => state.status)
+  const description =
+    enabled && status === 'connected'
+      ? i18n._({
+          id: 'editor.settings.spaceMouse.connected',
+          message: 'Connected. Move the cap to pan, zoom and orbit.',
+        })
+      : enabled && status === 'unavailable'
+        ? i18n._({
+            id: 'editor.settings.spaceMouse.unavailable',
+            message:
+              'The 3Dconnexion driver did not answer. Check that it is installed and running, then return to this page.',
+          })
+        : i18n._({
+            id: 'editor.settings.spaceMouse.description',
+            message: 'Pan, zoom and orbit with a 3Dconnexion SpaceMouse. Needs its driver.',
+          })
+  return (
+    <SettingsSwitchRow
+      checked={enabled}
+      description={description}
+      // i18n-ignore: product name
+      label="SpaceMouse"
+      onCheckedChange={useSpaceMouse.getState().setEnabled}
+    />
+  )
+}
+
+export type InterfaceTheme = 'system' | 'light' | 'dark'
+
+const INTERFACE_THEME_OPTIONS: { label: ReactNode; value: InterfaceTheme }[] = [
+  {
+    label: (
+      <>
+        <Monitor className="size-3.5" />
+        System
+      </>
+    ),
+    value: 'system',
+  },
+  {
+    label: (
+      <>
+        <Sun className="size-3.5" />
+        Light
+      </>
+    ),
+    value: 'light',
+  },
+  {
+    label: (
+      <>
+        <Moon className="size-3.5" />
+        Dark
+      </>
+    ),
+    value: 'dark',
+  },
+]
+
+/**
+ * The interface theme as a System / Light / Dark row. The editor applies no theme itself: its
+ * chrome follows the host's `.dark` class, so a host that owns the setting passes this row.
+ */
+export function InterfaceThemeRow({
+  onChange,
+  value,
+}: {
+  onChange: (value: InterfaceTheme) => void
+  value: InterfaceTheme
+}) {
+  const labelId = useId()
+  return (
+    <div className="flex flex-col gap-2 py-1 @sm:flex-row @sm:items-center @sm:justify-between @sm:gap-4">
+      <div className="min-w-0 space-y-0.5">
+        <p className="font-medium text-sm" id={labelId}>
+          Interface theme
+        </p>
+        <p className="text-muted-foreground text-xs">System follows your device’s appearance.</p>
+      </div>
+      <div aria-labelledby={labelId} className="w-full shrink-0 @sm:w-60" role="group">
+        <SegmentedControl onChange={onChange} options={INTERFACE_THEME_OPTIONS} value={value} />
+      </div>
+    </div>
+  )
+}
+
+type SettingsTab = 'project' | 'scene' | 'export' | 'preferences'
+
+const SETTINGS_TAB_LABELS: Record<SettingsTab, MessageDescriptor> = {
+  project: /* i18n */ { id: 'editor.settings.tab.project', message: 'Project' },
+  scene: /* i18n */ { id: 'editor.settings.tab.scene', message: 'Scene' },
+  export: /* i18n */ { id: 'editor.settings.tab.export', message: 'Export' },
+  preferences: /* i18n */ { id: 'editor.settings.tab.preferences', message: 'Preferences' },
+}
+
+/** The tab a reopened panel lands on: the one last viewed in this page. */
+let lastSettingsTab: SettingsTab | null = null
+
+function SettingsTabList({
+  onChange,
+  panelId,
+  tabs,
+  value,
+}: {
+  onChange: (tab: SettingsTab) => void
+  panelId: string
+  tabs: SettingsTab[]
+  value: SettingsTab
+}) {
+  const i18n = usePascalI18n()
+  const moveFocus = (event: KeyboardEvent<HTMLDivElement>) => {
+    const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
+    if (!step) return
+    event.preventDefault()
+    const next = tabs[(tabs.indexOf(value) + step + tabs.length) % tabs.length]
+    if (!next) return
+    onChange(next)
+    document.getElementById(`${panelId}-tab-${next}`)?.focus()
+  }
+  return (
+    <div
+      aria-label={i18n._({ id: 'editor.settings.tabs', message: 'Settings sections' })}
+      // The baseline is an inset shadow, under the tabs' underlines: a border they overlap would
+      // overflow the row by a pixel and give it a vertical scrollbar.
+      className="flex shrink-0 gap-1 overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0] shadow-border/60 [scrollbar-width:none]"
+      onKeyDown={moveFocus}
+      role="tablist"
+    >
+      {tabs.map((tab) => {
+        const selected = tab === value
+        return (
+          <button
+            aria-controls={`${panelId}-panel-${tab}`}
+            aria-selected={selected}
+            className={cn(
+              'shrink-0 border-b-2 px-2.5 pt-1 pb-2 font-medium text-sm transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+              selected
+                ? 'border-foreground text-foreground'
+                : 'border-transparent text-muted-foreground hover:text-foreground',
+            )}
+            id={`${panelId}-tab-${tab}`}
+            key={tab}
+            onClick={() => onChange(tab)}
+            role="tab"
+            tabIndex={selected ? 0 : -1}
+            type="button"
+          >
+            {i18n._(SETTINGS_TAB_LABELS[tab])}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/** Every panel stays mounted, so a switch keeps what a tab was doing (an export, a form). */
+function SettingsTabPanel({
+  active,
+  children,
+  panelId,
+  tab,
+}: {
+  active: boolean
+  children: ReactNode
+  panelId: string
+  tab: SettingsTab
+}) {
+  return (
+    <div
+      aria-labelledby={`${panelId}-tab-${tab}`}
+      className="divide-y divide-border/60"
+      hidden={!active}
+      id={`${panelId}-panel-${tab}`}
+      role="tabpanel"
+    >
+      {children}
+    </div>
+  )
+}
+
 export interface SettingsPanelProps {
-  /** Merged onto the scrolling root so hosts can restyle padding (e.g. inside a dialog). */
+  /** Merged onto the root so hosts can restyle padding (e.g. inside a dialog). */
   className?: string
   projectId?: string
   /** Shown as the scene name in apps the scene is sent to (Blender collection name). */
@@ -311,9 +506,20 @@ export interface SettingsPanelProps {
     field: 'isPrivate' | 'showScansPublic' | 'showGuidesPublic',
     value: boolean,
   ) => Promise<void>
+  /**
+   * Rows a host adds under Preferences, for its own features and settings (SettingsSwitchRow,
+   * InterfaceThemeRow).
+   */
+  preferences?: ReactNode
+  /**
+   * The Project tab's Thumbnail section, from a host that stores a project thumbnail: the
+   * current image and a way to make a new one.
+   */
+  thumbnail?: ReactNode
 }
 
 function FloorSettingsSection() {
+  const i18n = usePascalI18n()
   const selectedBuildingId = useViewer((state) => state.selection.buildingId)
   const selectedLevelId = useViewer((state) => state.selection.levelId)
   const setSelection = useViewer((state) => state.setSelection)
@@ -346,26 +552,33 @@ function FloorSettingsSection() {
 
   if (!building) return null
 
-  const addLevel = (level: number) => {
-    const newLevel = LevelNode.parse({
-      level,
-      height: DEFAULT_LEVEL_HEIGHT,
-      children: [],
-      parentId: building.id,
-    })
-    createNode(newLevel, building.id)
+  const addFloor = () => {
+    const newLevel = addStoreyOnTop(building.id)
     setSelection({ buildingId: building.id, levelId: newLevel.id })
+    offerExteriorWallCopy(newLevel.id)
+  }
+  const addBasement = () => {
+    const newLevel = addStoreyBelow(building.id)
+    setSelection({ buildingId: building.id, levelId: newLevel.id })
+    offerExteriorWallCopy(newLevel.id)
   }
 
-  const addFloor = () =>
-    addLevel(levels.length === 0 ? 0 : Math.max(0, ...levels.map((level) => level.level)) + 1)
-  const addBasement = () => addLevel(Math.min(0, ...levels.map((level) => level.level)) - 1)
-
   return (
-    <div className="space-y-3">
-      <label className="font-medium text-muted-foreground text-xs uppercase">Floors</label>
+    <SettingsSection
+      description={i18n._({
+        id: 'editor.settings.floors.description',
+        message: 'Add storeys and pick the active one.',
+      })}
+      title="Floors"
+    >
       <div className="grid grid-cols-2 gap-2">
-        <Button className="justify-start" onClick={addFloor} size="sm" type="button" variant="outline">
+        <Button
+          className="justify-start"
+          onClick={addFloor}
+          size="sm"
+          type="button"
+          variant="outline"
+        >
           <ArrowUp className="size-3.5" />
           Add floor
         </Button>
@@ -423,9 +636,12 @@ function FloorSettingsSection() {
         )}
       </div>
       <p className="text-muted-foreground text-xs">
-        Select a floor to make it active. The ground floor is always kept as the building datum.
+        {i18n._({
+          id: 'editor.settings.floors.groundFloorNote',
+          message: 'The ground floor is always kept as the building datum.',
+        })}
       </p>
-    </div>
+    </SettingsSection>
   )
 }
 
@@ -435,7 +651,22 @@ export function SettingsPanel({
   projectName,
   projectVisibility,
   onVisibilityChange,
+  preferences,
+  thumbnail,
 }: SettingsPanelProps = {}) {
+  const i18n = usePascalI18n()
+  const tabPanelId = useId()
+  const tabs: SettingsTab[] = projectId
+    ? ['project', 'scene', 'export', 'preferences']
+    : ['scene', 'export', 'preferences']
+  const [tab, setTabState] = useState<SettingsTab>(() => lastSettingsTab ?? tabs[0]!)
+  const activeTab = tabs.includes(tab) ? tab : tabs[0]!
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const setTab = (next: SettingsTab) => {
+    lastSettingsTab = next
+    setTabState(next)
+    scrollRef.current?.scrollTo({ top: 0 })
+  }
   const fileInputRef = useRef<HTMLInputElement>(null)
   const copyResetTimeoutRef = useRef<number | null>(null)
   const nodes = useScene((state) => state.nodes)
@@ -448,18 +679,24 @@ export function SettingsPanel({
   const resetSelection = useViewer((state) => state.resetSelection)
   const modelExport = useEditor((state) => state.modelExport)
   const shadows = useViewer((state) => state.shadows)
+  const keepMotion = useEditor((state) => state.keepMotion)
   const setPhase = useEditor((state) => state.setPhase)
   const floorplanMode = useFloorplanMode((state) => state.mode)
   const registryVersion = useRegistryVersion()
   const visibleOnlySwitchId = useId()
+  const includeMetadataSwitchId = useId()
+  const includeMetadataDescriptionId = useId()
   const includeNodeTypeIdPrefix = useId()
   const includePresentationIdPrefix = useId()
-  const [isGeneratingThumbnail, setIsGeneratingThumbnail] = useState(false)
   const [exportOnlyVisible, setExportOnlyVisible] = useState(true)
+  const includeNodeMetadata = useModelDownload((state) => state.includeNodeMetadata)
+  const setIncludeNodeMetadata = useModelDownload((state) => state.setIncludeNodeMetadata)
+  const downloadingGlb = useModelDownload((state) => state.downloadingGlb)
   const [excludedNodeTypes, setExcludedNodeTypes] = useState<string[]>([])
   const [includedPresentationIds, setIncludedPresentationIds] = useState<string[]>([])
   const [activeModelExport, setActiveModelExport] = useState<ModelExportFormat | null>(null)
   const [modelExportError, setModelExportError] = useState<string | null>(null)
+  const [saveLoadError, setSaveLoadError] = useState<string | null>(null)
   const [modelExportWarning, setModelExportWarning] = useState<string | null>(null)
   const sendToBlenderStep = useSendToApp((state) => state.step)
   const sendToBlenderMessage = useSendToApp((state) => state.message)
@@ -538,15 +775,16 @@ export function SettingsPanel({
     [],
   )
 
-  const isLocalProject = false // Props-based; only show cloud sections when projectId provided
-
   const handleSaveBuild = () => {
     // Materials ride along: nodes reference them by `scene:<id>` slot
     // refs, so a save without the table produces a file whose custom
     // finishes revert to defaults on the very Load Build path below.
     // The project rides along too: a scripted object's artifacts live there, and
     // loading the file into another project copies them over as a paste does.
+    const { familyVersions, quarantine } = useScene.getState()
     const sceneData = {
+      ...(familyVersions ? { familyVersions } : {}),
+      ...(quarantine ? { quarantine } : {}),
       nodes,
       rootNodeIds,
       installedPlugins,
@@ -556,21 +794,21 @@ export function SettingsPanel({
     }
     const json = JSON.stringify(sceneData, null, 2)
     const blob = new Blob([json], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
     const date = new Date().toISOString().split('T')[0]
-    link.download = `layout_${date}.json`
-    link.click()
-    URL.revokeObjectURL(url)
+    setSaveLoadError(null)
+    void downloadProjectFile(blob, `layout_${date}.json`).catch((error: unknown) => {
+      setSaveLoadError(error instanceof Error ? error.message : 'Could not save the file')
+    })
   }
 
   const handleFileLoad = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
+    setSaveLoadError(null)
 
+    const fileSink = getProjectFileSink()
     const reader = new FileReader()
-    reader.onload = (event) => {
+    reader.onload = async (event) => {
       const text = event.target?.result as string
       let parsed: unknown
       try {
@@ -597,10 +835,22 @@ export function SettingsPanel({
         })
         return
       }
+      const result = validateBuildJson(parsed)
+      if (result.ok) {
+        try {
+          await fileSink?.({ blob: file, name: file.name })
+        } catch (error) {
+          setSaveLoadError(
+            error instanceof Error ? error.message : 'Could not save the source file',
+          )
+          return
+        }
+        if (fileSink !== getProjectFileSink()) return
+      }
       setPendingImport({
         fileName: file.name,
         fileSizeBytes: file.size,
-        result: validateBuildJson(parsed),
+        result,
       })
     }
     reader.readAsText(file)
@@ -613,10 +863,7 @@ export function SettingsPanel({
     const targetProjectId = useViewer.getState().projectId
     const artifactStore = getArtifactStore()
     const { build: parsed, refusedIds, refusal } = await bringBuildArtifacts(file)
-    if (
-      targetProjectId !== useViewer.getState().projectId ||
-      artifactStore !== getArtifactStore()
-    )
+    if (targetProjectId !== useViewer.getState().projectId || artifactStore !== getArtifactStore())
       return
     if (refusal) {
       useFloorplanMode
@@ -631,6 +878,8 @@ export function SettingsPanel({
         // Without this, every `scene:<id>` slot ref in the imported file
         // pointed at a material that no longer existed — custom finishes
         // silently reverted to defaults on import.
+        familyVersions: parsed.familyVersions,
+        quarantine: parsed.quarantine,
         materials: parsed.materials,
         collections: parsed.collections,
         installedPlugins: parsed.installedPlugins ?? currentScene.installedPlugins,
@@ -654,13 +903,6 @@ export function SettingsPanel({
     resetSelection()
     setPhase('building')
     selectDefaultBuildingAndLevel()
-  }
-
-  const handleGenerateThumbnail = () => {
-    if (!projectId) return
-    setIsGeneratingThumbnail(true)
-    emitter.emit('camera-controls:generate-thumbnail', { projectId })
-    setTimeout(() => setIsGeneratingThumbnail(false), 3000)
   }
 
   const handleCopyProjectId = async () => {
@@ -713,7 +955,7 @@ export function SettingsPanel({
     setModelExportError(null)
     setModelExportWarning(null)
     try {
-      const artifact = await modelExport(format, {
+      const artifact = await downloadModel(modelExport, format, {
         projectName,
         onlyVisible: exportOnlyVisible,
         excludedNodeTypes,
@@ -810,433 +1052,498 @@ export function SettingsPanel({
   }
 
   return (
-    <div
-      className={cn(
-        'subtle-scrollbar @container min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain p-3',
-        className,
-      )}
-    >
-      <div className="divide-y divide-border/60">
-        <section className="space-y-3 py-5 first:pt-0 last:pb-0">
-          <FloorSettingsSection />
-        </section>
+    <div className={cn('@container flex min-h-0 flex-1 flex-col p-3', className)}>
+      <SettingsTabList onChange={setTab} panelId={tabPanelId} tabs={tabs} value={activeTab} />
+      <div
+        className="subtle-scrollbar -mx-1 min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-1 pt-5"
+        ref={scrollRef}
+      >
         {projectId && (
-          <SettingsSection
-            description="Reference this project from the API, MCP tools, or support."
-            title="Project"
-          >
-            <div className="flex items-center gap-2">
-              <Input
-                aria-label="Project ID"
-                className="font-mono text-xs"
-                readOnly
-                value={projectId}
-              />
-              <Button
-                aria-label={
-                  projectIdCopyState === 'copied' ? 'Project ID copied' : 'Copy project ID'
-                }
-                className="rounded-full"
-                onClick={() => void handleCopyProjectId()}
-                size="sm"
-                type="button"
-                variant="outline"
-              >
-                {projectIdCopyState === 'copied' ? (
-                  <Check className="size-3.5" />
-                ) : (
-                  <Copy className="size-3.5" />
-                )}
-                {projectIdCopyState === 'copied'
-                  ? 'Copied'
-                  : projectIdCopyState === 'error'
-                    ? 'Try again'
-                    : 'Copy'}
-              </Button>
-            </div>
-          </SettingsSection>
-        )}
-
-        {/* Sharing (only for cloud projects) */}
-        {projectId && !isLocalProject && (
-          <SettingsSection description="Control who can open this project." title="Sharing">
-            <SettingsSwitchRow
-              checked={!(projectVisibility?.isPrivate ?? false)}
-              description={
-                projectVisibility?.isPrivate
-                  ? 'Only you can view it.'
-                  : 'Anyone with the link can view it.'
-              }
-              label="Public project"
-              onCheckedChange={(checked) => handleVisibilityChange('isPrivate', !checked)}
-            />
-            <SettingsSwitchRow
-              checked={projectVisibility?.showScansPublic ?? true}
-              description="Visible in the public viewer."
-              label="Show 3D scans"
-              onCheckedChange={(checked) => handleVisibilityChange('showScansPublic', checked)}
-            />
-            <SettingsSwitchRow
-              checked={projectVisibility?.showGuidesPublic ?? true}
-              description="Visible in the public viewer."
-              label="Show floor plans"
-              onCheckedChange={(checked) => handleVisibilityChange('showGuidesPublic', checked)}
-            />
-          </SettingsSection>
-        )}
-
-        <SettingsSection description="Rendering options for this editor session." title="Viewer">
-          <SettingsSwitchRow
-            checked={shadows}
-            description="Cast shadows from lights."
-            label="Shadows"
-            onCheckedChange={(checked) => useViewer.getState().setShadows(checked)}
-          />
-        </SettingsSection>
-
-        <SettingsSection description="Download the scene or hand it to another app." title="Export">
-          <div className="space-y-3">
-            <SettingsSubheading>3D model</SettingsSubheading>
-            <details
-              className="group"
-              onKeyDownCapture={(event) => {
-                // Keep Space available to the disclosure and switches, not canvas panning.
-                if (event.code === 'Space') event.stopPropagation()
-              }}
+          <SettingsTabPanel active={activeTab === 'project'} panelId={tabPanelId} tab="project">
+            <SettingsSection
+              description="Reference this project from the API, MCP tools, or support."
+              title="Project"
             >
-              <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between rounded-md border px-3 font-medium text-sm focus-visible:outline-2 focus-visible:outline-ring">
-                Export options
-                <ChevronDown aria-hidden="true" className="size-4 group-open:rotate-180" />
-              </summary>
-              <div className="space-y-3 pt-3">
-                <div className="flex items-center justify-between gap-4 rounded-md border p-3">
-                  <div className="min-w-0">
-                    <label className="font-medium text-sm" htmlFor={visibleOnlySwitchId}>
-                      Visible nodes only
-                    </label>
-                    <div className="text-muted-foreground text-xs">
-                      Exclude hidden furniture and other hidden scene nodes
-                    </div>
-                  </div>
-                  <Switch
-                    aria-label="Export visible nodes only"
-                    checked={exportOnlyVisible}
-                    id={visibleOnlySwitchId}
-                    onCheckedChange={setExportOnlyVisible}
-                  />
-                </div>
-
-                <fieldset className="space-y-2 rounded-md border p-3">
-                  <legend className="px-1 font-medium text-sm">Include in file</legend>
-                  <p className="text-muted-foreground text-xs">
-                    Choose which procedural content is baked into model files. GLB and USDZ use the
-                    textured portable path; STL, OBJ and IFC remain geometry-only.
-                  </p>
-                  {exportableNodeTypes.length > 0 ? (
-                    <div className="space-y-2 pt-1">
-                      {exportableNodeTypes.map(({ type, label, supportsGeometryOnly }, index) => {
-                        const switchId = `${includeNodeTypeIdPrefix}-${index}`
-                        return (
-                          <div className="flex items-center justify-between gap-4" key={type}>
-                            <label className="min-w-0 font-medium text-sm" htmlFor={switchId}>
-                              {label}
-                              {!supportsGeometryOnly && (
-                                <span className="text-muted-foreground text-xs">
-                                  {' '}
-                                  (GLB/USDZ only)
-                                </span>
-                              )}
-                            </label>
-                            <Switch
-                              aria-label={`Include ${label} in model files`}
-                              checked={!excludedNodeTypes.includes(type)}
-                              id={switchId}
-                              onCheckedChange={(included) =>
-                                handleNodeTypeInclusion(type, included)
-                              }
-                            />
-                          </div>
-                        )
-                      })}
-                    </div>
-                  ) : (
-                    <p className="text-muted-foreground text-xs">
-                      No optional procedural content is present.
-                    </p>
-                  )}
-                  <p className="text-muted-foreground text-xs">
-                    Viewer surroundings are excluded unless selected separately below.
-                  </p>
-                </fieldset>
-                {exportablePresentations.length > 0 ? (
-                  <fieldset className="space-y-2 rounded-md border p-3">
-                    <legend className="px-1 font-medium text-sm">Viewer surroundings</legend>
-                    <p className="text-muted-foreground text-xs">
-                      Optional static surroundings are included only in GLB and USDZ.
-                    </p>
-                    <div className="space-y-2 pt-1">
-                      {exportablePresentations.map((contribution, index) => {
-                        const switchId = `${includePresentationIdPrefix}-${index}`
-                        const label = contribution.staticExport!.label
-                        return (
-                          <div
-                            className="flex items-center justify-between gap-4"
-                            key={contribution.id}
-                          >
-                            <label className="min-w-0 font-medium text-sm" htmlFor={switchId}>
-                              {label}
-                            </label>
-                            <Switch
-                              aria-label={`Include ${label} in GLB and USDZ`}
-                              checked={includedPresentationIds.includes(contribution.id)}
-                              id={switchId}
-                              onCheckedChange={(included) =>
-                                handlePresentationInclusion(contribution.id, included)
-                              }
-                            />
-                          </div>
-                        )
-                      })}
-                    </div>
-                  </fieldset>
-                ) : null}
-              </div>
-            </details>
-
-            <div className="grid gap-2 @sm:grid-cols-2">
-              {MODEL_EXPORT_FORMATS.map(({ format, label }) => {
-                const isActive = activeModelExport === format
-                return (
-                  <Button
-                    aria-busy={isActive}
-                    className="w-full justify-start gap-2"
-                    disabled={
-                      activeModelExport !== null || sendToBlenderStep !== null || !modelExport
-                    }
-                    key={format}
-                    onClick={() => void handleModelExport(format, label)}
-                    variant="outline"
-                  >
-                    <Download aria-hidden="true" className="size-4" />
-                    {isActive ? `Exporting ${label}…` : `Export ${label}`}
-                  </Button>
-                )
-              })}
-            </div>
-
-            <div className="space-y-2">
-              <Button
-                aria-busy={sendToBlenderStep !== null}
-                className="w-full justify-start gap-2"
-                disabled={activeModelExport !== null || sendToBlenderStep !== null || !modelExport}
-                onClick={() => void handleSendToBlender()}
-                variant="outline"
-              >
-                <Send aria-hidden="true" className="size-4" />
-                {sendToBlenderStep
-                  ? SEND_TO_BLENDER_STEP_LABEL[sendToBlenderStep]
-                  : 'Send to Blender'}
-              </Button>
-              <p className="text-muted-foreground text-xs">
-                Needs the{' '}
-                <a
-                  className="underline underline-offset-2"
-                  href={BLENDER_ADDON_URL}
-                  rel="noreferrer"
-                  target="_blank"
+              <div className="flex items-center gap-2">
+                <Input
+                  aria-label="Project ID"
+                  className="font-mono text-xs"
+                  readOnly
+                  value={projectId}
+                />
+                <Button
+                  aria-label={
+                    projectIdCopyState === 'copied' ? 'Project ID copied' : 'Copy project ID'
+                  }
+                  className="rounded-full"
+                  onClick={() => void handleCopyProjectId()}
+                  size="sm"
+                  type="button"
+                  variant="outline"
                 >
-                  Pascal add-on for Blender
-                </a>{' '}
-                running in an open Blender.
-              </p>
-            </div>
-            {sendToBlenderMessage ? (
-              <p
-                className={
-                  sendToBlenderMessage.tone === 'error'
-                    ? 'text-destructive text-xs'
-                    : 'text-foreground text-xs'
-                }
-                role={sendToBlenderMessage.tone === 'error' ? 'alert' : 'status'}
-              >
-                {sendToBlenderMessage.text}
-              </p>
-            ) : null}
-
-            {activeModelExport ? (
-              <p className="text-muted-foreground text-xs" role="status">
-                Preparing {activeModelExport.toUpperCase()} file…
-              </p>
-            ) : null}
-            {modelExportError ? (
-              <p className="text-destructive text-xs" role="alert">
-                {modelExportError}
-              </p>
-            ) : null}
-            {modelExportWarning ? (
-              <p className="text-foreground text-xs" role="status">
-                Warning: {modelExportWarning}
-              </p>
-            ) : null}
-
-            <div className="grid gap-2 @sm:grid-cols-2">
-              <PrintExportButton onlyVisible={exportOnlyVisible} />
-            </div>
-          </div>
-
-          <div className="space-y-3 pt-2">
-            <div className="flex items-center justify-between">
-              <SettingsSubheading>Floor plan</SettingsSubheading>
-              <span className="text-muted-foreground text-xs">
-                {floorplanMode === 'default' ? 'Default mode' : 'Expert mode'}
-              </span>
-            </div>
-            <div className="grid gap-2 @sm:grid-cols-2">
-              <Button
-                aria-busy={activeFloorplanExport === 'full'}
-                className="w-full justify-start gap-2"
-                disabled={activeFloorplanExport !== null}
-                onClick={() => void handleFloorplanExport('full')}
-                variant="outline"
-              >
-                <MapIcon className="size-4" />
-                Full floor plan
-              </Button>
-              <Button
-                aria-busy={activeFloorplanExport === 'structure'}
-                className="w-full justify-start gap-2"
-                disabled={activeFloorplanExport !== null}
-                onClick={() => void handleFloorplanExport('structure')}
-                variant="outline"
-              >
-                <MapIcon className="size-4" />
-                Structure only
-              </Button>
-            </div>
-            {activeFloorplanExport ? (
-              <p className="text-muted-foreground text-xs" role="status">
-                Preparing floor-plan PDF…
-              </p>
-            ) : null}
-            {floorplanExportError ? (
-              <p className="break-words text-destructive text-xs" role="alert">
-                {floorplanExportError}
-              </p>
-            ) : null}
-          </div>
-        </SettingsSection>
-
-        {/* Thumbnail (only for cloud projects) */}
-        {projectId && !isLocalProject && (
-          <SettingsSection
-            description="Refresh the preview shown in your project list."
-            title="Thumbnail"
-          >
-            <div className="grid gap-2 @sm:grid-cols-2">
-              <Button
-                className="w-full justify-start gap-2"
-                disabled={isGeneratingThumbnail}
-                onClick={handleGenerateThumbnail}
-                variant="outline"
-              >
-                <Camera className="size-4" />
-                {isGeneratingThumbnail ? 'Generating…' : 'Generate thumbnail'}
-              </Button>
-            </div>
-          </SettingsSection>
-        )}
-
-        <SettingsSection
-          description="Keep a JSON copy of the scene, or restore one."
-          title="Save and load"
-        >
-          <div className="grid gap-2 @sm:grid-cols-2">
-            <Button
-              className="w-full justify-start gap-2"
-              onClick={handleSaveBuild}
-              variant="outline"
-            >
-              <Save className="size-4" />
-              Save build
-            </Button>
-            <Button
-              className="w-full justify-start gap-2"
-              onClick={() => fileInputRef.current?.click()}
-              variant="outline"
-            >
-              <Upload className="size-4" />
-              Load build
-            </Button>
-          </div>
-
-          <input
-            accept="application/json"
-            className="hidden"
-            onChange={handleFileLoad}
-            ref={fileInputRef}
-            type="file"
-          />
-
-          <LoadBuildDialog
-            onCancel={() => setPendingImport(null)}
-            onConfirm={handleConfirmImport}
-            pending={pendingImport}
-          />
-        </SettingsSection>
-
-        <SettingsSection description="Sound levels and keyboard shortcuts." title="Preferences">
-          <div className="grid gap-2 @sm:grid-cols-2">
-            <AudioSettingsDialog />
-            <KeyboardShortcutsDialog />
-          </div>
-        </SettingsSection>
-
-        <SettingsSection
-          description="Inspect how nodes are nested in this scene."
-          title="Scene graph"
-        >
-          <Dialog>
-            <DialogTrigger asChild>
-              <div className="grid gap-2 @sm:grid-cols-2">
-                <Button className="w-full justify-start gap-2" variant="outline">
-                  <ListTree className="size-4" />
-                  Explore scene graph
+                  {projectIdCopyState === 'copied' ? (
+                    <Check className="size-3.5" />
+                  ) : (
+                    <Copy className="size-3.5" />
+                  )}
+                  {projectIdCopyState === 'copied'
+                    ? 'Copied'
+                    : projectIdCopyState === 'error'
+                      ? 'Try again'
+                      : 'Copy'}
                 </Button>
               </div>
-            </DialogTrigger>
-            <DialogContent className="h-[80vh] max-w-[95vw] gap-0 overflow-hidden border-0 bg-[#1e1e1e] p-0 shadow-none sm:max-w-5xl">
-              <DialogTitle className="sr-only">Scene Graph</DialogTitle>
-              <div
-                className="flex h-full min-h-0 w-full min-w-0 *:h-full *:w-full *:overflow-y-auto"
-                onContextMenuCapture={blockSceneGraphMutations}
-                onDragStartCapture={blockSceneGraphMutations}
-                onDropCapture={blockSceneGraphMutations}
-                onKeyDownCapture={blockSceneGraphDeletion}
+            </SettingsSection>
+            <SettingsSection description="Control who can open this project." title="Sharing">
+              <SettingsSwitchRow
+                checked={!(projectVisibility?.isPrivate ?? false)}
+                description={
+                  projectVisibility?.isPrivate
+                    ? 'Only you can view it.'
+                    : 'Anyone with the link can view it.'
+                }
+                label="Public project"
+                onCheckedChange={(checked) => handleVisibilityChange('isPrivate', !checked)}
+              />
+              <SettingsSwitchRow
+                checked={projectVisibility?.showScansPublic ?? true}
+                description="Visible in the public viewer."
+                label="Show 3D scans"
+                onCheckedChange={(checked) => handleVisibilityChange('showScansPublic', checked)}
+              />
+              <SettingsSwitchRow
+                checked={projectVisibility?.showGuidesPublic ?? true}
+                description="Visible in the public viewer."
+                label="Show floor plans"
+                onCheckedChange={(checked) => handleVisibilityChange('showGuidesPublic', checked)}
+              />
+            </SettingsSection>
+            {thumbnail ? (
+              <SettingsSection
+                description={i18n._({
+                  id: 'editor.settings.thumbnail.description',
+                  message: 'The preview shown in your project list.',
+                })}
+                title="Thumbnail"
               >
-                <VisualJson value={sceneGraphValue}>
-                  <TreeView showCounts />
-                </VisualJson>
-              </div>
-            </DialogContent>
-          </Dialog>
-        </SettingsSection>
+                {thumbnail}
+              </SettingsSection>
+            ) : null}
+          </SettingsTabPanel>
+        )}
 
-        <SettingsSection
-          description="Removes every node from this scene. This cannot be undone."
-          title="Danger zone"
-          tone="destructive"
+        <SettingsTabPanel active={activeTab === 'scene'} panelId={tabPanelId} tab="scene">
+          <FloorSettingsSection />
+          <SettingsSection
+            description="Keep a JSON copy of the scene, or restore one."
+            title="Save and load"
+          >
+            <div className="grid gap-2 @sm:grid-cols-2">
+              <Button
+                className="w-full justify-start gap-2"
+                onClick={handleSaveBuild}
+                variant="outline"
+              >
+                <Save className="size-4" />
+                Save build
+              </Button>
+              <Button
+                className="w-full justify-start gap-2"
+                onClick={() => fileInputRef.current?.click()}
+                variant="outline"
+              >
+                <Upload className="size-4" />
+                Load build
+              </Button>
+            </div>
+            {saveLoadError ? (
+              <p className="text-destructive text-xs" role="alert">
+                {saveLoadError}
+              </p>
+            ) : null}
+
+            <input
+              accept="application/json"
+              className="hidden"
+              onChange={handleFileLoad}
+              ref={fileInputRef}
+              type="file"
+            />
+
+            <LoadBuildDialog
+              onCancel={() => setPendingImport(null)}
+              onConfirm={handleConfirmImport}
+              pending={pendingImport}
+            />
+          </SettingsSection>
+
+          <SettingsSection
+            description="Inspect how nodes are nested in this scene."
+            title="Scene graph"
+          >
+            <Dialog>
+              <DialogTrigger asChild>
+                <div className="grid gap-2 @sm:grid-cols-2">
+                  <Button className="w-full justify-start gap-2" variant="outline">
+                    <ListTree className="size-4" />
+                    Explore scene graph
+                  </Button>
+                </div>
+              </DialogTrigger>
+              <DialogContent className="dark h-[80vh] max-w-[95vw] gap-0 overflow-hidden border-0 bg-[#1e1e1e] p-0 shadow-none sm:max-w-5xl">
+                <DialogTitle className="sr-only">Scene Graph</DialogTitle>
+                <div
+                  className="flex h-full min-h-0 w-full min-w-0 *:h-full *:w-full *:overflow-y-auto"
+                  onContextMenuCapture={blockSceneGraphMutations}
+                  onDragStartCapture={blockSceneGraphMutations}
+                  onDropCapture={blockSceneGraphMutations}
+                  onKeyDownCapture={blockSceneGraphDeletion}
+                >
+                  <VisualJson value={sceneGraphValue}>
+                    <TreeView showCounts />
+                  </VisualJson>
+                </div>
+              </DialogContent>
+            </Dialog>
+          </SettingsSection>
+
+          <SettingsSection
+            description="Removes every node from this scene. This cannot be undone."
+            title="Danger zone"
+            tone="destructive"
+          >
+            <div className="grid gap-2 @sm:grid-cols-2">
+              <Button
+                className="w-full justify-start gap-2"
+                onClick={handleResetToDefault}
+                variant="destructive"
+              >
+                <Trash2 className="size-4" />
+                Clear and start new
+              </Button>
+            </div>
+          </SettingsSection>
+        </SettingsTabPanel>
+
+        <SettingsTabPanel active={activeTab === 'export'} panelId={tabPanelId} tab="export">
+          <SettingsSection
+            description="Download the scene or hand it to another app."
+            title="Export"
+          >
+            <div className="space-y-3">
+              <SettingsSubheading>3D model</SettingsSubheading>
+              <details
+                className="group"
+                onKeyDownCapture={(event) => {
+                  // Keep Space available to the disclosure and switches, not canvas panning.
+                  if (event.code === 'Space') event.stopPropagation()
+                }}
+              >
+                <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between rounded-md border px-3 font-medium text-sm focus-visible:outline-2 focus-visible:outline-ring">
+                  Export options
+                  <ChevronDown aria-hidden="true" className="size-4 group-open:rotate-180" />
+                </summary>
+                <div className="space-y-3 pt-3">
+                  <div className="flex items-center justify-between gap-4 rounded-md border p-3">
+                    <div className="min-w-0">
+                      <label className="font-medium text-sm" htmlFor={visibleOnlySwitchId}>
+                        Visible nodes only
+                      </label>
+                      <div className="text-muted-foreground text-xs">
+                        Exclude hidden furniture and other hidden scene nodes
+                      </div>
+                    </div>
+                    <Switch
+                      aria-label="Export visible nodes only"
+                      checked={exportOnlyVisible}
+                      id={visibleOnlySwitchId}
+                      onCheckedChange={setExportOnlyVisible}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 rounded-md border p-3">
+                    <div className="min-w-0">
+                      <label className="font-medium text-sm" htmlFor={includeMetadataSwitchId}>
+                        {i18n._({
+                          id: 'editor.settings.export.includeNodeMetadata',
+                          message: 'Include node metadata in GLB',
+                        })}
+                      </label>
+                      <div className="text-muted-foreground text-xs" id={includeMetadataDescriptionId}>
+                        {i18n._({
+                          id: 'editor.settings.export.includeNodeMetadataHelp',
+                          message: 'Adds custom node data to the next GLB download. Review it before sharing the file.',
+                        })}
+                      </div>
+                    </div>
+                    <Switch
+                      aria-describedby={includeMetadataDescriptionId}
+                      checked={includeNodeMetadata}
+                      disabled={activeModelExport !== null || downloadingGlb}
+                      id={includeMetadataSwitchId}
+                      onCheckedChange={setIncludeNodeMetadata}
+                    />
+                  </div>
+
+                  <fieldset className="space-y-2 rounded-md border p-3">
+                    <legend className="px-1 font-medium text-sm">Include in file</legend>
+                    <p className="text-muted-foreground text-xs">
+                      Choose which procedural content is baked into model files. GLB and USDZ use
+                      the textured portable path; STL, OBJ and IFC remain geometry-only.
+                    </p>
+                    {exportableNodeTypes.length > 0 ? (
+                      <div className="space-y-2 pt-1">
+                        {exportableNodeTypes.map(({ type, label, supportsGeometryOnly }, index) => {
+                          const switchId = `${includeNodeTypeIdPrefix}-${index}`
+                          return (
+                            <div className="flex items-center justify-between gap-4" key={type}>
+                              <label className="min-w-0 font-medium text-sm" htmlFor={switchId}>
+                                {label}
+                                {!supportsGeometryOnly && (
+                                  <span className="text-muted-foreground text-xs">
+                                    {' '}
+                                    (GLB/USDZ only)
+                                  </span>
+                                )}
+                              </label>
+                              <Switch
+                                aria-label={`Include ${label} in model files`}
+                                checked={!excludedNodeTypes.includes(type)}
+                                id={switchId}
+                                onCheckedChange={(included) =>
+                                  handleNodeTypeInclusion(type, included)
+                                }
+                              />
+                            </div>
+                          )
+                        })}
+                      </div>
+                    ) : (
+                      <p className="text-muted-foreground text-xs">
+                        No optional procedural content is present.
+                      </p>
+                    )}
+                    <p className="text-muted-foreground text-xs">
+                      Viewer surroundings are excluded unless selected separately below.
+                    </p>
+                  </fieldset>
+                  {exportablePresentations.length > 0 ? (
+                    <fieldset className="space-y-2 rounded-md border p-3">
+                      <legend className="px-1 font-medium text-sm">Viewer surroundings</legend>
+                      <p className="text-muted-foreground text-xs">
+                        Optional static surroundings are included only in GLB and USDZ.
+                      </p>
+                      <div className="space-y-2 pt-1">
+                        {exportablePresentations.map((contribution, index) => {
+                          const switchId = `${includePresentationIdPrefix}-${index}`
+                          const label = contribution.staticExport!.label
+                          return (
+                            <div
+                              className="flex items-center justify-between gap-4"
+                              key={contribution.id}
+                            >
+                              <label className="min-w-0 font-medium text-sm" htmlFor={switchId}>
+                                {label}
+                              </label>
+                              <Switch
+                                aria-label={`Include ${label} in GLB and USDZ`}
+                                checked={includedPresentationIds.includes(contribution.id)}
+                                id={switchId}
+                                onCheckedChange={(included) =>
+                                  handlePresentationInclusion(contribution.id, included)
+                                }
+                              />
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </fieldset>
+                  ) : null}
+                </div>
+              </details>
+
+              <div className="grid gap-2 @sm:grid-cols-2">
+                {MODEL_EXPORT_FORMATS.map(({ format, label }) => {
+                  const isActive = activeModelExport === format
+                  return (
+                    <Button
+                      aria-busy={isActive}
+                      className="w-full justify-start gap-2"
+                      disabled={
+                        activeModelExport !== null ||
+                        (format === 'glb' && downloadingGlb) ||
+                        sendToBlenderStep !== null ||
+                        !modelExport
+                      }
+                      key={format}
+                      onClick={() => void handleModelExport(format, label)}
+                      variant="outline"
+                    >
+                      <Download aria-hidden="true" className="size-4" />
+                      {isActive ? `Exporting ${label}…` : `Export ${label}`}
+                    </Button>
+                  )
+                })}
+              </div>
+
+              <div className="space-y-2">
+                <Button
+                  aria-busy={sendToBlenderStep !== null}
+                  className="w-full justify-start gap-2"
+                  disabled={
+                    activeModelExport !== null || sendToBlenderStep !== null || !modelExport
+                  }
+                  onClick={() => void handleSendToBlender()}
+                  variant="outline"
+                >
+                  <Send aria-hidden="true" className="size-4" />
+                  {sendToBlenderStep
+                    ? SEND_TO_BLENDER_STEP_LABEL[sendToBlenderStep]
+                    : 'Send to Blender'}
+                </Button>
+                <p className="text-muted-foreground text-xs">
+                  Needs the{' '}
+                  <a
+                    className="underline underline-offset-2"
+                    href={BLENDER_ADDON_URL}
+                    rel="noreferrer"
+                    target="_blank"
+                  >
+                    Pascal add-on for Blender
+                  </a>{' '}
+                  running in an open Blender.
+                </p>
+              </div>
+              {sendToBlenderMessage ? (
+                <p
+                  className={
+                    sendToBlenderMessage.tone === 'error'
+                      ? 'text-destructive text-xs'
+                      : 'text-foreground text-xs'
+                  }
+                  role={sendToBlenderMessage.tone === 'error' ? 'alert' : 'status'}
+                >
+                  {sendToBlenderMessage.text}
+                </p>
+              ) : null}
+
+              {activeModelExport ? (
+                <p className="text-muted-foreground text-xs" role="status">
+                  Preparing {activeModelExport.toUpperCase()} file…
+                </p>
+              ) : null}
+              {modelExportError ? (
+                <p className="text-destructive text-xs" role="alert">
+                  {modelExportError}
+                </p>
+              ) : null}
+              {modelExportWarning ? (
+                <p className="text-foreground text-xs" role="status">
+                  Warning: {modelExportWarning}
+                </p>
+              ) : null}
+
+              <div className="grid gap-2 @sm:grid-cols-2">
+                <PrintExportButton onlyVisible={exportOnlyVisible} />
+              </div>
+            </div>
+
+            <div className="space-y-3 pt-2">
+              <div className="flex items-center justify-between">
+                <SettingsSubheading>Floor plan</SettingsSubheading>
+                <span className="text-muted-foreground text-xs">
+                  {floorplanMode === 'default' ? 'Default mode' : 'Expert mode'}
+                </span>
+              </div>
+              <div className="grid gap-2 @sm:grid-cols-2">
+                <Button
+                  aria-busy={activeFloorplanExport === 'full'}
+                  className="w-full justify-start gap-2"
+                  disabled={activeFloorplanExport !== null}
+                  onClick={() => void handleFloorplanExport('full')}
+                  variant="outline"
+                >
+                  <MapIcon className="size-4" />
+                  Full floor plan
+                </Button>
+                <Button
+                  aria-busy={activeFloorplanExport === 'structure'}
+                  className="w-full justify-start gap-2"
+                  disabled={activeFloorplanExport !== null}
+                  onClick={() => void handleFloorplanExport('structure')}
+                  variant="outline"
+                >
+                  <MapIcon className="size-4" />
+                  Structure only
+                </Button>
+              </div>
+              {activeFloorplanExport ? (
+                <p className="text-muted-foreground text-xs" role="status">
+                  Preparing floor-plan PDF…
+                </p>
+              ) : null}
+              {floorplanExportError ? (
+                <p className="break-words text-destructive text-xs" role="alert">
+                  {floorplanExportError}
+                </p>
+              ) : null}
+            </div>
+          </SettingsSection>
+        </SettingsTabPanel>
+
+        <SettingsTabPanel
+          active={activeTab === 'preferences'}
+          panelId={tabPanelId}
+          tab="preferences"
         >
-          <div className="grid gap-2 @sm:grid-cols-2">
-            <Button
-              className="w-full justify-start gap-2"
-              onClick={handleResetToDefault}
-              variant="destructive"
+          {preferences ? (
+            <SettingsSection
+              title={i18n._({ id: 'editor.settings.general.title', message: 'General' })}
             >
-              <Trash2 className="size-4" />
-              Clear and start new
-            </Button>
-          </div>
-        </SettingsSection>
+              {preferences}
+            </SettingsSection>
+          ) : null}
+          <SettingsSection
+            description={i18n._({
+              id: 'editor.settings.viewer.description',
+              message: 'How the scene draws and builds.',
+            })}
+            title="Viewer"
+          >
+            <SettingsSwitchRow
+              checked={shadows}
+              description="Cast shadows from lights."
+              label="Shadows"
+              onCheckedChange={(checked) => useViewer.getState().setShadows(checked)}
+            />
+            <SettingsSwitchRow
+              checked={keepMotion}
+              description={i18n._({
+                id: 'editor.settings.keepMotion.description',
+                message: 'Keep wind and fans moving while you are not editing. Uses more power.',
+              })}
+              label={i18n._({
+                id: 'editor.settings.keepMotion.label',
+                message: 'Keep motion on',
+              })}
+              onCheckedChange={(checked) => useEditor.getState().setKeepMotion(checked)}
+            />
+            <ConstructionAnimationSetting />
+            <AnimationSpeedSetting />
+            <SpaceMouseSetting />
+          </SettingsSection>
+          <SettingsSection
+            title={i18n._({
+              id: 'editor.settings.soundAndShortcuts.title',
+              message: 'Sound and shortcuts',
+            })}
+          >
+            <div className="grid gap-2 @sm:grid-cols-2">
+              <AudioSettingsDialog />
+              <KeyboardShortcutsDialog />
+            </div>
+          </SettingsSection>
+        </SettingsTabPanel>
       </div>
     </div>
   )

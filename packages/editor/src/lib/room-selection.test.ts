@@ -2,6 +2,7 @@ import { afterEach, describe, expect, jest, spyOn, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import {
   type AnyNode,
+  type AnyNodeDefinition,
   BuildingNode,
   CeilingNode,
   createRoomTopologyIndex,
@@ -10,7 +11,9 @@ import {
   ItemNode,
   LevelNode,
   type NodeEvent,
+  nodeRegistry,
   reconcileLevelStructure,
+  registerNode,
   SlabNode,
   SpawnNode,
   StairNode,
@@ -21,24 +24,25 @@ import {
 } from '@pascal-app/core'
 import { migrateCeilingRoomLinks, migrateRoomZones } from '@pascal-app/core/scene-migrations'
 import { useViewer } from '@pascal-app/viewer'
-import { _roots, act } from '@react-three/fiber'
-import { createElement } from 'react'
-import { Group, type LineSegments } from 'three'
-import { SelectionManager } from '../components/editor/selection-manager'
-import { cancelActiveTool, runHistoryShortcut } from '../hooks/use-keyboard'
-import { resolvePlanRoomHit, roomPickingEnabled, useSelectedRoom } from '../hooks/use-selected-room'
-import useEditor from '../store/use-editor'
-import useInteractionScope from '../store/use-interaction-scope'
-import useSessionGroups from '../store/use-session-groups'
-import { withSelectionHarness } from '../test-utils/selection-harness'
-import { startRoomDivide } from './room-divide-session'
-import { runRoomHandleDrag } from './room-handle-drag'
 import {
   type RoomKey,
   RoomSelectionIndex,
   resolveRoomHit,
   shouldSelectRoom,
-} from './room-selection'
+} from '@pascal-app/viewer/ui'
+import { _roots, act } from '@react-three/fiber'
+import { createElement } from 'react'
+import { Group, type LineSegments } from 'three'
+import { z } from 'zod'
+import { SelectionManager } from '../components/editor/selection-manager'
+import { cancelActiveTool, runHistoryShortcut } from '../hooks/use-keyboard'
+import { resolvePlanRoomHit, roomPickingEnabled, useSelectedRoom } from '../hooks/use-selected-room'
+import useEditor from '../store/use-editor'
+import useInteractionScope, { getMovingNode } from '../store/use-interaction-scope'
+import useSessionGroups from '../store/use-session-groups'
+import { withSelectionHarness } from '../test-utils/selection-harness'
+import { startRoomDivide } from './room-divide-session'
+import { runRoomHandleDrag } from './room-handle-drag'
 import { selectRoom, selectRoomFromHit, shouldInterceptRoom } from './room-selection-commands'
 
 const levelId = 'level_room_selection'
@@ -310,7 +314,6 @@ describe('room hit resolution', () => {
     const cache = new RoomSelectionIndex(levelId)
     const records = cache.update(nodes)
     const room = records.find((record) => record.slabId === slab.id)!
-    const delta = spyOn(cache.topology, 'applyWallDelta')
     const metadata = { ...nodes, [buildingId]: { ...nodes[buildingId]!, name: 'Renamed' } }
     expect(cache.update(metadata)).toBe(records)
     expect(
@@ -319,7 +322,6 @@ describe('room hit resolution', () => {
         wall_shared: { ...(nodes.wall_shared as WallNode), name: 'Renamed wall' },
       }),
     ).toBe(records)
-    expect(delta).not.toHaveBeenCalled()
     const renamed = cache
       .update({ ...nodes, [slab.id]: { ...slab, name: 'New floor' } })
       .find((record) => record.slabId === slab.id)!
@@ -332,24 +334,25 @@ describe('room hit resolution', () => {
     expect(
       cache.update(removed).find((record) => record.key.zoneId === room.key.zoneId)?.slabId,
     ).toBeNull()
-    delta.mockRestore()
   })
-  test('hover queries reuse topology; edits use an incremental delta', () => {
+  test('hover preserves room records; wall thickness changes the clear floor and undo restores it', () => {
     const { nodes, shared } = fixture()
     const cache = new RoomSelectionIndex(levelId)
     const records = cache.update(nodes)
-    const rebuild = spyOn(cache.topology, 'rebuildLevel')
-    const delta = spyOn(cache.topology, 'applyWallDelta')
+    const room = cache.roomAtPoint(levelId, [2, 2])!
     for (let i = 0; i < 100; i++) {
       expect(cache.update(nodes)).toBe(records)
-      resolveRoomHit(cache.topology, levelId, shared, [3.9, 2])
+      expect(resolveRoomHit(cache, levelId, shared, [3.9, 2])?.key).toEqual(room.key)
     }
-    expect(rebuild).not.toHaveBeenCalled()
-    cache.update({ ...nodes, [shared.id]: { ...shared, thickness: 0.3 } })
-    expect(delta).toHaveBeenCalledTimes(1)
-    expect(rebuild).not.toHaveBeenCalled()
-    rebuild.mockRestore()
-    delta.mockRestore()
+    const changed = cache.update({ ...nodes, [shared.id]: { ...shared, thickness: 0.3 } })
+    const narrower = changed.find((record) => record.zoneId === room.key.zoneId)!
+    const maxX = (record: typeof room) =>
+      Math.max(...record.clearPolygon.flatMap((polygon) => polygon.outer.map(([x]) => x)))
+    expect(maxX(room)).toBeCloseTo(3.9)
+    expect(maxX(narrower)).toBeCloseTo(3.85)
+    expect(cache.roomAtPoint(levelId, [2, 2])?.key).toEqual(room.key)
+    const restored = cache.update(nodes).find((record) => record.zoneId === room.key.zoneId)!
+    expect(restored.clearPolygon).toEqual(room.clearPolygon)
   })
 })
 
@@ -646,6 +649,46 @@ describe('room drill-down state through the mounted selection manager', () => {
       expect(useEditor.getState().room).toBeNull()
     })
   })
+  test('a second click on the selected crate picks it up, and that click cannot drop it', async () => {
+    jest.useFakeTimers()
+    if (!nodeRegistry.has('test-crate')) {
+      registerNode({
+        kind: 'test-crate',
+        schemaVersion: 1,
+        schema: z.object({ type: z.literal('test-crate') }) as never,
+        category: 'furnish',
+        defaults: () => ({}),
+        capabilities: { selectable: {}, movable: { axes: ['x', 'z'] } },
+        renderer: { kind: 'parametric', module: async () => ({ default: () => null }) },
+      } as AnyNodeDefinition)
+    }
+    const crate = {
+      id: 'test-crate_a',
+      type: 'test-crate',
+      parentId: levelId,
+      position: [2, 0, 2],
+      rotation: [0, 0, 0],
+    } as unknown as AnyNode
+    await withRooms(async ({ click }) => {
+      await act(async () => {
+        useScene.setState({ nodes: { ...useScene.getState().nodes, [crate.id]: crate } })
+      })
+      await click(crate.id, [2, 2])
+      jest.advanceTimersByTime(50)
+      await click(crate.id, [2, 2])
+      expect(getMovingNode()?.id).toBe(crate.id)
+
+      // The browser's click that ends this press would otherwise commit the move in place.
+      const endingClick = new Event('click', { cancelable: true })
+      window.dispatchEvent(endingClick)
+      expect(endingClick.defaultPrevented).toBe(true)
+      const dropClick = new Event('click', { cancelable: true })
+      window.dispatchEvent(dropClick)
+      expect(dropClick.defaultPrevented).toBe(false)
+      await act(async () => useEditor.getState().setMovingNode(null))
+    })
+  })
+
   test('plan and box furniture selections end the selected room', async () => {
     await withRooms(async ({ click, left }) => {
       const chair = ItemNode.parse({
@@ -824,17 +867,34 @@ describe('room drill-down state through the mounted selection manager', () => {
       expect(useViewer.getState().selection.selectedIds).toEqual(['wall_free'])
     })
   })
-  test('the 2D plan resolves walls room-first and drills on the second click', async () => {
+  test('the 2D plan gives a wall hit to the wall and a room interior to the room', async () => {
     await withRooms(async ({ left, right }) => {
-      expect(resolvePlanRoomHit('wall_west', [-0.05, 2])).toEqual(left)
+      // Without the kind's `planHitSelectsNode`, a band hit stays room-first.
       expect(resolvePlanRoomHit('wall_shared', [3.95, 2])).toEqual(left)
-      expect(resolvePlanRoomHit('wall_shared', [4.05, 2])).toEqual(right)
-      expect(resolvePlanRoomHit('wall_free', [9.95, 1])).toBeNull()
-      const hit = resolvePlanRoomHit('wall_west', [-0.05, 2])
+      // The wall definition declares it (its floor-plan extension).
+      const get = nodeRegistry.get.bind(nodeRegistry)
+      const spy = spyOn(nodeRegistry, 'get').mockImplementation(((kind: string) =>
+        kind === 'wall'
+          ? ({
+              ...get(kind),
+              extensions: { 'pascal:editor/floorplan': { planHitSelectsNode: true } },
+            } as AnyNodeDefinition)
+          : get(kind)) as typeof nodeRegistry.get)
+      try {
+        // Either half of a shared wall's band is the wall, never the room beside it.
+        expect(resolvePlanRoomHit('wall_west', [-0.05, 2])).toBeNull()
+        expect(resolvePlanRoomHit('wall_shared', [3.95, 2])).toBeNull()
+        expect(resolvePlanRoomHit('wall_shared', [4.05, 2])).toBeNull()
+        expect(resolvePlanRoomHit('wall_free', [9.95, 1])).toBeNull()
+      } finally {
+        spy.mockRestore()
+      }
+      expect(resolvePlanRoomHit(null, [2, 2])).toEqual(left)
+      expect(resolvePlanRoomHit(null, [6, 2])).toEqual(right)
       const select = async (modifiers = plain) => {
         let selected = false
         await act(async () => {
-          selected = selectRoomFromHit(hit, modifiers, 'wall_west')
+          selected = selectRoomFromHit(resolvePlanRoomHit(null, [2, 2]), modifiers, null)
         })
         return selected
       }

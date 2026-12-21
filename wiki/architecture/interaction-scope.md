@@ -30,6 +30,7 @@ scope is exactly one interaction at a time, and `idle` carries no payload.
 | `reshaping`    | `nodeId`, `reshape`, `driver`, `holeIndex?`, `endpoint?`, `index?`, `side?` | Reshaping a selected node's geometry. `driver` identifies the interaction body that owns preview and commit.                                                        |
 | `box-select`   | —                                                                           | Marquee selection drag.                                                                                                                                             |
 | `painting`     | —                                                                           | Material paint application.                                                                                                                                         |
+| `pointing`     | —                                                                           | Point and ask: the pointer names things for the agent. Held for the whole mode, like a brush; selection, handles and the floating menu step back. See [point-and-ask](point-and-ask.md). |
 
 `reshaping` groups endpoint/curve/hole/boundary/control-point/tangent edits as
 sub-states of one scope — there is one node and one in-flight reshape, so
@@ -124,6 +125,13 @@ The policy is binary (`IDLE_POLICY` vs `ACTIVE_POLICY`) keyed on `isActive`.
 
 ---
 
+## Gestures and placement families in the scope
+
+Every edit gesture is registered with the one lifecycle owner, `beginGesture` (`lib/gesture-lifecycle.ts`), and most go through `runGesture` (`lib/run-gesture.ts`) on top of it — see [tools](tools.md#one-edit-gesture). A gesture names the scope it runs under (`spec.scope`); the owner begins it, cancels the gesture synchronously when that context goes away (mode, tool, phase, level or selection change, its scope replaced, the edited node deleted, any undo or redo, or its host unmounting) and releases only its own scope.
+
+- A placement family (`def.placement`) places a fresh node while a build tool is armed (or a catalog `placing` scope is open) and moves a picked-up node under the `moving` scope; `ToolManager` mounts the family instead of the generic mover for such a node, so only one body previews and commits. `isToolOwnedRotation` (`hooks/use-keyboard.ts`) hands R/T to the family while a node with `def.placement` is being placed or moved.
+- Handle drags (the four descriptor kinds and the gizmo) run as `handle-drag`. A drawing family's open chain or outline (`runGesture` kind `family-draw`) and an inspector slider drag are gestures too: Escape, undo or a context change cancels them like any other.
+
 ## Snapping mode & modifiers (the unified model)
 
 Snapping is a persistent, **per-context**, always-visible mode — not a held-Shift bypass.
@@ -144,20 +152,34 @@ There is no per-kind snapping switch.
   (`store/use-editor`); the grid step is `useEditor.getState().gridSnapStep` gated on `isGridSnapActive()`.
   These resolve the mode from the scope via `getActiveSnapContext()` → `snappingModeByContext[context]`.
 - **Modifiers.** Shift (tap) cycles the mode for the active context; Ctrl (tap) cycles the grid step;
-  Alt (hold) is force / free (raw cursor + commit past invalid; for MEP runs, the vertical-riser carve-out).
+  Alt (hold) is force / free (raw cursor + commit past an ordinary invalid drop; it never satisfies a
+  missing host, and structural `validate` still runs where [tools](tools.md#family-behaviour-every-kind-gets)
+  says so). The family-drawn linesets and liquid lines (`draw-along-path` with `vertical: true`)
+  toggle a vertical run with **V**; the retained pipe and duct run tool keeps held Alt for its
+  vertical riser.
   Shift is **not** a snap bypass. Alt is **not** a snap toggle. Placement continuation (wall room/single,
   fence continuous/single, point once/repeat) is a separate per-context mode, cycled by **C** and surfaced as
   a clickable HUD chip.
 - **The chip is the scope's.** The contextual HUD shows the active context's mode and is the only place the
   mode is cycled — so a tool that wants its chip must run inside a scope whose `snapContextOf` resolves
-  (a build tool, `drafting`, `placing`/`moving`, or `reshaping`).
+  (a build tool, `drafting`, `placing`/`moving`, `reshaping`, or `handle-drag`).
 
 **Known-legacy (migrate on touch).** Two legacy modifier patterns predate this model and survive in
 spots not yet touched (the `event.altKey` alignment bypass and pre-scope `useEditor` flags). A PR that
 **touches** one must migrate it to the model above, not extend the legacy path:
 
-1. **`event.shiftKey` as a snap bypass with hardcoded steps** — the MEP move/endpoint tools
-   (`packages/nodes/src/{duct-segment,pipe-segment,liquid-line,lineset,duct-fitting}/{move-tool,selection}.tsx`).
+1. **`event.shiftKey` as a snap bypass with hardcoded steps** — the 2D polygon-centroid drag
+   (`packages/nodes/src/shared/polygon-centroid-move.ts`) and a few kinds that keep their own tools
+   (grep `shiftKey` under `packages/nodes/src`). The kinds that moved onto the placement families
+   (the roof accessories, elevator, linesets and liquid lines among them) lost their bespoke movers
+   and read snapping through the family. Migrated handles read `isGridSnapActive()` / `isAngleSnapActive()` instead
+   (`{duct,pipe}-segment/selection.tsx`, `{duct,pipe}-fitting/{selection,move-tool}.tsx`,
+   `shared/path-segment-affordance.ts`). In Select mode those reads
+   resolve to off unless the drag claims a scope: the MEP selection handles claim `handle-drag`
+   through the editor's gesture owner (`useHandleDragScope` in `shared/handle-drag-scope.ts`, on
+   `beginGesture`), so Escape, undo or redo, a mode, level or selection change, the node's deletion or
+   the handles unmounting cancels the drag, as a `pointercancel` does; the plan's run point and segment
+   drags map to the same scopes (`floorplanAffordanceReshapeScope`).
    Opening a `moving` scope from a bespoke mover is **not** the migration — `useMovingNode()` reads the scope,
    so `tool-manager` re-mounts the generic `MoveRegistryNodeTool` alongside it (the dual-path FPS/teleport
    bug). Resolve the mode without a global `moving`/`reshaping` scope; see the plan's dual-path note.

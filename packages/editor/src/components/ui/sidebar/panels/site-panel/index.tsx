@@ -1,17 +1,24 @@
+'use client'
+
 import {
   type AnyNode,
   type AnyNodeId,
   type BuildingNode,
-  DEFAULT_LEVEL_HEIGHT,
   emitter,
   type GuideNode,
-  LevelNode,
+  type LevelNode,
   type ScanNode,
   type SiteNode,
+  queryNodes,
+  useNodesOfKind,
   useScene,
+  useSceneNodeSelector,
   type ZoneNode,
+  useLocale,
+  usePascalI18n,
 } from '@pascal-app/core'
-import { markPerfAction, useViewer } from '@pascal-app/viewer'
+import { selectSceneRoot } from '@pascal-app/core/site-placement'
+import { useViewer } from '@pascal-app/viewer'
 import {
   Camera,
   ChevronDown,
@@ -31,7 +38,17 @@ import {
   X,
 } from 'lucide-react'
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react'
-import { type ComponentType, lazy, memo, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  type ComponentType,
+  lazy,
+  memo,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { nodeRegistry } from '@pascal-app/core'
 
 /** The site kind's inspector (`parametrics.customPanel`), mounted under the Site header. */
@@ -49,40 +66,38 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-} from './../../../../../components/ui/primitives/popover'
+} from '@pascal-app/viewer/ui'
 import {
   buildLevelDuplicateCreateOps,
   type LevelDuplicatePreset,
 } from '@pascal-app/core/building'
-import { getDefaultLevelName, getLevelDisplayName } from '@pascal-app/core'
+import { addStoreyOnTop } from './../../../../../lib/add-storey'
+import { markLevelSwitch } from './../../../../../lib/input-marks'
+import { offerExteriorWallCopy } from './../../../../../components/ui/level-wall-copy-prompt'
 import { deleteLevelWithFallbackSelection } from './../../../../../lib/level-selection'
-import {
-  formatAreaLabel,
-  getAreaUnitLabel,
-  getLinearUnitLabel,
-  linearUnitToMeters,
-  metersToLinearUnit,
-  squareMetersToAreaUnit,
-} from './../../../../../lib/measurements'
+import { formatAreaLabel, getAreaUnitLabel, getLinearUnitLabel, metersToLinearUnit, squareMetersToAreaUnit } from '@pascal-app/core'
 import { createLocalGuideImage, createLocalScan } from './../../../../../lib/local-guide-image'
 import { editorHostTreeChildrenRegistry } from './../../../../../lib/host-tree-children'
 import { requestRoomDeletion } from './../../../../../lib/room-structure-commands'
 import {
   selectZoneOrRoom,
   useZoneSelected,
-  zoneKindLabel,
 } from './../../../../../lib/room-zone-routing'
 import { createUnitInBuilding, toggleZoneMembership } from './../../../../../lib/units'
 import { cn } from './../../../../../lib/utils'
 import useEditor from './../../../../../store/use-editor'
 import { useUploadStore } from '../../../../../store/use-upload'
-import { MetricControl } from '../../../controls/metric-control'
+import { SliderControl } from '../../../controls/slider-control'
 import { LevelDuplicateDialog } from '../../../level-duplicate-dialog'
 import { CollectionsSection } from './collection-tree-node'
-import { InlineRenameInput } from './inline-rename-input'
+import { InlineRenameInput, RoomRenameInput } from './inline-rename-input'
 import { ZoneMembershipCheckbox } from './zone-membership-checkbox'
 import { focusTreeNode, TreeNode, TreeNodeWrapper } from './tree-node'
 import { TreeNodeDragProvider } from './tree-node-drag'
+import { resolveTreeChildIds } from './tree-structure'
+import { zoneDefaultName } from './default-names'
+import { nodeLabelDescriptor } from '../../../../../i18n/node-messages'
+import { authoredLevelName, localizedLevelName } from '@pascal-app/viewer/ui'
 
 // ============================================================================
 // PROPERTY LINE SECTION
@@ -114,18 +129,13 @@ function calculatePolygonArea(polygon: Array<[number, number]>): number {
 }
 
 function useSiteNode(): SiteNode | null {
-  const siteId = useScene((state) => {
-    for (const id of state.rootNodeIds) {
-      if (state.nodes[id]?.type === 'site') return id
-    }
-    return null
-  })
-  return useScene((state) =>
-    siteId ? ((state.nodes[siteId] as SiteNode | undefined) ?? null) : null,
-  )
+  const sites = useNodesOfKind('site')
+  const rootNodeIds = useScene((state) => (sites.length > 1 ? state.rootNodeIds : null))
+  return selectSceneRoot(sites, rootNodeIds)
 }
 
 const PropertyLineSection = memo(function PropertyLineSection() {
+  const i18n = usePascalI18n()
   const siteNode = useSiteNode()
   const updateNode = useScene((state) => state.updateNode)
   const mode = useEditor((state) => state.mode)
@@ -143,7 +153,6 @@ const PropertyLineSection = memo(function PropertyLineSection() {
   const isImperial = viewerUnit === 'imperial'
   const linearLabel = getLinearUnitLabel(viewerUnit)
   const toDisplayLinear = (meters: number) => metersToLinearUnit(meters, viewerUnit)
-  const toStoredLinear = (display: number) => linearUnitToMeters(display, viewerUnit)
   const displayArea = squareMetersToAreaUnit(area, viewerUnit)
   const displayPerimeter = toDisplayLinear(perimeter)
 
@@ -194,13 +203,13 @@ const PropertyLineSection = memo(function PropertyLineSection() {
 
         <div className="flex items-center gap-2">
           <Pentagon className="h-4 w-4 text-muted-foreground" />
-          <span className="font-medium text-sm">Property Line</span>
+          <span className="font-medium text-sm">{i18n._({ id: 'editor.sidebar.panels.sitePanel.propertyLine', message: 'Property Line' })}</span>
         </div>
         <button
           className={cn(
             'flex h-6 w-6 cursor-pointer items-center justify-center rounded transition-colors',
             isEditing
-              ? 'bg-orange-500/20 text-orange-400'
+              ? 'bg-orange-500/20 text-orange-700 dark:text-orange-400'
               : 'text-muted-foreground hover:bg-accent',
           )}
           onClick={handleToggleEdit}
@@ -212,13 +221,13 @@ const PropertyLineSection = memo(function PropertyLineSection() {
       {/* Measurements */}
       <div className="relative flex gap-3 pr-3 pb-2 pl-10">
         <div className="text-muted-foreground text-xs">
-          Area:{' '}
+          {i18n._({ id: 'editor.sidebar.panels.sitePanel.area', message: 'Area:' })}{' '}
           <span className="text-foreground">
             {displayArea.toFixed(1)} {getAreaUnitLabel(viewerUnit)}
           </span>
         </div>
         <div className="text-muted-foreground text-xs">
-          Perimeter:{' '}
+          {i18n._({ id: 'editor.sidebar.panels.sitePanel.perimeter', message: 'Perimeter:' })}{' '}
           <span className="text-foreground">
             {displayPerimeter.toFixed(1)} {linearLabel}
           </span>
@@ -232,31 +241,29 @@ const PropertyLineSection = memo(function PropertyLineSection() {
             {points.map((point, index) => (
               <div className="flex items-center gap-1.5 text-xs" key={index}>
                 <span className="w-4 shrink-0 text-right text-muted-foreground">{index + 1}</span>
-                <label className="shrink-0 text-muted-foreground">X</label>
-                <input
-                  className="w-16 rounded border border-border/50 bg-accent/50 px-1.5 py-0.5 text-foreground text-xs focus:border-primary focus:outline-none"
-                  onChange={(e) =>
-                    handlePointChange(index, 0, toStoredLinear(Number.parseFloat(e.target.value) || 0))
-                  }
+                <SliderControl
+                  className="h-6 min-w-0 flex-1 px-1.5"
+                  label="X"
+                  onChange={(value) => handlePointChange(index, 0, value)}
+                  precision={2}
                   step={0.5}
-                  type="number"
-                  value={Number(toDisplayLinear(point[0]).toFixed(2))}
+                  unit="m"
+                  value={point[0]}
                 />
-                <label className="shrink-0 text-muted-foreground">Z</label>
-                <input
-                  className="w-16 rounded border border-border/50 bg-accent/50 px-1.5 py-0.5 text-foreground text-xs focus:border-primary focus:outline-none"
-                  onChange={(e) =>
-                    handlePointChange(index, 1, toStoredLinear(Number.parseFloat(e.target.value) || 0))
-                  }
+                <SliderControl
+                  className="h-6 min-w-0 flex-1 px-1.5"
+                  label="Z"
+                  onChange={(value) => handlePointChange(index, 1, value)}
+                  precision={2}
                   step={0.5}
-                  type="number"
-                  value={Number(toDisplayLinear(point[1]).toFixed(2))}
+                  unit="m"
+                  value={point[1]}
                 />
                 <button
                   className={cn(
                     'flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded',
                     points.length > 3
-                      ? 'text-muted-foreground hover:bg-red-500/20 hover:text-red-400'
+                      ? 'text-muted-foreground hover:bg-red-500/20 hover:text-red-600 dark:hover:text-red-400'
                       : 'cursor-not-allowed text-muted-foreground/30',
                   )}
                   disabled={points.length <= 3}
@@ -268,11 +275,11 @@ const PropertyLineSection = memo(function PropertyLineSection() {
             ))}
           </div>
           <button
-            className="mt-1.5 flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-muted-foreground text-xs transition-colors hover:bg-accent/50 hover:text-foreground"
+            className="mt-1.5 flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-muted-foreground text-xs transition-colors hover:bg-raised hover:text-foreground"
             onClick={handleAddPoint}
           >
             <Plus className="h-3 w-3" />
-            Add point
+            {i18n._({ id: 'editor.sidebar.panels.sitePanel.addPoint', message: 'Add point' })}
           </button>
         </div>
       )}
@@ -297,6 +304,7 @@ const CameraPopover = memo(function CameraPopover({
   onOpenChange: (open: boolean) => void
   buttonClassName?: string
 }) {
+  const i18n = usePascalI18n()
   const updateNode = useScene((state) => state.updateNode)
   return (
     <Popover onOpenChange={onOpenChange} open={open}>
@@ -307,7 +315,7 @@ const CameraPopover = memo(function CameraPopover({
             buttonClassName,
           )}
           onClick={(e) => e.stopPropagation()}
-          title="Camera snapshot"
+          title={i18n._({ id: 'editor.sidebar.panels.sitePanel.cameraSnapshot', message: 'Camera snapshot' })}
         >
           <Camera className="h-3.5 w-3.5" />
           {hasCamera && (
@@ -332,7 +340,7 @@ const CameraPopover = memo(function CameraPopover({
               }}
             >
               <Camera className="h-3.5 w-3.5" />
-              View snapshot
+              {i18n._({ id: 'editor.sidebar.panels.sitePanel.viewSnapshot', message: 'View snapshot' })}
             </button>
           )}
           <button
@@ -344,7 +352,7 @@ const CameraPopover = memo(function CameraPopover({
             }}
           >
             <Camera className="h-3.5 w-3.5" />
-            {hasCamera ? 'Update snapshot' : 'Take snapshot'}
+            {hasCamera ? i18n._({ id: 'editor.sidebar.panels.sitePanel.updateSnapshot', message: 'Update snapshot' }) : i18n._({ id: 'editor.sidebar.panels.sitePanel.takeSnapshot', message: 'Take snapshot' })}
           </button>
           {hasCamera && (
             <button
@@ -356,7 +364,7 @@ const CameraPopover = memo(function CameraPopover({
               }}
             >
               <Trash2 className="h-3.5 w-3.5" />
-              Clear snapshot
+              {i18n._({ id: 'editor.sidebar.panels.sitePanel.clearSnapshot', message: 'Clear snapshot' })}
             </button>
           )}
         </div>
@@ -376,6 +384,7 @@ const ReferenceItem = memo(function ReferenceItem({
   setSelectedReferenceId: (id: string) => void
   handleDelete: (id: string, e: React.MouseEvent) => void
 }) {
+  const i18n = usePascalI18n()
   const [isEditing, setIsEditing] = useState(false)
   const [isExpanded, setIsExpanded] = useState(true)
   const updateNode = useScene((state) => state.updateNode)
@@ -406,8 +415,8 @@ const ReferenceItem = memo(function ReferenceItem({
     <div className="relative flex flex-col">
       <div
         className={cn(
-          'group/ref relative flex h-8 cursor-pointer select-none items-center border-border/50 border-b pr-2 text-xs transition-colors hover:bg-accent/30',
-          selectedReferenceId === refNode.id && 'bg-accent/50 text-foreground',
+          'group/ref relative flex h-7 cursor-pointer select-none items-center pr-2 text-xs transition-colors hover:bg-raised/60',
+          selectedReferenceId === refNode.id && 'bg-raised text-foreground',
           !isVisible && 'opacity-50',
         )}
         onClick={handleSelect}
@@ -444,19 +453,19 @@ const ReferenceItem = memo(function ReferenceItem({
 
         <div
           className={cn(
-            'flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 py-0 text-muted-foreground group-hover/ref:text-foreground',
+            'flex h-7 min-w-0 flex-1 cursor-pointer items-center gap-2 py-0 text-muted-foreground group-hover/ref:text-foreground',
             !isCapture && 'pl-[60px]',
           )}
         >
           {isCapture ? (
             <img
-              alt="Capture"
+              alt={i18n._({ id: 'editor.sidebar.panels.sitePanel.capture', message: 'Capture' })}
               className="h-3.5 w-3.5 shrink-0 object-contain opacity-70 transition-opacity group-hover/ref:opacity-100"
               src="/icons/mesh.webp"
             />
           ) : (
             <img
-              alt="Guide"
+              alt={i18n._({ id: 'editor.sidebar.panels.sitePanel.guide', message: 'Guide' })}
               className="h-3.5 w-3.5 shrink-0 object-contain opacity-70 transition-opacity group-hover/ref:opacity-100"
               src="/icons/floorplan.webp"
             />
@@ -477,7 +486,7 @@ const ReferenceItem = memo(function ReferenceItem({
               event.stopPropagation()
               updateNode(refNode.id, { visible: !isVisible })
             }}
-            title={isVisible ? 'Hide' : 'Show'}
+            title={isVisible ? i18n._({ id: 'editor.sidebar.panels.sitePanel.hide', message: 'Hide' }) : i18n._({ id: 'editor.sidebar.panels.sitePanel.show', message: 'Show' })}
             type="button"
           >
             {isVisible ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
@@ -486,7 +495,7 @@ const ReferenceItem = memo(function ReferenceItem({
         <button
           className="z-20 flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-0 transition-colors hover:bg-black/5 hover:text-foreground group-hover/ref:opacity-100 dark:hover:bg-white/10"
           onClick={(e) => handleDelete(refNode.id, e)}
-          title="Delete"
+          title={i18n._({ id: 'editor.sidebar.panels.sitePanel.delete', message: 'Delete' })}
           type="button"
         >
           <Trash2 className="h-3 w-3" />
@@ -516,18 +525,23 @@ const LevelReferences = memo(function LevelReferences({
   onUploadAsset,
   onDeleteAsset,
 }: LevelReferencesProps) {
+  const i18n = usePascalI18n()
   const createNode = useScene((s) => s.createNode)
   const deleteNode = useScene((s) => s.deleteNode)
   const setSelection = useViewer((s) => s.setSelection)
   const setShowGuides = useViewer((s) => s.setShowGuides)
   const setShowScans = useViewer((s) => s.setShowScans)
-  const references = useScene(
-    useShallow((s) =>
-      Object.values(s.nodes).filter(
-        (node): node is ScanNode | GuideNode =>
-          (node.type === 'scan' || node.type === 'guide') && node.parentId === levelId,
-      ),
-    ),
+  const scans = useNodesOfKind('scan')
+  const guides = useNodesOfKind('guide')
+  // The kind subscriptions invalidate this indexed read while preserving mixed reference order.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: scans and guides are the query's immutable inputs
+  const references = useMemo(
+    () =>
+      queryNodes<ScanNode | GuideNode>(useScene.document.view().nodes, {
+        type: ['scan', 'guide'],
+        parentId: levelId,
+      }),
+    [scans, guides, levelId],
   )
   const setSelectedReferenceId = useEditor((s) => s.setSelectedReferenceId)
   const uploadState = useUploadStore((s) => s.uploads[levelId])
@@ -667,7 +681,7 @@ const LevelReferences = memo(function LevelReferences({
               />
 
               <button
-                className="flex h-8 w-full cursor-pointer select-none items-center gap-2 py-0 pr-2 pl-[60px] text-left text-muted-foreground text-xs transition-colors hover:bg-accent/30 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex h-7 w-full cursor-pointer select-none items-center gap-2 py-0 pr-2 pl-[60px] text-left text-muted-foreground text-xs transition-colors hover:bg-raised/60 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
                 disabled={uploading}
                 onClick={() => scanInputRef.current?.click()}
               >
@@ -676,7 +690,12 @@ const LevelReferences = memo(function LevelReferences({
                 ) : (
                   <Plus className="h-3.5 w-3.5" />
                 )}
-                {uploading ? `Uploading ${uploadingType}... ${progress}%` : 'Upload scan/floorplan'}
+                {uploading ? i18n._({
+                      id: 'editor.sidebar.panels.sitePanel.uploadingProgress',
+                      message:
+                        '{assetType, select, guide {Uploading guide... {progress}%} other {Uploading scan... {progress}%}}',
+                      values: { assetType: uploadingType, progress },
+                    }) : i18n._({ id: 'editor.sidebar.panels.sitePanel.uploadScanFloorplan', message: 'Upload scan/floorplan' })}
               </button>
 
               <input
@@ -703,7 +722,7 @@ const LevelReferences = memo(function LevelReferences({
       })}
 
       {uploadError && (
-        <div className="relative flex min-h-8 select-none items-center border-border/50 border-b bg-destructive/5 py-1 pr-2 pl-[60px] text-[10px] text-destructive">
+        <div className="relative flex min-h-7 select-none items-center bg-destructive/5 py-1 pr-2 pl-[60px] text-[10px] text-destructive">
           <div
             className="pointer-events-none absolute top-0 bottom-0 z-10 w-px bg-border/50"
             style={{ left: 45 }}
@@ -736,6 +755,8 @@ const LevelItem = memo(function LevelItem({
   onUploadAsset?: (projectId: string, levelId: string, file: File, type: 'scan' | 'guide') => void
   onDeleteAsset?: (projectId: string, url: string) => void
 }) {
+  const i18n = usePascalI18n()
+  const locale = useLocale()
   const [cameraPopoverOpen, setCameraPopoverOpen] = useState(false)
   const [duplicateDialogOpen, setDuplicateDialogOpen] = useState(false)
   const [isEditing, setIsEditing] = useState(false)
@@ -750,7 +771,7 @@ const LevelItem = memo(function LevelItem({
       : undefined
 
   const selectLevel = (levelId: LevelNode['id'], measure = true) => {
-    if (measure && selectedLevelId !== levelId) markPerfAction('level-switch', levelId)
+    if (measure && selectedLevelId !== levelId) markLevelSwitch(levelId)
     setSelection(buildingId ? { buildingId, levelId } : { levelId })
   }
 
@@ -789,10 +810,10 @@ const LevelItem = memo(function LevelItem({
     <div className="relative flex flex-col">
       <div
         className={cn(
-          'group/level relative flex h-8 cursor-pointer select-none items-center border-border/50 border-b pr-2 transition-all duration-200',
+          'group/level relative flex h-7 cursor-pointer select-none items-center pr-2 transition-all duration-200',
           isSelected
-            ? 'bg-accent/50 text-foreground'
-            : 'text-muted-foreground hover:bg-accent/30 hover:text-foreground',
+            ? 'bg-raised text-foreground'
+            : 'text-muted-foreground hover:bg-raised/60 hover:text-foreground',
         )}
         onClick={handleSelect}
         onDoubleClick={handleDoubleClick}
@@ -810,7 +831,7 @@ const LevelItem = memo(function LevelItem({
         <div
           className={cn(
             'pointer-events-none absolute top-[10px] left-[32px] z-10 h-[12px] w-4 transition-colors duration-200',
-            isSelected ? 'bg-accent/50' : 'bg-background group-hover/level:bg-accent/30',
+            isSelected ? 'bg-raised' : 'bg-background group-hover/level:bg-raised/60',
           )}
         />
         {/* Line down to children */}
@@ -818,9 +839,16 @@ const LevelItem = memo(function LevelItem({
           <div className="pointer-events-none absolute top-[16px] bottom-0 left-[45px] z-10 w-px bg-border/50" />
         )}
 
-        <div className="relative z-20 flex h-8 items-center pr-1 pl-[28px]">
+        <div className="relative z-20 flex h-7 items-center pr-1 pl-[28px]">
           <button
+            aria-expanded={isExpanded}
+            aria-label={
+              isExpanded
+                ? i18n._({ id: 'editor.layers.collapse', message: 'Collapse' })
+                : i18n._({ id: 'editor.layers.expand', message: 'Expand' })
+            }
             className="z-20 flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center bg-inherit"
+            type="button"
             onClick={(e) => {
               e.stopPropagation()
               if (isSelected) {
@@ -838,9 +866,9 @@ const LevelItem = memo(function LevelItem({
           </button>
         </div>
 
-        <div className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 py-0 pl-0.5 text-sm">
+        <div className="flex h-7 min-w-0 flex-1 cursor-pointer items-center gap-2 py-0 pl-0.5 text-sm">
           <img
-            alt="Level"
+            alt={i18n._({ id: 'editor.sidebar.panels.sitePanel.level', message: 'Level' })}
             className={cn(
               'h-4 w-4 shrink-0 object-contain transition-all duration-200',
               !isSelected && 'opacity-60 grayscale',
@@ -848,8 +876,9 @@ const LevelItem = memo(function LevelItem({
             src="/icons/level.webp"
           />
           <InlineRenameInput
-            defaultName={getDefaultLevelName(level.level)}
-            displayName={getLevelDisplayName(level)}
+            defaultName={localizedLevelName({ level: level.level }, i18n, locale)}
+            displayName={localizedLevelName(level, i18n, locale)}
+            editableName={(name) => authoredLevelName({ name, level: level.level })}
             isEditing={isEditing}
             nodeId={level.id}
             onStartEditing={() => setIsEditing(true)}
@@ -867,7 +896,7 @@ const LevelItem = memo(function LevelItem({
                   : 'text-muted-foreground hover:bg-accent hover:text-foreground',
               )}
               onClick={(e) => e.stopPropagation()}
-              title="Camera snapshot"
+              title={i18n._({ id: 'editor.sidebar.panels.sitePanel.cameraSnapshot', message: 'Camera snapshot' })}
             >
               <Camera className="h-3.5 w-3.5" />
               {level.camera && (
@@ -892,7 +921,7 @@ const LevelItem = memo(function LevelItem({
                   }}
                 >
                   <Camera className="h-3.5 w-3.5" />
-                  View snapshot
+                  {i18n._({ id: 'editor.sidebar.panels.sitePanel.viewSnapshot', message: 'View snapshot' })}
                 </button>
               )}
               <button
@@ -904,7 +933,7 @@ const LevelItem = memo(function LevelItem({
                 }}
               >
                 <Camera className="h-3.5 w-3.5" />
-                {level.camera ? 'Update snapshot' : 'Take snapshot'}
+                {level.camera ? i18n._({ id: 'editor.sidebar.panels.sitePanel.updateSnapshot', message: 'Update snapshot' }) : i18n._({ id: 'editor.sidebar.panels.sitePanel.takeSnapshot', message: 'Take snapshot' })}
               </button>
               {level.camera && (
                 <button
@@ -916,7 +945,7 @@ const LevelItem = memo(function LevelItem({
                   }}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  Clear snapshot
+                  {i18n._({ id: 'editor.sidebar.panels.sitePanel.clearSnapshot', message: 'Clear snapshot' })}
                 </button>
               )}
             </div>
@@ -925,6 +954,11 @@ const LevelItem = memo(function LevelItem({
         <Popover>
           <PopoverTrigger asChild>
             <button
+              aria-label={i18n._({
+                id: 'editor.layers.levelOptions',
+                message: '{levelName} options',
+                values: { levelName: localizedLevelName(level, i18n, locale) },
+              })}
               className={cn(
                 'mr-1 flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md opacity-0 transition-colors group-hover/level:opacity-100',
                 selectedLevelId === level.id
@@ -936,31 +970,31 @@ const LevelItem = memo(function LevelItem({
               <MoreHorizontal className="h-3.5 w-3.5" />
             </button>
           </PopoverTrigger>
-          <PopoverContent align="start" className="w-48 p-1" side="right">
+          <PopoverContent align="start" className="w-max min-w-48 max-w-72 p-1" side="right">
             <button
               className="flex w-full cursor-pointer items-center gap-2 rounded px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent"
               onClick={() => handleDuplicateLevel()}
-              title="Duplicate level"
+              title={i18n._({ id: 'editor.sidebar.panels.sitePanel.duplicateLevel', message: 'Duplicate level' })}
             >
               <Copy className="h-3.5 w-3.5" />
-              Duplicate
+              {i18n._({ id: 'editor.sidebar.panels.sitePanel.duplicate', message: 'Duplicate' })}
             </button>
             <button
               className="flex w-full cursor-pointer items-center gap-2 rounded px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent"
               onClick={() => setDuplicateDialogOpen(true)}
-              title="Duplicate level with options"
+              title={i18n._({ id: 'editor.sidebar.panels.sitePanel.duplicateLevelWithOptions', message: 'Duplicate level with options' })}
             >
               <Copy className="h-3.5 w-3.5" />
-              Duplicate with options...
+              {i18n._({ id: 'editor.sidebar.panels.sitePanel.duplicateWithOptions', message: 'Duplicate with options...' })}
             </button>
             <button
               className="flex w-full items-center gap-2 rounded px-3 py-1.5 text-left text-sm transition-colors enabled:cursor-pointer enabled:hover:bg-accent enabled:hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-50"
               disabled={!canDeleteLevel}
               onClick={() => deleteLevelWithFallbackSelection(level.id)}
-              title={canDeleteLevel ? 'Delete level' : 'The ground level cannot be deleted'}
+              title={canDeleteLevel ? i18n._({ id: 'editor.sidebar.panels.sitePanel.deleteLevel', message: 'Delete level' }) : i18n._({ id: 'editor.sidebar.panels.sitePanel.theGroundLevelCannotBeDeleted', message: 'The ground level cannot be deleted' })}
             >
               <Trash2 className="h-3.5 w-3.5" />
-              Delete
+              {i18n._({ id: 'editor.sidebar.panels.sitePanel.delete', message: 'Delete' })}
             </button>
           </PopoverContent>
         </Popover>
@@ -976,8 +1010,8 @@ const LevelItem = memo(function LevelItem({
           >
             <div className="relative border-border/50 border-b py-2 pr-3 pl-[60px]">
               <div className="pointer-events-none absolute top-0 bottom-0 left-[45px] z-10 w-px bg-border/50" />
-              <MetricControl
-                label="Base elevation"
+              <SliderControl
+                label={i18n._({ id: 'editor.sidebar.panels.sitePanel.baseElevation', message: 'Base elevation' })}
                 onChange={(value) => updateNode(level.id, { baseElevation: value })}
                 precision={2}
                 step={0.05}
@@ -1014,22 +1048,22 @@ const LevelsSection = memo(function LevelsSection({
   onUploadAsset?: (projectId: string, levelId: string, file: File, type: 'scan' | 'guide') => void
   onDeleteAsset?: (projectId: string, url: string) => void
 } = {}) {
-  const createNode = useScene((state) => state.createNode)
+  const i18n = usePascalI18n()
   const updateNode = useScene((state) => state.updateNode)
   const selectedBuildingId = useViewer((state) => state.selection.buildingId)
   const selectedLevelId = useViewer((state) => state.selection.levelId)
   const setSelection = useViewer((state) => state.setSelection)
 
-  const building = useScene((s) =>
-    selectedBuildingId ? ((s.nodes[selectedBuildingId] as BuildingNode | undefined) ?? null) : null,
+  const building = useSceneNodeSelector((nodes) =>
+    selectedBuildingId ? ((nodes[selectedBuildingId] as BuildingNode | undefined) ?? null) : null,
   )
-  const levels = useScene(
-    useShallow((s) => {
+  const levels = useSceneNodeSelector(
+    useShallow((nodes) => {
       if (!selectedBuildingId) return []
-      const bldg = s.nodes[selectedBuildingId] as BuildingNode | undefined
+      const bldg = nodes[selectedBuildingId] as BuildingNode | undefined
       if (!bldg) return []
       return bldg.children
-        .map((id) => s.nodes[id])
+        .map((id) => nodes[id])
         .filter((node): node is LevelNode => node?.type === 'level')
     }),
   )
@@ -1037,14 +1071,9 @@ const LevelsSection = memo(function LevelsSection({
   if (!building) return null
 
   const handleAddLevel = () => {
-    const newLevel = LevelNode.parse({
-      level: levels.length,
-      height: DEFAULT_LEVEL_HEIGHT,
-      children: [],
-      parentId: building.id,
-    })
-    createNode(newLevel, building.id)
+    const newLevel = addStoreyOnTop(building.id)
     setSelection({ buildingId: building.id, levelId: newLevel.id })
+    offerExteriorWallCopy(newLevel.id)
   }
 
   return (
@@ -1052,7 +1081,7 @@ const LevelsSection = memo(function LevelsSection({
       {/* Level buttons */}
       <div className="flex min-h-0 flex-1 flex-col">
         <button
-          className="relative flex h-8 cursor-pointer select-none items-center gap-2 border-border/50 border-b py-0 pl-0 text-muted-foreground text-sm transition-all duration-200 hover:bg-accent/30 hover:text-foreground"
+          className="relative flex h-7 cursor-pointer select-none items-center gap-2 py-0 pl-0 text-muted-foreground text-[13px] transition-all duration-200 hover:bg-raised/60 hover:text-foreground"
           onClick={handleAddLevel}
         >
           {/* Vertical tree line */}
@@ -1063,15 +1092,15 @@ const LevelsSection = memo(function LevelsSection({
           <div className="relative z-10 flex items-center pr-1 pl-[38px]">
             <Plus className="h-3.5 w-3.5" />
           </div>
-          <span className="truncate">Add level</span>
+          <span className="truncate">{i18n._({ id: 'editor.sidebar.panels.sitePanel.addLevel', message: 'Add level' })}</span>
         </button>
         {levels.length === 0 && (
-          <div className="relative flex h-8 select-none items-center border-border/50 border-b py-0 pr-2 pl-[38px] text-muted-foreground text-xs">
+          <div className="relative flex h-7 select-none items-center py-0 pr-2 pl-[38px] text-muted-foreground text-xs">
             {/* Vertical tree line */}
             <div className="pointer-events-none absolute top-0 bottom-1/2 left-[21px] w-px bg-border/50" />
             {/* Horizontal branch line */}
             <div className="pointer-events-none absolute top-1/2 left-[21px] h-px w-[11px] bg-border/50" />
-            No levels yet
+            {i18n._({ id: 'editor.sidebar.panels.sitePanel.noLevelsYet', message: 'No levels yet' })}
           </div>
         )}
         {[...levels].reverse().map((level, index) => (
@@ -1098,10 +1127,11 @@ const UnitsSection = memo(function UnitsSection({
 }: {
   buildingId: BuildingNode['id']
 }) {
-  const unitIds = useScene(
-    useShallow((s) => {
-      const building = s.nodes[buildingId] as BuildingNode | undefined
-      return (building?.children ?? []).filter((id) => s.nodes[id]?.type === 'unit')
+  const i18n = usePascalI18n()
+  const unitIds = useSceneNodeSelector(
+    useShallow((nodes) => {
+      const building = nodes[buildingId] as BuildingNode | undefined
+      return (building?.children ?? []).filter((id) => nodes[id]?.type === 'unit')
     }),
   )
   const hasUnits = unitIds.length > 0
@@ -1124,7 +1154,7 @@ const UnitsSection = memo(function UnitsSection({
           <button
             className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10"
             onClick={handleNewUnit}
-            title="New unit"
+            title={i18n._({ id: 'editor.sidebar.panels.sitePanel.newUnit', message: 'New unit' })}
             type="button"
           >
             <Plus className="h-3 w-3" />
@@ -1136,7 +1166,7 @@ const UnitsSection = memo(function UnitsSection({
         icon={<Group className="h-3.5 w-3.5" />}
         label={
           <span className="flex items-center gap-1.5">
-            Units
+            {i18n._({ id: 'editor.sidebar.panels.sitePanel.units', message: 'Units' })}
             {hasUnits && <span className="text-muted-foreground text-xs">{unitIds.length}</span>}
           </span>
         }
@@ -1152,7 +1182,7 @@ const UnitsSection = memo(function UnitsSection({
           hasChildren={false}
           icon={<Plus className="h-3.5 w-3.5" />}
           isLast
-          label="New unit"
+          label={i18n._({ id: 'editor.sidebar.panels.sitePanel.newUnit', message: 'New unit' })}
           onClick={handleNewUnit}
           onToggle={() => {}}
         />
@@ -1170,13 +1200,14 @@ const ZoneItem = memo(function ZoneItem({
   depth: number
   isLast?: boolean
 }) {
+  const i18n = usePascalI18n()
   const [isEditing, setIsEditing] = useState(false)
   const [cameraPopoverOpen, setCameraPopoverOpen] = useState(false)
   const deleteNode = useScene((state) => state.deleteNode)
   const updateNode = useScene((state) => state.updateNode)
   const focusedUnitId = useViewer((state) => state.focusedUnitId)
-  const focusedUnit = useScene((s) => {
-    const unit = focusedUnitId ? s.nodes[focusedUnitId] : undefined
+  const focusedUnit = useSceneNodeSelector((nodes) => {
+    const unit = focusedUnitId ? nodes[focusedUnitId] : undefined
     return unit?.type === 'unit' ? unit : null
   })
   const hoveredId = useViewer((state) => state.hoveredId)
@@ -1197,7 +1228,7 @@ const ZoneItem = memo(function ZoneItem({
     }
   }, [isSelected])
 
-  const defaultName = `${zoneKindLabel(zone)} (${formatAreaLabel(calculatePolygonArea(zone.polygon), unit)})`
+  const defaultName = zoneDefaultName(i18n, zone, formatAreaLabel(calculatePolygonArea(zone.polygon), unit))
 
   const handleClick = () => {
     setMode('select')
@@ -1225,12 +1256,12 @@ const ZoneItem = memo(function ZoneItem({
   return (
     <div
       className={cn(
-        'group/row relative flex h-8 cursor-pointer select-none items-center border-border/50 border-b text-sm transition-all duration-200',
+        'group/row relative flex h-7 cursor-pointer select-none items-center text-[13px] transition-all duration-200',
         isSelected
-          ? 'bg-accent/50 text-foreground'
+          ? 'bg-raised text-foreground'
           : isHovered
-            ? 'bg-accent/30 text-foreground'
-            : 'text-muted-foreground hover:bg-accent/30 hover:text-foreground',
+            ? 'bg-raised/60 text-foreground'
+            : 'text-muted-foreground hover:bg-raised/60 hover:text-foreground',
       )}
       onClick={handleClick}
       onDoubleClick={handleDoubleClick}
@@ -1257,14 +1288,22 @@ const ZoneItem = memo(function ZoneItem({
         <ZoneMembershipCheckbox
           checked={focusedUnit.members.includes(zone.id)}
           onToggle={() => toggleZoneMembership(focusedUnit.id, zone.id)}
-          unitName={focusedUnit.name || 'Unit'}
+          unitName={focusedUnit.name || i18n._(nodeLabelDescriptor('unit', 'Unit'))}
         />
       )}
       <span className={cn('mr-2', !isSelected && 'opacity-40')}>
-        <ColorDot color={zone.color} onChange={handleColorChange} />
+        <ColorDot
+          color={zone.color}
+          label={i18n._({
+            id: 'editor.layers.spaceColour',
+            message: '{role, select, room {Room colour} other {Zone colour}}',
+            values: { role: zone.spaceRole ?? 'generic' },
+          })}
+          onChange={handleColorChange}
+        />
       </span>
       <div className="min-w-0 flex-1 pr-1">
-        <InlineRenameInput
+        <RoomRenameInput
           defaultName={defaultName}
           isEditing={isEditing}
           nodeId={zone.id}
@@ -1279,7 +1318,7 @@ const ZoneItem = memo(function ZoneItem({
             <button
               className="relative flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-0 transition-colors hover:bg-black/5 hover:text-foreground group-hover/row:opacity-100 dark:hover:bg-white/10"
               onClick={(e) => e.stopPropagation()}
-              title="Camera snapshot"
+              title={i18n._({ id: 'editor.sidebar.panels.sitePanel.cameraSnapshot', message: 'Camera snapshot' })}
             >
               <Camera className="h-3 w-3" />
               {zone.camera && (
@@ -1304,7 +1343,7 @@ const ZoneItem = memo(function ZoneItem({
                   }}
                 >
                   <Camera className="h-3.5 w-3.5" />
-                  View snapshot
+                  {i18n._({ id: 'editor.sidebar.panels.sitePanel.viewSnapshot', message: 'View snapshot' })}
                 </button>
               )}
               <button
@@ -1316,7 +1355,7 @@ const ZoneItem = memo(function ZoneItem({
                 }}
               >
                 <Camera className="h-3.5 w-3.5" />
-                {zone.camera ? 'Update snapshot' : 'Take snapshot'}
+                {zone.camera ? i18n._({ id: 'editor.sidebar.panels.sitePanel.updateSnapshot', message: 'Update snapshot' }) : i18n._({ id: 'editor.sidebar.panels.sitePanel.takeSnapshot', message: 'Take snapshot' })}
               </button>
               {zone.camera && (
                 <button
@@ -1328,15 +1367,17 @@ const ZoneItem = memo(function ZoneItem({
                   }}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  Clear snapshot
+                  {i18n._({ id: 'editor.sidebar.panels.sitePanel.clearSnapshot', message: 'Clear snapshot' })}
                 </button>
               )}
             </div>
           </PopoverContent>
         </Popover>
         <button
-          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-0 transition-colors hover:bg-black/5 hover:text-foreground group-hover/row:opacity-100 dark:hover:bg-white/10"
+          aria-label={i18n._({ id: 'editor.sidebar.panels.sitePanel.delete', message: 'Delete' })}
+          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-0 transition-colors hover:bg-black/5 hover:text-foreground group-hover/row:opacity-100 focus-visible:opacity-100 dark:hover:bg-white/10"
           onClick={handleDelete}
+          type="button"
         >
           <Trash2 className="h-3 w-3" />
         </button>
@@ -1346,6 +1387,7 @@ const ZoneItem = memo(function ZoneItem({
 })
 
 const MultiSelectionBadge = memo(function MultiSelectionBadge() {
+  const i18n = usePascalI18n()
   const selectedIds = useViewer((state) => state.selection.selectedIds)
   const setSelection = useViewer((state) => state.setSelection)
 
@@ -1354,11 +1396,15 @@ const MultiSelectionBadge = memo(function MultiSelectionBadge() {
   return (
     <div className="pointer-events-none sticky top-4 z-50 flex h-0 w-full justify-center overflow-visible">
       <div className="pointer-events-auto flex items-center gap-2.5 rounded-full border border-primary/20 bg-primary px-0.5 py-4 pl-2 font-medium text-primary-foreground text-xs shadow-black/10 shadow-lg backdrop-blur-md">
-        <span>{selectedIds.length} objects selected</span>
+        <span>{i18n._({
+            id: 'editor.sidebar.panels.sitePanel.objectsSelected',
+            message: '{count, plural, one {# object selected} other {# objects selected}}',
+            values: { count: selectedIds.length },
+          })}</span>
         <button
           className="cursor-pointer rounded-full p-1.5 transition-colors hover:bg-primary-foreground/20"
           onClick={() => setSelection({ selectedIds: [] })}
-          title="Clear selection"
+          title={i18n._({ id: 'editor.sidebar.panels.sitePanel.clearSelection', message: 'Clear selection' })}
         >
           <X className="h-4 w-4" />
         </button>
@@ -1368,15 +1414,18 @@ const MultiSelectionBadge = memo(function MultiSelectionBadge() {
 })
 
 const RoomsSection = memo(function RoomsSection() {
+  const i18n = usePascalI18n()
   const selectedLevelId = useViewer((state) => state.selection.levelId)
   const armToolMode = useEditor((state) => state.armToolMode)
-  const levelZones = useScene(
-    useShallow((s) => {
-      if (!selectedLevelId) return []
-      return Object.values(s.nodes).filter(
-        (node): node is ZoneNode => node.type === 'zone' && node.parentId === selectedLevelId,
-      )
-    }),
+  const zones = useNodesOfKind('zone')
+  const levelZones = useMemo(
+    () =>
+      selectedLevelId
+        ? zones.filter(
+            (node): node is ZoneNode => node.type === 'zone' && node.parentId === selectedLevelId,
+          )
+        : [],
+    [zones, selectedLevelId],
   )
   const [expanded, setExpanded] = useState(true)
 
@@ -1397,7 +1446,7 @@ const RoomsSection = memo(function RoomsSection() {
           <button
             className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10"
             onClick={handleDrawZone}
-            title="Draw a zone"
+            title={i18n._({ id: 'editor.sidebar.panels.sitePanel.drawAZone', message: 'Draw a zone' })}
             type="button"
           >
             <Plus className="h-3 w-3" />
@@ -1409,7 +1458,7 @@ const RoomsSection = memo(function RoomsSection() {
         icon={<LayoutGrid className="h-3.5 w-3.5" />}
         label={
           <span className="flex items-center gap-1.5">
-            Rooms
+            {i18n._({ id: 'editor.sidebar.panels.sitePanel.rooms', message: 'Rooms' })}
             {rooms.length > 0 && (
               <span className="text-muted-foreground text-xs">{rooms.length}</span>
             )}
@@ -1420,7 +1469,7 @@ const RoomsSection = memo(function RoomsSection() {
       >
         {levelZones.length === 0 && (
           <div className="border-border/50 border-b py-2 pr-3 pl-[52px] text-muted-foreground text-xs">
-            Close walls around a space to make a room.
+            {i18n._({ id: 'editor.sidebar.panels.sitePanel.closeWallsAroundASpaceTo', message: 'Close walls around a space to make a room.' })}
           </div>
         )}
         {rooms.map((zone, index) => (
@@ -1437,7 +1486,7 @@ const RoomsSection = memo(function RoomsSection() {
               className="pt-3 pb-1 pl-[52px] font-medium text-[11px] text-muted-foreground"
               data-other-zones
             >
-              Other zones
+              {i18n._({ id: 'editor.sidebar.panels.sitePanel.otherZones', message: 'Other zones' })}
             </div>
             {others.map((zone, index) => (
               <ZoneItem depth={2} isLast={index === others.length - 1} key={zone.id} zone={zone} />
@@ -1449,18 +1498,69 @@ const RoomsSection = memo(function RoomsSection() {
   )
 })
 
-const ContentSection = memo(function ContentSection() {
-  const selectedLevelId = useViewer((state) => state.selection.levelId)
-  const level = useScene((s) =>
-    selectedLevelId ? ((s.nodes[selectedLevelId] as LevelNode | undefined) ?? null) : null,
+const SiteElementsSection = memo(function SiteElementsSection() {
+  const i18n = usePascalI18n()
+  const site = useSiteNode()
+  const elementChildren = useSceneNodeSelector(
+    useShallow((nodes) => {
+      if (!site) return []
+      return resolveTreeChildIds(site.id, nodes).filter((childId) => {
+        const node = nodes[childId]
+        return (
+          node && node.type !== 'building' &&
+          !nodeRegistry.get(node.type)?.tree?.hidden?.(node, nodes)
+        )
+      })
+    }),
   )
-  const elementChildren = useScene(
-    useShallow((s) => {
+  const [expanded, setExpanded] = useState(true)
+
+  if (elementChildren.length === 0) return null
+
+  return (
+    <div className="subtle-scrollbar max-h-72 shrink-0 overflow-y-auto overflow-x-hidden">
+      <TreeNodeWrapper
+        depth={1}
+        expanded={expanded}
+        hasChildren
+        icon={<Boxes className="h-3.5 w-3.5" />}
+        label={
+          <span className="flex items-center gap-1.5">
+            {i18n._({ id: 'editor.sidebar.panels.sitePanel.elements', message: 'Elements' })}
+            <span className="text-muted-foreground text-xs">{elementChildren.length}</span>
+          </span>
+        }
+        onClick={() => setExpanded((value) => !value)}
+        onToggle={() => setExpanded((value) => !value)}
+      >
+        <TreeNodeDragProvider>
+          {elementChildren.map((childId, index) => (
+            <TreeNode
+              depth={2}
+              isLast={index === elementChildren.length - 1}
+              key={childId}
+              nodeId={childId}
+            />
+          ))}
+        </TreeNodeDragProvider>
+      </TreeNodeWrapper>
+    </div>
+  )
+})
+
+const ContentSection = memo(function ContentSection() {
+  const i18n = usePascalI18n()
+  const selectedLevelId = useViewer((state) => state.selection.levelId)
+  const level = useSceneNodeSelector((nodes) =>
+    selectedLevelId ? ((nodes[selectedLevelId] as LevelNode | undefined) ?? null) : null,
+  )
+  const elementChildren = useSceneNodeSelector(
+    useShallow((nodes) => {
       if (!selectedLevelId) return []
-      const lvl = s.nodes[selectedLevelId] as LevelNode | undefined
+      const lvl = nodes[selectedLevelId] as LevelNode | undefined
       if (!lvl) return []
       return lvl.children.filter((childId) => {
-        const type = s.nodes[childId]?.type
+        const type = nodes[childId]?.type
         return type !== 'zone' && type !== 'scan'
       })
     }),
@@ -1469,7 +1569,7 @@ const ContentSection = memo(function ContentSection() {
 
   if (!level) {
     return (
-      <div className="px-3 py-4 text-muted-foreground text-sm">Select a level to view content</div>
+      <div className="px-3 py-4 text-muted-foreground text-sm">{i18n._({ id: 'editor.sidebar.panels.sitePanel.selectALevelToViewContent', message: 'Select a level to view content' })}</div>
     )
   }
 
@@ -1481,7 +1581,7 @@ const ContentSection = memo(function ContentSection() {
       icon={<Boxes className="h-3.5 w-3.5" />}
       label={
         <span className="flex items-center gap-1.5">
-          Elements
+          {i18n._({ id: 'editor.sidebar.panels.sitePanel.elements', message: 'Elements' })}
           {elementChildren.length > 0 && (
             <span className="text-muted-foreground text-xs">{elementChildren.length}</span>
           )}
@@ -1492,7 +1592,7 @@ const ContentSection = memo(function ContentSection() {
     >
       {elementChildren.length === 0 ? (
         <div className="border-border/50 border-b py-2 pr-3 pl-[52px] text-muted-foreground text-xs">
-          No elements on this level
+          {i18n._({ id: 'editor.sidebar.panels.sitePanel.noElementsOnThisLevel', message: 'No elements on this level' })}
         </div>
       ) : (
         <TreeNodeDragProvider>
@@ -1527,6 +1627,7 @@ const BuildingItem = memo(function BuildingItem({
   onUploadAsset?: (projectId: string, levelId: string, file: File, type: 'scan' | 'guide') => void
   onDeleteAsset?: (projectId: string, url: string) => void
 }) {
+  const i18n = usePascalI18n()
   const setSelection = useViewer((state) => state.setSelection)
   const phase = useEditor((state) => state.phase)
   const setPhase = useEditor((state) => state.setPhase)
@@ -1558,8 +1659,8 @@ const BuildingItem = memo(function BuildingItem({
         className={cn(
           'group/building flex h-10 shrink-0 cursor-pointer items-center border-border/50 border-b pr-2 transition-all duration-200',
           isBuildingActive
-            ? 'bg-accent/50 text-foreground'
-            : 'text-muted-foreground hover:bg-accent/30 hover:text-foreground',
+            ? 'bg-raised text-foreground'
+            : 'text-muted-foreground hover:bg-raised/60 hover:text-foreground',
         )}
         onClick={handleSelect}
         onDoubleClick={handleDoubleClick}
@@ -1567,14 +1668,14 @@ const BuildingItem = memo(function BuildingItem({
       >
         <div className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 py-2 pl-3">
           <img
-            alt="Building"
+            alt={i18n._({ id: 'editor.sidebar.panels.sitePanel.building', message: 'Building' })}
             className={cn(
               'h-5 w-5 object-contain transition-all',
               !isBuildingActive && 'opacity-60 grayscale',
             )}
             src="/icons/building.webp"
           />
-          <span className="truncate font-medium text-sm">{building.name || 'Building'}</span>
+          <span className="truncate font-medium text-sm">{building.name || i18n._({ id: 'editor.sidebar.panels.sitePanel.building', message: 'Building' })}</span>
         </div>
         <Popover
           onOpenChange={(open) => setBuildingCameraOpen(open ? building.id : null)}
@@ -1589,7 +1690,7 @@ const BuildingItem = memo(function BuildingItem({
                   : 'text-muted-foreground hover:bg-accent hover:text-foreground',
               )}
               onClick={(e) => e.stopPropagation()}
-              title="Camera snapshot"
+              title={i18n._({ id: 'editor.sidebar.panels.sitePanel.cameraSnapshot', message: 'Camera snapshot' })}
             >
               <Camera className="h-4 w-4" />
               {building.camera && (
@@ -1614,7 +1715,7 @@ const BuildingItem = memo(function BuildingItem({
                   }}
                 >
                   <Camera className="h-3.5 w-3.5" />
-                  View snapshot
+                  {i18n._({ id: 'editor.sidebar.panels.sitePanel.viewSnapshot', message: 'View snapshot' })}
                 </button>
               )}
               <button
@@ -1626,7 +1727,7 @@ const BuildingItem = memo(function BuildingItem({
                 }}
               >
                 <Camera className="h-3.5 w-3.5" />
-                {building.camera ? 'Update snapshot' : 'Take snapshot'}
+                {building.camera ? i18n._({ id: 'editor.sidebar.panels.sitePanel.updateSnapshot', message: 'Update snapshot' }) : i18n._({ id: 'editor.sidebar.panels.sitePanel.takeSnapshot', message: 'Take snapshot' })}
               </button>
               {building.camera && (
                 <button
@@ -1638,7 +1739,7 @@ const BuildingItem = memo(function BuildingItem({
                   }}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  Clear snapshot
+                  {i18n._({ id: 'editor.sidebar.panels.sitePanel.clearSnapshot', message: 'Clear snapshot' })}
                 </button>
               )}
             </div>
@@ -1686,9 +1787,10 @@ export interface SitePanelProps {
 }
 
 export function SitePanel({ projectId, onUploadAsset, onDeleteAsset }: SitePanelProps = {}) {
-  const rootNodeIds = useScene((state) => state.rootNodeIds)
+  const i18n = usePascalI18n()
   const updateNode = useScene((state) => state.updateNode)
   const selectedBuildingId = useViewer((state) => state.selection.buildingId)
+  const hasSelectedNodes = useViewer((state) => state.selection.selectedIds.length > 0)
   const setSelection = useViewer((state) => state.setSelection)
   const phase = useEditor((state) => state.phase)
   const setPhase = useEditor((state) => state.setPhase)
@@ -1696,29 +1798,27 @@ export function SitePanel({ projectId, onUploadAsset, onDeleteAsset }: SitePanel
   const [siteCameraOpen, setSiteCameraOpen] = useState(false)
   const [buildingCameraOpen, setBuildingCameraOpen] = useState<string | null>(null)
 
-  const siteNode = useScene((s) =>
-    rootNodeIds[0] ? ((s.nodes[rootNodeIds[0]] as SiteNode | undefined) ?? null) : null,
-  )
-  const buildings = useScene(
-    useShallow((s) => {
+  const siteNode = useSiteNode()
+  const buildings = useSceneNodeSelector(
+    useShallow((nodes) => {
       if (!siteNode) return []
       return siteNode.children
-        .map((childId) => s.nodes[childId as AnyNodeId] as BuildingNode | undefined)
+        .map((childId) => nodes[childId as AnyNodeId] as BuildingNode | undefined)
         .filter((node): node is BuildingNode => node?.type === 'building')
     }),
   )
 
   return (
     <LayoutGroup>
-      <div className="flex h-full flex-col">
+      <div className="flex h-full flex-col" data-surface="site-panel">
         {/* Site Header */}
         {siteNode && (
           <motion.div
             className={cn(
               'flex shrink-0 cursor-pointer items-center justify-between border-border/50 border-b px-3 py-3 transition-colors',
               phase === 'site'
-                ? 'bg-accent/50 text-foreground'
-                : 'text-muted-foreground hover:bg-accent/30 hover:text-foreground',
+                ? 'bg-raised text-foreground'
+                : 'text-muted-foreground hover:bg-raised/60 hover:text-foreground',
             )}
             layout="position"
             onClick={() => {
@@ -1732,14 +1832,14 @@ export function SitePanel({ projectId, onUploadAsset, onDeleteAsset }: SitePanel
           >
             <div className="flex items-center gap-2">
               <img
-                alt="Site"
+                alt={i18n._({ id: 'editor.sidebar.panels.sitePanel.site', message: 'Site' })}
                 className={cn(
                   'h-5 w-5 object-contain transition-all',
                   phase !== 'site' && 'opacity-60 grayscale',
                 )}
                 src="/icons/site-flag.webp"
               />
-              <span className="font-medium text-sm">{siteNode.name || 'Site'}</span>
+              <span className="font-medium text-sm">{siteNode.name || i18n._({ id: 'editor.sidebar.panels.sitePanel.site', message: 'Site' })}</span>
             </div>
             <CameraPopover
               buttonClassName={cn(
@@ -1770,20 +1870,23 @@ export function SitePanel({ projectId, onUploadAsset, onDeleteAsset }: SitePanel
                 transition={{ type: 'spring', bounce: 0, duration: 0.4 }}
               >
                 <PropertyLineSection />
-                {/* Address → parcel, setbacks, front edge: the site kind's own
-                    panel (packages/nodes/src/site/panel.tsx), loaded through
-                    the registry so the editor does not import the nodes package. */}
-                <Suspense fallback={null}>
-                  <SiteKindPanel />
-                </Suspense>
+                {/* Selected nodes already have an inspector in PanelManager;
+                    the contextual Site panel must not cover it. */}
+                {!hasSelectedNodes && (
+                  <Suspense fallback={null}>
+                    <SiteKindPanel />
+                  </Suspense>
+                )}
               </motion.div>
             )}
           </AnimatePresence>
 
+          <SiteElementsSection />
+
           {/* Buildings List */}
           {buildings.length === 0 ? (
             <motion.div className="px-3 py-4 text-muted-foreground text-sm" layout="position">
-              No buildings yet
+              {i18n._({ id: 'editor.sidebar.panels.sitePanel.noBuildingsYet', message: 'No buildings yet' })}
             </motion.div>
           ) : (
             <div className="flex min-h-0 flex-1 flex-col">

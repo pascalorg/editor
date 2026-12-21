@@ -1,7 +1,7 @@
 {
   "name": "@pascal-app/nodes",
-  "version": "1.0.3",
-  "description": "Built-in node bundles for the Pascal 3D editor \u2014 one folder per kind, exported as `builtinPlugin`",
+  "version": "1.1.6",
+  "description": "Built-in node bundles for the Pascal 3D editor — one folder per kind, exported as `builtinPlugin`",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -15,6 +15,36 @@
       "types": "./dist/procedural-item/index.d.ts",
       "import": "./dist/procedural-item/index.js",
       "default": "./dist/procedural-item/index.js"
+    },
+    "./agent-tools": {
+      "types": "./dist/agent-tools/index.d.ts",
+      "import": "./dist/agent-tools/index.js",
+      "default": "./dist/agent-tools/index.js"
+    },
+    "./agent-operations": {
+      "types": "./dist/agent-operations/index.d.ts",
+      "import": "./dist/agent-operations/index.js",
+      "default": "./dist/agent-operations/index.js"
+    },
+    "./element-fragments": {
+      "types": "./dist/element/fragments/index.d.ts",
+      "import": "./dist/element/fragments/index.js",
+      "default": "./dist/element/fragments/index.js"
+    },
+    "./geometry": {
+      "types": "./dist/geometry.d.ts",
+      "import": "./dist/geometry.js",
+      "default": "./dist/geometry.js"
+    },
+    "./render": {
+      "types": "./dist/render.d.ts",
+      "import": "./dist/render.js",
+      "default": "./dist/render.js"
+    },
+    "./robot-object": {
+      "types": "./dist/robot/object.d.ts",
+      "import": "./dist/robot/object.js",
+      "default": "./dist/robot/object.js"
     }
   },
   "files": [
@@ -22,35 +52,41 @@
     "README.md"
   ],
   "scripts": {
-    "build": "NODE_OPTIONS=--max-old-space-size=6144 tsc --build",
-    "dev": "tsgo --build --watch",
+    "build": "NODE_OPTIONS=--max-old-space-size=6144 tsc --build && bun ../../scripts/fix-node-esm-imports.ts dist",
+    "dev": "tsc --build --watch",
     "test": "bun test",
-    "prepublishOnly": "bun run build && bun test"
+    "uniformity": "bun src/__tests__/uniformity-counts.ts",
+    "prepublishOnly": "bun run build && bun test",
+    "bench:elevator": "bun test ./src/elevator/__bench__/rendering.bench.tsx && bun ./src/elevator/__bench__/runtime.ts"
   },
   "peerDependencies": {
-    "@pascal-app/core": "^1.0.3",
-    "@pascal-app/editor": "^1.0.3",
-    "@pascal-app/viewer": "^1.0.3",
+    "@pascal-app/core": "^1.1.6",
+    "@pascal-app/editor": "^1.1.6",
+    "@pascal-app/viewer": "^1.1.6",
     "@react-three/drei": "^10",
     "@react-three/fiber": "^9",
     "lucide-react": "^1",
     "react": "^18 || ^19",
     "react-dom": "^18 || ^19",
-    "three": "^0.186",
+    "three": "^0.187",
     "zustand": "^5"
   },
   "devDependencies": {
-    "@pascal-app/core": "^1.0.3",
-    "@pascal-app/editor": "^1.0.3",
-    "@pascal-app/viewer": "^1.0.3",
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@modelcontextprotocol/server": "^2.6.0",
+    "@pascal-app/core": "^1.1.6",
+    "@pascal-app/editor": "^1.1.6",
+    "@pascal-app/mcp": "^1.1.6",
+    "@pascal-app/viewer": "^1.1.6",
     "@pascal/typescript-config": "*",
-    "@react-three/test-renderer": "^9.1.0",
-    "@types/bun": "^1.3.0",
-    "@types/node": "^22.19.12",
-    "@types/react": "^19.2.2",
-    "@types/react-dom": "^19.2.3",
-    "@types/three": "^0.184.0",
-    "typescript": "6.0.3"
+    "@react-three/test-renderer": "^9.1.1",
+    "@types/bun": "^1.5.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@types/three": "^0.187",
+    "happy-dom": "^21.0.4",
+    "typescript": "7.1.2"
   },
   "keywords": [
     "pascal",
@@ -65,5 +101,10 @@
   },
   "license": "MIT",
   "homepage": "https://github.com/pascalorg/editor/tree/main/packages/nodes#readme",
-  "bugs": "https://github.com/pascalorg/editor/issues"
+  "bugs": "https://github.com/pascalorg/editor/issues",
+  "peerDependenciesMeta": {
+    "@pascal-app/editor": {
+      "optional": true
+    }
+  }
 }

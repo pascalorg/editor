@@ -1,7 +1,12 @@
 import {
+  buildMeasurementAngleArcPoints,
   type FloorplanGeometry,
   type FloorplanPoint,
   type FloorplanStyle,
+  formatAngleRadians,
+  formatAreaLabel,
+  formatLinearMeasurement,
+  formatVolumeLabel,
   type GeometryContext,
   type MeasurementNode,
   type MeasurementPoint,
@@ -10,18 +15,13 @@ import {
   measurementDistance,
   measurementPerimeter,
   measurementPrismVolume,
-} from '@pascal-app/core'
-import {
-  buildMeasurementAngleArcPoints,
-  formatAngleRadians,
-  formatAreaLabel,
-  formatLinearMeasurement,
-  formatVolumeLabel,
-  measurementFloorplanPresentationColor,
-  measurementPolygonLabelAnchor,
   readFloorplanContext,
   withFloorplanGeometryMetadata,
-} from '@pascal-app/editor'
+} from '@pascal-app/core'
+import {
+  measurementFloorplanPresentationColor,
+  measurementPolygonLabelAnchor,
+} from '@pascal-app/viewer'
 import { measurementResolvedEditPoints } from './edit'
 import { resolveMeasurementNode } from './resolve'
 
@@ -49,7 +49,7 @@ export function buildMeasurementFloorplan(
 
   const unit = ctx.viewState?.unit ?? 'metric'
   const metricNotation = readFloorplanContext(ctx).metricNotation
-  const resolved = resolveMeasurementNode(node, (id) => ctx.resolve(id))
+  const resolved = resolveMeasurementNode(node, (id) => ctx.resolve(id), ctx.sceneNodes)
   const measurement = resolved.payload
   const selected = ctx.viewState?.selected || ctx.viewState?.highlighted
   const editable = ctx.viewState?.selected === true

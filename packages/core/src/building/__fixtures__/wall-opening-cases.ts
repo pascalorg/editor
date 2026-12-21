@@ -101,6 +101,7 @@ export const WALL_OPENING_REFUSALS = [
   'position_required',
   'conflicting_position',
   'wall_too_short',
+  'wall_too_low',
   'opening_overlap',
   'style_needs_fixed_window',
 ] as const
@@ -138,6 +139,18 @@ const {
 } = OPENING_SCENE
 
 export const WALL_OPENING_CASES: readonly WallOpeningCase[] = [
+  {
+    name: 'an entry transom above the wall top is refused, even with force',
+    tool: 'add_door',
+    input: { wallId: OPENING_SCENE.main, t: 0.5, transomHeight: 0.5, force: true },
+    expect: { refusal: 'wall_too_low', mentions: ['2.50 m', '2.60 m'] },
+  },
+  {
+    name: 'an entry transom above a plane-bound wall ceiling is refused',
+    tool: 'add_door',
+    input: { wallId: OPENING_SCENE.storey, t: 0.5, transomHeight: 0.8 },
+    expect: { refusal: 'wall_too_low', mentions: ['2.80 m', '2.90 m'] },
+  },
   // Which way it faces. A door's swing and a garage door's track run behind its facing, so a door
   // on an outside wall faces out whichever way the wall was drawn (a garage door's track once ran
   // on the street). An inside wall keeps the wall's front.
@@ -163,6 +176,40 @@ export const WALL_OPENING_CASES: readonly WallOpeningCase[] = [
     tool: 'add_door',
     input: { wallId: main, t: 0.5 },
     expect: { localX: 2, centerY: 1.05, clamped: false, node: { rotation: [0, 0, 0] } },
+  },
+  // Its hardware: the handle hangs opposite the hinges unless placed.
+  {
+    name: 'a right-hinged door takes its handle on the left',
+    tool: 'add_door',
+    input: { wallId: main, t: 0.5, hingesSide: 'right' },
+    expect: {
+      localX: 2,
+      centerY: 1.05,
+      clamped: false,
+      node: { hingesSide: 'right', handleSide: 'left' },
+    },
+  },
+  {
+    name: 'a left-hinged door takes its handle on the right',
+    tool: 'add_door',
+    input: { wallId: main, t: 0.5 },
+    expect: {
+      localX: 2,
+      centerY: 1.05,
+      clamped: false,
+      node: { hingesSide: 'left', handleSide: 'right' },
+    },
+  },
+  {
+    name: 'a handle side given is kept',
+    tool: 'add_door',
+    input: { wallId: main, t: 0.5, hingesSide: 'right', handleSide: 'right' },
+    expect: {
+      localX: 2,
+      centerY: 1.05,
+      clamped: false,
+      node: { hingesSide: 'right', handleSide: 'right' },
+    },
   },
   // Where it goes
   {
@@ -225,10 +272,36 @@ export const WALL_OPENING_CASES: readonly WallOpeningCase[] = [
     input: { wallId: main, t: 0.5, style: 'glass' },
     expect: { localX: 2, centerY: 1.05, clamped: false, glassPanels: true },
   },
+  // The agents' windows are centred on the wall unless a sill is given: a 1.5 m window on the
+  // 2.5 m wall spans 0.5–2.0 m. (A 0.9 m default put the same window at 0.9–2.4 m, under the top.)
   {
-    name: 'a window sits on a 0.9 m sill by default',
+    name: 'a window with no sill is centred on its wall',
     tool: 'add_window',
     input: { wallId: main, t: 0.5 },
+    expect: { localX: 2, centerY: 1.25, clamped: false },
+  },
+  {
+    name: 'a window of another height is centred on the wall too',
+    tool: 'add_window',
+    input: { wallId: main, t: 0.5, height: 1 },
+    expect: { localX: 2, centerY: 1.25, clamped: false },
+  },
+  {
+    name: 'a wall with no height of its own centres the window on the storey',
+    tool: 'add_window',
+    input: { wallId: storey, t: 0.5 },
+    expect: { localX: 2, centerY: 1.4, clamped: false },
+  },
+  {
+    name: 'a tall window is centred with room above and below',
+    tool: 'add_window',
+    input: { wallId: main, t: 0.5, height: 2.4 },
+    expect: { localX: 2, centerY: 1.25, clamped: false },
+  },
+  {
+    name: 'a window given a 0.9 m sill keeps it',
+    tool: 'add_window',
+    input: { wallId: main, t: 0.5, sillHeight: 0.9 },
     expect: { localX: 2, centerY: 1.65, clamped: false },
   },
   // A style shapes a Fixed window's panes; an operable window draws its own sashes and ignores them.
@@ -236,7 +309,7 @@ export const WALL_OPENING_CASES: readonly WallOpeningCase[] = [
     name: 'a Fixed window takes a style',
     tool: 'add_window',
     input: { wallId: main, t: 0.5, windowType: 'fixed', style: 'double-hung' },
-    expect: { localX: 2, centerY: 1.65, clamped: false },
+    expect: { localX: 2, centerY: 1.25, clamped: false },
   },
   {
     name: 'a style on a window that is not Fixed is refused, naming the Fixed type',

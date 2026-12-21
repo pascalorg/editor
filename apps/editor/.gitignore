@@ -35,3 +35,7 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 .env*.local
+
+# Browser binaries copied from web-ifc during dev and build
+/public/web-ifc.wasm
+/public/web-ifc-mt.wasm

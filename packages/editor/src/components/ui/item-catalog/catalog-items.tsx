@@ -1698,7 +1698,7 @@ export const CATALOG_ITEMS: CatalogItem[] = [
     attachTo: 'ceiling',
     interactive: {
       controls: [{ kind: 'toggle' }],
-      effects: [{ kind: 'animation', clips: { on: 'On' } }],
+      effects: [{ kind: 'animation', clips: { on: 'On' }, sound: 'hum' }],
     },
   },
   {
@@ -2124,6 +2124,20 @@ export const CATALOG_ITEMS: CatalogItem[] = [
     offset: [0, 0, -0.2393],
     rotation: [0, 0, 0],
     scale: [1, 1, 1],
+  },
+  {
+    id: 'urinal',
+    category: 'bathroom',
+    name: 'Urinal',
+    tags: ['wall', 'bathroom', 'urinal', 'plumbing', 'ceramic'],
+    thumbnail: '/items/urinal/thumbnail.png',
+    src: '/items/urinal/model.glb',
+    floorPlanUrl: '/items/urinal/floor-plan.png',
+    dimensions: [0.4, 0.65, 0.35],
+    offset: [0, 0, 0],
+    rotation: [0, 0, 0],
+    scale: [1, 1, 1],
+    attachTo: 'wall-side',
   },
   {
     id: 'microwave',

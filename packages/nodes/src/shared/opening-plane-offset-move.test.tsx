@@ -3,9 +3,12 @@ import {
   type AnyNode,
   type AnyNodeId,
   BuildingNode,
+  clearSceneHistory,
   DoorNode,
-  emitter,
+  getRoofSegmentWallFaces,
   LevelNode,
+  RoofNode,
+  RoofSegmentNode,
   sceneRegistry,
   spatialGridManager,
   useLiveNodeOverrides,
@@ -14,15 +17,11 @@ import {
   WallNode,
   WindowNode,
 } from '@pascal-app/core'
-import { getPlacementSurface, useEditor } from '@pascal-app/editor'
+import { createPlacementFamilyGesture, useEditor } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
-import { act, create } from '@react-three/test-renderer'
 import { Group } from 'three'
-import { RegistryToolProvider } from '../../../editor/src/components/tools/registry-tool-context'
-import { doorFloorplanMoveTarget } from '../door/floorplan-move'
-import MoveDoorTool from '../door/move-tool'
-import { windowFloorplanMoveTarget } from '../window/floorplan-move'
-import MoveWindowTool from '../window/move-tool'
+import { doorDefinition } from '../door/definition'
+import { windowDefinition } from '../window/definition'
 
 // An opening can stand proud of its wall: `position[2]` is its wall-local
 // plane offset. This fixture sits at z = -0.3, with its frame wholly outside
@@ -38,7 +37,7 @@ const OPENING_ID_WINDOW = 'window_plane-offset' as AnyNodeId
 const OFFSET = -0.3
 
 let savedWindow: PropertyDescriptor | undefined
-let savedDocument: typeof document
+let savedDocument: PropertyDescriptor | undefined
 let savedRaf: typeof requestAnimationFrame
 let savedCancelRaf: typeof cancelAnimationFrame
 let savedScene: ReturnType<typeof useScene.getState>
@@ -115,7 +114,7 @@ beforeEach(() => {
   savedEditor = useEditor.getState()
   savedViewer = useViewer.getState()
   savedWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
-  savedDocument = globalThis.document
+  savedDocument = Object.getOwnPropertyDescriptor(globalThis, 'document')
   savedRaf = globalThis.requestAnimationFrame
   savedCancelRaf = globalThis.cancelAnimationFrame
   globalThis.window = new EventTarget() as Window & typeof globalThis
@@ -146,7 +145,8 @@ afterEach(() => {
   useViewer.setState(savedViewer)
   if (savedWindow) Object.defineProperty(globalThis, 'window', savedWindow)
   else Reflect.deleteProperty(globalThis, 'window')
-  globalThis.document = savedDocument
+  if (savedDocument) Object.defineProperty(globalThis, 'document', savedDocument)
+  else Reflect.deleteProperty(globalThis, 'document')
   globalThis.requestAnimationFrame = savedRaf
   globalThis.cancelAnimationFrame = savedCancelRaf
 })
@@ -165,46 +165,40 @@ function wallEvent(wallId: AnyNodeId, localX: number, localY: number) {
 async function drag3d(kind: 'door' | 'window', wallId: AnyNodeId, toLocalX: number) {
   const node = seedScene(kind)
   const y = node.position[1]
-  const Tool = kind === 'door' ? MoveDoorTool : MoveWindowTool
-  const renderer = await create(
-    <RegistryToolProvider
-      value={{
-        activeLevelId: LEVEL_ID as LevelNode['id'],
-        isCameraDragging: () => false,
-        sceneApi: undefined as never,
-        selectNode: () => {},
-        unit: 'metric',
-      }}
-    >
-      <Tool node={node as never} />
-    </RegistryToolProvider>,
-  )
-  const initialSurface = getPlacementSurface()?.point.clone()
-  await act(async () => {
-    // Grab on the own wall at the opening, then slide (or hop) and drop.
-    emitter.emit('wall:enter', wallEvent(WALL_A_ID, node.position[0], y))
-    emitter.emit('wall:move', wallEvent(wallId, toLocalX, y))
-    emitter.emit('wall:click', wallEvent(wallId, toLocalX, y))
+  const gesture = createPlacementFamilyGesture({
+    node,
+    definition: (kind === 'door' ? doorDefinition : windowDefinition).placement!,
+    moving: true,
+  }).start()
+  gesture.preview({
+    host: current(wallId),
+    point: [toLocalX, y, 0],
+    parentId: LEVEL_ID,
+    gridStep: 0,
+    view: '3d',
   })
-  await act(async () => renderer.unmount())
-  expect(initialSurface?.z).toBeCloseTo(OFFSET, 6)
-  return current(node.id) as DoorNode | WindowNode
+  gesture.commit()
+  return current(node.id) as WindowNode
 }
 
 function drag2d(kind: 'door' | 'window', planPoint: [number, number]) {
   const node = seedScene(kind)
   const nodes = useScene.getState().nodes
-  const session =
-    kind === 'door'
-      ? doorFloorplanMoveTarget({ node: node as DoorNode, nodes })
-      : windowFloorplanMoveTarget({ node: node as WindowNode, nodes })
-  session.apply({
-    planPoint,
-    modifiers: { shiftKey: false, altKey: false, ctrlKey: false, metaKey: false },
+  const wallId = planPoint[1] > 2 ? WALL_B_ID : WALL_A_ID
+  const gesture = createPlacementFamilyGesture({
+    node,
+    definition: (kind === 'door' ? doorDefinition : windowDefinition).placement!,
+    moving: true,
+  }).start()
+  gesture.preview({
+    host: current(wallId),
+    point: [planPoint[0], node.position[1], 0],
+    parentId: LEVEL_ID,
+    gridStep: 0,
+    view: '2d',
   })
-  expect(session.canCommit()).toBe(true)
-  session.commit()
-  return current(node.id) as DoorNode | WindowNode
+  gesture.commit()
+  return current(node.id) as WindowNode
 }
 
 describe('opening move keeps the wall-local plane offset on its own wall', () => {
@@ -236,3 +230,49 @@ describe('opening move keeps the wall-local plane offset on its own wall', () =>
     })
   }
 })
+
+for (const finish of ['commit', 'cancel'] as const) {
+  test(`door roof slide previews without scene writes and ${finish}s cleanly`, () => {
+    const node = seedScene('door') as DoorNode
+    const roof = RoofNode.parse({ parentId: LEVEL_ID })
+    const segment = RoofSegmentNode.parse({
+      parentId: roof.id,
+      width: 12,
+      depth: 10,
+      wallHeight: 4,
+    })
+    const face = getRoofSegmentWallFaces(segment)[0]!
+    useScene.setState(({ nodes }) => ({
+      nodes: { ...nodes, [roof.id]: roof, [segment.id]: segment },
+    }))
+    clearSceneHistory()
+    const baseline = useScene.getState().nodes
+    const controller = createPlacementFamilyGesture({
+      node,
+      definition: doorDefinition.placement!,
+      moving: true,
+    })
+    const gesture = controller.start()
+    for (const x of [2, 3, 4])
+      gesture.preview({
+        host: segment,
+        feature: face.id,
+        point: [x, node.height / 2, 0],
+        parentId: LEVEL_ID,
+        gridStep: 0,
+        view: '3d',
+      })
+    expect(useScene.getState().nodes).toBe(baseline)
+    expect(controller.proposal()?.node).toMatchObject({
+      parentId: segment.id,
+      position: [4, node.height / 2, 0],
+    })
+    if (finish === 'commit') {
+      gesture.commit()
+      expect(useScene.getState().nodes[node.id]?.parentId).toBe(segment.id)
+      expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+      useScene.temporal.getState().undo()
+    } else gesture.cancel()
+    expect(useScene.getState().nodes[node.id]).toEqual(node)
+  })
+}

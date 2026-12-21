@@ -4,6 +4,8 @@ import {
   type AnimationEffect,
   type AnyNodeId,
   deriveSlotId,
+  findLevelAncestorId,
+  type GeometryContext,
   getScaledDimensions,
   type Interactive,
   type ItemNode,
@@ -12,11 +14,12 @@ import {
   itemClipRegistry,
   LIBRARY_MATERIAL_REF_PREFIX,
   type LightEffect,
+  registerSoundEmitter,
   SCENE_MATERIAL_REF_PREFIX,
   sceneRegistry,
   toLibraryMaterialRef,
   useInteractive,
-  useLiveNodeOverrides,
+  useLiveNode,
   useRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -27,9 +30,11 @@ import {
   createDefaultMaterial,
   createSurfaceRoleMaterial,
   ErrorBoundary,
+  getViewerConfig,
   glassMaterial,
   materialCastsShadow,
   NodeRenderer,
+  notifyRoomMaterialsChanged,
   type RenderShading,
   resolveCdnUrl,
   resolveMaterialRef,
@@ -54,14 +59,19 @@ import {
   useState,
 } from 'react'
 import type { AnimationAction, AnimationClip, Group, Material, Mesh, Object3D } from 'three'
-import { MathUtils, Texture } from 'three'
+import { MathUtils, Texture, Group as ThreeGroup } from 'three'
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js'
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { positionLocal, smoothstep, time } from 'three/tsl'
 import { BlockFaceHostFrame } from '../shared/block-face-host'
 import { canRegisterItemLight } from '../shared/item-light-placement'
 import { RoofFaceHostFrame } from '../shared/roof-face-host'
-import { cancelItemModelLoad, getUnavailableItemAsset, ItemGLTFLoader } from './model-loader'
+import {
+  cancelItemModelLoad,
+  getItemResourceFailures,
+  getUnavailableItemAsset,
+  ItemGLTFLoader,
+} from './model-loader'
 
 type MutableMaterial = Material & {
   depthTest?: boolean
@@ -185,7 +195,7 @@ const resolveItemMaterial = (
 ): Material => {
   // Monochrome (textures off): collapse to the themed furnishing clay colour.
   if (!textures) return createSurfaceRoleMaterial('furnishing', colorPreset)
-  if (authoredMaterial.name.toLowerCase() === 'glass') return glassMaterial
+  // Authored material names do not opt an asset into a Pascal preset.
   if (slotId != null) {
     const override = resolveMaterialRef(nodeSlots?.[slotId], sceneMaterials, shading)
     if (override) return override
@@ -231,8 +241,8 @@ const configureItemModelLoader = (loader: ItemGLTFLoader, renderer: unknown) => 
   configureKtx2Support(loader, renderer)
   if (!itemDracoLoader) {
     itemDracoLoader = new DRACOLoader(loader.manager)
-    itemDracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.5/')
   }
+  itemDracoLoader.setDecoderPath(getViewerConfig().decoders.dracoPath)
   loader.setDRACOLoader(itemDracoLoader)
 }
 
@@ -316,6 +326,10 @@ const useItemGltf = (url: string): LoadedItemGltf => {
   const gltf = useLoader(ItemGLTFLoader, url, (loader) =>
     configureItemModelLoader(loader, renderer),
   ) as LoadedItemGltf
+  useEffect(() => {
+    const release = retainItemModel(url)
+    return () => release(gltf)
+  }, [gltf, url])
   return useMemo(() => {
     stampItemTextureReferences(gltf, url)
     return gltf
@@ -395,9 +409,9 @@ const UnavailableItemModel = ({
 }
 
 /**
- * Expected network failures resolve through ItemGLTFLoader as an unavailable
- * scene so they never become React render errors. Parse and renderer failures
- * still reach this boundary and remain visible to developers.
+ * Expected network and malformed nonbinary JSON failures resolve through
+ * ItemGLTFLoader as an unavailable scene so they never become React render
+ * errors. Other parser and renderer failures still reach this boundary.
  */
 const ModelWithRetry = ({
   node,
@@ -441,10 +455,10 @@ const ModelWithRetry = ({
   )
 }
 
-export const ItemRenderer = ({ node: storeNode }: { node: ItemNode }) => {
+const ItemBody = ({ node }: { node: ItemNode }) => {
   const ref = useRef<Group>(null!)
 
-  useRegistry(storeNode.id, storeNode.type, ref)
+  useRegistry(node.id, node.type, ref)
 
   // "Settled" = the model resolved, terminally failed (skipped), or was never
   // expected. `ItemSystem` holds the dirty mark until then, so scene-ready
@@ -456,16 +470,6 @@ export const ItemRenderer = ({ node: storeNode }: { node: ItemNode }) => {
     if (group) group.userData.itemModelSettled = value
   }, [])
 
-  // Merge live drag overrides so the mesh transforms in real time during a
-  // drag (e.g. the in-world rotate gizmo). The handle writes the in-flight
-  // rotation to `useLiveNodeOverrides` on every pointer move and commits to
-  // the store only on release — without this merge the item would stay put
-  // until commit.
-  const liveOverrides = useLiveNodeOverrides((state) => state.get(storeNode.id as AnyNodeId))
-  const node = useMemo(
-    () => (liveOverrides ? ({ ...storeNode, ...liveOverrides } as ItemNode) : storeNode),
-    [storeNode, liveOverrides],
-  )
   const roomClearPreview =
     (node as ItemNode & { roomClearPreview?: unknown }).roomClearPreview === true
 
@@ -473,7 +477,7 @@ export const ItemRenderer = ({ node: storeNode }: { node: ItemNode }) => {
     if (roomClearPreview) setSettled(true)
   }, [roomClearPreview, setSettled])
 
-  const content = (
+  return (
     <group position={node.position} ref={ref} rotation={node.rotation} visible={node.visible}>
       {roomClearPreview ? (
         <ClearPreviewModel node={node} />
@@ -487,22 +491,26 @@ export const ItemRenderer = ({ node: storeNode }: { node: ItemNode }) => {
       )}
     </group>
   )
+}
 
+export const ItemRenderer = ({ node: storeNode }: { node: ItemNode }) => {
+  const node = useLiveNode(storeNode)
+  const content = <ItemBody node={node} />
   // A floor-exit override is still mounted beneath the stored block until commit.
   const faceNode =
-    liveOverrides?.parentId &&
-    useScene.getState().nodes[liveOverrides.parentId as AnyNodeId]?.type === 'level' &&
+    node.parentId !== storeNode.parentId &&
+    useScene.getState().nodes[node.parentId as AnyNodeId]?.type === 'level' &&
     useScene.getState().nodes[storeNode.parentId as AnyNodeId]?.type === 'block'
       ? storeNode
       : node
-  if (faceNode.blockFaceId && faceNode.parentId) {
+  if (!faceNode.surfaceBinding && faceNode.blockFaceId && faceNode.parentId) {
     return (
       <BlockFaceHostFrame blockId={faceNode.parentId} faceId={faceNode.blockFaceId}>
         {content}
       </BlockFaceHostFrame>
     )
   }
-  if (!node.roofSegmentId) return content
+  if (node.surfaceBinding || !node.roofSegmentId) return content
   return (
     <RoofFaceHostFrame roofFace={node.roofFace} roofSegmentId={node.roofSegmentId}>
       {content}
@@ -526,27 +534,31 @@ function getPreviewMaterial(shading: RenderShading): Material {
   return material
 }
 
-const PreviewModel = ({ node }: { node: ItemNode }) => {
+const PreviewModel = ({ node, invalid }: { node: ItemNode; invalid?: boolean }) => {
   const shading = useViewer((s) => s.shading)
   const isExporting = useViewer((s) => s.isExporting)
   const [w, h, d] = getScaledDimensions(node)
   // Loading placeholder — must never land in an exported GLB.
   if (isExporting) return null
   return (
-    <mesh material={getPreviewMaterial(shading)} position-y={h / 2}>
+    <mesh material={invalid ? undefined : getPreviewMaterial(shading)} position-y={h / 2}>
+      {invalid && <meshBasicMaterial color="#ef4444" transparent opacity={0.5} />}
       <boxGeometry args={[w, h, d]} />
     </mesh>
   )
 }
 
-const LoadedItemPreview = ({ node }: { node: ItemNode }) => {
+const LoadedItemPreview = ({ node, invalid }: { node: ItemNode; invalid?: boolean }) => {
   const gltf = useItemGltf(resolveCdnUrl(node.asset.src) || '')
-  if (getUnavailableItemAsset(gltf)) return <PreviewModel node={node} />
+  if (getUnavailableItemAsset(gltf)) return <PreviewModel node={node} invalid={invalid} />
   return (
     <group rotation={node.rotation} scale={node.scale}>
       <Clone
         dispose={null}
         object={gltf.scene}
+        inject={
+          invalid ? <meshBasicMaterial color="#ef4444" transparent opacity={0.5} /> : undefined
+        }
         position={node.asset.offset}
         rotation={node.asset.rotation}
         scale={node.asset.scale || [1, 1, 1]}
@@ -555,17 +567,25 @@ const LoadedItemPreview = ({ node }: { node: ItemNode }) => {
   )
 }
 
-export const ItemPreview = ({ node }: { node: ItemNode }) => {
+export const ItemPreview = ({ node, invalid }: { node: ItemNode; invalid?: boolean }) => {
   const url = resolveCdnUrl(node.asset.src) || ''
-  if (!url) return <PreviewModel node={node} />
+  if (!url) return <PreviewModel node={node} invalid={invalid} />
   return (
-    <Suspense fallback={<PreviewModel node={node} />}>
-      <ErrorBoundary fallback={<PreviewModel node={node} />} scope="item-preview-model">
-        <LoadedItemPreview node={node} />
+    <Suspense fallback={<PreviewModel node={node} invalid={invalid} />}>
+      <ErrorBoundary
+        fallback={<PreviewModel node={node} invalid={invalid} />}
+        scope="item-preview-model"
+      >
+        <LoadedItemPreview node={node} invalid={invalid} />
       </ErrorBoundary>
     </Suspense>
   )
 }
+
+/** The family supplies the resolved parent-space pose; this preview supplies only the model. */
+export const SurfaceItemPreview = ({ node, invalid }: { node: ItemNode; invalid?: boolean }) => (
+  <ItemPreview node={{ ...node, rotation: [0, 0, 0] }} invalid={invalid} />
+)
 
 const ClearPreviewModel = ({ node }: { node: ItemNode }) => {
   const shading = useViewer((s) => s.shading)
@@ -612,7 +632,7 @@ const ModelRenderer = ({
 }
 
 const LoadedModelRenderer = ({
-  gltf: { scene, nodes, animations },
+  gltf: { scene, nodes, animations, userData },
   node,
   markSettled,
   events,
@@ -632,8 +652,12 @@ const LoadedModelRenderer = ({
     // keep such items out of static batches (shared/node-batch/candidates).
     const group = sceneRegistry.nodes.get(node.id)
     if (group) group.userData.itemHasAnimations = animations.length > 0
+    const failedResources = getItemResourceFailures({ userData })
+    if (failedResources.length)
+      useViewer.getState().reportItemLoadFailure(node.id, failedResources[0]!)
     markSettled()
-  }, [markSettled, node.id, animations])
+    if (failedResources.length) return () => useViewer.getState().clearItemLoadFailure(node.id)
+  }, [markSettled, node.id, animations, userData])
   const shading = useViewer((s) => s.shading)
   const textures = useViewer((s) => s.textures)
   const colorPreset = useViewer((s) => s.colorPreset)
@@ -715,6 +739,7 @@ const LoadedModelRenderer = ({
       mesh.castShadow = materialCastsShadow(mesh.material)
       mesh.receiveShadow = !hasLegacyGlass
     }
+    notifyRoomMaterialsChanged(root)
   }, [shading, textures, colorPreset, node.slots, sceneMaterials])
 
   const interactive = interactiveRef.current
@@ -845,6 +870,26 @@ const ItemAnimation = ({
     }
   }, [targetClip, actions])
 
+  // The effect's sound, heard while its clip actually plays: the `on` clip, or the `loop` that runs
+  // while the toggle is off. Never the `off` clip, nor a door's open-close, nor a clip the model
+  // lacks.
+  const sound = animEffect && animEffect.mode !== 'open-close' ? animEffect.sound : undefined
+  useEffect(() => {
+    if (!sound || !targetClip || !animEffect) return
+    if (targetClip !== animEffect.clips.on && targetClip !== animEffect.clips.loop) return
+    const action = actions[targetClip]
+    const object = rootRef.current
+    if (!action || !object) return
+    return registerSoundEmitter(`${nodeId}:${targetClip}`, {
+      sound,
+      object,
+      // Follows the clip's fade in and out.
+      level: () => (action.isRunning() ? action.timeScale : 0),
+      // Read when heard: the item may have moved to another level meanwhile.
+      levelId: () => findLevelAncestorId(nodeId as AnyNodeId, useScene.getState().nodes),
+    })
+  }, [sound, targetClip, animEffect, actions, rootRef, nodeId])
+
   // useFrame: only lerping — no logic
   useFrame((_, delta) => {
     if (fadingOutRef.current) {
@@ -925,3 +970,149 @@ export const ScriptedModel = ({
 }) => <ModelWithRetry events={false} key={view.asset.src} node={view} setSettled={setSettled} />
 
 export default ItemRenderer
+
+const itemModelConsumers = new Map<
+  string,
+  { count: number; source?: GLTF; timer?: ReturnType<typeof setTimeout> }
+>()
+
+function retainItemModel(url: string): (source?: GLTF) => void {
+  let entry = itemModelConsumers.get(url)
+  if (!entry) {
+    entry = { count: 0 }
+    itemModelConsumers.set(url, entry)
+  }
+  if (entry.timer) clearTimeout(entry.timer)
+  entry.count++
+  let released = false
+  return (source) => {
+    if (released) return
+    released = true
+    if (source) entry.source = source
+    if (--entry.count) return
+    entry.timer = setTimeout(() => {
+      if (entry.count || itemModelConsumers.get(url) !== entry) return
+      itemModelConsumers.delete(url)
+      useLoader.clear(ItemGLTFLoader, url)
+      const resources = new Set<{ dispose(): void }>()
+      entry.source?.scene.traverse((object) => {
+        const mesh = object as Mesh
+        if (!mesh.isMesh) return
+        resources.add(mesh.geometry)
+        for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+          resources.add(material)
+          for (const value of Object.values(material))
+            if (value instanceof Texture) resources.add(value)
+        }
+      })
+      for (const resource of resources) resource.dispose()
+    }, 0)
+  }
+}
+
+// R3F's loader is a Suspense cache read (no React dispatcher). Await the same
+// thrown promise outside React so fallback and compiler loads share one source.
+async function readItemModel(url: string, renderer: unknown): Promise<GLTF> {
+  const read = useLoader
+  for (;;) {
+    try {
+      return read(ItemGLTFLoader, url, (loader) => configureItemModelLoader(loader, renderer))
+    } catch (pending) {
+      if (!pending || typeof (pending as Promise<unknown>).then !== 'function') throw pending
+      await pending
+    }
+  }
+}
+
+/** Shared GLB source; only static primitives enter compiler pages. */
+export async function loadCompiledItem(
+  node: ItemNode,
+  ctx: GeometryContext,
+): Promise<{ root: Object3D; release: () => void } | null> {
+  const appearance = ctx.extensions?.['pascal:viewer'] as {
+    renderer: unknown
+    shading: RenderShading
+    textures: boolean
+    colorPreset: ColorPreset
+  }
+  const url = resolveCdnUrl(node.asset.src)
+  if (!url) return null
+  const release = retainItemModel(url)
+  let gltf: GLTF
+  try {
+    gltf = await readItemModel(url, appearance.renderer)
+  } catch (error) {
+    release()
+    throw error
+  }
+  const reject = () => {
+    release(gltf)
+    return null
+  }
+  try {
+    if (
+      gltf.animations.length ||
+      getUnavailableItemAsset(gltf) ||
+      getItemResourceFailures(gltf).length
+    )
+      return reject()
+    let unsupported = false
+    gltf.scene.traverse((object) => {
+      const mesh = object as Mesh & { isSkinnedMesh?: boolean }
+      const name = typeof object.userData.name === 'string' ? object.userData.name : object.name
+      if (isCutterName(name)) unsupported = true
+      if (mesh.isSkinnedMesh || mesh.morphTargetInfluences?.length) unsupported = true
+      if (mesh.isMesh && Array.isArray(mesh.material)) {
+        const materialCount = mesh.material.length
+        const count = mesh.geometry.index?.count ?? mesh.geometry.getAttribute('position').count
+        if (
+          mesh.geometry.groups.some(
+            (group) =>
+              (group.materialIndex ?? 0) >= materialCount ||
+              group.start < 0 ||
+              group.start + group.count > count,
+          )
+        )
+          unsupported = true
+      }
+    })
+    if (unsupported) return reject()
+    stampItemTextureReferences(gltf as LoadedItemGltf, url)
+    const root = new ThreeGroup()
+    root.scale.fromArray(node.scale)
+    const asset = new ThreeGroup()
+    asset.position.fromArray(node.asset.offset ?? [0, 0, 0])
+    asset.rotation.fromArray([...(node.asset.rotation ?? [0, 0, 0]), 'XYZ'])
+    asset.scale.fromArray(node.asset.scale ?? [1, 1, 1])
+    root.add(asset)
+    const scene = gltf.scene.clone(true)
+    asset.add(scene)
+    scene.traverse((object) => {
+      const mesh = object as Mesh
+      if (!mesh.isMesh) return
+      const name = typeof mesh.userData.name === 'string' ? mesh.userData.name : mesh.name
+      if (isCutterName(name) || name === 'collider') {
+        mesh.visible = false
+        return
+      }
+      const authored = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+      const slots = authored.map(getAuthoredSlotId)
+      const materials = authored.map((material, index) =>
+        resolveItemMaterial(material, slots[index]!, curatedRefFromMaterial(material), {
+          ...appearance,
+          nodeSlots: node.slots,
+          sceneMaterials: ctx.materials ?? {},
+        }),
+      )
+      mesh.material = Array.isArray(mesh.material) ? materials : materials[0]!
+      mesh.userData = { ...mesh.userData, slotId: slots }
+      mesh.castShadow = materialCastsShadow(mesh.material)
+      mesh.receiveShadow = !materials.some(isLegacyGlassMaterial)
+    })
+    root.updateMatrixWorld(true)
+    return { root, release: () => release(gltf) }
+  } catch (error) {
+    release(gltf)
+    throw error
+  }
+}

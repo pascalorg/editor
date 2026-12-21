@@ -1,7 +1,15 @@
-import type { AnyNode, AnyNodeId, HandleDescriptor, SceneApi } from '@pascal-app/core'
+import type {
+  AnyNode,
+  AnyNodeId,
+  CanonicalHandleDescriptor as HandleDescriptor,
+  SceneApi,
+} from '@pascal-app/core'
 import { hostedChildUpdates, planHostedEdit, withHostedChildren } from '../shared/hosted-resize'
 
+import { cabinetSurfaceProvider } from './surfaces'
+
 const policy = {
+  provider: cabinetSurfaceProvider,
   host: (node: AnyNode) => node.type === 'cabinet',
   child: (node: AnyNode) => node.type !== 'cabinet' && node.type !== 'cabinet-module',
 }
@@ -20,5 +28,5 @@ export function planCabinetHostedEdit(scene: SceneApi, apply: (staged: SceneApi)
 export function withCabinetHostedChildren<N extends AnyNode>(
   descriptor: HandleDescriptor<N>,
 ): HandleDescriptor<N> {
-  return descriptor.kind === 'linear-resize' ? withHostedChildren(descriptor, policy) : descriptor
+  return descriptor.kind === 'extent' ? withHostedChildren(descriptor, policy) : descriptor
 }

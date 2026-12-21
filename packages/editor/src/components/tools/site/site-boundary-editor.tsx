@@ -1,4 +1,11 @@
-import { emitter, type SiteNode, useLiveNodeOverrides, useScene } from '@pascal-app/core'
+import {
+  emitter,
+  type SiteNode,
+  useLiveNodeOverrides,
+  useNodesOfKind,
+  useScene,
+} from '@pascal-app/core'
+import { selectSceneRoot } from '@pascal-app/core/site-placement'
 import { SCENE_LAYER } from '@pascal-app/viewer'
 import { useGLTF } from '@react-three/drei/core/Gltf'
 import { useFrame } from '@react-three/fiber'
@@ -306,16 +313,15 @@ function SiteBoundaryFlagHandle({
 }
 
 export const SiteBoundaryEditor: React.FC = () => {
-  const nodes = useScene((state) => state.nodes)
-  const rootNodeIds = useScene((state) => state.rootNodeIds)
+  const sites = useNodesOfKind('site')
+  const rootNodeIds = useScene((state) => (sites.length > 1 ? state.rootNodeIds : null))
   const updateNode = useScene((state) => state.updateNode)
   const phase = useEditor((state) => state.phase)
   const mode = useEditor((state) => state.mode)
   const [hoveredVertex, setHoveredVertex] = useState<number | null>(null)
   const [hoveredMidpoint, setHoveredMidpoint] = useState<number | null>(null)
 
-  const siteNode = rootNodeIds[0] ? nodes[rootNodeIds[0]] : null
-  const site = siteNode?.type === 'site' ? (siteNode as SiteNode) : null
+  const site = selectSceneRoot(sites, rootNodeIds)
   const siteId = site?.id
   const isSiteEditing = phase === 'site'
   const showSiteHandles = isSiteEditing || mode === 'select'

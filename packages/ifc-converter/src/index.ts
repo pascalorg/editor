@@ -24,20 +24,41 @@ import {
   ZoneNode,
   zoneColorForSeed,
 } from '@pascal-app/core'
+import { doorStandsUnderWallTop, NEW_DOOR_FRAME_THICKNESS } from '@pascal-app/core/building'
 import * as WebIFC from 'web-ifc'
 import { extractBeamGeometry } from './beam-geometry'
 import { type IfcConversionSimplificationOptions, simplifyConvertedSceneGraph } from './cleanup'
 import { importCollections } from './collections'
-import { doorGlazingStyle, doorStyleFromIfcOperation } from './door-semantics'
+import {
+  doorDriveStyle,
+  doorGlazingStyle,
+  doorParkingStyle,
+  doorStyleFromIfcOperation,
+} from './door-semantics'
+import {
+  importElementProperties,
+  type ProjectUnits,
+  readQuantity,
+  referencedIds,
+  type StoredElementProperties,
+} from './element-properties'
+import {
+  emptyConversionReport,
+  type IfcConversionReport,
+  isFiniteMatrix,
+  keepValidTriangles,
+} from './geometry-validity'
 import { nextId, seedIds } from './ids'
 import { applyRoomFirstStructure } from './room-first'
 import { selectStoreyForElevation } from './storey-semantics'
+import { getUnitFactor, nonSiUnitTypes } from './units'
 import { redundantWallIds } from './wall-joins'
 
 export type {
   IfcConversionSimplificationOptions,
   IfcConversionSimplificationStats,
 } from './cleanup'
+export { conversionReportHasIssues, type IfcConversionReport } from './geometry-validity'
 
 export type PascalNode = AnyNode
 
@@ -103,69 +124,6 @@ function tryParse<T>(schema: { parse: (input: unknown) => T }, kind: string, inp
     }
     throw err
   }
-}
-
-// --- Unit detection ---
-
-function getLengthUnitFactor(ifcApi: WebIFC.IfcAPI, modelID: number): number {
-  const prefixFactors: Record<string, number> = {
-    EXA: 1e18,
-    PETA: 1e15,
-    TERA: 1e12,
-    GIGA: 1e9,
-    MEGA: 1e6,
-    KILO: 1e3,
-    HECTO: 1e2,
-    DECA: 1e1,
-    DECI: 1e-1,
-    CENTI: 1e-2,
-    MILLI: 1e-3,
-    MICRO: 1e-6,
-    NANO: 1e-9,
-    PICO: 1e-12,
-    FEMTO: 1e-15,
-    ATTO: 1e-18,
-  }
-
-  try {
-    const projects = ifcApi.GetLineIDsWithType(modelID, WebIFC.IFCPROJECT)
-    if (projects.size() === 0) return 1
-
-    const proj = ifcApi.GetLine(modelID, projects.get(0))
-    if (!proj.UnitsInContext?.value) return 1
-
-    const unitAssign = ifcApi.GetLine(modelID, proj.UnitsInContext.value)
-    if (!unitAssign.Units) return 1
-
-    for (const unitRef of unitAssign.Units) {
-      const unit = ifcApi.GetLine(modelID, unitRef.value)
-      if (unit.UnitType?.value !== 'LENGTHUNIT') continue
-
-      if (unit.Name?.value === 'METRE' || unit.Name?.value === 'METER') {
-        const prefix = unit.Prefix?.value as string | undefined
-        return prefix ? (prefixFactors[prefix] ?? 1) : 1
-      }
-
-      if (unit.Name?.value === 'FOOT' || unit.Name?.value === 'FEET') {
-        return 0.3048
-      }
-      if (unit.Name?.value === 'INCH') {
-        return 0.0254
-      }
-
-      // ConversionBasedUnit — read the conversion factor
-      if (unit.ConversionFactor?.value) {
-        const factor = ifcApi.GetLine(modelID, unit.ConversionFactor.value)
-        if (factor.ValueComponent?.value) {
-          return factor.ValueComponent.value
-        }
-      }
-    }
-  } catch {
-    // fall through
-  }
-
-  return 1
 }
 
 // --- 4x4 matrix math ---
@@ -372,6 +330,10 @@ type ExtrusionData = {
   // 'round' carries `radius`; 'rectangular' carries xDim/yDim.
   profileShape: 'round' | 'rectangular' | null
   radius: number | null
+  // IfcProfileDef.Position: the profile's own 2D placement inside the swept
+  // area's frame. Dimension-only profiles (rectangles, circles) have no
+  // OuterCurve to carry it, so the corners are rebuilt through this.
+  profilePlacement: Mat4 | null
   // IfcArbitraryProfileDefWithVoids inner rings, same frame as profilePoints.
   innerCurves: number[][][]
   // ExtrudedDirection in the extrusion Position frame (model axes, unnormalised).
@@ -449,6 +411,23 @@ function extractFromExtrusionItem(
   if (current.SweptArea?.value) {
     const profile = ifcApi.GetLine(modelID, current.SweptArea.value)
 
+    // Profile.Position is part of the profile's geometry, not decoration: a
+    // rectangle centred on its own origin and then translated by Position is
+    // not the same solid as one left at the origin. Profile coordinates are
+    // reported in the swept area's frame, so apply it here, once, and every
+    // reader of profilePoints/innerCurves gets the placed outline.
+    const profilePlacement = profile.Position?.value
+      ? buildAxis2Placement3DMatrix(ifcApi, modelID, profile.Position.value)
+      : null
+    if (profilePlacement) result.profilePlacement = profilePlacement
+    const place = (points: number[][]) =>
+      profilePlacement
+        ? points.map((point) => {
+            const placed = transformPoint3(profilePlacement, [point[0] ?? 0, point[1] ?? 0, 0])
+            return [placed[0] ?? 0, placed[1] ?? 0]
+          })
+        : points
+
     // Detect the profile shape by the fields present rather than the IFC
     // type id — robust across web-ifc versions. IfcCircleProfileDef has a
     // Radius; IfcRectangleProfileDef has XDim/YDim.
@@ -467,12 +446,12 @@ function extractFromExtrusionItem(
     const curveRef = profile.OuterCurve?.value
     if (curveRef) {
       const pts = readCurvePoints(ifcApi, modelID, curveRef)
-      if (pts.length >= 3) result.profilePoints = pts
+      if (pts.length >= 3) result.profilePoints = place(pts)
     }
     for (const innerRef of Array.isArray(profile.InnerCurves) ? profile.InnerCurves : []) {
       if (!innerRef?.value) continue
       const pts = readCurvePoints(ifcApi, modelID, innerRef.value)
-      if (pts.length >= 3) result.innerCurves.push(pts)
+      if (pts.length >= 3) result.innerCurves.push(place(pts))
     }
   }
 
@@ -487,6 +466,7 @@ function getBodyExtrusionData(ifcApi: WebIFC.IfcAPI, modelID: number, element: a
     profilePoints: null,
     profileShape: null,
     radius: null,
+    profilePlacement: null,
     innerCurves: [],
     direction: null,
   }
@@ -537,6 +517,26 @@ function findExtrusionPosition(ifcApi: WebIFC.IfcAPI, modelID: number, item: any
     }
   }
   return null
+}
+
+// Corners of a dimension-only (IfcRectangleProfileDef) swept area, in the
+// extrusion Position frame: the profile's own Position is applied, so a
+// rectangle authored at (L/2, 0) keeps its offset instead of collapsing onto
+// the placement origin. Returns the ring counter-clockwise.
+function rectangleCorners(body: ExtrusionData): number[][] {
+  const halfX = (body.xDim ?? 0) / 2
+  const halfY = (body.yDim ?? body.xDim ?? 0) / 2
+  const corners: number[][] = [
+    [-halfX, -halfY],
+    [halfX, -halfY],
+    [halfX, halfY],
+    [-halfX, halfY],
+  ]
+  if (!body.profilePlacement) return corners
+  return corners.map(([x, y]) => {
+    const placed = transformPoint3(body.profilePlacement!, [x!, y!, 0])
+    return [placed[0] ?? 0, placed[1] ?? 0]
+  })
 }
 
 // Mesh extents of an element measured in the WALL'S OWN frame: along the
@@ -673,6 +673,7 @@ function extractImportedMeshPrimitives(
   originOffset: number[],
   levelElevation: number,
   swapYZ: boolean,
+  report: IfcConversionReport,
 ): ImportedMeshPrimitiveValue[] {
   let flatMesh: {
     geometries: { size: () => number; get: (index: number) => unknown }
@@ -693,6 +694,10 @@ function extractImportedMeshPrimitives(
         color?: { x?: number; y?: number; z?: number; w?: number }
       }
       const matrix = placed.flatTransformation
+      if (!isFiniteMatrix(matrix)) {
+        report.skippedGeometry.transforms++
+        continue
+      }
       const geometry = ifcApi.GetGeometry(modelID, placed.geometryExpressID)
       try {
         const vertices = ifcApi.GetVertexArray(
@@ -753,12 +758,13 @@ function extractImportedMeshPrimitives(
           )
         }
 
-        const indices = Array.from(sourceIndices)
-        if (positions.length >= 9 && indices.length >= 3) {
+        const mesh = keepValidTriangles(
+          { positions, normals, indices: Array.from(sourceIndices) },
+          report,
+        )
+        if (mesh) {
           primitives.push({
-            positions,
-            normals,
-            indices,
+            ...mesh,
             color: sourceColor(placed.color),
             opacity: Math.max(0, Math.min(1, placed.color?.w ?? 1)),
           })
@@ -851,6 +857,12 @@ export interface ConversionOptions {
   extrusionDepthIsHeight?: boolean
   swapProfileDimensions?: boolean
   wasmPath?: string
+  /**
+   * The URL to load one of web-ifc's wasm files from (`web-ifc.wasm`, or `web-ifc-mt.wasm` when
+   * the page is cross-origin isolated). Wins over `wasmPath`; lets a host serve a versioned or
+   * cache-busted URL.
+   */
+  locateWasmFile?: (fileName: string) => string
   simplify?: boolean | IfcConversionSimplificationOptions
   label?: string
 }
@@ -875,6 +887,16 @@ export async function convertIfcToPascal(
   onProgress?: (message: string, percent: number) => void,
   options?: ConversionOptions,
 ): Promise<PascalSceneGraph> {
+  return (await convertIfcToPascalWithReport(ifcData, onProgress, options)).scene
+}
+
+/** `convertIfcToPascal`, plus what the conversion had to skip or replace to finish. */
+export async function convertIfcToPascalWithReport(
+  ifcData: Uint8Array,
+  onProgress?: (message: string, percent: number) => void,
+  options?: ConversionOptions,
+): Promise<{ scene: PascalSceneGraph; report: IfcConversionReport }> {
+  const report = emptyConversionReport()
   const opts = {
     swapYZ: options?.swapYZ ?? true,
     extrusionDepthIsHeight: options?.extrusionDepthIsHeight ?? true,
@@ -897,7 +919,8 @@ export async function convertIfcToPascal(
   const ifcApi = new WebIFC.IfcAPI()
   ifcApi.SetWasmPath(opts.wasmPath, true)
 
-  await ifcApi.Init()
+  const locateWasmFile = options?.locateWasmFile
+  await ifcApi.Init(locateWasmFile ? (fileName: string) => locateWasmFile(fileName) : undefined)
   progress('Opening IFC model...', 10)
   const modelID = ifcApi.OpenModel(ifcData)
   seedIds(ifcData)
@@ -926,7 +949,16 @@ export async function convertIfcToPascal(
   progress('Analyzing spatial relationships...', 20)
 
   // Detect length unit → meters conversion factor
-  const unitFactor = getLengthUnitFactor(ifcApi, modelID)
+  const detectedUnitFactor = getUnitFactor(ifcApi, modelID, 'LENGTHUNIT') ?? 1
+  report.replaced.unitFactor = !(Number.isFinite(detectedUnitFactor) && detectedUnitFactor > 0)
+  const unitFactor = report.replaced.unitFactor ? 1 : detectedUnitFactor
+  const projectUnits: ProjectUnits = {
+    length: unitFactor,
+    area: getUnitFactor(ifcApi, modelID, 'AREAUNIT') ?? unitFactor ** 2,
+    volume: getUnitFactor(ifcApi, modelID, 'VOLUMEUNIT') ?? unitFactor ** 3,
+    planeAngle: getUnitFactor(ifcApi, modelID, 'PLANEANGLEUNIT') ?? 1,
+    nonSiUnitTypes: nonSiUnitTypes(ifcApi, modelID),
+  }
 
   // Compute scene origin offset to center georeferenced models near (0,0,0)
   let originOffset: number[] = [0, 0, 0]
@@ -937,7 +969,9 @@ export async function convertIfcToPascal(
       const anchor = ifcApi.GetLine(modelID, anchorId)
       if (anchor.ObjectPlacement?.value) {
         const mat = resolveWorldTransform(ifcApi, modelID, anchor.ObjectPlacement.value)
-        originOffset = transformPoint3(mat, [0, 0, 0])
+        const offset = transformPoint3(mat, [0, 0, 0])
+        if (offset.every(Number.isFinite)) originOffset = offset
+        else report.replaced.originOffset = true
       }
     }
   } catch {
@@ -1025,23 +1059,25 @@ export async function convertIfcToPascal(
     for (let i = 0; i < relDefines.size(); i++) {
       try {
         const rel = ifcApi.GetLine(modelID, relDefines.get(i))
-        if (!rel.RelatedObjects || !rel.RelatingPropertyDefinition?.value) continue
-        const definition = ifcApi.GetLine(modelID, rel.RelatingPropertyDefinition.value)
-        if (definition.Name?.value === 'Pascal' && definition.HasProperties) {
-          const values: Record<string, unknown> = {}
-          for (const ref of definition.HasProperties) {
-            const property = ifcApi.GetLine(modelID, ref.value)
-            if (property.Name?.value) values[property.Name.value] = property.NominalValue?.value
+        const objects = referencedIds(rel.RelatedObjects)
+        for (const definitionId of referencedIds(rel.RelatingPropertyDefinition)) {
+          const definition = ifcApi.GetLine(modelID, definitionId)
+          if (definition.Name?.value === 'Pascal' && definition.HasProperties) {
+            const values: Record<string, unknown> = {}
+            for (const ref of definition.HasProperties) {
+              const property = ifcApi.GetLine(modelID, ref.value)
+              if (property.Name?.value) values[property.Name.value] = property.NominalValue?.value
+            }
+            if (typeof values.NodeId !== 'string' || typeof values.NodeType !== 'string') continue
+            for (const object of objects)
+              pascalIdentity.set(object, { id: values.NodeId, type: values.NodeType })
           }
-          if (typeof values.NodeId !== 'string' || typeof values.NodeType !== 'string') continue
-          for (const object of rel.RelatedObjects)
-            pascalIdentity.set(object.value, { id: values.NodeId, type: values.NodeType })
-        }
-        for (const ref of definition.Quantities ?? []) {
-          const quantity = ifcApi.GetLine(modelID, ref.value)
-          if (quantity.Name?.value !== 'GrossHeight' || !(quantity.LengthValue?.value > 0)) continue
-          for (const object of rel.RelatedObjects)
-            grossHeightByExpressId.set(object.value, quantity.LengthValue.value * unitFactor)
+          for (const quantityId of referencedIds(definition.Quantities)) {
+            const read = readQuantity(ifcApi, modelID, quantityId, projectUnits)
+            if (read?.name !== 'GrossHeight' || read.quantity.kind !== 'length') continue
+            if (!(read.quantity.value > 0)) continue
+            for (const object of objects) grossHeightByExpressId.set(object, read.quantity.value)
+          }
         }
       } catch {
         /* skip rel */
@@ -1148,9 +1184,14 @@ export async function convertIfcToPascal(
   }
 
   const importedPrimitivesByExpressId = new Map<number, ImportedMeshPrimitiveValue[]>()
+  // Elements whose every piece of geometry was unreadable: omitted, never rebuilt as a native
+  // node from their placement data.
+  const unreadableGeometry = new Set<number>()
   function importedMeshPrimitivesFor(expressId: number): ImportedMeshPrimitiveValue[] {
     const cached = importedPrimitivesByExpressId.get(expressId)
     if (cached) return cached
+    const { transforms, primitives: skippedPrimitives } = report.skippedGeometry
+    const skippedBefore = transforms + skippedPrimitives
     const primitives = extractImportedMeshPrimitives(
       ifcApi,
       modelID,
@@ -1159,7 +1200,13 @@ export async function convertIfcToPascal(
       originOffset,
       elementLevelElevation(expressId),
       opts.swapYZ,
+      report,
     )
+    const skippedAfter = report.skippedGeometry.transforms + report.skippedGeometry.primitives
+    if (primitives.length === 0 && skippedAfter > skippedBefore) {
+      unreadableGeometry.add(expressId)
+      report.skippedGeometry.elements++
+    }
     importedPrimitivesByExpressId.set(expressId, primitives)
     return primitives
   }
@@ -1210,14 +1257,7 @@ export async function convertIfcToPascal(
     if (body.profilePoints && body.profilePoints.length >= 3) {
       polygon = toPlan(body.profilePoints)
     } else if (body.xDim && body.yDim) {
-      const hw = body.xDim / 2
-      const hh = body.yDim / 2
-      polygon = toPlan([
-        [-hw, -hh],
-        [hw, -hh],
-        [hw, hh],
-        [-hw, hh],
-      ])
+      polygon = toPlan(rectangleCorners(body))
     }
     if (polygon && polygon.length < 3) polygon = null
     let top: number | null = null
@@ -1347,6 +1387,11 @@ export async function convertIfcToPascal(
     } else {
       elevation *= unitFactor
     }
+    if (!Number.isFinite(elevation)) {
+      report.replaced.levelElevations++
+      const explicit = (storey.Elevation?.value ?? 0) * unitFactor
+      elevation = Number.isFinite(explicit) ? explicit : 0
+    }
     storeyElevationByExpressId.set(storeyExpressID, elevation)
 
     const levelNode = tryParse(LevelNode, 'level', {
@@ -1372,7 +1417,9 @@ export async function convertIfcToPascal(
   }
 
   // Pascal stacks levels from their stored heights. Match those heights to
-  // IFC storey elevations, while normalizing the lowest IFC storey to y=0.
+  // IFC storey elevations, and keep the datum: the lowest storey of a building
+  // carries its own elevation as baseElevation, so the exported stack starts
+  // where the IFC model says it does instead of at y=0.
   const storeysByBuilding = new Map<number | null, number[]>()
   for (let i = 0; i < storeys.size(); i++) {
     const storeyExpressId = storeys.get(i)
@@ -1397,6 +1444,13 @@ export async function convertIfcToPascal(
         : (grossHeightByExpressId.get(expressId) ?? DEFAULT_LEVEL_HEIGHT)
       level.level = index
       level.height = height > 0.1 ? height : DEFAULT_LEVEL_HEIGHT
+      // baseElevation is an additive offset on top of the stack, so only the
+      // group's lowest storey needs it; the rest inherit it through the
+      // cumulative stack and keep their floor-to-floor heights.
+      if (index === 0) {
+        const datum = storeyElevationByExpressId.get(expressId)
+        if (typeof datum === 'number' && Number.isFinite(datum)) level.baseElevation = datum
+      }
     }
   }
 
@@ -1577,8 +1631,19 @@ export async function convertIfcToPascal(
             localStart = [minX, centerY, 0]
             localEnd = [maxX, centerY, 0]
           } else if (body.xDim) {
-            localStart = [-body.xDim / 2, 0, 0]
-            localEnd = [body.xDim / 2, 0, 0]
+            // Rectangle profiles carry their outline in XDim/YDim plus their
+            // own Position. The wall's axis is the profile's own x: from the
+            // midpoint of its −x face to the midpoint of its +x face, both
+            // taken through the profile placement.
+            const corners = rectangleCorners(body)
+            const centreOf = (from: number[], to: number[]) => [
+              (from[0]! + to[0]!) / 2,
+              (from[1]! + to[1]!) / 2,
+            ]
+            const startCentre = centreOf(corners[3]!, corners[0]!)
+            const endCentre = centreOf(corners[1]!, corners[2]!)
+            localStart = [startCentre[0]!, startCentre[1]!, 0]
+            localEnd = [endCentre[0]!, endCentre[1]!, 0]
           }
 
           if (localStart && localEnd) {
@@ -1809,6 +1874,7 @@ export async function convertIfcToPascal(
             object: 'node',
             id: nodeId,
             type: 'door',
+            frameThickness: NEW_DOOR_FRAME_THICKNESS,
             name: element.Name?.value || `Door`,
             parentId: wallNodeId,
             visible: true,
@@ -1817,7 +1883,10 @@ export async function convertIfcToPascal(
             position: doorPosition,
             wallId: wallNodeId,
             floorThresholdVersion: 1,
-            ...doorStyleFromIfcOperation(element.OperationType?.value),
+            ...doorStyleFromIfcOperation(
+              element.OperationType?.value,
+              element.UserDefinedOperationType?.value,
+            ),
             metadata: buildMetadata({
               ifcType: 'IFCDOOR',
               expressID: fillId,
@@ -1999,6 +2068,7 @@ export async function convertIfcToPascal(
           object: 'node',
           id: nodeId,
           type: 'door',
+          frameThickness: NEW_DOOR_FRAME_THICKNESS,
           name: element.Name?.value || `Door`,
           parentId: parentNodeId,
           visible: true,
@@ -2007,7 +2077,10 @@ export async function convertIfcToPascal(
           position: [hosted.along, h / 2, 0],
           wallId: hosted.info.nodeId,
           floorThresholdVersion: 1,
-          ...doorStyleFromIfcOperation(element.OperationType?.value),
+          ...doorStyleFromIfcOperation(
+            element.OperationType?.value,
+            element.UserDefinedOperationType?.value,
+          ),
           metadata: buildMetadata({
             ifcType: 'IFCDOOR',
             expressID: fillId,
@@ -2065,13 +2138,10 @@ export async function convertIfcToPascal(
     // Pascal's storey-wide wall-support calculation. Preserve roofs and stair
     // landings as exact meshes: roofs may be sloped, while a local landing is
     // not a storey floor and must not raise adjacent wall bases.
+    const hasMesh = importedMeshPrimitivesFor(slabExpressID).length > 0
+    if (unreadableGeometry.has(slabExpressID)) continue
     const slabPredefinedType = String(slab.PredefinedType?.value ?? '').toUpperCase()
-    if (
-      (slabPredefinedType === 'ROOF' || slabPredefinedType === 'LANDING') &&
-      importedMeshPrimitivesFor(slabExpressID).length > 0
-    ) {
-      continue
-    }
+    if ((slabPredefinedType === 'ROOF' || slabPredefinedType === 'LANDING') && hasMesh) continue
 
     const levelElevation = elementLevelElevation(slabExpressID)
     let plan: ExtrudedPlan | null = null
@@ -2081,7 +2151,7 @@ export async function convertIfcToPascal(
       // mesh fallback below
     }
     // A sloped or tilted slab is not a Pascal floor; keep its exact mesh.
-    if (plan?.flat === false && importedMeshPrimitivesFor(slabExpressID).length > 0) continue
+    if (plan?.flat === false && hasMesh) continue
     if (!plan?.polygon) continue
 
     // Revit extrudes floors down from their top, other tools up from their
@@ -2720,13 +2790,26 @@ export async function convertIfcToPascal(
     /* no property rels */
   }
 
-  // Door presentation is derived only from standardized IFC semantics.
+  // Read Pascal parking dimensions before checking operator clearance.
   // OperationType is available on IfcDoor itself; glazing is conventionally
   // carried by Pset_DoorCommon.GlazingAreaFraction.
   for (const node of Object.values(nodes)) {
     if (node.type !== 'door') continue
-    const glazingAreaFraction = meta(node).properties?.Pset_DoorCommon?.GlazingAreaFraction
-    Object.assign(node, doorGlazingStyle(node, glazingAreaFraction))
+    Object.assign(node, doorParkingStyle(node, meta(node).properties?.Pascal, unitFactor))
+    const common = meta(node).properties?.Pset_DoorCommon
+    Object.assign(node, doorGlazingStyle(node, common?.GlazingAreaFraction))
+    // Held to its wall's top as the door tools hold it.
+    const host = node.parentId ? nodes[node.parentId] : undefined
+    Object.assign(
+      node,
+      doorDriveStyle(
+        node,
+        common?.HasDrive,
+        (door) =>
+          host?.type !== 'wall' ||
+          doorStandsUnderWallTop(host, door, nodes as Parameters<typeof doorStandsUnderWallTop>[2]),
+      ),
+    )
   }
 
   // Materials via IFCRELASSOCIATESMATERIAL
@@ -2890,6 +2973,33 @@ export async function convertIfcToPascal(
   fitSitePolygons()
 
   const collections = importCollections(ifcApi, modelID, nodes, expressIdToNodeId)
+  const propertyStats = importElementProperties(
+    ifcApi,
+    modelID,
+    expressIdToNodeId,
+    nodes,
+    projectUnits,
+  )
+  // A space a Pascal export marked as derived is still derived: restore the marker
+  // the writer turned into Pset_PascalDerived.
+  for (const node of Object.values(nodes)) {
+    if (node.type !== 'zone') continue
+    const psets = (node.metadata as StoredElementProperties | undefined)?.ifcPsets
+    const derivedFrom = psets?.Pset_PascalDerived?.DerivedFrom?.value
+    if (typeof derivedFrom !== 'string' || !derivedFrom) continue
+    const { Pset_PascalDerived: _marker, ...rest } = psets!
+    nodes[node.id] = {
+      ...node,
+      metadata: { ...(node.metadata ?? {}), ifcPsets: rest, ifcDerived: derivedFrom },
+    } as AnyNode
+  }
+  if (
+    propertyStats.psets ||
+    propertyStats.quantities ||
+    propertyStats.skippedProperties ||
+    propertyStats.orphanedSets
+  )
+    report.properties = propertyStats
   ifcApi.CloseModel(modelID)
 
   progress('Building scene graph...', 95)
@@ -2916,8 +3026,11 @@ export async function convertIfcToPascal(
   progress('Complete!', 100)
 
   return {
-    nodes,
-    rootNodeIds: rootNodeIds as AnyNodeId[],
-    collections,
+    scene: {
+      nodes,
+      rootNodeIds: rootNodeIds as AnyNodeId[],
+      collections,
+    },
+    report,
   }
 }

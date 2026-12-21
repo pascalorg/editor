@@ -3,13 +3,16 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  buildSvgArcPath,
   type ConstructionDimensionChainMode,
   type ConstructionDimensionMode,
   ConstructionDimensionNode,
   closestMeasurementFeatureBinding,
   constructionDimensionRequiredAnchorCount,
   type FloorplanGeometry,
+  formatLinearMeasurement,
   type GeometryContext,
+  getArcPlanPoint,
   getWallArcData,
   getWallCurveFrameAt,
   type MeasurementAnchor,
@@ -19,12 +22,9 @@ import {
   type WallNode,
 } from '@pascal-app/core'
 import {
-  buildSvgArcPath,
   clearSurfacePlanSnapFeedback,
   FloorplanGeometryRenderer,
   type FloorplanToolContext,
-  formatLinearMeasurement,
-  getArcPlanPoint,
   isGridSnapActive,
   isMagneticSnapActive,
   markToolCancelConsumed,
@@ -77,7 +77,7 @@ function geometryContext(node: AnyNode, nodes: Record<AnyNodeId, AnyNode>): Geom
             (sibling): sibling is AnyNode => sibling !== undefined && sibling.type === node.type,
           )
       : []
-  return { resolve, children, parent, siblings }
+  return { resolve, children, parent, siblings, sceneNodes: nodes }
 }
 
 function associatePoint(

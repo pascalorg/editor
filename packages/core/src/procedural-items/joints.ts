@@ -10,7 +10,10 @@ import {
   type Pose,
   poseDirection,
   posePoint,
+  rotateVector,
+  sweptEllipsoidBounds,
   sweptHingeBounds,
+  sweptPointsBounds,
 } from './spatial'
 
 // v2 part trees and joints (AK-04). A part may hang from a parent part (moving with it) and be
@@ -84,7 +87,14 @@ export function validatePartTree(recipe: Recipe) {
 /** True when the part or an ancestor moves (so it cannot carry supports or surfaces). */
 export function partMoves(recipe: Recipe, partId: string): boolean {
   const parts = new Map(recipe.parts.map((part) => [part.id, part]))
-  for (let at = parts.get(partId); at; at = at.parent ? parts.get(at.parent) : undefined) {
+  const seen = new Set<string>()
+  for (
+    let at = parts.get(partId), depth = 0;
+    at;
+    depth++, at = at.parent ? parts.get(at.parent) : undefined
+  ) {
+    if (seen.has(at.id) || depth > 8) return true
+    seen.add(at.id)
     if (at.motion) return true
     const joint = recipe.joints?.find((j) => j.child === at!.id)
     if (joint && joint.kind !== 'fixed') return true
@@ -144,6 +154,8 @@ export function placeParts(
       const origin = vec(joint.origin, i)
       const axis = unit(vec(joint.axis, i), part.id)
       const rest = joint.rest === undefined ? 0 : value(joint.rest, i)
+      if (!origin.every(Number.isFinite) || !Number.isFinite(rest))
+        throw new Error(`Joint ${part.id} origin and rest value must be finite`)
       const move = (amount: number): Pose =>
         joint.kind === 'prismatic'
           ? { r: IDENTITY_POSE.r, t: axis.map((v) => v * amount) as Vec3 }
@@ -234,6 +246,35 @@ export function placeParts(
   return out
 }
 
+function clipPlanHalfPlane(
+  poly: readonly [number, number][],
+  nx: number,
+  nz: number,
+  c: number,
+): [number, number][] {
+  if (poly.length === 0) return []
+  const out: [number, number][] = []
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!
+    const b = poly[(i + 1) % poly.length]!
+    const da = nx * a[0] + nz * a[1] - c
+    const db = nx * b[0] + nz * b[1] - c
+    if (da >= 0 && db >= 0) {
+      out.push(b)
+    } else if (da >= 0 && db < 0) {
+      const denom = da - db
+      const t = denom > 0 ? Math.min(1, Math.max(0, da / denom)) : 0
+      out.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])])
+    } else if (da < 0 && db >= 0) {
+      const denom = db - da
+      const t = denom > 0 ? Math.min(1, Math.max(0, -da / denom)) : 0
+      out.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])])
+      out.push(b)
+    }
+  }
+  return out
+}
+
 /**
  * Where each root joint group can reach: its shapes' box, grown by every nested group's
  * reach, swept over its own travel (and range) interval. Intervals compose per joint, so
@@ -243,25 +284,133 @@ export function jointReach(
   motions: readonly EvaluatedMotion[],
   shapes: readonly EvaluatedShape[],
   shapeBounds: (shape: EvaluatedShape) => Bounds,
+  options?: {
+    yaw?: number
+    shapePoints?: (shape: EvaluatedShape) => readonly Vec3[]
+    smoothRoundCaps?: boolean
+  },
 ): { motion: EvaluatedMotion; bounds: Bounds }[] {
-  const own = new Map<string, Vec3[]>()
+  const targetYaw = options?.yaw ?? 0
+  const useExactSweep = Boolean(options?.shapePoints) || targetYaw !== 0
+  const smoothRoundCaps = options?.smoothRoundCaps !== false
+  type EllipsoidalTarget = { position: Vec3; rotation: Vec3; size: Vec3 }
+  const ownDesign = new Map<string, Vec3[]>()
+  const ownEllipsoids = new Map<string, EllipsoidalTarget[]>()
+  const appendEllipsoids = (groupId: string, items: readonly EllipsoidalTarget[]) => {
+    let list = ownEllipsoids.get(groupId)
+    if (!list) {
+      list = []
+      ownEllipsoids.set(groupId, list)
+    }
+    for (const item of items) list.push(item)
+  }
+  const appendPoints = (groupId: string, pts: readonly Vec3[]) => {
+    let list = ownDesign.get(groupId)
+    if (!list) {
+      list = []
+      ownDesign.set(groupId, list)
+    }
+    for (const pt of pts) list.push(pt)
+  }
   for (const shape of shapes) {
     if (!shape.motionGroup) continue
-    const b = shapeBounds(shape)
-    own.set(shape.motionGroup, [...(own.get(shape.motionGroup) ?? []), b.min, b.max])
+    if (shape.primitive === 'ellipsoid') {
+      appendEllipsoids(shape.motionGroup, [
+        { position: shape.position, rotation: shape.rotation, size: shape.size },
+      ])
+      continue
+    }
+    if (
+      smoothRoundCaps &&
+      shape.primitive === 'cylinder' &&
+      Math.abs(shape.arc ?? 2 * Math.PI) >= 2 * Math.PI - 1e-9
+    ) {
+      const p = eulerPose(shape.position, shape.rotation)
+      const topScale = shape.topScale ?? 1
+      appendEllipsoids(shape.motionGroup, [
+        {
+          position: posePoint(p, [0, -0.5 * shape.size[1], 0]),
+          rotation: shape.rotation,
+          size: [shape.size[0], 0, shape.size[2]],
+        },
+        {
+          position: posePoint(p, [0, 0.5 * shape.size[1], 0]),
+          rotation: shape.rotation,
+          size: [topScale * shape.size[0], 0, topScale * shape.size[2]],
+        },
+      ])
+      continue
+    }
+    if (
+      smoothRoundCaps &&
+      shape.primitive === 'revolve' &&
+      shape.profile?.length &&
+      Math.abs(shape.arc ?? 2 * Math.PI) >= 2 * Math.PI - 1e-9
+    ) {
+      const p = eulerPose(shape.position, shape.rotation)
+      appendEllipsoids(
+        shape.motionGroup,
+        shape.profile.map(([rawR, y]) => {
+          const d = 2 * Math.abs(rawR)
+          return {
+            position: posePoint(p, [0, y, 0]),
+            rotation: shape.rotation,
+            size: [d, 0, d] as Vec3,
+          }
+        }),
+      )
+      continue
+    }
+    const pts = options?.shapePoints
+      ? options.shapePoints(shape)
+      : (() => {
+          const b = shapeBounds(shape)
+          return boxCorners(b.min, b.max)
+        })()
+    appendPoints(shape.motionGroup, pts)
   }
-  const reach = (motion: EvaluatedMotion): Bounds | null => {
-    const points = [...(own.get(motion.id) ?? [])]
-    for (const child of motions)
-      if (child.parent === motion.id) {
-        const b = reach(child)
-        if (b) points.push(b.min, b.max)
-      }
-    if (!points.length) return null
-    const box = boundsOf(points)
-    const axis = motionAxis(motion)
+
+  const sweepGroupAtYaw = (
+    designPoints: readonly Vec3[],
+    ellipsoids: readonly EllipsoidalTarget[],
+    motion: EvaluatedMotion,
+    yaw: number,
+    exactPoints = false,
+  ): Bounds => {
+    const yawVec = (v: Vec3): Vec3 => (yaw === 0 ? v : rotateVector(v, [0, yaw, 0]))
+    const points = designPoints.map(yawVec)
+    const pivot = yawVec(motion.pivot)
+    const axis = yawVec(motionAxis(motion))
     const travel = [0, motion.amount, ...(motion.range ?? [])]
     const [from, to] = [Math.min(...travel), Math.max(...travel)]
+    if (useExactSweep || exactPoints || yaw !== 0 || ellipsoids.length > 0) {
+      const boundPoints: Vec3[] = []
+      if (points.length) {
+        const ptBounds =
+          motion.kind === 'slide'
+            ? boundsOf(
+                [from, to].flatMap((d) =>
+                  points.map((c) => c.map((v, k) => v + axis[k]! * d) as Vec3),
+                ),
+              )
+            : motion.kind === 'spin'
+              ? sweptPointsBounds(points, pivot, axis, 0, 2 * Math.PI)
+              : sweptPointsBounds(points, pivot, axis, from, to)
+        boundPoints.push(ptBounds.min, ptBounds.max)
+      }
+      for (const el of ellipsoids) {
+        const center = yawVec(el.position)
+        const semiAxes: [Vec3, Vec3, Vec3] = [
+          yawVec(rotateVector([el.size[0] / 2, 0, 0], el.rotation)),
+          yawVec(rotateVector([0, el.size[1] / 2, 0], el.rotation)),
+          yawVec(rotateVector([0, 0, el.size[2] / 2], el.rotation)),
+        ]
+        const elBounds = sweptEllipsoidBounds(center, semiAxes, motion.kind, pivot, axis, from, to)
+        boundPoints.push(elBounds.min, elBounds.max)
+      }
+      return boundsOf(boundPoints)
+    }
+    const box = boundsOf(points)
     if (motion.kind === 'slide') {
       const corners = boxCorners(box.min, box.max)
       return boundsOf(
@@ -269,13 +418,119 @@ export function jointReach(
       )
     }
     return motion.kind === 'spin'
-      ? sweptHingeBounds(box, motion.pivot, axis, 0, 2 * Math.PI)
-      : sweptHingeBounds(box, motion.pivot, axis, from, to)
+      ? sweptHingeBounds(box, pivot, axis, 0, 2 * Math.PI)
+      : sweptHingeBounds(box, pivot, axis, from, to)
   }
+
+  // Child motion envelopes are intersected across horizontal yaw strips (including `targetYaw`
+  // and 8 uniform 11.25° orientations -> a <=36-gon prism in design space) so nested round/swept
+  // parts keep exact item-yaw bounds and avoid √2 square-corner inflation without exponential
+  // sample multiplication across deep joint chains.
+  const childDesignEnvelopeCache = new Map<string, { pts: Vec3[]; exact: boolean } | null>()
+  const childDesignPoints = (
+    motion: EvaluatedMotion,
+    active: Set<string>,
+  ): { pts: Vec3[]; exact: boolean } | null => {
+    if (active.has(motion.id)) return null
+    if (childDesignEnvelopeCache.has(motion.id)) return childDesignEnvelopeCache.get(motion.id)!
+    active.add(motion.id)
+    try {
+      const designPoints = [...(ownDesign.get(motion.id) ?? [])]
+      const ellipsoids = ownEllipsoids.get(motion.id) ?? []
+      let hasExactSubtree = useExactSweep || ellipsoids.length > 0
+      for (const grandChild of motions) {
+        if (grandChild.parent === motion.id) {
+          const sub = childDesignPoints(grandChild, active)
+          if (sub) {
+            if (sub.exact) hasExactSubtree = true
+            for (const pt of sub.pts) designPoints.push(pt)
+          }
+        }
+      }
+      if (!designPoints.length && !ellipsoids.length) {
+        childDesignEnvelopeCache.set(motion.id, null)
+        return null
+      }
+      const b0 = sweepGroupAtYaw(designPoints, ellipsoids, motion, 0, hasExactSubtree)
+      if (![...b0.min, ...b0.max].every(Number.isFinite)) {
+        const nanEntry = { pts: boxCorners(b0.min, b0.max), exact: hasExactSubtree }
+        childDesignEnvelopeCache.set(motion.id, nanEntry)
+        return nanEntry
+      }
+      if (!hasExactSubtree && targetYaw === 0) {
+        const entry = { pts: boxCorners(b0.min, b0.max), exact: false }
+        childDesignEnvelopeCache.set(motion.id, entry)
+        return entry
+      }
+      const scale = Math.max(
+        1,
+        Math.hypot(...motion.pivot),
+        Math.abs(b0.min[0]),
+        Math.abs(b0.max[0]),
+        Math.abs(b0.min[1]),
+        Math.abs(b0.max[1]),
+        Math.abs(b0.min[2]),
+        Math.abs(b0.max[2]),
+      )
+      const eps = 1e-12 * scale
+      let poly: [number, number][] = [
+        [b0.min[0], b0.min[2]],
+        [b0.max[0], b0.min[2]],
+        [b0.max[0], b0.max[2]],
+        [b0.min[0], b0.max[2]],
+      ]
+      const stripAngles = [
+        ...(targetYaw !== 0 ? [targetYaw] : []),
+        ...Array.from({ length: 7 }, (_, idx) => ((idx + 1) * Math.PI) / 16),
+      ]
+      for (const psi of stripAngles) {
+        const bPsi = sweepGroupAtYaw(designPoints, ellipsoids, motion, psi, true)
+        if (![...bPsi.min, ...bPsi.max].every(Number.isFinite)) {
+          const nanEntry = { pts: boxCorners(bPsi.min, bPsi.max), exact: true }
+          childDesignEnvelopeCache.set(motion.id, nanEntry)
+          return nanEntry
+        }
+        const c = Math.cos(psi)
+        const s = Math.sin(psi)
+        poly = clipPlanHalfPlane(poly, c, s, bPsi.min[0] - eps)
+        poly = clipPlanHalfPlane(poly, -c, -s, -(bPsi.max[0] + eps))
+        poly = clipPlanHalfPlane(poly, -s, c, bPsi.min[2] - eps)
+        poly = clipPlanHalfPlane(poly, s, -c, -(bPsi.max[2] + eps))
+      }
+      const pts =
+        poly.length > 0
+          ? poly.flatMap(([x, z]) => [[x, b0.min[1], z] as Vec3, [x, b0.max[1], z] as Vec3])
+          : boxCorners(b0.min, b0.max)
+      const entry = { pts, exact: true }
+      childDesignEnvelopeCache.set(motion.id, entry)
+      return entry
+    } finally {
+      active.delete(motion.id)
+    }
+  }
+
+  const reachRoot = (motion: EvaluatedMotion): Bounds | null => {
+    const active = new Set<string>([motion.id])
+    const designPoints = [...(ownDesign.get(motion.id) ?? [])]
+    const ellipsoids = ownEllipsoids.get(motion.id) ?? []
+    let hasExactSubtree = useExactSweep || ellipsoids.length > 0
+    for (const child of motions) {
+      if (child.parent === motion.id) {
+        const childEntry = childDesignPoints(child, active)
+        if (childEntry) {
+          if (childEntry.exact) hasExactSubtree = true
+          for (const pt of childEntry.pts) designPoints.push(pt)
+        }
+      }
+    }
+    if (!designPoints.length && !ellipsoids.length) return null
+    return sweepGroupAtYaw(designPoints, ellipsoids, motion, targetYaw, hasExactSubtree)
+  }
+
   return motions
     .filter((motion) => !motion.parent)
     .flatMap((motion) => {
-      const bounds = reach(motion)
+      const bounds = reachRoot(motion)
       return bounds ? [{ motion, bounds }] : []
     })
 }

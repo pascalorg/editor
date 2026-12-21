@@ -25,7 +25,12 @@ interface LineEquation {
 }
 
 // Map of wallId -> { left?: Point2D, right?: Point2D } for each junction
-type WallIntersections = Map<string, { left?: Point2D; right?: Point2D; closing?: Point2D }>
+// `closingPath` (left to right) closes an end through several points where one
+// `closing` point can't.
+type WallIntersections = Map<
+  string,
+  { left?: Point2D; right?: Point2D; closing?: Point2D; closingPath?: Point2D[] }
+>
 
 // Map of junctionKey -> WallIntersections
 type JunctionData = Map<string, WallIntersections>
@@ -63,33 +68,45 @@ function createLineFromPointAndVector(p: Point2D, v: Point2D): LineEquation {
  * Checks if a point lies on a wall segment (not at its endpoints)
  */
 function pointOnWallSegment(point: Point2D, wall: WallNode, tolerance = TOLERANCE): boolean {
-  const start: Point2D = { x: wall.start[0], y: wall.start[1] }
-  const end: Point2D = { x: wall.end[0], y: wall.end[1] }
+  const sx = wall.start[0]
+  const sy = wall.start[1]
+  const ex = wall.end[0]
+  const ey = wall.end[1]
+  const px = point.x
+  const py = point.y
 
-  // Check if point is at endpoints (those are handled separately)
-  if (pointToKey(point, tolerance) === pointToKey(start, tolerance)) return false
-  if (pointToKey(point, tolerance) === pointToKey(end, tolerance)) return false
+  // Fast AABB rejection before snapping or projecting.
+  const minX = sx < ex ? sx : ex
+  const maxX = sx < ex ? ex : sx
+  if (px < minX - tolerance || px > maxX + tolerance) return false
+  const minY = sy < ey ? sy : ey
+  const maxY = sy < ey ? ey : sy
+  if (py < minY - tolerance || py > maxY + tolerance) return false
+
+  // Check if point is at endpoints (those are handled separately), matching pointToKey snapping.
+  const snap = 1 / tolerance
+  const pksX = Math.round(px * snap)
+  const pksY = Math.round(py * snap)
+  if (pksX === Math.round(sx * snap) && pksY === Math.round(sy * snap)) return false
+  if (pksX === Math.round(ex * snap) && pksY === Math.round(ey * snap)) return false
 
   // Vector from start to end
-  const v = { x: end.x - start.x, y: end.y - start.y }
-  const L = Math.sqrt(v.x * v.x + v.y * v.y)
-  if (L < 1e-9) return false
-
-  // Vector from start to point
-  const w = { x: point.x - start.x, y: point.y - start.y }
+  const vx = ex - sx
+  const vy = ey - sy
+  const lenSq = vx * vx + vy * vy
+  if (lenSq < 1e-18) return false
 
   // Project point onto wall line (t is parametric position along segment)
-  const t = (v.x * w.x + v.y * w.y) / (L * L)
+  const t = (vx * (px - sx) + vy * (py - sy)) / lenSq
 
   // Check if projection is within segment (not at endpoints)
   if (t < tolerance || t > 1 - tolerance) return false
 
-  // Check distance from point to line
-  const projX = start.x + t * v.x
-  const projY = start.y + t * v.y
-  const dist = Math.sqrt((point.x - projX) ** 2 + (point.y - projY) ** 2)
+  // Check squared distance from point to line
+  const dx = px - (sx + t * vx)
+  const dy = py - (sy + t * vy)
 
-  return dist < tolerance
+  return dx * dx + dy * dy < tolerance * tolerance
 }
 
 // ============================================================================
@@ -105,35 +122,50 @@ interface Junction {
 // 2 m cells: small enough that a dense imported floor spreads across many
 // buckets, large enough that an ordinary room wall touches only a few.
 const JUNCTION_GRID_CELL = 2.0
+const JUNCTION_GRID_INV_CELL = 1 / JUNCTION_GRID_CELL
+// Pack 2D cell coordinates into a safe 53-bit integer key to avoid per-cell string allocation.
+const JUNCTION_GRID_KEY_STRIDE = 1048576
+const JUNCTION_GRID_KEY_OFFSET = 524288
 // A wall whose AABB would touch more than this many cells (a very long diagonal)
 // is kept in a fallback list checked against every junction. Such walls are rare,
 // and a model made only of them is a model with very few walls — where the naive
 // scan was never the problem.
 const JUNCTION_GRID_MAX_CELLS_PER_WALL = 64
 
-function cellKey(x: number, y: number): string {
-  return `${Math.floor(x / JUNCTION_GRID_CELL)},${Math.floor(y / JUNCTION_GRID_CELL)}`
+function packCellKey(cx: number, cy: number): number {
+  return (
+    (cx + JUNCTION_GRID_KEY_OFFSET) * JUNCTION_GRID_KEY_STRIDE + (cy + JUNCTION_GRID_KEY_OFFSET)
+  )
+}
+
+function cellKey(x: number, y: number): number {
+  return packCellKey(Math.floor(x * JUNCTION_GRID_INV_CELL), Math.floor(y * JUNCTION_GRID_INV_CELL))
 }
 
 function buildJunctionGrid(walls: WallNode[]): {
-  grid: Map<string, WallNode[]>
+  grid: Map<number, WallNode[]>
   oversized: WallNode[]
 } {
-  const grid = new Map<string, WallNode[]>()
+  const grid = new Map<number, WallNode[]>()
   const oversized: WallNode[] = []
 
-  for (const wall of walls) {
+  for (let i = 0; i < walls.length; i++) {
+    const wall = walls[i]!
     // Pad by TOLERANCE so a point sitting exactly on the AABB edge still lands
     // in a covered cell.
-    const minX = Math.min(wall.start[0], wall.end[0]) - TOLERANCE
-    const maxX = Math.max(wall.start[0], wall.end[0]) + TOLERANCE
-    const minY = Math.min(wall.start[1], wall.end[1]) - TOLERANCE
-    const maxY = Math.max(wall.start[1], wall.end[1]) + TOLERANCE
+    const sx = wall.start[0]
+    const sy = wall.start[1]
+    const ex = wall.end[0]
+    const ey = wall.end[1]
+    const minX = (sx < ex ? sx : ex) - TOLERANCE
+    const maxX = (sx < ex ? ex : sx) + TOLERANCE
+    const minY = (sy < ey ? sy : ey) - TOLERANCE
+    const maxY = (sy < ey ? ey : sy) + TOLERANCE
 
-    const cx0 = Math.floor(minX / JUNCTION_GRID_CELL)
-    const cx1 = Math.floor(maxX / JUNCTION_GRID_CELL)
-    const cy0 = Math.floor(minY / JUNCTION_GRID_CELL)
-    const cy1 = Math.floor(maxY / JUNCTION_GRID_CELL)
+    const cx0 = Math.floor(minX * JUNCTION_GRID_INV_CELL)
+    const cx1 = Math.floor(maxX * JUNCTION_GRID_INV_CELL)
+    const cy0 = Math.floor(minY * JUNCTION_GRID_INV_CELL)
+    const cy1 = Math.floor(maxY * JUNCTION_GRID_INV_CELL)
 
     if ((cx1 - cx0 + 1) * (cy1 - cy0 + 1) > JUNCTION_GRID_MAX_CELLS_PER_WALL) {
       oversized.push(wall)
@@ -142,7 +174,7 @@ function buildJunctionGrid(walls: WallNode[]): {
 
     for (let cx = cx0; cx <= cx1; cx++) {
       for (let cy = cy0; cy <= cy1; cy++) {
-        const key = `${cx},${cy}`
+        const key = packCellKey(cx, cy)
         const bucket = grid.get(key)
         if (bucket) bucket.push(wall)
         else grid.set(key, [wall])
@@ -157,22 +189,27 @@ function findJunctions(walls: WallNode[]): Map<string, Junction> {
   const junctions = new Map<string, Junction>()
 
   // First pass: group walls by their endpoints
-  for (const wall of walls) {
+  for (let i = 0; i < walls.length; i++) {
+    const wall = walls[i]!
     const startPt: Point2D = { x: wall.start[0], y: wall.start[1] }
     const endPt: Point2D = { x: wall.end[0], y: wall.end[1] }
 
     const keyStart = pointToKey(startPt)
     const keyEnd = pointToKey(endPt)
 
-    if (!junctions.has(keyStart)) {
-      junctions.set(keyStart, { meetingPoint: startPt, connectedWalls: [] })
+    let startJunction = junctions.get(keyStart)
+    if (!startJunction) {
+      startJunction = { meetingPoint: startPt, connectedWalls: [] }
+      junctions.set(keyStart, startJunction)
     }
-    junctions.get(keyStart)?.connectedWalls.push({ wall, endType: 'start' })
+    startJunction.connectedWalls.push({ wall, endType: 'start' })
 
-    if (!junctions.has(keyEnd)) {
-      junctions.set(keyEnd, { meetingPoint: endPt, connectedWalls: [] })
+    let endJunction = junctions.get(keyEnd)
+    if (!endJunction) {
+      endJunction = { meetingPoint: endPt, connectedWalls: [] }
+      junctions.set(keyEnd, endJunction)
     }
-    junctions.get(keyEnd)?.connectedWalls.push({ wall, endType: 'end' })
+    endJunction.connectedWalls.push({ wall, endType: 'end' })
   }
 
   // Second pass: detect T-junctions (walls passing through junction points).
@@ -189,32 +226,50 @@ function findJunctions(walls: WallNode[]): Map<string, Junction> {
   // ordering restored below, the result matches the naive pass exactly; measured
   // 11 ms on the same geometry.
   const { grid, oversized } = buildJunctionGrid(walls)
-  const wallOrder = new Map(walls.map((wall, index) => [wall.id, index]))
-  for (const [_key, junction] of junctions.entries()) {
+  let wallOrder: Map<string, number> | null = null
+  for (const junction of junctions.values()) {
     const p = junction.meetingPoint
     const cellCandidates = grid.get(cellKey(p.x, p.y))
-    const passthrough: WallNode[] = []
-    for (const bucket of [cellCandidates, oversized]) {
+    let passthrough: WallNode[] | null = null
+    for (let b = 0; b < 2; b++) {
+      const bucket = b === 0 ? cellCandidates : oversized
       if (!bucket || bucket.length === 0) continue
-      for (const wall of bucket) {
+      for (let i = 0; i < bucket.length; i++) {
+        const wall = bucket[i]!
         // Skip if wall already in this junction
-        if (junction.connectedWalls.some((cw) => cw.wall.id === wall.id)) continue
+        let exists = false
+        for (let j = 0; j < junction.connectedWalls.length; j++) {
+          if (junction.connectedWalls[j]!.wall.id === wall.id) {
+            exists = true
+            break
+          }
+        }
+        if (exists) continue
 
         // Check if junction point lies on this wall's segment (not at endpoints)
-        if (pointOnWallSegment(junction.meetingPoint, wall)) {
-          passthrough.push(wall)
+        if (pointOnWallSegment(p, wall)) {
+          if (!passthrough) passthrough = [wall]
+          else passthrough.push(wall)
         }
       }
     }
 
-    // Append in input order, not bucket order. Two collinear walls overlapping a
-    // junction tie on angle in `calculateJunctionIntersections`, so its stable
-    // sort leaves them in the order they were appended here — and an oversized
-    // wall would otherwise land after a shorter collinear neighbour it precedes
-    // in `walls`, picking the other wall's thickness for the miter.
-    passthrough.sort((a, b) => (wallOrder.get(a.id) ?? 0) - (wallOrder.get(b.id) ?? 0))
-    for (const wall of passthrough) {
-      junction.connectedWalls.push({ wall, endType: 'passthrough' })
+    if (passthrough) {
+      // Append in input order, not bucket order. Two collinear walls overlapping a
+      // junction tie on angle in `calculateJunctionIntersections`, so its stable
+      // sort leaves them in the order they were appended here — and an oversized
+      // wall would otherwise land after a shorter collinear neighbour it precedes
+      // in `walls`, picking the other wall's thickness for the miter.
+      if (passthrough.length > 1) {
+        if (!wallOrder) {
+          wallOrder = new Map()
+          for (let i = 0; i < walls.length; i++) wallOrder.set(walls[i]!.id, i)
+        }
+        passthrough.sort((a, b) => (wallOrder!.get(a.id) ?? 0) - (wallOrder!.get(b.id) ?? 0))
+      }
+      for (let i = 0; i < passthrough.length; i++) {
+        junction.connectedWalls.push({ wall: passthrough[i]!, endType: 'passthrough' })
+      }
     }
   }
 
@@ -293,90 +348,27 @@ interface ProcessedWall {
   halfThickness: number // Used to bound the miter joint against runaway spikes
   isPassthrough: boolean // True if wall passes through junction (T-junction)
   wallId: string
+  /** An outside wall: one face is outdoors (`frontSide` / `backSide`). */
+  outside: boolean
+  /** Unit direction out of the junction, and its left normal. */
+  dir: Point2D
+  normal: Point2D
+  /** The body across `normal` from the meeting point: edge B at `lo`, edge A at `hi`. */
+  lo: number
+  hi: number
 }
 
-function calculateJunctionIntersections(
-  junction: Junction,
-  facePadding: number,
+function isOutsideWall(wall: WallNode) {
+  return wall.frontSide === 'exterior' || wall.backSide === 'exterior'
+}
+
+/** Each wall's joint with its neighbours round the junction (sorted by angle). */
+function miterAdjacentWalls(
+  processedWalls: ProcessedWall[],
+  meetingPoint: Point2D,
 ): WallIntersections {
-  const { meetingPoint, connectedWalls } = junction
-  const processedWalls: ProcessedWall[] = []
-
-  for (const { wall, endType } of connectedWalls) {
-    const faces = getWallFaceOffsets(wall)
-    const offsets =
-      facePadding === 0 ? faces : { a: faces.a + facePadding, b: faces.b - facePadding }
-    const halfT = Math.max(offsets.a, -offsets.b)
-
-    if (endType === 'passthrough') {
-      // For passthrough walls (T-junctions), add both directions
-      // This allows walls meeting the middle of this wall to miter against it
-      const v1 = { x: wall.end[0] - wall.start[0], y: wall.end[1] - wall.start[1] }
-      const v2 = { x: -v1.x, y: -v1.y }
-
-      for (const v of [v1, v2]) {
-        const L = Math.sqrt(v.x * v.x + v.y * v.y)
-        if (L < 1e-9) continue
-
-        const nUnit = { x: -v.y / L, y: v.x / L }
-        const a = v === v1 ? offsets.a : -offsets.b
-        const b = v === v1 ? offsets.b : -offsets.a
-        const pA = { x: meetingPoint.x + nUnit.x * a, y: meetingPoint.y + nUnit.y * a }
-        const pB = { x: meetingPoint.x - nUnit.x * -b, y: meetingPoint.y - nUnit.y * -b }
-
-        const edgeA = createLineFromPointAndVector(pA, v)
-        const edgeB = createLineFromPointAndVector(pB, v)
-        const angle = Math.atan2(v.y, v.x)
-
-        processedWalls.push({
-          wallId: wall.id,
-          angle,
-          edgeA,
-          edgeB,
-          isPassthrough: true,
-          halfThickness: halfT,
-        })
-      }
-    } else {
-      // Normal wall endpoint (start or end)
-      const v = getWallDirectionFromJunction(wall, endType)
-
-      const L = Math.sqrt(v.x * v.x + v.y * v.y)
-      if (L < 1e-9) continue
-
-      const nUnit = { x: -v.y / L, y: v.x / L }
-      const a = endType === 'start' ? offsets.a : -offsets.b
-      const b = endType === 'start' ? offsets.b : -offsets.a
-      const pA = { x: meetingPoint.x + nUnit.x * a, y: meetingPoint.y + nUnit.y * a }
-      const pB = { x: meetingPoint.x - nUnit.x * -b, y: meetingPoint.y - nUnit.y * -b }
-
-      const edgeA = createLineFromPointAndVector(pA, v)
-      const edgeB = createLineFromPointAndVector(pB, v)
-      const angle = Math.atan2(v.y, v.x)
-
-      processedWalls.push({
-        wallId: wall.id,
-        angle,
-        edgeA,
-        edgeB,
-        isPassthrough: false,
-        halfThickness: halfT,
-      })
-    }
-  }
-
-  // Sort by outgoing angle, then by wall ID so equal-angle walls produce the
-  // same pairing regardless of scene iteration order.
-  processedWalls.sort((a, b) => {
-    const angleOrder = a.angle - b.angle
-    if (angleOrder !== 0) return angleOrder
-    return a.wallId < b.wallId ? -1 : a.wallId > b.wallId ? 1 : 0
-  })
-
   const wallIntersections: WallIntersections = new Map()
   const n = processedWalls.length
-
-  if (n < 2) return wallIntersections
 
   // Calculate intersections between adjacent walls (exactly like demo)
   for (let i = 0; i < n; i++) {
@@ -428,20 +420,212 @@ function calculateJunctionIntersections(
     }
   }
 
-  if (connectedWalls.some(({ wall }) => wall.justification !== undefined)) {
-    const host = connectedWalls.find(({ endType }) => endType === 'passthrough')
+  return wallIntersections
+}
+
+// Walls within about 15° of each other don't make an outside corner.
+const CORNER_MIN_SINE = Math.sin(Math.PI / 12)
+// Walls within about 1° of each other run in line.
+const IN_LINE_SINE = Math.sin(Math.PI / 180)
+
+const dot2 = (a: Point2D, b: Point2D) => a.x * b.x + a.y * b.y
+const cross2 = (a: Point2D, b: Point2D) => a.x * b.y - a.y * b.x
+
+/**
+ * An outside corner keeps its own miter when a partition carries one of its
+ * walls on past the corner (two outside walls at an angle, one inside wall in
+ * line with one of them): the outside faces miter to the corner, the partition
+ * stops square at the other outside wall's inside face, and the in-line outside
+ * wall fills the corner on the partition's room side. So each room's own walls
+ * cover its side of the corner, and its floor and ceiling stop at them, where a
+ * three-way miter would notch the corner. Null for any other junction.
+ */
+function outsideCornerIntersections(
+  processedWalls: ProcessedWall[],
+  meetingPoint: Point2D,
+): WallIntersections | null {
+  if (processedWalls.length !== 3 || processedWalls.some((wall) => wall.isPassthrough)) return null
+  const outside = processedWalls.filter((wall) => wall.outside)
+  const inside = processedWalls.find((wall) => !wall.outside)
+  if (outside.length !== 2 || !inside) return null
+  const inLine = outside.find(
+    (wall) =>
+      Math.abs(cross2(wall.dir, inside.dir)) < IN_LINE_SINE && dot2(wall.dir, inside.dir) < 0,
+  )
+  const across = outside.find((wall) => wall !== inLine)
+  if (!(inLine && across) || Math.abs(cross2(inLine.dir, across.dir)) < CORNER_MIN_SINE) {
+    return null
+  }
+
+  const corner = miterAdjacentWalls(outside, meetingPoint)
+  const inLineEnds = corner.get(inLine.wallId)
+  const acrossEnds = corner.get(across.wallId)
+  if (!(inLineEnds?.left && inLineEnds.right && acrossEnds?.left && acrossEnds.right)) return null
+
+  // Of the L's two joints, the one toward the partition is its inside corner.
+  const toward = (point: Point2D) =>
+    dot2({ x: point.x - meetingPoint.x, y: point.y - meetingPoint.y }, inside.dir)
+  // Where a line parallel to the partition, `offset` across it, meets the
+  // across wall's face toward the partition.
+  const face = dot2(inside.dir, across.normal) > 0 ? across.hi : across.lo
+  const rate = dot2(inside.dir, across.normal)
+  const onFace = (offset: number): Point2D => {
+    const origin = {
+      x: meetingPoint.x + inside.normal.x * offset,
+      y: meetingPoint.y + inside.normal.y * offset,
+    }
+    const along = (face - offset * dot2(inside.normal, across.normal)) / rate
+    return { x: origin.x + inside.dir.x * along, y: origin.y + inside.dir.y * along }
+  }
+  // The shared line's point on that face: the in-line wall fills the corner up to it.
+  const heel = onFace(0)
+
+  corner.set(inLine.wallId, {
+    left: inLineEnds.left,
+    right: inLineEnds.right,
+    closingPath:
+      toward(inLineEnds.left) > toward(inLineEnds.right)
+        ? [heel, meetingPoint]
+        : [meetingPoint, heel],
+  })
+  corner.set(
+    across.wallId,
+    toward(acrossEnds.left) > toward(acrossEnds.right)
+      ? { left: heel, right: acrossEnds.right }
+      : { left: acrossEnds.left, right: heel },
+  )
+  const left = onFace(inside.hi)
+  const right = onFace(inside.lo)
+  corner.set(inside.wallId, {
+    left,
+    right,
+    // Square across the partition: closing through the junction would reach
+    // back into the corner.
+    closing: { x: (left.x + right.x) / 2, y: (left.y + right.y) / 2 },
+  })
+  return corner
+}
+
+function calculateJunctionIntersections(
+  junction: Junction,
+  facePadding: number,
+): WallIntersections {
+  const { meetingPoint, connectedWalls } = junction
+  const processedWalls: ProcessedWall[] = []
+
+  for (const { wall, endType } of connectedWalls) {
+    const faces = getWallFaceOffsets(wall)
+    const offsets =
+      facePadding === 0 ? faces : { a: faces.a + facePadding, b: faces.b - facePadding }
+    const halfT = Math.max(offsets.a, -offsets.b)
+
+    if (endType === 'passthrough') {
+      // For passthrough walls (T-junctions), add both directions
+      // This allows walls meeting the middle of this wall to miter against it
+      const v1 = { x: wall.end[0] - wall.start[0], y: wall.end[1] - wall.start[1] }
+      const v2 = { x: -v1.x, y: -v1.y }
+
+      for (const v of [v1, v2]) {
+        const L = Math.sqrt(v.x * v.x + v.y * v.y)
+        if (L < 1e-9) continue
+
+        const nUnit = { x: -v.y / L, y: v.x / L }
+        const a = v === v1 ? offsets.a : -offsets.b
+        const b = v === v1 ? offsets.b : -offsets.a
+        const pA = { x: meetingPoint.x + nUnit.x * a, y: meetingPoint.y + nUnit.y * a }
+        const pB = { x: meetingPoint.x - nUnit.x * -b, y: meetingPoint.y - nUnit.y * -b }
+
+        const edgeA = createLineFromPointAndVector(pA, v)
+        const edgeB = createLineFromPointAndVector(pB, v)
+        const angle = Math.atan2(v.y, v.x)
+
+        processedWalls.push({
+          wallId: wall.id,
+          angle,
+          edgeA,
+          edgeB,
+          isPassthrough: true,
+          halfThickness: halfT,
+          outside: isOutsideWall(wall),
+          dir: { x: v.x / L, y: v.y / L },
+          normal: nUnit,
+          lo: b,
+          hi: a,
+        })
+      }
+    } else {
+      // Normal wall endpoint (start or end)
+      const v = getWallDirectionFromJunction(wall, endType)
+
+      const L = Math.sqrt(v.x * v.x + v.y * v.y)
+      if (L < 1e-9) continue
+
+      const nUnit = { x: -v.y / L, y: v.x / L }
+      const a = endType === 'start' ? offsets.a : -offsets.b
+      const b = endType === 'start' ? offsets.b : -offsets.a
+      const pA = { x: meetingPoint.x + nUnit.x * a, y: meetingPoint.y + nUnit.y * a }
+      const pB = { x: meetingPoint.x - nUnit.x * -b, y: meetingPoint.y - nUnit.y * -b }
+
+      const edgeA = createLineFromPointAndVector(pA, v)
+      const edgeB = createLineFromPointAndVector(pB, v)
+      const angle = Math.atan2(v.y, v.x)
+
+      processedWalls.push({
+        wallId: wall.id,
+        angle,
+        edgeA,
+        edgeB,
+        isPassthrough: false,
+        halfThickness: halfT,
+        outside: isOutsideWall(wall),
+        dir: { x: v.x / L, y: v.y / L },
+        normal: nUnit,
+        lo: b,
+        hi: a,
+      })
+    }
+  }
+
+  // Sort by outgoing angle, then by wall ID so equal-angle walls produce the
+  // same pairing regardless of scene iteration order.
+  processedWalls.sort((a, b) => {
+    const angleOrder = a.angle - b.angle
+    if (angleOrder !== 0) return angleOrder
+    return a.wallId < b.wallId ? -1 : a.wallId > b.wallId ? 1 : 0
+  })
+
+  if (processedWalls.length < 2) return new Map()
+
+  if (!connectedWalls.some(({ wall }) => wall.justification !== undefined)) {
+    const corner = outsideCornerIntersections(processedWalls, meetingPoint)
+    if (corner) return corner
+  }
+
+  const wallIntersections = miterAdjacentWalls(processedWalls, meetingPoint)
+
+  const host = connectedWalls.find(({ endType }) => endType === 'passthrough')
+  if (host) {
+    // A wall T'd into another's body ends square on its face: both edges
+    // already meet the host's near face, and closing through the reference
+    // vertex would add a triangular sliver inside the host.
     for (const entry of connectedWalls) {
       if (entry.endType === 'passthrough') continue
       const edges = wallIntersections.get(entry.wall.id)
-      if (!edges) continue
-      if (host && edges.left && edges.right) {
-        // Both edges already meet the host's near face. Closing through the
-        // reference vertex would add a triangular sliver inside the host.
+      if (edges?.left && edges.right) {
         edges.closing = {
           x: (edges.left.x + edges.right.x) / 2,
           y: (edges.left.y + edges.right.y) / 2,
         }
-      } else if (connectedWalls.length === 2) {
+      }
+    }
+  }
+
+  if (connectedWalls.some(({ wall }) => wall.justification !== undefined)) {
+    for (const entry of connectedWalls) {
+      if (entry.endType === 'passthrough') continue
+      const edges = wallIntersections.get(entry.wall.id)
+      if (!edges || (host && edges.left && edges.right)) continue
+      if (connectedWalls.length === 2) {
         const other = connectedWalls.find((candidate) => candidate !== entry)!
         if (other.endType === 'passthrough') continue
         const bodyLine = (candidate: typeof entry) => {
@@ -538,45 +722,142 @@ export function getWallMiterBoundaryPoints(
  */
 export function getAdjacentWallIds(allWalls: WallNode[], dirtyWallIds: Set<string>): Set<string> {
   const adjacent = new Set<string>()
+  if (dirtyWallIds.size === 0 || allWalls.length === 0) return adjacent
 
-  for (const dirtyId of dirtyWallIds) {
-    const dirtyWall = allWalls.find((w) => w.id === dirtyId)
-    if (!dirtyWall) continue
+  const dirtyWalls: WallNode[] = []
+  for (let i = 0; i < allWalls.length; i++) {
+    const wall = allWalls[i]!
+    if (dirtyWallIds.has(wall.id)) dirtyWalls.push(wall)
+  }
+  if (dirtyWalls.length === 0) return adjacent
 
-    const dirtyStart: Point2D = { x: dirtyWall.start[0], y: dirtyWall.start[1] }
-    const dirtyEnd: Point2D = { x: dirtyWall.end[0], y: dirtyWall.end[1] }
+  // Index dirty endpoints for O(1) corner checks across allWalls.
+  const dirtyEndpointOwners = new Map<string, string | null>()
+  const dirtyPoints: Array<{ pt: Point2D; wallId: string }> = []
+  for (let i = 0; i < dirtyWalls.length; i++) {
+    const dw = dirtyWalls[i]!
+    const startPt: Point2D = { x: dw.start[0], y: dw.start[1] }
+    const endPt: Point2D = { x: dw.end[0], y: dw.end[1] }
+    const startKey = pointToKey(startPt)
+    const endKey = pointToKey(endPt)
+    dirtyEndpointOwners.set(
+      startKey,
+      dirtyEndpointOwners.has(startKey) && dirtyEndpointOwners.get(startKey) !== dw.id
+        ? null
+        : dw.id,
+    )
+    dirtyEndpointOwners.set(
+      endKey,
+      dirtyEndpointOwners.has(endKey) && dirtyEndpointOwners.get(endKey) !== dw.id ? null : dw.id,
+    )
+    dirtyPoints.push({ pt: startPt, wallId: dw.id }, { pt: endPt, wallId: dw.id })
+  }
 
-    for (const wall of allWalls) {
-      if (wall.id === dirtyId) continue
-
-      const wallStart: Point2D = { x: wall.start[0], y: wall.start[1] }
-      const wallEnd: Point2D = { x: wall.end[0], y: wall.end[1] }
-
-      // Check corner connections (endpoints meeting)
-      const startKey = pointToKey(wallStart)
-      const endKey = pointToKey(wallEnd)
-      const dirtyStartKey = pointToKey(dirtyStart)
-      const dirtyEndKey = pointToKey(dirtyEnd)
-
-      if (
-        startKey === dirtyStartKey ||
-        startKey === dirtyEndKey ||
-        endKey === dirtyStartKey ||
-        endKey === dirtyEndKey
-      ) {
+  const useGrid = dirtyWalls.length > 4 && allWalls.length > 32
+  if (useGrid) {
+    // 1. Corner connections (endpoints meeting) in O(N).
+    for (let i = 0; i < allWalls.length; i++) {
+      const wall = allWalls[i]!
+      const sk = pointToKey({ x: wall.start[0], y: wall.start[1] })
+      const ownerS = dirtyEndpointOwners.get(sk)
+      if (ownerS !== undefined && (ownerS === null || ownerS !== wall.id)) {
         adjacent.add(wall.id)
         continue
       }
-
-      // Check T-junction connections (dirty wall endpoint on other wall's segment)
-      if (pointOnWallSegment(dirtyStart, wall) || pointOnWallSegment(dirtyEnd, wall)) {
+      const ek = pointToKey({ x: wall.end[0], y: wall.end[1] })
+      const ownerE = dirtyEndpointOwners.get(ek)
+      if (ownerE !== undefined && (ownerE === null || ownerE !== wall.id)) {
         adjacent.add(wall.id)
-        continue
       }
+    }
 
-      // Check reverse T-junction (other wall endpoint on dirty wall's segment)
-      if (pointOnWallSegment(wallStart, dirtyWall) || pointOnWallSegment(wallEnd, dirtyWall)) {
+    // 2. Forward T-junctions (dirty endpoint on other wall's segment) via spatial grid.
+    const { grid: allGrid, oversized: allOversized } = buildJunctionGrid(allWalls)
+    for (let i = 0; i < dirtyPoints.length; i++) {
+      const { pt, wallId } = dirtyPoints[i]!
+      const cell = allGrid.get(cellKey(pt.x, pt.y))
+      for (let b = 0; b < 2; b++) {
+        const bucket = b === 0 ? cell : allOversized
+        if (!bucket) continue
+        for (let j = 0; j < bucket.length; j++) {
+          const wall = bucket[j]!
+          if (wall.id === wallId || adjacent.has(wall.id)) continue
+          if (pointOnWallSegment(pt, wall)) adjacent.add(wall.id)
+        }
+      }
+    }
+
+    // 3. Reverse T-junctions (other wall's endpoint on dirty wall's segment) via dirty grid.
+    const { grid: dirtyGrid, oversized: dirtyOversized } = buildJunctionGrid(dirtyWalls)
+    const probe: Point2D = { x: 0, y: 0 }
+    for (let i = 0; i < allWalls.length; i++) {
+      const wall = allWalls[i]!
+      if (adjacent.has(wall.id)) continue
+      for (let endIdx = 0; endIdx < 2; endIdx++) {
+        probe.x = endIdx === 0 ? wall.start[0] : wall.end[0]
+        probe.y = endIdx === 0 ? wall.start[1] : wall.end[1]
+        const cell = dirtyGrid.get(cellKey(probe.x, probe.y))
+        let found = false
+        for (let b = 0; b < 2 && !found; b++) {
+          const bucket = b === 0 ? cell : dirtyOversized
+          if (!bucket) continue
+          for (let j = 0; j < bucket.length; j++) {
+            const dw = bucket[j]!
+            if (dw.id === wall.id) continue
+            if (pointOnWallSegment(probe, dw)) {
+              adjacent.add(wall.id)
+              found = true
+              break
+            }
+          }
+        }
+        if (found) break
+      }
+    }
+
+    return adjacent
+  }
+
+  // Small dirty set (typical single-wall drag / edit): single pass over allWalls with O(1)
+  // corner lookup and fast AABB-rejected segment checks.
+  const startPt: Point2D = { x: 0, y: 0 }
+  const endPt: Point2D = { x: 0, y: 0 }
+  for (let i = 0; i < allWalls.length; i++) {
+    const wall = allWalls[i]!
+    startPt.x = wall.start[0]
+    startPt.y = wall.start[1]
+    endPt.x = wall.end[0]
+    endPt.y = wall.end[1]
+
+    const ownerS = dirtyEndpointOwners.get(pointToKey(startPt))
+    if (ownerS !== undefined && (ownerS === null || ownerS !== wall.id)) {
+      adjacent.add(wall.id)
+      continue
+    }
+    const ownerE = dirtyEndpointOwners.get(pointToKey(endPt))
+    if (ownerE !== undefined && (ownerE === null || ownerE !== wall.id)) {
+      adjacent.add(wall.id)
+      continue
+    }
+
+    let matched = false
+    for (let j = 0; j < dirtyPoints.length; j++) {
+      const { pt, wallId } = dirtyPoints[j]!
+      if (wallId === wall.id) continue
+      if (pointOnWallSegment(pt, wall)) {
         adjacent.add(wall.id)
+        matched = true
+        break
+      }
+    }
+    if (matched) continue
+
+    for (let j = 0; j < dirtyWalls.length; j++) {
+      const dw = dirtyWalls[j]!
+      if (dw.id === wall.id) continue
+      if (pointOnWallSegment(startPt, dw) || pointOnWallSegment(endPt, dw)) {
+        adjacent.add(wall.id)
+        break
       }
     }
   }

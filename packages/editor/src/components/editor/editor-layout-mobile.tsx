@@ -2,6 +2,7 @@
 
 import { getSceneTheme, useViewer } from '@pascal-app/viewer'
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useShownSidebarPanel } from '../../lib/sidebar-panel'
 import useEditor from '../../store/use-editor'
 import { MobileTabBar } from '../ui/sidebar/mobile-tab-bar'
 import type { SidebarTab } from '../ui/sidebar/tab-bar'
@@ -58,7 +59,7 @@ export function EditorLayoutMobile({
 }: EditorLayoutMobileProps) {
   const hasScene = useSceneSpan() !== null
   const isCaptureMode = useEditor((s) => s.isCaptureMode)
-  const activePanel = useEditor((s) => s.activeSidebarPanel)
+  const activePanel = useShownSidebarPanel(sidebarTabs)
   const setActivePanel = useEditor((s) => s.setActiveSidebarPanel)
   const panelSheetHeight = useEditor((s) => s.mobilePanelSheetHeight)
   const isDark = useViewer((s) => getSceneTheme(s.sceneTheme).appearance === 'dark')
@@ -74,30 +75,23 @@ export function EditorLayoutMobile({
   const [committedSheetH, setCommittedSheetH] = useState(0)
 
   const currentTab = sidebarTabs.find((t) => t.id === activePanel)
-
-  // Keep active panel valid
-  useEffect(() => {
-    if (sidebarTabs.length > 0 && !sidebarTabs.some((t) => t.id === activePanel)) {
-      setActivePanel(sidebarTabs[0]!.id)
-    }
-  }, [sidebarTabs, activePanel, setActivePanel])
+  // Entries another one stands for (each plugin, under Plugins) stay out of the tab bar; their
+  // panels still open, from that entry's panel, and keep it lit.
+  const barTabs = sidebarTabs.filter((t) => !t.menuParent)
+  const barActiveTab = currentTab?.menuParent ?? activePanel
 
   // Sync the editor mode with the active tab:
   // - Entering Chat always drops to Select (chat is a composing context).
-  // - Entering Items arms the item tool (matches the desktop F shortcut,
-  //   which itself opens the Items panel).
   // - Leaving Items with the item tool still armed exits the build mode.
+  // Arming the item tool on entering Items belongs to the tap (`handleTabPress`):
+  // a tab restored on load opens in select mode.
   useEffect(() => {
     const { armToolMode, mode, tool } = useEditor.getState()
     if (activePanel === 'ai' && mode === 'build') {
       armToolMode({ mode: 'select' })
       return
     }
-    if (activePanel === 'items') {
-      if (mode !== 'build') armToolMode({ mode: 'build', tool: 'item' })
-      return
-    }
-    if (mode === 'build' && tool === 'item') {
+    if (activePanel !== 'items' && mode === 'build' && tool === 'item') {
       armToolMode({ mode: 'select' })
     }
   }, [activePanel])
@@ -159,6 +153,10 @@ export function EditorLayoutMobile({
       const defaultPx = getDefaultSnap(tab) * middleH
       if (id !== activePanel) {
         setActivePanel(id)
+        // Tapping Items arms the item tool, as F does on desktop.
+        if (id === 'items' && useEditor.getState().mode !== 'build') {
+          useEditor.getState().armToolMode({ mode: 'build', tool: 'item' })
+        }
         sheetRef.current?.snapTo(defaultPx)
         return
       }
@@ -220,7 +218,7 @@ export function EditorLayoutMobile({
   }, [panelSheetHeight, committedSheetH])
 
   return (
-    <div className="dark flex h-full w-full flex-col bg-sidebar text-foreground">
+    <div className="flex h-full w-full flex-col bg-sidebar text-foreground">
       {navbarSlot}
 
       <div
@@ -230,13 +228,13 @@ export function EditorLayoutMobile({
       >
         {/* Viewer column: sized by committed sheet height */}
         <div className="absolute inset-x-0 top-0 overflow-hidden" style={{ height: viewerHeight }}>
-          <div className="relative h-full w-full">
+          <div className="relative h-full w-full" data-pascal-editor-stage>
             {(viewBar || viewerToolbarLeft || viewerToolbarRight) && !isCaptureMode && (
               <div className="pointer-events-none absolute top-3 right-3 left-3 z-20 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   {viewBar && (
                     <div data-view-bar={0}>
-                      <ViewTabs className="shadow-elevation-4" pane={0} />
+                      <ViewTabs pane={0} />
                     </div>
                   )}
                   <div className="pointer-events-auto flex items-center gap-2">
@@ -280,7 +278,7 @@ export function EditorLayoutMobile({
       </div>
 
       {!isCaptureMode && sidebarTabs.length > 0 && (
-        <MobileTabBar activeTab={activePanel} onTabPress={handleTabPress} tabs={sidebarTabs} />
+        <MobileTabBar activeTab={barActiveTab} onTabPress={handleTabPress} tabs={barTabs} />
       )}
     </div>
   )

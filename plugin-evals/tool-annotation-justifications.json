@@ -20,6 +20,19 @@
       }
     },
     {
+      "name": "add_corner_window",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "It is not read-only because it adds two joined window nodes on the walls meeting at a corner of the connected Pascal scene.",
+        "destructiveHint": "Its intended operation adds new modeled state without deleting or replacing existing Pascal scene or project state.",
+        "openWorldHint": "It operates on the connected Pascal scene without accessing the public internet."
+      }
+    },
+    {
       "name": "add_door",
       "annotations": {
         "readOnlyHint": false,
@@ -30,6 +43,32 @@
         "readOnlyHint": "It is not read-only because adds a door node to an existing wall in the connected Pascal scene.",
         "destructiveHint": "Its intended operation adds new modeled state without deleting or replacing existing Pascal scene or project state.",
         "openWorldHint": "It operates on the connected Pascal scene, project, and configured catalog data without accessing the public internet."
+      }
+    },
+    {
+      "name": "add_fence",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "It is not read-only because it adds fence nodes along points on a level of the connected Pascal scene.",
+        "destructiveHint": "Its intended operation adds new modeled state without deleting or replacing existing Pascal scene or project state.",
+        "openWorldHint": "It operates on the connected Pascal scene without accessing the public internet."
+      }
+    },
+    {
+      "name": "add_hedge",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "It is not read-only because it adds a hedge to a Site, or changes the fields given of an existing one, in the connected Pascal scene.",
+        "destructiveHint": "Changing a hedge replaces its line, height, width, openings, seed or looks; undo restores them. Nothing else in the scene is edited.",
+        "openWorldHint": "It operates on the connected Pascal scene without accessing the public internet."
       }
     },
     {
@@ -56,6 +95,71 @@
         "readOnlyHint": "It is not read-only because it creates an object from a three.js module in the connected Pascal scene, or rebuilds an existing one.",
         "destructiveHint": "Given an existing object's nodeId it replaces that object's geometry and script, so earlier authored state is overwritten (undo restores it).",
         "openWorldHint": "It runs the supplied module in the Pascal server's script host and stores the result with the scene, without accessing the public internet."
+      }
+    },
+    {
+      "name": "add_planting",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Adds one planting bed to the Site or changes an existing bed in the connected scene.",
+        "destructiveHint": "Changing a bed replaces its supplied outline, species, layout or appearance fields; undo restores the prior state.",
+        "openWorldHint": "It operates on the connected Pascal scene without accessing the public internet."
+      }
+    },
+    {
+      "name": "add_rock",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Adds a rock to a Site, or changes the fields given of an existing one, in the connected Pascal scene.",
+        "destructiveHint": "Changing a rock replaces its outline, height, seed or looks; undo restores them. Floors it passes through derive their holes and are not edited.",
+        "openWorldHint": "It operates on the connected Pascal scene and its persisted terrain without accessing the public internet."
+      }
+    },
+    {
+      "name": "add_site_surface",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Adds one level-owned driveway, path or patio slab, or one Site-owned procedural lawn, in the connected Pascal scene.",
+        "destructiveHint": "Adds one slab or lawn without replacing or deleting existing scene nodes, including legacy lawn slabs and plugin ground cover.",
+        "openWorldHint": "Uses only the connected scene without network access."
+      }
+    },
+    {
+      "name": "add_steps",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Adds one short outside flight of steps to a level of the connected Pascal scene.",
+        "destructiveHint": "Adds one stair and its segment without replacing or deleting existing scene nodes.",
+        "openWorldHint": "Uses only the connected scene without network access."
+      }
+    },
+    {
+      "name": "add_tree",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Creates one to forty procedural tree nodes on the Site in the connected Pascal scene.",
+        "destructiveHint": "Adds trees without replacing or deleting existing nodes; all refusals precede writes and undo removes the trees together.",
+        "openWorldHint": "Reads only the connected scene, its Site ground and building footprints without accessing the public internet."
       }
     },
     {
@@ -121,6 +225,19 @@
         "readOnlyHint": "It is not read-only because applies arbitrary scene patch operations that can update or remove existing Pascal nodes.",
         "destructiveHint": "A patch can update or delete existing nodes, so user-authored scene state can be overwritten or removed.",
         "openWorldHint": "It operates on the connected Pascal scene or project service without accessing the public internet."
+      }
+    },
+    {
+      "name": "author_scene",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Writes the whole conversion: levels, walls, openings, rooms, slabs, columns, items and lights replace what the scene held.",
+        "destructiveHint": "Replaces the scene's levels with the payload's; with replace it writes over a previous conversion.",
+        "openWorldHint": "Everything it touches is the scene and the project's own artifact store."
       }
     },
     {
@@ -209,7 +326,7 @@
         "openWorldHint": false
       },
       "justifications": {
-        "readOnlyHint": "It is not read-only because adds a roof node to the connected Pascal scene.",
+        "readOnlyHint": "It is not read-only because it adds a roof, and the building's roof level when it has none, to the connected Pascal scene.",
         "destructiveHint": "Its intended operation adds new modeled state without deleting or replacing existing Pascal scene or project state.",
         "openWorldHint": "It operates on the connected Pascal scene, project, and configured catalog data without accessing the public internet."
       }
@@ -293,6 +410,19 @@
       }
     },
     {
+      "name": "delete_project_file",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Removes a file from the project catalog and from Studio.",
+        "destructiveHint": "Deletion removes the file from the catalog.",
+        "openWorldHint": "Confined to the files of a project in the connected workspace."
+      }
+    },
+    {
       "name": "delete_scene",
       "annotations": {
         "readOnlyHint": false,
@@ -319,16 +449,16 @@
       }
     },
     {
-      "name": "describe_node",
+      "name": "design_brief",
       "annotations": {
-        "readOnlyHint": true,
+        "readOnlyHint": false,
         "destructiveHint": false,
         "openWorldHint": false
       },
       "justifications": {
-        "readOnlyHint": "It reads and summarizes one node from the connected Pascal scene without changing scene or project state.",
-        "destructiveHint": "It does not create, update, replace, delete, load, or save Pascal scene or project state.",
-        "openWorldHint": "It operates only on data supplied by or already available inside the connected Pascal service and does not access the public internet."
+        "readOnlyHint": "It is not read-only because it records the request's design brief in the agent's session record, which decides which furnishing tools run.",
+        "destructiveHint": "It only adds a brief to the session record, replacing the previous brief; it changes no scene content and removes nothing from the project.",
+        "openWorldHint": "It operates only on the connected Pascal session and does not access the public internet."
       }
     },
     {
@@ -355,6 +485,19 @@
         "readOnlyHint": "It is not read-only because creates a new level by copying an existing level and its contents.",
         "destructiveHint": "Its intended operation adds new modeled state without deleting or replacing existing Pascal scene or project state.",
         "openWorldHint": "It operates on the connected Pascal scene, project, and configured catalog data without accessing the public internet."
+      }
+    },
+    {
+      "name": "duplicate_node",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "It is not read-only because it creates copies of existing nodes and everything under them.",
+        "destructiveHint": "Its intended operation adds new modeled state without deleting or replacing existing Pascal scene or project state.",
+        "openWorldHint": "It operates on the connected Pascal scene or project service without accessing the public internet."
       }
     },
     {
@@ -423,19 +566,6 @@
       }
     },
     {
-      "name": "find_nodes",
-      "annotations": {
-        "readOnlyHint": true,
-        "destructiveHint": false,
-        "openWorldHint": false
-      },
-      "justifications": {
-        "readOnlyHint": "It searches nodes already present in the connected Pascal scene without changing scene or project state.",
-        "destructiveHint": "It does not create, update, replace, delete, load, or save Pascal scene or project state.",
-        "openWorldHint": "It operates only on data supplied by or already available inside the connected Pascal service and does not access the public internet."
-      }
-    },
-    {
       "name": "fit_stair",
       "annotations": {
         "readOnlyHint": false,
@@ -459,6 +589,19 @@
         "readOnlyHint": "It is not read-only because adds generated furniture placements to a room in the connected Pascal scene.",
         "destructiveHint": "Its intended operation adds new modeled state without deleting or replacing existing Pascal scene or project state.",
         "openWorldHint": "It operates on the connected Pascal scene, project, and configured catalog data without accessing the public internet."
+      }
+    },
+    {
+      "name": "generate_studio_media",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": true
+      },
+      "justifications": {
+        "readOnlyHint": "Submits a rendering job that persists media in the project's Studio gallery and charges Pascal credits.",
+        "destructiveHint": "Spending credits is an irreversible transaction; a call without a quote token only returns a quote.",
+        "openWorldHint": "Sends the prompt and project sources to the selected media model, which may be a third-party provider."
       }
     },
     {
@@ -501,6 +644,32 @@
       }
     },
     {
+      "name": "get_project_assets",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Lists the project's file catalog without changing it.",
+        "destructiveHint": "A read-only listing has no destructive effect.",
+        "openWorldHint": "Confined to the files of a project in the connected workspace."
+      }
+    },
+    {
+      "name": "get_project_file",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Returns one project file and its download URL without changing it.",
+        "destructiveHint": "A read-only lookup has no destructive effect.",
+        "openWorldHint": "Confined to the files of a project in the connected workspace and requires workspace membership."
+      }
+    },
+    {
       "name": "get_project_status",
       "annotations": {
         "readOnlyHint": false,
@@ -527,6 +696,32 @@
       }
     },
     {
+      "name": "get_site",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "It reads the site a building stands on, its lot, setbacks and footprint, from the connected Pascal scene without changing it.",
+        "destructiveHint": "It does not create, update, replace, delete, load, or save Pascal scene or project state.",
+        "openWorldHint": "It operates only on data supplied by or already available inside the connected Pascal service and does not access the public internet."
+      }
+    },
+    {
+      "name": "get_site_pull",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": true
+      },
+      "justifications": {
+        "readOnlyHint": "Reading a retained operation may reconcile an interrupted run and its refund, which changes hosted state.",
+        "destructiveHint": "Reconciliation only completes or refunds an existing operation; it starts no new charge and edits no scene.",
+        "openWorldHint": "Returns site context sourced from public external data sources."
+      }
+    },
+    {
       "name": "get_source",
       "annotations": {
         "readOnlyHint": true,
@@ -537,6 +732,19 @@
         "readOnlyHint": "It only reads the script stored for an object built with add_object, with its params.",
         "destructiveHint": "It changes nothing; it returns the module text and param values.",
         "openWorldHint": "It reads from the connected Pascal service's artifact store without accessing the public internet."
+      }
+    },
+    {
+      "name": "get_studio_generation",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": true
+      },
+      "justifications": {
+        "readOnlyHint": "Reading a job may reconcile an interrupted generation and its refund, which changes hosted state.",
+        "destructiveHint": "Reconciliation only completes or refunds an existing job; it starts no new charge and edits no scene.",
+        "openWorldHint": "Reports on media produced by the selected media model, which may be a third-party provider."
       }
     },
     {
@@ -589,6 +797,19 @@
         "readOnlyHint": "It lists levels already present in the connected Pascal scene without changing scene or project state.",
         "destructiveHint": "It does not create, update, replace, delete, load, or save Pascal scene or project state.",
         "openWorldHint": "It operates only on data supplied by or already available inside the connected Pascal service and does not access the public internet."
+      }
+    },
+    {
+      "name": "list_pascal_services",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Lists the hosted services, prices, and media models available to the project without changing anything.",
+        "destructiveHint": "A read-only catalog lookup has no destructive effect.",
+        "openWorldHint": "Reads Pascal's own service catalog for the connected project rather than arbitrary external destinations."
       }
     },
     {
@@ -683,6 +904,19 @@
       }
     },
     {
+      "name": "merge_windows",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "It is not read-only because it joins two existing window nodes into one corner window or one wide window in the connected Pascal scene.",
+        "destructiveHint": "Merging two windows on one wall removes one of them and widens the other; on a corner it moves both to the corner.",
+        "openWorldHint": "It operates on the connected Pascal scene without accessing the public internet."
+      }
+    },
+    {
       "name": "merge_zones",
       "annotations": {
         "readOnlyHint": false,
@@ -693,6 +927,32 @@
         "readOnlyHint": "Updates room intent and reconciles construction in the connected scene.",
         "destructiveHint": "Can replace room intent or boundaries and retire derived construction.",
         "openWorldHint": "Uses only the connected scene; no public internet access."
+      }
+    },
+    {
+      "name": "move_node",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "It is not read-only because it moves an existing node to a new seat on its host.",
+        "destructiveHint": "The operation overwrites the existing node's position and can displace hosted construction that rides with it.",
+        "openWorldHint": "It operates on the connected Pascal scene or project service without accessing the public internet."
+      }
+    },
+    {
+      "name": "move_roofs_to_roof_level",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "It is not read-only because it moves a storey's roofs onto the building's roof level, or the storey above, in the connected Pascal scene.",
+        "destructiveHint": "It changes the level that holds existing roof nodes and their heights there, and can declare an existing empty level the roof level.",
+        "openWorldHint": "It operates on the connected Pascal scene without accessing the public internet."
       }
     },
     {
@@ -709,6 +969,19 @@
       }
     },
     {
+      "name": "paint",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "It is not read-only because it writes finishes onto walls, slabs, ceilings, openings and roofs of the connected Pascal scene, and may add a scene material.",
+        "destructiveHint": "It replaces the finish a surface had, and erase removes a surface's own finish.",
+        "openWorldHint": "It operates on the connected Pascal scene and its material library without accessing the public internet."
+      }
+    },
+    {
       "name": "photo_to_scene",
       "annotations": {
         "readOnlyHint": false,
@@ -719,6 +992,19 @@
         "readOnlyHint": "It is not read-only because uses image analysis to generate and persist a new active Pascal scene, replacing prior active scene state.",
         "destructiveHint": "It replaces active scene state and persists generated geometry, so existing user state can be overwritten.",
         "openWorldHint": "It may send the supplied photo to an externally hosted vision model or provider before generating the scene."
+      }
+    },
+    {
+      "name": "place_building",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "It moves a building node on its site in the connected scene.",
+        "destructiveHint": "It replaces the building's stored position and rotation, in one undoable edit; what stands on its levels moves with it.",
+        "openWorldHint": "It operates on the connected scene and its configured live persistence transport without accessing the public internet."
       }
     },
     {
@@ -735,6 +1021,19 @@
       }
     },
     {
+      "name": "place_in_room",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "It is not read-only because it adds one item from the item catalog to a room in the connected Pascal scene.",
+        "destructiveHint": "Its intended operation adds one new item and does not delete or replace existing Pascal scene or project state.",
+        "openWorldHint": "It operates on the connected Pascal scene, project, and configured catalog data without accessing the public internet."
+      }
+    },
+    {
       "name": "place_items",
       "annotations": {
         "readOnlyHint": false,
@@ -745,6 +1044,19 @@
         "readOnlyHint": "It is not read-only because it adds catalog items to the floor of a level in the connected Pascal scene.",
         "destructiveHint": "Its intended operation adds new modeled state without deleting or replacing existing Pascal scene or project state.",
         "openWorldHint": "It operates on the connected Pascal scene and the host's configured item catalog without accessing the public internet."
+      }
+    },
+    {
+      "name": "pull_site_data",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": true
+      },
+      "justifications": {
+        "readOnlyHint": "Starts a retained site-context operation and charges the project's Pascal credits.",
+        "destructiveHint": "Spending credits is an irreversible transaction, even though the operation does not edit the scene.",
+        "openWorldHint": "Retrieves parcel, terrain, flood, wetlands, and other site context from public external data sources."
       }
     },
     {
@@ -787,6 +1099,19 @@
       }
     },
     {
+      "name": "rename_project_file",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Renames a file in the project catalog and in Studio.",
+        "destructiveHint": "Overwrites the file's existing name.",
+        "openWorldHint": "Confined to the files of a project in the connected workspace."
+      }
+    },
+    {
       "name": "rename_scene",
       "annotations": {
         "readOnlyHint": false,
@@ -800,6 +1125,19 @@
       }
     },
     {
+      "name": "review_openings",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "It calculates proposed dimensions and reports conflicts using doors, windows and their hosts in the current scene.",
+        "destructiveHint": "The review leaves the scene unchanged and cannot approve or apply an edit.",
+        "openWorldHint": "All checks use the connected scene and supplied dimensions without accessing the public internet."
+      }
+    },
+    {
       "name": "rotate_zone",
       "annotations": {
         "readOnlyHint": false,
@@ -810,6 +1148,19 @@
         "readOnlyHint": "Rotates room intent, boundaries and contents and reconciles the resulting rooms.",
         "destructiveHint": "May split or merge existing walls and rooms and rehost openings at the destination.",
         "openWorldHint": "Operates only on nodes in the active Pascal scene without external services."
+      }
+    },
+    {
+      "name": "run_batch",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "It is not read-only because it runs scene tools that create, change and delete nodes, applied as one step.",
+        "destructiveHint": "Its calls can delete nodes (delete_node), with their descendants.",
+        "openWorldHint": "It operates on the connected Pascal scene without accessing the public internet."
       }
     },
     {
@@ -839,6 +1190,45 @@
       }
     },
     {
+      "name": "search_materials",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "It searches the Pascal material library without painting anything or changing a scene.",
+        "destructiveHint": "It does not create, update, replace, delete, load, or save Pascal scene or project state.",
+        "openWorldHint": "It reads only the material library built into Pascal and does not access the public internet."
+      }
+    },
+    {
+      "name": "set_checkpoint",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "It is not read-only because it records a named checkpoint of the connected Pascal scene in the agent's session record.",
+        "destructiveHint": "It only adds a checkpoint to the session record; it changes no scene content and removes or replaces nothing but a checkpoint of the same name.",
+        "openWorldHint": "It operates only on the connected Pascal scene and does not access the public internet."
+      }
+    },
+    {
+      "name": "set_finish_script",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "It is not read-only because it builds a finish from a three.js module onto rooms' walls and floors, wall faces and slabs of the connected Pascal scene, and stores its artifacts.",
+        "destructiveHint": "It replaces the finish script a surface had, and remove takes it off.",
+        "openWorldHint": "It operates on the connected Pascal scene and its own geometry sandbox without accessing the public internet."
+      }
+    },
+    {
       "name": "set_floor_foundation",
       "annotations": {
         "readOnlyHint": false,
@@ -849,6 +1239,19 @@
         "readOnlyHint": "Updates base plate construction intent and translates its room floor elevations.",
         "destructiveHint": "Preserves authored rooms, boundaries and contents while changing floor and foundation settings.",
         "openWorldHint": "Operates only on the connected scene."
+      }
+    },
+    {
+      "name": "set_ground_level",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "It is not read-only because it names the building's ground level and changes the building's height and the floor indexes of its levels in the connected Pascal scene.",
+        "destructiveHint": "It moves the building in height and renumbers the floor indexes of its levels, replacing their prior values.",
+        "openWorldHint": "It operates on the connected Pascal scene without accessing the public internet."
       }
     },
     {
@@ -875,6 +1278,19 @@
         "readOnlyHint": "It is not read-only because it rewrites the member zone list of an existing unit in the connected Pascal scene.",
         "destructiveHint": "It replaces the unit's whole member list, so a wrong call can drop zones from the unit; it never deletes zones or other modeled state.",
         "openWorldHint": "It operates on the connected Pascal scene, project, and configured catalog data without accessing the public internet."
+      }
+    },
+    {
+      "name": "set_wall_type",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "It writes wall assemblies and thicknesses in the connected Pascal scene.",
+        "destructiveHint": "It replaces existing assembly intent; undo restores it.",
+        "openWorldHint": "It operates on the connected Pascal scene without accessing the public internet."
       }
     },
     {
@@ -917,6 +1333,19 @@
       }
     },
     {
+      "name": "upload_project_file",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Uploads a file into the project's file catalog.",
+        "destructiveHint": "Adds a new catalog entry without overwriting or removing existing files.",
+        "openWorldHint": "Writes only to the file catalog of a project in the connected workspace."
+      }
+    },
+    {
       "name": "validate_design",
       "annotations": {
         "readOnlyHint": true,
@@ -930,19 +1359,6 @@
       }
     },
     {
-      "name": "validate_scene",
-      "annotations": {
-        "readOnlyHint": true,
-        "destructiveHint": false,
-        "openWorldHint": false
-      },
-      "justifications": {
-        "readOnlyHint": "It checks the connected Pascal scene for schema and graph problems without repairing or changing it.",
-        "destructiveHint": "It does not create, update, replace, delete, load, or save Pascal scene or project state.",
-        "openWorldHint": "It operates only on data supplied by or already available inside the connected Pascal service and does not access the public internet."
-      }
-    },
-    {
       "name": "verify_scene",
       "annotations": {
         "readOnlyHint": true,
@@ -953,6 +1369,19 @@
         "readOnlyHint": "It computes verification results for the connected Pascal scene without repairing or changing it.",
         "destructiveHint": "It does not create, update, replace, delete, load, or save Pascal scene or project state.",
         "openWorldHint": "It operates only on data supplied by or already available inside the connected Pascal service and does not access the public internet."
+      }
+    },
+    {
+      "name": "view_assets",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "It returns pictures and surface names of Pascal catalog items without placing an item or changing a scene.",
+        "destructiveHint": "It does not create, update, replace, delete, load, or save Pascal scene or project state.",
+        "openWorldHint": "It reads only the thumbnails and models of the connected Pascal service's own item library and does not access the public internet."
       }
     },
     {

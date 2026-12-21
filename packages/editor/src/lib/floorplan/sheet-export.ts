@@ -30,12 +30,20 @@ import type {
   FloorplanGeometry,
   LiveNodeOverrides,
 } from '@pascal-app/core'
-import { nodeRegistry, resolveBuildingForLevel } from '@pascal-app/core'
+import {
+  type FloorplanMetricNotation,
+  floorplanLevelContext,
+  floorplanLevelNodes,
+  nodeRegistry,
+  resolveBuildingForLevel,
+} from '@pascal-app/core'
 import {
   buildContext,
+  collectDirectFloorplanScopeNodes,
   collectFloorplanLinkedLevelNodes,
   floorplanLayerRank,
   getFloorplanLevelData,
+  isFloorplanHierarchyVisible,
   isFloorplanNodeVisible,
   splitFloorplanOverlay,
 } from '../../components/editor-2d/renderers/floorplan-registry-layer'
@@ -52,14 +60,12 @@ import {
   resolveFloorplanExportRotationDeg,
   resolveFloorplanExportViewState,
 } from './floorplan-export'
-import type { FloorplanMetricNotation } from './floorplan-extension'
 import { createFloorplanPdfDocument } from './floorplan-pdfkit-document'
 import { renderFloorplanGeometryToPdfKit } from './floorplan-pdfkit-renderer'
 
 /** PDF user-space units per inch. */
 export const POINTS_PER_INCH = 72
 
-export type { FloorplanSchedule } from './floorplan-extension'
 /**
  * The schedules the kinds on a level contribute
  * (`def.extensions['pascal:editor/floorplan'].schedule`). Re-exported here so
@@ -125,10 +131,8 @@ export function collectSheetGeometry(options: SheetGeometryOptions): SheetGeomet
       const drawingNode = resolveNodeForDrawingType(node, nodes, drawingType)
       if (drawingNode) entries.push({ id, node: drawingNode })
     }
-    const childIds = (node as { children?: AnyNodeId[] }).children
-    if (Array.isArray(childIds)) for (const cid of childIds) visit(cid)
   }
-  visit(levelId)
+  for (const node of floorplanLevelNodes(nodes, levelId)) visit(node.id)
 
   const activeLevelNode = nodes[levelId]
   if (activeLevelNode) {
@@ -139,6 +143,23 @@ export function collectSheetGeometry(options: SheetGeometryOptions): SheetGeomet
       if (drawingNode) {
         entries.push({ id: linked.id, node: drawingNode, parentOverride: activeLevelNode })
       }
+    }
+  }
+
+  const buildingId = resolveBuildingForLevel(levelId, nodes)
+  const building = buildingId ? nodes[buildingId] : undefined
+  if (activeLevelNode && building?.type === 'building') {
+    const collectedIds = new Set(entries.map((entry) => entry.id))
+    for (const node of collectDirectFloorplanScopeNodes(nodes, building, 'building')) {
+      if (
+        collectedIds.has(node.id) ||
+        !keep(node) ||
+        !isFloorplanHierarchyVisible(node, nodes, noLiveOverrides, building.id)
+      )
+        continue
+      const drawingNode = resolveNodeForDrawingType(node, nodes, drawingType)
+      if (drawingNode)
+        entries.push({ id: node.id, node: drawingNode, parentOverride: activeLevelNode })
     }
   }
 
@@ -155,6 +176,7 @@ export function collectSheetGeometry(options: SheetGeometryOptions): SheetGeomet
       noLiveOverrides,
       levelNodeIdsByType,
       levelDataCache,
+      levelId,
     )
     const viewState = {
       ...resolveFloorplanExportViewState(
@@ -172,7 +194,7 @@ export function collectSheetGeometry(options: SheetGeometryOptions): SheetGeomet
     }
     const baseContext = buildContext(node, nodes, viewState, levelData)
     const ctx = parentOverride ? { ...baseContext, parent: parentOverride } : baseContext
-    const geometry = builder(node, ctx)
+    const geometry = builder(node, floorplanLevelContext(ctx, node, nodes, levelId))
     if (!geometry) continue
     const visible = filterFloorplanAnnotationGeometry(geometry, annotationVisibility)
     if (!visible) continue
@@ -316,3 +338,5 @@ async function drawPlate(
     },
   )
 }
+
+export type { FloorplanSchedule } from '@pascal-app/core'

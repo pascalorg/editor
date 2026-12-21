@@ -1,15 +1,16 @@
 import {
+  type AnyNode,
   type FloorplanGeometry,
   type FloorplanPoint,
+  floorplanGeometryMetadata,
   type GeometryContext,
   type Point2D,
+  readFloorplanContext,
   resolveStairArcDimensions,
   resolveStairTotalRise,
   resolveStairWinder,
   type StairNode,
-  useScene,
 } from '@pascal-app/core'
-import { floorplanGeometryMetadata, readFloorplanContext } from '@pascal-app/editor'
 import {
   type ConstructionLengthProfile,
   type ConstructionMetricNotation,
@@ -96,7 +97,7 @@ export function buildStairDocumentation(
   const stroke = ctx.viewState?.palette.measurementStroke ?? '#334155'
   return stair.stairType === 'straight'
     ? buildStraightDocumentation(stair, entry, direction, unit, profile, metricNotation, stroke)
-    : buildCurvedDocumentation(stair, direction, unit, profile, metricNotation, stroke)
+    : buildCurvedDocumentation(stair, ctx, direction, unit, profile, metricNotation, stroke)
 }
 
 function buildStraightDocumentation(
@@ -183,6 +184,7 @@ function buildStraightDocumentation(
 
 function buildCurvedDocumentation(
   stair: StairNode,
+  ctx: GeometryContext,
   direction: StairPlanDirection,
   unit: 'metric' | 'imperial',
   profile: ConstructionLengthProfile,
@@ -191,7 +193,7 @@ function buildCurvedDocumentation(
 ): FloorplanGeometry[] {
   const layout = resolveStairArcDimensions(
     stair,
-    resolveStairTotalRise(stair, useScene.getState().nodes),
+    resolveStairTotalRise(stair, (ctx.sceneNodes ?? {}) as Record<string, AnyNode>),
   )
   const {
     stepCount,

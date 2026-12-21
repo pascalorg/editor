@@ -1,6 +1,18 @@
+import { liftedManualSlab } from '../lib/floor-construction-lift'
 import { footprintLift } from '../lib/floor-foundation-datum'
-import { levelConstructionDisplacements } from '../lib/floor-foundation-stack'
+import {
+  levelConstructionDisplacements,
+  upperStoreyFootprints,
+} from '../lib/floor-foundation-stack'
 import { area, intersection } from '../lib/polygon-boolean'
+import { isSiteFlatwork } from '../lib/site-flatwork'
+import { queryNodes } from '../runtime/node-queries'
+import {
+  hasImmutableNodeBase,
+  nodeRecordVersion,
+  recordBase,
+  recordEdits,
+} from '../runtime/record-edits'
 import type { BuildingNode, LevelNode, SlabNode, WallNode } from '../schema'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import {
@@ -8,6 +20,9 @@ import {
   pointOnPolygonBoundary,
   wallOverlapsSlabFootprint,
 } from '../systems/slab/slab-support'
+import { getWallChordFractionAt } from '../systems/wall/wall-curve'
+import { resolveWallTop } from '../systems/wall/wall-top'
+import { CoveringSlabIndex } from './covering-slab-index'
 import { DEFAULT_LEVEL_HEIGHT } from './level-height'
 
 /**
@@ -16,6 +31,9 @@ import { DEFAULT_LEVEL_HEIGHT } from './level-height'
  * coincides with the solid above it.
  */
 export const CEILING_CLAMP_MARGIN = 0.01
+
+/** Metres added per level ordinal in Exploded view, also used to frame agent captures. */
+export const EXPLODED_GAP = 5
 
 /**
  * Stored storey height in meters (floor-to-floor). Falls back to
@@ -59,40 +77,96 @@ function resolveLevelBuildingId(
  *
  * Pure — operates on the serialized nodes record only.
  */
-// Identity-keyed memo. `nodes` is an immutable store slice, so a hit means the
-// scene has not changed since the last call. Hot callers ask once per wall per
-// frame (WallCutout), which rebuilt an identical Map 1000+ times a frame. Weakly
-// keyed so a closed project's node graph is not pinned by the memo.
-const elevationMemo = new WeakMap<object, Map<string, LevelElevation>>()
-const authoredElevationMemo = new WeakMap<object, Map<string, LevelElevation>>()
+// Versioned memo: plain load/reconciliation records may change in place.
+// Hot callers ask once per wall per frame (WallCutout), which rebuilt an identical
+// Map 1000+ times a frame. Weakly keyed so a closed project's graph is not pinned.
+const elevationMemo = new WeakMap<
+  object,
+  { version: number | undefined; elevations: Map<string, LevelElevation> }
+>()
+const authoredElevationMemo = new WeakMap<
+  object,
+  { version: number | undefined; elevations: Map<string, LevelElevation> }
+>()
+
+/**
+ * Kinds the stack reads: storeys, their base plates and everything a plate's footprint support or
+ * resting height is decided from (`levelConstructionDisplacements`, `supportDerivedFloorHeight`).
+ */
+const STACK_KINDS = new Set<string>([
+  'site',
+  'building',
+  'level',
+  'slab',
+  'zone',
+  'wall',
+  'separator',
+  'ceiling',
+  'roof',
+  'roof-segment',
+])
+
+/** Stack kinds whose `children` the stack reads: a building's storeys, a roof's segments. */
+const STACK_CHILDREN_KINDS = new Set<string>(['building', 'roof'])
+
+/** Whether replacing `before` by `after` leaves every storey elevation as it was. */
+function stackNeutral(before: AnyNode | undefined, after: AnyNode | undefined): boolean {
+  if (!(before && STACK_KINDS.has(before.type)) && !(after && STACK_KINDS.has(after.type)))
+    return true
+  // Hosted children (a wall's openings and items, a ceiling's fixtures) never enter the stack:
+  // a live opening preview rewrites only its host wall's `children`.
+  if (!(before && after) || before.type !== after.type || STACK_CHILDREN_KINDS.has(before.type))
+    return false
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)]))
+    if (key !== 'children' && before[key as keyof AnyNode] !== after[key as keyof AnyNode])
+      return false
+  return true
+}
 
 export function getLevelElevations(nodes: Record<AnyNodeId, AnyNode>): Map<string, LevelElevation> {
+  const version = nodeRecordVersion(nodes)
   const hit = elevationMemo.get(nodes)
-  if (hit) return hit
+  if (hit && version !== undefined && hit.version === version) return hit.elevations
+  // A preview overlay (a draft door, a moved item) shares its source's stack unless it edits
+  // something the stack reads; rebuilding it costs polygon clipping across every storey.
+  const base = recordBase(nodes)
+  const edits = base && recordEdits(nodes, base)
+  if (
+    base &&
+    edits &&
+    [...edits.keys()].every((id) =>
+      stackNeutral((base as Record<string, AnyNode>)[id], nodes[id as AnyNodeId]),
+    )
+  ) {
+    const elevations = getLevelElevations(base as Record<AnyNodeId, AnyNode>)
+    elevationMemo.set(nodes, { version, elevations })
+    return elevations
+  }
   const elevations = new Map(getAuthoredLevelElevations(nodes))
-  if (Object.values(nodes).some((node) => node.type === 'slab' && node.plateRole === 'base'))
+  if (
+    queryNodes(nodes, { type: 'slab' }).some(
+      (node) => node.type === 'slab' && node.plateRole === 'base',
+    )
+  )
     for (const [id, lift] of levelConstructionDisplacements(nodes)) {
       const entry = elevations.get(id)!
       if (lift) elevations.set(id, { ...entry, baseY: entry.baseY + lift })
     }
-  elevationMemo.set(nodes, elevations)
+  elevationMemo.set(nodes, { version, elevations })
   return elevations
 }
 
 export function getAuthoredLevelElevations(
   nodes: Readonly<Record<string, AnyNode>>,
 ): Map<string, LevelElevation> {
+  const version = nodeRecordVersion(nodes)
   const memoized = authoredElevationMemo.get(nodes)
-  if (memoized) return memoized
+  if (memoized && memoized.version === version) return memoized.elevations
 
-  const buildings = Object.values(nodes).filter(
-    (node): node is BuildingNode => node?.type === 'building',
-  )
+  const buildings = queryNodes<BuildingNode>(nodes, { type: 'building' })
 
   const entries: Array<{ baseElevation: number; levelId: string } & LevelElevation> = []
-  for (const node of Object.values(nodes)) {
-    if (node?.type !== 'level') continue
-    const level = node as LevelNode
+  for (const level of queryNodes<LevelNode>(nodes, { type: 'level' })) {
     entries.push({
       levelId: level.id,
       baseElevation: level.baseElevation ?? 0,
@@ -116,8 +190,124 @@ export function getAuthoredLevelElevations(
     cumulativeYByBuilding.set(entry.buildingId, baseY + entry.height)
   }
 
-  authoredElevationMemo.set(nodes, elevations)
+  authoredElevationMemo.set(nodes, { version, elevations })
   return elevations
+}
+
+/**
+ * How far under the ground a floor has to sit to be below grade. A ground floor a few centimetres
+ * under the lawn (a basement deeper than it is tall pushes the stack down) stays a ground floor.
+ */
+export const BELOW_GRADE_TOLERANCE = 0.3
+
+/**
+ * The world Y of `levelId`'s own plane, the one its slabs' `elevation`s are measured from: the
+ * stacked base and the building's height on the site. A floor slab's top is this plus its
+ * elevation. `null` for an id that is no level.
+ */
+export function levelPlaneWorldY(
+  nodes: Record<AnyNodeId, AnyNode>,
+  levelId: string,
+): number | null {
+  const elevation = getLevelElevations(nodes).get(levelId)
+  const level = nodes[levelId as LevelNode['id']]
+  if (!elevation || level?.type !== 'level') return null
+  const building = elevation.buildingId ? nodes[elevation.buildingId as AnyNodeId] : undefined
+  const siteY = building?.type === 'building' ? building.position[1] : 0
+  return siteY + elevation.baseY
+}
+
+/**
+ * `levelId`'s world floor: the stacked base, the building's height on the site and the top of
+ * the highest slab it stands on. `null` for an id that is no level. A level with floors at
+ * several heights (a split level) has no single floor: this is the highest, and what asks where
+ * the ground stands over a floor asks per slab ({@link levelPlaneWorldY} plus the slab's
+ * elevation).
+ */
+export function levelFloorWorldY(
+  nodes: Record<AnyNodeId, AnyNode>,
+  levelId: string,
+): number | null {
+  const plane = levelPlaneWorldY(nodes, levelId)
+  const level = nodes[levelId as LevelNode['id']]
+  if (plane === null || level?.type !== 'level') return null
+  return plane + standingSlabTop(nodes, level)
+}
+
+/**
+ * The world Y of the top of the lowest floor slab `levelId` stands on: the floor a pit under the
+ * level has to go down to, the sunken room of a split level included ({@link levelFloorWorldY} is
+ * the highest). The same as `levelFloorWorldY` for a level with one floor, or none. `null` for an
+ * id that is no level.
+ */
+export function levelLowestFloorWorldY(
+  nodes: Record<AnyNodeId, AnyNode>,
+  levelId: string,
+): number | null {
+  const plane = levelPlaneWorldY(nodes, levelId)
+  const level = nodes[levelId as LevelNode['id']]
+  if (plane === null || level?.type !== 'level') return null
+  let lowest: number | null = null
+  for (const childId of level.children) {
+    const child = nodes[childId as AnyNodeId]
+    if (!isFloorSlab(child)) continue
+    lowest = Math.min(lowest ?? child.elevation, child.elevation)
+  }
+  return plane + (lowest ?? 0)
+}
+
+/**
+ * The world Y of the underside of `levelId`'s lowest floor plate, never above the walls' base: the
+ * plane the foundation under the level tops out at, and the one the pit under the hole keeps its
+ * own floor clear of. `null` for an id that is no level.
+ */
+export function levelPlateUndersideWorldY(
+  nodes: Record<AnyNodeId, AnyNode>,
+  levelId: string,
+): number | null {
+  const baseY = levelPlaneWorldY(nodes, levelId)
+  const level = nodes[levelId as LevelNode['id']]
+  if (baseY === null || level?.type !== 'level') return null
+  let underside = baseY
+  for (const childId of level.children) {
+    const child = nodes[childId as AnyNodeId]
+    if (!isFloorSlab(child)) continue
+    underside = Math.min(underside, baseY + child.elevation - child.thickness)
+  }
+  return underside
+}
+
+/**
+ * Whether `levelId` lies wholly below the flat site's grade (Y 0): its standing floor, the highest
+ * of its floor slabs, is under it by more than {@link BELOW_GRADE_TOLERANCE}. The level as a
+ * whole, which is what deriving a building's ground level asks. Sculpted terrain is not consulted,
+ * and neither is a lower floor of a split level: ask `levelGradeStanding`, which judges each floor
+ * against the datum or the terrain. `false` for an id that is no level.
+ */
+export function isLevelBelowGrade(nodes: Record<AnyNodeId, AnyNode>, levelId: string): boolean {
+  const floorY = levelFloorWorldY(nodes, levelId)
+  return floorY !== null && floorY < -BELOW_GRADE_TOLERANCE
+}
+
+/**
+ * Whether a node is a floor slab of the house a level stands on: not a recessed one (a pit or a
+ * basin, drawn down into the floor) and not site flatwork (a lawn, a driveway: outdoors, laid on the
+ * level for its elevation only). Where a level's floors are, how high and how deep, is read off
+ * these alone.
+ */
+function isFloorSlab(node: AnyNode | undefined): node is SlabNode {
+  return node?.type === 'slab' && node.recessed !== true && !isSiteFlatwork(node)
+}
+
+/** The top of the highest floor slab a level stands on, in its own Y; 0 for a level with none. */
+function standingSlabTop(nodes: Record<AnyNodeId, AnyNode>, level: LevelNode): number {
+  let top: number | null = null
+  for (const childId of level.children) {
+    const child = nodes[childId as AnyNodeId]
+    if (!isFloorSlab(child)) continue
+    top = Math.max(top ?? child.elevation, child.elevation)
+  }
+  return top ?? 0
 }
 
 function resolveLevelFloorToFloorHeight(
@@ -224,14 +414,62 @@ type CoveringSlabContext = {
   floorToFloorHeight: number
   /** Non-recessed slab children of the level above. */
   slabs: SlabNode[]
+  slabIndex: CoveringSlabIndex
+  slabBounds: Array<readonly [number, number, number, number]>
   planeHeight: number
   footprintPlanes: Array<{ slab: SlabNode; top: number }>
 }
 
 const coveringMemo = new WeakMap<
   object,
-  Map<string, { sources: AnyNode[]; context: CoveringSlabContext }>
+  Map<string, { version?: number; sources?: AnyNode[]; context: CoveringSlabContext }>
 >()
+
+function slabPolygonBounds(
+  polygon: ReadonlyArray<[number, number]>,
+): readonly [number, number, number, number] {
+  let minX = Number.POSITIVE_INFINITY
+  let minZ = Number.POSITIVE_INFINITY
+  let maxX = Number.NEGATIVE_INFINITY
+  let maxZ = Number.NEGATIVE_INFINITY
+  for (const [x, z] of polygon) {
+    if (x < minX) minX = x
+    if (x > maxX) maxX = x
+    if (z < minZ) minZ = z
+    if (z > maxZ) maxZ = z
+  }
+  return [minX, minZ, maxX, maxZ]
+}
+
+const prevCoveringByLevel = new Map<string, CoveringSlabContext>()
+const clampUndersideCache = new WeakMap<CoveringSlabContext, WeakMap<object, number>>()
+
+function sameCoveringContext(
+  prev: CoveringSlabContext,
+  floorToFloorHeight: number,
+  planeHeight: number,
+  slabs: readonly SlabNode[],
+  footprintPlanes: ReadonlyArray<{ slab: SlabNode; top: number }>,
+): boolean {
+  if (
+    prev.floorToFloorHeight !== floorToFloorHeight ||
+    prev.planeHeight !== planeHeight ||
+    prev.slabs.length !== slabs.length ||
+    prev.footprintPlanes.length !== footprintPlanes.length
+  )
+    return false
+  for (let i = 0; i < slabs.length; i++) {
+    if (prev.slabs[i] !== slabs[i]) return false
+  }
+  for (let i = 0; i < footprintPlanes.length; i++) {
+    if (
+      prev.footprintPlanes[i]!.slab !== footprintPlanes[i]!.slab ||
+      prev.footprintPlanes[i]!.top !== footprintPlanes[i]!.top
+    )
+      return false
+  }
+  return true
+}
 
 /**
  * Storey height of the queried level plus the level-above's covering
@@ -242,26 +480,35 @@ const coveringMemo = new WeakMap<
 function resolveCoveringSlabContext(
   levelId: string,
   nodes: Record<AnyNodeId, AnyNode>,
+  coveringLevelId?: string,
 ): CoveringSlabContext | null {
-  const sources = Object.values(nodes)
+  const version = nodeRecordVersion(nodes)
   let memo = coveringMemo.get(nodes)
   if (!memo) {
     memo = new Map()
     coveringMemo.set(nodes, memo)
   }
-  const cached = memo.get(levelId)
-  // Reconciliation replaces entries in its working graph before returning it.
-  if (
-    cached &&
-    sources.length === cached.sources.length &&
-    sources.every((node, i) => node === cached.sources[i])
-  )
-    return cached.context
+  const cacheKey = coveringLevelId ? `${levelId}:${coveringLevelId}` : levelId
+  const cached = memo.get(cacheKey)
+  if (cached && version !== undefined && cached.version === version) return cached.context
+  let sources: AnyNode[] | undefined
+  if (version === undefined) {
+    sources = queryNodes(nodes, {
+      type: ['building', 'level', 'slab', 'zone', 'wall', 'ceiling', 'site'],
+    })
+    // Reconciliation replaces entries in its working graph before returning it.
+    if (
+      cached?.sources &&
+      sources.length === cached.sources.length &&
+      sources.every((node, i) => node === cached.sources![i])
+    )
+      return cached.context
+  }
   const level = nodes[levelId as LevelNode['id']]
   if (level?.type !== 'level') return null
 
   const elevations = getLevelElevations(nodes)
-  const aboveId = findLevelAboveId(levelId, elevations)
+  const aboveId = coveringLevelId ?? findLevelAboveId(levelId, elevations)
   const aboveNode = aboveId ? nodes[aboveId as LevelNode['id']] : null
   const above = aboveNode?.type === 'level' ? (aboveNode as LevelNode) : null
   const slabs: SlabNode[] = []
@@ -277,7 +524,7 @@ function resolveCoveringSlabContext(
 
   const floorToFloorHeight =
     resolveLevelFloorToFloorHeight(levelId, elevations) ?? getStoredLevelHeight(level)
-  const footprints = Object.values(nodes).flatMap((slab) =>
+  const footprints = queryNodes(nodes, { type: 'slab', parentId: levelId }).flatMap((slab) =>
     slab.type === 'slab' && slab.parentId === levelId && slab.plateRole === 'base'
       ? [{ slab, lift: footprintLift(nodes, slab) }]
       : [],
@@ -285,17 +532,54 @@ function resolveCoveringSlabContext(
   const authoredHeight =
     resolveLevelFloorToFloorHeight(levelId, getAuthoredLevelElevations(nodes)) ??
     getStoredLevelHeight(level)
-  const context = {
-    floorToFloorHeight,
-    planeHeight: authoredHeight,
-    slabs,
-    footprintPlanes: footprints.map(({ slab, lift }) => ({
-      slab,
-      top: authoredHeight + lift,
-    })),
+  // A plate carrying the storey above rises to that storey's floor: when a
+  // neighbouring plate's foundation lifted the storey, this plate's walls grow
+  // taller to meet it instead of stopping short. A plate with nothing above
+  // keeps its own storey height.
+  const carriesStoreyAbove = new Set(
+    (aboveId ? (upperStoreyFootprints(nodes).get(aboveId) ?? []) : []).map((base) => base.id),
+  )
+  const footprintPlanes = footprints.map(({ slab, lift }) => ({
+    slab,
+    top: carriesStoreyAbove.has(slab.id)
+      ? Math.max(authoredHeight + lift, floorToFloorHeight)
+      : authoredHeight + lift,
+  }))
+
+  const coveringHeight = coveringLevelId
+    ? (elevations.get(coveringLevelId)?.baseY ?? 0) - (elevations.get(levelId)?.baseY ?? 0)
+    : floorToFloorHeight
+  const immutable =
+    hasImmutableNodeBase(nodes) &&
+    slabs.every((slab) => Object.isFrozen(slab)) &&
+    footprintPlanes.every(({ slab }) => Object.isFrozen(slab))
+  if (immutable) {
+    const prev = prevCoveringByLevel.get(cacheKey)
+    if (prev && sameCoveringContext(prev, coveringHeight, authoredHeight, slabs, footprintPlanes)) {
+      memo.set(cacheKey, { version, context: prev })
+      return prev
+    }
   }
 
-  memo.set(levelId, { sources, context })
+  const slabBounds: Array<readonly [number, number, number, number]> = slabs.map((slab) =>
+    slabPolygonBounds(slab.polygon),
+  )
+  const context: CoveringSlabContext = {
+    floorToFloorHeight: coveringHeight,
+    planeHeight: authoredHeight,
+    slabs,
+    slabIndex: new CoveringSlabIndex(slabs),
+    slabBounds,
+    footprintPlanes,
+  }
+
+  if (immutable) {
+    prevCoveringByLevel.set(cacheKey, context)
+    if (prevCoveringByLevel.size > 64) {
+      prevCoveringByLevel.delete(prevCoveringByLevel.keys().next().value!)
+    }
+  }
+  memo.set(cacheKey, version !== undefined ? { version, context } : { sources, context })
   return context
 }
 
@@ -341,7 +625,17 @@ function lowestCoveringUndersideAt(
   z: number,
 ): number | null {
   let lowest: number | null = null
-  for (const slab of context.slabs) {
+  const margin = 1e-4
+  for (let i = 0; i < context.slabs.length; i += 1) {
+    const bounds = context.slabBounds[i]!
+    if (
+      x < bounds[0] - margin ||
+      x > bounds[2] + margin ||
+      z < bounds[1] - margin ||
+      z > bounds[3] + margin
+    )
+      continue
+    const slab = context.slabs[i]!
     if (!slabCoversPoint(slab, x, z)) continue
     const underside = coveringUndersideY(context.floorToFloorHeight, slab)
     if (lowest === null || underside < lowest) lowest = underside
@@ -370,6 +664,14 @@ export function getCoveringSlabUndersideAt(
   return lowestCoveringUndersideAt(context, x, z)
 }
 
+/** Opaque identity token for the level's covering-slab and footprint-plane context. */
+export function getCoveringSlabContextToken(
+  levelId: string,
+  nodes: Record<AnyNodeId, AnyNode>,
+): object | null {
+  return resolveCoveringSlabContext(levelId, nodes)
+}
+
 /**
  * Top plane for a plane-bound wall on `levelId`, in level-local Y:
  * `min(stored storey height, lowest covering-slab underside over the wall's
@@ -385,18 +687,88 @@ export function getCoveringSlabUndersideAt(
  * edge's orientation (one wall clamped, its neighbor didn't). Boundary
  * contact counts as covered on every side of the slab.
  *
- * This is THE plane for a plane-bound wall (`height` absent). Explicit-height
- * walls ignore the value (`resolveWallTop` returns their stored height), so
- * passing it wherever a raw storey height feeds `resolveWallTop` /
- * `resolveWallEffectiveHeight` is always safe. Falls back to
+ * Use {@link getWallTop} to resolve a wall's top with its elected base and
+ * raw authored storey height, independently of this plane. Falls back to
  * {@link DEFAULT_LEVEL_HEIGHT} when `levelId` doesn't resolve to a level.
  */
+export function wallEndingLevels(
+  top: number,
+  buildingId: string | null,
+  elevations: ReadonlyMap<string, LevelElevation>,
+): string[] {
+  const levels = [...elevations]
+    .filter(([, datum]) => datum.buildingId === buildingId)
+    .sort((a, b) => a[1].baseY - b[1].baseY)
+  const below = levels.filter(([, datum]) => datum.baseY <= top + 0.001).at(-1)
+  const above = levels.find(([, datum]) => datum.baseY > top + 0.001)
+  return [below?.[0], above?.[0]].filter((id): id is string => id !== undefined)
+}
+
 export function getWallPlaneTop(
-  wall: Pick<WallNode, 'start' | 'end'> & Partial<Pick<WallNode, 'thickness' | 'curveOffset'>>,
+  wall: Pick<WallNode, 'start' | 'end'> &
+    Partial<Pick<WallNode, 'thickness' | 'curveOffset' | 'top'>>,
   levelId: string,
   nodes: Record<AnyNodeId, AnyNode>,
 ): number {
+  if (wall.top) {
+    if (wall.top.value === undefined) return Number.POSITIVE_INFINITY
+    const top = wall.top.value
+    let plane = top
+    const elevations = getLevelElevations(nodes)
+    const base = elevations.get(levelId)
+    for (const id of wallEndingLevels(
+      top + (base?.baseY ?? 0),
+      base?.buildingId ?? null,
+      elevations,
+    )) {
+      if (id === levelId) continue
+      const context = resolveCoveringSlabContext(levelId, nodes, id)
+      if (!context) continue
+      for (const stored of context.slabIndex.query(wall)) {
+        const slab = liftedManualSlab(nodes, stored)
+        const underside = coveringUndersideY(context.floorToFloorHeight, slab)
+        const slabTop = context.floorToFloorHeight + slab.elevation
+        if (
+          top >= underside - 1e-6 &&
+          top <= slabTop + 1e-6 &&
+          wallOverlapsSlabFootprint(wall, slab.polygon, slab.holes)
+        )
+          plane = Math.min(plane, underside)
+      }
+    }
+    return plane
+  }
   return wallPlaneTop(wall, resolveCoveringSlabContext(levelId, nodes))
+}
+
+export function getWallTop(
+  wall: WallNode,
+  levelId: string,
+  nodes: Record<AnyNodeId, AnyNode>,
+  electedBase: number,
+  t: number,
+): number {
+  const level = nodes[levelId as LevelNode['id']]
+  const authoredStoreyHeight = level?.type === 'level' ? (level.height ?? null) : null
+  const plane = getWallPlaneTop(wall, levelId, nodes)
+  return resolveWallTop(wall, plane, electedBase, authoredStoreyHeight, t, plane)
+}
+
+/**
+ * The lowest point of {@link getWallTop} over arc-length stations `[left, right]`. A sloped top is
+ * linear along the chord (the frame the viewer slopes the extrusion in), so it is lowest at one end.
+ */
+export function getWallTopOver(
+  wall: WallNode,
+  levelId: string,
+  nodes: Record<AnyNodeId, AnyNode>,
+  electedBase: number,
+  left: number,
+  right: number,
+): number {
+  const at = (station: number) =>
+    getWallTop(wall, levelId, nodes, electedBase, getWallChordFractionAt(wall, station))
+  return Math.min(at(left), at(right))
 }
 
 export function getWallCoveringSlabUnderside(
@@ -404,12 +776,25 @@ export function getWallCoveringSlabUnderside(
   levelId: string,
   nodes: Record<AnyNodeId, AnyNode>,
 ): number | null {
-  const context = resolveCoveringSlabContext(levelId, nodes)
-  if (!context) return null
-  const undersides = context.slabs
-    .filter((slab) => wallOverlapsSlabFootprint(wall, slab.polygon, slab.holes))
-    .map((slab) => coveringUndersideY(context.floorToFloorHeight, slab))
+  const undersides = getWallCoveringSlabs(wall, levelId, nodes).map(({ underside }) => underside)
   return undersides.length ? Math.min(...undersides) : null
+}
+
+export function getWallCoveringSlabs(
+  wall: Pick<WallNode, 'start' | 'end'> & Partial<Pick<WallNode, 'thickness' | 'curveOffset'>>,
+  levelId: string,
+  nodes: Record<AnyNodeId, AnyNode>,
+): Array<{ slab: SlabNode; underside: number; top: number }> {
+  const context = resolveCoveringSlabContext(levelId, nodes)
+  if (!context) return []
+  return context.slabIndex
+    .query(wall)
+    .filter((slab) => wallOverlapsSlabFootprint(wall, slab.polygon, slab.holes))
+    .map((slab) => ({
+      slab,
+      underside: coveringUndersideY(context.floorToFloorHeight, slab),
+      top: context.floorToFloorHeight + slab.elevation,
+    }))
 }
 
 export function getWallPlaneTops(
@@ -418,7 +803,12 @@ export function getWallPlaneTops(
   nodes: Record<AnyNodeId, AnyNode>,
 ): Map<string, number> {
   const context = resolveCoveringSlabContext(levelId, nodes)
-  return new Map(walls.map((wall) => [wall.id, wallPlaneTop(wall, context)]))
+  return new Map(
+    walls.map((wall) => [
+      wall.id,
+      wall.top ? getWallPlaneTop(wall, levelId, nodes) : wallPlaneTop(wall, context),
+    ]),
+  )
 }
 
 function wallPlaneTop(
@@ -433,7 +823,7 @@ function wallPlaneTop(
   let plane = footprints.length
     ? Math.max(...footprints.map(({ top }) => top))
     : context.planeHeight
-  for (const slab of context.slabs) {
+  for (const slab of context.slabIndex.query(wall)) {
     const underside = coveringUndersideY(context.floorToFloorHeight, slab)
     if (underside >= plane) continue
     if (!wallOverlapsSlabFootprint(wall, slab.polygon, slab.holes)) continue
@@ -462,31 +852,79 @@ export function getCeilingClampBound(
   polygon: ReadonlyArray<[number, number]>,
   wallTop?: number,
 ): number {
-  const context = resolveCoveringSlabContext(levelId, nodes)
-  if (!context) return Number.POSITIVE_INFINITY
+  return ceilingClampBounds(levelId, nodes)(polygon, wallTop)
+}
 
-  const footprints = context.footprintPlanes.filter(
-    ({ slab }) => area(intersection(slab.polygon, [...polygon])) > 1e-6,
-  )
+/**
+ * {@link getCeilingClampBound} for many ceilings of one level over an unchanged `nodes`. On a
+ * plain record (no version) each lookup validates its memo with a scan of every node, so a
+ * loop over ceilings settles the covering context once instead (a 50k scene spent ~20 s).
+ */
+export function ceilingClampBounds(
+  levelId: string,
+  nodes: Record<AnyNodeId, AnyNode>,
+): (polygon: ReadonlyArray<[number, number]>, wallTop?: number) => number {
+  const context = resolveCoveringSlabContext(levelId, nodes)
+  if (!context) return () => Number.POSITIVE_INFINITY
+  return (polygon, wallTop) => clampBound(context, polygon, wallTop)
+}
+
+function isDeeplyFrozenRing(polygon: ReadonlyArray<[number, number]>): boolean {
+  if (!Object.isFrozen(polygon)) return false
+  for (let i = 0; i < polygon.length; i += 1) {
+    if (!Object.isFrozen(polygon[i])) return false
+  }
+  return true
+}
+
+function clampBound(
+  context: CoveringSlabContext,
+  polygon: ReadonlyArray<[number, number]>,
+  wallTop?: number,
+): number {
+  const footprints = context.footprintPlanes.length
+    ? context.footprintPlanes.filter(
+        ({ slab }) => area(intersection(slab.polygon, [...polygon])) > 1e-6,
+      )
+    : []
   let bound = footprints.length
     ? Math.min(...footprints.map(({ top }) => top))
     : context.planeHeight
   if (wallTop !== undefined) bound = Math.max(bound, wallTop)
-  if (polygon.length > 0) {
-    let cx = 0
-    let cz = 0
-    for (const [x, z] of polygon) {
-      cx += x
-      cz += z
+  if (polygon.length > 0 && context.slabs.length > 0) {
+    const frozen = isDeeplyFrozenRing(polygon)
+    let minUnderside: number | undefined
+    if (frozen) {
+      minUnderside = clampUndersideCache.get(context)?.get(polygon)
     }
-    const samples: Array<[number, number]> = [
-      ...polygon,
-      [cx / polygon.length, cz / polygon.length],
-    ]
-    for (const [x, z] of samples) {
-      const underside = lowestCoveringUndersideAt(context, x, z)
-      if (underside !== null && underside < bound) bound = underside
+    if (minUnderside === undefined) {
+      let lowest = Number.POSITIVE_INFINITY
+      let cx = 0
+      let cz = 0
+      for (let i = 0; i < polygon.length; i++) {
+        const pt = polygon[i]!
+        cx += pt[0]
+        cz += pt[1]
+        const underside = lowestCoveringUndersideAt(context, pt[0], pt[1])
+        if (underside !== null && underside < lowest) lowest = underside
+      }
+      const centroidUnderside = lowestCoveringUndersideAt(
+        context,
+        cx / polygon.length,
+        cz / polygon.length,
+      )
+      if (centroidUnderside !== null && centroidUnderside < lowest) lowest = centroidUnderside
+      minUnderside = lowest
+      if (frozen) {
+        let byPoly = clampUndersideCache.get(context)
+        if (!byPoly) {
+          byPoly = new WeakMap()
+          clampUndersideCache.set(context, byPoly)
+        }
+        byPoly.set(polygon, minUnderside)
+      }
     }
+    if (minUnderside < bound) bound = minUnderside
   }
 
   return bound - CEILING_CLAMP_MARGIN

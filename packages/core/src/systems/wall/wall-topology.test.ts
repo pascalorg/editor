@@ -12,12 +12,17 @@ import {
   useScene,
   type WallTopologyChanges,
 } from '../../index'
-import { detectOpenWallEnds, extractRooms } from '../../lib/room-graph'
+import {
+  detectOpenWallEnds,
+  extractRooms,
+  wallEndJoinCandidate,
+  wallEndJoinCandidates,
+} from '../../lib/room-graph'
 import { encodeTerrainField } from '../../lib/terrain-codec'
 import { applyHeightPatch, createTerrainField, flattenPatch } from '../../lib/terrain-field'
 import { type AnyNode, type AnyNodeId, DoorNode, WallNode, ZoneNode } from '../../schema'
 import { getWallArcData, getWallCurveFrameAt } from './wall-curve'
-import { planWallInsertion, planWallSplitAtPoint } from './wall-topology'
+import { planWallInsertion, planWallSplitAtPoint, wallSegmentsCoverSegment } from './wall-topology'
 
 const LEVEL_ID = 'level_topology' as AnyNodeId
 
@@ -474,6 +479,53 @@ describe('planWallInsertion', () => {
   })
 })
 
+describe('splitting a sloped wall', () => {
+  const hostPieces = (nodes: Record<AnyNodeId, AnyNode>) => {
+    const result = planWallInsertion(nodes, {
+      levelId: LEVEL_ID,
+      start: [5, -2],
+      end: [5, 2],
+      joinRadius: 0.05,
+    })
+    if (!result.ok) throw new Error('expected a plan')
+    return result.plan.changes.create
+      .map(({ node }) => node as WallNode)
+      .filter((wall) => wall.start[1] === 0 && wall.end[1] === 0)
+      .sort((a, b) => a.start[0] - b.start[0])
+  }
+
+  test('a crossing wall splits the top into one continuous line, not a sawtooth', () => {
+    const host = WallNode.parse({
+      parentId: LEVEL_ID,
+      start: [0, 0],
+      end: [10, 0],
+      height: 3,
+      endHeightOffset: -2,
+    })
+    const [first, second] = hostPieces(nodeMap([host]))
+    expect(first).toMatchObject({ start: [0, 0], end: [5, 0], height: 3 })
+    expect(first!.endHeightOffset).toBeCloseTo(-1)
+    expect(second).toMatchObject({ start: [5, 0], end: [10, 0] })
+    expect(second!.height).toBeCloseTo(2)
+    expect(second!.endHeightOffset).toBeCloseTo(-1)
+  })
+
+  test('a storey-bound wall keeps its start on the storey; later pieces take explicit heights', () => {
+    const level = LevelNode.parse({ id: LEVEL_ID, height: 3 })
+    const host = WallNode.parse({
+      parentId: LEVEL_ID,
+      start: [0, 0],
+      end: [10, 0],
+      endHeightOffset: 1,
+    })
+    const [first, second] = hostPieces(nodeMap([level, host]))
+    expect(first!.height).toBeUndefined()
+    expect(first!.endHeightOffset).toBeCloseTo(0.5)
+    expect(second!.height).toBeCloseTo(3.5)
+    expect(second!.endHeightOffset).toBeCloseTo(0.5)
+  })
+})
+
 describe('planWallSplitAtPoint', () => {
   test('plans an endpoint host split without mutating the input scene', () => {
     const host = WallNode.parse({
@@ -537,54 +589,60 @@ describe('planJoinOpenWallEnd', () => {
     [133, 135, 0.4, false],
     [88, 90, 3, true],
     [89.5, 90, 20, false],
-  ] as const)('joins %s° at exactly %s° while retaining the anchored junction', (angle, exact, height, reversed) => {
-    const nodes = cornerScene(angle, height, 0.09, reversed)
-    const source = nodes.wall_source as WallNode
-    const target = nodes.wall_target as WallNode
-    const end = reversed ? 'start' : 'end'
-    const fixedEnd = reversed ? 'end' : 'start'
-    expect(rooms(nodes)).toHaveLength(0)
-    const open = endOf(nodes, source.id, end)
-    const result = planJoinOpenWallEnd(nodes, open)
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    const after = apply(nodes, result.plan.changes)
-    const joined = after[source.id] as WallNode
-    expect(joined[fixedEnd]).toEqual(source[fixedEnd])
-    expect(joined[end][1]).toBeCloseTo(0, 10)
-    expect(joined[end][0]).toBeCloseTo(2 + height / Math.tan((exact * Math.PI) / 180), 10)
-    expect(open.candidate!.point).toEqual(joined[end])
-    expect(after.wall_anchor).toEqual(nodes.wall_anchor)
-    expect(after.wall_left).toEqual(nodes.wall_left)
-    const targetSegments = Object.values(after).filter(
-      (node): node is WallNode =>
-        node.type === 'wall' && node.id !== source.id && node.start[1] === 0 && node.end[1] === 0,
-    )
-    expect(targetSegments).toHaveLength(2)
-    expect(targetSegments[0]!.start).toEqual(target.start)
-    expect(targetSegments[1]!.end).toEqual(target.end)
-    expect(rooms(after)).toHaveLength(1)
-    expect(endOf(after, source.id, end)).toBeUndefined()
-  })
+  ] as const)(
+    'joins %s° at exactly %s° while retaining the anchored junction',
+    (angle, exact, height, reversed) => {
+      const nodes = cornerScene(angle, height, 0.09, reversed)
+      const source = nodes.wall_source as WallNode
+      const target = nodes.wall_target as WallNode
+      const end = reversed ? 'start' : 'end'
+      const fixedEnd = reversed ? 'end' : 'start'
+      expect(rooms(nodes)).toHaveLength(0)
+      const open = endOf(nodes, source.id, end)
+      const result = planJoinOpenWallEnd(nodes, open)
+      expect(result.ok).toBe(true)
+      if (!result.ok) return
+      const after = apply(nodes, result.plan.changes)
+      const joined = after[source.id] as WallNode
+      expect(joined[fixedEnd]).toEqual(source[fixedEnd])
+      expect(joined[end][1]).toBeCloseTo(0, 10)
+      expect(joined[end][0]).toBeCloseTo(2 + height / Math.tan((exact * Math.PI) / 180), 10)
+      expect(open.candidate!.point).toEqual(joined[end])
+      expect(after.wall_anchor).toEqual(nodes.wall_anchor)
+      expect(after.wall_left).toEqual(nodes.wall_left)
+      const targetSegments = Object.values(after).filter(
+        (node): node is WallNode =>
+          node.type === 'wall' && node.id !== source.id && node.start[1] === 0 && node.end[1] === 0,
+      )
+      expect(targetSegments).toHaveLength(2)
+      expect(targetSegments[0]!.start).toEqual(target.start)
+      expect(targetSegments[1]!.end).toEqual(target.end)
+      expect(rooms(after)).toHaveLength(1)
+      expect(endOf(after, source.id, end)).toBeUndefined()
+    },
+  )
 
   test.each([
     [80, 3],
     [84, 1],
     [88, 6],
     [88, 10],
-  ] as const)('keeps the straight join for %s° at height %s when angle or movement exceeds the limit', (angle, height) => {
-    const nodes = cornerScene(angle, height)
-    const source = nodes.wall_source as WallNode
-    const open = endOf(nodes, source.id, 'end')
-    const result = planJoinOpenWallEnd(nodes, open)
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    const joined = apply(nodes, result.plan.changes)[source.id] as WallNode
-    expect(joined.start).toEqual(source.start)
-    expect(joined.end[0]).toBeCloseTo(2 + height / Math.tan((angle * Math.PI) / 180), 10)
-    expect(joined.end[1]).toBeCloseTo(0, 10)
-    expect(open.candidate!.point).toEqual(joined.end)
-  })
+  ] as const)(
+    'keeps the straight join for %s° at height %s when angle or movement exceeds the limit',
+    (angle, height) => {
+      const nodes = cornerScene(angle, height)
+      const source = nodes.wall_source as WallNode
+      const open = endOf(nodes, source.id, 'end')
+      const result = planJoinOpenWallEnd(nodes, open)
+      expect(result.ok).toBe(true)
+      if (!result.ok) return
+      const joined = apply(nodes, result.plan.changes)[source.id] as WallNode
+      expect(joined.start).toEqual(source.start)
+      expect(joined.end[0]).toBeCloseTo(2 + height / Math.tan((angle * Math.PI) / 180), 10)
+      expect(joined.end[1]).toBeCloseTo(0, 10)
+      expect(open.candidate!.point).toEqual(joined.end)
+    },
+  )
 
   test('measures the squaring limit from where the straight join lands', () => {
     // 3 m wall, 2° off square, 20 cm short: the corner is ~22 cm from the open end but
@@ -681,34 +739,34 @@ describe('planJoinOpenWallEnd', () => {
     expect(rooms(after)).toHaveLength(1)
   })
 
-  test.each([
-    'start',
-    'end',
-  ] as const)('squaring the open %s preserves hosted openings and closes the room', (end) => {
-    const nodes = cornerScene(88, 3, 0.09, end === 'start')
-    const source = nodes.wall_source as WallNode
-    const door = DoorNode.parse({
-      id: 'door_source',
-      parentId: source.id,
-      wallId: source.id,
-      position: [1, 1.05, 0],
-      width: 0.8,
-    })
-    nodes[source.id] = { ...source, children: [door.id] }
-    nodes[door.id] = door
-    const open = endOf(nodes, source.id, end)
-    const result = planJoinOpenWallEnd(nodes, open)
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    const after = apply(nodes, result.plan.changes)
-    const joined = after[source.id] as WallNode
-    expect(joined[end][0]).toBeCloseTo(2, 10)
-    expect(joined.children).toContain(door.id)
-    expect(
-      checkOpeningWithinWall(after[door.id] as ReturnType<typeof DoorNode.parse>, joined, 3),
-    ).toEqual([])
-    expect(rooms(after)).toHaveLength(1)
-  })
+  test.each(['start', 'end'] as const)(
+    'squaring the open %s preserves hosted openings and closes the room',
+    (end) => {
+      const nodes = cornerScene(88, 3, 0.09, end === 'start')
+      const source = nodes.wall_source as WallNode
+      const door = DoorNode.parse({
+        id: 'door_source',
+        parentId: source.id,
+        wallId: source.id,
+        position: [1, 1.05, 0],
+        width: 0.8,
+      })
+      nodes[source.id] = { ...source, children: [door.id] }
+      nodes[door.id] = door
+      const open = endOf(nodes, source.id, end)
+      const result = planJoinOpenWallEnd(nodes, open)
+      expect(result.ok).toBe(true)
+      if (!result.ok) return
+      const after = apply(nodes, result.plan.changes)
+      const joined = after[source.id] as WallNode
+      expect(joined[end][0]).toBeCloseTo(2, 10)
+      expect(joined.children).toContain(door.id)
+      expect(
+        checkOpeningWithinWall(after[door.id] as ReturnType<typeof DoorNode.parse>, joined, 3),
+      ).toEqual([])
+      expect(rooms(after)).toHaveLength(1)
+    },
+  )
 
   test('falls back to a straight join when squaring would push an opening past the anchored end', () => {
     const nodes = cornerScene(88)
@@ -983,6 +1041,34 @@ describe('planJoinOpenWallEnd', () => {
     ).toEqual({ create: [], delete: [], update })
   })
 
+  test('equal-distance drop rejoin preserves spatial-grid traversal order regardless of record insertion order', () => {
+    const moving = wall('wall_moving', [0, -2], [0, -0.2])
+    const right = wall('wall_right', [0.1, 0], [2, 0])
+    const left = wall('wall_left', [-2, 0], [-0.1, 0])
+    // Insert right neighbor before left neighbor; grid cell (-1, 0) precedes (0, 0).
+    const nodes = nodeMap([moving, right, left])
+    const movedDraft = { ...nodes, [moving.id]: { ...moving, end: [0, 0] as [number, number] } }
+    const single = wallEndJoinCandidate(movedDraft, LEVEL_ID, moving.id, 'end')
+    const full = wallEndJoinCandidates(movedDraft, LEVEL_ID).find(
+      (entry) => entry.wallId === moving.id && entry.end === 'end',
+    )
+    expect(single).toEqual(full)
+    expect(single?.candidate?.wallId).toBe(left.id)
+
+    const patch = planWallEndRejoins(nodes, [moving.id], 0.15, {
+      create: [],
+      delete: [],
+      update: [{ id: moving.id, data: { start: [0, -2], end: [0, 0] } }],
+    })
+    expect(patch.create).toEqual([])
+    expect(patch.delete).toEqual([])
+    expect(patch.update).toContainEqual({ id: left.id, data: { end: [0, 0] } })
+    expect(patch.update.some((entry) => entry.id === right.id)).toBe(false)
+    const after = apply(nodes, patch)
+    expect((after[left.id] as WallNode).end).toEqual([0, 0])
+    expect((after[right.id] as WallNode).start).toEqual([0.1, 0])
+  })
+
   test('refuses stale endpoints and cross-level repair targets', () => {
     const source = wall('wall_source', [0, 0], [2, 0])
     const target = wall('wall_target', [2.05, 0], [4, 0])
@@ -1023,5 +1109,60 @@ describe('planJoinOpenWallEnd', () => {
     expect(
       checkOpeningWithinWall(after[door.id] as ReturnType<typeof DoorNode.parse>, repaired, 3),
     ).toEqual([])
+  })
+})
+
+describe('a wall started in a corner block', () => {
+  // Two 0.18 walls turn a corner at the origin.
+  const across = WallNode.parse({
+    id: 'wall_across',
+    parentId: LEVEL_ID,
+    start: [-3, 0],
+    end: [0, 0],
+    thickness: 0.18,
+  })
+  const down = WallNode.parse({
+    id: 'wall_down',
+    parentId: LEVEL_ID,
+    start: [0, 0],
+    end: [0, 3],
+    thickness: 0.18,
+  })
+
+  test('joins the corner instead of splitting a stub off the wall', () => {
+    // 8 cm short of the corner, inside the other wall's body.
+    const result = planWallInsertion(nodeMap([across, down]), {
+      levelId: LEVEL_ID,
+      start: [-0.08, 0],
+      end: [3, 0],
+      joinRadius: 0.05,
+    })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.plan.resolvedStart).toEqual([0, 0])
+    expect(result.plan.changes.delete).toEqual([])
+    expect(result.plan.insertedWalls).toHaveLength(1)
+  })
+
+  test('past the corner block it still T-joins the wall', () => {
+    const result = planWallInsertion(nodeMap([across, down]), {
+      levelId: LEVEL_ID,
+      start: [-0.5, 0],
+      end: [-0.5, -2],
+      joinRadius: 0.05,
+    })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.plan.resolvedStart).toEqual([-0.5, 0])
+    expect(result.plan.changes.delete).toEqual(['wall_across'])
+  })
+
+  test('wallSegmentsCoverSegment identifies collinear spans covered by existing walls', () => {
+    // across runs from [-3, 0] to [0, 0]
+    expect(wallSegmentsCoverSegment([-2, 0], [-1, 0], [across])).toBe(true)
+    expect(wallSegmentsCoverSegment([-3, 0], [-1.5, 0], [across])).toBe(true)
+    // perpendicular or extending beyond the host wall
+    expect(wallSegmentsCoverSegment([-1.5, 0], [-1.5, 2], [across])).toBe(false)
+    expect(wallSegmentsCoverSegment([-3, 0], [-4, 0], [across])).toBe(false)
   })
 })

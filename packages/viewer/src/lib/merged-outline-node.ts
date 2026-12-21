@@ -58,6 +58,9 @@ import {
   TempNode,
 } from 'three/webgpu'
 import { hasDrawableGeometry } from './drawable-geometry'
+import { enterGpuPass, leaveGpuPass } from './gpu-pass-timing'
+import { BATCHED_LAYER, SCENE_LAYER } from './layers'
+import { isSetAsideForRender } from './scene-matrices'
 
 const _quadMesh = new QuadMesh()
 const _size = new Vector2()
@@ -180,6 +183,11 @@ export class MergedOutlineNode extends TempNode {
   private readonly _proxiesA = new Map<Object3D, Mesh | Sprite>()
   private readonly _proxiesB = new Map<Object3D, Mesh | Sprite>()
   private readonly _proxyMaskMaterials = new WeakMap<Mesh | Sprite, NodeMaterial>()
+  private readonly _cutoutMasksA = new Map<any, NodeMaterial>()
+  private readonly _cutoutMasksB = new Map<any, NodeMaterial>()
+  private readonly _usedCutoutMasksA = new Set<any>()
+  private readonly _usedCutoutMasksB = new Set<any>()
+  private readonly _depthSprites = new WeakMap<object, SpriteNodeMaterial>()
   private readonly _maskSceneA = new Scene()
   private readonly _maskSceneB = new Scene()
 
@@ -339,14 +347,31 @@ export class MergedOutlineNode extends TempNode {
       return
     }
 
-    const { renderer } = frame
-    const { camera, scene } = this
-
     // Update the producer before resetting renderer state, even if this outline
     // is the first consumer in the graph. NodeFrame deduplicates FRAME updates.
     if (hasAny && this._sceneDepthNode?.passNode) {
       frame.updateBeforeNode(this._sceneDepthNode.passNode)
     }
+
+    // The scene pass above may render here as this node's producer; only what follows is outline.
+    const previousPass = enterGpuPass('outline')
+    try {
+      this._renderOutline(frame, hasPrimary, hasSecondary, hasAny, needsCleanupA, needsCleanupB)
+    } finally {
+      leaveGpuPass(previousPass)
+    }
+  }
+
+  private _renderOutline(
+    frame: any,
+    hasPrimary: boolean,
+    hasSecondary: boolean,
+    hasAny: boolean,
+    needsCleanupA: boolean,
+    needsCleanupB: boolean,
+  ) {
+    const { renderer } = frame
+    const { camera, scene } = this
 
     _rendererState = RendererUtils.resetRendererAndSceneState(renderer, scene, _rendererState)
 
@@ -370,8 +395,21 @@ export class MergedOutlineNode extends TempNode {
     this._buildCache(this.secondaryObjects, this._cacheB)
     const useProxiesA = this._syncProxies(this._cacheA, this._proxiesA, this._maskSceneA)
     const useProxiesB = this._syncProxies(this._cacheB, this._proxiesB, this._maskSceneB)
+    this._usedCutoutMasksA.clear()
+    this._usedCutoutMasksB.clear()
+    for (const [cache, used] of [
+      [this._cacheA, this._usedCutoutMasksA],
+      [this._cacheB, this._usedCutoutMasksB],
+    ] as const) {
+      for (const object of cache) {
+        if (!(object instanceof Mesh)) continue
+        const materials = Array.isArray(object.material) ? object.material : [object.material]
+        for (const source of materials) if (source?.alphaTest > 0) used.add(source)
+      }
+    }
 
     if (!hasAny) {
+      this._pruneCutoutMasks()
       RendererUtils.restoreRendererAndSceneState(renderer, scene, _rendererState)
       return
     }
@@ -388,7 +426,7 @@ export class MergedOutlineNode extends TempNode {
         (obj: any, sc: any, cam: any, geo: any, _mat: any, grp: any, lights: any, clip: any) => {
           if (!hasDrawableGeometry(geo)) return
           if (!(this._cacheA.has(obj) || this._cacheB.has(obj))) {
-            const m = obj.isSprite ? this._depthSpriteMaterial : this._depthMaterial
+            const m = obj.isSprite ? this._depthSpriteFor(_mat) : this._depthMaterial
             renderer.renderObject(obj, sc, cam, geo, m, grp, lights, clip)
           }
         },
@@ -408,6 +446,7 @@ export class MergedOutlineNode extends TempNode {
     if (hasPrimary) this._runEdgePipeline(renderer, 'A')
     if (hasSecondary) this._runEdgePipeline(renderer, 'B')
 
+    this._pruneCutoutMasks()
     RendererUtils.restoreRendererAndSceneState(renderer, scene, _rendererState)
   }
 
@@ -418,6 +457,8 @@ export class MergedOutlineNode extends TempNode {
     const maskScene = isA ? this._maskSceneA : this._maskSceneB
     const material = isA ? this._prepareMaskMatA : this._prepareMaskMatB
     const spriteMaterial = isA ? this._prepareMaskSpriteMatA : this._prepareMaskSpriteMatB
+    const cutoutMasks = isA ? this._cutoutMasksA : this._cutoutMasksB
+    const usedCutoutMasks = isA ? this._usedCutoutMasksA : this._usedCutoutMasksB
     if (useProxies) {
       for (const [source, proxy] of proxies) proxy.matrixWorld.copy(source.matrixWorld)
     }
@@ -425,10 +466,63 @@ export class MergedOutlineNode extends TempNode {
     // Keep source materials on proxies for material visibility and geometry
     // groups; substitute only at submission, just like the full-scene path.
     renderer.setRenderObjectFunction(
-      (obj: any, sc: any, cam: any, geo: any, _mat: any, grp: any, lights: any, clip: any) => {
+      (
+        obj: any,
+        sc: any,
+        cam: any,
+        geo: any,
+        sourceMaterial: any,
+        grp: any,
+        lights: any,
+        clip: any,
+      ) => {
         if (!hasDrawableGeometry(geo)) return
         if (useProxies || cache.has(obj)) {
           let maskMaterial = obj.isSprite ? spriteMaterial : material
+          if (obj.isSprite && hasPlacedSprites(sourceMaterial)) {
+            // An instanced sprite (a scan's point cloud) places and sizes each of its sprites in
+            // its own nodes: the plain sprite mask drew every one as a 1 m quad at the origin,
+            // tens of thousands deep, whenever the scan was hovered or selected.
+            let spriteMask = cutoutMasks.get(sourceMaterial)
+            if (!spriteMask) {
+              spriteMask = spriteMaterial.clone()
+              cutoutMasks.set(sourceMaterial, spriteMask)
+            }
+            if (copySpritePlacement(sourceMaterial, spriteMask, spriteMaterial.colorNode)) {
+              spriteMask.needsUpdate = true
+            }
+            maskMaterial = spriteMask
+            usedCutoutMasks.add(sourceMaterial)
+          }
+          if (!obj.isSprite && sourceMaterial?.alphaTest > 0) {
+            let cutoutMask = cutoutMasks.get(sourceMaterial)
+            const opacityNode =
+              sourceMaterial.opacityNode ??
+              (sourceMaterial.map
+                ? cutoutMask?.userData.sourceMap === sourceMaterial.map
+                  ? cutoutMask.opacityNode
+                  : texture(sourceMaterial.map).a
+                : null)
+            if (opacityNode) {
+              if (!cutoutMask) {
+                cutoutMask = material.clone()
+                cutoutMasks.set(sourceMaterial, cutoutMask)
+              }
+              const positionNode = sourceMaterial.positionNode ?? null
+              const changed =
+                cutoutMask.opacityNode !== opacityNode ||
+                cutoutMask.positionNode !== positionNode ||
+                cutoutMask.side !== sourceMaterial.side
+              cutoutMask.opacityNode = opacityNode
+              cutoutMask.positionNode = positionNode
+              cutoutMask.alphaTest = sourceMaterial.alphaTest
+              cutoutMask.side = sourceMaterial.side
+              cutoutMask.userData.sourceMap = sourceMaterial.map
+              if (changed) cutoutMask.needsUpdate = true
+              maskMaterial = cutoutMask
+              usedCutoutMasks.add(sourceMaterial)
+            }
+          }
           if (useProxies) {
             let ownedMaterial = this._proxyMaskMaterials.get(obj)
             if (!ownedMaterial) {
@@ -437,8 +531,22 @@ export class MergedOutlineNode extends TempNode {
               ownedMaterial = maskMaterial.clone()
               this._proxyMaskMaterials.set(obj, ownedMaterial)
             }
-            if (ownedMaterial.colorNode !== maskMaterial.colorNode) {
+            if (
+              ownedMaterial.colorNode !== maskMaterial.colorNode ||
+              ownedMaterial.opacityNode !== maskMaterial.opacityNode ||
+              ownedMaterial.positionNode !== maskMaterial.positionNode ||
+              (ownedMaterial as any).scaleNode !== (maskMaterial as any).scaleNode ||
+              (ownedMaterial as any).rotationNode !== (maskMaterial as any).rotationNode ||
+              ownedMaterial.alphaTest !== maskMaterial.alphaTest ||
+              ownedMaterial.side !== maskMaterial.side
+            ) {
               ownedMaterial.colorNode = maskMaterial.colorNode
+              ownedMaterial.opacityNode = maskMaterial.opacityNode
+              ownedMaterial.positionNode = maskMaterial.positionNode
+              ;(ownedMaterial as any).scaleNode = (maskMaterial as any).scaleNode
+              ;(ownedMaterial as any).rotationNode = (maskMaterial as any).rotationNode
+              ownedMaterial.alphaTest = maskMaterial.alphaTest
+              ownedMaterial.side = maskMaterial.side
               ownedMaterial.needsUpdate = true
             }
             maskMaterial = ownedMaterial
@@ -480,13 +588,16 @@ export class MergedOutlineNode extends TempNode {
       let visible = true
       let attached = false
       for (let ancestor = source; ancestor; ancestor = ancestor.parent) {
-        if (!ancestor.visible) visible = false
+        // A subtree set aside for this render (nothing in it draws itself) is still shown.
+        if (!ancestor.visible && !isSetAsideForRender(ancestor)) visible = false
         if (ancestor === this.scene) attached = true
       }
       proxy.geometry = source.geometry
       proxy.material = source.material
       proxy.matrixWorld.copy(source.matrixWorld)
       proxy.layers.mask = source.layers.mask
+      // A batched source is drawn by its batch: outline it as if it drew itself.
+      if (proxy.layers.isEnabled(BATCHED_LAYER)) proxy.layers.enable(SCENE_LAYER)
       proxy.visible = visible && attached
       proxy.renderOrder = source.renderOrder
       proxy.morphTargetInfluences = source.morphTargetInfluences
@@ -510,7 +621,7 @@ export class MergedOutlineNode extends TempNode {
       for (let ancestor = source; ancestor; ancestor = ancestor.parent) {
         if (
           ancestor.isLOD ||
-          ancestor.isClippingGroup ||
+          (ancestor.isClippingGroup && ancestor.enabled) ||
           (ancestor.isGroup && ancestor.renderOrder !== 0)
         ) {
           return false
@@ -520,9 +631,36 @@ export class MergedOutlineNode extends TempNode {
     return true
   }
 
+  /** The depth sprite, placed as `source` places its sprites when it does (see `_renderMask`). */
+  private _depthSpriteFor(source: any): SpriteNodeMaterial {
+    if (!hasPlacedSprites(source)) return this._depthSpriteMaterial
+    let depth = this._depthSprites.get(source)
+    if (!depth) {
+      depth = this._depthSpriteMaterial.clone()
+      this._depthSprites.set(source, depth)
+    }
+    if (copySpritePlacement(source, depth, this._depthSpriteMaterial.colorNode)) {
+      depth.needsUpdate = true
+    }
+    return depth
+  }
+
   private _disposeProxyMaterial(proxy: Mesh | Sprite) {
     this._proxyMaskMaterials.get(proxy)?.dispose()
     this._proxyMaskMaterials.delete(proxy)
+  }
+
+  private _pruneCutoutMasks() {
+    for (const [materials, used] of [
+      [this._cutoutMasksA, this._usedCutoutMasksA],
+      [this._cutoutMasksB, this._usedCutoutMasksB],
+    ] as const) {
+      for (const [source, mask] of materials) {
+        if (used.has(source)) continue
+        mask.dispose()
+        materials.delete(source)
+      }
+    }
   }
 
   private _runEdgePipeline(renderer: any, group: 'A' | 'B') {
@@ -759,6 +897,10 @@ export class MergedOutlineNode extends TempNode {
     this._proxiesB.clear()
     this._cacheA.clear()
     this._cacheB.clear()
+    for (const mask of this._cutoutMasksA.values()) mask.dispose()
+    for (const mask of this._cutoutMasksB.values()) mask.dispose()
+    this._cutoutMasksA.clear()
+    this._cutoutMasksB.clear()
     this._depthRT.dispose()
     this._groupA.dispose()
     this._groupB.dispose()
@@ -788,6 +930,34 @@ export class MergedOutlineNode extends TempNode {
       })
     }
   }
+}
+
+/** A sprite material that places, sizes or cuts its sprites in nodes (an instanced cloud). */
+function hasPlacedSprites(material: any): boolean {
+  return Boolean(material?.isSpriteNodeMaterial && (material.positionNode || material.scaleNode))
+}
+
+/**
+ * Gives `mask` the placement, size, rotation and cut-out of `source`'s sprites, coloured
+ * `colorNode`. True when anything changed and the mask needs a rebuild.
+ */
+function copySpritePlacement(source: any, mask: any, colorNode: any): boolean {
+  const next = {
+    alphaTest: source.alphaTest,
+    colorNode,
+    opacityNode: source.opacityNode ?? null,
+    positionNode: source.positionNode ?? null,
+    rotationNode: source.rotationNode ?? null,
+    scaleNode: source.scaleNode ?? null,
+    sizeAttenuation: source.sizeAttenuation,
+  }
+  let changed = false
+  for (const [key, value] of Object.entries(next)) {
+    if (mask[key] === value) continue
+    mask[key] = value
+    changed = true
+  }
+  return changed
 }
 
 export const mergedOutline = (

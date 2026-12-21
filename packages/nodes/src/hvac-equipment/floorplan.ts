@@ -1,5 +1,5 @@
 import type { FloorplanGeometry, FloorplanPoint, GeometryContext } from '@pascal-app/core'
-import { INCHES_TO_METERS } from '../duct-segment/geometry'
+import { INCHES_TO_METERS } from '../duct-segment/profile'
 import { getHvacEquipmentPorts } from './ports'
 import type { HvacEquipmentNode } from './schema'
 
@@ -73,10 +73,6 @@ export function buildHvacEquipmentFloorplan(
       fill: port.system === 'supply' ? SUPPLY_COLOR : RETURN_COLOR,
       opacity: 0.85,
     })
-  }
-
-  if (showSelectedChrome) {
-    children.push({ kind: 'move-handle', point: [cx, cz] })
   }
 
   return { kind: 'group', children }

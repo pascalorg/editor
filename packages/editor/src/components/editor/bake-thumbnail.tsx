@@ -13,6 +13,8 @@ import {
   setProceduralEmission,
   setSlotDefaultOverrides,
   temporarilyHideNodeTypes,
+  temporarilyHideSiteSurfaces,
+  temporarilyWithoutAmbiance,
   useSceneAtmosphere,
   useViewer,
 } from '@pascal-app/viewer'
@@ -45,8 +47,9 @@ const THUMBNAIL_BACKDROP = { inner: '#FAFAFA', outer: '#E4E4E4' }
 const THUMBNAIL_SHADOW_CATCHER_OPACITY = 0.7
 /** Soft shade hugging the ground-floor walls so the building never floats. */
 const THUMBNAIL_WALL_CONTACT = { opacity: 0.5, spreadM: 0.9 }
-/** Unpainted walls render as smooth plaster rather than the screw-dotted
- *  prepared-drywall default, which reads as unfinished at card size. */
+/** A roof's unpainted trim and gable bands render as smooth plaster rather
+ *  than the screw-dotted prepared-drywall default, which reads as unfinished
+ *  at card size. Unpainted walls already wear the interior paint. */
 const THUMBNAIL_SLOT_DEFAULT_OVERRIDES = {
   'library:concrete-drywall': 'library:concrete-plaster',
 } as const
@@ -90,20 +93,6 @@ async function settledHeroFraming() {
     previous = next
   }
   return framing
-}
-
-/** The site's own surfaces (ground fill, horizon disc, property ribbons) —
- *  not its registered children (buildings, items), which are groups. */
-function siteSurfaces(): Object3D[] {
-  const surfaces: Object3D[] = []
-  for (const siteId of sceneRegistry.byType.site ?? []) {
-    for (const child of sceneRegistry.nodes.get(siteId)?.children ?? []) {
-      if (child.visible && !(child.type === 'Group' && child.children.length > 0)) {
-        surfaces.push(child)
-      }
-    }
-  }
-  return surfaces
 }
 
 /**
@@ -221,6 +210,8 @@ export function BakeThumbnail({
 
     const run = async () => {
       const restoreNodeVisibility = temporarilyHideNodeTypes(['scan', 'guide', 'spawn'])
+      // The hero is the building in the world's own light, wherever the person's eye is.
+      const restoreAmbiance = temporarilyWithoutAmbiance()
       const priorLights = new Map<string, boolean>()
       const restGroups = new Map<string, [number, number, number]>()
       for (const node of Object.values(useScene.getState().nodes)) {
@@ -248,6 +239,7 @@ export function BakeThumbnail({
       // catcher keeps cast shadows, the wall shade keeps contact. Items the
       // framing leaves out are hidden so what's framed is what's shown.
       const hidden: Object3D[] = []
+      let restoreSiteSurfaces: (() => void) | undefined
       const added: Mesh[] = []
 
       try {
@@ -288,10 +280,10 @@ export function BakeThumbnail({
           Math.cos(keyAzimuth) * Math.cos(keyElevation),
         ])
 
-        for (const object of [
-          ...siteSurfaces(),
-          ...framing.detachedItemIds.flatMap((id) => sceneRegistry.nodes.get(id) ?? []),
-        ]) {
+        restoreSiteSurfaces = temporarilyHideSiteSurfaces()
+        for (const object of framing.detachedItemIds.flatMap(
+          (id) => sceneRegistry.nodes.get(id) ?? [],
+        )) {
           if (!object.visible) continue
           object.visible = false
           hidden.push(object)
@@ -333,7 +325,7 @@ export function BakeThumbnail({
         }
 
         pipeline.applyEnvironment({
-          theme: useViewer.getState().sceneTheme,
+          theme: useViewer.getState().sceneAppearance,
           transparent: false,
           grade: true,
           edges: useViewer.getState().edges,
@@ -387,6 +379,7 @@ export function BakeThumbnail({
         setKeyLightDirectionOverride(null)
         for (const mesh of added) disposeMesh(mesh)
         for (const object of hidden) object.visible = true
+        restoreSiteSurfaces?.()
         for (const [material, intensity] of emission)
           (material as Material & { emissiveIntensity: number }).emissiveIntensity = intensity
         for (const { object, position, rotation } of transforms) {
@@ -399,6 +392,7 @@ export function BakeThumbnail({
             .getState()
             .setProceduralLights(id as import('@pascal-app/core').AnyNodeId, on)
         restoreNodeVisibility()
+        restoreAmbiance()
       }
     }
 

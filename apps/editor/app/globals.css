@@ -1,6 +1,6 @@
 @import "tailwindcss";
-@import "tw-animate-css";
-@import "../../../styles/elevation.css";
+@import "@pascal-app/viewer/ui/theme.css";
+@source "../../../packages/viewer/src/ui";
 @source "../../../packages/editor/src";
 @source "../../../packages/nodes/src";
 @source "../../../node_modules/@pascal-app/plugin-trees/src";
@@ -8,11 +8,14 @@
 @source "../../../node_modules/@pascal-app/plugin-streetscape/src";
 @source "../../../node_modules/@pascal-app/plugin-environment/src";
 
-@custom-variant dark (&:is(.dark *));
+@source "../../../node_modules/@pascal-app/plugin-landscape/src";
+@source "../../../node_modules/@pascal-app/plugin-bath-space/src";
+@source "../../../node_modules/@pascal-app/plugin-pool/src";
+@source "../../../node_modules/@webxr/plugin/src";
 
 @theme {
   --font-sans:
-    var(--font-barlow), var(--font-geist-sans), ui-sans-serif, system-ui,
+    var(--font-inter), var(--font-geist-sans), ui-sans-serif, system-ui,
     sans-serif;
   --font-mono:
     var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, Monaco,
@@ -28,7 +31,7 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-barlow), sans-serif;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), monospace;
   --font-pixel:
     var(--font-geist-pixel-square), var(--font-geist-mono), monospace;
@@ -68,74 +71,36 @@
 }
 
 :root {
-  --radius: 0.625rem;
-  --background: oklch(0.998 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(0.998 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(0.998 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  /* Surfaces, text, lines and accent come from the viewer theme (Graphite); the app adds charts and the sidebar. */
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
   --chart-3: oklch(0.398 0.07 227.392);
   --chart-4: oklch(0.828 0.189 84.429);
   --chart-5: oklch(0.769 0.188 70.08);
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --sidebar: #f6f6f7;
+  --sidebar-foreground: #27272a;
+  --sidebar-primary: #8b5cf6;
+  --sidebar-primary-foreground: #fafafa;
+  --sidebar-accent: #ececef;
+  --sidebar-accent-foreground: #0b0b0d;
+  --sidebar-border: rgba(0, 0, 0, 0.07);
+  --sidebar-ring: #8b5cf6;
 }
 
 .dark {
-  --background: oklch(0.205 0 0); /* ~171717 */
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(
-    0.235 0 0
-  ); /* slightly lighter than background (0.205) but darker than previous (0.269) */
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
   --chart-1: oklch(0.488 0.243 264.376);
   --chart-2: oklch(0.696 0.17 162.48);
   --chart-3: oklch(0.769 0.188 70.08);
   --chart-4: oklch(0.627 0.265 303.9);
   --chart-5: oklch(0.645 0.246 16.439);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.235 0 0); /* matching accent */
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --sidebar: #09090b;
+  --sidebar-foreground: #e4e4e7;
+  --sidebar-primary: #8b5cf6;
+  --sidebar-primary-foreground: #fafafa;
+  --sidebar-accent: #232327;
+  --sidebar-accent-foreground: #fafafa;
+  --sidebar-border: rgba(255, 255, 255, 0.07);
+  --sidebar-ring: #8b5cf6;
 }
 
 @layer base {
@@ -143,7 +108,7 @@
     @apply border-border outline-ring/50;
   }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-[13px] text-foreground;
   }
   button,
   [role="button"],
@@ -171,6 +136,27 @@
   scrollbar-width: none; /* Firefox */
 }
 
+* {
+  scrollbar-width: thin;
+  scrollbar-color: gray transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+  background: transparent;
+}
+
+*::-webkit-scrollbar-track,
+*::-webkit-scrollbar-track-piece,
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: gray;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -179,196 +165,5 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
-  }
-}
-
-/* Loaders */
-.pascal-loader-1 {
-  width: 45px;
-  aspect-ratio: 1;
-  --c: no-repeat linear-gradient(currentColor 0 0);
-  background: var(--c), var(--c), var(--c);
-  animation:
-    pascal-l1-1 1s infinite,
-    pascal-l1-2 1s infinite;
-}
-@keyframes pascal-l1-1 {
-  0%,
-  100% {
-    background-size: 20% 100%;
-  }
-  33%,
-  66% {
-    background-size: 20% 20%;
-  }
-}
-@keyframes pascal-l1-2 {
-  0%,
-  33% {
-    background-position:
-      0 0,
-      50% 50%,
-      100% 100%;
-  }
-  66%,
-  100% {
-    background-position:
-      100% 0,
-      50% 50%,
-      0 100%;
-  }
-}
-
-.pascal-loader-2 {
-  width: 45px;
-  aspect-ratio: 0.75;
-  --c: no-repeat linear-gradient(currentColor 0 0);
-  background:
-    var(--c) 0% 50%,
-    var(--c) 50% 50%,
-    var(--c) 100% 50%;
-  background-size: 20% 50%;
-  animation: pascal-l2 1s infinite linear;
-}
-@keyframes pascal-l2 {
-  20% {
-    background-position:
-      0% 0%,
-      50% 50%,
-      100% 50%;
-  }
-  40% {
-    background-position:
-      0% 100%,
-      50% 0%,
-      100% 50%;
-  }
-  60% {
-    background-position:
-      0% 50%,
-      50% 100%,
-      100% 0%;
-  }
-  80% {
-    background-position:
-      0% 50%,
-      50% 50%,
-      100% 100%;
-  }
-}
-
-.pascal-loader-3 {
-  width: 45px;
-  aspect-ratio: 0.75;
-  --c: no-repeat linear-gradient(currentColor 0 0);
-  background:
-    var(--c) 0% 100%,
-    var(--c) 50% 100%,
-    var(--c) 100% 100%;
-  background-size: 20% 65%;
-  animation: pascal-l3 1s infinite linear;
-}
-@keyframes pascal-l3 {
-  16.67% {
-    background-position:
-      0% 0%,
-      50% 100%,
-      100% 100%;
-  }
-  33.33% {
-    background-position:
-      0% 0%,
-      50% 0%,
-      100% 100%;
-  }
-  50% {
-    background-position:
-      0% 0%,
-      50% 0%,
-      100% 0%;
-  }
-  66.67% {
-    background-position:
-      0% 100%,
-      50% 0%,
-      100% 0%;
-  }
-  83.33% {
-    background-position:
-      0% 100%,
-      50% 100%,
-      100% 0%;
-  }
-}
-
-.pascal-loader-4 {
-  width: 45px;
-  aspect-ratio: 1;
-  --c: no-repeat linear-gradient(currentColor 0 0);
-  background: var(--c), var(--c), var(--c);
-  animation:
-    pascal-l4-1 1s infinite,
-    pascal-l4-2 1s infinite;
-}
-@keyframes pascal-l4-1 {
-  0%,
-  100% {
-    background-size: 20% 100%;
-  }
-  33%,
-  66% {
-    background-size: 20% 40%;
-  }
-}
-@keyframes pascal-l4-2 {
-  0%,
-  33% {
-    background-position:
-      0 0,
-      50% 100%,
-      100% 100%;
-  }
-  66%,
-  100% {
-    background-position:
-      100% 0,
-      0 100%,
-      50% 100%;
-  }
-}
-
-.pascal-loader-5 {
-  width: 45px;
-  aspect-ratio: 1;
-  --c: no-repeat linear-gradient(currentColor 0 0);
-  background: var(--c), var(--c), var(--c);
-  animation:
-    pascal-l5-1 1s infinite,
-    pascal-l5-2 1s infinite;
-}
-@keyframes pascal-l5-1 {
-  0%,
-  100% {
-    background-size: 20% 100%;
-  }
-  33%,
-  66% {
-    background-size: 20% 40%;
-  }
-}
-@keyframes pascal-l5-2 {
-  0%,
-  33% {
-    background-position:
-      0 0,
-      50% 100%,
-      100% 0;
-  }
-  66%,
-  100% {
-    background-position:
-      0 100%,
-      50% 0,
-      100% 100%;
   }
 }

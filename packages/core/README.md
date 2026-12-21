@@ -40,6 +40,23 @@ const wall = WallNode.parse({
   thickness: 0.2,
 })
 
+// A sloped top, tilted from `start` toward `end` (e.g. a knee wall under a
+// single-pitch roof): `endHeightOffset` is an optional signed offset in
+// metres (default 0) from the wall's resolved top, applied only at its
+// `end` point — positive raises `end`, negative lowers it — and interpolated
+// linearly along the start-to-end chord. A negative offset is clamped so it
+// can't lower the end below 1 cm (or lower a body that's already under 1 cm
+// any further) — it never raises one. The clamp is applied during height
+// resolution (`resolveWallTop`/`clampWallEndHeightOffset`), not at parse
+// time: `WallNode.parse` keeps the authored offset as given, unclamped.
+const kneeWall = WallNode.parse({
+  start: [0, 0],
+  end: [5, 0],
+  height: 2.4,
+  endHeightOffset: -1.2, // end point's top is 1.2 m lower than start's
+  thickness: 0.2,
+})
+
 useScene.getState().createNode(wall, parentLevelId)
 
 // Subscribe to scene changes
@@ -100,6 +117,16 @@ const descriptor = await source.describe()
 For live producers, use `PushCaptureSource` directly or implement `CaptureSource.subscribe()` with
 the same descriptor and packet event contract. The reference renderers that consume these sources
 ship in [`@pascal-app/viewer/capture`](https://github.com/pascalorg/editor/tree/main/packages/viewer#capture-sessions).
+
+## Local asset cleanup
+
+Browser storage for `asset://` files is shared across the origin. Only run cleanup
+explicitly when uploads and writes in all tabs are paused. Snapshot candidates
+with `listLocalAssetUrls()` first. Use `collectLocalAssetUrls(graph)` on every
+recoverable graph, including other projects, copies, drafts, undo and revision
+history. If any inventory is incomplete, skip cleanup. Otherwise pass the union
+as a Set to `sweepLocalAssetsExcept(keep, candidates)`. Deletion is permanent.
+Never sweep on scene load or when a single node is removed.
 
 ## License
 

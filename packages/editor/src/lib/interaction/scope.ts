@@ -28,6 +28,7 @@ export type ReshapeKind =
   | 'tangent'
   // A kind's own reshape (wall 'split'): mounted from `def.affordanceTools[reshape]`.
   | 'split'
+  | 'trim'
 
 export type InteractionScope =
   | { kind: 'idle' }
@@ -65,7 +66,7 @@ export type InteractionScope =
   // Moving an existing node.
   | { kind: 'moving'; node: AnyNode; nodeId: string; nodeType: string; view: InteractionView }
   // Dragging a resize/translate/rotate handle of a selected node.
-  | { kind: 'handle-drag'; nodeId: string; handle: string }
+  | { kind: 'handle-drag'; nodeId: string; handle: string; directional?: boolean }
   // Editing the internal topology of one block. This scope remains
   // active for the whole edit-mode session so scene selection and whole-node
   // movement cannot claim the same pointer stream.
@@ -111,6 +112,10 @@ export type InteractionScope =
   // (`resolveOverlayPolicy`). A brush that only claimed the scope between
   // pointer-down and -up would flicker all of that back on between dabs.
   | { kind: 'sculpting' }
+  // Point and ask: the pointer belongs to pointing at things for the agent, so selection, handles and
+  // the floating action menu step back (the same active policy as a brush) for as long as the mode
+  // is on. Held by the point-ask session, which leaves the mode if another interaction takes over.
+  | { kind: 'pointing' }
 
 export type InteractionKind = InteractionScope['kind']
 

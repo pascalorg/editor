@@ -247,7 +247,7 @@ describe('plugin API v1: ports, surfaces and relations', () => {
     await loadPlugin(fixturePlugin())
     const bench = asSceneNode(Bench.parse({ seatHeight: 0.5 }))
 
-    expect(getTopSurfaceHeight(bench)).toBe(0.5)
+    expect(getTopSurfaceHeight(bench, { [bench.id]: bench })).toBe(0.5)
     expect(canHostSurfaceChild(bench, 'fixture:sprout')).toBe(true)
   })
 

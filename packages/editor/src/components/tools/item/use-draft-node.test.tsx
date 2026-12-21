@@ -9,7 +9,6 @@ import {
   getSceneHistoryPauseDepth,
   ItemNode,
   LevelNode,
-  type NodeEvent,
   pauseSceneHistory,
   resumeSceneHistory,
   useScene,
@@ -17,9 +16,7 @@ import {
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { renderToString } from 'react-dom/server'
-import { BufferGeometry, Mesh, MeshBasicMaterial, Vector3 } from 'three'
-import { commitFaceHostClick } from './face-host-commit'
-import type { PlacementContext } from './placement-types'
+import { Vector3 } from 'three'
 import { registerTestBlockFaceHost } from './test-face-host'
 import { type DraftNodeHandle, useDraftNode } from './use-draft-node'
 
@@ -89,105 +86,105 @@ describe('useDraftNode block face commit', () => {
         finish,
       })),
     ),
-  )('an adopted $failure rejection retains owned history through $finish', ({
-    failure,
-    finish,
-  }) => {
-    const item = ItemNode.parse({
-      parentId: LEVEL_ID,
-      position: [1, 0, 1],
-      asset: { id: 'box', name: 'Box', category: 'decor', thumbnail: '', src: '/box.glb' },
-    })
-    useScene.getState().createNode(item, LEVEL_ID as AnyNodeId)
-    useScene.temporal.getState().clear()
-    const originalNodes = structuredClone(useScene.getState().nodes)
-    const draft = draftNode!
-    draft.adopt(item)
-    draft.updateSurface({ position: [2, 0, 2] }, null)
-    const commit = (position: ItemNode['position']) => {
-      const drop = beginSceneHistoryPauseSession(useScene, { gesture: item.id })
+  )(
+    'an adopted $failure rejection retains owned history through $finish',
+    ({ failure, finish }) => {
+      const item = ItemNode.parse({
+        parentId: LEVEL_ID,
+        position: [1, 0, 1],
+        asset: { id: 'box', name: 'Box', category: 'decor', thumbnail: '', src: '/box.glb' },
+      })
+      useScene.getState().createNode(item, LEVEL_ID as AnyNodeId)
+      useScene.temporal.getState().clear()
+      const originalNodes = structuredClone(useScene.getState().nodes)
+      const draft = draftNode!
+      draft.adopt(item)
+      draft.updateSurface({ position: [2, 0, 2] }, null)
+      const commit = (position: ItemNode['position']) => {
+        const drop = beginSceneHistoryPauseSession(useScene, { gesture: item.id })
+        try {
+          return drop.commitStep(() => draft.commit({ parentId: LEVEL_ID, position }))
+        } finally {
+          drop.end()
+        }
+      }
+      const updateNodes = useScene.getState().updateNodes
       try {
-        return drop.commitStep(() => draft.commit({ parentId: LEVEL_ID, position }))
-      } finally {
-        drop.end()
-      }
-    }
-    const updateNodes = useScene.getState().updateNodes
-    try {
-      if (failure === 'write') {
-        useScene.setState({
-          updateNodes: (updates) => {
-            if (
-              useScene.temporal.getState().isTracking &&
-              updates.some(
-                (update) =>
-                  update.id === item.id &&
-                  'position' in update.data &&
-                  update.data.position?.[0] === 3,
-              )
-            ) {
-              throw new Error('Rejected tracked write before publication')
-            }
-            return updateNodes(updates)
-          },
-        })
-      }
-      expect(() => commit(failure === 'parse' ? [Number.NaN, 0, 3] : [3, 0, 3])).toThrow()
-      useScene.setState({ updateNodes })
-      expect(draft.current?.id).toBe(item.id)
-      expect(useScene.getState().nodes).toEqual(originalNodes)
-      expect(useScene.temporal.getState().pastStates).toHaveLength(0)
-      expect(useScene.temporal.getState().isTracking).toBe(true)
-      expect(getSceneHistoryPauseDepth()).toBe(0)
-
-      draft.updateSurface({ position: [4, 0, 4] }, null)
-      useScene.getState().updateNode(item.id, { name: 'Foreign rename' })
-      expect(useScene.temporal.getState().pastStates).toHaveLength(1)
-      expect(useScene.temporal.getState().pastStates[0]?.nodes).toEqual(originalNodes)
-      const renamedNodes = {
-        ...originalNodes,
-        [item.id]: { ...originalNodes[item.id]!, name: 'Foreign rename' },
-      }
-
-      if (finish === 'retry') {
-        expect(commit([5, 0, 5])).toBe(item.id)
-        expect(draft.current).toBeNull()
-        const committedNodes = structuredClone(useScene.getState().nodes)
-        expect(committedNodes[item.id]).toMatchObject({
-          name: 'Foreign rename',
-          position: [5, 0, 5],
-        })
-        expect(useScene.temporal.getState().pastStates).toHaveLength(2)
-        useScene.temporal.getState().undo()
-        expect(useScene.getState().nodes).toEqual(renamedNodes)
-        useScene.temporal.getState().redo()
-        expect(useScene.getState().nodes).toEqual(committedNodes)
-      } else if (finish === 'cancel') {
-        draft.destroy()
-        expect(useScene.getState().nodes).toEqual(renamedNodes)
-        expect(useScene.temporal.getState().pastStates).toHaveLength(1)
-        useScene.temporal.getState().undo()
+        if (failure === 'write') {
+          useScene.setState({
+            updateNodes: (updates) => {
+              if (
+                useScene.temporal.getState().isTracking &&
+                updates.some(
+                  (update) =>
+                    update.id === item.id &&
+                    'position' in update.data &&
+                    update.data.position?.[0] === 3,
+                )
+              ) {
+                throw new Error('Rejected tracked write before publication')
+              }
+              return updateNodes(updates)
+            },
+          })
+        }
+        expect(() => commit(failure === 'parse' ? [Number.NaN, 0, 3] : [3, 0, 3])).toThrow()
+        useScene.setState({ updateNodes })
+        expect(draft.current?.id).toBe(item.id)
         expect(useScene.getState().nodes).toEqual(originalNodes)
-        useScene.temporal.getState().redo()
-        expect(useScene.getState().nodes).toEqual(renamedNodes)
-      } else {
-        useScene.getState().updateNode(item.id, { position: [7, 0, 7] })
-        const foreignNodes = structuredClone(useScene.getState().nodes)
+        expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+        expect(useScene.temporal.getState().isTracking).toBe(true)
+        expect(getSceneHistoryPauseDepth()).toBe(0)
+
+        draft.updateSurface({ position: [4, 0, 4] }, null)
+        useScene.getState().updateNode(item.id, { name: 'Foreign rename' })
+        expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+        expect(useScene.temporal.getState().pastStates[0]?.nodes).toEqual(originalNodes)
+        const renamedNodes = {
+          ...originalNodes,
+          [item.id]: { ...originalNodes[item.id]!, name: 'Foreign rename' },
+        }
+
+        if (finish === 'retry') {
+          expect(commit([5, 0, 5])).toBe(item.id)
+          expect(draft.current).toBeNull()
+          const committedNodes = structuredClone(useScene.getState().nodes)
+          expect(committedNodes[item.id]).toMatchObject({
+            name: 'Foreign rename',
+            position: [5, 0, 5],
+          })
+          expect(useScene.temporal.getState().pastStates).toHaveLength(2)
+          useScene.temporal.getState().undo()
+          expect(useScene.getState().nodes).toEqual(renamedNodes)
+          useScene.temporal.getState().redo()
+          expect(useScene.getState().nodes).toEqual(committedNodes)
+        } else if (finish === 'cancel') {
+          draft.destroy()
+          expect(useScene.getState().nodes).toEqual(renamedNodes)
+          expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+          useScene.temporal.getState().undo()
+          expect(useScene.getState().nodes).toEqual(originalNodes)
+          useScene.temporal.getState().redo()
+          expect(useScene.getState().nodes).toEqual(renamedNodes)
+        } else {
+          useScene.getState().updateNode(item.id, { position: [7, 0, 7] })
+          const foreignNodes = structuredClone(useScene.getState().nodes)
+          draft.destroy()
+          expect(useScene.getState().nodes).toEqual(foreignNodes)
+          expect(useScene.temporal.getState().pastStates).toHaveLength(2)
+          useScene.temporal.getState().undo()
+          expect(useScene.getState().nodes).toEqual(renamedNodes)
+          useScene.temporal.getState().redo()
+          expect(useScene.getState().nodes).toEqual(foreignNodes)
+        }
+        expect(useScene.temporal.getState().isTracking).toBe(true)
+        expect(getSceneHistoryPauseDepth()).toBe(0)
+      } finally {
+        useScene.setState({ updateNodes })
         draft.destroy()
-        expect(useScene.getState().nodes).toEqual(foreignNodes)
-        expect(useScene.temporal.getState().pastStates).toHaveLength(2)
-        useScene.temporal.getState().undo()
-        expect(useScene.getState().nodes).toEqual(renamedNodes)
-        useScene.temporal.getState().redo()
-        expect(useScene.getState().nodes).toEqual(foreignNodes)
       }
-      expect(useScene.temporal.getState().isTracking).toBe(true)
-      expect(getSceneHistoryPauseDepth()).toBe(0)
-    } finally {
-      useScene.setState({ updateNodes })
-      draft.destroy()
-    }
-  })
+    },
+  )
 
   test('a drop on an undone host waits for a new valid placement target', () => {
     const item = ItemNode.parse({
@@ -694,74 +691,5 @@ describe('useDraftNode block face commit', () => {
       blockFaceId: 'f-top',
     })
     expect(getBlockFaceFrame(restoredHost.topology, 'f-top')?.origin[1]).toBe(2.4)
-  })
-
-  test('commits before a stop-propagation leave can destroy the block-face draft', () => {
-    useScene.temporal.getState().pause()
-    const draft = draftNode!
-    const transient = draft.create(new Vector3(), {
-      id: 'potted-plant',
-      category: 'decor',
-      name: 'Potted plant',
-      thumbnail: '/potted-plant.png',
-      src: '/potted-plant.glb',
-      dimensions: [0.5, 0.39, 0.5],
-    })!
-    Object.assign(transient, {
-      parentId: BLOCK_ID,
-      position: [0, 0, 0],
-      rotation: [Math.PI / 2, 0, 0],
-      blockFaceId: 'f-top',
-    })
-    useScene.getState().updateNode(transient.id, transient)
-
-    const host = useScene.getState().nodes[BLOCK_ID as AnyNodeId] as BlockNode
-    const geometry = new BufferGeometry()
-    geometry.userData.blockFaces = [{ faceId: 'f-top', start: 0, count: 6 }]
-    const object = new Mesh(geometry, new MeshBasicMaterial())
-    object.updateMatrixWorld(true)
-    const event: NodeEvent = {
-      node: host,
-      object,
-      faceIndex: 0,
-      position: [0, 2.4, 0],
-      localPosition: [0, 2.4, 0],
-      normal: [0, 1, 0],
-      stopPropagation: () => draft.destroy(),
-      nativeEvent: {} as NodeEvent['nativeEvent'],
-    }
-    const getContext = (): PlacementContext => ({
-      asset: transient.asset,
-      levelId: LEVEL_ID,
-      draftItem: draft.current,
-      gridPosition: new Vector3(),
-      state: {
-        surface: 'block-face',
-        blockId: BLOCK_ID,
-        wallId: null,
-        roofSegmentId: null,
-        ceilingId: null,
-        surfaceItemId: null,
-        shelfId: null,
-      },
-      currentCursorRotationY: 0,
-    })
-
-    const outcome = commitFaceHostClick({
-      getContext,
-      event,
-      enterFaceHost: () => false,
-      commitDraft: (nodeUpdate) => ({
-        committedId: draft.commit(nodeUpdate),
-        wasAdopted: draft.isAdopted,
-      }),
-    })
-
-    expect(outcome?.committedId).not.toBeNull()
-    expect(useScene.getState().nodes[outcome!.committedId as AnyNodeId]).toMatchObject({
-      parentId: BLOCK_ID,
-      blockFaceId: 'f-top',
-      metadata: {},
-    })
   })
 })

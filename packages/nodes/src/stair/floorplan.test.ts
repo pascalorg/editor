@@ -6,6 +6,7 @@ import {
   type GeometryContext,
   LevelNode,
   planStairPreset,
+  readFloorplanGeometryMetadata,
   resolveStairArcDimensions,
   resolveStairWalkingPaths,
   StairNode,
@@ -13,7 +14,6 @@ import {
   useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
-import { readFloorplanGeometryMetadata } from '@pascal-app/editor'
 import { buildFloorplanStairEntry, stairDefinition } from '../index'
 
 const definition = stairDefinition
@@ -84,6 +84,66 @@ describe('buildStairFloorplan documentation', () => {
     ).toBe(true)
     expect(geometry.children.some((child) => child.kind === 'polygon')).toBe(true)
     expect(geometry.children.some((child) => 'strokeDasharray' in child)).toBe(false)
+  })
+  test('uses live segment dimensions during a magnetic move', () => {
+    const segment = StairSegmentNode.parse({
+      id: 'sseg_live',
+      width: 1,
+      length: 3,
+      height: 2.5,
+      stepCount: 10,
+    })
+    const preview = { ...segment, length: 0.84, height: 0.48, stepCount: 3 }
+    const stair = StairNode.parse({
+      id: 'stair_live',
+      parentId: 'level_ground',
+      children: [segment.id],
+      totalRise: 0.48,
+      stepCount: 3,
+    })
+    const geometry = buildStairFloorplan(stair, {
+      resolve: (id) => (id === segment.id ? (preview as never) : undefined),
+      children: [segment],
+      siblings: [],
+      parent: LevelNode.parse({ id: 'level_ground' }),
+    } satisfies GeometryContext)
+    expect(textValues(geometry)).toContain('3 R @ 0.16m · T 0.28m · CLR W 1m')
+  })
+
+  test('draws a surface child at the same level position as its unparented stair', () => {
+    const segment = StairSegmentNode.parse({
+      id: 'sseg_attached',
+      length: 1,
+      height: 0.4,
+      stepCount: 2,
+    })
+    const level = LevelNode.parse({ id: 'level_ground' })
+    const world = StairNode.parse({
+      id: 'stair_attached',
+      parentId: level.id,
+      position: [5, 0, 2],
+      rotation: Math.PI / 2,
+      children: [segment.id],
+    })
+    const surface = {
+      ...level,
+      id: 'patio_1',
+      type: 'landscape:patio',
+      parentId: level.id,
+      position: [4, 0, 3],
+      rotation: [0, Math.PI / 2, 0],
+    }
+    const local = StairNode.parse({
+      ...world,
+      parentId: surface.id,
+      destinationSurfaceId: surface.id,
+      position: [1, 0, 1],
+      rotation: 0,
+    })
+    const context = { resolve: () => undefined, children: [segment], siblings: [] }
+    const expected = buildStairFloorplan(world, { ...context, parent: level } as GeometryContext)
+    const actual = buildStairFloorplan(local, { ...context, parent: surface } as GeometryContext)
+    expect(actual).toEqual(expected)
   })
 })
 
@@ -181,11 +241,9 @@ test('plan and 3D sweep handles share multi-turn edits and preserve tiny authore
           .handles?.(stair, createSceneApi())
           .find(
             (candidate) =>
-              candidate.kind === 'arc-resize' &&
-              candidate.end === end &&
-              candidate.shape !== 'rotate',
+              candidate.kind === 'angle' && candidate.end === end && candidate.shape !== 'rotate',
           )
-        if (handle?.kind !== 'arc-resize') throw new Error('Missing angular handle')
+        if (handle?.kind !== 'angle') throw new Error('Missing angular handle')
         const session = definition.floorplanAffordances?.['curved-sweep']?.start({
           node: stair,
           nodes,

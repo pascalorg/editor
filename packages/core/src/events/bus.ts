@@ -1,6 +1,8 @@
 import type { ThreeEvent } from '@react-three/fiber'
 import mitt from 'mitt'
 import type { Object3D } from 'three'
+import type { PointAskPin, PointAskStatus } from '../agent-operations/point-context'
+import type { SceneViewInterior, SceneViewPresentation } from '../agent-operations/scene-view'
 import type {
   BlockNode,
   BoxVentNode,
@@ -100,6 +102,8 @@ export interface GridEvent {
 }
 
 export interface NodeEvent<T extends AnyNode = AnyNode> {
+  /** Full address of the hit placement/part, when the mesh provides one. */
+  subId?: string
   node: T
   position: [number, number, number]
   localPosition: [number, number, number]
@@ -224,6 +228,7 @@ export interface SnapshotCapturedEvent {
   blob: Blob
   width: number
   height: number
+  presentation?: SceneViewPresentation
 }
 
 export interface ThumbnailGenerateEvent {
@@ -278,6 +283,10 @@ export interface ThumbnailGenerateEvent {
   ephemeral?: boolean
   /** World clipping planes for this frame (a section's cut). */
   clip?: readonly { normal: [number, number, number]; constant: number }[]
+  /** Look inside this floor for the frame: the rest of the house left out, its walls cut (view_scene). */
+  interior?: SceneViewInterior
+  /** The actual Solo/Exploded/Stacked presentation, without interior clipping. */
+  presentation?: SceneViewPresentation
   /** Render the canvas at this multiple of its size for the frame (print-scale pictures). */
   supersample?: number
 }
@@ -304,7 +313,13 @@ export interface CameraControlFitSceneEvent {
  */
 export interface CameraControlFrameEvent {
   bounds: { min: [number, number, number]; max: [number, number, number] } | null
-  pose?: { position: [number, number, number]; target: [number, number, number] }
+  pose?: {
+    position: [number, number, number]
+    target: [number, number, number]
+    mode?: 'perspective' | 'orthographic'
+    fov?: number
+    zoom?: number
+  }
 }
 
 export interface CameraPose {
@@ -326,6 +341,12 @@ type CameraControlEvents = {
   'camera-controls:fit-scene': CameraControlFitSceneEvent
   'camera-controls:frame': CameraControlFrameEvent
   'camera-controls:generate-thumbnail': ThumbnailGenerateEvent
+  /**
+   * A run of captures as one session (a sheet's pictures, an agent's view): while `active`, the
+   * editor presents the finished house (full-height walls, the storeys stacked, the materials' own
+   * look) and the viewport keeps its last frame, so the person never sees the switch.
+   */
+  'camera-controls:capture-session': { owner: string; active: boolean }
   'camera-controls:apply-pose': CameraPose
   'camera-controls:cancel-pose': undefined
   'camera-controls:interaction-start': undefined
@@ -351,12 +372,27 @@ type DoorAnimationEvents = {
 type WindowAnimationEvents = {
   'window:animation-completed': {
     windowId: WindowNode['id']
-    field: 'operationState'
+    field: 'operationState' | 'shutterOpen' | 'rollerShutterOpen'
   }
 }
 
+type ProceduralMotionEvents = {
+  /** A procedural item's commanded run (`motionCommand.sequence`) has its moving parts at rest. */
+  'procedural:motion-settled': { nodeId: AnyNodeId; sequence: number }
+}
+
+type MechanismEvents = {
+  /**
+   * A mechanism that moves solid parts through the node's own geometry (`capabilities.mechanism`)
+   * has brought them to rest at the pose it was switched to, and that geometry is rebuilt there.
+   * What reads the built geometry (the walkthrough's collider) can read it again.
+   */
+  'mechanism:settled': { nodeId: AnyNodeId }
+}
+
 type ThumbnailEvents = {
-  'thumbnail:before-capture': undefined
+  /** `wholeWalls`: every wall drawn whole for the frame, whatever the wall mode (an authored pose, an interior view). */
+  'thumbnail:before-capture': { wholeWalls?: boolean } | undefined
   'thumbnail:after-capture': undefined
 }
 
@@ -375,6 +411,13 @@ type AIChatEvents = {
 
 export interface RoomPresetCreateEvent {
   zoneId: ZoneNode['id']
+}
+
+type PointAskEvents = {
+  /** The chat's word on an ask's turn, for its pin. */
+  'point-ask:status': PointAskStatus
+  /** The pin tells the chat to light or open the ask's turn. */
+  'point-ask:pin': PointAskPin
 }
 
 type RoomPresetEvents = {
@@ -397,6 +440,28 @@ type SelectionEvents = {
   'selection:find-node': AnyNode
 }
 
+/** What a door, a window, its shutters or a switch sounds like when someone operates it. */
+export type InteractionSound =
+  | 'door-open'
+  | 'door-swing'
+  | 'door-close'
+  | 'window-open'
+  | 'window-swing'
+  | 'window-close'
+  | 'garage'
+  | 'shutters-open'
+  | 'shutters-close'
+  | 'panel-open'
+  | 'panel-swing'
+  | 'panel-close'
+  | 'switch-on'
+  | 'switch-off'
+
+type InteractionEvents = {
+  /** A person operated something in a viewer; the host plays it if it has sound. */
+  'interaction:sound': InteractionSound
+}
+
 type EditorEvents = GridEvents &
   GenericNodeEvents &
   NodeEvents &
@@ -408,7 +473,11 @@ type EditorEvents = GridEvents &
   ThumbnailEvents &
   SnapshotEvents &
   AIChatEvents &
+  PointAskEvents &
   RoomPresetEvents &
-  SelectionEvents
+  SelectionEvents &
+  InteractionEvents &
+  ProceduralMotionEvents &
+  MechanismEvents
 
 export const emitter = mitt<EditorEvents>()

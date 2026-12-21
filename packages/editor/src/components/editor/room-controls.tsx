@@ -4,15 +4,20 @@ import {
   type AnyNode,
   type AnyNodeId,
   DEFAULT_LEVEL_HEIGHT,
-  deleteZone,
   emitter,
+  formatLinearMeasurement,
   type Point,
-  type StructureNodes,
+  roomFloorElevation,
   sceneRegistry,
   useScene,
 } from '@pascal-app/core'
-import { getSceneTheme, setSurfaceRaycastLayers, useViewer } from '@pascal-app/viewer'
-import { Html } from '@react-three/drei'
+import {
+  getSceneTheme,
+  isTypingTarget,
+  setSurfaceRaycastLayers,
+  useViewer,
+} from '@pascal-app/viewer'
+import { LocalizedHtml as Html, type RoomSelectionRecord } from '@pascal-app/viewer/ui'
 import { useFrame, useThree } from '@react-three/fiber'
 import { SquareSplitHorizontal } from 'lucide-react'
 import Image from 'next/image'
@@ -36,7 +41,6 @@ import { getRoomSelectionIndex } from '../../hooks/use-selected-room'
 import { EDITOR_LAYER } from '../../lib/constants'
 import { getFloatingMenuScale } from '../../lib/floating-menu-scale'
 import { clientToPlan } from '../../lib/floorplan/plan-coords'
-import { formatLinearMeasurement } from '../../lib/measurements'
 import { addMezzanineStairs } from '../../lib/mezzanine-stairs'
 import {
   cancelRoomDivide,
@@ -47,8 +51,7 @@ import {
   roomDivideContains,
   startRoomDivide,
 } from '../../lib/room-divide-session'
-import { roomFloorElevation, useRoomHandleDrag } from '../../lib/room-handle-drag'
-import type { RoomSelectionRecord } from '../../lib/room-selection'
+import { useRoomHandleDrag } from '../../lib/room-handle-drag'
 import { requestRoomDeletion } from '../../lib/room-structure-commands'
 import {
   type RoomTransformKind,
@@ -57,7 +60,6 @@ import {
   startRoomTransform,
   useRoomTransform,
 } from '../../lib/room-transform-session'
-import { isTypingTarget } from '../../lib/typing-target'
 import useEditor from '../../store/use-editor'
 import useInteractionScope from '../../store/use-interaction-scope'
 import { isViewVisible, VIEW_2D } from '../../store/view-layout'
@@ -124,26 +126,15 @@ export function startZoneRoomTransform(node: AnyNode, kind: RoomTransformKind): 
 }
 
 /**
- * Why the room's trash is off, or undefined when it can be deleted: a room
- * inside walls other rooms share has nothing of its own to remove.
- */
-export function roomDeleteBlockedReason(nodes: StructureNodes, zoneId: string) {
-  if (nodes[zoneId]?.type !== 'zone') return undefined
-  const plan = deleteZone(nodes, { zoneId, contents: 'keep' })
-  return plan.payload.mode === 'blocked' ? plan.conflicts?.[0]?.message : undefined
-}
-
-/**
  * The selected room's action pill — the node action menu every selection
  * gets, in a wall pill's order: Move, Rotate left / right (the Curve slot), the room's own
  * contribution where a wall shows Split (Divide), Duplicate,
- * Delete.
+ * Delete. Delete plans the room's removal only when pressed, so scene edits cost the pill
+ * nothing; a room it cannot remove says why under the pill.
  */
 export function RoomActionMenu({ room }: { room: RoomSelectionRecord }) {
   const zoneId = room.zoneId
   const levelId = room.key.levelId
-  const nodes = useScene((s) => s.nodes)
-  const deleteBlocked = useMemo(() => roomDeleteBlockedReason(nodes, zoneId), [nodes, zoneId])
   const pickUp = (kind: 'move' | 'duplicate') => (event: MouseEvent) => {
     event.stopPropagation()
     startRoomTransform(kind, roomTransformSource(room))
@@ -165,7 +156,6 @@ export function RoomActionMenu({ room }: { room: RoomSelectionRecord }) {
   return (
     <div className="flex flex-col items-center gap-1">
       <NodeActionMenu
-        deleteDisabledReason={deleteBlocked}
         deleteLabel={mezzanine ? 'Delete mezzanine' : 'Delete room'}
         onDelete={(event) => {
           event.stopPropagation()

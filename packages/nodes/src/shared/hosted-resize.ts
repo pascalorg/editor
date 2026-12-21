@@ -3,17 +3,28 @@ import {
   type AnyNodeId,
   getScaledDimensions,
   getSurfaceProvider,
-  type HandleDescriptor,
+  type CanonicalHandleDescriptor as HandleDescriptor,
   type HandleDragModifiers,
   nodeRegistry,
   type SceneApi,
+  type SurfaceProvider,
   surfaceRegionContainsFootprint,
 } from '@pascal-app/core'
-import { boundsOf, boxCorners, frame, transformPoint } from '@pascal-app/core/procedural-items'
+import {
+  boundsOf,
+  boxCorners,
+  evaluateRecipe,
+  frame,
+  isProceduralItem,
+  transformPoint,
+} from '@pascal-app/core/procedural-items'
 
 export type HostedEditPolicy = {
   host: (node: AnyNode) => boolean
   child: (node: AnyNode) => boolean
+  provider?: SurfaceProvider
+  /** Surfaces depend only on the edited host, not other scene nodes. */
+  localSurfaces?: boolean
 }
 
 type Nodes = Record<AnyNodeId, AnyNode>
@@ -30,9 +41,10 @@ export function hostedChildUpdates(
   before: Nodes,
   after: Nodes,
   policy: HostedEditPolicy,
+  hostIds?: Iterable<AnyNodeId>,
 ): HostedUpdate[] | null {
   const updates: HostedUpdate[] = []
-  for (const host of Object.values(before)) {
+  for (const host of hostIds ? Array.from(hostIds, (id) => before[id]!) : Object.values(before)) {
     if (!policy.host(host)) continue
     const children = ((host as AnyNode & { children?: string[] }).children ?? [])
       .map((id) => before[id as AnyNodeId])
@@ -40,7 +52,7 @@ export function hostedChildUpdates(
     if (!children.length) continue
     const nextHost = after[host.id]
     if (!nextHost || !policy.host(nextHost)) return null
-    const provider = getSurfaceProvider(host)
+    const provider = policy.provider ?? getSurfaceProvider(host)
     const nextSurfaces = provider.surfaces?.(nextHost, { scene: surfaceScene(after) }) ?? []
     if (
       JSON.stringify(provider.surfaces?.(host, { scene: surfaceScene(before) })) ===
@@ -49,10 +61,20 @@ export function hostedChildUpdates(
       continue
     for (const child of children) {
       if (!child || !('position' in child) || !('rotation' in child)) continue
+      const recipeBounds = isProceduralItem(child)
+        ? evaluateRecipe(child.recipe, child.parameters)
+        : null
       const bounds =
         child.type === 'item'
           ? { size: getScaledDimensions(child), center: undefined }
-          : nodeRegistry.get(child.type)?.capabilities.dragBounds?.(child, before)
+          : recipeBounds
+            ? {
+                size: recipeBounds.dimensions,
+                center: recipeBounds.min.map(
+                  (value, index) => (value + recipeBounds.max[index]!) / 2,
+                ) as [number, number, number],
+              }
+            : nodeRegistry.get(child.type)?.capabilities.dragBounds?.(child, before)
       if (!bounds) continue
       const center = bounds.center ?? [0, bounds.size[1] / 2, 0]
       const localBounds = {
@@ -114,7 +136,7 @@ export function planHostedEdit(
   policy: HostedEditPolicy,
 ): HostedUpdate[] | null {
   const before = sceneApi.nodes()
-  const after = { ...before }
+  const after: Nodes = policy.localSurfaces ? Object.create(before) : { ...before }
   const updates = new Map<AnyNodeId, Partial<AnyNode>>()
   let supported = true
   const staged: SceneApi = {
@@ -122,7 +144,13 @@ export function planHostedEdit(
     ...surfaceScene(after),
     update(id, data) {
       if (!after[id]) return
-      after[id] = { ...after[id], ...data } as AnyNode
+      // The sparse preview inherits a frozen scene record; shadow its read-only properties.
+      Object.defineProperty(after, id, {
+        value: { ...after[id], ...data } as AnyNode,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      })
       updates.set(id, { ...updates.get(id), ...data } as Partial<AnyNode>)
     },
     upsert(node) {
@@ -138,7 +166,12 @@ export function planHostedEdit(
   }
   apply(staged)
   if (!supported) return null
-  const children = hostedChildUpdates(before, after, policy)
+  const children = hostedChildUpdates(
+    before,
+    after,
+    policy,
+    policy.localSurfaces ? updates.keys() : undefined,
+  )
   if (!children) return null
   for (const [id, data] of children) updates.set(id, data)
   return [...updates] as HostedUpdate[]
@@ -148,29 +181,21 @@ export function withHostedChildren<N extends AnyNode>(
   descriptor: HandleDescriptor<N>,
   policy: HostedEditPolicy,
 ): HandleDescriptor<N> {
-  if (descriptor.kind === 'radial-resize')
-    return {
-      ...descriptor,
-      apply(node: N, value: number, scene: SceneApi) {
-        const patch = descriptor.apply(node, value, scene)
-        if (planHostedEdit(scene, (staged) => staged.update(node.id, patch), policy)) return patch
-        return Object.fromEntries(
-          Object.keys(patch).map((key) => [key, (node as Record<string, unknown>)[key]]),
-        ) as Partial<N>
-      },
-    }
-  if (descriptor.kind !== 'linear-resize') return descriptor
+  if (descriptor.kind !== 'extent') return descriptor
   const plan = (node: N, patch: Partial<N>, sceneApi: SceneApi, modifiers?: { altKey: boolean }) =>
     planHostedEdit(
       sceneApi,
       (staged) => {
         if (descriptor.commit) descriptor.commit(node, patch, staged, modifiers)
-        else staged.update(descriptor.overrideTarget?.(node, staged) ?? node.id, patch)
+        else staged.update(descriptor.target?.(node, staged) ?? node.id, patch)
       },
       policy,
     )
-  const hasHostedChildren = (scene: SceneApi) =>
-    Object.values(scene?.nodes() ?? {}).some(
+  const hasHostedChildren = (scene: SceneApi, edited: N) =>
+    (policy.localSurfaces
+      ? [scene.get(edited.id) ?? edited]
+      : Object.values(scene?.nodes() ?? {})
+    ).some(
       (node) =>
         policy.host(node) &&
         ((node as AnyNode & { children?: string[] }).children ?? []).some((id) => {
@@ -182,22 +207,22 @@ export function withHostedChildren<N extends AnyNode>(
     ...descriptor,
     apply(node: N, value: number, sceneApi: SceneApi, modifiers?: HandleDragModifiers) {
       const patch = descriptor.apply(node, value, sceneApi, modifiers)
-      if (!hasHostedChildren(sceneApi) || plan(node, patch, sceneApi, modifiers)) return patch
-      const target = sceneApi.get(descriptor.overrideTarget?.(node, sceneApi) ?? node.id) ?? node
+      if (!hasHostedChildren(sceneApi, node) || plan(node, patch, sceneApi, modifiers)) return patch
+      const target = sceneApi.get(descriptor.target?.(node, sceneApi) ?? node.id) ?? node
       return Object.fromEntries(
         Object.keys(patch).map((key) => [key, (target as Record<string, unknown>)[key]]),
       ) as Partial<N>
     },
     previewOverrides(node, value, sceneApi, modifiers) {
-      if (!hasHostedChildren(sceneApi))
+      if (!hasHostedChildren(sceneApi, node))
         return descriptor.previewOverrides?.(node, value, sceneApi, modifiers) ?? []
       const patch = descriptor.apply(node, value, sceneApi, modifiers)
       return plan(node, patch, sceneApi, modifiers) ?? []
     },
     commit(node, patch, sceneApi, modifiers) {
-      if (!hasHostedChildren(sceneApi)) {
+      if (!hasHostedChildren(sceneApi, node)) {
         if (descriptor.commit) descriptor.commit(node, patch, sceneApi, modifiers)
-        else sceneApi.update(descriptor.overrideTarget?.(node, sceneApi) ?? node.id, patch)
+        else sceneApi.update(descriptor.target?.(node, sceneApi) ?? node.id, patch)
         return
       }
       const updates = plan(node, patch, sceneApi, modifiers)

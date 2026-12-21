@@ -13,11 +13,18 @@ import {
   slotPaintMaterial,
   useScene,
 } from '@pascal-app/core'
-import { type Mesh, type Object3D, Raycaster } from 'three'
-import { buildSlotPreviewMaterial, resolveSlotPaintMaterialRef } from '../shared/slot-paint'
+import { setSurfaceRaycastLayers } from '@pascal-app/viewer'
+import { type Mesh, Raycaster } from 'three'
+import {
+  createSlotPaintCapability,
+  declaredSlotLook,
+  previewGeometrySlot,
+  resolveSlotPaintMaterialRef,
+} from '../shared/slot-paint'
 import { setBlockMaterialSlot } from './material-slots'
 
 const blockPaintRaycaster = new Raycaster()
+setSurfaceRaycastLayers(blockPaintRaycaster.layers)
 
 type BlockFaceRange = { faceId: string; start: number; count: number }
 
@@ -94,58 +101,37 @@ function commitBlockFacePaint(args: PaintPatchArgs): void {
   if (committed) useScene.getState().markDirty(nodeId)
 }
 
-function previewBlockFace(args: PaintPreviewArgs): (() => void) | null {
-  const preview = buildSlotPreviewMaterial(args.material, args.materialPreset)
-  if (!preview) return () => {}
+function previewBlockSlot(args: PaintPreviewArgs): (() => void) | null {
   const node = args.node as BlockNode
-  const faceIds = new Set(
-    node.topology.faces.filter((face) => face.materialSlot === args.role).map((face) => face.id),
-  )
-  if (faceIds.size === 0) return null
-
-  const restores: Array<() => void> = []
-  ;(args.root as Object3D).traverse((object) => {
-    const mesh = object as Mesh
-    if (!mesh.isMesh || mesh.userData.__fromGeometry !== true) return
-    const ranges = blockFaceRanges(mesh).filter((candidate) => faceIds.has(candidate.faceId))
-    if (ranges.length === 0) return
-    const materialGroups = mesh.geometry.groups.filter((group) =>
-      ranges.some((range) => range.start >= group.start && range.start < group.start + group.count),
-    )
-    if (materialGroups.length === 0) return
-
-    const previousMaterial = mesh.material
-    const previousMaterialIndices = materialGroups.map((group) => group.materialIndex)
-    const slotIds = (mesh.userData as { slotIds?: unknown }).slotIds
-    const next = Array.isArray(previousMaterial)
-      ? previousMaterial.slice()
-      : Array.isArray(slotIds)
-        ? slotIds.map(() => previousMaterial)
-        : [previousMaterial]
-    for (const materialGroup of materialGroups) materialGroup.materialIndex = next.length
-    mesh.material = [...next, preview]
-    restores.push(() => {
-      materialGroups.forEach((group, index) => {
-        group.materialIndex = previousMaterialIndices[index]
-      })
-      mesh.material = previousMaterial
-    })
+  return previewGeometrySlot(args, (meshRole, mesh) => {
+    if (meshRole === args.role) return true
+    if (args.role !== BLOCK_BODY_SLOT_ID) return false
+    const fallbackIds = mesh.userData.bodyFallbackSlotIds
+    if (Array.isArray(fallbackIds) && fallbackIds.includes(meshRole)) return true
+    return !node.slots?.[meshRole]
   })
-
-  if (restores.length === 0) return null
-  return () => {
-    for (let index = restores.length - 1; index >= 0; index -= 1) restores[index]?.()
-  }
 }
 
-export const blockPaint: PaintCapability = {
+const base = createSlotPaintCapability({
   resolveRole: resolveBlockPaintRole,
+  applyPreview: previewBlockSlot,
+  erasedLook: ({ node, role, materials }) => {
+    if (node.type !== 'block') return declaredSlotLook(node, role)
+    if (role !== BLOCK_BODY_SLOT_ID) {
+      const bodyLook = slotPaintMaterial(node.slots?.[BLOCK_BODY_SLOT_ID], materials ?? {})
+      if (bodyLook) return bodyLook
+    }
+    return declaredSlotLook(node, BLOCK_BODY_SLOT_ID)
+  },
+})
+
+export const blockPaint: PaintCapability = {
+  ...base,
   buildPatch: buildBlockFacePaintPatch,
   commit: commitBlockFacePaint,
-  applyPreview: previewBlockFace,
-  getEffectiveMaterial: ({ node, role }) => {
+  getEffectiveMaterial: ({ node, role, materials = {} }) => {
     if (node.type !== 'block') return null
     const ref = node.slots?.[role] ?? node.slots?.[BLOCK_BODY_SLOT_ID]
-    return slotPaintMaterial(ref, useScene.getState().materials)
+    return slotPaintMaterial(ref, materials)
   },
 }

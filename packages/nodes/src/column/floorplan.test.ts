@@ -1,7 +1,18 @@
 import { describe, expect, test } from 'bun:test'
-import { ColumnNode, type GeometryContext, StructuralGridNode } from '@pascal-app/core'
-import { readFloorplanGeometryMetadata } from '@pascal-app/editor'
-import { buildColumnFloorplan, computeColumnFloorplanLevelData } from './floorplan'
+import {
+  ColumnNode,
+  type GeometryContext,
+  LevelNode,
+  readFloorplanGeometryMetadata,
+  StructuralGridNode,
+} from '@pascal-app/core'
+import { columnFootprintHalf } from './bounds'
+import { columnDefinition } from './definition'
+import {
+  buildColumnFloorplan,
+  computeColumnFloorplanLevelData,
+  getColumnFloorplanFootprint,
+} from './floorplan'
 
 const context = {
   resolve: () => undefined,
@@ -64,14 +75,14 @@ describe('buildColumnFloorplan', () => {
     })
     const vertical = StructuralGridNode.parse({
       id: 'structural-grid_2',
-      parentId: 'level_main',
+      parentId: 'building_main',
       start: [2, 0],
       end: [2, 6],
       label: '2',
     })
     const horizontal = StructuralGridNode.parse({
       id: 'structural-grid_b',
-      parentId: 'level_main',
+      parentId: 'building_main',
       start: [0, 3],
       end: [6, 3],
       label: 'B',
@@ -79,6 +90,7 @@ describe('buildColumnFloorplan', () => {
     const levelData = computeColumnFloorplanLevelData({
       siblings: [column],
       nodes: {
+        level_main: LevelNode.parse({ id: 'level_main', parentId: 'building_main' }),
         [column.id]: column,
         [vertical.id]: vertical,
         [horizontal.id]: horizontal,
@@ -93,4 +105,21 @@ describe('buildColumnFloorplan', () => {
     expect(label).toMatchObject({ kind: 'text', text: 'B-2', upright: true })
     expect(label && readFloorplanGeometryMetadata(label).annotationRole).toBe('column-center')
   })
+})
+
+test('disabled base and capital do not enlarge the plan or collision footprint', () => {
+  const column = ColumnNode.parse({
+    radius: 0.2,
+    shaftStartScale: 1,
+    shaftEndScale: 1,
+    baseStyle: 'none',
+    capitalStyle: 'none',
+    baseWidthScale: 3,
+    capitalWidthScale: 3,
+  })
+  expect(columnFootprintHalf(column)).toEqual({ halfX: 0.2, halfZ: 0.2 })
+  const footprint = getColumnFloorplanFootprint(column)
+  expect(Math.max(...footprint.map(([x]) => x))).toBeCloseTo(0.2)
+  const floorPlaced = columnDefinition.capabilities.floorPlaced!
+  expect(floorPlaced.footprint!(column).dimensions).toEqual([0.4, column.height, 0.4])
 })

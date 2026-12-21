@@ -4,23 +4,30 @@ import {
   type AnyNode,
   type AnyNodeId,
   type ConstructionDrawingType,
+  FLOORPLAN_VIEW_ROTATION_DEG,
   type FloorplanGeometry,
+  type FloorplanMetricNotation,
   type FloorplanPalette,
   type FloorplanPoint,
+  type FloorplanSchedule,
+  type FloorplanWallDimensionFaces,
+  floorplanLevelContext,
+  floorplanLevelNodes,
   getLevelDisplayName,
   isNodeKindEnabled,
   type LiveNodeOverrides,
   type NodeCategory,
   nodeRegistry,
+  readFloorplanGeometryMetadata,
   resolveBuildingForLevel,
   useScene,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
+import { FloorplanGeometryRenderer, navigationSyncPoseStore } from '@pascal-app/viewer/ui'
 import { createElement } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { resolveSvgAnnotationCollisions } from '../../components/editor-2d/renderers/floorplan-annotation-layout'
-import { FloorplanGeometryRenderer } from '../../components/editor-2d/renderers/floorplan-geometry-renderer'
 import {
   buildContext,
   collectDirectFloorplanScopeNodes,
@@ -33,7 +40,6 @@ import {
   splitFloorplanOverlay,
 } from '../../components/editor-2d/renderers/floorplan-registry-layer'
 import useDrawingView, { DRAWING_TYPE_OPTIONS } from '../../store/use-drawing-view'
-import useEditor from '../../store/use-editor'
 import useFloorplanAnnotationVisibility from '../../store/use-floorplan-annotation-visibility'
 import useFloorplanMode from '../../store/use-floorplan-mode'
 import {
@@ -41,21 +47,10 @@ import {
   filterFloorplanAnnotationGeometry,
 } from './annotation-visibility'
 import { resolveNodeForDrawingType } from './drawing-coordination'
-import {
-  type FloorplanMetricNotation,
-  type FloorplanSchedule,
-  type FloorplanWallDimensionReference,
-  getFloorplanNodeExtension,
-  readFloorplanGeometryMetadata,
-} from './floorplan-extension'
-import {
-  type FloorplanMode,
-  resolveFloorplanAnnotationVisibility,
-  resolveFloorplanWallDimensionReference,
-} from './floorplan-mode'
+import { getFloorplanNodeExtension } from './floorplan-extension'
+import { type FloorplanMode, resolveFloorplanAnnotationVisibility } from './floorplan-mode'
 import { createFloorplanPdfDocument, type FloorplanPdfDocument } from './floorplan-pdfkit-document'
 import { renderFloorplanGeometryToPdfKit } from './floorplan-pdfkit-renderer'
-import { FLOORPLAN_VIEW_ROTATION_DEG } from './geometry'
 
 /**
  * Floorplan PDF export.
@@ -131,7 +126,7 @@ const NEUTRAL_VIEW_STATE = {
 export function resolveFloorplanExportViewState(
   unit: 'metric' | 'imperial',
   metricNotation: FloorplanMetricNotation,
-  wallDimensionReference?: FloorplanWallDimensionReference,
+  wallDimensionFaces?: FloorplanWallDimensionFaces,
   automaticDimensions = true,
 ) {
   return {
@@ -139,7 +134,7 @@ export function resolveFloorplanExportViewState(
     automaticDimensions,
     unit,
     metricNotation,
-    wallDimensionReference,
+    wallDimensionFaces,
   }
 }
 
@@ -195,12 +190,9 @@ export async function exportFloorplanPdf(scope: FloorplanExportScope): Promise<v
   const annotationVisibility = resolveFloorplanExportAnnotationVisibility(
     floorplanMode,
     expertAnnotationState.visibility,
+    expertAnnotationState.showDimensions,
   )
-  const wallDimensionReference = resolveFloorplanWallDimensionReference(
-    floorplanMode,
-    expertAnnotationState.wallDimensionReference,
-  )
-  const navigationAzimuth = useEditor.getState().navigationSyncPose?.azimuth
+  const navigationAzimuth = navigationSyncPoseStore.getState().pose?.azimuth
   const drawingType = useDrawingView.getState().drawingType
   const annotationLayoutOverrides = useDrawingView.getState().annotationLayoutOverrides
   const drawingLabel =
@@ -232,7 +224,7 @@ export async function exportFloorplanPdf(scope: FloorplanExportScope): Promise<v
         metricNotation,
         annotationVisibility,
         drawingType,
-        wallDimensionReference,
+        expertAnnotationState.wallDimensionFaces,
         installedPlugins,
       )
       const schedules = collectFloorplanSchedules(nodes, level.id, unit, scope)
@@ -325,21 +317,16 @@ export function collectFloorplanSchedules(
   { drafting = false }: { drafting?: boolean } = {},
 ): FloorplanSchedule[] {
   const siblingsByType = new Map<string, AnyNode[]>()
-  const visit = (id: AnyNodeId) => {
-    const node = nodes[id]
-    if (!node) return
+  for (const node of floorplanLevelNodes(nodes, levelId)) {
     if (node.visible !== false) {
       const siblings = siblingsByType.get(node.type)
       if (siblings) siblings.push(node)
       else siblingsByType.set(node.type, [node])
     }
-    const children = (node as { children?: AnyNodeId[] }).children
-    if (Array.isArray(children)) for (const childId of children) visit(childId)
   }
-  visit(levelId)
 
   const schedules: FloorplanSchedule[] = []
-  for (const [kind, definition] of nodeRegistry.entries()) {
+  for (const [kind, definition] of nodeRegistry.kindEntries()) {
     const scheduleContribution = getFloorplanNodeExtension(definition)?.schedule
     if (!scheduleContribution) continue
     // Same scope gate as geometry: a structure-only PDF must not list rooms
@@ -604,8 +591,12 @@ export function resolveFloorplanScreenUnitsPerPixel(
 export function resolveFloorplanExportAnnotationVisibility(
   mode: FloorplanMode,
   liveVisibility: FloorplanAnnotationVisibility,
+  dimensions: boolean,
 ): FloorplanAnnotationVisibility {
-  return resolveFloorplanAnnotationVisibility(mode, liveVisibility, { target: 'export' })
+  return resolveFloorplanAnnotationVisibility(mode, liveVisibility, {
+    target: 'export',
+    dimensions,
+  })
 }
 
 export function resolveFloorplanExportRotationDeg(
@@ -785,7 +776,7 @@ export function collectFloorplanGeometry(
   metricNotation: FloorplanMetricNotation,
   annotationVisibility: FloorplanAnnotationVisibility,
   drawingType: ConstructionDrawingType,
-  wallDimensionReference: FloorplanWallDimensionReference,
+  wallDimensionFaces: FloorplanWallDimensionFaces,
   /** `undefined` = legacy scene without install state: every loaded kind draws. */
   installedPlugins: readonly string[] | undefined,
 ): ExportGeometry[] {
@@ -814,10 +805,8 @@ export function collectFloorplanGeometry(
       const drawingNode = resolveNodeForDrawingType(node, nodes, drawingType)
       if (drawingNode) entries.push({ id, node: drawingNode })
     }
-    const childIds = (node as { children?: AnyNodeId[] }).children
-    if (Array.isArray(childIds)) for (const cid of childIds) visit(cid)
   }
-  visit(levelId)
+  for (const node of floorplanLevelNodes(nodes, levelId)) visit(node.id)
 
   const activeLevelNode = nodes[levelId]
   const collectedIds = new Set(entries.map((entry) => entry.id))
@@ -840,6 +829,22 @@ export function collectFloorplanGeometry(
 
   const buildingId = resolveBuildingForLevel(levelId, nodes as Record<AnyNodeId, AnyNode>)
   const buildingNode = buildingId ? nodes[buildingId] : undefined
+  if (activeLevelNode && buildingNode?.type === 'building') {
+    for (const node of collectDirectFloorplanScopeNodes(nodes, buildingNode, 'building')) {
+      if (collectedIds.has(node.id) || !isNodeKindEnabled(node.type, installedPlugins)) continue
+      const drawingNode = resolveNodeForDrawingType(node, nodes, drawingType)
+      if (!drawingNode) continue
+      const definition = nodeRegistry.get(drawingNode.type)
+      if (
+        !definition?.floorplan ||
+        !isFloorplanNodeInExportScope(definition, scope) ||
+        !isFloorplanHierarchyVisible(drawingNode, nodes, noLiveOverrides, buildingNode.id)
+      )
+        continue
+      entries.push({ id: node.id, node: drawingNode, parentOverride: activeLevelNode })
+      collectedIds.add(node.id)
+    }
+  }
   const siteNode =
     buildingNode?.type === 'building' && buildingNode.parentId
       ? nodes[buildingNode.parentId as AnyNodeId]
@@ -900,6 +905,7 @@ export function collectFloorplanGeometry(
       noLiveOverrides,
       levelNodeIdsByType,
       levelDataCache,
+      levelId,
     )
     const baseContext = buildContext(
       node,
@@ -907,7 +913,7 @@ export function collectFloorplanGeometry(
       resolveFloorplanExportViewState(
         unit,
         metricNotation,
-        wallDimensionReference,
+        wallDimensionFaces,
         annotationVisibility.automaticDimensions,
       ),
       levelData,
@@ -922,7 +928,7 @@ export function collectFloorplanGeometry(
       : parentOverride
         ? { ...baseContext, parent: parentOverride }
         : baseContext
-    const builtGeometry = builder(node, ctx)
+    const builtGeometry = builder(node, floorplanLevelContext(ctx, node, nodes, levelId))
     if (!builtGeometry) continue
     const geometry = context
       ? {

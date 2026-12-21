@@ -58,11 +58,9 @@ const services = () => ({
     replaceLatest: (depth: number, replace: () => boolean) => {
       if (depth !== useScene.temporal.getState().pastStates.length) return false
       let ok = false
-      runAsSingleSceneHistoryStep(useScene, () => {
-        useScene.temporal.getState().undo()
-        ok = replace()
-        if (!ok) useScene.temporal.getState().redo()
-      })
+      useScene.temporal.getState().undo()
+      ok = runAsSingleSceneHistoryStep(useScene, replace)
+      if (!ok) useScene.temporal.getState().redo()
       return ok
     },
   },
@@ -268,8 +266,9 @@ for (const operation of ['rotate', 'translate', 'scale'])
         if (accepted) {
           const label =
             operation === 'rotate' ? 'Angle' : operation === 'translate' ? 'X distance' : 'X scale'
-          expect(ui(renderer)).toContain(`aria-label="${label}"`)
-          expect(ui(renderer)).toContain(`value="${acceptedValue}"`)
+          const formatted = acceptedValue.toFixed(operation === 'rotate' ? 0 : 2)
+          expect(ui(renderer)).toContain(`aria-label="Edit ${label}"`)
+          expect(ui(renderer)).toContain(`>${formatted}<`)
         }
       } finally {
         unsubscribe()

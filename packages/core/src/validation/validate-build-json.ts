@@ -1,12 +1,19 @@
+import { ZodError } from 'zod'
+import {
+  normalizeScene,
+  SceneUpgradeError,
+  type SceneVersionFields,
+  type StoredScene,
+} from '../ingress/normalize-scene'
 import { HIDDEN_SITE_NOTE } from '../lib/node-visibility'
 import { nodeRegistry } from '../registry'
 import type { Collection } from '../schema/collections'
 import { SceneMaterial } from '../schema/scene-material'
-import { AnyNode, type AnyNodeType, nodeKindOf } from '../schema/types'
+import { ANY_NODE_KINDS, AnyNode, type AnyNodeType } from '../schema/types'
 import { DEFAULT_LEVEL_HEIGHT } from '../services/level-height'
 import { getStoredLevelHeight } from '../services/storey'
+import { getWallChordFractionAt } from '../systems/wall/wall-curve'
 import { resolveWallEffectiveHeight } from '../systems/wall/wall-top'
-import { healSceneNodes } from '../utils/heal-scene-graph'
 import { checkOpeningWithinWall, formatOpeningBoundsIssue } from './opening-bounds'
 
 export type ValidationSeverity = 'error' | 'warning'
@@ -27,7 +34,7 @@ export type BuildStats = {
   floorAreaM2: number
 }
 
-export type ParsedBuildJson = {
+export type ParsedBuildJson = SceneVersionFields & {
   nodes: Record<string, unknown>
   rootNodeIds: string[]
   installedPlugins?: string[]
@@ -56,7 +63,7 @@ export type ValidateBuildJsonResult = {
   schemaIssueCount: number
 }
 
-const KNOWN_TYPES = new Set<string>(AnyNode.options.map(nodeKindOf))
+const KNOWN_TYPES = ANY_NODE_KINDS
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -134,7 +141,6 @@ export function validateBuildJson(input: unknown): ValidateBuildJsonResult {
   const nodesRaw = input.nodes
   const rootNodeIdsRaw = input.rootNodeIds
   const installedPluginsRaw = input.installedPlugins
-  const materialsRaw = input.materials
   const collectionsRaw = input.collections
   const projectId = typeof input.projectId === 'string' ? input.projectId : undefined
 
@@ -165,13 +171,35 @@ export function validateBuildJson(input: unknown): ValidateBuildJsonResult {
     }
   }
 
-  // Heal known pre-existing corruption (null children, zero-length walls) up
-  // front, so a scene saved before the source fixes still imports instead of
-  // hard-failing schema validation. `parsed` below carries the repaired nodes.
-  const { nodes, droppedWallIds, strippedChildRefs } = healSceneNodes(
-    nodesRaw as Record<string, unknown>,
-  )
-  const rootNodeIds = rootNodeIdsRaw as string[]
+  let canonical: StoredScene
+  try {
+    canonical = normalizeScene(input as StoredScene).scene
+  } catch (error) {
+    errors.push({
+      severity: 'error',
+      code: 'scene_upgrade_failed',
+      message: error instanceof Error ? error.message : String(error),
+    })
+    if (error instanceof SceneUpgradeError && error.cause instanceof ZodError)
+      for (const issue of error.cause.issues)
+        schemaIssues.push({
+          nodeId: error.nodeId,
+          nodeType: error.family,
+          path: issue.path.join('.'),
+          message: issue.message,
+        })
+    return {
+      ok: false,
+      parsed: null,
+      stats,
+      errors,
+      warnings,
+      schemaIssues,
+      schemaIssueCount: schemaIssues.length ? 1 : 0,
+    }
+  }
+  const { nodes, rootNodeIds } = canonical
+  const materialsRaw = canonical.materials
   const installedPlugins =
     Array.isArray(installedPluginsRaw) &&
     installedPluginsRaw.every((pluginId) => typeof pluginId === 'string')
@@ -259,13 +287,12 @@ export function validateBuildJson(input: unknown): ValidateBuildJsonResult {
     })
   }
 
-  if (strippedChildRefs > 0 || droppedWallIds.length > 0) {
+  if (nodes !== nodesRaw)
     warnings.push({
       severity: 'warning',
       code: 'auto_repaired',
-      message: `Repaired on import: removed ${strippedChildRefs} invalid child reference${strippedChildRefs === 1 ? '' : 's'} and ${droppedWallIds.length} zero-length wall${droppedWallIds.length === 1 ? '' : 's'}.`,
+      message: 'Normalized legacy scene data on import.',
     })
-  }
 
   if (rootNodeIds.length === 0) {
     errors.push({
@@ -331,7 +358,7 @@ export function validateBuildJson(input: unknown): ValidateBuildJsonResult {
       continue
     }
 
-    stats.total += 1
+    if (value.type !== 'element-type') stats.total += 1
 
     const id = typeof value.id === 'string' ? value.id : null
     const type = typeof value.type === 'string' ? value.type : null
@@ -353,7 +380,7 @@ export function validateBuildJson(input: unknown): ValidateBuildJsonResult {
 
     if (KNOWN_TYPES.has(type)) {
       const t = type as AnyNodeType
-      stats.byType[t] = (stats.byType[t] ?? 0) + 1
+      if (t !== 'element-type') stats.byType[t] = (stats.byType[t] ?? 0) + 1
 
       const parseResult = AnyNode.safeParse(withoutNonSchemaChildren(value))
       if (parseResult.success) {
@@ -429,7 +456,18 @@ export function validateBuildJson(input: unknown): ValidateBuildJsonResult {
     const level = wall.parentId ? parsedNodes.get(wall.parentId) : undefined
     const storeyHeight =
       level?.type === 'level' ? getStoredLevelHeight(level) : DEFAULT_LEVEL_HEIGHT
-    const wallHeight = resolveWallEffectiveHeight(wall, storeyHeight, 0)
+    const heightAt = (station: number) =>
+      resolveWallEffectiveHeight(
+        wall,
+        storeyHeight,
+        0,
+        storeyHeight,
+        getWallChordFractionAt(wall, station),
+      )
+    const wallHeight = Math.min(
+      heightAt(opening.position[0] - opening.width / 2),
+      heightAt(opening.position[0] + opening.width / 2),
+    )
     for (const issue of checkOpeningWithinWall(opening, wall, wallHeight)) {
       warnings.push({
         severity: 'warning',
@@ -510,6 +548,8 @@ export function validateBuildJson(input: unknown): ValidateBuildJsonResult {
       ? {
           nodes,
           rootNodeIds,
+          ...(canonical.familyVersions ? { familyVersions: canonical.familyVersions } : {}),
+          ...(canonical.quarantine ? { quarantine: canonical.quarantine } : {}),
           ...(installedPlugins ? { installedPlugins } : {}),
           ...(materials ? { materials } : {}),
           ...(collections ? { collections } : {}),

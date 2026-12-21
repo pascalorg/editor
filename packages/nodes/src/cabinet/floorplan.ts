@@ -3,10 +3,9 @@ import type {
   CabinetModuleNode,
   CabinetNode,
   FloorplanGeometry,
-  FloorplanPoint,
   GeometryContext,
 } from '@pascal-app/core'
-import { floorplanGeometryMetadata, readFloorplanContext } from '@pascal-app/editor'
+import { floorplanGeometryMetadata, readFloorplanContext } from '@pascal-app/core'
 import { GAS_HOB_BURNER_RADIUS, gasHobBurners, inductionZones } from './geometry/cooktop'
 import { FAUCET_SETBACK, sinkBowls } from './geometry/sink'
 import { getRunSpanEnds, getRunSpans } from './run-layout'
@@ -232,9 +231,6 @@ function withWorldChrome(
     },
     ...worldChildren,
   ]
-  if (showSelectedChrome) {
-    children.push({ kind: 'move-handle', point: [cx, cz] as FloorplanPoint })
-  }
   return { kind: 'group', children }
 }
 
@@ -253,7 +249,7 @@ function buildModuleSymbol(
       : BODY_STROKE
 
   const stack = stackForCabinet(node)
-  const showCompartments = node.moduleKind !== 'corner-filler'
+  const showCompartments = node.moduleKind === 'standard'
   const hoodOnly = stack.length > 0 && stack.every((c) => isHoodCompartmentType(c.type))
   const dashed = opts.aboveCutPlane || hoodOnly
 

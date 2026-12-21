@@ -4,12 +4,13 @@ import {
   type AnyNodeId,
   nodeRegistry,
   RoofElevationSystem,
+  type SitePresentation,
   StairOpeningSystem,
   sceneRegistry,
   useInteractive,
   useScene,
 } from '@pascal-app/core'
-import { Canvas, extend, type ThreeElement, useFrame, useThree } from '@react-three/fiber'
+import { extend, type ThreeElement, useFrame, useThree } from '@react-three/fiber'
 import {
   type ComponentType,
   forwardRef,
@@ -20,25 +21,41 @@ import {
   useState,
 } from 'react'
 import * as THREE from 'three/webgpu'
-import { hasDrawableGeometry } from '../../lib/drawable-geometry'
+import { pendingCompiledFrameCount } from '../../lib/compiled-frame-sync'
+import {
+  classifyDevice,
+  isSoftwareRenderer,
+  readDeviceSignals,
+  SOFTWARE_MAX_FPS,
+} from '../../lib/device-tier'
 import { PERF_OVERLAY_ENABLED } from '../../lib/gpu-perf'
 import { applyIsolation, clearIsolation } from '../../lib/isolation'
-import { ensureKtx2Support } from '../../lib/ktx2-loader'
-import type { ColorPreset, RenderShading } from '../../lib/materials'
-import { choosePointerEvents } from '../../lib/pointer-events'
-import { initializeGpuRenderer, type RendererPowerPreference } from '../../lib/renderer-capability'
+import { ensureKtx2Support, ktx2Loader } from '../../lib/ktx2-loader'
+import {
+  type ColorPreset,
+  clearMaterialTexturePendingWork,
+  type RenderShading,
+} from '../../lib/materials'
+import { perfPendingWork, scenePendingWork } from '../../lib/perf-pending-work'
+import { choosePointerEvents, type ViewerBreadcrumbHandler } from '../../lib/pointer-events'
 import { getSceneTheme } from '../../lib/scene-themes'
 import { installTextureNodeNullGuard } from '../../lib/texture-node-guard'
-import useViewer, { type RenderContext } from '../../store/use-viewer'
+import { viewerPreferenceStorage } from '../../lib/viewer-preference-storage'
+import { createViewportBuildProbe } from '../../lib/viewport-build-probe'
+import type { ViewportTelemetryCollector } from '../../lib/viewport-telemetry'
+import useViewer, { type RenderContext, type RenderQuality } from '../../store/use-viewer'
 import { FloorElevationSystem } from '../../systems/floor-elevation/floor-elevation-system'
 import { GeometrySystem } from '../../systems/geometry/geometry-system'
 import { PerfActionSettleSystem } from '../../systems/perf-action-settle/perf-action-settle-system'
-import { getPendingRoofMergeCount } from '../../systems/roof/roof-system'
+import { getPendingRoofMergeCount, hasPendingRoofMerges } from '../../systems/roof/roof-system'
+import { getPendingStairMergeCount } from '../../systems/stair/stair-system'
 import { subscribeWallBuildInteractions } from '../../systems/wall/wall-build-lifecycle'
+import { getPendingWallRebuildCount } from '../../systems/wall/wall-system'
+import type { ViewportTelemetryHandler } from '../../telemetry'
 import { ImmersiveXRPresentationProvider } from '../../xr/presentation-context'
 import { SceneRenderer } from '../renderers/scene-renderer'
 import { BATCH_SPIKE_ENABLED, BatchedMeshSpike } from './batched-mesh-spike'
-import FrameLimiter from './frame-limiter'
+import { DaylightAtmosphere } from './daylight-atmosphere'
 import { Lights } from './lights'
 import { PerfMonitor } from './perf-monitor'
 import { PerfPanel } from './perf-panel'
@@ -51,6 +68,15 @@ import { SceneBvh } from './scene-bvh'
 import { SelectionManager } from './selection-manager'
 import { UnsupportedGpuViewerFallback } from './unsupported-gpu-fallback'
 import { ViewerCamera } from './viewer-camera'
+import { ViewerCanvas } from './viewer-canvas'
+import {
+  rememberRendererDevice,
+  sceneNodeCount,
+  useViewportTelemetry,
+  type ViewportBuildProbe,
+  type ViewportTelemetry,
+  ViewportTelemetryRenderer,
+} from './viewport-telemetry'
 
 // Must be in place before any node material builds — a null texture pulled by
 // a shared override-material pass otherwise kills the render pass outright.
@@ -70,21 +96,6 @@ declare module '@react-three/fiber' {
 
 extend(THREE as any)
 
-// R3F's <Canvas> useLayoutEffect has no deps, so any re-render (theme switch,
-// parent re-render, StrictMode double-mount) re-invokes `configure()`. With a
-// sync `gl` factory that's harmless — the renderer is created once and reused.
-// With an async factory (WebGPURenderer needs `await init()`), two configure
-// calls can race: both see `state.gl == null` and both create a renderer. The
-// first to resolve gets `setSize`/`setDpr` called on it; the second overwrites
-// `state.gl` but R3F's store already holds the new size/dpr, so the new
-// renderer is never resized and stays at the canvas's 300×150 default.
-//
-// Caching by canvas guarantees both branches return the same instance, so
-// "duplicate" configure calls become no-ops on an already-sized renderer.
-// We cache the in-flight Promise (not just the resolved renderer) so two
-// concurrent configure() calls await the same init instead of creating two
-// renderers in parallel and only caching the second.
-const WEBGPU_RENDERER_CACHE = new WeakMap<HTMLCanvasElement, Promise<THREE.WebGPURenderer>>()
 const SCENE_READY_SETTLED_FRAMES = 2
 const SCENE_READY_MAX_WAIT_FRAMES = 180
 const DIRTY_BUILD_KINDS = new Set([
@@ -98,95 +109,6 @@ const DIRTY_BUILD_KINDS = new Set([
   'wall',
   'window',
 ])
-
-const warnedEmptyDraw = process.env.NODE_ENV === 'production' ? null : new WeakSet<object>()
-
-/**
- * Renderer-level safety net against the empty-vertex-buffer crash.
- *
- * Wraps the per-object render function so any draw whose geometry has a count-0
- * `position` attribute is skipped instead of submitted. One such draw leaves
- * WebGPU vertex buffer slot 0 unbound, which the validator rejects and which
- * poisons the *whole* command encoder — so a single stray empty mesh (e.g. a
- * transient placeholder, or a derived edge/outline geometry) flickers the entire
- * canvas, not just itself. See `hasDrawableGeometry`.
- *
- * The custom render-object function is the documented three.js hook for this
- * (`Renderer.setRenderObjectFunction`); it must call `renderObject()` for
- * everything it keeps. `MergedOutlineNode` captures and restores this function
- * around its passes, so the guard survives outline rendering (its own passes
- * carry the same check inline).
- */
-function installEmptyDrawGuard(renderer: THREE.WebGPURenderer) {
-  // The render-object hook is one funnel; the post-processing passes and the
-  // outline node reach the backend by other paths, and a geometry whose
-  // draw range is empty still slips past a position count. The backend's
-  // own `draw` is the last gate before the command encoder — a zero-vertex
-  // draw leaves a vertex-buffer slot unbound ("Vertex buffer slot 1 required
-  // by [RenderPipeline "…MeshLambertNodeMaterial…"] was not set … Draw(0, …)",
-  // 2026-09-10) and poisons the whole encoder, so it is dropped here.
-  const backend = (
-    renderer as unknown as {
-      backend?: { draw?: (...args: unknown[]) => unknown; __pascalDrawGuard?: boolean }
-    }
-  ).backend
-  if (backend && typeof backend.draw === 'function' && !backend.__pascalDrawGuard) {
-    const draw = backend.draw.bind(backend)
-    backend.draw = (renderObject: unknown, ...rest: unknown[]) => {
-      const geometry = (renderObject as { geometry?: THREE.BufferGeometry } | null)?.geometry
-      const range = geometry?.drawRange
-      if (!hasDrawableGeometry(geometry) || (range && range.count === 0)) {
-        if (warnedEmptyDraw && geometry && !warnedEmptyDraw.has(geometry)) {
-          warnedEmptyDraw.add(geometry)
-          console.warn('[viewer] dropped a zero-vertex draw at the backend', {
-            name: (renderObject as { object?: { name?: string; type?: string } } | null)?.object
-              ?.name,
-            type: (renderObject as { object?: { name?: string; type?: string } } | null)?.object
-              ?.type,
-          })
-        }
-        return
-      }
-      return draw(renderObject, ...rest)
-    }
-    backend.__pascalDrawGuard = true
-  }
-  renderer.setRenderObjectFunction(
-    (
-      object: any,
-      scene: any,
-      camera: any,
-      geometry: any,
-      material: any,
-      group: any,
-      lightsNode: any,
-      clippingContext: any,
-      passId: any,
-    ) => {
-      if (!hasDrawableGeometry(geometry)) {
-        if (warnedEmptyDraw && !warnedEmptyDraw.has(geometry ?? object)) {
-          warnedEmptyDraw.add(geometry ?? object)
-          console.warn(
-            '[viewer] skipped a draw with an empty position buffer (would poison the WebGPU command encoder)',
-            { name: object?.name, type: object?.type, material: material?.name },
-          )
-        }
-        return
-      }
-      ;(renderer as any).renderObject(
-        object,
-        scene,
-        camera,
-        geometry,
-        material,
-        group,
-        lightsNode,
-        clippingContext,
-        passId,
-      )
-    },
-  )
-}
 
 /**
  * Monitors the WebGPU device for loss / uncaptured errors and logs them.
@@ -209,6 +131,13 @@ type WebGPUDeviceLike = {
 }
 
 function GPUDeviceWatcher({ intentionalWebGL = false }: { intentionalWebGL?: boolean }) {
+  useEffect(
+    () => () => {
+      clearMaterialTexturePendingWork()
+      ktx2Loader.clearPendingWork()
+    },
+    [],
+  )
   const gl = useThree((s) => s.gl)
 
   useEffect(() => {
@@ -257,16 +186,16 @@ function GPUDeviceWatcher({ intentionalWebGL = false }: { intentionalWebGL?: boo
 }
 
 function ToneMappingExposure() {
-  const sceneTheme = useViewer((state) => state.sceneTheme)
+  const appearance = useViewer((state) => state.sceneAppearance)
   const atmosphere = useSceneAtmosphere()
   const gl = useThree((state) => state.gl)
   const invalidate = useThree((state) => state.invalidate)
 
   useEffect(() => {
     if (atmosphere) return
-    gl.toneMappingExposure = getSceneTheme(sceneTheme).toneMappingExposure
+    gl.toneMappingExposure = appearance.toneMappingExposure
     invalidate()
-  }, [atmosphere, gl, invalidate, sceneTheme])
+  }, [atmosphere, gl, invalidate, appearance])
 
   useFrame(() => {
     if (!atmosphere) return
@@ -277,8 +206,22 @@ function ToneMappingExposure() {
 }
 
 function ImmersiveXRBackground() {
-  const background = useViewer((state) => getSceneTheme(state.sceneTheme).background)
+  const background = useViewer((state) => state.sceneAppearance.background)
   return <color args={[background]} attach="background" />
+}
+
+// Scene arrays are replaced, never mutated: one lookup set per array keeps the per-frame dirty
+// scan linear. `includes` per dirty node was quadratic (5k dirty elements under one level).
+const memberSets = new WeakMap<readonly string[], Set<string>>()
+function hasMember(list: readonly string[] | undefined, id: string): boolean {
+  if (!list) return false
+  if (list.length < 16) return list.includes(id)
+  let members = memberSets.get(list)
+  if (!members) {
+    members = new Set(list)
+    memberSets.set(list, members)
+  }
+  return members.has(id)
 }
 
 function isPendingSceneBuild(
@@ -295,8 +238,8 @@ function isPendingSceneBuild(
   // bake of that scene waiting out the full readiness cap).
   const parent = node.parentId ? nodes[node.parentId as AnyNodeId] : undefined
   const reachable = parent
-    ? (parent as { children?: string[] }).children?.includes(id) === true
-    : rootNodeIds.includes(id)
+    ? hasMember((parent as { children?: string[] }).children, id)
+    : hasMember(rootNodeIds, id)
   if (!reachable) return false
   const def = nodeRegistry.get(node.type)
   return Boolean(
@@ -312,6 +255,19 @@ function hasPendingSceneBuildWork() {
   return false
 }
 
+const hasQueuedSceneBuilds = () =>
+  getPendingWallRebuildCount() > 0 ||
+  hasPendingRoofMerges() ||
+  scenePendingWork.size > 0 ||
+  pendingCompiledFrameCount() > 0
+
+/** Inputs wait for changed node references, excluding unchanged, already-pending builds. */
+const sceneBuildProbe: ViewportBuildProbe = createViewportBuildProbe(
+  useScene.getState,
+  hasQueuedSceneBuilds,
+  isPendingSceneBuild,
+)
+
 /**
  * The scene-ready gate's own test as a count — nodes still to build or load
  * (an item holds its mark until its model settles), 1 while the graph has
@@ -319,30 +275,41 @@ function hasPendingSceneBuildWork() {
  * as a node no system will ever settle.
  */
 export function pendingSceneBuildCount(): number {
-  if (!hasCommittedSceneRoot()) return 1
+  const compiled = pendingCompiledFrameCount()
+  if (!hasCommittedSceneRoot()) return 1 + compiled
   const state = useScene.getState()
-  // A roof's dirty mark clears when its merged shell is queued, frames before it is built.
-  let count = getPendingRoofMergeCount()
+  // A roof's or a stair's dirty mark clears when its merged body is queued, frames before it
+  // is built.
+  let count =
+    getPendingRoofMergeCount() + getPendingStairMergeCount() + scenePendingWork.size + compiled
   for (const id of state.dirtyNodes) {
     if (isPendingSceneBuild(id, state)) count++
   }
   return count
 }
 
-function hasCommittedSceneRoot() {
+export const pendingFrameWork = () =>
+  pendingSceneBuildCount() +
+  getPendingWallRebuildCount() +
+  (PERF_OVERLAY_ENABLED && perfPendingWork.needsFrames ? 1 : 0)
+
+export function hasCommittedSceneRoot() {
   const { nodes, rootNodeIds } = useScene.getState()
   if (rootNodeIds.length === 0) return Object.keys(nodes).length === 0
   return rootNodeIds.some((id) => sceneRegistry.nodes.has(id))
 }
 
-function SceneReadyTracker({
+export function SceneReadyTracker({
   onSceneReadyChange,
   sceneReadyKey,
   sceneReadyMaxWaitMs,
+  telemetry,
 }: {
   onSceneReadyChange?: (ready: boolean) => void
   sceneReadyKey?: string | number | null
   sceneReadyMaxWaitMs?: number
+  /** Times the load when a host asked for telemetry, with or without `onSceneReadyChange`. */
+  telemetry?: ViewportTelemetryCollector
 }) {
   const invalidate = useThree((state) => state.invalidate)
   const readyRef = useRef(false)
@@ -350,23 +317,36 @@ function SceneReadyTracker({
   const waitedFramesRef = useRef(0)
   const waitStartRef = useRef<number | null>(null)
   const onSceneReadyChangeRef = useRef(onSceneReadyChange)
+  const telemetryRef = useRef(telemetry)
+  const mountedRef = useRef(false)
+  const previousKeyRef = useRef(sceneReadyKey)
 
   useEffect(() => {
     onSceneReadyChangeRef.current = onSceneReadyChange
   }, [onSceneReadyChange])
-
   useEffect(() => {
-    void sceneReadyKey
+    const attachedLate =
+      mountedRef.current &&
+      previousKeyRef.current === sceneReadyKey &&
+      telemetryRef.current !== telemetry
+    mountedRef.current = true
+    previousKeyRef.current = sceneReadyKey
+    telemetryRef.current = telemetry
+    if (attachedLate) {
+      telemetry?.sceneAlreadySettled(sceneReadyKey)
+      return
+    }
     readyRef.current = false
     settledFramesRef.current = 0
     waitedFramesRef.current = 0
     waitStartRef.current = null
     onSceneReadyChangeRef.current?.(false)
+    telemetry?.sceneLoading(sceneReadyKey, sceneNodeCount())
     invalidate()
-  }, [invalidate, sceneReadyKey])
+  }, [invalidate, sceneReadyKey, telemetry])
 
   useFrame(() => {
-    if (!(onSceneReadyChangeRef.current && !readyRef.current)) return
+    if (!(onSceneReadyChangeRef.current || telemetryRef.current) || readyRef.current) return
 
     waitedFramesRef.current += 1
     waitStartRef.current ??= performance.now()
@@ -378,7 +358,15 @@ function SceneReadyTracker({
     const capReached = sceneReadyMaxWaitMs
       ? performance.now() - waitStartRef.current >= sceneReadyMaxWaitMs
       : waitedFramesRef.current >= SCENE_READY_MAX_WAIT_FRAMES
-    if (!capReached && (!hasCommittedSceneRoot() || hasPendingSceneBuildWork())) {
+    const pending =
+      (!capReached || telemetryRef.current !== undefined) &&
+      (!hasCommittedSceneRoot() ||
+        hasPendingSceneBuildWork() ||
+        scenePendingWork.size > 0 ||
+        (telemetryRef.current !== undefined && hasPendingRoofMerges()))
+    // Queued treatment is finite work, unlike a dirty mark with no mounted consumer.
+    // Large levels can legitimately outlast the dirty-node readiness timeout.
+    if (scenePendingWork.size > 0 || (!capReached && pending)) {
       settledFramesRef.current = 0
       invalidate()
       return
@@ -391,10 +379,26 @@ function SceneReadyTracker({
     }
 
     readyRef.current = true
-    onSceneReadyChangeRef.current(true)
+    onSceneReadyChangeRef.current?.(true)
+    // The cap can also fall on a frame where the scene had settled anyway.
+    telemetryRef.current?.sceneReady(capReached && pending, sceneNodeCount())
   }, 10)
 
   return null
+}
+
+const SHADOWS = {
+  on: { type: THREE.PCFShadowMap, enabled: true },
+  off: { type: THREE.PCFShadowMap, enabled: false },
+} as const
+
+/** Before the first frame, so the post-processing builds once at the device's tier. */
+function onRendererReady(renderer: THREE.WebGPURenderer, backend: 'webgpu' | 'webgl') {
+  const signals = readDeviceSignals(backend, (renderer as any).backend?.device)
+  useViewer
+    .getState()
+    .setDetectedRenderQuality(classifyDevice(signals), isSoftwareRenderer(signals))
+  rememberRendererDevice(renderer, signals)
 }
 
 export interface ViewerImmersiveSession {
@@ -403,6 +407,7 @@ export interface ViewerImmersiveSession {
   onError?: (cause: unknown) => void
 }
 
+const MAX_DPR: Record<RenderQuality, number> = { high: 1.5, medium: 1.25, low: 1 }
 interface ViewerProps {
   children?: React.ReactNode
   hoverStyles?: HoverStyles
@@ -416,6 +421,13 @@ interface ViewerProps {
     textures?: boolean
     colorPreset?: ColorPreset
   }
+  /** Saved site appearance when rendering a baked asset without its graph. Null ignores it. */
+  presentation?: SitePresentation | null
+  /**
+   * The colored appearance's built-in daylight (sun, sky, ground, time and weather presets).
+   * Default on; canonical renders (bake) turn it off and keep the neutral studio look.
+   */
+  daylight?: boolean
   /**
    * Visibility filter on the live canvas. When non-null, every registered
    * node group whose id is not in `isolate` (or in the isolated set's
@@ -441,6 +453,24 @@ interface ViewerProps {
    */
   onRenderError?: (cause: unknown) => void
   /**
+   * Called with diagnostics worth keeping on a host's error-reporter trail,
+   * such as `raycast_invalid_material` when a pointer raycast skips a mesh
+   * whose geometry groups point past its material array.
+   */
+  onBreadcrumb?: ViewerBreadcrumbHandler
+  /**
+   * Field performance telemetry: the device context once per renderer, a load
+   * time once per scene, and about once a minute an aggregate of frame pacing
+   * while the view moves and of input-to-change delay. Events carry no scene
+   * content and no identifiers; the host adds its own dimensions and decides
+   * where they go. Without this callback nothing is collected.
+   *
+   * A load is timed per `sceneReadyKey`. A host that mounts the viewer on an
+   * empty store must change the key when its scene is in: one that fills the
+   * store without changing it gets no load event.
+   */
+  onTelemetry?: ViewportTelemetryHandler
+  /**
    * Wall-clock give-up cap for scene readiness, replacing the default
    * frame-count cap. Set it on hosts whose frame cadence is decoupled from
    * real time (the headless bake page's timer-driven loop runs the default
@@ -451,9 +481,8 @@ interface ViewerProps {
    * Frame cap for the render loop, in frames per second. Defaults to 50, the
    * value the viewer has always used.
    *
-   * The viewer runs `frameloop="never"` and advances frames itself through
-   * `<FrameLimiter>`, so this cap is the only thing setting the cadence and a
-   * host cannot raise it from the outside. Hosts that animate the scene on
+   * The viewer's engine runs the frame loop itself, so this cap is the only
+   * thing setting the cadence and a host cannot raise it from the outside. Hosts that animate the scene on
    * their own clock — a timeline scrubbing node transforms, a walkthrough
    * camera — are pinned to it and cannot reach display refresh, which reads as
    * judder against a 60Hz+ monitor. Raise it for those; lower it to spare the
@@ -470,6 +499,12 @@ interface ViewerProps {
   disablePostFx?: boolean
   /** Keep the mounted renderer/context warm without advancing scene frames. */
   renderPaused?: boolean
+  /**
+   * `continuous` (the default) draws every frame, so ambient motion (wind,
+   * fans, clouds) keeps playing. `on-demand` draws only while something
+   * changes and rests otherwise; ambient motion pauses while nothing else moves.
+   */
+  renderMode?: 'continuous' | 'on-demand'
   /** Host-provided immersive XR session wrappers for the main scene. */
   immersive?: ViewerImmersiveSession
 }
@@ -495,14 +530,19 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
     renderContext = 'editor',
     transparent,
     defaultRender,
+    presentation: suppliedPresentation,
+    daylight = true,
     isolate,
     sceneReadyKey,
     onSceneReadyChange,
     onRenderError,
+    onBreadcrumb,
+    onTelemetry,
     sceneReadyMaxWaitMs,
     maxFps = 50,
     disablePostFx = false,
     renderPaused = false,
+    renderMode = 'continuous',
     immersive,
   },
   ref,
@@ -537,14 +577,29 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
     }
   }, [isolate])
 
-  const [pointerEvents] = useState(() => choosePointerEvents())
+  const onBreadcrumbRef = useRef(onBreadcrumb)
+  onBreadcrumbRef.current = onBreadcrumb
+  const [pointerEvents] = useState(() =>
+    choosePointerEvents(undefined, (breadcrumb) => onBreadcrumbRef.current?.(breadcrumb)),
+  )
 
   const [rendererInitFailed, setRendererInitFailed] = useState(false)
 
-  const isDark = useViewer((state) => getSceneTheme(state.sceneTheme).appearance === 'dark')
+  // An immersive session drives its own frame loop, which this does not measure: it reports nothing.
+  const telemetry = useViewportTelemetry(
+    immersive || rendererInitFailed ? undefined : onTelemetry,
+    sceneBuildProbe,
+  )
+
+  const isDark = useViewer((state) => state.sceneAppearance.appearance === 'dark')
   const sceneTheme = useViewer((state) => state.sceneTheme)
   const previousLampTheme = useRef(sceneTheme)
+  // Scene themes drive the lamps only in monochrome; the colored appearance's daylight follows
+  // its time of day instead.
+  const colored = useViewer((state) => state.textures)
+  const themeDrivesLamps = !(daylight && colored)
   useEffect(() => {
+    if (!themeDrivesLamps) return
     useInteractive
       .getState()
       .setLampDefault(
@@ -552,10 +607,10 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
         previousLampTheme.current !== sceneTheme,
       )
     previousLampTheme.current = sceneTheme
-  }, [sceneTheme])
+  }, [sceneTheme, themeDrivesLamps])
   const transparentBackground = useViewer((state) => state.transparentBackground)
-  // The shadows toggle drives `renderer.shadowMap.enabled` (via the Canvas
-  // `shadows` prop) rather than the lights' `castShadow`: toggling castShadow
+  // The shadows toggle drives `renderer.shadowMap.enabled` (via the island's
+  // `shadows` configuration) rather than the lights' `castShadow`: toggling castShadow
   // off disposes the shadow map's GPU texture but three r184's WebGPU node
   // cache keeps the shadows-on builder state that references it, so toggling
   // back on reuses destroyed resources and every frame submit fails with a
@@ -571,20 +626,34 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
     }
   }, [transparent])
 
+  const scenePresentation = useScene((state) => {
+    for (const id of state.rootNodeIds) {
+      const node = state.nodes[id]
+      if (node?.type === 'site') return node.presentation
+    }
+    return undefined
+  })
+  const presentation =
+    suppliedPresentation === undefined ? scenePresentation : (suppliedPresentation ?? undefined)
+  const projectId = useViewer((state) => state.projectId)
+  useLayoutEffect(() => {
+    // Project selection clears the previous look even when both graphs share a preset.
+    if (useViewer.getState().projectId === projectId)
+      useViewer.getState().setProjectPresentation(presentation)
+  }, [presentation, projectId])
+
   const defaultShading = defaultRender?.shading
   const defaultTextures = defaultRender?.textures
   const defaultColorPreset = defaultRender?.colorPreset
   const hasDefaultRender = defaultRender != null
   useEffect(() => {
     const ctx = renderContext
-    useViewer.getState().setRenderContext(ctx)
-    const { shading, shadingByContext, setShading } = useViewer.getState()
-    setShading(shadingByContext[ctx] ?? defaultShading ?? shading)
+    useViewer.getState().setRenderContext(ctx, defaultShading)
 
     if (!hasDefaultRender || typeof window === 'undefined') return
 
     let persistedState: Record<string, unknown> = {}
-    const rawPreferences = window.localStorage.getItem('viewer-preferences')
+    const rawPreferences = viewerPreferenceStorage.getItem('viewer-preferences')
     if (rawPreferences) {
       try {
         const parsed = JSON.parse(rawPreferences)
@@ -610,8 +679,10 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
   // Coarse-pointer devices (phones/tablets) get a tighter DPR ceiling to keep
   // fragment-shader cost down — saves another ~30% over 1.5x on high-DPI mobile.
   // Desktops (fine pointer) keep the original 1.5 cap.
-  const maxDpr =
-    typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches ? 1.25 : 1.5
+  // Pixel-ratio cap per quality tier (touch devices default to Medium).
+  const renderQuality = useViewer((state) => state.renderQuality)
+  const softwareRenderer = useViewer((state) => state.softwareRenderer)
+  const maxDpr = MAX_DPR[renderQuality]
   const showGpuFallback = rendererInitFailed
   // When we can't mount the GPU canvas, the SceneReadyTracker never mounts and
   // the host editor would otherwise wait on its scene-readiness timeout. Signal
@@ -628,90 +699,51 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
 
   const ImmersiveSession = immersive?.Session
   const immersiveActive = immersive != null
+  const frameErrorHandler = composeRenderErrorHandlers(onRenderError)
 
   if (showGpuFallback) {
     return <UnsupportedGpuViewerFallback />
   }
   return (
     <>
-      {/* DOM overlay, deliberately outside <Canvas> — drei Html wrappers carry
+      {/* DOM overlay, deliberately outside the canvas — drei Html wrappers carry
           a camera transform that defeats position:fixed (see perf-panel.tsx). */}
       {(perf || PERF_OVERLAY_ENABLED) && <PerfPanel />}
-      <Canvas
-        ref={subscribeWallBuildInteractions}
-        key={immersiveActive ? 'webgl-xr' : 'webgpu'}
-        camera={{ position: [50, 50, 50], fov: 50 }}
-        className={`transition-colors duration-700 ${
-          transparentBackground ? 'bg-transparent' : isDark ? 'bg-[#1f2433]' : 'bg-[#fafafa]'
-        }`}
-        dpr={[1, maxDpr]}
+      <ViewerCanvas
+        backend={immersiveActive ? 'webgl' : 'auto'}
+        canvasRef={subscribeWallBuildInteractions}
         events={pointerEvents}
-        frameloop="never"
-        gl={
-          ((props: { canvas?: HTMLCanvasElement; powerPreference?: RendererPowerPreference }) => {
-            const canvas = props.canvas
-            const cached = canvas ? WEBGPU_RENDERER_CACHE.get(canvas) : undefined
-            if (cached) return cached
-            const promise = (async () => {
-              const result = await initializeGpuRenderer({
-                forceWebGL: immersiveActive,
-                // Supplying `device` makes three skip its own `requestAdapter`,
-                // so R3F's `powerPreference` only reaches the GPU if we forward it.
-                powerPreference: props.powerPreference,
-                createRenderer: (backendParameters) => {
-                  const renderer = new THREE.WebGPURenderer({
-                    ...(props as any),
-                    ...backendParameters,
-                    alpha: true,
-                    // Allocates the backend's timestamp query pool so
-                    // `resolveTimestampsAsync()` can report real GPU render-pass
-                    // time (post-processing.tsx). The backend self-disables it
-                    // when the device lacks 'timestamp-query'.
-                    trackTimestamp: PERF_OVERLAY_ENABLED,
-                  })
-                  renderer.toneMapping = THREE.ACESFilmicToneMapping
-                  renderer.toneMappingExposure = getSceneTheme(
-                    useViewer.getState().sceneTheme,
-                  ).toneMappingExposure
-                  return renderer
-                },
-              })
-              if (result.status === 'ready') {
-                installEmptyDrawGuard(result.renderer)
-                return result.renderer
-              }
-
-              if (canvas) WEBGPU_RENDERER_CACHE.delete(canvas)
-              console.error('[viewer] WebGPURenderer init failed', result.error)
-              setRendererInitFailed(true)
-              // Never settles on purpose. Rejecting is what produced
-              // MONOREPO-EDITOR-59: R3F awaits this inside its own configure()
-              // with no catch, so a rejection surfaces as an unhandled rejection.
-              // Resolving is worse still — R3F would call render() on a renderer
-              // that has no context. The state update above unmounts this Canvas,
-              // which is what releases the pending configure().
-              return new Promise<never>(() => undefined)
-            })()
-            if (canvas) WEBGPU_RENDERER_CACHE.set(canvas, promise)
-            return promise
-          }) as any
-        }
-        resize={{
-          debounce: 100,
+        externalLoop={immersiveActive}
+        key={immersiveActive ? 'webgl-xr' : 'webgpu'}
+        maxDpr={maxDpr}
+        maxFps={softwareRenderer ? Math.min(maxFps, SOFTWARE_MAX_FPS) : maxFps}
+        onFrameError={frameErrorHandler}
+        onRendererFailed={(cause) => {
+          console.error('[viewer] WebGPURenderer init failed', cause)
+          setRendererInitFailed(true)
         }}
-        shadows={{
-          type: THREE.PCFShadowMap,
-          enabled: shadowsEnabled,
+        onRendererReady={onRendererReady}
+        paused={renderPaused}
+        pendingWork={pendingFrameWork}
+        renderMode={renderMode}
+        shadows={SHADOWS[shadowsEnabled ? 'on' : 'off']}
+        style={{
+          backgroundColor: transparentBackground ? 'transparent' : isDark ? '#1f2433' : '#fafafa',
+          transition:
+            'background-color 700ms cubic-bezier(0.4, 0, 0.2, 1), color 700ms cubic-bezier(0.4, 0, 0.2, 1)',
         }}
+        telemetry={immersiveActive ? undefined : telemetry?.collector}
       >
         <ImmersiveXRPresentationProvider enabled={immersiveActive}>
           {ImmersiveSession ? (
             <ImmersiveSession>
               <ViewerScene
+                daylight={daylight}
                 disablePostFx
                 hoverStyles={hoverStyles}
                 immersiveXR
                 renderErrorHandlers={[immersive.onError, onRenderError]}
+                maxFps={maxFps}
                 onSceneReadyChange={onSceneReadyChange}
                 perf={perf}
                 sceneReadyKey={sceneReadyKey}
@@ -724,60 +756,65 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
               </ViewerScene>
             </ImmersiveSession>
           ) : (
-            <>
-              <FrameLimiter
-                fps={maxFps}
-                onFrameError={composeRenderErrorHandlers(onRenderError)}
-                paused={renderPaused}
-              />
-              <ViewerScene
-                disablePostFx={disablePostFx}
-                hoverStyles={hoverStyles}
-                renderErrorHandlers={[onRenderError]}
-                onSceneReadyChange={onSceneReadyChange}
-                perf={perf}
-                sceneReadyKey={sceneReadyKey}
-                sceneReadyMaxWaitMs={sceneReadyMaxWaitMs}
-                selectionManager={selectionManager}
-                useBvh={useBvh}
-              >
-                {children}
-              </ViewerScene>
-            </>
+            <ViewerScene
+              daylight={daylight}
+              disablePostFx={disablePostFx}
+              hoverStyles={hoverStyles}
+              renderErrorHandlers={[onRenderError]}
+              maxFps={maxFps}
+              onSceneReadyChange={onSceneReadyChange}
+              perf={perf}
+              sceneReadyKey={sceneReadyKey}
+              sceneReadyMaxWaitMs={sceneReadyMaxWaitMs}
+              selectionManager={selectionManager}
+              telemetry={telemetry}
+              useBvh={useBvh}
+            >
+              {children}
+            </ViewerScene>
           )}
         </ImmersiveXRPresentationProvider>
-      </Canvas>
+      </ViewerCanvas>
     </>
   )
 })
 
 function ViewerScene({
   children,
+  daylight,
   disablePostFx,
   hoverStyles,
   immersiveXR = false,
   renderErrorHandlers,
+  maxFps,
   onSceneReadyChange,
   perf,
   sceneReadyKey,
   sceneReadyMaxWaitMs,
   selectionManager,
+  telemetry,
   useBvh,
   SceneWrapper,
 }: {
   children?: React.ReactNode
+  /** Built-in daylight for the colored appearance (off for canonical renders). */
+  daylight: boolean
   disablePostFx: boolean
   hoverStyles: HoverStyles
   immersiveXR?: boolean
   renderErrorHandlers: (((cause: unknown) => void) | undefined)[]
+  maxFps: number
   onSceneReadyChange?: (ready: boolean) => void
   perf: boolean
   sceneReadyKey?: string | number | null
   sceneReadyMaxWaitMs?: number
   selectionManager: 'default' | 'custom'
+  telemetry?: ViewportTelemetry | null
   useBvh: boolean
   SceneWrapper?: ViewerImmersiveSession['Scene']
 }) {
+  // Colored appearance = the built-in daylight look; monochrome keeps the scene themes.
+  const colored = useViewer((state) => state.textures)
   const renderedScene = useBvh ? (
     <SceneBvh>
       <SceneRenderer />
@@ -805,12 +842,15 @@ function ViewerScene({
       <PointerRaycastLayers />
       <GPUDeviceWatcher intentionalWebGL={immersiveXR} />
       <ToneMappingExposure />
+      {telemetry && <ViewportTelemetryRenderer maxFps={maxFps} telemetry={telemetry} />}
       <SceneReadyTracker
         onSceneReadyChange={onSceneReadyChange}
         sceneReadyKey={sceneReadyKey}
         sceneReadyMaxWaitMs={sceneReadyMaxWaitMs}
+        telemetry={telemetry?.collector}
       />
       <SceneErrorBoundary handlers={renderErrorHandlers}>
+        {daylight && colored && <DaylightAtmosphere />}
         <Lights />
         {SceneWrapper ? <SceneWrapper>{spatialScene}</SceneWrapper> : spatialScene}
         {!immersiveXR && <PostProcessing disablePostFx={disablePostFx} hoverStyles={hoverStyles} />}

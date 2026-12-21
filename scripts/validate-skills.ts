@@ -2,10 +2,14 @@ import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node
 import { dirname, extname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { XMLParser, XMLValidator } from 'fast-xml-parser'
+import { chatGptPackageEntries, chatGptSkillNames } from './chatgpt-plugin-package'
 import { validateClaudeMcpPolicy } from './claude-mcp-config-policy'
 import { validateClawHubIgnorePolicy } from './clawhub-ignore-policy'
 import { validateCursorPluginPackage } from './cursor-plugin-policy'
-import { validateOpenAiToolAnnotationPacket } from './openai-tool-annotation-policy'
+import {
+  EXPECTED_OPENAI_TOOL_ANNOTATIONS,
+  validateOpenAiToolAnnotationPacket,
+} from './openai-tool-annotation-policy'
 import { isPathInside } from './path-containment'
 import {
   collectSkillDiscoveryEntries,
@@ -13,7 +17,7 @@ import {
 } from './public-skill-discovery-policy'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const skillNames = ['pascal-3d', 'furniture-fit'] as const
+const skillNames = ['pascal-3d', 'architect'] as const
 const skillVersions = new Map<string, string>()
 const portablePluginSchema = 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json'
 const portableMcpSchema = 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json'
@@ -39,6 +43,7 @@ const openAiInterfaceFields = new Set([
   'category',
   'capabilities',
   'websiteURL',
+  'supportURL',
   'privacyPolicyURL',
   'termsOfServiceURL',
   'defaultPrompt',
@@ -62,18 +67,6 @@ const openAiCategories = new Set([
   'Entertainment',
   'Other',
 ])
-const furnitureNextActionKinds = [
-  'request_measurement',
-  'check_alternate_pose',
-  'request_alternate_item_or_target',
-  'complete_unresolved_check',
-  'check_related_item_or_pose',
-] as const
-type FurnitureNextActionKind = (typeof furnitureNextActionKinds)[number]
-const furnitureNextActionAuthority =
-  'authority: Read-only; no account or workspace changes, publication, save, or project mutation authorized.'
-const furnitureNextActionCost =
-  'cost: No rendering, generation, paid operation, or additional spending authorized.'
 const failures: string[] = []
 
 function fail(message: string) {
@@ -407,324 +400,6 @@ for (const publicDoc of ['README.md', 'VALIDATION.md']) {
   validateLinks(read(docPath), docPath)
 }
 
-const furnitureSkill = read(join(root, 'skills', 'furniture-fit', 'SKILL.md'))
-const furnitureReport = read(
-  join(root, 'skills', 'furniture-fit', 'references', 'report-template.md'),
-)
-for (const kind of furnitureNextActionKinds) {
-  if (!(furnitureSkill.includes(kind) && furnitureReport.includes(kind))) {
-    fail(`furniture-fit: missing nextAction kind ${kind}`)
-  }
-}
-for (const field of ['requiredInput:', 'context:']) {
-  if (!furnitureReport.includes(field)) {
-    fail(`furniture-fit report template is missing nextAction field ${field}`)
-  }
-}
-for (const [label, content] of [
-  ['skill', furnitureSkill],
-  ['report template', furnitureReport],
-] as const) {
-  if (!content.includes(furnitureNextActionAuthority)) {
-    fail(`furniture-fit ${label} is missing the canonical nextAction authority boundary`)
-  }
-  if (!content.includes(furnitureNextActionCost)) {
-    fail(`furniture-fit ${label} is missing the canonical nextAction cost boundary`)
-  }
-}
-const furnitureExamplesRoot = join(root, 'skills', 'furniture-fit', 'examples')
-for (const entry of readdirSync(furnitureExamplesRoot, { withFileTypes: true })) {
-  if (!entry.isFile() || !entry.name.endsWith('.md')) continue
-  const example = read(join(furnitureExamplesRoot, entry.name))
-  if (!example.includes('nextAction:')) {
-    fail(`furniture-fit example ${entry.name} is missing nextAction`)
-  }
-  if (!example.includes(`  ${furnitureNextActionAuthority}`)) {
-    fail(`furniture-fit example ${entry.name} is missing the canonical authority boundary`)
-  }
-  if (!example.includes(`  ${furnitureNextActionCost}`)) {
-    fail(`furniture-fit example ${entry.name} is missing the canonical cost boundary`)
-  }
-}
-
-const furniturePrecheckExample = read(
-  join(furnitureExamplesRoot, 'no-sign-in-dimension-precheck.md'),
-)
-const furniturePrecheckUrlMatches = furniturePrecheckExample.match(
-  /https:\/\/editor\.pascal\.app\/tools\/furniture-fit\?[^\s]+/gu,
-)
-if (furniturePrecheckUrlMatches?.length !== 1) {
-  fail('furniture-fit no-sign-in pre-check example must contain exactly one canonical URL')
-} else {
-  const precheckUrl = new URL(furniturePrecheckUrlMatches[0]!)
-  const allowedPrecheckKeys = [
-    'clearance',
-    'entry',
-    'itemDepth',
-    'itemWidth',
-    'roomDepth',
-    'roomWidth',
-    'shared',
-    'unit',
-  ]
-  if (
-    precheckUrl.origin !== 'https://editor.pascal.app' ||
-    precheckUrl.pathname !== '/tools/furniture-fit'
-  ) {
-    fail('furniture-fit no-sign-in pre-check must use the canonical HTTPS calculator URL')
-  }
-  if (
-    JSON.stringify([...precheckUrl.searchParams.keys()].sort()) !==
-    JSON.stringify(allowedPrecheckKeys)
-  ) {
-    fail('furniture-fit no-sign-in pre-check must use only the fixed query keys')
-  }
-  if (
-    precheckUrl.searchParams.get('entry') !== 'agent_report' ||
-    precheckUrl.searchParams.get('shared') !== '1' ||
-    !['cm', 'in'].includes(precheckUrl.searchParams.get('unit') ?? '')
-  ) {
-    fail('furniture-fit no-sign-in pre-check must carry fixed attribution and a supported unit')
-  }
-  for (const key of ['roomWidth', 'roomDepth', 'itemWidth', 'itemDepth']) {
-    const value = Number(precheckUrl.searchParams.get(key))
-    if (!(Number.isFinite(value) && value > 0 && value <= 1_000_000)) {
-      fail(`furniture-fit no-sign-in pre-check ${key} must be within the runtime bounds`)
-    }
-  }
-  const clearance = Number(precheckUrl.searchParams.get('clearance'))
-  if (!(Number.isFinite(clearance) && clearance >= 0 && clearance <= 1_000_000)) {
-    fail('furniture-fit no-sign-in pre-check clearance must be within the runtime bounds')
-  }
-}
-
-for (const requiredBoundary of [
-  'Open dimension-only footprint pre-check',
-  'entry=agent_report',
-  'Opening the link sends the visible measurement query to `editor.pascal.app`',
-  'Never put a project, revision, graph hash, node ID, address, person, account, workspace, credential, signed URL, `flow_id`, or arbitrary scene text in the URL.',
-]) {
-  if (!furnitureSkill.includes(requiredBoundary)) {
-    fail(`furniture-fit skill is missing no-sign-in pre-check boundary: ${requiredBoundary}`)
-  }
-}
-
-type FurnitureDecisionContext = {
-  has_passing_footprint?: unknown
-  has_failing_requested_pose?: unknown
-  has_blocking_failure?: unknown
-  missing_blocking_measurement?: unknown
-  supported_unchecked_alternative?: unknown
-  unresolved_requested_check_due_to_tool_limit?: unknown
-}
-
-const furnitureDecisionContextKeys = [
-  'has_passing_footprint',
-  'has_failing_requested_pose',
-  'has_blocking_failure',
-  'missing_blocking_measurement',
-  'supported_unchecked_alternative',
-  'unresolved_requested_check_due_to_tool_limit',
-] as const
-type RequiredFurnitureDecisionContext = Record<
-  (typeof furnitureDecisionContextKeys)[number],
-  boolean
->
-
-function deriveFurnitureNextAction(context: FurnitureDecisionContext): FurnitureNextActionKind {
-  if (context.missing_blocking_measurement === true) return 'request_measurement'
-  if (context.has_blocking_failure === true) {
-    return context.supported_unchecked_alternative === true
-      ? 'check_alternate_pose'
-      : 'request_alternate_item_or_target'
-  }
-  if (context.unresolved_requested_check_due_to_tool_limit === true) {
-    return 'complete_unresolved_check'
-  }
-  return 'check_related_item_or_pose'
-}
-
-const furnitureEvalData = parseJson(
-  join(root, 'skills', 'furniture-fit', 'evals', 'evals.json'),
-) as {
-  evals?: Array<{
-    id?: unknown
-    semantic_case?: unknown
-    decision_context?: FurnitureDecisionContext
-    expected_next_action?: {
-      kind?: unknown
-      target?: unknown
-      must_not?: unknown
-    }
-  }>
-}
-const semanticDecisionCases = new Map<string, NonNullable<typeof furnitureEvalData.evals>[number]>()
-for (const item of furnitureEvalData.evals ?? []) {
-  if (typeof item.semantic_case !== 'string') continue
-  if (semanticDecisionCases.has(item.semantic_case)) {
-    fail(`furniture-fit: duplicate semantic nextAction case ${item.semantic_case}`)
-  }
-  semanticDecisionCases.set(item.semantic_case, item)
-}
-const requiredSemanticCases = new Map<
-  string,
-  {
-    evalId: number
-    kind: FurnitureNextActionKind
-    context: RequiredFurnitureDecisionContext
-  }
->([
-  [
-    'no-unresolved-requested-blocker',
-    {
-      evalId: 1,
-      kind: 'check_related_item_or_pose',
-      context: {
-        has_passing_footprint: true,
-        has_failing_requested_pose: false,
-        has_blocking_failure: false,
-        missing_blocking_measurement: false,
-        supported_unchecked_alternative: false,
-        unresolved_requested_check_due_to_tool_limit: false,
-      },
-    },
-  ],
-  [
-    'mixed-passing-and-failing-poses-height-blocker',
-    {
-      evalId: 2,
-      kind: 'request_measurement',
-      context: {
-        has_passing_footprint: true,
-        has_failing_requested_pose: true,
-        has_blocking_failure: false,
-        missing_blocking_measurement: true,
-        supported_unchecked_alternative: false,
-        unresolved_requested_check_due_to_tool_limit: false,
-      },
-    },
-  ],
-  [
-    'mixed-evidence-height-blocker',
-    {
-      evalId: 9,
-      kind: 'request_measurement',
-      context: {
-        has_passing_footprint: true,
-        has_failing_requested_pose: false,
-        has_blocking_failure: false,
-        missing_blocking_measurement: true,
-        supported_unchecked_alternative: false,
-        unresolved_requested_check_due_to_tool_limit: false,
-      },
-    },
-  ],
-  [
-    'all-tested-poses-fail',
-    {
-      evalId: 10,
-      kind: 'request_alternate_item_or_target',
-      context: {
-        has_passing_footprint: false,
-        has_failing_requested_pose: true,
-        has_blocking_failure: true,
-        missing_blocking_measurement: false,
-        supported_unchecked_alternative: false,
-        unresolved_requested_check_due_to_tool_limit: false,
-      },
-    },
-  ],
-  [
-    'prospective-candidate-door-limit',
-    {
-      evalId: 11,
-      kind: 'complete_unresolved_check',
-      context: {
-        has_passing_footprint: true,
-        has_failing_requested_pose: false,
-        has_blocking_failure: false,
-        missing_blocking_measurement: false,
-        supported_unchecked_alternative: false,
-        unresolved_requested_check_due_to_tool_limit: true,
-      },
-    },
-  ],
-  [
-    'supported-untested-alternate',
-    {
-      evalId: 12,
-      kind: 'check_alternate_pose',
-      context: {
-        has_passing_footprint: false,
-        has_failing_requested_pose: true,
-        has_blocking_failure: true,
-        missing_blocking_measurement: false,
-        supported_unchecked_alternative: true,
-        unresolved_requested_check_due_to_tool_limit: false,
-      },
-    },
-  ],
-])
-for (const [semanticCase, requirement] of requiredSemanticCases) {
-  const item = semanticDecisionCases.get(semanticCase)
-  if (!item?.decision_context) {
-    fail(`furniture-fit: missing semantic nextAction case ${semanticCase}`)
-    continue
-  }
-  if (item.id !== requirement.evalId) {
-    fail(`furniture-fit: semantic case ${semanticCase} must be eval ${requirement.evalId}`)
-  }
-  const contextKeys = Object.keys(item.decision_context).sort()
-  const expectedKeys = [...furnitureDecisionContextKeys].sort()
-  if (
-    contextKeys.length !== expectedKeys.length ||
-    contextKeys.some((key, index) => key !== expectedKeys[index]) ||
-    furnitureDecisionContextKeys.some((key) => typeof item.decision_context?.[key] !== 'boolean')
-  ) {
-    fail(`furniture-fit: semantic case ${semanticCase} needs the complete boolean decision context`)
-  }
-  for (const key of furnitureDecisionContextKeys) {
-    if (item.decision_context[key] !== requirement.context[key]) {
-      fail(
-        `furniture-fit: semantic case ${semanticCase} has ${key}=${String(item.decision_context[key])}, expected ${String(requirement.context[key])}`,
-      )
-    }
-  }
-  if (
-    item.decision_context.supported_unchecked_alternative === true &&
-    item.decision_context.has_blocking_failure !== true
-  ) {
-    fail(`furniture-fit: semantic case ${semanticCase} cannot offer an alternate without a failure`)
-  }
-  if (
-    item.decision_context.has_passing_footprint !== true &&
-    item.decision_context.has_blocking_failure !== true &&
-    item.decision_context.missing_blocking_measurement !== true &&
-    item.decision_context.unresolved_requested_check_due_to_tool_limit !== true
-  ) {
-    fail(`furniture-fit: semantic case ${semanticCase} has no result or blocker`)
-  }
-  const expected = item.expected_next_action
-  if (
-    !expected ||
-    !furnitureNextActionKinds.includes(expected.kind as FurnitureNextActionKind) ||
-    typeof expected.target !== 'string' ||
-    !expected.target ||
-    !Array.isArray(expected.must_not) ||
-    expected.must_not.length === 0 ||
-    expected.must_not.some((value) => typeof value !== 'string' || !value)
-  ) {
-    fail(`furniture-fit: semantic case ${semanticCase} has an invalid expected_next_action`)
-    continue
-  }
-  const derived = deriveFurnitureNextAction(item.decision_context)
-  if (derived !== expected.kind || expected.kind !== requirement.kind) {
-    fail(
-      `furniture-fit: semantic case ${semanticCase} derives ${derived}, expected ${requirement.kind}`,
-    )
-  }
-}
-
 const publishingFile = join(root, 'plugin-evals', 'publishing-cases.json')
 const annotationPacketFile = join(root, 'plugin-evals', 'tool-annotation-justifications.json')
 const annotationPacket = parseJson(annotationPacketFile)
@@ -734,6 +409,7 @@ for (const annotationFailure of validateOpenAiToolAnnotationPacket(annotationPac
 const publishing = parseJson(publishingFile) as {
   submission_route?: unknown
   status?: unknown
+  ready?: unknown
   blockers?: unknown
   tool_annotation_validation?: {
     status?: unknown
@@ -746,6 +422,7 @@ const publishing = parseJson(publishingFile) as {
     skill?: unknown
     kind?: unknown
     prompt?: unknown
+    tools_triggered?: unknown
     expected?: unknown
     expected_result_shape?: unknown
     required_fixture?: unknown
@@ -767,15 +444,25 @@ if (
 ) {
   fail('Publishing suite must name its current hosted MCP review blockers')
 }
+if (
+  !Array.isArray(publishing.ready) ||
+  publishing.ready.length === 0 ||
+  publishing.ready.some((value) => typeof value !== 'string' || !value)
+) {
+  fail('Publishing suite must list what is ready for submission')
+}
 const annotationValidation = publishing.tool_annotation_validation
+const expectedToolCount = Object.keys(EXPECTED_OPENAI_TOOL_ANNOTATIONS).length
 if (
   annotationValidation?.status !== 'local_pass' ||
-  annotationValidation.registered_tools !== 65 ||
+  annotationValidation.registered_tools !== expectedToolCount ||
   JSON.stringify(annotationValidation.required_hints) !==
     JSON.stringify(['readOnlyHint', 'destructiveHint', 'openWorldHint']) ||
   annotationValidation.justification_packet !== 'plugin-evals/tool-annotation-justifications.json'
 ) {
-  fail('Publishing suite must reference the locally validated exact 65-tool justification packet')
+  fail(
+    `Publishing suite must reference the locally validated exact ${expectedToolCount}-tool justification packet`,
+  )
 }
 const publishingCases = publishing.cases ?? []
 let positivePublishingCases = 0
@@ -797,6 +484,9 @@ for (const item of publishingCases) {
     }
     if (typeof item.required_fixture !== 'string' || !item.required_fixture) {
       fail(`Positive publishing case ${String(item.id)} needs a reproducible fixture`)
+    }
+    if (typeof item.tools_triggered !== 'string' || !item.tools_triggered) {
+      fail(`Positive publishing case ${String(item.id)} needs the tools it is expected to trigger`)
     }
     if (
       item.reproducibility_status !== 'blocked' ||
@@ -822,8 +512,9 @@ for (const item of publishingCases) {
     fail(`Publishing case ${String(item.id)} needs an expected result`)
   }
 }
-if (positivePublishingCases < 5) fail('Publishing suite needs at least 5 positive cases')
-if (negativePublishingCases < 3) fail('Publishing suite needs at least 3 negative cases')
+// OpenAI's initial MCP review takes exactly five positive and three negative cases.
+if (positivePublishingCases !== 5) fail('Publishing suite needs exactly 5 positive cases')
+if (negativePublishingCases !== 3) fail('Publishing suite needs exactly 3 negative cases')
 
 const claudePluginRoot = join(root, 'skills')
 const claudePlugin = parseJson(join(claudePluginRoot, '.claude-plugin', 'plugin.json'))
@@ -929,11 +620,32 @@ const portableMcpServers = (portableMcpConfig.mcpServers ?? {}) as Record<string
 if (Object.keys(portableMcpServers).sort().join(',') !== 'pascal') {
   fail('Portable mcp.json must declare only the local pascal server')
 }
+// Codex Git-marketplace installs read this file, and Pascal's OAuth server does not accept the
+// Codex client, so the repository default stays the local server Claude also bundles.
 if (canonicalJson(portableMcpServers.pascal) !== canonicalJson(claudeMcpServers.pascal)) {
-  fail('Portable mcp.json and skills/.mcp.json must declare an identical pascal server')
+  fail('Portable mcp.json and skills/.mcp.json must declare an identical local pascal server')
 }
-// The hosted server reads its key through ${user_config.*}, which only Claude Code substitutes, so
-// it stays in the Claude plugin root instead of the portable Agent Plugins manifest.
+// The ChatGPT directory package replaces it: OpenAI's With MCP route connects exactly one remote
+// server and reads its OAuth settings from mcp.json, and the hosted server pins ChatGPT's CIMD client.
+const chatGptMcpConfig = parseJson(join(root, 'packaging', 'chatgpt', 'mcp.json'))
+const hostedRemote = (
+  parseJson(join(root, 'server.json')).remotes as Array<Record<string, unknown>> | undefined
+)?.find((remote) => remote.type === 'streamable-http')
+const expectedChatGptMcpConfig = {
+  $schema: portableMcpSchema,
+  mcpServers: {
+    pascal: {
+      type: 'streamable-http',
+      url: hostedRemote?.url,
+      extensions: { 'com.openai': { auth: { type: 'oauth', client: { mode: 'cimd' } } } },
+    },
+  },
+}
+if (canonicalJson(chatGptMcpConfig) !== canonicalJson(expectedChatGptMcpConfig)) {
+  fail(
+    `packaging/chatgpt/mcp.json must be exactly the server.json streamable-http remote with OpenAI OAuth (CIMD) and no headers: ${canonicalJson(expectedChatGptMcpConfig)}`,
+  )
+}
 if (Object.keys(claudeMcpServers).sort().join(',') !== 'pascal,pascal-hosted') {
   fail('skills/.mcp.json must add only the Claude-specific pascal-hosted server')
 }
@@ -950,16 +662,8 @@ if (Object.keys(cursorMcpServers).sort().join(',') !== 'pascal,pascal-hosted') {
   fail('Cursor mcp.json must declare exactly the pascal and pascal-hosted servers')
 }
 for (const failure of validateCursorPluginPackage(root)) fail(failure)
-const claudeUserConfig = (claudePlugin.userConfig ?? {}) as Record<string, unknown>
-const claudeHostedKeyOption = claudeUserConfig.pascal_api_key as Record<string, unknown> | undefined
-if (claudeHostedKeyOption?.sensitive !== true) {
-  fail('Claude plugin userConfig.pascal_api_key must set sensitive so the key never reaches a file')
-}
-if (claudeHostedKeyOption?.required !== false) {
-  fail('Claude plugin userConfig.pascal_api_key must set required to false for local-only installs')
-}
 
-const portablePascalServer = portableMcpServers.pascal as Record<string, unknown> | undefined
+const localPascalServer = claudeMcpServers.pascal as Record<string, unknown> | undefined
 if (geminiExtension.name !== 'pascal') fail('Gemini CLI extension name must be pascal')
 if (geminiExtension.version !== pluginVersion) {
   fail(`Gemini CLI extension version must match the root plugin.json version ${pluginVersion}`)
@@ -985,11 +689,11 @@ if (!geminiServers || Object.keys(geminiServers).join(',') !== 'pascal') {
 } else if (
   // Gemini CLI's MCP server type field accepts only sse or http; stdio is inferred from command.
   'type' in (geminiPascalServer ?? {}) ||
-  geminiPascalServer?.command !== portablePascalServer?.command ||
-  canonicalJson(geminiPascalServer?.args) !== canonicalJson(portablePascalServer?.args)
+  geminiPascalServer?.command !== localPascalServer?.command ||
+  canonicalJson(geminiPascalServer?.args) !== canonicalJson(localPascalServer?.args)
 ) {
   fail(
-    'Gemini CLI extension pascal server must run the mcp.json command and args without a transport type',
+    'Gemini CLI extension pascal server must run the skills/.mcp.json local command and args without a transport type',
   )
 }
 if (
@@ -1091,7 +795,7 @@ if (
 ) {
   fail('OpenAI category must use a supported final-directory value')
 }
-for (const field of ['websiteURL', 'privacyPolicyURL', 'termsOfServiceURL']) {
+for (const field of ['websiteURL', 'supportURL', 'privacyPolicyURL', 'termsOfServiceURL']) {
   validateHttpsUrl(portableInterface?.[field], `OpenAI ${field}`, openAiListingUrlLimit)
 }
 for (const field of Object.keys(portableInterface ?? {})) {
@@ -1114,6 +818,72 @@ for (const field of ['composerIcon', 'logo']) {
 }
 if ('screenshots' in (portableInterface ?? {})) {
   fail('OpenAI package must not declare screenshots without a reviewed MCP custom UI')
+}
+
+// Anthropic's directory reads these from the Claude plugin manifest and takes the icon only once,
+// when the plugin is first saved or submitted in its developer portal.
+for (const [claudeField, openAiField] of [
+  ['documentationUrl', 'websiteURL'],
+  ['supportUrl', 'supportURL'],
+  ['privacyPolicyUrl', 'privacyPolicyURL'],
+  ['termsOfServiceUrl', 'termsOfServiceURL'],
+] as const) {
+  if (claudePlugin[claudeField] !== portableInterface?.[openAiField]) {
+    fail(`Claude plugin ${claudeField} must match the OpenAI ${openAiField}`)
+  }
+}
+const claudeIcon = claudePlugin.icon
+const claudeIconPath =
+  typeof claudeIcon === 'string' ? resolve(claudePluginRoot, claudeIcon) : undefined
+if (
+  !claudeIconPath ||
+  !isPathInside(claudePluginRoot, claudeIconPath) ||
+  extname(claudeIconPath) !== '.png' ||
+  !existsSync(claudeIconPath) ||
+  !lstatSync(claudeIconPath).isFile()
+) {
+  fail('Claude plugin icon must be a PNG inside the skills/ plugin root')
+}
+
+// The ChatGPT ZIP carries what OpenAI reads (plugin.json, mcp.json, skills, the listing icons) and
+// LICENSE, and leaves out the Claude, Cursor and ClawHub files and skills ChatGPT cannot use.
+const chatGptEntries = chatGptPackageEntries(root)
+const chatGptPaths = new Set(chatGptEntries.map(({ path }) => path))
+for (const { path, source } of chatGptEntries) {
+  if (!existsSync(source)) fail(`ChatGPT package entry ${path} has no source file`)
+}
+if (
+  chatGptEntries.find(({ path }) => path === 'mcp.json')?.source !==
+  join(root, 'packaging', 'chatgpt', 'mcp.json')
+) {
+  fail('ChatGPT package mcp.json must come from packaging/chatgpt/mcp.json')
+}
+const chatGptRequiredPaths = [
+  'plugin.json',
+  'mcp.json',
+  'LICENSE',
+  ...['composerIcon', 'logo'].map((field) =>
+    String(portableInterface?.[field]).replace(/^\.\//u, ''),
+  ),
+  ...chatGptSkillNames.map((name) => `skills/${name}/SKILL.md`),
+]
+for (const path of chatGptRequiredPaths) {
+  if (!chatGptPaths.has(path)) fail(`ChatGPT package must include ${path}`)
+}
+if ((chatGptSkillNames as readonly string[]).join(',') !== 'pascal-3d') {
+  fail(
+    'ChatGPT package must ship only the pascal-3d skill: architect needs a scope ChatGPT is not granted',
+  )
+}
+for (const path of chatGptPaths) {
+  const skill = path.startsWith('skills/') ? path.split('/')[1] : undefined
+  if (
+    path.split('/').some((part) => part.startsWith('.')) ||
+    (skill !== undefined && !(chatGptSkillNames as readonly string[]).includes(skill)) ||
+    (path.startsWith('skills/') && path.split('/').length < 3)
+  ) {
+    fail(`ChatGPT package must not include ${path}`)
+  }
 }
 
 if (codexPlugin.skills !== './skills/') fail('Codex plugin must point to canonical ./skills/')

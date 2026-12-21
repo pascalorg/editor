@@ -1,7 +1,13 @@
 'use client'
 
-import { emitter, type SnapshotSavedEvent } from '@pascal-app/core'
-import { SNAPSHOT_MAX_EDGE } from '@pascal-app/viewer'
+import {
+  emitter,
+  randomId,
+  type SnapshotCaptureFailedEvent,
+  type SnapshotSavedEvent,
+} from '@pascal-app/core'
+import { isTypingTarget, SNAPSHOT_MAX_EDGE } from '@pascal-app/viewer'
+import { useFirstPersonHud, useIsMobile, WalkthroughCrosshair } from '@pascal-app/viewer/ui'
 import {
   Check,
   Crop,
@@ -16,7 +22,6 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { useIsMobile } from '../../hooks/use-mobile'
 import { triggerSFX } from '../../lib/sfx-bus'
 import { requestWalkthroughPointerLock } from '../../lib/walkthrough-pointer-lock'
 import useEditor, {
@@ -26,9 +31,7 @@ import useEditor, {
   type SnapshotCropMode,
   type SnapshotStandardAspect,
 } from '../../store/use-editor'
-import { useFirstPersonHud } from '../../store/use-first-person-hud'
-import { Slider } from '../ui/slider'
-import { WalkthroughCrosshair } from '../walkthrough-hud'
+import { SliderControl } from '../ui/controls/slider-control'
 import { CaptureLevelPicker } from './capture-level-picker'
 import { isOverlaySnapshotSave } from './snapshot-capture'
 
@@ -131,10 +134,6 @@ const CROP_LABELS: Record<CropMode, string> = {
   area: 'Area',
 }
 
-// Dark-HUD skin for the shared slider, which is themed for the light editor chrome.
-const FOV_SLIDER_CLASS =
-  'w-24 [&_[data-slot=slider-track]]:h-1 [&_[data-slot=slider-track]]:bg-white/20 [&_[data-slot=slider-range]]:bg-white [&_[data-slot=slider-thumb]]:size-3 [&_[data-slot=slider-thumb]]:border-white/50 [&_[data-slot=slider-thumb]]:bg-white [&_[data-slot=slider-thumb]]:ring-white/30'
-
 type CameraNavHint = {
   action: string
   keys: readonly string[]
@@ -223,6 +222,8 @@ export function SnapshotCaptureOverlay({ projectId }: { projectId: string }) {
   const [drag, setDrag] = useState<Drag | null>(null)
   const [isDragging, setIsDragging] = useState(false)
   const [captureState, setCaptureState] = useState<CaptureState>('idle')
+  const [captureError, setCaptureError] = useState<string | null>(null)
+  const pendingCapture = useRef<string | null>(null)
   const overlayRef = useRef<HTMLDivElement>(null)
   // Overlay size drives the computed standard-frame rect + resolution HUD.
   const [overlaySize, setOverlaySize] = useState<{ w: number; h: number } | null>(null)
@@ -250,6 +251,8 @@ export function SnapshotCaptureOverlay({ projectId }: { projectId: string }) {
     setAspectMenuOpen(false)
     setIsDragging(false)
     setCaptureState('idle')
+    setCaptureError(null)
+    pendingCapture.current = null
     if (isPreset && overlayRef.current) {
       const rect = overlayRef.current.getBoundingClientRect()
       const side = Math.min(rect.width, rect.height) * 0.75
@@ -269,7 +272,12 @@ export function SnapshotCaptureOverlay({ projectId }: { projectId: string }) {
     if (!isCaptureMode) return
     let timer: ReturnType<typeof setTimeout> | undefined
     const handler = (event: SnapshotSavedEvent | undefined) => {
-      if (!isOverlaySnapshotSave(event, projectId)) return
+      if (
+        !pendingCapture.current ||
+        !isOverlaySnapshotSave(event, projectId, pendingCapture.current)
+      )
+        return
+      pendingCapture.current = null
       setCaptureState('saved')
       clearTimeout(timer)
       timer = setTimeout(() => {
@@ -277,9 +285,17 @@ export function SnapshotCaptureOverlay({ projectId }: { projectId: string }) {
         setCaptureState('idle')
       }, 1500)
     }
+    const onFailure = (event: SnapshotCaptureFailedEvent) => {
+      if (event.requestId !== pendingCapture.current) return
+      pendingCapture.current = null
+      setCaptureError(event.error)
+      setCaptureState('idle')
+    }
+    emitter.on('snapshot:capture-failed', onFailure)
     emitter.on('snapshot:saved', handler)
     return () => {
       emitter.off('snapshot:saved', handler)
+      emitter.off('snapshot:capture-failed', onFailure)
       clearTimeout(timer)
     }
   }, [isCaptureMode, projectId, setCaptureMode])
@@ -422,7 +438,7 @@ export function SnapshotCaptureOverlay({ projectId }: { projectId: string }) {
   )
 
   const handleCapture = useCallback(() => {
-    if (captureState !== 'idle') return
+    if (captureState !== 'idle' || pendingCapture.current) return
 
     let cropRegion: { x: number; y: number; width: number; height: number } | undefined
     if (mode === 'area' && drag && overlayRef.current) {
@@ -439,9 +455,13 @@ export function SnapshotCaptureOverlay({ projectId }: { projectId: string }) {
       }
     }
 
+    const requestId = randomId()
+    pendingCapture.current = requestId
+    setCaptureError(null)
     setCaptureState('capturing')
     triggerSFX('sfx:snapshot-capture')
     emitter.emit('camera-controls:generate-thumbnail', {
+      requestId,
       projectId,
       captureMode: mode,
       cropRegion,
@@ -467,7 +487,7 @@ export function SnapshotCaptureOverlay({ projectId }: { projectId: string }) {
         return
       }
       if (e.key !== 'Enter') return
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
+      if (isTypingTarget(e.target)) return
       e.preventDefault()
       handleCapture()
     }
@@ -566,7 +586,7 @@ export function SnapshotCaptureOverlay({ projectId }: { projectId: string }) {
   const captureDisabled = captureState !== 'idle' || (mode === 'area' && !hasSelection)
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-40" ref={overlayRef}>
+    <div className="dark pointer-events-none absolute inset-0 z-40" ref={overlayRef}>
       {/* Walk / drone keep the walkthrough's centered pointer (the ring means
           E opens the door / window under it) — the capture overlay replaces
           the walkthrough HUD, so the crosshair rides along here. */}
@@ -759,24 +779,20 @@ export function SnapshotCaptureOverlay({ projectId }: { projectId: string }) {
               </div>
             )}
             {fovValue !== null && (
-              <div className="flex items-center gap-2.5 rounded-full border border-white/10 bg-neutral-950/85 py-1.5 pr-1.5 pl-3 shadow-xl">
-                <span className="font-mono text-[8.5px] text-white/50 uppercase tracking-[0.14em]">
-                  Lens
-                </span>
-                <Slider
-                  aria-label="Field of view"
-                  className={FOV_SLIDER_CLASS}
+              <div className="flex items-center gap-1.5 rounded-full border border-white/10 bg-neutral-950/85 py-1 pr-1.5 pl-2 shadow-xl">
+                <SliderControl
+                  ariaLabel="Field of view"
+                  className="h-6 w-28 text-white hover:bg-white/10"
+                  label="Lens"
                   max={CAPTURE_FOV_MAX}
                   min={CAPTURE_FOV_MIN}
-                  onValueChange={([next]) => {
-                    if (next !== undefined) setCaptureFov(next)
-                  }}
+                  onChange={setCaptureFov}
+                  precision={0}
+                  restoreOnCommit={false}
                   step={1}
-                  value={[fovValue]}
+                  unit="°"
+                  value={fovValue}
                 />
-                <span className="w-8 text-right font-semibold text-white text-xs tabular-nums">
-                  {fovValue}°
-                </span>
                 <button
                   aria-label="Reset field of view"
                   className="grid h-6 w-6 place-items-center rounded-full text-white/50 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-white/50"
@@ -885,6 +901,14 @@ export function SnapshotCaptureOverlay({ projectId }: { projectId: string }) {
             </span>
           ))}
 
+        {captureError && (
+          <p
+            className="max-w-sm rounded-lg bg-neutral-950/90 px-3 py-2 text-center text-red-300 text-xs"
+            role="alert"
+          >
+            {captureError}
+          </p>
+        )}
         <button
           aria-label={isPreset ? 'Capture' : 'Take snapshot'}
           className="group pointer-events-auto relative grid h-14 w-14 place-items-center rounded-full disabled:opacity-50"

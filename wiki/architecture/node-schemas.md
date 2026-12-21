@@ -8,6 +8,15 @@ All node types are defined as Zod schemas in `packages/core/src/schema/nodes/`. 
 
 **Sources**: `packages/core/src/schema/base.ts`, `packages/core/src/schema/nodes/`
 
+Schemas depend only on other schemas and pure leaf helpers. Runtime surface, pose and port
+declarations live in `core/src/node-behaviors/`; graph relation validators run from
+`registry/validate-relations.ts`. Do not import those runtime layers from schemas.
+`scripts/schema-import-cycles.test.ts` walks runtime imports (including re-exports) and
+rejects every cycle reachable from a core schema module, including dependencies loaded by
+`schema/types.ts` such as `procedural-items/node.ts`. Type-only imports do not create edges.
+All core runtime modules must use literal import specifiers; indirect `require` references
+and `createRequire` factories are rejected because they can hide dependency edges.
+
 ## BaseNode
 
 Every node shares these fields:
@@ -27,7 +36,7 @@ Every node shares these fields:
 
 `provenance` (`packages/core/src/schema/provenance.ts`) records which source elements a node reproduces: `refs` of `{ ns?, id, role? }` (role `primary` when absent, or `piece`, `absorbed`, `alias`, `derived`) and an optional `lineage` (`op` plus the `fromIds` it was split, merged or copied from). An importer writes it; the editor only carries it. Its strings are printable ASCII, so the caps are UTF-8 bytes (32 refs, 32 lineage ids, 160-byte ids; an importer percent-encodes other characters). A write over a cap is refused, by the store and every validated writer, and nothing is truncated: load keeps an over-cap node as stored. Clones copy it verbatim today. A preset never keeps it: hosts serialise preset nodes through `withoutSourceIdentity` (`registry/subtree.ts`), which also drops every other `source` reference the reference inventory strips on preset.
 
-`visible: false` takes the node and everything beneath it out of the 2D plan and every export. `site` is the one exception: it is the parcel reference, so hiding it hides only its own ground fill and boundary, and the buildings on it keep their own flag. The rule lives in `hidesDescendants` (`packages/core/src/lib/node-visibility.ts`); `validate_scene` and Load Build warn when a Site is hidden.
+`visible: false` takes the node and everything beneath it out of the 2D plan and every export. `site` is the one exception: it is the parcel reference, so hiding it hides only its own ground fill and boundary, and the buildings on it keep their own flag. The rule lives in `hidesDescendants` (`packages/core/src/lib/node-visibility.ts`); `verify_scene` (`site_hidden`) and Load Build warn when a Site is hidden.
 
 ## Defining a New Node Type
 
@@ -103,8 +112,18 @@ Saved scenes are persisted JSON parsed back through `AnyNode` at load (`SceneSta
 
 When in doubt, load an old scene (or a fixture) after the change and confirm it still parses and renders.
 
+Elements and element types store their geometry payload in `shapeSource`. Their former
+object-valued `shape` collided with the string-valued field used by existing plugins.
+`migrateElementShape` moves that payload on both store and standalone document loads;
+assembly parts retain their nested `shape`, and element operation inputs still accept
+`shape`. Element types inherit `BaseNode.parentId`'s `string | null` TypeScript type
+so generic node-copy helpers remain assignable; their schema refinement still requires
+`null` at runtime. These plugin intersections are checked in
+`core/src/contracts/plugin-node-shape.ts`.
+
 ## Real Examples
 
+- **Derived-by-default field**: `frameDepth` on `door.ts` / `window.ts` is optional; undefined means *auto*, exactly the host wall's thickness, resolved at read time by `resolveOpeningFrameDepth` (`packages/core/src/lib/opening-frame-depth.ts`). A stored number stays explicit. Readers never touch the raw field.
 - **Simple geometry node**: `packages/core/src/schema/nodes/wall.ts` — `start`, `end`, `thickness`, `height`
 - **Polygon node**: `packages/core/src/schema/nodes/slab.ts` — `polygon: [number, number][]`, `holes`
 - **Positioned node**: `packages/core/src/schema/nodes/item.ts` — `position`, `rotation`, `scale`, `asset`

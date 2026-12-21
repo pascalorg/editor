@@ -7,7 +7,6 @@ import {
   emitter,
   type GridEvent,
   PipeFittingNode,
-  sceneRegistry,
   useScene,
 } from '@pascal-app/core'
 import {
@@ -15,6 +14,7 @@ import {
   DragBoundingBox,
   EDITOR_LAYER,
   isAlignmentGuideActive,
+  isGridSnapActive,
   isMagneticSnapActive,
   markToolCancelConsumed,
   stripPlacementMetadataFlags,
@@ -22,7 +22,7 @@ import {
   useAlignmentGuides,
   useEditor,
 } from '@pascal-app/editor'
-import { useViewer } from '@pascal-app/viewer'
+import { usePreviewObject3D, useViewer } from '@pascal-app/viewer'
 import { useEffect, useMemo, useState } from 'react'
 import { Box3, Euler, type Material, type Mesh, MeshBasicMaterial, Vector3 } from 'three'
 import {
@@ -30,6 +30,7 @@ import {
   collectGhostAlignmentCandidates,
   resolveGhostAlignment,
 } from '../shared/ghost-alignment'
+import { hideNodeForPreview } from '../shared/node-batch/release'
 import { type RunMoveConnectivity, startRunMoveConnectivity } from '../shared/run-move-connectivity'
 import { buildPipeFittingGeometry } from './geometry'
 
@@ -105,7 +106,7 @@ function rotatedBounds(box: Box3, rotation: Vec3): { size: Vec3; offset: Vec3 } 
  *   on its own, leaving every mated run where it sits.
  * - **Ctrl / Cmd** switches to vertical movement (stack / riser editing): XZ
  *   holds and the cursor's screen-Y drives the riser height.
- * - **Shift** bypasses grid snapping / alignment.
+ * - Snapping follows the active editor snapping mode.
  *
  * Wired via `def.affordanceTools.move`.
  */
@@ -124,11 +125,15 @@ export const MovePipeFittingTool: React.FC<{ node: AnyNode }> = ({ node }) => {
   // Translucent stand-in built from the fitting's real geometry. Rotation is
   // a geometry input (it decides the elbow's profile roles), so the ghost
   // matches what lands. Rebuilt only if the source changes.
-  const ghost = useMemo(() => {
+  const ghost = usePreviewObject3D(() => {
     const group = buildPipeFittingGeometry(fitting)
+    const replaced = new Set<Material>()
     group.traverse((obj) => {
       const mesh = obj as Mesh
       if ((mesh as { isMesh?: boolean }).isMesh) {
+        const prev = mesh.material as Material | Material[]
+        if (Array.isArray(prev)) for (const m of prev) replaced.add(m)
+        else if (prev) replaced.add(prev)
         mesh.material = new MeshBasicMaterial({
           color: GHOST_COLOR,
           transparent: true,
@@ -139,32 +144,23 @@ export const MovePipeFittingTool: React.FC<{ node: AnyNode }> = ({ node }) => {
       }
       obj.layers.set(EDITOR_LAYER)
     })
+    for (const m of replaced) {
+      if (!m.userData?.__pascalCachedMaterial) m.dispose()
+    }
     return group
   }, [fitting])
 
   // Footprint box that wraps the oriented geometry (size + centre offset),
   // measured once from the ghost.
   const bounds = useMemo(() => {
+    if (!ghost) return null
     const box = new Box3().setFromObject(ghost)
     if (box.isEmpty()) return { size: [0.3, 0.3, 0.3] as Vec3, offset: [0, 0, 0] as Vec3 }
     return rotatedBounds(box, rotation)
   }, [ghost, rotation])
 
   useEffect(() => {
-    return () => {
-      ghost.traverse((obj) => {
-        const mesh = obj as Mesh
-        if ((mesh as { isMesh?: boolean }).isMesh) {
-          mesh.geometry?.dispose?.()
-          const mat = mesh.material as Material | Material[]
-          if (Array.isArray(mat)) for (const m of mat) m.dispose?.()
-          else mat?.dispose?.()
-        }
-      })
-    }
-  }, [ghost])
-
-  useEffect(() => {
+    if (!bounds) return
     const nodeId = node.id as AnyNodeId
     const [hx, , hz] = [bounds.size[0] / 2, 0, bounds.size[2] / 2]
     const [ox, , oz] = bounds.offset
@@ -180,16 +176,14 @@ export const MovePipeFittingTool: React.FC<{ node: AnyNode }> = ({ node }) => {
       useViewer.getState().selection.levelId ?? node.parentId,
     )
 
-    // Moving an existing fitting: hide its 3D MESH imperatively (NOT the
-    // store `visible` flag — the 2D floor plan skips `visible:false` nodes,
-    // so a store hide makes it vanish in 2D / split view). The ghost stands
-    // in until commit; the real mesh is restored on cancel / unmount.
+    // Moving an existing fitting: release from the node batch and hide its 3D
+    // mesh imperatively (NOT the store `visible` flag — 2D floor plan skips
+    // `visible:false` nodes). Restoring reveals and re-queues it on cancel.
     const existedAtStart = !isNew && !!useScene.getState().nodes[nodeId]
+    const restoreHidden = existedAtStart ? hideNodeForPreview(nodeId) : null
     const setMeshHidden = (hidden: boolean) => {
-      const obj = sceneRegistry.nodes.get(nodeId)
-      if (obj) obj.visible = !hidden
+      if (!hidden) restoreHidden?.()
     }
-    if (existedAtStart) setMeshHidden(true)
 
     // Carry connected pipes as the fitting slides: the part of the move along
     // a run's axis stretches it, the part across translates the whole run (and
@@ -210,7 +204,6 @@ export const MovePipeFittingTool: React.FC<{ node: AnyNode }> = ({ node }) => {
     let verticalAnchor: { clientY: number; baseY: number } | null = null
 
     const onMove = (event: GridEvent) => {
-      const bypass = event.nativeEvent?.shiftKey === true
       // Alt = detach: drop the connected-pipe follow so the fitting moves on
       // its own, leaving every mated run where it sits.
       const detached = event.nativeEvent?.altKey === true
@@ -218,7 +211,7 @@ export const MovePipeFittingTool: React.FC<{ node: AnyNode }> = ({ node }) => {
       // screen-Y drives the riser height (connected pipes still follow).
       const vertical = event.nativeEvent?.ctrlKey === true || event.nativeEvent?.metaKey === true
       const clientY = (event.nativeEvent as { clientY?: number } | undefined)?.clientY
-      const snap = bypass ? (v: number) => v : snapToGridStep
+      const snap = isGridSnapActive() ? snapToGridStep : (v: number) => v
 
       let next: Vec3
       if (vertical && typeof clientY === 'number') {
@@ -237,10 +230,10 @@ export const MovePipeFittingTool: React.FC<{ node: AnyNode }> = ({ node }) => {
         let z = snap(event.localPosition[2])
 
         // Alignment: snap the footprint box edges onto nearby geometry and
-        // publish guides (Alt / Shift bypass). Guides are DISPLAYED in every
-        // snapping mode (isAlignmentGuideActive); the magnetic pull toward them
-        // applies only in 'lines' mode (isMagneticSnapActive).
-        if (!bypass && isAlignmentGuideActive()) {
+        // publish guides. Guides are DISPLAYED in every snapping mode
+        // (isAlignmentGuideActive); the magnetic pull toward them applies only
+        // in 'lines' mode (isMagneticSnapActive).
+        if (isAlignmentGuideActive()) {
           const proposed: Aabb2D = {
             minX: x + ox - hx,
             maxX: x + ox + hx,
@@ -259,17 +252,21 @@ export const MovePipeFittingTool: React.FC<{ node: AnyNode }> = ({ node }) => {
         next = [x, lastPos[1], z]
       }
 
-      if (next[0] !== lastPos[0] || next[1] !== lastPos[1] || next[2] !== lastPos[2]) {
+      if (
+        (isGridSnapActive() || isMagneticSnapActive()) &&
+        (next[0] !== lastPos[0] || next[1] !== lastPos[1] || next[2] !== lastPos[2])
+      ) {
         triggerSFX('sfx:grid-snap')
       }
+      // Detached: keep the followers at their origin (drop any live overrides
+      // from a prior non-detached frame). Otherwise preview the follow; joints
+      // that cannot follow hold the last shown frame.
+      if (detached) connectivity?.clear()
+      else if (connectivity && !connectivity.preview({ position: next })) return
       lastPos = next
       lastDetached = detached
       hasMoved = true
       setCursorPos(next)
-      // Detached: keep the followers at their origin (drop any live overrides
-      // from a prior non-detached frame). Otherwise preview the follow.
-      if (detached) connectivity?.clear()
-      else connectivity?.preview({ position: next })
     }
 
     const commit = (event: GridEvent) => {
@@ -282,11 +279,23 @@ export const MovePipeFittingTool: React.FC<{ node: AnyNode }> = ({ node }) => {
         event.nativeEvent?.stopPropagation?.()
         return
       }
+      const creating = isNew && !useScene.getState().nodes[nodeId]
+      // Fold connected-pipe / sibling-run follow-updates into the SAME batch
+      // as the moved fitting so the whole joint is one undo step. Detached
+      // (Alt on the final frame): the joint is broken, so nothing follows.
+      const followUpdates =
+        creating || lastDetached || !connectivity
+          ? []
+          : connectivity.commitUpdates({ position: lastPos })
+      if (!followUpdates) {
+        event.nativeEvent?.stopPropagation?.()
+        return
+      }
       committed = true
 
       useScene.temporal.getState().resume()
       let selectId = nodeId
-      if (isNew && !useScene.getState().nodes[nodeId]) {
+      if (creating) {
         const created = PipeFittingNode.parse({
           ...(node as Record<string, unknown>),
           position: lastPos,
@@ -302,12 +311,6 @@ export const MovePipeFittingTool: React.FC<{ node: AnyNode }> = ({ node }) => {
         ])
         selectId = created.id as AnyNodeId
       } else {
-        // Fold connected-pipe / sibling-run follow-updates into the SAME batch
-        // as the moved fitting so the whole joint is one undo step. Detached
-        // (Alt on the final frame): the joint is broken, so nothing follows.
-        const followUpdates = lastDetached
-          ? []
-          : (connectivity?.commitUpdates({ position: lastPos }) ?? [])
         useScene
           .getState()
           .updateNodes([
@@ -357,6 +360,8 @@ export const MovePipeFittingTool: React.FC<{ node: AnyNode }> = ({ node }) => {
       useScene.temporal.getState().resume()
     }
   }, [bounds, isNew, node, originalPosition])
+
+  if (!ghost || !bounds) return null
 
   return (
     <group>

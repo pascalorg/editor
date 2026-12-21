@@ -10,12 +10,13 @@ import {
   useLiveTransforms,
   useScene,
 } from '@pascal-app/core'
-import { useViewer } from '@pascal-app/viewer'
+import { isTypingTarget, useViewer } from '@pascal-app/viewer'
 import { createPortal, type ThreeEvent, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { OrthographicCamera, Plane, type Ray, Vector2, Vector3 } from 'three'
 import { GROUP_MOVE_DRAG_LABEL, GROUP_ROTATE_DRAG_LABEL } from '../../lib/contextual-help'
 import { isHistoryShortcut } from '../../lib/history'
+import { markGestureCancelled } from '../../lib/input-marks'
 import { sfxEmitter } from '../../lib/sfx-bus'
 import { intersectSpatialDragPlane } from '../../lib/spatial-drag-plane'
 import { getSpatialPointerId, spatialPointerInput } from '../../lib/spatial-pointer-input'
@@ -369,6 +370,7 @@ function GroupRotateHandleInner({ ids, meshEpoch }: { ids: string[]; meshEpoch: 
     }
 
     const onCancel = () => {
+      markGestureCancelled()
       // Revert: drop overrides + mark dirty so renderers rebuild from the store.
       clearLivePreviews()
       cleanup()
@@ -377,6 +379,7 @@ function GroupRotateHandleInner({ ids, meshEpoch }: { ids: string[]; meshEpoch: 
     // Escape / ⌘Z abort the rotate — capture phase so they win over the global
     // use-keyboard arms (⌘Z must never history-jump under a live pointer).
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isTypingTarget(e.target)) return
       if (e.key === 'Alt') {
         altKey = true
         return
@@ -391,10 +394,7 @@ function GroupRotateHandleInner({ ids, meshEpoch }: { ids: string[]; meshEpoch: 
       if (e.key === 'Alt') altKey = false
     }
 
-    dragCleanupRef.current = () => {
-      clearLivePreviews()
-      cleanup()
-    }
+    dragCleanupRef.current = onCancel
     for (const id of affectedIds) {
       useLiveTransforms.getState().clear(id)
     }

@@ -54,10 +54,11 @@ test('draft snapshots do not enumerate unaffected procedural attachment maps', (
   const savedCancelRaf = globalThis.cancelAnimationFrame
   globalThis.requestAnimationFrame = (() => 0) as typeof requestAnimationFrame
   globalThis.cancelAnimationFrame = (() => {}) as typeof cancelAnimationFrame
+  let ownedAttachments: unknown
   const stop = subscribeSceneCommits((commit) => {
     expect(commit.current.nodes[draft.id]).toBeUndefined()
     expect((commit.current.nodes['procedural-item_0'] as ProceduralItemNode).attachments).toBe(
-      maps[0]!,
+      ownedAttachments,
     )
   })
   try {
@@ -70,6 +71,8 @@ test('draft snapshots do not enumerate unaffected procedural attachment maps', (
       installedPlugins: [],
     })
     useScene.temporal.getState().clear()
+    ownedAttachments = (useScene.getState().nodes['procedural-item_0'] as ProceduralItemNode)
+      .attachments
     enumerations = 0
     reads = 0
     useScene.temporal.getState().resume()

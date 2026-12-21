@@ -1,9 +1,11 @@
+import { queryNodes } from '../runtime/node-queries'
 import type { AnyNode } from '../schema'
 import { DEFAULT_SLAB_ELEVATION, SlabNode } from '../schema/nodes/slab'
 import type { SurfaceHoleMetadata } from '../schema/nodes/surface-hole-metadata'
 import type { ZoneNode } from '../schema/nodes/zone'
 import { stairArrivalOpening } from '../systems/stair/stair-footprint'
 import { omitUndefined } from '../utils/omit-undefined'
+import { deckBoardSettings, deckBoardThickness } from './deck-boards'
 import {
   automaticFloorHeight,
   floorPlateHoldsUnderside,
@@ -16,14 +18,37 @@ import {
   exposedIntervals,
   plateFootprint,
   roomClearPolygon,
+  roomRailingFootprints,
   roomWallFootprints,
 } from './level-footprints'
+import { isOutdoorRoomType, OUTDOOR_ROOM_DEFAULTS } from './outdoor-room'
 import { area, difference, intersection, type Polygon, union } from './polygon-boolean'
 import type { TopologyRoom } from './room-topology-index'
 import { autoRoomVerticalPlacements } from './room-vertical-placement'
-import { getRenderableSlabPolygon } from './slab-polygon'
+import {
+  getRenderableSlabPolygon,
+  prepareSlabPolygonContext,
+  scopeSlabPolygonContext,
+  slabPolygonContextChanges,
+} from './slab-polygon'
 
 export type PlateRoom = TopologyRoom & { zone: ZoneNode }
+
+/** Gesture-local manual slab projections; shared plate assembly still sees every room. */
+export type FloorPlatePreviewCache = {
+  context?: ReturnType<typeof prepareSlabPolygonContext>
+  polygons: Map<SlabNode, SlabNode['polygon']>
+  commitRooms?: Map<
+    string,
+    {
+      zoneId: string
+      ceilingId: string | null
+      ceilingRef: AnyNode | null
+      facePolygon: Polygon['outer']
+      faceHoles: Polygon['holes']
+    }
+  >
+}
 
 // Migration validates construction without interpreting historical material payloads.
 export function parseSlabConstruction(source: SlabNode): SlabNode {
@@ -51,6 +76,7 @@ type PreparedFootprint = {
 
 const footprintCache = new Map<string, Map<string, PreparedFootprint>>()
 const footprintObjects = new WeakMap<object, WeakMap<object, PreparedFootprint>>()
+const intersectionAreas = new WeakMap<PreparedFootprint, WeakMap<PreparedFootprint, number>>()
 const overlapCache = new WeakMap<PreparedFootprint, WeakMap<PreparedFootprint, number>>()
 
 function prepareFootprint(polygon: Polygon, levelId = ''): PreparedFootprint {
@@ -102,6 +128,25 @@ function normalizedFootprint(footprint: PreparedFootprint) {
     footprint.area = area(footprint.normalized)
   }
   return footprint.normalized
+}
+
+function preparedIntersectionArea(a: PreparedFootprint, b: PreparedFootprint): number {
+  if (!boundsOverlap(a, b)) return 0
+  const cached = intersectionAreas.get(a)?.get(b)
+  if (cached !== undefined) return cached
+  const overlap = area(intersection(a.polygon, b.polygon))
+  for (const [left, right] of [
+    [a, b],
+    [b, a],
+  ] as const) {
+    let neighbors = intersectionAreas.get(left)
+    if (!neighbors) {
+      neighbors = new WeakMap()
+      intersectionAreas.set(left, neighbors)
+    }
+    neighbors.set(right, overlap)
+  }
+  return overlap
 }
 
 function preparedIoU(a: PreparedFootprint, b: PreparedFootprint) {
@@ -157,6 +202,7 @@ export function buildFloorPlates({
   additionalHoles = [],
   openingIndex,
   renderedManualCuts = true,
+  previewCache,
 }: {
   rooms: PlateRoom[]
   slabs: SlabNode[]
@@ -167,6 +213,7 @@ export function buildFloorPlates({
   additionalHoles?: SlabNode[]
   openingIndex?: FloorOpeningIndex
   renderedManualCuts?: boolean
+  previewCache?: FloorPlatePreviewCache
 }) {
   const existing = slabs
     .filter((slab) => slab.boundary === 'auto' || slab.autoFromWalls)
@@ -197,19 +244,25 @@ export function buildFloorPlates({
     }
     return ids
   }
+  const slabsById = new Map(slabs.map((slab) => [slab.id, slab]))
   const eligible = rooms
-    .filter(
-      (room) =>
-        room.zone.spaceRole === 'room' &&
-        room.zone.enclosureStatus !== 'open' &&
-        room.zone.hasFloor !== false &&
-        (room.zone.floor?.support === 'open' ||
-          !slabs.some(
-            (slab) =>
-              slab.id === room.zone.floor?.sourceSlabId &&
-              area(intersection(slabFootprint(room), slabFootprint(slab))) > 1e-4,
-          )),
-    )
+    .filter((room) => {
+      if (
+        room.zone.spaceRole !== 'room' ||
+        room.zone.enclosureStatus === 'open' ||
+        room.zone.hasFloor === false
+      )
+        return false
+      if (room.zone.floor?.support === 'open') return true
+      const sourceSlabId = room.zone.floor?.sourceSlabId
+      if (!sourceSlabId) return true
+      const slab = slabsById.get(sourceSlabId)
+      if (!slab) return true
+      const roomFoot = prepareFootprint(slabFootprint(room), levelId)
+      const slabFoot = footprintOf(slab)
+      if (!boundsOverlap(roomFoot, slabFoot)) return true
+      return !(area(intersection(roomFoot.polygon, slabFoot.polygon)) > 1e-4)
+    })
     .sort((a, b) => a.zone.id.localeCompare(b.zone.id))
   const sources = new Map(
     eligible.map((room) => {
@@ -321,17 +374,25 @@ export function buildFloorPlates({
             }),
           ])
         : plateFootprint(group)
-      return (excludedWalls.length ? difference(outline, union(excludedWalls)) : union([outline]))
+      const result = (excludedWalls.length ? difference(outline, union(excludedWalls)) : outline)
+        .slice()
         .sort(comparePlateComponents)
-        .map((footprint) => ({ footprint, group, own }))
+      const coversWholeGroup = !own && excludedWalls.length === 0 && result.length === 1
+      return result.map((footprint) => ({ footprint, group, own, coversWholeGroup }))
     })
     .flatMap(
       ({
         footprint,
         group,
         own,
-      }): Array<{ footprint: Polygon; group: PlateRoom[]; own: PlateRoom | undefined }> => {
-        if (own) return [{ footprint, group, own }]
+        coversWholeGroup,
+      }): Array<{
+        footprint: Polygon
+        group: PlateRoom[]
+        own: PlateRoom | undefined
+        coversWholeGroup: boolean
+      }> => {
+        if (own) return [{ footprint, group, own, coversWholeGroup }]
         const owners = existing.filter(
           (slab) =>
             slab.plateRole === 'base' &&
@@ -339,11 +400,11 @@ export function buildFloorPlates({
             (!ownRooms.length ||
               sourceIds(slab).some((id) => sharedRooms.some((room) => room.zone.id === id))) &&
             slab.support !== 'open' &&
-            boundsOverlap(footprintOf(slab), prepareFootprint(footprint, levelId)) &&
-            area(intersection(slabFootprint(slab), footprint)) > 1e-6,
+            preparedIntersectionArea(footprintOf(slab), prepareFootprint(footprint, levelId)) >
+              1e-6,
         )
         if (new Set(owners.map((slab) => String(slab.referenceFloorElevation))).size <= 1)
-          return [{ footprint, group, own }]
+          return [{ footprint, group, own, coversWholeGroup }]
         let remaining: Polygon[] = [footprint]
         const domains: Polygon[] = []
         for (const owner of owners.sort((a, b) => a.id.localeCompare(b.id))) {
@@ -353,15 +414,25 @@ export function buildFloorPlates({
         }
         return [...domains, ...remaining]
           .sort(comparePlateComponents)
-          .map((footprint) => ({ footprint, group, own }))
+          .map((footprint) => ({ footprint, group, own, coversWholeGroup: false }))
       },
     )
-    .filter(
-      ({ footprint, group, own }) =>
-        !own || group.some((room) => area(intersection(slabFootprint(room), footprint)) > 1e-6),
-    )
-    .map(({ footprint, group, own }) => {
-      const members = group.filter((room) => area(intersection(slabFootprint(room), footprint)) > 0)
+    .filter(({ footprint, group, own }) => {
+      if (!own) return true
+      const compFoot = prepareFootprint(footprint, levelId)
+      return group.some((room) => {
+        const roomFoot = prepareFootprint(slabFootprint(room), levelId)
+        return preparedIntersectionArea(roomFoot, compFoot) > 1e-6
+      })
+    })
+    .map(({ footprint, group, own, coversWholeGroup }) => {
+      const compFoot = prepareFootprint(footprint, levelId)
+      const members = coversWholeGroup
+        ? group
+        : group.filter((room) => {
+            const roomFoot = prepareFootprint(slabFootprint(room), levelId)
+            return preparedIntersectionArea(roomFoot, compFoot) > 0
+          })
       let source =
         (own ? ownSource(own) : undefined) ??
         existing
@@ -378,9 +449,7 @@ export function buildFloorPlates({
           )
           .map((slab) => ({
             slab,
-            overlap: boundsOverlap(footprintOf(slab), prepareFootprint(footprint, levelId))
-              ? area(intersection(slabFootprint(slab), footprint))
-              : 0,
+            overlap: preparedIntersectionArea(footprintOf(slab), compFoot),
           }))
           .filter((entry) => entry.overlap > 0)
           .sort((a, b) => b.overlap - a.overlap || a.slab.id.localeCompare(b.slab.id))[0]?.slab
@@ -427,16 +496,39 @@ export function buildFloorPlates({
   const componentOf = (room: PlateRoom) =>
     components.find((component) => component.members.includes(room))
   const baseOf = (room: PlateRoom) => componentOf(room)?.elevation ?? DEFAULT_SLAB_ELEVATION
-  const elevationOf = (room: PlateRoom) => intent.get(room.zone.id) ?? baseOf(room)
-  const thresholds = floorOpeningFootprints(grounded, elevationOf, nodes ?? {})
+  // A room stepped down from the floor it shares (a porch, `floor.drop`) follows that floor.
+  const elevationOf = (room: PlateRoom) =>
+    intent.get(room.zone.id) ?? baseOf(room) - (room.zone.floor?.drop ?? 0)
+  const thresholdZoneIds = ownRooms.length
+    ? undefined
+    : new Set(
+        grounded
+          .filter((room) => Math.abs(elevationOf(room) - baseOf(room)) >= 0.001 - 1e-9)
+          .map((room) => room.zone.id),
+      )
+  const thresholds =
+    thresholdZoneIds && thresholdZoneIds.size === 0
+      ? new Map()
+      : floorOpeningFootprints(grounded, elevationOf, nodes ?? {}, thresholdZoneIds)
   const interiors = new Map(
-    grounded.map((room) => [
-      room.zone.id,
-      union([
-        Math.abs(elevationOf(room) - baseOf(room)) >= 0.001 - 1e-9 ? roomClearPolygon(room) : [],
-        ...(thresholds.get(room.zone.id) ?? []),
-      ]),
-    ]),
+    grounded.map((room) => {
+      const stepped = Math.abs(elevationOf(room) - baseOf(room)) >= 0.001 - 1e-9
+      const roomThresholds = thresholds.get(room.zone.id)
+      if (!stepped && !roomThresholds?.length) return [room.zone.id, [] as Polygon[]] as const
+      return [
+        room.zone.id,
+        union([
+          stepped
+            ? // A porch or deck a step down takes its railings: they stand on its own floor, and
+              // the house's floor stops at the house wall rather than ringing it under them.
+              isOutdoorRoomType(room.zone.roomType)
+              ? union([...roomClearPolygon(room), ...roomRailingFootprints(room)])
+              : roomClearPolygon(room)
+            : [],
+          ...(roomThresholds ?? []),
+        ]),
+      ] as const
+    }),
   )
   const baseSource =
     existing
@@ -468,69 +560,72 @@ export function buildFloorPlates({
     )
   }
   const definitions = [
-    ...components.map((component) => ({
-      members: component.members,
-      template: component.source,
-      footprints: difference(
-        component.own
-          ? union([
-              component.footprint,
-              ...component.members.flatMap((room) => thresholds.get(room.zone.id) ?? []),
-            ])
-          : component.footprint,
-        union([
-          ...(ownRooms.length
-            ? grounded
-                .filter(
-                  (room) =>
-                    !component.members.includes(room) &&
-                    elevationOf(room) >= component.elevation - 1e-9,
-                )
-                .flatMap((room) => thresholds.get(room.zone.id) ?? [])
-            : []),
-          ...component.members
-            .filter((room) => elevationOf(room) <= component.elevation - 0.001 + 1e-9)
-            .flatMap((room) => interiors.get(room.zone.id)!),
-        ]),
-      ),
-      elevation: component.elevation,
-      floorHeight: component.own
-        ? component.holdsUnderside
-          ? undefined
-          : component.elevation
-        : component.source?.floorHeight,
-      referenceFloorElevation: component.source?.referenceFloorElevation,
-      foundation:
-        component.own &&
-        (component.holdsUnderside ||
-          component.elevation <=
-            Math.max(
-              ...component.members.map(
-                (room) => derived.get(room.zone.id) ?? DEFAULT_SLAB_ELEVATION,
-              ),
-            ) -
-              DEFAULT_SLAB_ELEVATION +
-              0.001)
-          ? {
-              ...(component.holdsUnderside ? {} : component.source?.foundation),
-              type: 'none' as const,
-            }
-          : (component.source?.foundation ?? {
-              type: component.source?.fillToTerrain ? ('solid' as const) : ('none' as const),
-              ...(component.source?.fillToTerrain
-                ? {
-                    material:
-                      component.source.slots?.edge ?? component.source.slots?.side ?? '#cccccc',
-                  }
-                : {}),
-            }),
-      construction: {
-        ...construction(component.source),
-        fillToTerrain: undefined,
-      },
-      plateRole: 'base' as const,
-      support: undefined,
-    })),
+    ...components.map((component) => {
+      const baseFootprints = component.own
+        ? union([
+            component.footprint,
+            ...component.members.flatMap((room) => thresholds.get(room.zone.id) ?? []),
+          ])
+        : [component.footprint]
+      const subtracted = [
+        ...(ownRooms.length
+          ? grounded
+              .filter(
+                (room) =>
+                  !component.members.includes(room) &&
+                  elevationOf(room) >= component.elevation - 1e-9,
+              )
+              .flatMap((room) => thresholds.get(room.zone.id) ?? [])
+          : []),
+        ...component.members
+          .filter((room) => elevationOf(room) <= component.elevation - 0.001 + 1e-9)
+          .flatMap((room) => interiors.get(room.zone.id)!),
+      ]
+      return {
+        members: component.members,
+        template: component.source,
+        footprints: subtracted.length
+          ? difference(baseFootprints, union(subtracted))
+          : baseFootprints,
+        elevation: component.elevation,
+        floorHeight: component.own
+          ? component.holdsUnderside
+            ? undefined
+            : component.elevation
+          : component.source?.floorHeight,
+        referenceFloorElevation: component.source?.referenceFloorElevation,
+        foundation:
+          component.own &&
+          (component.holdsUnderside ||
+            component.elevation <=
+              Math.max(
+                ...component.members.map(
+                  (room) => derived.get(room.zone.id) ?? DEFAULT_SLAB_ELEVATION,
+                ),
+              ) -
+                DEFAULT_SLAB_ELEVATION +
+                0.001)
+            ? {
+                ...(component.holdsUnderside ? {} : component.source?.foundation),
+                type: 'none' as const,
+              }
+            : (component.source?.foundation ?? {
+                type: component.source?.fillToTerrain ? ('solid' as const) : ('none' as const),
+                ...(component.source?.fillToTerrain
+                  ? {
+                      material:
+                        component.source.slots?.edge ?? component.source.slots?.side ?? '#cccccc',
+                    }
+                  : {}),
+              }),
+        construction: {
+          ...construction(component.source),
+          fillToTerrain: undefined,
+        },
+        plateRole: 'base' as const,
+        support: undefined,
+      }
+    }),
     ...eligible.flatMap((room) => {
       const open = room.zone.floor?.support === 'open'
       const baseElevation = baseOf(room)
@@ -607,31 +702,56 @@ export function buildFloorPlates({
         ? support === 'open' && members.some((room) => room.zone.id === opening.hostZoneId)
         : support !== 'open',
     )
-  const authoredVolumes: Array<{ top: number; bottom: number; footprint: Polygon }> = []
-  for (const slab of slabs) {
-    if (
-      slab.boundary === 'auto' ||
-      slab.autoFromWalls ||
-      slab.support === 'open' ||
-      !(
-        slab.associatedZoneIds !== undefined ||
-        rooms.some((room) => room.zone.floor?.sourceSlabId === slab.id)
+  let slabContext: ReturnType<typeof prepareSlabPolygonContext> | undefined
+  let changedSlab: ((slab: SlabNode) => boolean) | undefined
+  const manualPolygon = (slab: SlabNode) => {
+    if (!slabContext) {
+      slabContext = prepareSlabPolygonContext(
+        {
+          walls: [...(rooms[0]?.context.walls.values() ?? [])],
+          siblingSlabs: slabs,
+        },
+        previewCache?.context,
       )
+      if (previewCache?.context)
+        changedSlab = slabPolygonContextChanges(previewCache.context, slabContext)
+      if (previewCache) {
+        previewCache.context = slabContext
+        for (const cached of previewCache.polygons.keys())
+          if (!slabs.includes(cached) || !changedSlab || changedSlab(cached))
+            previewCache.polygons.delete(cached)
+      }
+    }
+    const cached = previewCache?.polygons.get(slab)
+    if (cached) return cached
+    const polygon = getRenderableSlabPolygon(slab, scopeSlabPolygonContext(slab, slabContext))
+    previewCache?.polygons.set(slab, polygon)
+    return polygon
+  }
+  const authoredVolumes: Array<{ top: number; bottom: number; footprint: Polygon }> = []
+  if (definitions.length > 0) {
+    const sourceSlabIds = new Set(
+      rooms.flatMap((room) =>
+        room.zone.floor?.sourceSlabId ? [room.zone.floor.sourceSlabId] : [],
+      ),
     )
-      continue
-    authoredVolumes.push({
-      top: slab.elevation,
-      bottom: slab.elevation - slab.thickness,
-      footprint: {
-        outer: renderedManualCuts
-          ? getRenderableSlabPolygon(slab, {
-              walls: [...(rooms[0]?.context.walls.values() ?? [])],
-              siblingSlabs: slabs.filter((other) => other.id !== slab.id),
-            })
-          : slab.polygon,
-        holes: slab.holes,
-      },
-    })
+    for (const slab of slabs) {
+      if (
+        slab.boundary === 'auto' ||
+        slab.autoFromWalls ||
+        slab.support === 'open' ||
+        !(slab.associatedZoneIds !== undefined || sourceSlabIds.has(slab.id))
+      )
+        continue
+      authoredVolumes.push({
+        top: slab.elevation,
+        bottom: slab.elevation - slab.thickness,
+        footprint: {
+          outer: renderedManualCuts ? manualPolygon(slab) : slab.polygon,
+          holes: slab.holes,
+        },
+      })
+    }
   }
   let baseComponent = 0
   const ownComponents = new Map<string, number>()
@@ -879,7 +999,7 @@ export function buildFloorPlates({
       }
     if (group.support === 'open') {
       const context = group.members[0]!.context
-      const arrivals = Object.values(nodes ?? {})
+      const arrivals = (nodes ? queryNodes(nodes, { type: 'stair' }) : [])
         .flatMap((node) =>
           node.type === 'stair' && node.deckSlabId === plate.id && node.visible !== false
             ? [stairArrivalOpening(node, nodes!)]
@@ -894,7 +1014,7 @@ export function buildFloorPlates({
       }))
     }
     if (plate.plateRole === 'base') delete (plate as Partial<SlabNode>).fillToTerrain
-    return omitUndefined(plate)
+    return omitUndefined(withOutdoorFloorTag(plate, group.members))
   })
   const plateIds = new Set(plates.map((plate) => plate.id))
   const retired = existing.filter((slab) => !used.has(slab.id) && !plateIds.has(slab.id))
@@ -909,6 +1029,41 @@ export function buildFloorPlates({
     remap.set(slab.id, best ? plates[best.index]!.id : undefined)
   }
   return { plates, retired, remap }
+}
+
+// The framing plugin's slab kinds an outdoor room's plate is tagged with (`OutdoorRoomDefaults`).
+const OUTDOOR_FLOOR_TAGS = new Set(['porch-slab', 'deck'])
+
+/**
+ * A plate standing alone under one outdoor room (a porch, deck or patio stepped down from the
+ * house) is tagged for the framing plugin, as a drawn porch slab or deck is: `metadata.floor`
+ * (and, for a deck, its boards' thickness in `metadata.decking`, `lib/deck-boards`). Any other
+ * plate loses a tag it was given that way. These are interop fields for framing plugins
+ * (including Bones) and the Architect generator; built-in readers use zoneIds and roomType.
+ */
+function withOutdoorFloorTag(plate: SlabNode, members: readonly PlateRoom[]): SlabNode {
+  const type = members.length === 1 ? members[0]!.zone.roomType : undefined
+  const {
+    floor: tag,
+    decking: _decking,
+    ...rest
+  } = (plate.metadata ?? {}) as Record<string, unknown>
+  const outdoor = plate.plateRole !== 'base' && isOutdoorRoomType(type)
+  if (!outdoor) {
+    if (!(typeof tag === 'string' && OUTDOOR_FLOOR_TAGS.has(tag))) return plate
+    return { ...plate, metadata: rest }
+  }
+  const floorTag = OUTDOOR_ROOM_DEFAULTS[type].floorTag
+  return {
+    ...plate,
+    metadata: {
+      ...rest,
+      floor: floorTag,
+      ...(floorTag === 'deck'
+        ? { decking: deckBoardThickness(deckBoardSettings(members[0]!.zone)) }
+        : {}),
+    },
+  }
 }
 
 const warnedLevels = new Set<string>()

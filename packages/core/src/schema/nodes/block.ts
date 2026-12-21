@@ -1,6 +1,7 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import { SurfaceBinding } from '../intent'
 
 export const BlockVertex = z.object({
   id: z.string().min(1),
@@ -248,6 +249,8 @@ export function createBoxBlockTopology(width = 2, height = 2.4, depth = 2): Bloc
 
 export const BlockNode = BaseNode.extend({
   id: objectId('block'),
+  surfaceBinding: SurfaceBinding.optional(),
+  surfaceRotation: z.number().finite().optional(),
   type: nodeType('block'),
   children: z.array(z.string()).default([]),
   position: z.tuple([z.number(), z.number(), z.number()]).default([0, 0, 0]),

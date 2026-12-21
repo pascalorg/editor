@@ -1,5 +1,5 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js'
+import type { McpServer } from '@modelcontextprotocol/server'
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { newZone } from '@pascal-app/core'
 import type { SceneGraph } from '@pascal-app/core/clone-scene-graph'
 import type { AnyNodeId, AnyNode as AnyNodeT } from '@pascal-app/core/schema'
@@ -160,7 +160,7 @@ async function callVisionSampling(
 ): Promise<VisionResponse> {
   const caps = server.server.getClientCapabilities()
   if (!caps?.sampling) {
-    throw new McpError(ErrorCode.InvalidRequest, 'sampling_unavailable')
+    throw new ProtocolError(ProtocolErrorCode.InvalidRequest, 'sampling_unavailable')
   }
 
   const imageBlock = await resolveImageBlock(image)
@@ -182,7 +182,7 @@ async function callVisionSampling(
 
   const text = extractText(response.content as Parameters<typeof extractText>[0])
   if (!text) {
-    throw new McpError(ErrorCode.InternalError, 'sampling_response_unparseable', {
+    throw new ProtocolError(ProtocolErrorCode.InternalError, 'sampling_response_unparseable', {
       reason: 'no text content returned by host',
     })
   }
@@ -191,7 +191,7 @@ async function callVisionSampling(
   try {
     parsed = JSON.parse(text)
   } catch (err) {
-    throw new McpError(ErrorCode.InternalError, 'sampling_response_unparseable', {
+    throw new ProtocolError(ProtocolErrorCode.InternalError, 'sampling_response_unparseable', {
       raw: text,
       reason: err instanceof Error ? err.message : String(err),
     })
@@ -199,7 +199,7 @@ async function callVisionSampling(
 
   const validation = VisionResponseSchema.safeParse(parsed)
   if (!validation.success) {
-    throw new McpError(ErrorCode.InternalError, 'sampling_response_invalid', {
+    throw new ProtocolError(ProtocolErrorCode.InternalError, 'sampling_response_invalid', {
       raw: text,
       errors: validation.error.issues,
     })
@@ -239,20 +239,20 @@ function buildSceneGraphFromVision(
   const siteId = site.id as AnyNodeId
   const buildingId = building.id as AnyNodeId
   const levelId = level.id as AnyNodeId
-  const linkedBuilding: AnyNodeT = {
-    ...(building as AnyNodeT),
+  const linkedBuilding: BuildingNode = {
+    ...building,
     parentId: siteId,
   }
-  const linkedLevel: AnyNodeT = {
-    ...(level as AnyNodeT),
+  const linkedLevel: LevelNode = {
+    ...level,
     parentId: buildingId,
   }
 
   // BuildingNode children stores level ids (string[]).
-  ;(linkedBuilding as BuildingNode).children = [levelId as BuildingNode['children'][number]]
+  linkedBuilding.children = [level.id]
 
   // Collect level children (ids of walls/zones we create below).
-  const levelChildren: string[] = []
+  const levelChildren: LevelNode['children'] = []
 
   const nodes: Record<AnyNodeId, AnyNodeT> = {}
 
@@ -283,7 +283,7 @@ function buildSceneGraphFromVision(
         ...(w.height !== undefined ? { height: w.height } : {}),
       })
       const linkedWall: AnyNodeT = {
-        ...(wall as AnyNodeT),
+        ...wall,
         parentId: levelId,
       }
       const validated = AnyNode.safeParse(linkedWall)
@@ -310,7 +310,7 @@ function buildSceneGraphFromVision(
         polygon: r.polygon,
       })
       const linkedZone: AnyNodeT = {
-        ...(zone as AnyNodeT),
+        ...zone,
         parentId: levelId,
       }
       const validated = AnyNode.safeParse(linkedZone)
@@ -327,7 +327,7 @@ function buildSceneGraphFromVision(
     }
   }
   // Finalise the level's children array now that walls/zones are in the dict.
-  ;(linkedLevel as LevelNode).children = levelChildren as LevelNode['children']
+  linkedLevel.children = levelChildren
   const levelValidated = AnyNode.safeParse(linkedLevel)
   if (!levelValidated.success) {
     warnings.push(`level node failed schema validation: ${levelValidated.error.message}`)
@@ -351,8 +351,8 @@ export function registerPhotoToScene(server: McpServer, bridge: SceneOperations)
       title: 'Photo to Pascal scene',
       description:
         'Orchestrator: analyse a floor-plan photo via MCP sampling, translate the structured vision result into a Pascal SceneGraph (site → building → level with walls and zones), optionally save it, and swap the bridge to the new scene. Requires host support for sampling.',
-      inputSchema: photoToSceneInput,
-      outputSchema: photoToSceneOutput,
+      inputSchema: z.object(photoToSceneInput),
+      outputSchema: z.object(photoToSceneOutput),
       annotations: DESTRUCTIVE_OPEN_WORLD_TOOL_ANNOTATIONS,
     },
     async ({ image, scaleHint, name, save, defaultWallThickness, defaultWallHeight }) => {

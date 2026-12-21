@@ -1,32 +1,43 @@
 'use client'
 
 import {
-  type AnyNodeId,
   emitter,
+  isCaptureSessionOn,
+  levelGradeStanding,
   sceneRegistry,
+  subscribeCaptureSessions,
   type ThumbnailGenerateEvent,
   useScene,
 } from '@pascal-app/core'
+import { sceneViewInterior } from '@pascal-app/core/agent-operations'
 import {
   computeHeroFraming,
   createSnapshotPipeline,
   GRID_LAYER,
-  getVisibleWallMaterials,
   heroCameraPose,
   holdLiveFrame,
+  itemLightsForCapture,
   pendingSceneBuildCount,
+  presentLevelsForCapture,
   refreshIsolation,
   SNAPSHOT_MAX_EDGE,
   SNAPSHOT_MIME,
   SNAPSHOT_QUALITY,
   type SnapshotPipeline,
+  settleCompiledFrames,
   snapLevelsToTruePositions,
   THUMBNAIL_HEIGHT,
   THUMBNAIL_WIDTH,
+  temporarilyGroundWindowForCapture,
   temporarilyHideNodeTypes,
+  temporarilyShowPresentation,
+  temporarilyShowScanPoints,
   temporarilyShowShadowOnly,
+  temporarilyVeilGround,
+  temporarilyWithoutAmbiance,
   useSceneAtmosphere,
   useViewer,
+  warmRenderPipelines,
 } from '@pascal-app/viewer'
 import type { CameraControls } from '@react-three/drei'
 import { useThree } from '@react-three/fiber'
@@ -34,6 +45,7 @@ import { useCallback, useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { CanvasTarget, ClippingGroup, type WebGPURenderer } from 'three/webgpu'
 import { EDITOR_LAYER } from '../../lib/constants'
+import { isIdPassCancelled, takeIdPass } from '../../lib/enriched-capture/requests'
 import {
   applySnapshotCapturePose,
   captureSnapshotScene,
@@ -53,6 +65,7 @@ export interface SnapshotCameraData {
   zoom?: number
   captureMode?: 'standard' | 'viewport' | 'area'
   resolution?: { w: number; h: number }
+  presentation?: ThumbnailGenerateEvent['presentation']
 }
 
 interface ThumbnailGeneratorProps {
@@ -73,6 +86,25 @@ const MAX_SOFTWARE_CAPTURE_PIXELS = 16_000_000
 const TILE_OVERLAP = 96
 
 type CaptureLimits = { passEdge: number; maxPixels: number; software: boolean }
+
+export function captureDimensions(
+  canvasSize: readonly [number, number],
+  event: Pick<ThumbnailGenerateEvent, 'ortho' | 'perspective' | 'standardSize' | 'supersample'>,
+  maxPixels: number,
+): [number, number] {
+  const supersample = event.supersample ?? 1
+  // A requested camera must not inherit the editor pane's aspect or be upscaled from its crop.
+  const size =
+    (event.ortho || event.perspective) && event.standardSize && supersample === 1
+      ? [event.standardSize.w, event.standardSize.h]
+      : canvasSize
+  const scale = Math.min(
+    Math.max(1, supersample),
+    MAX_CAPTURE_EDGE / Math.max(size[0], size[1]),
+    Math.sqrt(maxPixels / (size[0] * size[1])),
+  )
+  return [Math.round(size[0] * scale), Math.round(size[1] * scale)]
+}
 
 /**
  * What one capture may ask of this GPU: a pass no larger than its biggest
@@ -246,7 +278,7 @@ function aimLightsAtFace(
   }
 }
 
-/** The step, in seconds of R3F's clock, a frame run by hand takes (FrameLimiter's own `kick`). */
+/** The step, in seconds of R3F's clock, a frame run by hand takes (the engine's own resume kick). */
 const PUMPED_FRAME_SECONDS = 1 / 1000
 
 /**
@@ -254,7 +286,7 @@ const PUMPED_FRAME_SECONDS = 1 / 1000
  * render — a macrotask apart so React's commits land between the frames.
  *
  * With `frameloop="never"` R3F takes each frame's delta as `timestamp −
- * clock.elapsedTime`, and the viewer's FrameLimiter keeps that clock in
+ * clock.elapsedTime`, and the viewer engine keeps that clock in
  * SECONDS since it mounted. A pumped frame steps it by a millisecond and puts
  * it back, so the next real frame gets exactly its own delta. (Pumping it with
  * `performance.now()` — milliseconds — handed the next real frame a delta of
@@ -365,17 +397,18 @@ const SCENE_BUILD_MAX_MS = 120_000
  * every item's model (a loading placeholder draws through the roof) — the
  * viewer's own scene-ready test. Progress-based: a slow GPU loading a big
  * house keeps it waiting while the pending count moves; a count that stops
- * moving (a node no system settles) lets the capture go. Returns the count
- * left.
+ * moving fails the capture instead of exporting incomplete geometry.
  */
-async function untilSceneBuilt(): Promise<number> {
+export async function untilSceneBuilt(): Promise<number> {
+  await within(settleCompiledFrames(), SCENE_BUILD_MAX_MS, 'Scene compilation did not finish.')
   const started = performance.now()
   let pending = pendingSceneBuildCount()
   let changedAt = started
   while (pending > 0) {
     if (isTabHidden()) throw new Error(HIDDEN_TAB)
     const now = performance.now()
-    if (now - changedAt > SCENE_BUILD_STALL_MS || now - started > SCENE_BUILD_MAX_MS) break
+    if (now - changedAt > SCENE_BUILD_STALL_MS || now - started > SCENE_BUILD_MAX_MS)
+      throw new Error('Scene construction did not finish.')
     await new Promise((resolve) => setTimeout(resolve, 100))
     const next = pendingSceneBuildCount()
     if (next !== pending) {
@@ -400,6 +433,13 @@ function within<T>(promise: Promise<T>, ms: number, message: string): Promise<T>
 /** A readback or a host callback that takes longer than this is abandoned so the next capture runs. */
 const CAPTURE_SETTLE_MS = 120_000
 
+/** How many times a frame is drawn with its new render pipelines built in the background. */
+const BACKGROUND_BUILD_TRIES = 2
+/** How many times a frame is drawn in all before the capture gives up on a complete one. */
+const COMPLETE_FRAME_TRIES = 4
+/** How long a frame waits for the pipelines it lacked before it is drawn again. */
+const BACKGROUND_BUILD_WAIT_MS = 30_000
+
 /** After a capture session puts the user's view back, the viewport resumes once the restored materials are in. */
 const SESSION_RESUME_MS = 250
 
@@ -410,13 +450,15 @@ const HOLD_MAX_MS = 300_000
  * What the sheets' pictures are drawn in, whatever the user's view: full-
  * height walls, the storeys stacked at their true heights, the materials'
  * own textures and colours (a white or blueprint palette is a view, not the
- * house). The shading stays the user's: the capture brings its own AO.
+ * house), lit by a fair midday. The shading stays the user's: the capture brings its own AO.
  */
 const FINISHED_PRESENTATION = {
   wallMode: 'up',
   levelMode: 'stacked',
   textures: true,
   colorPreset: 'clay',
+  timeOfDay: 'midday',
+  weather: 'fair',
 } as const
 
 /** The viewer switched to FINISHED_PRESENTATION; the returned function puts the user's view back. */
@@ -443,8 +485,50 @@ export function presentFinished(): () => void {
     viewer.setColorPreset(FINISHED_PRESENTATION.colorPreset)
     restores.push(() => useViewer.getState().setColorPreset(colorPreset))
   }
+  if (
+    viewer.timeOfDay !== FINISHED_PRESENTATION.timeOfDay ||
+    viewer.timeOfDayMinutes !== null ||
+    viewer.skyLive
+  ) {
+    const { timeOfDay, timeOfDayMinutes, skyLive } = viewer
+    viewer.setTimeOfDay(FINISHED_PRESENTATION.timeOfDay)
+    restores.push(() => {
+      const next = useViewer.getState()
+      next.setTimeOfDay(timeOfDay)
+      if (timeOfDayMinutes !== null) next.setTimeOfDayMinutes(timeOfDayMinutes)
+      if (skyLive) next.setSkyLive(true)
+    })
+  }
+  if (viewer.weather !== FINISHED_PRESENTATION.weather) {
+    const weather = viewer.weather
+    viewer.setWeather(FINISHED_PRESENTATION.weather)
+    restores.push(() => useViewer.getState().setWeather(weather))
+  }
   return () => {
     for (const restore of restores.reverse()) restore()
+  }
+}
+
+/**
+ * The pictures' scene while a capture session is on (core's `isCaptureSessionOn`, runs that overlap
+ * counted once): `present` when the first starts, and what it returns, which puts the user's view
+ * back, when the last ends. Returns the stop, which puts the view back if a session is still on.
+ */
+export function presentWhileCapturing(present: () => () => void): () => void {
+  let restore: (() => void) | null = null
+  const follow = () => {
+    if (isCaptureSessionOn() && !restore) restore = present()
+    else if (!isCaptureSessionOn() && restore) {
+      restore()
+      restore = null
+    }
+  }
+  follow()
+  const unsubscribe = subscribeCaptureSessions(follow)
+  return () => {
+    unsubscribe()
+    restore?.()
+    restore = null
   }
 }
 
@@ -461,15 +545,17 @@ function macrotask(): Promise<void> {
 }
 
 /**
- * The scene's children gathered under one ClippingGroup carrying `planes`
- * (world space) for the length of a render; the returned function puts
- * them back on the scene. The WebGPU renderer clips only through such
- * groups (there is no renderer-level plane list), and a group added and
- * removed inside one synchronous render never reaches the React tree.
+ * The children of `root` (the scene, or one floor) gathered under one
+ * ClippingGroup carrying `planes` (world space) for the length of a render;
+ * the returned function puts them back. The WebGPU renderer clips only
+ * through such groups (there is no renderer-level plane list), and a group
+ * added and removed inside one synchronous render never reaches the React
+ * tree. `clipShadows` cuts the shadows too, so light reaches past the cut.
  */
 function clipSceneFor(
-  scene: THREE.Scene,
+  root: THREE.Object3D,
   planes: readonly { normal: [number, number, number]; constant: number }[],
+  clipShadows = false,
 ): () => void {
   const group = new ClippingGroup()
   group.clippingPlanes = planes.map(
@@ -480,13 +566,103 @@ function clipSceneFor(
       ),
   )
   group.enabled = true
-  const children = [...scene.children]
+  group.clipShadows = clipShadows
+  const children = [...root.children]
   for (const child of children) group.add(child)
-  scene.add(group)
+  root.add(group)
   return () => {
-    for (const child of children) scene.add(child)
-    scene.remove(group)
+    for (const child of children) root.add(child)
+    root.remove(group)
   }
+}
+
+/**
+ * An interior view of one floor, for one render (view_scene): the other
+ * floors and this floor's roofs and ceilings out of the picture, everything
+ * on it cut where core says (sceneViewInterior, from the scene as this editor
+ * has it) and its shadows with it, and whatever the user's solo or isolation
+ * holds back on it shown. The site's ground follows this floor, not the
+ * user's: veiled wholesale over a floor below grade; over one only partly
+ * below grade, or at grade behind a hillside, veiled only where it stands
+ * between this frame's camera and the floor (the ground window).
+ */
+export function interiorCutaway(
+  levelId: string,
+  restore: (callback: () => void) => void,
+  camera?: THREE.Camera,
+) {
+  const { nodes } = useScene.getState()
+  const { cutHeight, hiddenIds } = sceneViewInterior(nodes, levelId)
+  const floor = sceneRegistry.nodes.get(levelId)
+  if (!floor) throw new Error('The floor to look inside is not built yet. Try again.')
+  for (const id of hiddenIds) {
+    const object = sceneRegistry.nodes.get(id)
+    if (!object?.visible) continue
+    object.visible = false
+    restore(() => {
+      object.visible = true
+    })
+  }
+  restore(temporarilyShowPresentation(floor))
+  restore(clipSceneFor(floor, [{ normal: [0, -1, 0], constant: cutHeight }], true))
+  const standing = levelGradeStanding(nodes, levelId)
+  if (standing === 'below-grade' || !camera) {
+    restore(temporarilyVeilGround(standing !== 'at-grade'))
+  } else {
+    restore(temporarilyVeilGround(false))
+    restore(temporarilyGroundWindowForCapture(camera, nodes, levelId))
+  }
+}
+
+/**
+ * The ground of an exterior picture, for one render: solid, whatever level the person is
+ * on — but a posed frame (an authored snapshot pose, or the caller's own perspective or
+ * orthographic view, which is how both agent lanes ask) decides its own ground window from
+ * its own camera, never inheriting the person's. An unposed frame (the person's viewport,
+ * the hero shot) makes no such decision: the window is the person's to hold.
+ */
+export function exteriorGroundForCapture(
+  restore: (callback: () => void) => void,
+  posed: boolean,
+  camera: THREE.Camera,
+) {
+  restore(temporarilyVeilGround(false))
+  if (posed) restore(temporarilyGroundWindowForCapture(camera, useScene.getState().nodes))
+}
+
+/**
+ * A caller's own orthographic view, or with no view of its own an
+ * orthographic main camera, captures orthographically; a caller's perspective
+ * view (view_scene's), the auto-save hero shot and an authored snapshot pose
+ * stay perspective.
+ */
+export function capturesOrthographically(
+  event: Pick<ThumbnailGenerateEvent, 'snapLevels' | 'cameraPose' | 'ortho' | 'perspective'>,
+  mainCamera: THREE.Camera,
+): boolean {
+  if (event.snapLevels || event.cameraPose) return false
+  if (event.ortho) return true
+  return !event.perspective && mainCamera instanceof THREE.OrthographicCamera
+}
+
+/**
+ * Whether a capture shows the scans. A scan is what was captured on site: a
+ * picture of the person's own view (a thumbnail, a snapshot) shows it as that
+ * view does, so a project that holds only a scan is not an empty frame, and it
+ * stays out only where the person hid it. A view the caller poses itself (a
+ * sheet's, an agent's, an authored shot's) is of the built house alone.
+ */
+export function capturesScans(
+  event: Pick<ThumbnailGenerateEvent, 'cameraPose' | 'ortho' | 'perspective'>,
+): boolean {
+  return !(event.cameraPose || event.ortho || event.perspective)
+}
+
+/** The node types a capture leaves out: the editor's aids always, the scans unless it shows them. */
+export function captureHiddenTypes(
+  event: Pick<ThumbnailGenerateEvent, 'cameraPose' | 'ortho' | 'perspective' | 'hideTypes'>,
+): string[] {
+  return ['guide', 'spawn', ...(capturesScans(event) ? [] : ['scan']), ...(event.hideTypes ?? [])]
 }
 
 export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorProps) => {
@@ -582,7 +758,7 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
 
   const generate = useCallback(
     async (event: ThumbnailGenerateEvent) => {
-      const { captureMode, cropRegion, standardSize, cameraPose, requestId } = event
+      const { captureMode, cropRegion, standardSize, cameraPose, requestId, interior } = event
       const snapLevels = event.snapLevels === true
       const transparent = event.transparent === true
       // A SHEET's capture asks for more than a
@@ -592,7 +768,8 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
       // frame rendered at print scale.
       const edgesOverride = event.edges
       const ortho = event.ortho
-      const hideTypes = event.hideTypes ?? []
+      const hiddenTypes = captureHiddenTypes(event)
+      const showsScans = capturesScans(event)
       const perspective = event.perspective
       const lightFace = event.lightFace === true
       const clip = event.clip ?? []
@@ -634,21 +811,12 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
           // a supersampled frame renders at a multiple of the canvas' size into
           // the capture's own targets; the live canvas is never resized
           const canvasSize: [number, number] = [gl.domElement.width, gl.domElement.height]
+          const pose = ortho ?? perspective
           const limits = captureLimits(gl)
-          const scale = Math.max(
-            1,
-            Math.min(
-              supersample,
-              MAX_CAPTURE_EDGE / Math.max(canvasSize[0], canvasSize[1]),
-              Math.sqrt(limits.maxPixels / (canvasSize[0] * canvasSize[1])),
-            ),
-          )
-          const width = Math.round(canvasSize[0] * scale)
-          const height = Math.round(canvasSize[1] * scale)
+          const [width, height] = captureDimensions(canvasSize, event, limits.maxPixels)
           // a supersampled picture is encoded at the size it could render (the
           // caller asked for canvas × supersample, maybe past this GPU's limits)
           const encodeSize = supersample > 1 ? { w: width, h: height } : standardSize
-          const pose = ortho ?? perspective
           // a background tab draws no frames and (on the WebGL backend) never
           // finishes a readback: a sheet's capture says so at once
           if (pose && isTabHidden()) throw new Error(HIDDEN_TAB)
@@ -659,13 +827,7 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
           try {
             const edges = edgesOverride ?? (transparent ? 'off' : useViewer.getState().edges)
 
-            // A caller's own orthographic view, or an orthographic main camera,
-            // captures orthographically; the auto-save hero shot and an authored
-            // snapshot pose stay perspective.
-            const wantOrtho =
-              !snapLevels &&
-              !cameraPose &&
-              (ortho !== undefined || mainCamera instanceof THREE.OrthographicCamera)
+            const wantOrtho = capturesOrthographically(event, mainCamera)
             let thumbnailCamera: THREE.PerspectiveCamera | THREE.OrthographicCamera =
               perspectiveCamera
             let pipeline: SnapshotPipeline | null = pipelineRef.current
@@ -753,7 +915,7 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
             }
 
             pipeline?.applyEnvironment({
-              theme: useViewer.getState().sceneTheme,
+              theme: useViewer.getState().sceneAppearance,
               transparent,
               grade: useViewer.getState().shading === 'rendered',
               edges,
@@ -790,22 +952,17 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
               ...(isOrtho && { zoom: (mainCamera as THREE.OrthographicCamera).zoom }),
             }
 
-            if (pose) {
-              // a sheet's capture: the house as built — never a half-built scene
-              // or an item's loading placeholder (the cover once showed striped
-              // boxes through a white roof, 2026-09-23) — then the viewer's own
-              // systems (the wall materials, a plugin's batches) take two real
-              // frames — run by hand, never awaited from the animation loop: a
-              // hidden tab gets no animation frames at all, and a capture that
-              // waited on one hung the sheet's whole capture chain (2026-09-10)
-              const pending = await untilSceneBuilt()
-              trace('scene-built', { pending })
-              await pumpFrames(advance, clock, 2)
-            }
+            const pending = await untilSceneBuilt()
+            trace('scene-built', { pending })
+            await pumpFrames(advance, clock, 2)
 
             // the scene as the picture wants it, for one render; `restore` puts
             // every change back right after it
             const setUp = (restore: (callback: () => void) => void) => {
+              // A picture is read for its rooms, taken in the world's own light: the earth the
+              // person's view turns to under the ground (sky, fog, vignette, the sky's lights)
+              // is not in it.
+              restore(temporarilyWithoutAmbiance())
               if (snapLevels) {
                 const prevMode = useViewer.getState().levelMode
                 if (prevMode !== 'stacked') {
@@ -814,10 +971,8 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
                 }
                 restore(snapLevelsToTruePositions())
               }
-              // Hide scan, guide, and spawn nodes (and what the caller asks) so
-              // they are excluded from the thumbnail regardless of whether the
-              // system listeners are registered.
-              restore(temporarilyHideNodeTypes(['scan', 'guide', 'spawn', ...hideTypes]))
+              // Hidden here, whether or not the system listeners are registered.
+              restore(temporarilyHideNodeTypes(hiddenTypes))
               // a sheet's picture is of the house: what a renderer excluded
               // from captures stays out of it, and every storey stands at its
               // true height
@@ -846,7 +1001,7 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
                   thumbnailCamera.lookAt(hero.target[0], hero.target[1], hero.target[2])
                   thumbnailCamera.updateMatrixWorld()
                   pipeline?.applyEnvironment({
-                    theme: useViewer.getState().sceneTheme,
+                    theme: useViewer.getState().sceneAppearance,
                     transparent,
                     grade: useViewer.getState().shading === 'rendered',
                     edges,
@@ -858,30 +1013,15 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
               }
 
               restore(() => emitter.emit('thumbnail:after-capture', undefined))
-              emitter.emit('thumbnail:before-capture', undefined)
+              // Walls whole, as built, whatever the user's wall mode: an
+              // authored pose is not the user's view, an interior is cut below.
+              emitter.emit(
+                'thumbnail:before-capture',
+                cameraPose || interior ? { wholeWalls: true } : undefined,
+              )
               if (cameraPose) {
                 restore(snapLevelsToTruePositions())
                 restore(temporarilyShowShadowOnly(scene))
-                const wallMaterials = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>()
-                restore(() => {
-                  for (const [mesh, material] of wallMaterials) mesh.material = material
-                })
-                const state = useScene.getState()
-                const viewer = useViewer.getState()
-                for (const id of sceneRegistry.byType.wall ?? []) {
-                  const node = state.nodes[id as AnyNodeId]
-                  const mesh = sceneRegistry.nodes.get(id) as THREE.Mesh | undefined
-                  if (node?.type !== 'wall' || !mesh?.isMesh) continue
-                  wallMaterials.set(mesh, mesh.material)
-                  mesh.material = getVisibleWallMaterials(
-                    node,
-                    viewer.shading,
-                    viewer.textures,
-                    viewer.colorPreset,
-                    viewer.sceneTheme,
-                    state.materials,
-                  )
-                }
               }
 
               // Geometry and presentation systems may have mounted new meshes
@@ -889,6 +1029,21 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
               // those meshes before either snapshot render path submits them,
               // and restore fog afterwards so the atmosphere never leaks in.
               restore(refreshIsolation(scene))
+              // After isolation, which holds a cloud back by its layers: one it holds stays out.
+              if (showsScans) restore(temporarilyShowScanPoints())
+              if (event.presentation) {
+                restore(presentLevelsForCapture(event.presentation))
+                cameraData.presentation = event.presentation
+              }
+              if (interior) {
+                interiorCutaway(interior.levelId, restore, thumbnailCamera)
+                restore(lightInterior(scene, thumbnailCamera))
+              } else if (snapLevels || pose || cameraPose) {
+                exteriorGroundForCapture(restore, Boolean(cameraPose || pose), thumbnailCamera)
+              }
+              // Last, with the camera where the picture is taken from: the item lights that
+              // matter to it, at full strength.
+              restore(itemLightsForCapture(scene, thumbnailCamera))
             }
             // The scene pass is a FRAME-updated node: it renders once per node
             // frame, and only the animation loop advances that frame. With the
@@ -899,6 +1054,56 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
               (
                 gl as unknown as { _nodes?: { nodeFrame?: { update?: () => void } } }
               )._nodes?.nodeFrame?.update?.()
+            // A frame of a kind not drawn before wants render pipelines of its own. Built as
+            // it draws, they compile one after another on the browser's GPU thread, and every
+            // tab of the browser stalls with it. So the frame is first drawn with them built in
+            // the background (warmRenderPipelines): one that left no object out is the picture,
+            // else it is drawn again once the pipelines it lacked are built. After the
+            // background tries a frame builds what it is first to ask for as it draws, as every
+            // frame did before (a cut interior keys its pipelines anew each time). A frame with
+            // an object left out is never the picture: the capture fails instead.
+            const captureFrame = async <T,>(
+              stage: (restore: (callback: () => void) => void) => void,
+              draw: () => Promise<T>,
+              afterDraw?: () => void,
+            ): Promise<T> => {
+              for (let attempt = 0; ; attempt++) {
+                const { frame, building } = await captureSnapshotScene((restore) => {
+                  stage(restore)
+                  advanceNodeFrame()
+                  let frame: Promise<T> | undefined
+                  const building = warmRenderPipelines(
+                    gl,
+                    scene,
+                    () => {
+                      frame = draw()
+                    },
+                    { background: attempt < BACKGROUND_BUILD_TRIES },
+                  )
+                  if (!building) afterDraw?.()
+                  return { frame: frame as Promise<T>, building }
+                })
+                if (!building) return frame
+                // Objects were left out of this frame: its readback is not the picture. The
+                // next frame goes to the same target, so that readback leaves it first,
+                // however long the pipelines take.
+                building.catch(() => {})
+                await frame.catch(() => {})
+                if (attempt + 1 >= COMPLETE_FRAME_TRIES)
+                  throw new Error(
+                    'The picture could not be drawn complete: its render pipelines are still building. Try again.',
+                  )
+                // A build that failed rejects here and fails the capture. One that is only
+                // slow is asked about again by the next frame.
+                let timer: ReturnType<typeof setTimeout> | undefined
+                await Promise.race([
+                  building,
+                  new Promise<void>((resolve) => {
+                    timer = setTimeout(resolve, BACKGROUND_BUILD_WAIT_MS)
+                  }),
+                ]).finally(() => clearTimeout(timer))
+              }
+            }
             // a sheet's picture goes to the sheets lossless: they pick its print encoding
             const mime = pose ? 'image/png' : undefined
             const tiles = pose && pipeline ? tileGrid(width, height, limits.passEdge) : []
@@ -918,27 +1123,29 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
               const context = picture.getContext('2d')
               if (!context) throw new Error('The picture canvas could not be created')
               for (const tile of tiles) {
-                const shot = captureSnapshotScene((restore) => {
-                  setUp(restore)
-                  thumbnailCamera.setViewOffset(width, height, tile.x, tile.y, tile.w, tile.h)
-                  restore(() => thumbnailCamera.clearViewOffset())
-                  thumbnailCamera.updateMatrixWorld()
-                  pipeline.applyEnvironment({
-                    theme: useViewer.getState().sceneTheme,
-                    transparent,
-                    grade: useViewer.getState().shading === 'rendered',
-                    edges,
-                    camera: thumbnailCamera,
-                  })
-                  advanceNodeFrame()
-                  return atCaptureSize(gl as unknown as WebGPURenderer, tile.w, tile.h, () =>
-                    pipeline.capture({
-                      captureMode: 'standard',
-                      standardSize: { w: tile.w, h: tile.h },
-                      mime,
-                    }),
-                  )
-                })
+                const shot = captureFrame(
+                  (restore) => {
+                    setUp(restore)
+                    thumbnailCamera.setViewOffset(width, height, tile.x, tile.y, tile.w, tile.h)
+                    restore(() => thumbnailCamera.clearViewOffset())
+                    thumbnailCamera.updateMatrixWorld()
+                    pipeline.applyEnvironment({
+                      theme: useViewer.getState().sceneAppearance,
+                      transparent,
+                      grade: useViewer.getState().shading === 'rendered',
+                      edges,
+                      camera: thumbnailCamera,
+                    })
+                  },
+                  () =>
+                    atCaptureSize(gl as unknown as WebGPURenderer, tile.w, tile.h, () =>
+                      pipeline.capture({
+                        captureMode: 'standard',
+                        standardSize: { w: tile.w, h: tile.h },
+                        mime,
+                      }),
+                    ),
+                )
                 const result = await within(
                   Promise.resolve(shot),
                   CAPTURE_SETTLE_MS,
@@ -978,36 +1185,68 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
               return
             }
 
-            const capturePromise = captureSnapshotScene((restore) => {
-              setUp(restore)
-              if (pipeline) {
-                trace('capture:start', { ortho: wantOrtho, pipeline: true, width, height })
-                advanceNodeFrame()
-                return atCaptureSize(gl as unknown as WebGPURenderer, width, height, () =>
-                  pipeline.capture({ captureMode, cropRegion, standardSize: encodeSize, mime }),
+            if (isIdPassCancelled(requestId)) return
+            const idPass = takeIdPass(requestId)
+            const runIdPass = () => {
+              if (!idPass) return
+              if (captureMode !== 'area' || !cropRegion) {
+                idPass.fail('An id buffer needs an area capture')
+                return
+              }
+              const rect = gl.domElement.getBoundingClientRect()
+              idPass.run({
+                renderer: gl,
+                scene,
+                camera: thumbnailCamera,
+                target: cameraData.target,
+                width,
+                height,
+                cropRegion,
+                canvasRect: { left: rect.left, top: rect.top },
+              })
+            }
+            const snapshot = pipeline
+            const capturePromise = snapshot
+              ? captureFrame(
+                  setUp,
+                  () => {
+                    trace('capture:start', { ortho: wantOrtho, pipeline: true, width, height })
+                    return atCaptureSize(gl as unknown as WebGPURenderer, width, height, () =>
+                      snapshot.capture({
+                        captureMode,
+                        cropRegion,
+                        standardSize: encodeSize,
+                        mime,
+                      }),
+                    )
+                  },
+                  runIdPass,
                 )
-              }
-              // a sheet's picture (or a supersampled one) is never drawn into
-              // the live canvas the viewport shows
-              if (pose || scale > 1) throw new Error('Snapshot renderer is not ready. Try again.')
-              // Fallback: plain render directly to the canvas
-              if (transparent) {
-                const clearColor = (
-                  gl as unknown as { getClearColor: (t: THREE.Color) => THREE.Color }
-                ).getClearColor(new THREE.Color())
-                const clearAlpha = gl.getClearAlpha()
-                const sceneBackground = scene.background
-                restore(() => {
-                  scene.background = sceneBackground
-                  gl.setClearColor(clearColor, clearAlpha)
+              : captureSnapshotScene((restore) => {
+                  setUp(restore)
+                  // a sheet's picture (or a supersampled one) is never drawn into
+                  // the live canvas the viewport shows
+                  if (pose || width !== canvasSize[0] || height !== canvasSize[1])
+                    throw new Error('Snapshot renderer is not ready. Try again.')
+                  // Fallback: plain render directly to the canvas
+                  if (transparent) {
+                    const clearColor = (
+                      gl as unknown as { getClearColor: (t: THREE.Color) => THREE.Color }
+                    ).getClearColor(new THREE.Color())
+                    const clearAlpha = gl.getClearAlpha()
+                    const sceneBackground = scene.background
+                    restore(() => {
+                      scene.background = sceneBackground
+                      gl.setClearColor(clearColor, clearAlpha)
+                    })
+                    scene.background = null
+                    gl.setClearColor(new THREE.Color('#ffffff'), 0)
+                  }
+                  trace('canvas:render', { ortho: wantOrtho })
+                  gl.render(scene, thumbnailCamera)
+                  runIdPass()
+                  return undefined
                 })
-                scene.background = null
-                gl.setClearColor(new THREE.Color('#ffffff'), 0)
-              }
-              trace('canvas:render', { ortho: wantOrtho })
-              gl.render(scene, thumbnailCamera)
-              return undefined
-            })
 
             let blob: Blob
             if (pipeline) {
@@ -1121,7 +1360,7 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
             if (transparent || edgesOverride !== undefined || ortho !== undefined) {
               try {
                 pipelineRef.current?.applyEnvironment({
-                  theme: useViewer.getState().sceneTheme,
+                  theme: useViewer.getState().sceneAppearance,
                   transparent: false,
                   grade: useViewer.getState().shading === 'rendered',
                   edges: useViewer.getState().edges,
@@ -1139,39 +1378,25 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
     [gl, scene, getThree, orthoPipeline, advance, clock],
   )
 
-  // A sheet's run of captures sets the shared scene
-  // up for its pictures — the finished presentation, the ground hidden — so
-  // for the run the viewport keeps its last frame and the viewer shows the
-  // finished house whatever view the user was in; `active: false` puts the
-  // user's view back, then (a few commits later) the viewport resumes.
-  // `camera-controls:capture-session` `{ owner, active }`.
-  useEffect(() => {
-    const sessions = new Map<string, () => void>()
-    const end = (owner: string) => {
-      sessions.get(owner)?.()
-      sessions.delete(owner)
-    }
-    const onSession = (event: { owner?: string; active?: boolean }) => {
-      if (!event?.owner) return
-      end(event.owner)
-      if (!event.active) return
-      const releaseLiveFrame = holdLiveFrame(HOLD_MAX_MS)
-      const restorePresentation = presentFinished()
-      sessions.set(event.owner, () => {
-        restorePresentation()
-        setTimeout(releaseLiveFrame, SESSION_RESUME_MS)
-      })
-    }
-    const bus = emitter as unknown as {
-      on: (name: string, handler: typeof onSession) => void
-      off: (name: string, handler: typeof onSession) => void
-    }
-    bus.on('camera-controls:capture-session', onSession)
-    return () => {
-      bus.off('camera-controls:capture-session', onSession)
-      for (const owner of [...sessions.keys()]) end(owner)
-    }
-  }, [])
+  // A run of captures (a sheet's pictures, an agent's view) sets the shared
+  // scene up for its pictures — the finished presentation, the ground hidden —
+  // so while any run is on the viewport keeps its last frame and the viewer
+  // shows the finished house whatever view the user was in; the last run's
+  // end puts the user's view back, then (a few commits later) the viewport
+  // resumes. Runs overlap (a sheet and an agent's view): the user's view is
+  // the one before the first, never a run's finished presentation.
+  useEffect(
+    () =>
+      presentWhileCapturing(() => {
+        const releaseLiveFrame = holdLiveFrame(HOLD_MAX_MS)
+        const restorePresentation = presentFinished()
+        return () => {
+          restorePresentation()
+          setTimeout(releaseLiveFrame, SESSION_RESUME_MS)
+        }
+      }),
+    [],
+  )
 
   // Thumbnail request via emitter. Two call shapes:
   //  - user-driven capture: `{ projectId, captureMode, cropRegion }` — captures

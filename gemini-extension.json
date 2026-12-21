@@ -1,7 +1,7 @@
 {
   "name": "pascal",
-  "version": "0.1.10",
-  "description": "Create, inspect, validate, and assess furniture layouts with bounded next actions in Pascal through MCP.",
+  "version": "0.1.13",
+  "description": "Pascal is an open-source 3D architecture and floor-plan editor for renovation design. Connect through MCP, the CLI, and agent skills to model buildings, validate scenes, and share editor links.",
   "contextFileName": "skills/README.md",
   "mcpServers": {
     "pascal": {

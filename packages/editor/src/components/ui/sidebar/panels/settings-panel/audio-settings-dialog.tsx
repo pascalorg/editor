@@ -1,5 +1,5 @@
 import { Volume2, VolumeX } from 'lucide-react'
-import { Button } from '../../../../../components/ui/primitives/button'
+import { Button } from '@pascal-app/viewer/ui'
 import {
   Dialog,
   DialogContent,
@@ -8,8 +8,8 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '../../../../../components/ui/primitives/dialog'
-import { Slider } from '../../../../../components/ui/slider'
-import useAudio from '../../../../../store/use-audio'
+import { SliderControl } from '../../../controls/slider-control'
+import { useAudioSettings as useAudio } from '@pascal-app/viewer/sfx'
 
 export function AudioSettingsDialog() {
   const {
@@ -34,53 +34,44 @@ export function AudioSettingsDialog() {
       <DialogContent className="sm:max-w-[425px]">
         <DialogHeader>
           <DialogTitle>Audio settings</DialogTitle>
-          <DialogDescription>Adjust volume levels and mute settings</DialogDescription>
+          <DialogDescription>
+            Volume levels apply to every tab. Muting applies to this tab only.
+          </DialogDescription>
         </DialogHeader>
-        <div className="space-y-6 py-4">
-          {/* Master Volume */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="font-medium text-sm">Master Volume</label>
-              <span className="text-muted-foreground text-sm">{masterVolume}%</span>
-            </div>
-            <Slider
-              disabled={muted}
-              max={100}
-              onValueChange={(value) => value[0] !== undefined && setMasterVolume(value[0])}
-              step={1}
-              value={[masterVolume]}
-            />
-          </div>
-
-          {/* Radio Volume */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="font-medium text-sm">Radio Volume</label>
-              <span className="text-muted-foreground text-sm">{radioVolume}%</span>
-            </div>
-            <Slider
-              disabled={muted}
-              max={100}
-              onValueChange={(value) => value[0] !== undefined && setRadioVolume(value[0])}
-              step={1}
-              value={[radioVolume]}
-            />
-          </div>
-
-          {/* SFX Volume */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="font-medium text-sm">Sound Effects</label>
-              <span className="text-muted-foreground text-sm">{sfxVolume}%</span>
-            </div>
-            <Slider
-              disabled={muted}
-              max={100}
-              onValueChange={(value) => value[0] !== undefined && setSfxVolume(value[0])}
-              step={1}
-              value={[sfxVolume]}
-            />
-          </div>
+        <div className="space-y-3 py-4">
+          <SliderControl
+            label="Master volume"
+            max={100}
+            min={0}
+            onChange={setMasterVolume}
+            precision={0}
+            restoreOnCommit={false}
+            step={1}
+            unit="%"
+            value={masterVolume}
+          />
+          <SliderControl
+            label="Radio volume"
+            max={100}
+            min={0}
+            onChange={setRadioVolume}
+            precision={0}
+            restoreOnCommit={false}
+            step={1}
+            unit="%"
+            value={radioVolume}
+          />
+          <SliderControl
+            label="Sound effects"
+            max={100}
+            min={0}
+            onChange={setSfxVolume}
+            precision={0}
+            restoreOnCommit={false}
+            step={1}
+            unit="%"
+            value={sfxVolume}
+          />
 
           {/* Mute Toggle */}
           <div className="border-t pt-4">
@@ -90,7 +81,7 @@ export function AudioSettingsDialog() {
               variant={muted ? 'default' : 'outline'}
             >
               {muted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
-              {muted ? 'Unmute All Sounds' : 'Mute All Sounds'}
+              {muted ? 'Unmute this tab' : 'Mute this tab'}
             </Button>
           </div>
         </div>

@@ -7,9 +7,16 @@ import {
   useLiveTransforms,
   useScene,
 } from '@pascal-app/core'
-import { markPerfAction } from '@pascal-app/viewer'
+import {
+  commitViewportInput,
+  discardViewportInput,
+  markPerfAction,
+  notifyUserEditCommitted,
+  timeSpan,
+} from '@pascal-app/viewer'
 import useInteractionScope from '../store/use-interaction-scope'
 import { cancelGestures } from './gesture-lifecycle'
+import { beginInput } from './input-marks'
 import { registeredDraftingConfig } from './interaction/registered-drafting'
 
 export type HistoryCommandState = {
@@ -130,7 +137,13 @@ export function shouldCancelDraftOnHistoryJump(): boolean {
   return registeredDraftingConfig(scope)?.cancelOnHistoryJump === true
 }
 
-export function runUndo(): HistoryCommandResult {
+/**
+ * `eventTimeStamp` is the `timeStamp` of the event that asked for the jump,
+ * where the caller has one: field telemetry times the jump from it.
+ */
+export function runUndo(eventTimeStamp?: number): HistoryCommandResult {
+  // Begun before any of the work, which is part of what the person waits for.
+  const input = beginInput('undo', eventTimeStamp)
   // A history jump under a live gesture would land on its paused baseline;
   // every history command, not only the keyboard's, ends it first.
   cancelGestures('history')
@@ -140,17 +153,27 @@ export function runUndo(): HistoryCommandResult {
     // Mark only real jumps: a no-op undo must not open a receipt (or
     // interrupt one that is still settling).
     if (result.kind !== 'empty') markPerfAction('undo')
+    if (result.kind === 'applied') {
+      notifyUserEditCommitted()
+      commitViewportInput(input)
+    } else discardViewportInput(input)
     return result
   }
-  if (useScene.temporal.getState().pastStates.length === 0) return { kind: 'empty' }
+  if (useScene.temporal.getState().pastStates.length === 0) {
+    discardViewportInput(input)
+    return { kind: 'empty' }
+  }
   markPerfAction('undo')
   const previewLayout = capturePreviewLayout()
-  useScene.temporal.getState().undo()
+  timeSpan('store-commit', () => useScene.temporal.getState().undo())
   refreshSceneAfterHistoryJump(previewLayout)
+  notifyUserEditCommitted()
+  commitViewportInput(input)
   return { kind: 'applied', persistence: 'local' }
 }
 
-export function runRedo(): HistoryCommandResult {
+export function runRedo(eventTimeStamp?: number): HistoryCommandResult {
+  const input = beginInput('redo', eventTimeStamp)
   // A history jump under a live gesture would land on its paused baseline;
   // every history command, not only the keyboard's, ends it first.
   cancelGestures('history')
@@ -158,13 +181,22 @@ export function runRedo(): HistoryCommandResult {
   if (historyCommandDelegate) {
     const result = historyCommandDelegate.redo()
     if (result.kind !== 'empty') markPerfAction('redo')
+    if (result.kind === 'applied') {
+      notifyUserEditCommitted()
+      commitViewportInput(input)
+    } else discardViewportInput(input)
     return result
   }
-  if (useScene.temporal.getState().futureStates.length === 0) return { kind: 'empty' }
+  if (useScene.temporal.getState().futureStates.length === 0) {
+    discardViewportInput(input)
+    return { kind: 'empty' }
+  }
   markPerfAction('redo')
   const previewLayout = capturePreviewLayout()
-  useScene.temporal.getState().redo()
+  timeSpan('store-commit', () => useScene.temporal.getState().redo())
   refreshSceneAfterHistoryJump(previewLayout)
+  notifyUserEditCommitted()
+  commitViewportInput(input)
   return { kind: 'applied', persistence: 'local' }
 }
 

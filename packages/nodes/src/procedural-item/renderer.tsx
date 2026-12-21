@@ -2,6 +2,7 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  emitter,
   useInteractive,
   useLiveNodeOverrides,
   useLiveTransforms,
@@ -16,12 +17,12 @@ import {
   ProceduralMotionController,
   proceduralLocalPose,
 } from '@pascal-app/core/procedural-items'
-import { usePlacementPreview } from '@pascal-app/editor'
 import {
   cloneWithProceduralEmission,
   createSurfaceRoleMaterial,
   materialCastsShadow,
   NodeRenderer,
+  notifyRoomMaterialsChanged,
   proceduralSlotMeshes,
   resolveMaterialRef,
   resolveSlotDefaultMaterial,
@@ -64,6 +65,8 @@ export default function ProceduralRenderer({ node }: { node: ProceduralItemNode 
   const splitRef = useRef<Group>(null)
   const controller = useRef<ProceduralMotionController | null>(null)
   const lastCommand = useRef(0)
+  // The commanded run whose end is still to be announced (a door or drawer landing).
+  const settling = useRef<number | null>(null)
   const awake = useRef(false)
   const invalidate = useThree((state) => state.invalidate)
   const overrides = useLiveNodeOverrides((s) => s.overrides.get(node.id))
@@ -140,22 +143,8 @@ export default function ProceduralRenderer({ node }: { node: ProceduralItemNode 
         useScene.getState().markDirty(id as AnyNodeId)
     }
     recut()
-    // A move preview of this design re-cuts its ceiling, and the ceiling it previews on, on
-    // every step.
-    const unsubscribe = usePlacementPreview.subscribe((state, previous) => {
-      if (state.node?.id !== node.id && previous.node?.id !== node.id) return
-      recut()
-      for (const id of new Set([state.node?.parentId, previous.node?.parentId]))
-        if (id !== parentId && useScene.getState().nodes[id as AnyNodeId]?.type === 'ceiling')
-          recut(id)
-    })
-    return () => {
-      unsubscribe()
-      recut()
-      const preview = usePlacementPreview.getState().node
-      if (preview?.id === node.id && preview.parentId !== parentId) recut(preview.parentId)
-    }
-  }, [cutKey, node.parentId, node.id])
+    return () => recut()
+  }, [cutKey, node.parentId])
   useLayoutEffect(() => {
     // Continuous joints start running, as in the baked viewer; flat spins keep #930's default.
     const running = new Set(
@@ -190,7 +179,7 @@ export default function ProceduralRenderer({ node }: { node: ProceduralItemNode 
       awake.current = true
       invalidate()
     }
-  }, [built, node.id, invalidate])
+  }, [built, node.id, invalidate, node.recipe.joints])
   useEffect(
     () =>
       useInteractive.subscribe((state, previous) => {
@@ -206,9 +195,14 @@ export default function ProceduralRenderer({ node }: { node: ProceduralItemNode 
     if (state?.motionCommand && state.motionCommand.sequence > lastCommand.current) {
       controller.current?.command(state.motionCommand)
       lastCommand.current = state.motionCommand.sequence
+      settling.current = state.motionCommand.sequence
     }
     const frame = controller.current?.tick(delta)
     if (!frame) return
+    if (settling.current !== null && frame.settled) {
+      emitter.emit('procedural:motion-settled', { nodeId: node.id, sequence: settling.current })
+      settling.current = null
+    }
     for (const motion of built.evaluation.motions) {
       const group = ref.current.getObjectByName(`${node.id}__motion__${motion.id}`)
       if (!group) continue
@@ -275,7 +269,7 @@ export default function ProceduralRenderer({ node }: { node: ProceduralItemNode 
     return () => {
       for (const key of keys) useItemLightPool.getState().unregister(key)
     }
-  }, [built, node.id, effective.visible, effective.metadata?.isNew])
+  }, [built, node.id, effective.visible, effective.metadata?.isNew, effective.metadata])
   const materialKey = JSON.stringify([effective.recipe.slots, effective.slots, libraryVersion])
   const materials = useMemo(() => {
     const [slots, overrides] = JSON.parse(materialKey) as [
@@ -339,6 +333,10 @@ export default function ProceduralRenderer({ node }: { node: ProceduralItemNode 
       rest: built?.rest?.map((batch) => make(batch)) ?? [],
     }
   }, [built, materials])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: publish after React installs the replacement materials.
+  useLayoutEffect(() => {
+    if (ref.current) notifyRoomMaterialsChanged(ref.current)
+  }, [meshes])
   const motions = built?.evaluation.motions ?? []
   const motionGroup = (motion: EvaluatedMotion): ReactNode => (
     <group
@@ -398,7 +396,11 @@ export default function ProceduralRenderer({ node }: { node: ProceduralItemNode 
       {effective.children.map((id) => {
         const surface = built?.evaluation.surfaces.find((s) => s.id === effective.attachments[id])
         return (
-          <group key={id} position={surface?.position ?? [0, 0, 0]} rotation={surface?.rotation}>
+          <group
+            key={id}
+            position={surface?.position ?? [0, 0, 0]}
+            rotation={surface?.rotation ?? [0, 0, 0]}
+          >
             <NodeRenderer nodeId={id as AnyNodeId} />
           </group>
         )

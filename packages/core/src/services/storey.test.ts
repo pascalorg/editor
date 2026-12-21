@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'bun:test'
-import { BuildingNode, LevelNode, SlabNode, type WallNode } from '../schema'
+import { freeze } from '../document/values'
+import { registerNodeQueries } from '../runtime/node-queries'
+import { editRecord } from '../runtime/record-edits'
+import { BuildingNode, DoorNode, LevelNode, SlabNode, WallNode, ZoneNode } from '../schema'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import { wallPlaneTopBoundaryRepro as reproFixture } from './__fixtures__/wall-plane-top-boundary-repro'
 import { DEFAULT_LEVEL_HEIGHT } from './level-height'
@@ -12,7 +15,10 @@ import {
   getLevelBelow,
   getLevelElevations,
   getStoredLevelHeight,
+  getWallCoveringSlabs,
   getWallPlaneTop,
+  isLevelBelowGrade,
+  levelPlateUndersideWorldY,
 } from './storey'
 
 const buildNodes = (list: AnyNode[]): Record<AnyNodeId, AnyNode> =>
@@ -74,6 +80,91 @@ describe('getStoredLevelHeight', () => {
   test('falls back to the default for unmigrated legacy levels', () => {
     expect(getStoredLevelHeight(level('level_a', 0))).toBe(DEFAULT_LEVEL_HEIGHT)
     expect(getStoredLevelHeight(level('level_a', 0))).toBe(2.5)
+  })
+})
+
+function immutableSnapshot(list: AnyNode[]): Record<AnyNodeId, AnyNode> {
+  const nodes: Record<string, AnyNode> = {}
+  for (const node of list) nodes[node.id] = freeze(node)
+  const all = Object.values(nodes)
+  const query = (where: { type?: string | string[]; parentId?: string }) =>
+    all.filter(
+      (n) =>
+        (!where.type || [where.type].flat().includes(n.type)) &&
+        (where.parentId === undefined || n.parentId === where.parentId),
+    )
+  registerNodeQueries(nodes, query as never, undefined, { immutable: true })
+  return nodes as Record<AnyNodeId, AnyNode>
+}
+
+describe('getLevelElevations on a preview overlay', () => {
+  // A raised ground floor plate carries the storey above it, so the stack depends on the plate.
+  const room = ZoneNode.parse({
+    id: 'zone_room',
+    parentId: 'level_0',
+    name: 'Room',
+    spaceRole: 'room',
+    polygon: [
+      [0, 0],
+      [6, 0],
+      [6, 6],
+      [0, 6],
+    ],
+  })
+  const plate = SlabNode.parse({
+    id: 'slab_plate',
+    parentId: 'level_0',
+    plateRole: 'base',
+    elevation: 0.6,
+    floorHeight: 0.6,
+    polygon: room.polygon,
+    zoneIds: [room.id],
+  })
+  const upper = WallNode.parse({ id: 'wall_up', parentId: 'level_1', start: [1, 1], end: [5, 1] })
+  const lower = WallNode.parse({
+    id: 'wall_low',
+    parentId: 'level_0',
+    start: [0, 0],
+    end: [6, 0],
+    children: [],
+  })
+  const door = DoorNode.parse({ id: 'door_draft', parentId: lower.id, wallId: lower.id })
+  const scene = () =>
+    immutableSnapshot([
+      building('building_a', ['level_0', 'level_1']),
+      level('level_0', 0, { height: 3, parentId: 'building_a' }),
+      level('level_1', 1, { height: 3, parentId: 'building_a' }),
+      room,
+      plate,
+      lower,
+      upper,
+    ])
+  // The plain copy shares no memo: it is the stack computed from scratch.
+  const fresh = (nodes: Record<AnyNodeId, AnyNode>) =>
+    getLevelElevations({ ...nodes } as Record<AnyNodeId, AnyNode>)
+
+  test('a draft opening and its host wall children share the source stack', () => {
+    const base = scene()
+    const overlay = editRecord(base)
+    overlay[door.id] = door
+    overlay[lower.id] = { ...lower, children: [door.id] } as AnyNode
+    expect(getLevelElevations(overlay)).toBe(getLevelElevations(base))
+    expect(getLevelElevations(overlay)).toEqual(fresh(overlay))
+  })
+
+  test('an edit the stack reads rebuilds it', () => {
+    const base = scene()
+    const lifted = editRecord(base)
+    lifted[plate.id] = { ...plate, elevation: 1.2, floorHeight: 1.2 } as AnyNode
+    const moved = editRecord(base)
+    moved[upper.id] = { ...upper, start: [20, 20], end: [24, 20] } as AnyNode
+    for (const overlay of [lifted, moved]) {
+      expect(getLevelElevations(overlay)).not.toBe(getLevelElevations(base))
+      expect(getLevelElevations(overlay)).toEqual(fresh(overlay))
+    }
+    expect(getLevelElevations(lifted).get('level_1')!.baseY).not.toBe(
+      getLevelElevations(base).get('level_1')!.baseY,
+    )
   })
 })
 
@@ -628,4 +719,138 @@ describe('getCeilingMinHeight', () => {
   test('an unresolvable level keeps the caller floor', () => {
     expect(getCeilingMinHeight('level_missing', roofStack(), 0.5)).toBe(0.5)
   })
+})
+
+describe('isLevelBelowGrade', () => {
+  /** A basement and the storey over it, each standing on one slab: the owner's numbers (13 Oct). */
+  const stack = (
+    basement: { baseElevation: number; height: number },
+    slabTop: number,
+    position: [number, number, number] = [0, 0, 0],
+  ) => {
+    const slab = (id: string, parentId: string) =>
+      SlabNode.parse({
+        id,
+        parentId,
+        polygon: [
+          [0, 0],
+          [4, 0],
+          [4, 4],
+        ],
+        elevation: slabTop,
+      })
+    return buildNodes([
+      BuildingNode.parse({ id: 'building_a', children: ['level_b', 'level_g'], position }),
+      level('level_b', -1, { ...basement, parentId: 'building_a', children: ['slab_b'] }),
+      level('level_g', 0, { height: 3, parentId: 'building_a', children: ['slab_g'] }),
+      slab('slab_b', 'level_b'),
+      slab('slab_g', 'level_g'),
+    ])
+  }
+  // The villa: Lower Ground at -3.63 m, 3.4 m tall, on a 0.28 m plate: its floor at -3.35 m.
+  const villa = stack({ baseElevation: -3.63, height: 3.4 }, 0.28)
+  // The Victor: parking at -2.66 m but 2.5 m tall, on 0.05 m slabs: Floor 1 sits at -0.11 m.
+  const victor = stack({ baseElevation: -2.66, height: 2.5 }, 0.05)
+
+  test("the villa's Lower Ground is below grade and the storey over it is not", () => {
+    expect(isLevelBelowGrade(villa, 'level_b')).toBe(true)
+    expect(isLevelBelowGrade(villa, 'level_g')).toBe(false)
+  })
+
+  test("the Victor's parking is below grade; its Floor 1, a few centimetres under the lawn, is not", () => {
+    expect(isLevelBelowGrade(victor, 'level_b')).toBe(true)
+    expect(isLevelBelowGrade(victor, 'level_g')).toBe(false)
+  })
+
+  test("the building's own height on the site lifts its floors", () => {
+    const raised = stack({ baseElevation: -3.63, height: 3.4 }, 0.28, [0, 3.5, 0])
+    expect(isLevelBelowGrade(raised, 'level_b')).toBe(false)
+  })
+
+  test('an id that is no level is not below grade', () => {
+    expect(isLevelBelowGrade(villa, 'level_missing')).toBe(false)
+    expect(isLevelBelowGrade(villa, 'slab_b')).toBe(false)
+  })
+})
+
+describe('levelPlateUndersideWorldY', () => {
+  const house = (
+    slabs: Array<{ id: string; elevation?: number; thickness?: number; recessed?: boolean }>,
+  ) =>
+    buildNodes([
+      BuildingNode.parse({ id: 'building_a', children: ['level_b'], position: [0, -2.7, 0] }),
+      level('level_b', -1, {
+        height: 2.9,
+        parentId: 'building_a',
+        children: slabs.map((slab) => slab.id),
+      }),
+      ...slabs.map((slab) => slabNode(slab.id, { ...slab })),
+    ])
+
+  test('is the underside of the lowest plate, never above the walls’ base', () => {
+    // The default plate: its top is 0.05 over the base and it is 0.05 thick, so the base is the underside.
+    expect(levelPlateUndersideWorldY(house([{ id: 'slab_a' }]), 'level_b')).toBeCloseTo(-2.7, 9)
+    // A thick plate reaches under the base; a raised one leaves the base the lowest.
+    expect(
+      levelPlateUndersideWorldY(house([{ id: 'slab_a', thickness: 0.2 }]), 'level_b'),
+    ).toBeCloseTo(-2.7 + 0.05 - 0.2, 9)
+    expect(
+      levelPlateUndersideWorldY(house([{ id: 'slab_a', elevation: 0.28 }]), 'level_b'),
+    ).toBeCloseTo(-2.7, 9)
+  })
+
+  test('takes the lowest of several plates and skips a recessed one', () => {
+    const nodes = house([
+      { id: 'slab_a' },
+      { id: 'slab_b', elevation: 0, thickness: 0.3 },
+      { id: 'slab_c', elevation: -1, thickness: 0.1, recessed: true },
+    ])
+    expect(levelPlateUndersideWorldY(nodes, 'level_b')).toBeCloseTo(-2.7 - 0.3, 9)
+  })
+
+  test('is the walls’ base for a level with no plate, and null for an id that is no level', () => {
+    expect(levelPlateUndersideWorldY(house([]), 'level_b')).toBeCloseTo(-2.7, 9)
+    expect(levelPlateUndersideWorldY(house([{ id: 'slab_a' }]), 'slab_a')).toBeNull()
+    expect(levelPlateUndersideWorldY(house([]), 'level_missing')).toBeNull()
+  })
+})
+
+test('covering queries inspect local slab polygons independently of storey size', () => {
+  for (const count of [100, 6000]) {
+    let polygonReads = 0
+    const slabs = Array.from({ length: count }, (_, i) => {
+      const slab = slabNode(`slab_scale${i}`, {
+        polygon: [
+          [i * 10, 0],
+          [i * 10 + 4, 0],
+          [i * 10 + 4, 4],
+          [i * 10, 4],
+        ],
+        elevation: 0,
+        thickness: 0.3 + i * 0.0001,
+      })
+      const polygon = slab.polygon
+      Object.defineProperty(slab, 'polygon', {
+        get: () => {
+          polygonReads++
+          return polygon
+        },
+      })
+      return slab
+    })
+    const nodes = stackedNodes(slabs, 3)
+    const wall = { start: [0, 0], end: [4, 0], thickness: 0.2 } as WallNode
+    expect(getWallPlaneTop(wall, 'level_0', nodes)).toBeCloseTo(2.7)
+    polygonReads = 0
+    expect(getWallPlaneTop(wall, 'level_0', nodes)).toBeCloseTo(2.7)
+    expect(polygonReads).toBeLessThan(10)
+    polygonReads = 0
+    expect(getWallCoveringSlabs(wall, 'level_0', nodes).map(({ slab }) => slab.id)).toEqual([
+      slabs[0]!.id,
+    ])
+    expect(polygonReads).toBeLessThan(10)
+    const changed = { ...nodes[slabs[0]!.id], thickness: 0.7 } as SlabNode
+    nodes[changed.id] = changed
+    expect(getWallPlaneTop(wall, 'level_0', nodes)).toBeCloseTo(2.3)
+  }
 })

@@ -11,10 +11,17 @@ import {
   useScene,
   withSceneHistoryDraftSuspended,
 } from '@pascal-app/core'
-import { beginPerfAction, commitPerfAction, useViewer } from '@pascal-app/viewer'
+import {
+  beginPerfAction,
+  commitPerfAction,
+  commitViewportInput,
+  timeSpan,
+  useViewer,
+} from '@pascal-app/viewer'
 import { useCallback, useMemo, useRef } from 'react'
 import type { Vector3 } from 'three'
 import { commitFreshPlacementSubtree } from '../../../lib/fresh-planar-placement'
+import { beginInput } from '../../../lib/input-marks'
 import { isFreshPlacementMetadata } from '../../../lib/placement-metadata'
 import {
   surfaceAttachmentId,
@@ -358,6 +365,7 @@ export function useDraftNode(): DraftNodeHandle {
       if (!parentId) return null
 
       beginPerfAction('place:item', draft.id)
+      const input = beginInput('place')
       pausedDraftWrite(() => {
         updateSurfaceNode(draft.id, {}, null)
         useScene.getState().deleteNode(draft.id)
@@ -397,10 +405,13 @@ export function useDraftNode(): DraftNodeHandle {
           },
         ),
       })
-      useScene.getState().applyNodeChanges({
-        create: [{ node: committedNode, parentId }],
-        update: surfaceAttachmentUpdates(committedNode.id, parentId, surfaceId),
-      })
+      timeSpan('store-commit', () =>
+        useScene.getState().applyNodeChanges({
+          create: [{ node: committedNode, parentId }],
+          update: surfaceAttachmentUpdates(committedNode.id, parentId, surfaceId),
+        }),
+      )
+      commitViewportInput(input)
       if (usePlacementPreview.getState().node?.id === draft.id) {
         usePlacementPreview.getState().clear()
       }

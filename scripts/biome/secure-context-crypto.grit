@@ -1,0 +1,18 @@
+// Browser code runs on self-hosted editors reached over plain HTTP, which is not a secure context:
+// there `crypto.randomUUID` and `crypto.subtle` are undefined. `randomId()` and `sha256Hex()` from
+// @pascal-app/core work in every context. `nanoid/non-secure` draws from Math.random instead of a
+// CSPRNG. Scoped to browser packages by the override in biome.jsonc.
+language js
+
+or {
+  JsStaticMemberExpression(object = $object, member = r"^(?:randomUUID|subtle)$") as $site where {
+    $object <: r"^(?:(?:globalThis|window|self)\??\.)?crypto$"
+  },
+  JsModuleSource() as $site where { $site <: r"['\"]nanoid/non-secure['\"]" }
+} where {
+  register_diagnostic(
+    span = $site,
+    message = "crypto.randomUUID and crypto.subtle need a secure context, so they are undefined on a self-hosted editor served over plain HTTP. Use randomId() or sha256Hex() from @pascal-app/core; for ids never use nanoid/non-secure (Math.random).",
+    severity = "error"
+  )
+}

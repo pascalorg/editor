@@ -7,6 +7,7 @@ import {
   CabinetNode,
   type SceneApi,
 } from '@pascal-app/core'
+import { kitchenItemMatches, kitchenPresetForModule } from '@pascal-app/nodes'
 import { cabinetDefinition, cabinetModuleDefinition } from '../definition'
 import { CABINET_PRESETS, cabinetPresetById } from '../presets'
 import { addWallChildAbove } from '../run-ops'
@@ -77,8 +78,35 @@ test('cabinet creation defaults use the metric 600 mm family', () => {
     carcassHeight: CABINET_METRIC_DEFAULTS.carcassHeight,
   })
   for (const preset of CABINET_PRESETS) {
-    expect(preset.createPatch().depth).toBeCloseTo(CABINET_METRIC_DEFAULTS.depth)
+    expect(preset.createPatch().depth).toBeCloseTo(
+      preset.id === 'wall-cabinet' ? 0.35 : CABINET_METRIC_DEFAULTS.depth,
+    )
   }
+})
+
+test('kitchen search also matches the name the picker shows in the UI language', () => {
+  expect(kitchenItemMatches('fridge-single', 'réfrigérateur')).toBe(false)
+  expect(kitchenItemMatches('fridge-single', 'réfrigérateur', 'Réfrigérateur')).toBe(true)
+  // The English names and keywords still match alongside a translated label.
+  expect(kitchenItemMatches('fridge-single', 'fridge', 'Réfrigérateur')).toBe(true)
+})
+
+test('kitchen search discovers appliances by familiar names and finds renamed modules by their contents', () => {
+  expect(kitchenItemMatches('fridge-single', 'refrigerator')).toBe(true)
+  expect(kitchenItemMatches('drawer-base', 'drawers')).toBe(true)
+  expect(kitchenItemMatches('cooktop-gas', 'gas stove')).toBe(true)
+  expect(kitchenItemMatches('dishwasher', 'refrigerator')).toBe(false)
+  const fridge = CabinetModuleNode.parse({
+    ...cabinetPresetById('fridge-single').createPatch(),
+    name: 'My cold storage',
+  })
+  expect(kitchenPresetForModule(fridge)).toBe('fridge-single')
+  expect(fridge.carcassHeight).toBeGreaterThan(1.5)
+  expect(fridge.withCountertop).toBe(false)
+  const wall = CabinetModuleNode.parse(cabinetPresetById('wall-cabinet').createPatch())
+  expect(wall.showPlinth).toBe(false)
+  expect(wall.withCountertop).toBe(false)
+  expect(kitchenPresetForModule(wall, CabinetNode.parse({ runTier: 'wall' }))).toBe('wall-cabinet')
 })
 
 test('placed cabinet runs and modules opt into ordinary body dragging', () => {
@@ -101,9 +129,7 @@ test('tall modules expose a visible height resize handle', () => {
     typeof cabinetModuleDefinition.handles === 'function'
       ? cabinetModuleDefinition.handles(module, sceneApi)
       : cabinetModuleDefinition.handles
-  const heightHandle = handles?.find(
-    (handle) => handle.kind === 'linear-resize' && handle.axis === 'y',
-  )
+  const heightHandle = handles?.find((handle) => handle.kind === 'extent' && handle.axis === 'y')
 
   expect(heightHandle).toBeDefined()
   expect(heightHandle?.visible?.(module, sceneApi)).not.toBe(false)
@@ -123,9 +149,7 @@ test('finish height is included in the module footprint and height handle positi
   })
   const sceneApi = sceneApiFixture([run as AnyNode, module as AnyNode])
   const handles = cabinetModuleDefinition.handles(module, sceneApi)
-  const heightHandle = handles?.find(
-    (handle) => handle.kind === 'linear-resize' && handle.axis === 'y',
-  )
+  const heightHandle = handles?.find((handle) => handle.kind === 'extent' && handle.axis === 'y')
   const footprint = cabinetModuleDefinition.capabilities.floorPlaced?.footprint?.(module)
   const totalHeight =
     (module.showPlinth ? module.plinthHeight : 0) +
@@ -175,9 +199,9 @@ test('nested wall cabinet width handles resize only the selected wall module', (
   const sceneApi = sceneApiFixture([run as AnyNode, base as AnyNode, wall as AnyNode])
   const widthHandle = cabinetModuleDefinition
     .handles(wall, sceneApi)
-    .find((handle) => handle.kind === 'linear-resize' && handle.axis === 'x')
+    .find((handle) => handle.kind === 'extent' && handle.axis === 'x')
 
-  expect(widthHandle?.overrideTarget?.(wall, sceneApi)).toBeUndefined()
+  expect(widthHandle?.target?.(wall, sceneApi)).toBeUndefined()
   const patch = widthHandle?.apply(wall, wall.width + 0.1, sceneApi)
   expect(patch?.position?.[1]).toBe(wall.position[1])
   widthHandle?.commit?.(wall, patch!, sceneApi)
