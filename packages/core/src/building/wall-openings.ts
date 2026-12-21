@@ -158,7 +158,7 @@ function openingFloor(
       if (end > start)
         bottom = Math.max(bottom, supportSegmentAt(segment, start), supportSegmentAt(segment, end))
     }
-    return Math.min(0, bottom - support.elevation)
+    return bottom - support.elevation
   }
   return Math.min(
     0,
@@ -176,7 +176,7 @@ function doorSillAt(
   rail: WallRect | undefined,
   requested: number,
 ) {
-  if (requested >= 0) return requested
+  if (!rail && requested >= 0) return requested
   return Math.max(
     requested,
     openingFloor(wall, nodes, centre, width, rail) + wallOpeningMargin(wall),
