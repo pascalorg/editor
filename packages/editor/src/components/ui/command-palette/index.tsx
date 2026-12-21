@@ -395,7 +395,11 @@ export function CommandPalette({ emptyAction }: { emptyAction?: CommandPaletteEm
                         // palette closes it, like the built-ins — otherwise the
                         // dialog overlay keeps swallowing clicks under a full-screen
                         // surface the command opened (Sheets).
-                        onSelect={() => (action.navigate ? action.execute() : run(() => action.execute()))}
+                        onSelect={() => {
+                          if (action.when?.() === false) return
+                          if (action.navigate) action.execute()
+                          else run(() => action.execute())
+                        }}
                         shortcut={action.shortcut}
                       />
                     ))}
