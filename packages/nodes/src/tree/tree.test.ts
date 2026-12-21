@@ -29,6 +29,7 @@ import { buildTree } from './build'
 import { buildTreeFloorplan } from './floorplan'
 import { buildTreeFarGeometry, buildTreeGeometry } from './geometry'
 import { placeTree } from './placement'
+import { seasonFoliage } from './season'
 
 const treesOnChangedGround = (nodes: Record<string, AnyNode>, previous: Map<string, unknown[]>) =>
   siteKindsOnChangedGround(nodes, previous, 'tree', SITE_GROUND_DEPENDENCY_TYPES)
@@ -432,7 +433,15 @@ test('ground invalidation and plan dependencies remain restricted to the owning 
 
 test('a season turns the leaves and keeps the wood', () => {
   const tree = (form: 'round' | 'conifer', season: 'spring' | 'summer' | 'autumn' | 'winter') =>
-    buildTree({ form, heightM: 9, foliage: '#609343', density: 0.85, seed: 7, gen: 1, season })
+    buildTree({
+      form,
+      heightM: 9,
+      foliage: seasonFoliage(form, season),
+      density: 0.85,
+      seed: 7,
+      gen: 1,
+      season,
+    })
   const woodOf = (mesh: ReturnType<typeof buildTree>['near']) =>
     mesh.position.slice(0, (mesh.barkUV.length / 2) * 3)
   const cards = (mesh: ReturnType<typeof buildTree>['near']) => mesh.sprigs.length

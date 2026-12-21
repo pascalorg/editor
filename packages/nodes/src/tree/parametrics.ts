@@ -4,12 +4,12 @@ import {
   TREE_FORMS,
   TREE_LEAF_SCALE,
   TREE_LIMITS,
-  TREE_SEASONS,
   TREE_TRUNK_THICKNESS,
   TREE_WEATHERS,
   type TreeNode,
   useScene,
 } from '@pascal-app/core'
+import { TreeSeasonControl } from './season-control'
 import { TreeSpreadControl } from './spread-control'
 
 // The auto-inspector translates definition labels and options at display time.
@@ -51,7 +51,7 @@ export const treeParametrics: ParametricDescriptor<TreeNode> = {
     },
     {
       label: 'Season',
-      fields: [{ key: 'season', kind: 'enum', options: TREE_SEASONS }],
+      fields: [{ key: 'season', kind: 'custom', component: TreeSeasonControl }],
     },
     {
       label: 'Weather',
