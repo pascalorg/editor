@@ -937,25 +937,48 @@ for (const mover of ['catalog', 'registry'] as const)
     expect({ ...drops[1]!.committed, id: null }).toEqual({ ...drops[0]!.committed, id: null })
   })
 
-test('a standalone module with a countertop hosts a registry drop on its top for either event order', async () => {
-  const drops = []
-  for (const order of ['grid first', 'host first'])
-    drops.push(
-      await dropOnCounter(
-        'registry',
-        order,
-        'standalone module',
-        () => new Vector3(0.15, 0.92, 0.1),
-      ),
-    )
-  for (const { committed, preview, world } of drops) {
-    expect(committed.parentId).toBe('cabinet-module_plain')
-    expect(committed.position[0]).toBeCloseTo(0.15, 6)
-    expect(committed.position[1]).toBeCloseTo(0.92, 6)
-    expect(committed.position[2]).toBeCloseTo(0.1, 6)
-    expectSameMatrix(world, preview)
-  }
-})
+for (const mover of ['catalog', 'registry'] as const)
+  test(`a standalone module with a countertop hosts a ${mover} drop on its top for either event order`, async () => {
+    const drops = []
+    for (const order of ['grid first', 'host first'])
+      drops.push(
+        await dropOnCounter(mover, order, 'standalone module', () => new Vector3(0.15, 0.92, 0.1)),
+      )
+    for (const { committed, preview, world } of drops) {
+      expect(committed.parentId).toBe('cabinet-module_plain')
+      expect(committed.position[0]).toBeCloseTo(0.15, 6)
+      expect(committed.position[1]).toBeCloseTo(0.92, 6)
+      expect(committed.position[2]).toBeCloseTo(0.1, 6)
+      expectSameMatrix(world, preview)
+    }
+  })
+
+for (const [label, withCountertop, countertopThickness, y] of [
+  ['an unfinished top', false, 0.02, 0.9],
+  ['a worktop with no thickness', true, 0, 0.9],
+  ['an interior shelf below the worktop', true, 0.02, 0.7],
+] as const) {
+  test(`a standalone cabinet module does not host catalog items on ${label}`, () => {
+    const module = CabinetModuleNode.parse({
+      parentId: level.id,
+      carcassHeight: 0.8,
+      showPlinth: true,
+      plinthHeight: 0.1,
+      withCountertop,
+      countertopThickness,
+    })
+    seed([module])
+    expect(
+      resolveSurfacePlacement({
+        host: module,
+        childKind: 'item',
+        childFootprint: { size: [0.1, 0.1, 0.1], rotationY: 0 },
+        hit: { point: [0, y, 0], normalWorldY: 1 },
+        scene: createSceneApi(useScene),
+      }),
+    ).toBeNull()
+  })
+}
 
 for (const kind of ['column', 'box', 'L notch'] as const)
   for (const mode of ['offset', 'grab-offset', 'centred grab', 'centred with neighbour'] as const)

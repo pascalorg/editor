@@ -69,8 +69,11 @@ function requireCopyableRoot(nodes: SceneNodes, node: AnyNode) {
 
 function isDescendantOf(nodes: SceneNodes, id: string, rootIds: ReadonlySet<string>): boolean {
   let parentId = nodes[id]?.parentId
-  while (parentId) {
+  // A loaded scene can keep a parent cycle, so stop at the first repeated ancestor.
+  const visited = new Set<string>()
+  while (parentId && !visited.has(parentId)) {
     if (rootIds.has(parentId)) return true
+    visited.add(parentId)
     parentId = nodes[parentId]?.parentId
   }
   return false

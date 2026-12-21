@@ -189,6 +189,7 @@ export {
   requestViewerFrame,
 } from './lib/frame-demand'
 export { geometryShapeHash, sameGeometryShape } from './lib/geometry-shape-hash'
+export { GltfNestedUrlRefused, refuseDisallowedGltfUrls } from './lib/gltf-nested-urls'
 export { preserveGltfUnlit } from './lib/gltf-unlit'
 export {
   diffGpuWorkCounters,
