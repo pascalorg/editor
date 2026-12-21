@@ -1,4 +1,4 @@
-import { get, set } from 'idb-keyval'
+import { del, delMany, get, keys, set } from 'idb-keyval'
 import { AssetUrl, isSchemeRelativeUrl } from '../schema/asset-url'
 import { ARTIFACT_URL_PREFIX, resolveArtifactUrl } from './artifact-store'
 import { randomId } from './random-id'
@@ -7,6 +7,19 @@ export const ASSET_PREFIX = 'asset_data:'
 
 // Cache for active object URLs to prevent leaks and flickering
 const urlCache = new Map<string, string>()
+
+function assetIdFromUrl(url: string): string | null {
+  if (!url.startsWith('asset://')) return null
+  return url.replace('asset://', '') || null
+}
+
+function revokeCachedObjectUrl(id: string) {
+  const objectUrl = urlCache.get(id)
+  if (objectUrl) {
+    URL.revokeObjectURL(objectUrl)
+    urlCache.delete(id)
+  }
+}
 
 /**
  * Stored shape for assets. Raw bytes go through the portable structured-clone
@@ -99,4 +112,54 @@ export async function loadAssetUrl(url: string): Promise<string | null> {
 
   if (url.startsWith('data:')) return url
   return AssetUrl.safeParse(url).success ? url : null
+}
+
+/**
+ * Delete a locally stored `asset://` file from IndexedDB and drop any cached
+ * object URL. No-op for non-asset URLs.
+ *
+ * Callers must only invoke this when no *persisted* scene still references
+ * the URL — IndexedDB is origin-global and not scoped by project (#733).
+ */
+export async function deleteAsset(url: string): Promise<boolean> {
+  const id = assetIdFromUrl(url)
+  if (!id) return false
+  try {
+    await del(`${ASSET_PREFIX}${id}`)
+    revokeCachedObjectUrl(id)
+    return true
+  } catch (error) {
+    console.error('Failed to delete asset:', error)
+    return false
+  }
+}
+
+/** Every `asset://` id currently stored in IndexedDB. */
+export async function listLocalAssetUrls(): Promise<string[]> {
+  const urls: string[] = []
+  for (const key of await keys()) {
+    if (typeof key === 'string' && key.startsWith(ASSET_PREFIX) && key.length > ASSET_PREFIX.length)
+      urls.push(`asset://${key.slice(ASSET_PREFIX.length)}`)
+  }
+  return urls
+}
+
+/**
+ * Permanently remove unreferenced local assets in one transaction. The caller
+ * must exclude concurrent writes and keep references from all projects,
+ * drafts and history on this origin. Snapshot candidates before inventory.
+ */
+export async function sweepLocalAssetsExcept(
+  keep: ReadonlySet<string>,
+  candidates: readonly string[],
+): Promise<number> {
+  const ids = new Set<string>()
+  for (const url of candidates) {
+    const id = assetIdFromUrl(url)
+    if (id && !keep.has(url)) ids.add(id)
+  }
+  if (ids.size === 0) return 0
+  await delMany([...ids].map((id) => `${ASSET_PREFIX}${id}`))
+  for (const id of ids) revokeCachedObjectUrl(id)
+  return ids.size
 }
