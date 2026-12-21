@@ -3,34 +3,71 @@ import {
   diffuseColor,
   Fn,
   If,
-  max,
   normalWorld,
   positionWorld,
   renderGroup,
+  roughness,
   uniform,
   vec3,
 } from 'three/tsl'
+import { isOpeningGlassMaterial } from './material-hooks'
 import { daylightRooms } from './rooms'
 
 type N = any
+
+const MIN_ROOM_PROBE_SAMPLED_TEXTURES = 20
+
+function webgpuDevice(renderer: object) {
+  return (
+    renderer as {
+      backend?: { device?: { limits?: { maxSampledTexturesPerShaderStage?: number } } }
+    }
+  ).backend?.device
+}
+
+export function supportsRoomProbes(renderer: object): boolean {
+  const device = webgpuDevice(renderer)
+  if (!device) return false
+  // Indoor High/Ultra need 17–18 textures before extra material maps. Samplers have a
+  // separate budget (Metal can expose 32 sampled textures with only 16 samplers).
+  const limit = device.limits?.maxSampledTexturesPerShaderStage
+  return typeof limit !== 'number' || limit >= MIN_ROOM_PROBE_SAMPLED_TEXTURES
+}
+
+/** Room shadow spots only need suppression when a WebGPU device caps sampled textures below 20. */
+export function supportsRoomShadowSpots(renderer: object): boolean {
+  const limit = webgpuDevice(renderer)?.limits?.maxSampledTexturesPerShaderStage
+  return typeof limit !== 'number' || limit >= MIN_ROOM_PROBE_SAMPLED_TEXTURES
+}
 
 /** Window spill only: receivers darker than this albedo are lit as if they had it (decal-style). */
 const spillAlbedoFloor = uniform(0.35).setGroup(renderGroup)
 
 /**
- * The daylight look's scene-pass lighting hooks: room light enters the material lighting as
- * indirect irradiance (`getGI`, × albedo, × contact AO), the room enclosure dims the sky IBL
- * (`getAO`), and outside surfaces receive the window spill and exterior lamps at night.
+ * The daylight look's scene-pass lighting hooks:
+ * - room light enters the material lighting as indirect irradiance (`getGI`, × albedo, × contact AO);
+ * - sky IBL attenuation (`getSkyEnclosure`) flows into `DaylightRoomEnvironmentNode` (0 in sealed
+ *   blind rooms, `indoorEnv × skyVisibility` in windowed rooms, 1 outdoors) instead of abusing
+ *   `getAO`, so material contact AO and Lagarde Specular Occlusion stay intact and blind rooms
+ *   never black out their own lamp diffuse;
+ * - local indoor specular reflections + analytic lamp specular highlights (`getRoomSpecular`) enter
+ *   `builder.context.radiance` only (never `iblIrradiance`), giving metals, car paint and interior
+ *   glass physically grounded indoor reflections with zero diffuse double-counting;
+ * - interior glass (vitrines, furniture) also receives `getSkyEnclosure` + `getRoomSpecular` so
+ *   underground glass reflects its own room instead of outdoor midday sky, while architectural
+ *   opening panes stay full sky;
+ * - outside surfaces receive the window spill and exterior lamps at night.
  *
  * Materials flagged `userData.noRooms` (the grounds) skip the room system: the dilated room
  * map reaches ~20 cm past the walls and would light a strip of lawn.
  */
-export function daylightRoomContext(): N {
+export function daylightRoomContext(probesEnabled = true): N {
   const rooms = daylightRooms
-  const room = rooms.probeRoomNode()
-  const roomNode = rooms.lightingNode(room)
+  const room = rooms.probeRoomNode().toVar()
+  const roomNode = rooms.lightingNode(room).toVar()
   const enclosure = roomNode.w
-  const outsideMask = rooms.exteriorMaskNode(room)
+  const roomSpec = rooms.roomSpecularNode(room, roughness)
+  const outsideMask = rooms.exteriorMaskNode(room).toVar()
   // GI is later × albedo, so near-black paving would swallow the pools: lift dark receivers for
   // the spill term only (like a light decal).
   const lum = diffuseColor.rgb.dot(vec3(0.2126, 0.7152, 0.0722)).max(1e-3)
@@ -47,18 +84,34 @@ export function daylightRoomContext(): N {
   })()
 
   return context({
-    getAO: (input: N, { material }: N) => {
-      if (material.transparent === true) return input
-      if (material.userData.noRooms) return input
-      return input !== null ? input.mul(enclosure) : enclosure
+    roomProbesEnabled: probesEnabled,
+    getProbeRoom: ({ material, object }: N) => {
+      if (material.userData?.noRooms) return null
+      if (material.transparent === true && isOpeningGlassMaterial(material, object)) return null
+      return room
+    },
+    getOutsideMask: ({ material, object }: N) => {
+      if (material.userData?.noRooms) return null
+      if (material.transparent === true && isOpeningGlassMaterial(material, object)) return null
+      return outsideMask
+    },
+    getSkyEnclosure: ({ material, object }: N) => {
+      if (material.userData?.noRooms) return null
+      if (material.transparent === true && isOpeningGlassMaterial(material, object)) return null
+      return enclosure
+    },
+    getRoomSpecular: ({ material, object }: N) => {
+      if (material.userData?.noRooms) return null
+      if (material.transparent === true && isOpeningGlassMaterial(material, object)) return null
+      return roomSpec
     },
     getGI: (input: N, { material }: N) => {
       if (material.transparent === true) return input
-      // The lighting model multiplies GI by the AO term again: undo it so room light keeps only
-      // the contact AO, and outside terms aren't dimmed by an enclosure they don't sit in.
-      let gi: N
-      if (material.userData.noRooms) gi = spill.add(exteriorLamps)
-      else gi = outsideLight.add(roomNode.xyz).div(max(enclosure, 1e-3))
+      // Contact AO is no longer overloaded with sky enclosure, so room irradiance enters directly
+      // without dividing by `enclosure` (which would blow up or zero-out in blind rooms).
+      const gi = material.userData?.noRooms
+        ? spill.add(exteriorLamps)
+        : roomNode.xyz.add(outsideLight)
       return input !== null ? input.add(gi) : gi
     },
   })

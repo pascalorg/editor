@@ -159,7 +159,12 @@ describe('deferred wall T-junction repair on export (#1273)', () => {
 
     let prepared: ReturnType<typeof prepareSceneForExport> | null = null
     try {
-      runWallBuildFrame()
+      // A spent frame can defer a wall until the next frame. Finish both before exporting.
+      for (let frame = 0; frame < 4 && useScene.getState().dirtyNodes.size > 0; frame++) {
+        runWallBuildFrame()
+      }
+      expect(useScene.getState().dirtyNodes.has(mainWall.id)).toBe(false)
+      expect(useScene.getState().dirtyNodes.has(crossWall.id)).toBe(false)
 
       // Live wall mesh defers T-junction repair.
       expect(mainMesh.geometry.userData.wallTJunctions).toBe('deferred')

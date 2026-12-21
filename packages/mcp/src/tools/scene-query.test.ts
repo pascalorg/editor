@@ -265,6 +265,7 @@ describe('scene query tools', () => {
       )
       bridge.createNode(
         SlabNode.parse({
+          slots: { top: 'library:concrete-plate' },
           polygon: [
             [0, 0],
             [4, 0],

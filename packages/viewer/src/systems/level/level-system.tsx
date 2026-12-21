@@ -87,7 +87,7 @@ export const LevelSystem = () => {
       // feel at 60 fps, exact snap instead of overshoot on slow frames.
       const held = heldLevelY(levelId)
       if (held !== undefined) obj.position.y = held
-      else if (appeared) obj.position.y = targetY
+      else if (appeared || Math.abs(obj.position.y - targetY) < 1e-4) obj.position.y = targetY
       else obj.position.y = lerp(obj.position.y, targetY, Math.min(1, delta * 12))
       placed.add(obj)
 

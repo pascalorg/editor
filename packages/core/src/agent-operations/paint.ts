@@ -2,6 +2,11 @@ import { refuse } from '../agent-tools/refusal'
 import { slabSurfaceScriptPaintRefusal } from '../lib/floor-plate-paint'
 import { wallFaceScriptPaintRefusal } from '../lib/wall-face-script'
 import type { MaterialSurface } from '../material-kinds'
+import {
+  getCatalogMaterialById,
+  getMaterialPresetByRef,
+  parseMaterialRef,
+} from '../material-library'
 import { GLAZED_ROOF_SLOTS, nodeSlotDeclarations } from '../node-slots'
 import { nearestLibraryColorRef } from '../procedural-items/library-colors'
 import {
@@ -13,6 +18,7 @@ import {
   type RoofNode,
   type RoofSegmentNode,
   type SceneMaterial,
+  type SceneMaterialId,
   type WallFace,
   type WallNode,
   type WallTrimKind,
@@ -21,7 +27,12 @@ import { buildWallFinishLayout, getWallLevelZones } from '../systems/wall/wall-f
 import { planWallPaint } from '../systems/wall/wall-paint-plan'
 import { roomFaceCover } from '../systems/wall/wall-room-sides'
 import { finishSurface, requireMaterialRef } from './material-refs'
-import { exactColorMaterial, resolveInlinePaintMaterial } from './scene-materials'
+import {
+  exactColorMaterial,
+  resolveInlinePaintMaterial,
+  tintedLibraryMaterial,
+  tintedSceneMaterial,
+} from './scene-materials'
 import type { AgentContext, AgentOperation, SceneNodes } from './types'
 
 /**
@@ -41,6 +52,7 @@ type PaintInput = {
   color?: string
   material?: string | MaterialSchema
   materialName?: string
+  tint?: string
   exact?: boolean
   erase?: true
 }
@@ -93,8 +105,13 @@ function finishOf(
       'finish_required',
       'Give one finish: color (#rrggbb), material (a library or scene ref, or a native material), or erase: true.',
     )
-  if (input.materialName !== undefined && typeof input.material !== 'object')
-    refuse('invalid_material_name', 'materialName names a native material only.')
+  if (input.tint !== undefined && typeof input.material !== 'string')
+    refuse(
+      'invalid_tint',
+      'tint multiplies onto a textured library:<id> or scene:<id> material: give material as a ref string.',
+    )
+  if (input.materialName !== undefined && typeof input.material !== 'object' && !input.tint)
+    refuse('invalid_material_name', 'materialName names a native or tinted material only.')
   if (input.exact && !input.color)
     refuse('invalid_exact', 'exact keeps a color as given: give color.')
   if (input.erase) return { ref: undefined }
@@ -116,6 +133,47 @@ function finishOf(
     paint: true,
     materials: context.materials,
   })
+  if (input.tint) {
+    const parsed = parseMaterialRef(ref)
+    if (parsed?.kind === 'scene') {
+      const source = context.materials?.[parsed.id as SceneMaterialId]
+      if (!source)
+        refuse('unknown_material', `${ref} is not one of this scene's materials.`, {
+          material: ref,
+        })
+      const tinted = tintedSceneMaterial(
+        context.materials,
+        input.tint,
+        source,
+        input.materialName ?? `${source.name} (${input.tint.toLowerCase()})`,
+      )
+      if (!tinted)
+        refuse('invalid_tint', `Cannot tint ${ref}: source material has no texture maps.`, {
+          material: ref,
+        })
+      return tinted
+    }
+    const preset = getMaterialPresetByRef(ref)
+    const catalogItem = getCatalogMaterialById(parsed?.id)
+    if (!preset)
+      refuse(
+        'invalid_tint',
+        `Cannot tint ${ref}: material preset maps are not loaded in the catalog.`,
+        { material: ref },
+      )
+    const tinted = tintedLibraryMaterial(
+      context.materials,
+      input.tint,
+      preset,
+      input.materialName ??
+        `${catalogItem?.label ?? parsed?.id ?? ref} (${input.tint.toLowerCase()})`,
+    )
+    if (!tinted)
+      refuse('invalid_tint', `Cannot tint ${ref}: material has no albedo texture map.`, {
+        material: ref,
+      })
+    return tinted
+  }
   const sceneMaterial = context.materials
     ? Object.values(context.materials).find((entry) => `scene:${entry.id}` === ref)
     : undefined

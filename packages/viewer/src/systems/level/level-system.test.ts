@@ -22,7 +22,7 @@ beforeEach(() => {
   previousViewerState = useViewer.getState()
 })
 
-function setupLevels(baseElevations: number[]) {
+function setupLevels(baseElevations: number[], height = 2.5) {
   const buildingId = 'building_base-elevation-system-test'
   const levels = baseElevations.map((baseElevation, level) => ({
     object: 'node',
@@ -34,7 +34,7 @@ function setupLevels(baseElevations: number[]) {
     children: [],
     level,
     baseElevation,
-    height: 2.5,
+    height,
   }))
   const building = {
     object: 'node',
@@ -425,5 +425,25 @@ describe('a level held by a construction reveal', () => {
     await updateLevelPresentation(1 / 60)
     expect(restored.position.y).toBe(2.5)
     expect(objects[1]!.position.y).toBe(5)
+  })
+
+  test('settled non-binary level elevations do not suffer 1-ULP lerp drift across varying frame deltas', async () => {
+    const { objects } = setupLevels([-3.6, 0, 3.6], 3.6)
+    setLevelMode('stacked')
+    const renderer = await create(createElement(LevelSystem))
+    try {
+      await renderer.advanceFrames(1, 1 / 60)
+      const settled = objects.map((object) => object.position.y)
+      expect(settled.some((y) => Math.abs(Math.abs(y) - 3.6) < 1e-6)).toBe(true)
+      for (const dt of [1 / 60, 1 / 40, 1 / 30, 1 / 20, 1 / 15, 1 / 60]) {
+        await renderer.advanceFrames(1, dt)
+        expect(objects.map((object) => object.position.y)).toEqual(settled)
+        for (let i = 0; i < objects.length; i++) {
+          expect(Object.is(objects[i]!.position.y, settled[i]!)).toBe(true)
+        }
+      }
+    } finally {
+      await renderer.unmount()
+    }
   })
 })

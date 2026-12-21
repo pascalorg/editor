@@ -11,5 +11,12 @@ export function lawnContextNodes(
       ? (ctx?.sceneNodes?.[node.parentId as AnyNodeId] ??
         ctx?.resolve?.(node.parentId as AnyNodeId))
       : undefined)
-  return siteContextNodes(node, { ...ctx, parent })
+  // Spreading the geometry context would eagerly resolve every site sibling.
+  return siteContextNodes(node, {
+    parent,
+    sceneNodes: ctx?.sceneNodes,
+    frameNodes: ctx?.frameNodes,
+    resolve: ctx?.resolve,
+    byKind: ctx?.byKind,
+  })
 }

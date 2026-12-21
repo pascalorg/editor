@@ -1,8 +1,7 @@
 // Only one index may observe a scene, and observed objects must own their Layers.
 // Insertions without childadded are not observed: call register(subtree) afterward.
-// Replaced Layers are repaired for known members during prepare(); other objects
-// need register(object), since discovering them would require a full-scene scan.
-import { type Camera, type Material, Object3D, type Scene, Vector2 } from 'three'
+// Observe Layers replacement directly so preparing an empty layer never scans another layer.
+import { type Camera, Color, type Material, Object3D, type Scene, Vector2 } from 'three'
 import { type NodeFrame, PassNode } from 'three/webgpu'
 
 const maskObserver = Symbol('LayerPassIndex.maskObserver')
@@ -23,8 +22,8 @@ export function isLayoutObserved(scene: Object3D): boolean {
   return observedScenes.has(scene)
 }
 
-function maskOwner(object: Object3D) {
-  const get = Object.getOwnPropertyDescriptor(object.layers, 'mask')?.get as
+function maskOwner(layers: Object3D['layers']) {
+  const get = Object.getOwnPropertyDescriptor(layers, 'mask')?.get as
     | ((() => number) & { [maskObserver]?: Object3D })
     | undefined
   return get?.[maskObserver]
@@ -70,7 +69,7 @@ export class LayerPassIndex {
   private attach = (object: Object3D) => {
     if (this.cleanups.has(object)) return
     const layers = object.layers
-    if (maskOwner(object)) {
+    if (maskOwner(layers)) {
       throw new Error('LayerPassIndex requires one index per scene and unshared Layers')
     }
     let mask = layers.mask
@@ -94,11 +93,49 @@ export class LayerPassIndex {
         sync()
       },
     })
+    // A castShadow write changes shadow-pass membership independently of layer masks.
+    const castShadow = Object.getOwnPropertyDescriptor(object, 'castShadow')
+    const observeCaster = 'isMesh' in object && castShadow?.configurable && castShadow.writable
+    let casts = object.castShadow
+    const getCastShadow = () => casts
+    if (observeCaster)
+      Object.defineProperty(object, 'castShadow', {
+        configurable: true,
+        enumerable: castShadow.enumerable,
+        get: getCastShadow,
+        set: (value: boolean) => {
+          if (value !== casts) layoutRevision++
+          casts = value
+        },
+      })
+    const descriptor = Object.getOwnPropertyDescriptor(object, 'layers')!
+    const getLayers = () => layers
+    Object.defineProperty(object, 'layers', {
+      configurable: true,
+      enumerable: descriptor.enumerable,
+      get: getLayers,
+      set: (replacement: typeof layers) => {
+        if (replacement === layers) return
+        if (maskOwner(replacement))
+          throw new Error('LayerPassIndex requires one index per scene and unshared Layers')
+        this.cleanups.get(object)!()
+        this.cleanups.delete(object)
+        object.layers = replacement
+        this.attach(object)
+      },
+    })
     const added = ({ child }: { child: Object3D }) => this.attach(child)
     const removed = ({ child }: { child: Object3D }) => this.detach(child)
     object.addEventListener('childadded', added)
     object.addEventListener('childremoved', removed)
     this.cleanups.set(object, () => {
+      if (
+        observeCaster &&
+        Object.getOwnPropertyDescriptor(object, 'castShadow')?.get === getCastShadow
+      )
+        Object.defineProperty(object, 'castShadow', { ...castShadow, value: casts })
+      if (Object.getOwnPropertyDescriptor(object, 'layers')?.get === getLayers)
+        Object.defineProperty(object, 'layers', descriptor)
       object.removeEventListener('childadded', added)
       object.removeEventListener('childremoved', removed)
       if (Object.getOwnPropertyDescriptor(layers, 'mask')?.get === getMask) {
@@ -122,26 +159,28 @@ export class LayerPassIndex {
     this.cleanups.delete(object)
   }
 
+  empty(layer: number, camera: Camera) {
+    const members = this.members.get(1 << layer)!
+    return members.size === 0 || (members.size === 1 && members.has(camera))
+  }
+
   prepare(layer: number, roots: Object3D[]) {
     roots.length = 0
     const members = this.members.get(1 << layer)!
-    // Repairs can change membership, so finish them before choosing nested roots.
-    for (const tracked of this.members.values()) {
-      for (const object of [...tracked]) {
-        let root = object
-        while (root.parent && root !== this.source) root = root.parent
-        if (root !== this.source) this.detach(root)
-        else if (maskOwner(object) !== object) this.register(object)
-      }
-    }
     let drawable = false
     let shadowLight = false
     for (const object of members) {
       let visible = object.visible
       let nested = false
+      let root = object
       for (let parent = object.parent; parent; parent = parent.parent) {
+        root = parent
         if (!parent.visible) visible = false
         if (members.has(parent)) nested = true
+      }
+      if (root !== this.source) {
+        this.detach(root)
+        continue
       }
       if (!visible) continue
       const { material, isLight, castShadow } = object as RenderObject
@@ -182,6 +221,7 @@ function compareSceneOrder(a: Object3D, b: Object3D): number {
 
 export class LayerPassNode extends PassNode {
   private readonly roots: Object3D[] = []
+  private readonly clearColor = new Color()
   private readonly size = new Vector2()
   private needsClear = true
 
@@ -227,6 +267,24 @@ export class LayerPassNode extends PassNode {
       // scene receiver and graph, including when they enable an empty layer.
       const root = this.scene
       if (shadowLight || hasSceneCallbacks) this.scene = source
+      const pipeline = renderer.drawingPipeline
+      const project = pipeline?.project
+      // Renderer calls project after onBeforeRender. An occlusion callback still gets
+      // its original scene and may add draws; check membership after it has returned.
+      const skipEmptyTraversal = hasSceneCallbacks && !drawable && !hasBackground && !!project
+      const ownedProject = skipEmptyTraversal && Object.hasOwn(pipeline, 'project')
+      if (skipEmptyTraversal) {
+        pipeline.project = (...args) => {
+          if (
+            args[0] === source &&
+            args[1] === this.camera &&
+            renderer.getRenderTarget() === this.renderTarget &&
+            this.index.empty(this.layer, this.camera)
+          )
+            return
+          project.apply(pipeline, args)
+        }
+      }
       try {
         if (this.scene !== source) {
           const updatedAncestors = new Set<Object3D>()
@@ -245,6 +303,10 @@ export class LayerPassNode extends PassNode {
         }
         super.updateBefore(frame)
       } finally {
+        if (skipEmptyTraversal) {
+          if (ownedProject) pipeline.project = project
+          else Reflect.deleteProperty(pipeline, 'project')
+        }
         this.scene = root
       }
       return
@@ -263,12 +325,16 @@ export class LayerPassNode extends PassNode {
 
     const target = renderer.getRenderTarget()
     const mrt = renderer.getMRT()
+    renderer.getClearColor(this.clearColor)
+    const alpha = renderer.getClearAlpha()
     try {
       renderer.setRenderTarget(this.renderTarget)
       renderer.setMRT(null)
+      renderer.setClearColor(0x000000, 0)
       renderer.clear(true, true, true)
       this.needsClear = false
     } finally {
+      renderer.setClearColor(this.clearColor, alpha)
       renderer.setRenderTarget(target)
       renderer.setMRT(mrt)
     }

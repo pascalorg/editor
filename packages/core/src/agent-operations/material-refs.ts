@@ -29,6 +29,7 @@ const KIND_SURFACES: Record<string, MaterialSurface> = {
   'stair-segment': 'floor',
   ceiling: 'ceiling',
   fence: 'outdoor',
+  site: 'outdoor',
   chimney: 'outdoor',
   door: 'furniture',
   window: 'furniture',

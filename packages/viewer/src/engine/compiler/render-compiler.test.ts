@@ -78,6 +78,27 @@ function compiler() {
   return compiler
 }
 
+test('compacting a page keeps picking and outline proxies for both fixed and shifted slots', () => {
+  const c = compiler()
+  try {
+    const first = entry(0),
+      middle = entry(1),
+      last = entry(2)
+    c.apply({ revision, upsert: [first, middle, last] })
+    const pageId = c.identity.slots.get(first.key)!.pageId
+    const firstProxy = c.outline(first.address)[0]!
+    const lastProxy = c.outline(last.address)[0]!
+    c.apply({ revision, remove: [middle.key], upsert: [] })
+    expect(c.identity.fromGpu(pageId, 0)?.proxy).toBe(firstProxy)
+    expect(c.identity.fromGpu(pageId, 1)?.proxy).toBe(lastProxy)
+    expect(c.identity.fromGpu(pageId, 2)).toBeUndefined()
+    expect(c.identity.addresses.has(middle.address)).toBe(false)
+    expect(c.outline(last.address)).toEqual([lastProxy])
+  } finally {
+    c.clear()
+  }
+})
+
 test('cell pages share geometry and preserve bidirectional semantic and GPU identity', () => {
   const c = compiler()
   c.apply({ revision, upsert: [entry(0), entry(1), entry(2, 40 * S)] })
@@ -325,6 +346,59 @@ test('per-node x-ray/isolation and storey shadow-only compose and restore existi
   c.setVisibility('storey', 'level_a', { mask: 1 << SCENE_LAYER })
   expect(c.pick(ray)).toHaveLength(2)
   c.clear()
+})
+
+test('custom layer picking follows the visible node even when its page stays on layer zero', () => {
+  const c = compiler()
+  try {
+    const first = entry(0)
+    const second = { ...entry(1), geometryHash: 'other', nodeId: 'other' }
+    c.apply({ revision, upsert: [first, second] })
+    c.setVisibility('node', first.nodeId, { mask: 1 << 5 })
+    const ray = new Raycaster(new Vector3(0, 0, 5), new Vector3(0, 0, -1))
+    expect(c.pick(ray)).toHaveLength(0)
+    ray.layers.set(5)
+    expect(c.pick(ray)[0]?.object.userData.subId).toBe(first.address)
+    ray.ray.origin.x = 2
+    expect(c.pick(ray)).toHaveLength(0)
+    ray.layers.enable(0)
+    expect(c.pick(ray)[0]?.object.userData.subId).toBe(second.address)
+  } finally {
+    c.clear()
+  }
+})
+
+test('merged slots hide with no preview and restore their original indices through layer changes', () => {
+  const c = compiler()
+  try {
+    const first = entry(0)
+    const second = { ...entry(1), geometryHash: 'other', nodeId: 'other' }
+    c.apply({ revision, upsert: [first, second] })
+    const page = [...c.pages.values()][0]!
+    const index = page.mesh.geometry.index!
+    const original = index.array.slice()
+    const { start, count } = page.ranges!.get(second.key)!
+    const children = page.cell.group.children
+    c.setVisibility('node', second.nodeId, { visible: false })
+    expect(children).toHaveLength(1)
+    expect(index.array.slice(0, start)).toEqual(original.slice(0, start))
+    expect(index.array.slice(start, start + count).every((n) => n === 0)).toBe(true)
+    c.setVisibility('node', second.nodeId, { mask: 1 << 5 })
+    expect(children).toHaveLength(1)
+    c.setVisibility('node', second.nodeId, { visible: true })
+    expect(children).toHaveLength(2)
+    expect(children[1]!.layers.mask).toBe(1 << 5)
+    c.setVisibility('node', second.nodeId, { visible: false })
+    expect(children).toHaveLength(1)
+    c.setVisibility('node', second.nodeId, { visible: true, mask: 0 })
+    expect(children).toHaveLength(1)
+    expect(index.array.slice(start, start + count).every((n) => n === 0)).toBe(true)
+    c.setVisibility('node', second.nodeId, { mask: 1 })
+    expect(children).toHaveLength(1)
+    expect(index.array).toEqual(original)
+  } finally {
+    c.clear()
+  }
 })
 
 test('hidden merged parts stay hidden throughout pose and material previews', () => {

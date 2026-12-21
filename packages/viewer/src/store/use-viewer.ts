@@ -18,6 +18,7 @@ import { createJSONStorage, persist } from 'zustand/middleware'
 import type { DaylightSite, LatLng } from '../lib/daylight/location'
 import type { Weather } from '../lib/daylight/sky'
 import type { TimeOfDay } from '../lib/daylight/solar'
+import { type DebugAov, parseDebugAov } from '../lib/debug-aov'
 import type { EdgeMode } from '../lib/edge-style'
 import type { ColorPreset, RenderShading } from '../lib/materials'
 import {
@@ -31,7 +32,14 @@ import { viewerPreferenceStorage } from '../lib/viewer-preference-storage'
 import { createWalkthroughInput } from '../lib/walkthrough-input'
 
 export type RenderContext = 'editor' | 'viewer'
-export type RenderQuality = 'low' | 'medium' | 'high'
+export type LightingQuality = 'low' | 'medium' | 'high'
+export type RenderQuality = LightingQuality | 'ultra'
+
+/** Ultra spends its extra pixels on planar water reflections. */
+export function lightingQuality(quality: RenderQuality): LightingQuality {
+  return quality === 'ultra' ? 'high' : quality
+}
+
 /** A quality tier, or `auto`: the tier the device was detected for. */
 export type RenderQualityChoice = RenderQuality | 'auto'
 export type MetricNotation = 'meters' | 'millimeters'
@@ -294,11 +302,11 @@ type ViewerState = {
   /** What the user picked (persisted); `auto` follows `detectedRenderQuality`. */
   renderQualityChoice: RenderQualityChoice
   /** The tier the device's capabilities call for (GPU, memory, form factor); never persisted. */
-  detectedRenderQuality: RenderQuality | null
+  detectedRenderQuality: LightingQuality | null
   /** The device renders on the CPU (software adapter or rasterizer); never persisted. */
   softwareRenderer: boolean
   setRenderQuality: (quality: RenderQualityChoice) => void
-  setDetectedRenderQuality: (quality: RenderQuality, softwareRenderer?: boolean) => void
+  setDetectedRenderQuality: (quality: LightingQuality, softwareRenderer?: boolean) => void
 
   // Embed-controlled ink-edge opacity override (null = use the per-mode default).
   inkOpacity: number | null
@@ -333,6 +341,9 @@ type ViewerState = {
 
   debugColors: boolean
   setDebugColors: (enabled: boolean) => void
+
+  debugAov: DebugAov
+  setDebugAov: (aov: DebugAov) => void
 
   /** Transient family isolation; null leaves the normal presentation intact. */
   xrayFamily: string | null
@@ -408,17 +419,17 @@ type PersistedViewerState = Partial<
 
 const TIMES_OF_DAY = ['dawn', 'golden', 'midday', 'blue', 'night'] as const
 const WEATHERS = ['clear', 'fair', 'cloudy', 'overcast'] as const
-const RENDER_QUALITY_CHOICES = ['auto', 'low', 'medium', 'high'] as const
+const RENDER_QUALITY_CHOICES = ['auto', 'low', 'medium', 'high', 'ultra'] as const
 
 /** Until the renderer is up and the device detected: touch devices Medium, others High. */
-function provisionalRenderQuality(): RenderQuality {
+export function provisionalRenderQuality(): LightingQuality {
   if (typeof window === 'undefined' || !window.matchMedia) return 'high'
   return window.matchMedia('(pointer: coarse)').matches ? 'medium' : 'high'
 }
 
 function effectiveRenderQuality(
   choice: RenderQualityChoice,
-  detected: RenderQuality | null,
+  detected: LightingQuality | null,
 ): RenderQuality {
   return choice === 'auto' ? (detected ?? provisionalRenderQuality()) : choice
 }
@@ -987,6 +998,12 @@ const useViewer = create<ViewerState>()(
 
       debugColors: false,
       setDebugColors: (enabled) => set({ debugColors: enabled }),
+
+      debugAov:
+        typeof window !== 'undefined'
+          ? parseDebugAov(new URLSearchParams(window.location.search).get('aov'))
+          : 'beauty',
+      setDebugAov: (debugAov) => set({ debugAov }),
 
       xrayFamily: null,
       setXrayFamily: (xrayFamily) => set({ xrayFamily }),

@@ -40,6 +40,7 @@ import {
   resolveWindowGeometryDependencies,
 } from '../../systems/window/window-recipe'
 import { buildWindowPreviewMesh } from '../../systems/window/window-system'
+import { buildPageWorkerResult } from './page-worker'
 import { COMPILER_CELL_SIZE, RenderCompiler } from './render-compiler'
 import { compiledSceneGeometry, trackCompiledGeometry } from './scene-geometry'
 import type { CompilerPrimitive } from './types'
@@ -72,6 +73,38 @@ function pool(document: SceneDocument) {
     2,
   )
 }
+
+test('mixed page attributes preserve authored channels and fill absent UVs and vertex colors', () => {
+  const bare = primitive(0)
+  const mapped = primitive(1)
+  const complete = primitive(2)
+  const count = bare.part.positions.length / 3
+  const uvs = box.getAttribute('uv').array as Float32Array
+  mapped.part = { ...mapped.part, uvs }
+  complete.part = {
+    ...complete.part,
+    uvs,
+    uvs2: new Float32Array(count * 2).fill(0.25),
+    colors: new Float32Array(count * 3).fill(0.5),
+  }
+  const { merged } = buildPageWorkerResult({
+    kind: 'merge',
+    origin: [0, 0, 0],
+    entries: [bare, mapped, complete].map(({ key, part, matrix }) => ({
+      key,
+      part,
+      matrix: matrix.toArray(),
+    })),
+  })
+  const { uv, uv2, color } = merged!.attributes
+  expect(uv!.array.slice(0, 2 * count)).toEqual(new Float32Array(2 * count))
+  expect(uv2!.array.slice(2 * count, 4 * count)).toEqual(uvs)
+  expect(uv2!.array.slice(4 * count)).toEqual(complete.part.uvs2!)
+  expect(color!.array.slice(0, 6 * count)).toEqual(new Float32Array(6 * count).fill(1))
+  expect(color!.array.slice(6 * count)).toEqual(complete.part.colors!)
+  expect(merged!.ranges.map(([, r]) => r.start)).toEqual([0, 36, 72])
+  expect(bare.part.uvs).toBeUndefined()
+})
 
 test('worker merged pages and cached BVHs preserve long-building picking, previews and precision', async () => {
   const document = new SceneDocument({

@@ -44,14 +44,14 @@ export const daylightUniforms = {
   emitterExpInv: uniform(1).setGroup(renderGroup),
   /** Lit lamp emitter brightness on screen, × display white. */
   emitterDisplay: uniform(4).setGroup(renderGroup),
-  /** 1 = the camera stands outside every room (drives the exterior window glow). */
+  /** 1 = the camera stands outside every room (drives exterior window glow and distance opacity). */
   cameraOutside: uniform(1).setGroup(renderGroup),
   /** Night window glow, and whether panes emit enough to bloom softly. */
-  windowGlow: uniform(1.12).setGroup(renderGroup),
+  windowGlow: uniform(0.68).setGroup(renderGroup),
   windowEmit: uniform(1).setGroup(renderGroup),
-  /** Tuned glass: base opacity at normal incidence and tint. */
-  glassOpacity: uniform(0.1).setGroup(renderGroup),
-  glassTint: uniform(new Color(0.86, 0.95, 0.93)).setGroup(renderGroup),
+  /** Clear glazing transmits the scene via alpha. Keep diffuse scattering small. */
+  glassOpacity: uniform(0.025).setGroup(renderGroup),
+  glassTint: uniform(new Color(0.012, 0.024, 0.044)).setGroup(renderGroup),
 }
 
 /**
@@ -79,4 +79,28 @@ export function setDaylightRenderer(renderer: object, active: boolean): void {
 
 export function isDaylightRenderer(renderer: unknown): boolean {
   return !!renderer && typeof renderer === 'object' && activeRenderers.has(renderer)
+}
+
+export type ActiveDaylightAtmosphere = {
+  skyRadiance: (dir: any) => any
+}
+
+let activeDaylightAtmosphere: ActiveDaylightAtmosphere | null = null
+const atmosphereListeners = new Set<() => void>()
+
+export function setActiveDaylightAtmosphere(atmosphere: ActiveDaylightAtmosphere | null): void {
+  if (activeDaylightAtmosphere === atmosphere) return
+  activeDaylightAtmosphere = atmosphere
+  for (const listener of atmosphereListeners) listener()
+}
+
+export function getActiveDaylightAtmosphere(): ActiveDaylightAtmosphere | null {
+  return activeDaylightAtmosphere
+}
+
+export function subscribeActiveDaylightAtmosphere(listener: () => void): () => void {
+  atmosphereListeners.add(listener)
+  return () => {
+    atmosphereListeners.delete(listener)
+  }
 }

@@ -32,7 +32,7 @@ import {
   SCENE_LAYER,
 } from '@pascal-app/viewer'
 import { plainToGroupedGeometry } from '@pascal-app/viewer/geometry'
-import { type BatchedMesh, Group, Mesh, type Object3D } from 'three'
+import { Group, Mesh, type Object3D } from 'three'
 import { buildPlainBeamGeometry } from '../../beam/plain-geometry'
 import { boxVentPaint } from '../../box-vent/paint'
 import { buildPlainBoxVentGeometry } from '../../box-vent/plain-geometry'
@@ -138,7 +138,9 @@ test('48 repeated solar panels collapse 96 source meshes into 2 batches', () => 
   const candidates = panels.map((p) => collectBatchCandidate(p.id)!)
   expect(candidates.reduce((sum, c) => sum + c.entries.length, 0)).toBe(96)
   expect(store.join(candidates, 3)).toHaveLength(96)
-  const batches = root.children.filter((c) => (c as BatchedMesh).isBatchedMesh) as BatchedMesh[]
+  const batches = root.children.filter((c) => c.userData.nodeBatch) as (Mesh & {
+    instanceCount: number
+  })[]
   expect(batches.map((batch) => batch.instanceCount)).toEqual([48, 48])
 })
 
