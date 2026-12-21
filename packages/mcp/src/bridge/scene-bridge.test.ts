@@ -5,6 +5,7 @@ import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import {
   BaseNode,
   BuildingNode,
+  CeilingNode,
   DoorNode,
   ElementNode,
   ElementTypeNode,
@@ -413,6 +414,28 @@ describe('SceneBridge', () => {
       expect(bridge.getNode(wall.id)).toBeNull()
       // Node count is unchanged.
       expect(Object.keys(bridge.getNodes()).length).toBe(pre)
+    })
+
+    test('checks the final ceiling after a create and update before writing any nodes', () => {
+      const level = bridge.findNodes({ type: 'level' })[0]!
+      const wall = WallNode.parse({ start: [0, 0], end: [1, 0] })
+      const ceiling = CeilingNode.parse({
+        polygon: [
+          [0, 0],
+          [3, 0],
+          [3, 3],
+          [0, 3],
+        ],
+      })
+      expect(() =>
+        bridge.applyPatch([
+          { op: 'create', node: wall, parentId: level.id },
+          { op: 'create', node: ceiling, parentId: level.id },
+          { op: 'update', id: ceiling.id, data: { boundary: 'auto', zoneId: 'zone_missing' } },
+        ]),
+      ).toThrow(/derived ceiling/)
+      expect(bridge.getNode(wall.id)).toBeNull()
+      expect(bridge.getNode(ceiling.id)).toBeNull()
     })
 
     test('rejects create with non-existent parentId', () => {
