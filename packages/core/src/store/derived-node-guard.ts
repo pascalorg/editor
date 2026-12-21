@@ -30,6 +30,8 @@ export const DERIVED_WRITER_TOKEN: unique symbol = Symbol('pascal.derived-writer
 export type DerivedWriteOptions = {
   /** Internal capability. Only core's reconciler paths can supply it. */
   derivedWriter?: typeof DERIVED_WRITER_TOKEN
+  /** For a single patch whose delete phase runs after its update phase. */
+  pendingFloorDeletions?: readonly AnyNodeId[]
 }
 
 export type DerivedSurfaceNode = SlabNode | CeilingNode
@@ -191,6 +193,7 @@ export function derivedFieldViolations(
 }
 
 export type DerivedNodeChanges = {
+  delete?: readonly AnyNodeId[]
   create?: readonly { node: AnyNode }[]
   update?: readonly { id: AnyNodeId; data: Partial<AnyNode> }[]
 }
@@ -590,7 +593,14 @@ export function filterDerivedNodeWrites<T extends DerivedNodeChanges>(
   if (options?.derivedWriter === DERIVED_WRITER_TOKEN) return changes
   if (changes.update) {
     const own = ownFloorIntentChanges(nodes, changes.update)
-    const update = own.conflicts.length ? [] : expandFloorIntentChanges(nodes, own.updates)
+    const update = own.conflicts.length
+      ? []
+      : expandFloorIntentChanges(
+          nodes,
+          own.updates,
+          changes.create?.map(({ node }) => node),
+          changes.delete ?? options?.pendingFloorDeletions,
+        )
     changes = { ...changes, update }
   }
   const created = createdNodes(changes.create)
@@ -650,12 +660,14 @@ export function assertDerivedNodeWrites(
 ): void {
   if (options?.derivedWriter === DERIVED_WRITER_TOKEN) return
   const own = ownFloorIntentChanges(nodes, changes.update ?? [])
+  const additions = changes.create?.map(({ node }) => node)
   const conflicts = [
     ...own.conflicts,
     ...floorIntentConflicts(
       nodes,
-      expandFloorIntentChanges(nodes, own.updates),
-      changes.create?.map(({ node }) => node),
+      expandFloorIntentChanges(nodes, own.updates, additions, changes.delete),
+      additions,
+      changes.delete,
     ),
   ]
   if (conflicts.length)

@@ -474,9 +474,10 @@ export class SceneBridge {
     // earlier-created ids and reflect earlier-deleted ids. Existence is read
     // id by id: enumerating the scene would read every node of a detached one.
     const simCreated = new Set<string>()
-    const simDeleted = new Set<string>()
+    const simDeleted = new Set<AnyNodeId>()
     const simAvailable = (id: string) =>
-      simCreated.has(id) || (!simDeleted.has(id) && nodes[id as AnyNodeId] !== undefined)
+      simCreated.has(id) ||
+      (!simDeleted.has(id as AnyNodeId) && nodes[id as AnyNodeId] !== undefined)
     // Parsed create nodes keyed by patch index — so the apply phase can use the
     // Zod-normalised copy (which has a generated id if the caller omitted one)
     // instead of the unparsed input.
@@ -539,6 +540,7 @@ export class SceneBridge {
     // that tries to author a floor plate or an auto ceiling leaves the scene
     // untouched like any other invalid patch.
     assertDerivedNodeWrites(nodes, {
+      delete: [...simDeleted],
       create: [...parsedCreateNodes.values()].map((node) => ({ node })),
       update: patches.flatMap((patch) =>
         patch.op === 'update' ? [{ id: patch.id, data: patch.data }] : [],
@@ -611,7 +613,12 @@ export class SceneBridge {
         for (const material of materialUpserts.values())
           this.store.getState().addSceneMaterial(material)
         this.store.getState().createNodes([...createOps.values(), ...planned.create])
-        this.store.getState().updateNodes([...updateOps].map(([id, data]) => ({ id, data })))
+        this.store.getState().updateNodes(
+          [...updateOps].map(([id, data]) => ({ id, data })),
+          {
+            pendingFloorDeletions: planned.delete,
+          },
+        )
         this.store.getState().deleteNodes(planned.delete)
       } finally {
         resumeSpaceDetection()

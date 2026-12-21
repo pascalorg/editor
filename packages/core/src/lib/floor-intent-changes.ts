@@ -164,10 +164,55 @@ function basePlateMove(nodes: Readonly<Record<string, AnyNode>>, { id, data }: U
   return { plate, delta }
 }
 
+/**
+ * Plan the stack, roof and ceiling moves together, against the same set of
+ * surviving supports. Apply topology edits first, leaving the original plate
+ * heights in place so the stack computes their displacement exactly once.
+ */
+function floorConstructionPlan(
+  nodes: Readonly<Record<string, AnyNode>>,
+  updates: readonly Update[],
+  created: readonly AnyNode[],
+  deleted: readonly string[],
+) {
+  const intent = normalizeBasePlateIntent(nodes, updates)
+  let supports = nodes
+  if (intent.some((update) => basePlateMove(nodes, update)?.delta)) {
+    const proposed = { ...nodes }
+    for (const id of deleted) delete proposed[id]
+    for (const node of created) proposed[node.id] = node
+    for (const node of created) {
+      const parent = node.parentId ? proposed[node.parentId] : undefined
+      if (parent && 'children' in parent)
+        proposed[parent.id] = {
+          ...parent,
+          children: [...new Set([...parent.children, node.id])],
+        } as AnyNode
+    }
+    for (const update of intent) {
+      const current = proposed[update.id]
+      if (!current) continue
+      const move = basePlateMove(nodes, update)
+      proposed[update.id] = {
+        ...current,
+        ...update.data,
+        ...(move && {
+          floorHeight: move.plate.floorHeight,
+          elevation: move.plate.elevation,
+        }),
+      } as AnyNode
+    }
+    supports = proposed
+  }
+  const stack = footprintStackChanges(supports, intent)
+  const constructionUpdates = [...intent, ...stack.updates]
+  const shared = movedRoofAndCeilingPlans(supports, constructionUpdates)
+  return { constructionUpdates, conflicts: stack.conflicts, ...shared }
+}
+
 function movedRoofAndCeilingPlans(
   nodes: Readonly<Record<string, AnyNode>>,
   constructionUpdates: readonly Update[],
-  proposed?: () => Readonly<Record<string, AnyNode>>,
 ): {
   roofs: Map<string, { node: RoofNode; plateIds: string[]; deltas: number[] }>
   ceilings: Map<string, { node: CeilingNode; plateIds: string[]; deltas: number[] }>
@@ -184,7 +229,7 @@ function movedRoofAndCeilingPlans(
   // The roof holder and the storey it covers can move independently. Even an
   // unchanged plate may rise with its storey or need to offset a moving holder.
   const before = getLevelElevations(nodes)
-  const after = { ...(proposed?.() ?? nodes) }
+  const after = { ...nodes }
   for (const { id, data } of constructionUpdates) {
     if (after[id]) after[id] = { ...after[id], ...data } as AnyNode
   }
@@ -231,10 +276,15 @@ function movedRoofAndCeilingPlans(
 export function expandFloorIntentChanges(
   nodes: Readonly<Record<string, AnyNode>>,
   updates: readonly Update[],
+  created: readonly AnyNode[] = [],
+  deleted: readonly string[] = [],
 ): Update[] {
-  const intent = normalizeBasePlateIntent(nodes, updates)
-  const stack = footprintStackChanges(nodes, intent)
-  const constructionUpdates = [...intent, ...stack.updates]
+  const { constructionUpdates, roofs, ceilings } = floorConstructionPlan(
+    nodes,
+    updates,
+    created,
+    deleted,
+  )
   const result = constructionUpdates.map((update) => ({ ...update }))
   for (const update of constructionUpdates) {
     const move = basePlateMove(nodes, update)
@@ -269,7 +319,6 @@ export function expandFloorIntentChanges(
       else result.push(translated)
     }
   }
-  const { roofs, ceilings } = movedRoofAndCeilingPlans(nodes, constructionUpdates)
   for (const { node, deltas } of roofs.values()) {
     const roofDelta = Math.max(...deltas)
     if (Math.abs(roofDelta) < 1e-6) continue
@@ -303,8 +352,8 @@ export function floorIntentConflicts(
   created: readonly AnyNode[] = [],
   deleted: readonly string[] = [],
 ) {
-  const stack = footprintStackChanges(nodes, updates)
-  if (stack.conflicts.length) return stack.conflicts
+  const sharedPlans = floorConstructionPlan(nodes, updates, created, deleted)
+  if (sharedPlans.conflicts.length) return sharedPlans.conflicts
   const groundOnly: RoomFloorConflict[] = updates.flatMap(({ id, data }) => {
     const plate = nodes[id]
     if (plate?.type !== 'slab' || plate.plateRole !== 'base') return []
@@ -362,9 +411,6 @@ export function floorIntentConflicts(
       else delete whole[id]
     return whole
   }
-  const intent = normalizeBasePlateIntent(nodes, updates)
-  const intentStack = footprintStackChanges(nodes, intent)
-  const sharedPlans = movedRoofAndCeilingPlans(nodes, [...intent, ...intentStack.updates], draft)
   const sharedConflicts: RoomFloorConflict[] = []
   for (const { node, plateIds, deltas } of sharedPlans.roofs.values()) {
     if (Math.max(...deltas) - Math.min(...deltas) > 1e-6) {
@@ -416,7 +462,10 @@ export function floorIntentConflicts(
     )
   ) {
     const translated = new Map(
-      expandFloorIntentChanges(nodes, baseHeightChanges).map((update) => [update.id, update.data]),
+      expandFloorIntentChanges(nodes, baseHeightChanges, created, deleted).map((update) => [
+        update.id,
+        update.data,
+      ]),
     )
     if (
       updates.every(({ id, data }) =>

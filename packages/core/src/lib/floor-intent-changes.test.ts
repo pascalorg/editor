@@ -194,6 +194,14 @@ test('a roof spanning two plates moved by different heights is order-independent
   expect(floorIntentConflicts(nodes, [moveA, shrink])).toEqual([])
   expect(floorIntentConflicts(nodes, [moveA], [], [roof.id, segment.id])).toEqual([])
 
+  // Lowering A follows only its remaining support when B is removed.
+  const lower = { id: plateA.id, data: { floorHeight: 0.15 } }
+  const retained = expandFloorIntentChanges(nodes, [lower], [], [plateB.id])
+  expect(retained.find((change) => change.id === roof.id)?.data).toEqual({
+    position: [0, -0.35, 0],
+  })
+  expect(floorIntentConflicts(nodes, retained, [], [plateB.id])).toEqual([])
+
   // Moving both plates by the same height succeeds with zero conflicts.
   const same = expandFloorIntentChanges(nodes, [
     { id: plateA.id, data: { floorHeight: 0.35 } },
