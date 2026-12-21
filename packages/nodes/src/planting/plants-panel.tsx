@@ -216,21 +216,25 @@ function SpeciesName({
     if (next !== value) onCommit(next)
     else setDraft(label)
   }
+  // Enter submits the form, which leaves the field; leaving it saves the name.
   return (
-    <label className="flex items-center justify-between gap-2 text-xs">
-      {i18n._({ id: 'node.planting.plants.name', message: 'Name' })}
-      <input
-        className="h-7 min-w-0 flex-1 rounded-[7px] bg-control px-2 text-right text-[13px] shadow-control"
-        maxLength={60}
-        onBlur={commit}
-        onChange={(event) => setDraft(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') event.currentTarget.blur()
-          if (event.key === 'Escape') setDraft(label)
-        }}
-        value={draft}
-      />
-    </label>
+    <form
+      onSubmit={(event) => {
+        event.preventDefault()
+        event.currentTarget.querySelector('input')?.blur()
+      }}
+    >
+      <label className="flex items-center justify-between gap-2 text-xs">
+        {i18n._({ id: 'node.planting.plants.name', message: 'Name' })}
+        <input
+          className="h-7 min-w-0 flex-1 rounded-[7px] bg-control px-2 text-right text-[13px] shadow-control"
+          maxLength={60}
+          onBlur={commit}
+          onChange={(event) => setDraft(event.target.value)}
+          value={draft}
+        />
+      </label>
+    </form>
   )
 }
 

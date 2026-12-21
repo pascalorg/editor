@@ -1,5 +1,5 @@
 import { queryNodes } from '../runtime/node-queries'
-import type { AnyNode, AnyNodeId, PlantingNode } from '../schema'
+import type { AnyNode, AnyNodeId, PlantingNode, SiteNode } from '../schema'
 import { footprintOutline, levelFootprintLoops } from './building-footprint'
 import { groundLevelOf } from './ground-level'
 import {
@@ -139,8 +139,9 @@ export type PlantingSiteInputs = {
 }
 
 export function plantingSiteInputs(siteId: string, nodes: Nodes): PlantingSiteInputs | null {
-  const site = nodes[siteId]
-  if (site?.type !== 'site') return null
+  // Callers pass a bed's own parent, which is always its Site.
+  const site = nodes[siteId] as SiteNode | undefined
+  if (!site) return null
   const part = (outer: PlantingPoint[], json: unknown) => ({
     bounds: plantingBounds(outer),
     json: JSON.stringify(json),
