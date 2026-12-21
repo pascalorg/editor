@@ -72,20 +72,20 @@
     "zustand": "^5"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "^2.5.0",
-    "@modelcontextprotocol/server": "^2.5.0",
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@modelcontextprotocol/server": "^2.6.0",
     "@pascal-app/core": "^1.1.6",
     "@pascal-app/editor": "^1.1.6",
     "@pascal-app/mcp": "^1.1.6",
     "@pascal-app/viewer": "^1.1.6",
     "@pascal/typescript-config": "*",
     "@react-three/test-renderer": "^9.1.1",
-    "@types/bun": "^1.4.5",
+    "@types/bun": "^1.5.0",
     "@types/node": "^26.6.12",
-    "@types/react": "19.3.3",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@types/three": "^0.187",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   },
   "keywords": [
     "pascal",
