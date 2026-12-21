@@ -17,6 +17,7 @@ export const zoneEditContribution: NodeEditContribution<typeof ZoneNode> = {
   snapProfile: 'structural',
   extensions: {
     'pascal:editor/floorplan': {
+      data: { role: 'space' },
       contextualDimensions: buildZoneContextualDimensions,
       schedule: buildRoomFloorplanSchedule,
     } satisfies FloorplanNodeExtension<ZoneNode>,
