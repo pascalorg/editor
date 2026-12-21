@@ -303,3 +303,23 @@ export const addWindowOutput = {
   ...openingOutput,
   sillHeight: z.number().optional(),
 }
+
+export const reviewOpeningsTool = {
+  name: 'review_openings',
+  title: 'Review opening dimensions',
+  description:
+    'Preview absolute nominal dimensions for 1–50 existing rectangular windows or doors on straight walls on one level. Supply exactly one of width, height or sill (windows only). Bare numbers are metres. Height keeps each sill fixed. Use stable IDs from find_by_type. Returns before and proposed sizes, sill and head in metres, affected walls and per-row issues. Only unchanged rows and rows without issues can proceed. No changes are applied. In the editor, choose a level in Edit, switch to Select and open Data. Review the same IDs with explicit units such as 1600 mm before applying. Never treat a measured leaf, clear passage or rough opening as a confirmed nominal size.',
+  input: {
+    levelId: NodeId,
+    openingIds: z
+      .array(NodeId)
+      .min(1)
+      .max(50)
+      .describe('Unique window or door IDs in review order.'),
+    width: measurement('length', 'm', { positive: true }).optional(),
+    height: measurement('length', 'm', { positive: true }).optional(),
+    sill: measurement('length', 'm', {
+      description: 'Window sill relative to wall support.',
+    }).optional(),
+  },
+}

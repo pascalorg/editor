@@ -22,7 +22,6 @@ import {
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { LocalizedHtml as Html } from '@pascal-app/viewer/ui'
-import { Line } from '@react-three/drei'
 import { createPortal, type ThreeEvent, useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -70,6 +69,7 @@ import useInteractionScope, {
 } from '../../store/use-interaction-scope'
 import useOpeningGuides from '../../store/use-opening-guides'
 import usePlacementPreview from '../../store/use-placement-preview'
+import { ToolPreviewLine } from '../tools/shared/tool-preview-line'
 import { PortEndChip } from '../ui/panels/port-link-controls'
 import {
   createAngleDrag,
@@ -565,13 +565,7 @@ function NodeArrowHandlesForNode({
     : []
   const invalidOutline =
     outline.length >= 3 ? (
-      <Line
-        points={[...outline, outline[0]!]}
-        color="#ef4444"
-        lineWidth={3}
-        depthTest={false}
-        raycast={NO_RAYCAST}
-      />
+      <ToolPreviewLine points={[...outline, outline[0]!]} color="#ef4444" lineWidth={3} />
     ) : null
 
   return createPortal(
