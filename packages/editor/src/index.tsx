@@ -380,6 +380,7 @@ export {
   getSegmentAngleReferenceAtPoint,
   type SegmentAngleReference,
 } from './components/tools/shared/segment-angle'
+export { ToolPreviewLine } from './components/tools/shared/tool-preview-line'
 export { preloadRegistryToolModules, ToolManager } from './components/tools/tool-manager'
 export {
   chainEndJoinsExistingWall,
@@ -778,6 +779,7 @@ export {
   editorHostTreeChildrenRegistry,
   registerEditorHostTreeChildren,
 } from './lib/host-tree-children'
+export { areHouseLightsOn, setHouseLights, toggleHouseLights } from './lib/house-lights'
 export { useInspectorExpanded } from './lib/inspector-expanded'
 export {
   buildIntentPlanCommitPatch,

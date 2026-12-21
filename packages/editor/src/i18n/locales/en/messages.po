@@ -1672,6 +1672,14 @@ msgstr "Rotate"
 msgid "editor.cameraHint.zoom"
 msgstr "Zoom"
 
+#: packages/editor/src/components/ui/command-palette/editor-commands.tsx
+msgid "editor.commandPalette.exportGlb"
+msgstr "Export 3D Model (GLB)"
+
+#: packages/editor/src/components/ui/command-palette/editor-commands.tsx
+msgid "editor.commandPalette.exportGlbBusy"
+msgstr "Exporting 3D Model (GLB)…"
+
 #: packages/editor/src/components/ui/command-palette/index.tsx
 msgid "editor.commandPalette.goToLevel"
 msgstr "Go to level"
@@ -1683,6 +1691,14 @@ msgstr "Rename level"
 #: packages/editor/src/components/ui/command-palette/index.tsx
 msgid "editor.commandPalette.wallMode"
 msgstr "Wall mode"
+
+#: packages/editor/src/components/ui/command-palette/editor-commands.tsx
+msgid "editor.commands.allLightsOff"
+msgstr "Turn all lights off"
+
+#: packages/editor/src/components/ui/command-palette/editor-commands.tsx
+msgid "editor.commands.allLightsOn"
+msgstr "Turn all lights on"
 
 #: packages/editor/src/components/ui/command-palette/editor-commands.tsx
 msgid "editor.commands.qualityAuto"
@@ -2209,6 +2225,7 @@ msgstr "Wall or floor behind a room"
 
 #: packages/editor/src/components/ui/helpers/item-helper.tsx
 #: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
+#: packages/editor/src/components/ui/opening-data/review.tsx
 msgid "editor.helpers.itemHelper.cancel"
 msgstr "Cancel"
 
@@ -5122,9 +5139,205 @@ msgstr "Wall"
 msgid "editor.nodeDisplay.window"
 msgstr "Window"
 
+#: packages/editor/src/components/ui/opening-data/index.tsx
 #: packages/editor/src/components/ui/panels/node-display.ts
 msgid "editor.nodeDisplay.zone"
 msgstr "Zone"
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.after"
+msgstr "After"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.all"
+msgstr "All"
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.apply"
+msgstr "Apply"
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.before"
+msgstr "Before"
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.blocked"
+msgstr "{count, plural, one {# needs review} other {# need review}}"
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.bounds"
+msgstr "Outside the wall limits"
+
+#: packages/editor/src/components/editor/views/use-editor-views.ts
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.data"
+msgstr "Data"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.door"
+msgstr "Door"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.doors"
+msgstr "Doors"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.empty"
+msgstr "No matching objects on this level."
+
+#: packages/editor/src/components/ui/opening-data/actions.tsx
+msgid "editor.openings.find"
+msgstr "Find objects in Data"
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.handle"
+msgstr "Handle height"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.head"
+msgstr "Head"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.height"
+msgstr "Height"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.host"
+msgstr "Host"
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.include"
+msgstr "Include {mark}"
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.invalid"
+msgstr "Enter a valid dimension."
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.keepSill"
+msgstr "Keep sill"
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.locked"
+msgstr "Locked"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.mark"
+msgstr "Mark"
+
+#: packages/editor/src/components/ui/opening-data/actions.tsx
+msgid "editor.openings.noHost"
+msgstr "Choose a window on a single wall."
+
+#: packages/editor/src/components/ui/opening-data/actions.tsx
+msgid "editor.openings.noWindows"
+msgstr "No selectable windows on this wall."
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.overlap"
+msgstr "Overlaps another opening"
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.readOnly"
+msgstr "Read only"
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.ready"
+msgstr "{count} ready"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.results"
+msgstr "{count, plural, one {# result} other {# results}}"
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.review"
+msgstr "Review"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.room"
+msgstr "Room"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.rough"
+msgstr "Rough opening"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.scope"
+msgstr "Choose a level and switch to Select to work with Data."
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.search"
+msgstr "Find a mark, room or dimension"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.selectAll"
+msgstr "Select all ({count})"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.selection"
+msgstr "Selection"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.show"
+msgstr "Show selection"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.sill"
+msgstr "Sill"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.similar"
+msgstr "Select similar ({count})"
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.stale"
+msgstr "The scene or selection changed. Restore the selection or cancel. Review again before applying."
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.targets"
+msgstr "{count} selected"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.type"
+msgstr "Type"
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.unchanged"
+msgstr "Unchanged"
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.unsupported"
+msgstr "Only standard openings in straight walls can be edited."
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.verify"
+msgstr "Verify"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.wall"
+msgstr "Wall"
+
+#: packages/editor/src/components/ui/opening-data/actions.tsx
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.wallWindows"
+msgstr "Select windows on this wall ({count})"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.width"
+msgstr "Width"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.window"
+msgstr "Window"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.windows"
+msgstr "Windows"
 
 #: packages/editor/src/components/ui/controls/material-paint-panel.tsx
 msgid "editor.paint.addMaterial"
@@ -5621,6 +5834,7 @@ msgstr "{kind, select, item {Sliding them to the corner would overlap an item.} 
 msgid "editor.panels.mergeRefusal.wallsNotMeeting"
 msgstr "Their walls do not meet at a corner."
 
+#: packages/editor/src/components/ui/opening-data/review.tsx
 #: packages/editor/src/components/ui/panels/multi-height-mode.tsx
 #: packages/editor/src/components/ui/panels/parametric-field-control.tsx
 msgid "editor.panels.mixed"
@@ -6942,6 +7156,14 @@ msgid "editor.sceneUpgradeNotice.objectsKept"
 msgstr "Some objects could not be upgraded. They are hidden and kept in the file."
 
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.export.includeNodeMetadata"
+msgstr "Include node metadata in GLB"
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.export.includeNodeMetadataHelp"
+msgstr "Adds custom node data to the next GLB download. Review it before sharing the file."
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
 msgid "editor.settings.floors.description"
 msgstr "Add storeys and pick the active one."
 
@@ -6964,6 +7186,18 @@ msgstr "Keep motion on"
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
 msgid "editor.settings.soundAndShortcuts.title"
 msgstr "Sound and shortcuts"
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.spaceMouse.connected"
+msgstr "Connected. Move the cap to pan, zoom and orbit."
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.spaceMouse.description"
+msgstr "Pan, zoom and orbit with a 3Dconnexion SpaceMouse. Needs its driver."
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.spaceMouse.unavailable"
+msgstr "The 3Dconnexion driver did not answer. Check that it is installed and running, then return to this page."
 
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
 msgid "editor.settings.tab.export"
@@ -7441,6 +7675,10 @@ msgstr "Add a corner · click the first to close"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.addAnOutlinePoint.18dq97f"
 msgstr "Add an outline point"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.toolHint.allGlass.91cbmo"
+msgstr "All glass"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.autoHangers.10554ka"
@@ -8036,6 +8274,7 @@ msgstr "Close split (\\)"
 
 #: packages/editor/src/components/editor/views/host-view.tsx
 #: packages/editor/src/components/editor/views/view-bar.tsx
+#: packages/editor/src/components/ui/opening-data/index.tsx
 msgid "editor.views.viewBar.closeUnavailableView"
 msgstr "Close this view"
 
@@ -8110,6 +8349,10 @@ msgstr "Veil the ground over a level below grade"
 #: packages/editor/src/components/editor/views/view-bar.tsx
 msgid "editor.views.viewBar.views"
 msgstr "Views"
+
+#: packages/editor/src/components/editor/first-person-controls.tsx
+msgid "editor.walkthroughHud.allLights"
+msgstr "all lights"
 
 #: packages/editor/src/components/editor/first-person-controls.tsx
 msgid "editor.walkthroughHud.comment"
@@ -10188,6 +10431,10 @@ msgid "node.door.panel.barHeight"
 msgstr "Bar height"
 
 #: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.clearWidth"
+msgstr "Clear width"
+
+#: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.columns"
 msgstr "Columns"
 
@@ -10258,6 +10505,22 @@ msgstr "Finish"
 #: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.flipSide"
 msgstr "Flip side"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.floorGuide"
+msgstr "Floor guide"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.floorGuideNone"
+msgstr "None"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.floorGuidePins"
+msgstr "Pins"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.floorGuideTrack"
+msgstr "Track"
 
 #: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.fold"
@@ -10344,6 +10607,26 @@ msgid "node.door.panel.leftSidelight"
 msgstr "Left sidelight"
 
 #: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.mounting"
+msgstr "Mounting"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.mountingFace"
+msgstr "On the face"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.mountingOffset"
+msgstr "Offset from wall"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.mountingOverlap"
+msgstr "Overlap"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.mountingReveal"
+msgstr "In the reveal"
+
+#: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.move"
 msgstr "Move"
 
@@ -10358,6 +10641,30 @@ msgstr "Opening"
 #: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.openingShape"
 msgstr "Opening shape"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.operator"
+msgstr "Operator"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.operatorExposed"
+msgstr "Exposed"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.operatorFlush"
+msgstr "Flush"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.operatorHeight"
+msgstr "Operator height"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.operatorHidden"
+msgstr "Hidden"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.operatorNone"
+msgstr "None"
 
 #: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.outward"
@@ -10428,6 +10735,10 @@ msgid "node.door.panel.slide"
 msgstr "Slide"
 
 #: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.slidingBiParting"
+msgstr "Bi-parting"
+
+#: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.slidingBypass"
 msgstr "Bypass"
 
@@ -10438,6 +10749,10 @@ msgstr "Layout"
 #: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.slidingPatio"
 msgstr "Patio"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.slidingSingle"
+msgstr "Single"
 
 #: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.style"
@@ -10482,6 +10797,10 @@ msgstr "wall"
 #: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.width"
 msgstr "Width"
+
+#: packages/nodes/src/shared/opening-labels.ts
+msgid "node.door.style.allGlass"
+msgstr "All glass"
 
 #: packages/nodes/src/shared/opening-labels.ts
 msgid "node.door.style.barn"

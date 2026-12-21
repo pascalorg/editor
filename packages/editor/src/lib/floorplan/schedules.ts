@@ -1,6 +1,7 @@
 import type { AnyNode, AnyNodeId, DoorNode, WallNode, WindowNode, ZoneNode } from '@pascal-app/core'
 import {
   deriveZoneQuantityReport,
+  doorOperator,
   type FloorplanSchedule,
   resolveHostedOpeningFrameDepth,
   resolveMarkDetail,
@@ -209,6 +210,7 @@ function doorHardware(door: DoorNode): string {
   const hardware: string[] = []
   if (door.doorCloser) hardware.push('Closer')
   if (door.panicBar) hardware.push('Panic bar')
+  if (doorOperator(door)) hardware.push('Automatic operator')
   if (door.threshold) hardware.push('Threshold')
   return hardware.length > 0 ? hardware.join(', ') : 'Standard'
 }
@@ -282,8 +284,8 @@ export function formatScheduleLength(metres: number, unit: ScheduleUnit): string
   if (!Number.isFinite(metres)) return '—'
   if (unit === 'metric') return `${Math.round(metres * 1000)}`
   const denominator = 16
-  const sign = metres < 0 ? '-' : ''
   const totalUnits = Math.round(Math.abs(metres) * INCHES_PER_METER * denominator)
+  const sign = metres < 0 && totalUnits > 0 ? '-' : ''
   const unitsPerFoot = 12 * denominator
   const feet = Math.floor(totalUnits / unitsPerFoot)
   const remainder = totalUnits - feet * unitsPerFoot

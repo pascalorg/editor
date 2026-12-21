@@ -40,7 +40,9 @@ import {
   Box3,
   type BufferGeometry,
   type Camera,
+  Euler,
   type InstancedMesh,
+  Matrix4,
   type Object3D,
   type OrthographicCamera,
   type PerspectiveCamera,
@@ -48,6 +50,7 @@ import {
   Spherical,
   Vector3,
 } from 'three'
+import { useSpaceMouseNavigation } from '../../hooks/use-spacemouse-navigation'
 import { EDITOR_LAYER } from '../../lib/constants'
 import {
   acceptsKeyboardPan,
@@ -77,6 +80,7 @@ import {
   paintIsolationYaw,
   usePaintIsolation,
 } from '../../lib/paint-isolation'
+import type { SpaceMouseView } from '../../lib/spacemouse-session'
 import { editorOwnsOneFingerDrag } from '../../lib/touch-gesture-priority'
 import useEditor, { takePreviewCameraRestore } from '../../store/use-editor'
 import {
@@ -156,6 +160,8 @@ const fitSceneSphere = new Sphere()
 const transitionFreezePosition = new Vector3()
 const transitionFreezeTarget = new Vector3()
 const keyboardPanSpherical = new Spherical()
+const spaceMouseCamera = new Matrix4()
+const spaceMouseEuler = new Euler()
 /** Mouse/touch orbit speed (camera-controls default 1): slower for precise looks. */
 const ORBIT_ROTATE_SPEED = 0.6
 // In 2D-only view the canvas is paused, so the floor plan drives WASD, orbit and
@@ -1170,6 +1176,44 @@ export const CustomCameraControls = ({
     if (motion.stepX !== 0) control.truck(motion.stepX * speed, 0, false)
     if (motion.stepY !== 0) control.forward(motion.stepY * speed, false)
   }, 0)
+
+  const spaceMouseView: SpaceMouseView = {
+    read: () => {
+      const control = controls.current
+      if (!control) return null
+      const { distance } = control
+      control.getPosition(tempPosition, false)
+      return {
+        kind: isPerspectiveCamera(camera) ? 'perspective' : 'orthographic',
+        // From the orbit's angles: they still say which way is up in a top view.
+        camera: spaceMouseCamera
+          .makeRotationFromEuler(
+            spaceMouseEuler.set(control.polarAngle - Math.PI / 2, control.azimuthAngle, 0, 'YXZ'),
+          )
+          .setPosition(tempPosition),
+        distance,
+        viewWidth: getCameraViewWidth(camera, distance, viewportSize),
+        aspect: getCameraViewAspect(viewportSize),
+        bounds: () => openingBounds(Object.values(useScene.getState().nodes)),
+      }
+    },
+    begin: () => beginLocalCameraInteraction(),
+    move: (motion) => {
+      const control = controls.current
+      if (!control) return
+      void control.truck(motion.right, -motion.up, false)
+      void control.rotate(motion.azimuth, motion.polar, false)
+      if (isOrthographicCamera(camera)) {
+        control.zoomBy(1 / motion.widthFactor)
+      } else {
+        control.advance(motion.forward)
+      }
+      invalidate()
+    },
+    end: () => cameraDraggingLifecycle.end(),
+  }
+  const planNavigates = useEditor((s) => visibleScene(s) === '2d')
+  useSpaceMouseNavigation(spaceMouseView, !(isFirstPersonMode || planNavigates))
 
   // Configure mouse buttons based on control mode and camera mode
   const mouseButtons = useMemo(() => {

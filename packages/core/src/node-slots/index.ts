@@ -69,7 +69,7 @@ export function nodeSlotDeclarations(node: AnyNode): SlotDeclaration[] | null {
     case 'cupola':
       return cupolaSlots()
     case 'door':
-      return doorSlots()
+      return doorSlots(node)
     case 'downspout':
       return downspoutSlots()
     case 'duct-fitting':

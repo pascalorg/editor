@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, describe, expect, test } from 'bun:test'
 import {
   DoorNode,
   getEffectiveNode,
@@ -9,6 +9,7 @@ import {
   WallNode,
   WindowNode,
 } from '@pascal-app/core'
+import { slidingStyleChange } from '@pascal-app/core/building'
 import {
   clampToWall as clampDoorToWall,
   wallLocalToWorld as doorWallLocalToWorld,
@@ -189,3 +190,76 @@ for (const wallType of ['standard', 'curtain'] as const) {
     expect(saved.position[1]).toBeCloseTo(1.05)
   })
 }
+
+describe('a door edit the wall is too low for is not written', () => {
+  // A 6 m standard wall of the given height, with the door on it.
+  const on = (height: number, fields: Partial<DoorNode>) => {
+    const host = WallNode.parse({ start: [0, 0], end: [6, 0], height, wallType: 'standard' })
+    const opening = DoorNode.parse({
+      parentId: host.id,
+      wallId: host.id,
+      position: [3, 1.05, 0],
+      ...fields,
+    })
+    return { opening, nodes: { [host.id]: host, [opening.id]: opening } }
+  }
+
+  test('choosing the automatic layout on a sliding door adds a box the wall has no room for', () => {
+    // 2.1 m leaves under the 0.15 m box the automatic preset puts in the reveal: 2.25 m.
+    const sliding = { doorType: 'sliding', slidingStyle: 'patio', width: 1.6, height: 2.1 } as const
+    const low = on(2.2, sliding)
+    const patch = slidingStyleChange(low.opening, 'single')
+    expect(patch.operator).toBe('exposed')
+    expect(constrainCurtainOpening(low.opening, patch, low.nodes)).toEqual({})
+    const tall = on(2.3, sliding)
+    expect(constrainCurtainOpening(tall.opening, patch, tall.nodes)).toEqual(patch)
+  })
+
+  test('raising a box on the wall face past the wall top', () => {
+    // 2.1 m leaves under a box on the face, lapping no head: 2.3 m with a 0.2 m box.
+    const { opening, nodes } = on(2.4, {
+      doorType: 'sliding',
+      slidingStyle: 'single',
+      leafCount: 1,
+      width: 1,
+      height: 2.1,
+      operator: 'exposed',
+      operatorHeight: 0.2,
+      mounting: 'face',
+      mountingOverlap: 0,
+    })
+    expect(constrainCurtainOpening(opening, { operatorHeight: 0.4 }, nodes)).toEqual({})
+    expect(constrainCurtainOpening(opening, { operatorHeight: 0.3 }, nodes)).toEqual({
+      operatorHeight: 0.3,
+    })
+  })
+
+  test('lapping the head further on the wall face, with no box: leaves and rail past the top', () => {
+    // 2.35 m leaves lapping the head by 0.15 m reach 2.50 m with their rail on a 2.40 m wall.
+    for (const operator of ['hidden', 'flush', undefined] as const) {
+      const fields = {
+        doorType: 'sliding',
+        slidingStyle: 'single',
+        leafCount: 1,
+        width: 1,
+        height: 2.35,
+        ...(operator ? { operator } : {}),
+      } as const
+      const { opening, nodes } = on(2.4, { ...fields, mounting: 'face', mountingOverlap: 0 })
+      expect(constrainCurtainOpening(opening, { mountingOverlap: 0.15 }, nodes)).toEqual({})
+      expect(constrainCurtainOpening(opening, { mountingOverlap: 0.02 }, nodes)).toEqual({
+        mountingOverlap: 0.02,
+      })
+      // Choosing the face for a door in the reveal is checked too.
+      const reveal = on(2.4, { ...fields, mountingOverlap: 0.15 })
+      expect(constrainCurtainOpening(reveal.opening, { mounting: 'face' }, reveal.nodes)).toEqual(
+        {},
+      )
+    }
+  })
+
+  test('a door with no operator box keeps today’s edits, taller than its wall or not', () => {
+    const { opening, nodes } = on(2.4, { width: 0.9, height: 2.1 })
+    expect(constrainCurtainOpening(opening, { height: 3 }, nodes)).toEqual({ height: 3 })
+  })
+})
