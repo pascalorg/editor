@@ -40,6 +40,7 @@ import {
   intersection,
   isCurvedWall,
   isElementNode,
+  isOutboardSlidingStyle,
   isScriptedNode,
   type LevelNode,
   liftedManualSlab,
@@ -83,6 +84,7 @@ import {
   isProceduralItem,
   proceduralLocalPose,
 } from '@pascal-app/core/procedural-items'
+import { DOOR_PARKING_LENGTHS } from '../door-semantics'
 import { doorGlazingFraction, doorOperationForIfc } from './door-operation'
 import {
   bool,
@@ -872,15 +874,23 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     if (node.type !== 'unit') {
       for (const ref of refs) pushTo(productsByNodeId, node.id, ref)
     }
-    model.propertySet(
-      seed,
-      'Pascal',
-      [
-        ['NodeId', identifier(node.id)],
-        ['NodeType', label(node.type)],
-      ],
-      refs,
-    )
+    const properties: [string, StepValue][] = [
+      ['NodeId', identifier(node.id)],
+      ['NodeType', label(node.type)],
+    ]
+    // IFC operation names describe the motion, but not where the leaves park.
+    if (
+      node.type === 'door' &&
+      node.doorType === 'sliding' &&
+      isOutboardSlidingStyle(node.slidingStyle)
+    ) {
+      if (node.mounting) properties.push(['Mounting', label(node.mounting)])
+      for (const key of DOOR_PARKING_LENGTHS) {
+        const value = node[key]
+        if (value !== undefined) properties.push([key, typed('IFCLENGTHMEASURE', value)])
+      }
+    }
+    model.propertySet(seed, 'Pascal', properties, refs)
     storedProperties(node, refs)
   }
 

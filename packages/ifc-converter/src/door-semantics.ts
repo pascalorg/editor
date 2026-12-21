@@ -112,6 +112,37 @@ export function doorStyleFromIfcOperation(
   return {}
 }
 
+export const DOOR_PARKING_LENGTHS = [
+  'sidelightLeft',
+  'sidelightRight',
+  'frameThickness',
+  'mountingOverlap',
+  'mountingOffset',
+] as const
+
+export function doorParkingStyle(
+  door: DoorNode,
+  properties: Record<string, unknown> | undefined,
+  unitFactor: number,
+): DoorStyle {
+  if (
+    door.doorType !== 'sliding' ||
+    !isOutboardSlidingStyle(door.slidingStyle) ||
+    properties?.NodeType !== 'door'
+  )
+    return {}
+  const style: DoorStyle = {}
+  const mounting = properties.Mounting
+  if (mounting === 'face' || mounting === 'reveal') style.mounting = mounting
+  for (const key of DOOR_PARKING_LENGTHS) {
+    const raw = properties[key]
+    if (typeof raw !== 'number' && (typeof raw !== 'string' || raw.trim() === '')) continue
+    const value = Number(raw) * unitFactor
+    if (Number.isFinite(value) && value >= 0) style[key] = value
+  }
+  return style
+}
+
 /** Apply the standardized Pset_DoorCommon glazing fraction after psets load. */
 export function doorGlazingStyle(door: DoorNode, glazingAreaFraction: unknown): DoorStyle {
   const fraction = Number(glazingAreaFraction)

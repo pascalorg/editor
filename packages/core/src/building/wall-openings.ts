@@ -9,7 +9,11 @@ import {
   scriptSource,
 } from '../lib/geometry-script-node'
 import { openingHostFacing } from '../lib/opening-casing'
-import { wallBottomUnderOpening, wallSupportForNodes } from '../lib/opening-floor-datum'
+import {
+  supportSegmentAt,
+  wallBottomUnderOpening,
+  wallSupportForNodes,
+} from '../lib/opening-floor-datum'
 import type { WallRect } from '../registry/wall-opening'
 import {
   type AnyNode,
@@ -141,8 +145,21 @@ function openingFloor(
   nodes: Readonly<Record<AnyNodeId, AnyNode>>,
   clampedX: number,
   width: number,
+  rail?: { left: number; right: number },
 ): number {
   const support = wallSupportForNodes(wall, nodes)
+  // A leaf that parks outside the cutout must clear every step along its travel.
+  if (rail) {
+    const length = getWallCurveLength(wall)
+    let bottom = support.baseElevation
+    for (const segment of support.baseSegments) {
+      const start = Math.max(segment.start, (clampedX + rail.left) / length)
+      const end = Math.min(segment.end, (clampedX + rail.right) / length)
+      if (end > start)
+        bottom = Math.max(bottom, supportSegmentAt(segment, start), supportSegmentAt(segment, end))
+    }
+    return Math.min(0, bottom - support.elevation)
+  }
   return Math.min(
     0,
     wallBottomUnderOpening(wall, { position: [clampedX, 0, 0], width }, support) -
@@ -202,7 +219,7 @@ export function clampDoorToWall(
   // Check the floor under the final cutout, since the rail or a sloped top can shift it.
   const sill =
     requestedSill < 0
-      ? Math.max(requestedSill, openingFloor(wall, nodes, centre, size.width) + margin)
+      ? Math.max(requestedSill, openingFloor(wall, nodes, centre, size.width, parts[1]) + margin)
       : requestedSill
   const room =
     wallOpeningCeilingOver(wall, nodes, centre - size.width / 2, centre + size.width / 2) - margin
