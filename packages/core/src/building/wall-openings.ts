@@ -167,6 +167,22 @@ function openingFloor(
   )
 }
 
+// The head and the bottom share the same datum, including doors beside a lower floor.
+function doorSillAt(
+  wall: WallNode,
+  nodes: Readonly<Record<AnyNodeId, AnyNode>>,
+  centre: number,
+  width: number,
+  rail: WallRect | undefined,
+  requested: number,
+) {
+  if (requested >= 0) return requested
+  return Math.max(
+    requested,
+    openingFloor(wall, nodes, centre, width, rail) + wallOpeningMargin(wall),
+  )
+}
+
 /**
  * A door's centre: slid along the wall to stay on it, standing on the floor, and under a sloped
  * top. The transom shrinks to what the wall leaves above the door; an automatic door's operator
@@ -200,27 +216,31 @@ export function clampDoorToWall(
   const reach = envelopeReach(parts)
   const min = margin - reach.left
   const max = length - margin - reach.right
-  const fit = parts.reduce<[number, number] | null>(
-    (range, part) =>
-      range &&
-      centresUnderCeiling(
-        wall,
-        nodes,
-        part.left,
-        part.right,
-        Math.max(0, requestedSill) + part.top + margin,
-        range[0],
-        range[1],
-      ),
-    [min, max],
-  )
-  const [lo, hi] = fit ?? [min, max]
-  const centre = Math.max(lo, Math.min(hi, localX - offset))
-  // Check the floor under the final cutout, since the rail or a sloped top can shift it.
-  const sill =
-    requestedSill < 0
-      ? Math.max(requestedSill, openingFloor(wall, nodes, centre, size.width, parts[1]) + margin)
-      : requestedSill
+  const place = (bottom: number) => {
+    const fit = parts.reduce<[number, number] | null>(
+      (range, part) =>
+        range &&
+        centresUnderCeiling(
+          wall,
+          nodes,
+          part.left,
+          part.right,
+          bottom + part.top + margin,
+          range[0],
+          range[1],
+        ),
+      [min, max],
+    )
+    const [lo, hi] = fit ?? [min, max]
+    const centre = Math.max(lo, Math.min(hi, localX - offset))
+    const sill = doorSillAt(wall, nodes, centre, size.width, parts[1], requestedSill)
+    return { centre, sill, fit }
+  }
+  // A step can lift a negative sill. Refit under a slope at that height and check the
+  // floor again at the new location. The final envelope test checks both constraints.
+  const initial = place(requestedSill)
+  const { centre, sill, fit } =
+    initial.sill > requestedSill && wallTopSlopes(wall, nodes) ? place(initial.sill) : initial
   const room =
     wallOpeningCeilingOver(wall, nodes, centre - size.width / 2, centre + size.width / 2) - margin
   const transomHeight =
@@ -319,7 +339,7 @@ export function doorStandsUnderWallTop(
     nodes,
     parts,
     centre,
-    Math.max(0, door.position[1] - door.height / 2),
+    doorSillAt(wall, nodes, centre, size.width, parts[1], door.position[1] - door.height / 2),
   ).fits
 }
 
@@ -850,14 +870,13 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
       nodes,
       kind,
       size.width,
-      (wholeDoor && sill !== undefined ? Math.max(0, sill) : 0) + headroom,
+      (wholeDoor ? clampedY - size.height / 2 : 0) + headroom,
     )
   // Checked where the clamp put the door, under a sloped top maybe slid to the high end, and on
   // its sill: the whole envelope, cutout and what laps the head on the face along its rail, stands under
   // the top.
   if (kind === 'door') {
-    // A door reaching down to a floor sunk beside the wall is still measured from the floor.
-    const sill = Math.max(0, clampedY - size.height / 2)
+    const sill = clampedY - size.height / 2
     const parts = draft
       ? doorWallEnvelope(draft)
       : [{ left: -size.width / 2, right: size.width / 2, bottom: 0, top: size.height }]
