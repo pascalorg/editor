@@ -69,6 +69,27 @@ test('raising or lowering a plate carries overlapping level-supported roofs on i
     expect(floorIntentConflicts(nodes, changes)).toEqual([])
   }
 
+  // A roomless sliver under the same roof is not another occupied wing.
+  const remnant = SlabNode.parse({
+    ...plate,
+    id: 'slab_remnant',
+    zoneIds: [],
+    polygon: [
+      [2, 2],
+      [2.2, 2],
+      [2.2, 4],
+      [2, 4],
+    ],
+  })
+  const withRemnant = {
+    ...nodes,
+    [remnant.id]: remnant,
+    [ground.id]: { ...ground, children: [zone.id, plate.id, remnant.id] },
+  }
+  expect(
+    floorIntentConflicts(withRemnant, [{ id: plate.id, data: { floorHeight: 0.35 } }]),
+  ).toEqual([])
+
   // A roof level that also holds a ceiling follows the plate through its own level elevation.
   const ceiling = CeilingNode.parse({ parentId: roofLevel.id, polygon: plate.polygon })
   const withCeiling: Record<string, AnyNode> = {
@@ -164,6 +185,14 @@ test('a roof spanning two plates moved by different heights is order-independent
       }),
     ])
   }
+
+  // This edit shrinks the roof to the moved wing in the same batch.
+  const shrink = {
+    id: segment.id,
+    data: { position: [2, 0, 2] as [number, number, number], width: 3 },
+  }
+  expect(floorIntentConflicts(nodes, [moveA, shrink])).toEqual([])
+  expect(floorIntentConflicts(nodes, [moveA], [], [roof.id, segment.id])).toEqual([])
 
   // Moving both plates by the same height succeeds with zero conflicts.
   const same = expandFloorIntentChanges(nodes, [

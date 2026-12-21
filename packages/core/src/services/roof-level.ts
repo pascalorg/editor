@@ -227,57 +227,9 @@ export function planRoofLevel(nodes: Nodes, storeyId: string, roofHeight: number
   }
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === 'object' && !Array.isArray(value)
-
-/**
- * Home Designer records foundations either by building or by level. A basement
- * is occupied, even when the rest of the project uses a slab or crawl space.
- */
-export function isFoundationSupportLevel(nodes: Nodes, level: LevelNode): boolean {
-  const buildingId =
-    level.parentId && nodes[level.parentId]?.type === 'building'
-      ? level.parentId
-      : elevationsOf(nodes).get(level.id)?.buildingId
-  let matched = level.metadata?.homeDesigner === 'foundation'
-  let levelType: string | undefined
-  let buildingType: string | undefined
-  let projectType: string | undefined
-  for (const node of queryNodes(nodes, {
-    type: ['home-designer:project', 'home-designer:foundation-seat'],
-  })) {
-    const record = node as Record<string, unknown>
-    if (record.type === 'home-designer:foundation-seat') {
-      if (record.foundationLevelId === level.id) matched = true
-      continue
-    }
-    const foundation = isRecord(record.settings) ? record.settings.foundation : undefined
-    if (!isRecord(foundation)) continue
-    if (typeof foundation.type === 'string') projectType ??= foundation.type
-    const published = foundation.published
-    if (!(Array.isArray(published) || isRecord(published))) continue
-    for (const [key, entry] of Object.entries(published)) {
-      if (!isRecord(entry)) continue
-      if (key === level.id || entry.foundationLevelId === level.id) {
-        matched = true
-        if (typeof entry.type === 'string') levelType ??= entry.type
-      }
-      if (buildingId && (entry.buildingId ?? key) === buildingId && typeof entry.type === 'string')
-        buildingType ??= entry.type
-    }
-  }
-  if (!matched) return false
-  const legacy = buildingId ? nodes[buildingId]?.metadata?.foundation : undefined
-  const legacyType = isRecord(legacy) && typeof legacy.type === 'string' ? legacy.type : undefined
-  return (levelType ?? buildingType ?? legacyType ?? projectType) !== 'basement'
-}
-
 function storeysBelow(nodes: Nodes, level: LevelNode): LevelNode[] {
   return stackOf(nodes, level.id, 'below').filter(
-    (candidate) =>
-      !isSupportLevel(candidate) &&
-      !servesAsRoofLevel(nodes, candidate) &&
-      !isFoundationSupportLevel(nodes, candidate),
+    (candidate) => !isSupportLevel(candidate) && !servesAsRoofLevel(nodes, candidate),
   )
 }
 
