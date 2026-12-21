@@ -22,20 +22,28 @@ let readyForwarded = false
 const open = new Set()
 const RESULT_MAX_BYTES = 256 * 1024 * 1024
 const MESSAGE_MAX_LENGTH = 2000
-const exceedsCap = (value) => {
+// Geometry is plain data and binary buffers. Reject other structured clone
+// types whose contents cannot be accounted for by walking own properties.
+const invalidResult = (value) => {
   const seen = new Set()
   const stack = [value]
   let bytes = 0
   while (stack.length) {
     const next = stack.pop()
+    if (typeof next === 'bigint') return true
     if (typeof next === 'string') bytes += next.length * 2
     else if (next && typeof next === 'object' && !seen.has(next)) {
       seen.add(next)
       if (next instanceof ArrayBuffer) bytes += next.byteLength
       else if (ArrayBuffer.isView(next)) stack.push(next.buffer)
-      else for (const key of Object.keys(next)) {
-        bytes += 16
-        stack.push(next[key])
+      else {
+        const proto = Object.getPrototypeOf(next)
+        if (!Array.isArray(next) && proto !== Object.prototype && proto !== null) return true
+        for (const key of Object.keys(next)) {
+          bytes += 16 + key.length * 2
+          if (bytes > RESULT_MAX_BYTES) return true
+          stack.push(next[key])
+        }
       }
     } else bytes += 8
     if (bytes > RESULT_MAX_BYTES) return true
@@ -85,8 +93,8 @@ addEventListener('message', (event) => {
         parent.postMessage({ id: reply.id, ok: false, error: String(reply.error).slice(0, MESSAGE_MAX_LENGTH) }, '*')
         return
       }
-      if (exceedsCap(reply.output)) {
-        parent.postMessage({ id: reply.id, ok: false, error: 'The script built more than ' + RESULT_MAX_BYTES / 1048576 + ' MiB of geometry' }, '*')
+      if (invalidResult(reply.output)) {
+        parent.postMessage({ id: reply.id, ok: false, error: 'Expected plain geometry data up to ' + RESULT_MAX_BYTES / 1048576 + ' MiB' }, '*')
         return
       }
       parent.postMessage({ id: reply.id, ok: true, output: reply.output }, '*', transferablesFor(reply.output))

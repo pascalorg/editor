@@ -49,6 +49,13 @@ test('the sandbox relays only requested results and transfers every geometry buf
   onMessage({ source: parent, data: { id: 2, code: '' } })
   worker.onmessage!({ data: { id: 2, ok: false, error: 'x'.repeat(3000) } })
   expect(posted.at(-1)?.message).toEqual({ id: 2, ok: false, error: 'x'.repeat(2000) })
+  let id = 2
+  for (const metadata of [new Map(), new Set(), new Blob(['sample']), 1n]) {
+    id++
+    onMessage({ source: parent, data: { id, code: '' } })
+    worker.onmessage!({ data: { id, ok: true, output: { metadata } } })
+    expect(posted.at(-1)?.message).toMatchObject({ id, ok: false })
+  }
   const reply = posted.find(({ message }) => typeof message === 'object' && 'id' in message!)
   const transferred = new Set(reply!.transfer)
   expect([transferred.size, [...expected].every((b) => transferred.has(b))]).toEqual([
