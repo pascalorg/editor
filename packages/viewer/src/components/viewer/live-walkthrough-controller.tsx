@@ -124,6 +124,7 @@ import {
 } from './glb-walkthrough-controller'
 import { hasCommittedSceneRoot, pendingSceneBuildCount } from './index'
 import { applyWalkthroughCameraClipping } from './viewer-camera'
+import { resetWalkerStatus, walkerRuns, walkerStatus } from './walker-status'
 
 const CAMERA_EYE_OFFSET = 0.45
 const CONTROLLER_CENTER_FROM_EYE = 0.85
@@ -181,6 +182,7 @@ function focusFirstPersonCanvas(canvas: HTMLCanvasElement) {
 }
 
 const cameraOffset = new Vector3()
+const listenerPosition = new Vector3()
 const cameraEuler = new Euler(0, 0, 0, 'YXZ')
 const droneInput = createDroneInput()
 const standClearanceRaycaster = new Raycaster()
@@ -380,10 +382,11 @@ function resolveFirstPersonHudLabels(worldPoint: Vector3) {
     return {
       floorLabel: getLevelDisplayName(activeLevel),
       zoneLabel: zone?.type === 'zone' ? zone.name : null,
+      levelId: activeLevel.id as string,
     }
   }
 
-  return { floorLabel: null, zoneLabel: null }
+  return { floorLabel: null, zoneLabel: null, levelId: null }
 }
 
 function resolveHudInteract(target: FirstPersonInteractableTarget | null): WalkthroughInteract {
@@ -1856,6 +1859,31 @@ function LiveWalkthroughSession({
     if (consumeWalkthroughClose()) closeInteractableTarget()
   }, -1)
 
+  // Publishes what the walker does for hosts that follow it (footsteps): the same pause the
+  // controller obeys, and the ground contact it measured this frame.
+  const gaitRunsRef = useRef(false)
+  const listenerLevelFrameRef = useRef(0)
+  useFrame(() => {
+    walkerStatus.listening = true
+    // On foot the HUD frame publishes the listener's level; the drone's resolves no labels, so the
+    // level it flies on is sampled here.
+    if (isDroneMode && listenerLevelFrameRef.current-- <= 0) {
+      listenerLevelFrameRef.current = HUD_LABEL_SAMPLE_FRAMES
+      walkerStatus.levelId = resolveFirstPersonHudLabels(
+        camera.getWorldPosition(listenerPosition),
+      ).levelId
+    }
+    walkerStatus.active = !isDroneMode && controllerRef.current !== null
+    walkerStatus.paused =
+      hostRef.current.paused ||
+      hostRef.current.externalOverlayActive ||
+      useViewer.getState().walkthroughSuspended
+    walkerStatus.grounded = characterStatus.isOnGround && !isElevatorRideLocked
+    gaitRunsRef.current = walkerRuns(gaitRunsRef.current, characterStatus.animationStatus)
+    walkerStatus.running = gaitRunsRef.current && !crouched
+  })
+  useEffect(() => resetWalkerStatus, [])
+
   const syncElevatorColliderMeshes = useCallback(() => {
     const nodes = useScene.getState().nodes
     const interactive = useInteractive.getState()
@@ -2218,7 +2246,9 @@ function LiveWalkthroughSession({
     if (hudLabelFrameRef.current >= HUD_LABEL_SAMPLE_FRAMES) {
       hudLabelFrameRef.current = 0
       camera.getWorldPosition(hudWorldEyePosition)
-      useFirstPersonHud.getState().setHud(resolveFirstPersonHudLabels(hudWorldEyePosition))
+      const { levelId, ...labels } = resolveFirstPersonHudLabels(hudWorldEyePosition)
+      useFirstPersonHud.getState().setHud(labels)
+      walkerStatus.levelId = levelId
     }
   }, 2.5)
 
