@@ -2049,6 +2049,7 @@ msgstr "Wall or floor behind a room"
 
 #: packages/editor/src/components/ui/helpers/item-helper.tsx
 #: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
+#: packages/editor/src/components/ui/opening-data/review.tsx
 msgid "editor.helpers.itemHelper.cancel"
 msgstr "Cancel"
 
@@ -4962,9 +4963,205 @@ msgstr "Wall"
 msgid "editor.nodeDisplay.window"
 msgstr "Window"
 
+#: packages/editor/src/components/ui/opening-data/index.tsx
 #: packages/editor/src/components/ui/panels/node-display.ts
 msgid "editor.nodeDisplay.zone"
 msgstr "Zone"
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.after"
+msgstr "After"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.all"
+msgstr "All"
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.apply"
+msgstr "Apply"
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.before"
+msgstr "Before"
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.blocked"
+msgstr "{count, plural, one {# needs review} other {# need review}}"
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.bounds"
+msgstr "Outside the wall limits"
+
+#: packages/editor/src/components/editor/views/use-editor-views.ts
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.data"
+msgstr "Data"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.door"
+msgstr "Door"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.doors"
+msgstr "Doors"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.empty"
+msgstr "No matching objects on this level."
+
+#: packages/editor/src/components/ui/opening-data/actions.tsx
+msgid "editor.openings.find"
+msgstr "Find objects in Data"
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.handle"
+msgstr "Handle height"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.head"
+msgstr "Head"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.height"
+msgstr "Height"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.host"
+msgstr "Host"
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.include"
+msgstr "Include {mark}"
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.invalid"
+msgstr "Enter a valid dimension."
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.keepSill"
+msgstr "Keep sill"
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.locked"
+msgstr "Locked"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.mark"
+msgstr "Mark"
+
+#: packages/editor/src/components/ui/opening-data/actions.tsx
+msgid "editor.openings.noHost"
+msgstr "Choose a window on a single wall."
+
+#: packages/editor/src/components/ui/opening-data/actions.tsx
+msgid "editor.openings.noWindows"
+msgstr "No selectable windows on this wall."
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.overlap"
+msgstr "Overlaps another opening"
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.readOnly"
+msgstr "Read only"
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.ready"
+msgstr "{count} ready"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.results"
+msgstr "{count, plural, one {# result} other {# results}}"
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.review"
+msgstr "Review"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.room"
+msgstr "Room"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.rough"
+msgstr "Rough opening"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.scope"
+msgstr "Choose a level and switch to Select to work with Data."
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.search"
+msgstr "Find a mark, room or dimension"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.selectAll"
+msgstr "Select all ({count})"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.selection"
+msgstr "Selection"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.show"
+msgstr "Show selection"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.sill"
+msgstr "Sill"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.similar"
+msgstr "Select similar ({count})"
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.stale"
+msgstr "The scene or selection changed. Restore the selection or cancel. Review again before applying."
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.targets"
+msgstr "{count} selected"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.type"
+msgstr "Type"
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.unchanged"
+msgstr "Unchanged"
+
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.unsupported"
+msgstr "Only standard openings in straight walls can be edited."
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.verify"
+msgstr "Verify"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.wall"
+msgstr "Wall"
+
+#: packages/editor/src/components/ui/opening-data/actions.tsx
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.wallWindows"
+msgstr "Select windows on this wall ({count})"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+#: packages/editor/src/components/ui/opening-data/review.tsx
+msgid "editor.openings.width"
+msgstr "Width"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.window"
+msgstr "Window"
+
+#: packages/editor/src/components/ui/opening-data/index.tsx
+msgid "editor.openings.windows"
+msgstr "Windows"
 
 #: packages/editor/src/components/ui/controls/material-paint-panel.tsx
 msgid "editor.paint.addMaterial"
@@ -5461,6 +5658,7 @@ msgstr "{kind, select, item {Sliding them to the corner would overlap an item.} 
 msgid "editor.panels.mergeRefusal.wallsNotMeeting"
 msgstr "Their walls do not meet at a corner."
 
+#: packages/editor/src/components/ui/opening-data/review.tsx
 #: packages/editor/src/components/ui/panels/multi-height-mode.tsx
 #: packages/editor/src/components/ui/panels/parametric-field-control.tsx
 msgid "editor.panels.mixed"
@@ -7900,6 +8098,7 @@ msgstr "Close split (\\)"
 
 #: packages/editor/src/components/editor/views/host-view.tsx
 #: packages/editor/src/components/editor/views/view-bar.tsx
+#: packages/editor/src/components/ui/opening-data/index.tsx
 msgid "editor.views.viewBar.closeUnavailableView"
 msgstr "Close this view"
 

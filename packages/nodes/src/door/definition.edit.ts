@@ -258,6 +258,7 @@ export const doorEditContribution: NodeEditContribution<typeof DoorNode> = {
   facingIndicator: true,
   extensions: {
     'pascal:editor/floorplan': {
+      data: { role: 'opening', sill: false, minWidth: 0.5, minHeight: 1, scaleHandleHeight },
       contextualDimensions: buildDoorContextualDimensions,
       schedule: buildDoorFloorplanSchedule,
       // Swap hinge / swing side from the action bar, in 2D and 3D.

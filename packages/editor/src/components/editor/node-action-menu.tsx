@@ -15,6 +15,7 @@ import {
   Ungroup,
 } from 'lucide-react'
 import type { MouseEventHandler, PointerEventHandler, ReactNode } from 'react'
+import { OpeningActions } from '../ui/opening-data/actions'
 import { ActionMenuButton } from './action-menu-button'
 import { RegistryActionContributions } from './registry-action-contributions'
 
@@ -159,6 +160,7 @@ export function NodeActionMenu({
           <RotateCw className="h-4 w-4" />
         </ActionMenuButton>
       )}
+      <OpeningActions />
       <RegistryActionContributions />
       {children}
       {onDuplicate && (

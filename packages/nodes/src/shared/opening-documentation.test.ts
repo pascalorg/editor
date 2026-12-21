@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { type AnyNode, DoorNode, LevelNode, WallNode, WindowNode } from '@pascal-app/core'
+import { type AnyNode, DoorNode, LevelNode, SlabNode, WallNode, WindowNode } from '@pascal-app/core'
 import {
   buildDoorFloorplanSchedule,
   buildOpeningMarkAnnotation,
@@ -173,6 +173,63 @@ describe('opening construction documentation', () => {
       sill: `3'-0"`,
       head: `7'-0"`,
     })
+  })
+
+  test('retains a signed sill and head above a sunken floor in both schedule units', () => {
+    const { level, wall, windowA } = fixture()
+    const slab = (id: string, left: number, right: number, elevation: number) =>
+      SlabNode.parse({
+        id,
+        parentId: level.id,
+        polygon: [
+          [left, -4],
+          [right, -4],
+          [right, 4],
+          [left, 4],
+        ],
+        elevation,
+      })
+    const house = slab('slab_house', -5, 0, 0)
+    const garage = slab('slab_garage', 0, 5, -2 * FOOT)
+    const window = WindowNode.parse({ ...windowA, position: [2, 2 * FOOT, 0] })
+    const nodes: Record<string, AnyNode> = {
+      [level.id]: { ...level, children: [house.id, garage.id, wall.id] },
+      [wall.id]: {
+        ...wall,
+        start: [5, 4],
+        end: [-5, 4],
+        supportSlabId: house.id,
+        children: [window.id],
+      },
+      [window.id]: window,
+      [house.id]: house,
+      [garage.id]: garage,
+    }
+    const schedule = (unit: 'metric' | 'imperial') =>
+      buildWindowFloorplanSchedule({
+        siblings: [window],
+        nodes,
+        levelId: level.id,
+        unit,
+        drafting: true,
+      })?.rows[0]
+    expect(schedule('metric')).toMatchObject({
+      id: window.id,
+      cells: { sill: '-610', head: '610' },
+    })
+    expect(schedule('imperial')?.cells).toMatchObject({ sill: `-2'-0"`, head: `2'-0"` })
+  })
+
+  test('a sill just below the datum rounds to unsigned zero', () => {
+    const { level, nodes, windowA } = fixture()
+    const window = WindowNode.parse({ ...windowA, position: [2, 2 * FOOT - 0.0001, 0] })
+    const schedule = buildWindowFloorplanSchedule({
+      siblings: [window],
+      nodes,
+      levelId: level.id,
+      unit: 'imperial',
+    })
+    expect(schedule?.rows[0]?.cells.sill).toBe('0"')
   })
 
   test('resolves explicit opening dimension documentation without inventing missing values', () => {

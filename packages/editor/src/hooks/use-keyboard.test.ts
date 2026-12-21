@@ -62,7 +62,15 @@ describe('snapping shortcuts while entering a run length', () => {
       .getState()
       .setViewLayout({ split: false, panes: ['document:plan', '3d'], ratio: 0.5, focus: 0 })
     expect(hasSceneKeyboardFocus()).toBe(false)
+    expect(hasSceneKeyboardFocus(true)).toBe(false)
     useEditor.getState().closeView('document:plan')
+  })
+  test('Data shares scene history without taking scene editing shortcuts', () => {
+    useEditor.setState({ viewLayouts: {} })
+    useEditor.getState().showView('pascal:opening-data', { beside: true })
+    expect(hasSceneKeyboardFocus()).toBe(false)
+    expect(hasSceneKeyboardFocus(true)).toBe(true)
+    useEditor.getState().closeView('pascal:opening-data')
   })
   test('allows snap mode and spacing shortcuts in the duct and pipe length field', () => {
     const field = {
