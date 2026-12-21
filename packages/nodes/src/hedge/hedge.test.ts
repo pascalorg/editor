@@ -9,6 +9,7 @@ import {
   encodeTerrainField,
   FLAT_GROUND,
   type GeometryContext,
+  HEDGE_EDGINGS,
   HEDGE_EMBED,
   HEDGE_FOLIAGE,
   HEDGE_LIMITS,
@@ -732,10 +733,44 @@ describe('the hedge definition', () => {
       'edgingOffset',
     ])
     expect(hedgeParametrics.actions?.map((action) => action.label)).toEqual(['Randomise'])
-    const shown = hedgeParametrics.target!.groups(hedge(), {} as never).flatMap((g) => g.fields)
+    const all = {
+      ...hedge(),
+      species: 'beech' as const,
+      stilts: true,
+      edging: HEDGE_EDGINGS.find((e) => e !== 'none')!,
+    }
+    const shown = hedgeParametrics.target!.groups(all, {} as never).flatMap((g) => g.fields)
     expect(shown.map((f) => f.key)).toEqual(
-      hedgeParametrics.groups.flatMap((g) => g.fields.map((f) => f.key)),
+      hedgeParametrics.groups
+        .flatMap((g) => g.fields)
+        .filter((f) => f.key !== 'closed' || all.path.length > 2)
+        .map((f) => f.key),
     )
+  })
+
+  test('a single hedge hides the fields that do not apply to it', () => {
+    const plain = {
+      ...hedge(),
+      species: 'default' as const,
+      stilts: false,
+      edging: 'none' as const,
+    }
+    const keys = hedgeParametrics
+      .target!.groups(plain, {} as never)
+      .flatMap((g) => g.fields.map((f) => String(f.key)))
+    for (const hidden of [
+      'leafTilt',
+      'leafLean',
+      'leafWander',
+      'trunkHeight',
+      'trunkSpacing',
+      'edgingWidth',
+      'edgingOffset',
+    ]) {
+      expect(keys).not.toContain(hidden)
+    }
+    expect(keys).toContain('species')
+    expect(keys).toContain('edging')
   })
 
   test("choosing a plant writes its usual look and clears the last plant's leaf direction", () => {

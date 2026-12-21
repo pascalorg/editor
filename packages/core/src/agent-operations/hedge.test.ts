@@ -5,7 +5,14 @@ import {
   HEDGE_MAX_LENGTH_M,
   isAgentRefusal,
 } from '../agent-tools'
-import { BuildingNode, HEDGE_SPECIES, HedgeNode, SiteNode, SlabNode } from '../index'
+import {
+  BuildingNode,
+  HEDGE_SPECIES,
+  HedgeNode,
+  hedgeSeasonLeafColor,
+  SiteNode,
+  SlabNode,
+} from '../index'
 import {
   AGENT_OPERATIONS,
   type AgentContext,
@@ -284,6 +291,22 @@ describe('add_hedge', () => {
       undefined,
     ])
     expect(wander.changes?.update).toEqual([{ id: hedgeId, data: { leafWander: 0.4 } }])
+  })
+
+  test('another plant wears the season the hedge is already in', () => {
+    const { nodes } = garden()
+    const made = call(nodes, { points: straight, species: 'yew' })
+    const hedgeId = made.result.hedgeId
+    const scene = applySceneChanges(nodes, made.changes ?? {})
+    const autumn = {
+      ...scene,
+      [hedgeId]: { ...scene[hedgeId], season: 'autumn' } as (typeof scene)[string],
+    }
+    const beech = call(autumn, { hedgeId, species: 'beech' })
+    expect(beech.changes?.update?.[0]?.data).toMatchObject({
+      species: 'beech',
+      leafColor: hedgeSeasonLeafColor('beech', 'autumn'),
+    })
   })
 
   test('colour variation is stored as given, and a new hedge has none', () => {

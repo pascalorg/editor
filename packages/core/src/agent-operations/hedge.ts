@@ -7,7 +7,7 @@ import { classifyEdges, outwardNormal, resolveFrontEdge } from '../lib/setback-e
 import { levelLocalToWorldXZ } from '../lib/terrain-support-query'
 import { queryNodes } from '../runtime/node-queries'
 import { type AnyNode, type BuildingNode, HedgeNode, type SiteNode } from '../schema'
-import { HEDGE_LIMITS, HEDGE_SPECIES } from '../schema/nodes/hedge-limits'
+import { HEDGE_LIMITS, HEDGE_SPECIES, hedgeSeasonLeafColor } from '../schema/nodes/hedge-limits'
 import type { AgentOperation, SceneNodes } from './types'
 
 const inputSchema = z.strictObject(addHedgeTool.input)
@@ -183,7 +183,11 @@ function placeGaps(
   })
 }
 
-function fields(input: Input, line: { points: Point[]; closed: boolean } | null) {
+function fields(
+  input: Input,
+  line: { points: Point[]; closed: boolean } | null,
+  previous: Pick<HedgeNode, 'season'> | null | undefined,
+) {
   return {
     ...(line ? { path: line.points } : {}),
     ...(line?.closed || input.closed !== undefined
@@ -199,7 +203,12 @@ function fields(input: Input, line: { points: Point[]; closed: boolean } | null)
           leafWander: undefined,
           ...(input.species === 'default'
             ? { species: input.species }
-            : { ...HEDGE_SPECIES[input.species], species: input.species }),
+            : {
+                ...HEDGE_SPECIES[input.species],
+                // The new plant's leaves wear the season the hedge is already in.
+                leafColor: hedgeSeasonLeafColor(input.species, previous?.season ?? 'summer'),
+                species: input.species,
+              }),
         }),
     ...(input.curve === undefined ? {} : { curve: input.curve }),
     ...(input.height === undefined ? {} : { height: input.height }),
@@ -285,7 +294,7 @@ export const addHedge: AgentOperation<Input> = (nodes, rawInput) => {
   const closed = line?.closed || (input.closed ?? previous?.closed ?? false)
   if (line) requireLine(line.points, closed)
 
-  const changed = fields(input, line)
+  const changed = fields(input, line, previous)
   const asked = input.gaps
     ? placeGaps(
         input.gaps,

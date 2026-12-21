@@ -258,18 +258,23 @@ export const hedgeParametrics: ParametricDescriptor<HedgeNode> = {
   derive: (next, patch, previous) => deriveHedgeEdit(next, patch, previous),
   groups: hedgeGroups,
   // A single hedge shows its plant's own leaf direction and the body shade that follows its
-  // leaves until it sets its own, each with a dot that goes back to following.
+  // leaves until it sets its own, each with a dot that goes back to following. The target
+  // renderer does not read visibleIf, so fields hidden for this hedge are left out here.
   target: {
     groups: (node) =>
-      hedgeGroups.map((group) => ({
-        ...group,
-        fields: group.fields.map((field) => {
-          const key = String(field.key)
-          if (key !== 'bodyColor' && !isLeafDirectionKey(key)) return field
-          if (node[key] === undefined) return field
-          return { ...field, overridden: true, resetOverride: clearField(node, key) }
-        }),
-      })) as unknown as ParamGroup<ParamValues>[],
+      hedgeGroups
+        .map((group) => ({
+          ...group,
+          fields: group.fields
+            .filter((field) => field.visibleIf?.(node) ?? true)
+            .map((field) => {
+              const key = String(field.key)
+              if (key !== 'bodyColor' && !isLeafDirectionKey(key)) return field
+              if (node[key] === undefined) return field
+              return { ...field, overridden: true, resetOverride: clearField(node, key) }
+            }),
+        }))
+        .filter((group) => group.fields.length > 0) as unknown as ParamGroup<ParamValues>[],
     value: (node, key) => hedgeFieldValue(node, key),
     preview: (node, patch) =>
       Object.keys(patch).every((key) => SLIDER_KEYS.has(key))
