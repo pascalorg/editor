@@ -122,6 +122,30 @@ describe('a door given a sill', () => {
     expect(planned.clamped).toBe(true)
   })
 
+  for (const mounting of ['reveal', 'face'] as const)
+    test(`an automatic door (${mounting}) stops at the wall bottom, including beside a sunken garage`, () => {
+      const place = (nodes: Record<string, AnyNode>, sillHeight: number) =>
+        planWallOpening(nodes, {
+          kind: 'door',
+          wallId: OPENING_SCENE.main,
+          t: 0.7,
+          width: 1,
+          height: 2.1,
+          doorType: 'sliding',
+          slidingStyle: 'single',
+          operator: 'exposed',
+          mounting,
+          sillHeight,
+        })
+      const ordinary = place(openingScene().nodes, -0.5)
+      expect(ordinary.node.position[1]).toBeCloseTo(1.05, 6)
+      expect(ordinary.clamped).toBe(true)
+      const nodes = sunken()
+      const wall = nodes[OPENING_SCENE.main] as WallNodeType
+      expect(getOpeningWallCut(wall, place(nodes, -2).node, nodes).bottom).toBeCloseTo(-0.68, 6)
+      expect(place(nodes, -0.3).sillHeight).toBeCloseTo(-0.3, 6)
+    })
+
   test('without one, a door stands on the floor and says no sill', () => {
     const planned = planWallOpening(sunken(), { kind: 'door', wallId: OPENING_SCENE.main, t: 0.5 })
     expect(planned.node.position[1]).toBeCloseTo(1.05, 6)

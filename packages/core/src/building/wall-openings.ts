@@ -136,6 +136,20 @@ function centresUnderCeiling(
 export const wallOpeningMargin = (wall: WallNode) =>
   wall.wallType === 'curtain' ? getCurtainWallConfig(wall).perimeterWidth : 0
 
+function openingFloor(
+  wall: WallNode,
+  nodes: Readonly<Record<AnyNodeId, AnyNode>>,
+  clampedX: number,
+  width: number,
+): number {
+  const support = wallSupportForNodes(wall, nodes)
+  return Math.min(
+    0,
+    wallBottomUnderOpening(wall, { position: [clampedX, 0, 0], width }, support) -
+      support.elevation,
+  )
+}
+
 /**
  * A door's centre: slid along the wall to stay on it, standing on the floor, and under a sloped
  * top. The transom shrinks to what the wall leaves above the door; an automatic door's operator
@@ -153,7 +167,7 @@ export function clampDoorToWall(
   door?: Partial<DoorNode>,
   nodes: Readonly<Record<AnyNodeId, AnyNode>> = {},
   keepTransom = false,
-  sill = 0,
+  requestedSill = 0,
 ): { clampedX: number; clampedY: number; fits: boolean; transomHeight?: number } {
   const margin = wallOpeningMargin(wall)
   const length = getWallCurveLength(wall)
@@ -177,7 +191,7 @@ export function clampDoorToWall(
         nodes,
         part.left,
         part.right,
-        sill + part.top + margin,
+        Math.max(0, requestedSill) + part.top + margin,
         range[0],
         range[1],
       ),
@@ -185,6 +199,11 @@ export function clampDoorToWall(
   )
   const [lo, hi] = fit ?? [min, max]
   const centre = Math.max(lo, Math.min(hi, localX - offset))
+  // Check the floor under the final cutout, since the rail or a sloped top can shift it.
+  const sill =
+    requestedSill < 0
+      ? Math.max(requestedSill, openingFloor(wall, nodes, centre, size.width) + margin)
+      : requestedSill
   const room =
     wallOpeningCeilingOver(wall, nodes, centre - size.width / 2, centre + size.width / 2) - margin
   const transomHeight =
@@ -308,12 +327,7 @@ export function clampWindowToWall(
   const [lo, hi] = fit ?? [min, max]
   const clampedX = Math.max(lo, Math.min(hi, localX))
   const ceiling = wallOpeningCeilingOver(wall, nodes, clampedX - width / 2, clampedX + width / 2)
-  const support = wallSupportForNodes(wall, nodes)
-  const floor = Math.min(
-    0,
-    wallBottomUnderOpening(wall, { position: [clampedX, 0, 0], width }, support) -
-      support.elevation,
-  )
+  const floor = openingFloor(wall, nodes, clampedX, width)
   const clampedY = Math.max(
     floor + margin + height / 2,
     Math.min(ceiling - margin - height / 2, localY),
@@ -819,7 +833,7 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
       nodes,
       kind,
       size.width,
-      (wholeDoor && sill !== undefined ? sill : 0) + headroom,
+      (wholeDoor && sill !== undefined ? Math.max(0, sill) : 0) + headroom,
     )
   // Checked where the clamp put the door, under a sloped top maybe slid to the high end, and on
   // its sill: the whole envelope, cutout and what laps the head on the face along its rail, stands under
