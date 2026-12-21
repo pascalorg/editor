@@ -1,13 +1,17 @@
 'use client'
 
 import { type AnyNode, emitter, resolveSiteGround, type SceneApi } from '@pascal-app/core'
-import { useEditor, useRegistryToolContext, visibleScene } from '@pascal-app/editor'
+import {
+  ToolPreviewLine,
+  useEditor,
+  useRegistryToolContext,
+  visibleScene,
+} from '@pascal-app/editor'
 import { Html } from '@react-three/drei'
 import { createPortal, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useState } from 'react'
 import type { Camera } from 'three'
 import { GardenDraftPreview, GardenToolTarget } from '../shared/garden-draft-preview'
-import { GardenPreviewLine } from '../shared/garden-preview-line'
 import { siteFrame } from '../shared/site-frame'
 import { lawnBrushColor, useLawnAuthoring } from './brush'
 import { useLawnBrushController, useLawnNavigationGuard } from './brush-controller'
@@ -244,7 +248,7 @@ function LawnBrushCursor({
   return (
     <>
       {[0.25, 0.5, 0.75, 1].map((fraction) => (
-        <GardenPreviewLine
+        <ToolPreviewLine
           key={fraction}
           points={Array.from({ length: 65 }, (_, i) =>
             elevate([

@@ -1,4 +1,10 @@
-import { type AnyNodeId, useLiveNodeOverrides, useScene } from '@pascal-app/core'
+import { type AnyNodeId, useInteractive, useLiveNodeOverrides, useScene } from '@pascal-app/core'
+import {
+  displayedFenceGateAngle,
+  isFenceGateOn,
+  releaseFenceGatePose,
+  reportFenceGateAtRest,
+} from './walk-pose'
 
 type GateAnimation = { frame: number; target: number }
 const animations = new Map<AnyNodeId, GateAnimation>()
@@ -12,8 +18,13 @@ export function toggleFenceGate(nodeId: AnyNodeId) {
 
   const overrides = useLiveNodeOverrides.getState()
   const liveAngle = overrides.get(nodeId)?.openAngle
-  const from = typeof liveAngle === 'number' ? liveAngle : (node.openAngle ?? 0)
-  const target = previous ? (previous.target === 0 ? 90 : 0) : from > 0.01 ? 0 : 90
+  const from = typeof liveAngle === 'number' ? liveAngle : displayedFenceGateAngle(node)
+  // Open or closed as the gate stands: its walkthrough switch, else its saved angle (as its button reads).
+  const open = isFenceGateOn(node, useInteractive.getState())
+  // This swing saves the angle: a pose the walkthrough left gives way to it, from where it stands.
+  releaseFenceGatePose(nodeId)
+  if (from !== (node.openAngle ?? 0)) overrides.set(nodeId, { openAngle: from })
+  const target = previous ? (previous.target === 0 ? 90 : 0) : open ? 0 : 90
   const startedAt = window.performance.now()
   const duration = 520 * Math.max(0.15, Math.abs(target - from) / 90)
   const animation: GateAnimation = { frame: 0, target }
@@ -41,6 +52,7 @@ export function toggleFenceGate(nodeId: AnyNodeId) {
     animations.delete(nodeId)
     useScene.getState().updateNode(nodeId, { openAngle: target })
     useLiveNodeOverrides.getState().clearFields(nodeId, ['openAngle'])
+    reportFenceGateAtRest(nodeId)
   }
 
   animations.set(nodeId, animation)

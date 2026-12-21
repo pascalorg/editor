@@ -3,9 +3,10 @@ import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 
 import { AnimationClip, type Object3D, QuaternionKeyframeTrack } from 'three'
 import type { NodeRenderDefinition } from '../definition-contributions'
-import { staticBatchable } from '../shared/node-batch/batchable'
+import { fenceGateBatchable, staticBatchable } from '../shared/node-batch/batchable'
 import { buildFenceFeatureFloorplan } from './floorplan'
 import { buildFenceFeatureGeometry } from './geometry'
+import { fenceGateMechanism } from './mechanism'
 
 function bakeFenceGateClip(id: string, object: Object3D): AnimationClip | null {
   const tracks: QuaternionKeyframeTrack[] = []
@@ -41,9 +42,14 @@ export const fenceGateRenderDefinition: NodeRenderDefinition<
     exterior: true,
     selectable: { hitVolume: 'bbox' as const },
     deletable: true,
-    batchable: staticBatchable,
+    batchable: fenceGateBatchable,
+    mechanism: fenceGateMechanism,
   },
   geometry: buildFenceFeatureGeometry,
+  system: {
+    module: () => import('./system'),
+    priority: 2,
+  },
   kind: 'fence-gate',
   extensions: { 'pascal:viewer': { family: 'site' } },
   schema: FenceGateNode,

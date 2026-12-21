@@ -1504,6 +1504,14 @@ msgstr "Rotate"
 msgid "editor.cameraHint.zoom"
 msgstr "Zoom"
 
+#: packages/editor/src/components/ui/command-palette/editor-commands.tsx
+msgid "editor.commandPalette.exportGlb"
+msgstr "Export 3D Model (GLB)"
+
+#: packages/editor/src/components/ui/command-palette/editor-commands.tsx
+msgid "editor.commandPalette.exportGlbBusy"
+msgstr "Exporting 3D Model (GLB)…"
+
 #: packages/editor/src/components/ui/command-palette/index.tsx
 msgid "editor.commandPalette.goToLevel"
 msgstr "Go to level"
@@ -6774,6 +6782,14 @@ msgid "editor.sceneUpgradeNotice.objectsKept"
 msgstr "Some objects could not be upgraded. They are hidden and kept in the file."
 
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.export.includeNodeMetadata"
+msgstr "Include node metadata in GLB"
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.export.includeNodeMetadataHelp"
+msgstr "Adds custom node data to the next GLB download. Review it before sharing the file."
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
 msgid "editor.settings.floors.description"
 msgstr "Add storeys and pick the active one."
 
@@ -6796,6 +6812,18 @@ msgstr "Keep motion on"
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
 msgid "editor.settings.soundAndShortcuts.title"
 msgstr "Sound and shortcuts"
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.spaceMouse.connected"
+msgstr "Connected. Move the cap to pan, zoom and orbit."
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.spaceMouse.description"
+msgstr "Pan, zoom and orbit with a 3Dconnexion SpaceMouse. Needs its driver."
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.spaceMouse.unavailable"
+msgstr "The 3Dconnexion driver did not answer. Check that it is installed and running, then return to this page."
 
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
 msgid "editor.settings.tab.export"

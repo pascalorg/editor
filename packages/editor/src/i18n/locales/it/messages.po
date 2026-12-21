@@ -3592,6 +3592,24 @@ msgstr "Ruota"
 msgid "editor.cameraHint.zoom"
 msgstr "Zoom"
 
+# Source-Hash: 46dffdbd9033ea83
+# Review: required
+# AI-Provider: OpenAI
+# English: "Export 3D Model (GLB)"
+#: packages/editor/src/components/ui/command-palette/editor-commands.tsx
+#, fuzzy
+msgid "editor.commandPalette.exportGlb"
+msgstr "Esporta modello 3D (GLB)"
+
+# Source-Hash: a86b486a13f0064a
+# Review: required
+# AI-Provider: OpenAI
+# English: "Exporting 3D Model (GLB)…"
+#: packages/editor/src/components/ui/command-palette/editor-commands.tsx
+#, fuzzy
+msgid "editor.commandPalette.exportGlbBusy"
+msgstr "Esportazione del modello 3D (GLB)…"
+
 # Source-Hash: 0ed86b2246d7bbeb
 # Review: required
 # AI-Provider: claude-code
@@ -16467,6 +16485,24 @@ msgstr "Il progetto è ancora in caricamento. La modifica è sospesa fino al ter
 msgid "editor.sceneUpgradeNotice.objectsKept"
 msgstr "Non è stato possibile aggiornare alcuni oggetti. Sono nascosti e conservati nel file."
 
+# Source-Hash: b6e625780ac021d6
+# Review: required
+# AI-Provider: OpenAI
+# English: "Include node metadata in GLB"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.export.includeNodeMetadata"
+msgstr "Includi i metadati dei nodi nel GLB"
+
+# Source-Hash: d48cb605ab160ed9
+# Review: required
+# AI-Provider: OpenAI
+# English: "Adds custom node data to the next GLB download. Review it before sharing the file."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.export.includeNodeMetadataHelp"
+msgstr "Aggiunge i dati personalizzati dei nodi al prossimo download GLB. Controllali prima di condividere il file."
+
 # Source-Hash: de08a723510c9449
 # Review: required
 # AI-Provider: claude-code
@@ -16522,6 +16558,36 @@ msgstr "Mantieni il movimento"
 #, fuzzy
 msgid "editor.settings.soundAndShortcuts.title"
 msgstr "Suoni e scorciatoie"
+
+# Source-Hash: 9bcf904bcb16c844
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Connected. Move the cap to pan, zoom and orbit."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.spaceMouse.connected"
+msgstr "Connesso. Muovi la manopola per spostare, zoomare e orbitare."
+
+# Source-Hash: c860fd79cf29f5b0
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Pan, zoom and orbit with a 3Dconnexion SpaceMouse. Needs its driver."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.spaceMouse.description"
+msgstr "Sposta, zooma e orbita con uno SpaceMouse 3Dconnexion. Richiede il suo driver."
+
+# Source-Hash: 68c4cb117c21db85
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "The 3Dconnexion driver did not answer. Check that it is installed and running, then return to this page."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.spaceMouse.unavailable"
+msgstr "Il driver 3Dconnexion non ha risposto. Verifica che sia installato e in esecuzione, poi torna a questa pagina."
 
 # Source-Hash: 99926cd22134f3db
 # Review: required
