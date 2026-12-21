@@ -302,6 +302,7 @@ export {
   type ImportedMeshPrimitive as ImportedMeshPrimitiveValue,
 } from './nodes/imported-mesh'
 export type {
+  AmbientSound,
   AnimationEffect,
   Asset,
   AssetInput,
