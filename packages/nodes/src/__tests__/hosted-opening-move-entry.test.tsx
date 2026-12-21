@@ -48,6 +48,12 @@ import { advance, mount, placementObject, settle } from './harness'
 
 installEditorScene()
 
+// Bun's fake timers also take over requestAnimationFrame. The happy-dom toggles below must keep
+// the harness's frame queue, which `settle()` drains, instead of firing frames on `advance()`.
+function resumeFakeTimers() {
+  jest.useFakeTimers({ doNotFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
+}
+
 function fixture(kind: string) {
   const wall = WallNode.parse({ parentId: level.id, start: [0, 0], end: [8, 0], height: 3 })
   const fence = FenceNode.parse({ parentId: level.id, start: [0, 0], end: [8, 0] })
@@ -81,7 +87,7 @@ for (const kind of ['door', 'window', 'fence-gate', 'fence-opening', 'skylight']
       expect(menuAction('onDuplicate')).toBeDefined()
       jest.useRealTimers()
       const dom = new Window()
-      jest.useFakeTimers()
+      resumeFakeTimers()
       const previous = { window, document }
       Object.assign(globalThis, { window: dom, document: dom.document })
       const container = document.createElement('div')
@@ -101,7 +107,7 @@ for (const kind of ['door', 'window', 'fence-gate', 'fence-opening', 'skylight']
         Object.assign(globalThis, previous)
         jest.useRealTimers()
         await dom.happyDOM.close()
-        jest.useFakeTimers()
+        resumeFakeTimers()
       }
       await act(async () => move!({ stopPropagation() {} }))
       expect(getMovingNode()?.id).toBe(node.id)
@@ -269,7 +275,7 @@ async function withPlan(
   useEditor.setState({ phase: 'building' })
   jest.useRealTimers()
   const dom = new Window()
-  jest.useFakeTimers()
+  resumeFakeTimers()
   const previous = { window, document }
   Object.assign(globalThis, { window: dom, document: dom.document })
   const container = document.createElement('div')
@@ -384,7 +390,7 @@ async function withPlan(
     Object.assign(globalThis, previous)
     jest.useRealTimers()
     await dom.happyDOM.close()
-    jest.useFakeTimers()
+    resumeFakeTimers()
   }
 }
 
