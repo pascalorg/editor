@@ -9675,7 +9675,7 @@ export function FloorplanPanel({
       // decision (including collinear transit), and clears the published
       // chain start whenever it stops drafting (room close, T-junction,
       // loop close). Mirror that here instead of chaining from a dead point.
-      const { wall: publishedNextStart, wallRefused } = useSegmentDraftChain.getState()
+      const { wall: publishedNextStart, refused } = useSegmentDraftChain.getState()
       let nextStart: WallPlanPoint
 
       if (viewIs2DOnly) {
@@ -9716,7 +9716,7 @@ export function FloorplanPanel({
         clearWallPlacementDraft()
         setCursorPoint(null)
         return
-      } else if (wallRefused) {
+      } else if (refused.wall) {
         // Split view: 3D refused this click without stopping the chain, so keep
         // the current 2D draft, run reference, and typed fields intact.
         return

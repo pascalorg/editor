@@ -234,7 +234,7 @@ test('first click publishes chain start so a refused first commit keeps split-vi
   try {
     await act(async () => emitter.emit('grid:click', grid(0, 0)))
     expect(useSegmentDraftChain.getState().wall).toEqual([0, 0])
-    expect(useSegmentDraftChain.getState().wallRefused).toBe(false)
+    expect(useSegmentDraftChain.getState().refused.wall).toBe(false)
 
     // Attempt a crossing that planWallInsertion refuses (not collinear transit)
     await act(async () => emitter.emit('grid:click', grid(3, 0)))
@@ -242,13 +242,13 @@ test('first click publishes chain start so a refused first commit keeps split-vi
     // Chain start remains published with outcome 'refused' so split-view 2D neither
     // tears down nor clears typed fields / run reference
     expect(useSegmentDraftChain.getState().wall).toEqual([0, 0])
-    expect(useSegmentDraftChain.getState().wallRefused).toBe(true)
+    expect(useSegmentDraftChain.getState().refused.wall).toBe(true)
     expect(useFloorplanDraftPreview.getState().wallDraftStart).toEqual([0, 0])
 
     // Canceling clears the published chain start and resets outcome
     await act(async () => emitter.emit('tool:cancel'))
     expect(useSegmentDraftChain.getState().wall).toBeNull()
-    expect(useSegmentDraftChain.getState().wallRefused).toBe(false)
+    expect(useSegmentDraftChain.getState().refused.wall).toBe(false)
   } finally {
     await renderer.unmount()
   }

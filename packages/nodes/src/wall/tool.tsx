@@ -1002,7 +1002,7 @@ const LineWallTool: React.FC = () => {
         const dx = snappedEnd[0] - startingPoint.current.x
         const dz = snappedEnd[1] - startingPoint.current.z
         if (dx * dx + dz * dz < 0.01 * 0.01) {
-          useSegmentDraftChain.getState().refuseWall()
+          useSegmentDraftChain.getState().refuse('wall')
           return
         }
         // A ground(terrain)-hosted chain keeps its frozen construction plane;
@@ -1060,7 +1060,7 @@ const LineWallTool: React.FC = () => {
               getWallLineKind() !== 'invisible' &&
               wallSegmentsCoverSegment(startPt, snappedEnd, levelWalls)
             if (!isCollinearTransit) {
-              useSegmentDraftChain.getState().refuseWall()
+              useSegmentDraftChain.getState().refuse('wall')
               return
             }
             // Tracking along an existing wall centerline advances the draft origin
