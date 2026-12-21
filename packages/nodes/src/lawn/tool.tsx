@@ -2,7 +2,7 @@
 
 import { type AnyNode, emitter, resolveSiteGround, type SceneApi } from '@pascal-app/core'
 import {
-  GardenPreviewLine,
+  ToolPreviewLine,
   useEditor,
   useRegistryToolContext,
   visibleScene,
@@ -248,7 +248,7 @@ function LawnBrushCursor({
   return (
     <>
       {[0.25, 0.5, 0.75, 1].map((fraction) => (
-        <GardenPreviewLine
+        <ToolPreviewLine
           key={fraction}
           points={Array.from({ length: 65 }, (_, i) =>
             elevate([

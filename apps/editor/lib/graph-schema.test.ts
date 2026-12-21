@@ -169,6 +169,80 @@ test('does not treat prose or drive paths as URLs', () => {
   }
 })
 
+// Streetscape keys the lamps, signs and street furniture it generates along a
+// road with colon-joined ids, which read as URL schemes; a road with them could
+// not be saved. They are accepted where the graph holds them as identifiers.
+const LAMP_ID = 'roadside:regular-lighting:e1:right:6.00'
+const INLET_KEY = 'road-auto:streetscape:drainage-inlet:e1:12.00:left'
+
+test('accepts namespaced part ids where they are identifiers', () => {
+  const graph = buildGraph({
+    [TREE_ID]: pluginTree({
+      // A keyed part's own id, equal to its key.
+      roadsideDecorations: {
+        [LAMP_ID]: { id: LAMP_ID, kind: 'lamp', station: 6 },
+        'roadside:terminal-signage:e1:right:31.00': {
+          id: 'roadside:terminal-signage:e1:right:31.00',
+          kind: 'sign',
+        },
+      },
+      // The fields that point back at a part streetscape generated.
+      attachments: { 'att-1': { id: 'att-1', generatedKey: INLET_KEY } },
+      metadata: { generatedBy: 'road-auto-infrastructure', roadAutoInfrastructureKey: LAMP_ID },
+    }),
+  })
+  expect(apiGraphSchema.safeParse(graph).success).toBe(true)
+})
+
+test('still checks colon-shaped strings in asset fields against the allowlist', () => {
+  for (const value of [
+    'gopher:example.com:70',
+    'artifact:invalid:hash',
+    'http:169.254.169.254:80',
+    // Shaped exactly like a part id, but in a field a plugin could load.
+    LAMP_ID,
+    INLET_KEY,
+  ]) {
+    for (const config of [{ src: value }, { textures: [{ src: value }] }, { url: value }]) {
+      const graph = buildGraph({ [TREE_ID]: pluginTree({ config }) })
+      expect(
+        apiGraphSchema.safeParse(graph).success,
+        `expected ${value} in ${JSON.stringify(config)} to be rejected`,
+      ).toBe(false)
+    }
+  }
+})
+
+test('an identifier position exempts only a plain id that is not a browser scheme', () => {
+  const rejected = [
+    // An `id` that is not its part's key is just a string.
+    { roadsideDecorations: { a: { id: 'roadside:a:b' } } },
+    // A self-keyed `id` outside streetscape's part maps is not an identifier.
+    { config: { models: { 'roadside:a:b': { id: 'roadside:a:b' } } } },
+    { parts: { 'roadside:a:b': { id: 'roadside:a:b' } } },
+    // Only streetscape's namespaces: other schemes with the same shape are checked.
+    { roadsideDecorations: { 'intent:host:80': { id: 'intent:host:80' } } },
+    { metadata: { roadAutoInfrastructureKey: 'smb:fileserver:share' } },
+    { attachments: { a: { generatedKey: 'ftps:evil.host:990' } } },
+    // A scheme a browser loads or runs, even keyed as a part.
+    { parts: { 'http:169.254.169.254:80': { id: 'http:169.254.169.254:80' } } },
+    { parts: { 'javascript:a:b': { id: 'javascript:a:b' } } },
+    { metadata: { roadAutoInfrastructureKey: 'data:a:b:c' } },
+    { attachments: { a: { generatedKey: 'wss:example.com:8080' } } },
+    // Not a plain id: a path or a call.
+    { metadata: { roadAutoInfrastructureKey: 'gopher:example.com:70/x' } },
+    // The same field name elsewhere is not an identifier position.
+    { config: { generatedKey: 'gopher:example.com:70' } },
+  ]
+  for (const overrides of rejected) {
+    const graph = buildGraph({ [TREE_ID]: pluginTree(overrides) })
+    expect(
+      apiGraphSchema.safeParse(graph).success,
+      `expected ${JSON.stringify(overrides)} to be rejected`,
+    ).toBe(false)
+  }
+})
+
 // A recursive walk over untrusted JSON must not throw past `safeParse` — the
 // route would answer 500 where the contract is a 400 with issues.
 test('reports deeply nested plugin nodes as a validation issue, not a crash', () => {

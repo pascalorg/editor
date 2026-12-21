@@ -884,3 +884,42 @@ for (const view of ['2d', '3d'] as const)
       await renderer.unmount()
     }
   })
+
+test('a press answered by the ground mesh and then the canvas adds one hedge point', async () => {
+  registerNode(hedgeDefinition)
+  const site = SiteNode.parse({ id: 'site_hedge' })
+  useScene.getState().createNode(site)
+  useScene.getState().updateNode(building.id, { parentId: site.id })
+  useEditor.setState({ tool: 'hedge' })
+  const renderer = await mount('3d')
+  const clickBoth = (x: number, z: number) =>
+    act(async () => {
+      const at = { position: [x, 0, z], localPosition: [x, 0, z] }
+      window.dispatchEvent(Object.assign(new Event('pointerdown'), { button: 0 }))
+      // Two native events: the mesh answers pointerup, the canvas the click that follows it.
+      emitter.emit('node:click', {
+        ...at,
+        node: site,
+        nativeEvent: { nativeEvent: { type: 'pointerup', detail: 0 } },
+        stopPropagation() {},
+      } as never)
+      emitter.emit('grid:click', { ...at, nativeEvent: { type: 'click', detail: 1 } } as never)
+    })
+  try {
+    await clickBoth(0, 0)
+    await clickBoth(3, 0)
+    expect(useScene.document.byKind('hedge')).toHaveLength(0)
+    await clickBoth(3, 3)
+    // Over bare canvas no mesh answers, and the click still counts.
+    await click(6, 3)
+    await key('Enter')
+    expect((useScene.document.byKind('hedge')[0] as HedgeNode).path).toEqual([
+      [0, 0],
+      [3, 0],
+      [3, 3],
+      [6, 3],
+    ])
+  } finally {
+    await renderer.unmount()
+  }
+})

@@ -77,6 +77,7 @@ import { cn } from './../../../../../lib/utils'
 import useEditor, { selectDefaultBuildingAndLevel } from './../../../../../store/use-editor'
 import useFloorplanMode from './../../../../../store/use-floorplan-mode'
 import { type SendToAppStep, useSendToApp } from './../../../../../store/use-send-to-app'
+import useSpaceMouse from './../../../../../store/use-spacemouse'
 import { AnimationSpeedSetting } from './animation-speed-setting'
 import { AudioSettingsDialog } from './audio-settings-dialog'
 import { ConstructionAnimationSetting } from './construction-animation-setting'
@@ -306,6 +307,37 @@ export function SettingsSwitchRow({
       </div>
       <Switch checked={checked} id={id} onCheckedChange={onCheckedChange} />
     </div>
+  )
+}
+
+function SpaceMouseSetting() {
+  const i18n = usePascalI18n()
+  const enabled = useSpaceMouse((state) => state.enabled)
+  const status = useSpaceMouse((state) => state.status)
+  const description =
+    enabled && status === 'connected'
+      ? i18n._({
+          id: 'editor.settings.spaceMouse.connected',
+          message: 'Connected. Move the cap to pan, zoom and orbit.',
+        })
+      : enabled && status === 'unavailable'
+        ? i18n._({
+            id: 'editor.settings.spaceMouse.unavailable',
+            message:
+              'The 3Dconnexion driver did not answer. Check that it is installed and running, then return to this page.',
+          })
+        : i18n._({
+            id: 'editor.settings.spaceMouse.description',
+            message: 'Pan, zoom and orbit with a 3Dconnexion SpaceMouse. Needs its driver.',
+          })
+  return (
+    <SettingsSwitchRow
+      checked={enabled}
+      description={description}
+      // i18n-ignore: product name
+      label="SpaceMouse"
+      onCheckedChange={useSpaceMouse.getState().setEnabled}
+    />
   )
 }
 
@@ -1465,6 +1497,7 @@ export function SettingsPanel({
             />
             <ConstructionAnimationSetting />
             <AnimationSpeedSetting />
+            <SpaceMouseSetting />
           </SettingsSection>
           <SettingsSection
             title={i18n._({

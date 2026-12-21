@@ -50,8 +50,8 @@ import {
   usePlacementTyping,
 } from '../../../store/use-placement-typing'
 import { visibleScene } from '../../../store/view-layout'
-import { GardenPreviewLine } from '../shared/garden-preview-line'
 import { PlacementDimensionGuides } from '../shared/placement-dimension-guides'
+import { ToolPreviewLine } from '../shared/tool-preview-line'
 import { GeometryPreview } from './family-geometry-preview'
 
 export const useDrawingFamilyPreview = create<{ preview: DrawingPreview | null }>(() => ({
@@ -294,6 +294,13 @@ export function DrawingFamilyTool({ headless = false }: { headless?: boolean }) 
       completed(controller.click(input, (native?.detail ?? 0) >= 2))
       usePlacementTyping.getState().clear()
     }
+    // A mesh under the pointer answers on release, then the canvas reports the click of the same
+    // press. Taken twice, that click lands on its own point, which finishes the drawing.
+    let handledRelease = false
+    const gridClick = (event: GridEvent) => {
+      if (handledRelease) handledRelease = false
+      else click(event)
+    }
     const doubleClick = (event: GridEvent) => {
       const native = event.nativeEvent?.nativeEvent ?? event.nativeEvent
       if (native?.ctrlKey || native?.metaKey || navigating(native)) return
@@ -304,6 +311,7 @@ export function DrawingFamilyTool({ headless = false }: { headless?: boolean }) 
       const grid = { ...event, localPosition: event.position } as GridEvent
       if (commit) {
         click(grid)
+        handledRelease = true
         event.stopPropagation()
       } else move(grid)
     }
@@ -395,6 +403,7 @@ export function DrawingFamilyTool({ headless = false }: { headless?: boolean }) 
       controller.leave()
     }
     const press = (event: PointerEvent) => {
+      handledRelease = false
       if (event.button === 2)
         rightPress = { x: event.clientX, y: event.clientY, time: performance.now() }
     }
@@ -419,7 +428,7 @@ export function DrawingFamilyTool({ headless = false }: { headless?: boolean }) 
     window.addEventListener('pointercancel', cancel)
     emitter.on('grid:leave', controller.leave)
     emitter.on('grid:move', move)
-    emitter.on('grid:click', click)
+    emitter.on('grid:click', gridClick)
     emitter.on('grid:double-click', doubleClick)
     emitter.on('node:move', hitMove)
     emitter.on('node:click', hitClick)
@@ -437,7 +446,7 @@ export function DrawingFamilyTool({ headless = false }: { headless?: boolean }) 
       window.removeEventListener('pointercancel', cancel)
       emitter.off('grid:leave', controller.leave)
       emitter.off('grid:move', move)
-      emitter.off('grid:click', click)
+      emitter.off('grid:click', gridClick)
       emitter.off('grid:double-click', doubleClick)
       emitter.off('node:move', hitMove)
       emitter.off('node:click', hitClick)
@@ -477,10 +486,10 @@ export function DrawingFamilyTool({ headless = false }: { headless?: boolean }) 
             <Preview key={n.id} node={n} invalid={!preview.valid} />
           ))}
       </Suspense>
-      <GardenPreviewLine
+      <ToolPreviewLine
+        points={closed ? [...vertices, vertices[0]!] : vertices}
         color={preview.valid ? '#818cf8' : '#ef4444'}
         lineWidth={2}
-        points={closed ? [...vertices, vertices[0]!] : vertices}
       />
     </group>
   )
