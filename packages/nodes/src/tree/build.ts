@@ -12,7 +12,13 @@ import {
 } from '@pascal-app/core'
 import { foliagePalette } from '../shared/foliage'
 import { treeBranching, treeSkeleton, treeUnit, treeWoodTriangles } from './branches'
-import { finishTreeMesh, treeWriter, writeTreeBranch, writeTreeSprigs } from './mesh-writer'
+import {
+  finishTreeMesh,
+  treeSprigLength,
+  treeWriter,
+  writeTreeBranch,
+  writeTreeSprigs,
+} from './mesh-writer'
 
 /** Counts use only numbers, never a skeleton or attribute arrays. */
 export function estimateTree(rawInput: TreeInput): TreeEstimate {
@@ -24,7 +30,8 @@ export function estimateTree(rawInput: TreeInput): TreeEstimate {
   const woodTriangles = treeWoodTriangles(input.form, stems, shape)
   // The far level writes every other conifer bough, starting with the first.
   const farWood = stems * 36 + (pine ? Math.ceil(boughs / 2) : boughs) * 6
-  const wanted = Math.round((2740 + input.heightM * 85) * input.density)
+  // Conifer sprays overlap in dense layers, so they take more cards.
+  const wanted = Math.round((2740 + input.heightM * 85) * input.density * (pine ? 1.35 : 1))
   const leaves = Math.max(0, Math.min(wanted, Math.floor((TREE_MAX_TRIANGLES - woodTriangles) / 2)))
   const farCards = Math.max(0, Math.round(input.density * (TREE_FAR_MAX_TRIANGLES - farWood)))
   return {
@@ -46,7 +53,10 @@ function crownScale(tree: TreeSkeleton, input: TreeParameters, requestedSpread: 
       top = Math.max(top, point[1])
     }
   // Sprig cards are drawn this long times the leaf scale, so the margin follows it.
-  const length = (0.044 * input.heightM + 0.018 * input.spreadM) * input.leafScale
+  const length =
+    (input.form === 'conifer'
+      ? treeSprigLength(input)
+      : 0.044 * input.heightM + 0.018 * input.spreadM) * input.leafScale
   // A single unusually long twig should not shrink the rest of the crown.
   reaches.sort((a, b) => a - b)
   const outer = reaches[Math.floor(0.92 * (reaches.length - 1))] as number
@@ -148,14 +158,27 @@ export function buildTree(rawInput: TreeInput) {
   // at the far level, and cumulative integer quotas spend exactly the estimate.
   const buds = skeleton.shoots.map((shoot) => {
     const vigor = hash3(shoot.seed, 7, 3, 1)
-    return pine ? 8 + Math.floor(21 * vigor) : 1 + Math.floor(60 * vigor ** 3)
+    if (!pine) return 1 + Math.floor(60 * vigor ** 3)
+    // Long lower boughs carry far more needles than the short shoots near the top.
+    const run = Math.hypot(
+      shoot.end[0] - shoot.start[0],
+      shoot.end[1] - shoot.start[1],
+      shoot.end[2] - shoot.start[2],
+    )
+    return run * (0.7 + 0.6 * vigor)
   })
   const total = buds.reduce((sum, count) => sum + count, 0)
   let cumulative = 0
+  const last = skeleton.shoots.length - 1
   for (const [i, shoot] of skeleton.shoots.entries()) {
     cumulative += buds[i] as number
-    const nearCount = Math.floor((cumulative * estimate.leaves) / total) - near.cards
-    const farCount = Math.floor((cumulative * farCards) / total) - far.cards
+    // Fractional pine weights can round the final quota down, so the last shoot takes
+    // the remainder and every card the writer reserved is written.
+    const nearCount =
+      (i === last ? estimate.leaves : Math.floor((cumulative * estimate.leaves) / total)) -
+      near.cards
+    const farCount =
+      (i === last ? farCards : Math.floor((cumulative * farCards) / total)) - far.cards
     writeTreeSprigs(near, shoot, input, palette, nearCount)
     writeTreeSprigs(far, shoot, input, palette, farCount)
   }

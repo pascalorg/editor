@@ -214,6 +214,14 @@ function ringFrame(previous: Rgb | undefined, dx: number, dy: number, dz: number
   return dx * dx + dy * dy > 1e-6 ? treeUnit(dy, -dx, 0) : treeUnit(dz, 0, -dx)
 }
 
+/** Card length before the leaf scale. A pine card carries one needle tuft, so it grows
+ * only slowly with the tree; broadleaf cards carry whole sprigs. */
+export function treeSprigLength(input: TreeParameters): number {
+  if (input.form === 'conifer') return 0.24 + 0.014 * input.heightM + 0.004 * input.spreadM
+  const formScale = input.form === 'weeping' ? 1.34 : input.form === 'multistem' ? 0.97 : 1.09
+  return (0.044 * input.heightM + 0.018 * input.spreadM) * formScale
+}
+
 export function writeTreeSprigs(
   out: TreeWriter,
   shoot: TreeShoot,
@@ -231,41 +239,85 @@ export function writeTreeSprigs(
   const habit = TREE_HABITS[input.form]
   const pine = input.form === 'conifer'
   const radius = input.spreadM / 2
-  const formScale =
-    input.form === 'weeping' ? 1.34 : pine ? 0.97 : input.form === 'multistem' ? 0.97 : 1.09
-  const length = (0.044 * input.heightM + 0.018 * input.spreadM) * formScale
+  const length = treeSprigLength(input)
+  // A leader shoot climbs; a bough or twig runs out sideways.
+  const flat = Math.sqrt(sx * sx + sz * sz)
+  let tuft: { root: Rgb; axis: Rgb; roll: number; size: number; sprig: number } | undefined
   for (let i = 0; i < count; i++) {
-    const t = random()
-    const root = along(shoot.start, shoot.end, t)
-    const [x, z] = treeCircle(random())
+    let root: Rgb
+    let axis: Rgb
+    let widthAxis: Rgb
+    let size: number
+    if (pine) {
+      // Each shoot is clothed along its length in needle-clad branchlets and upturned
+      // tufts, so a bough reads as one dense frond. Every
+      // card has a crossed twin, so the foliage keeps its volume from any side.
+      if (i % 2 === 0 || !tuft) {
+        const branchlet = random() < 0.4
+        // Tufts stand all along the shoot, thickest toward its growing tip.
+        const t = branchlet ? 0.15 + 0.85 * random() : 1 - 0.85 * random() ** 1.4
+        const [x, z] = treeCircle(random())
+        const spread = branchlet ? 0.25 * random() : 0.35 + 0.4 * random()
+        const hx = flat < 0.4 ? 0 : sx / flat,
+          hz = flat < 0.4 ? 0 : sz / flat
+        tuft = {
+          root: along(shoot.start, shoot.end, t),
+          axis: treeUnit(
+            hx * (0.85 - 0.3 * spread) + x * spread,
+            (branchlet ? 0.08 + 0.22 * random() : 0.25 + 0.45 * random()) + sy * 0.3,
+            hz * (0.85 - 0.3 * spread) + z * spread,
+          ),
+          // Branchlets cross in an X about their shoot; tufts face every way.
+          roll: branchlet
+            ? (random() < 0.5 ? -1 : 1) * Math.PI * (0.25 + 0.1 * random())
+            : random() * Math.PI,
+          size:
+            length *
+            input.leafScale *
+            (0.75 + 0.5 * random()) *
+            (far ? 2.28 : branchlet ? 1.45 : 1),
+          sprig: branchlet ? 3 : random() < 0.5 ? 0 : 1,
+        }
+      } else tuft.roll += Math.PI / 2
+      root = tuft.root
+      axis = tuft.axis
+      size = tuft.size
+      const cross = treeUnit(axis[2], 0, -axis[0])
+      const up: Rgb = [
+        axis[1] * cross[2] - axis[2] * cross[1],
+        axis[2] * cross[0] - axis[0] * cross[2],
+        axis[0] * cross[1] - axis[1] * cross[0],
+      ]
+      const [cos, sin] = [Math.cos(tuft.roll), Math.sin(tuft.roll)]
+      widthAxis = treeUnit(
+        cross[0] * cos + up[0] * sin,
+        cross[1] * cos + up[1] * sin,
+        cross[2] * cos + up[2] * sin,
+      )
+    } else {
+      const t = random()
+      root = along(shoot.start, shoot.end, t)
+      const [x, z] = treeCircle(random())
+      axis = treeUnit(
+        sx * 0.75 + x * 0.85,
+        sy * 0.38 + (random() - 0.31) * 1.4 - habit.pendulous * 1.7,
+        sz * 0.75 + z * 0.85,
+      )
+      const cross = treeUnit(axis[2], 0, -axis[0])
+      const roll = (random() - 0.5) * 1.65
+      widthAxis = treeUnit(
+        cross[0] - axis[1] * cross[2] * roll,
+        (axis[0] * cross[2] - axis[2] * cross[0]) * roll,
+        cross[2] + axis[1] * cross[0] * roll,
+      )
+      size = length * input.leafScale * (0.68 + 0.58 * random()) * (far ? 2.28 : 1)
+    }
     const outward = treeUnit(
       root[0] / radius,
       (root[1] / input.heightM - 0.56) * 2.5,
       root[2] / radius,
     )
-    const fan = pine ? 0.57 : 0.85
-    const axis = treeUnit(
-      sx * 0.75 + x * fan,
-      sy * 0.38 +
-        (random() - 0.31) * 1.4 -
-        habit.pendulous * 1.7 +
-        (pine ? (0.82 * root[1]) / input.heightM : 0),
-      sz * 0.75 + z * fan,
-    )
-    const cross = treeUnit(axis[2], 0, -axis[0])
-    const roll = (random() - 0.5) * 1.65
-    const widthAxis = treeUnit(
-      cross[0] - axis[1] * cross[2] * roll,
-      (axis[0] * cross[2] - axis[2] * cross[0]) * roll,
-      cross[2] + axis[1] * cross[0] * roll,
-    )
-    const size =
-      length *
-      input.leafScale *
-      (0.68 + 0.58 * random()) *
-      (far ? 2.28 : 1) *
-      (pine ? Math.max(0.3, 1.24 - (0.9 * root[1]) / input.heightM) : 1)
-    const halfWidth = size * (pine ? 0.42 : 0.48)
+    const halfWidth = size * (pine ? 0.46 : 0.48)
     const normal = treeUnit(
       outward[0] * 0.8 + axis[0] * 0.2,
       outward[1] * 0.7 + 0.4 + random() * 0.22,
@@ -289,11 +341,11 @@ export function writeTreeSprigs(
     const cool = pine ? 0.17 : input.form === 'weeping' ? 0.11 : 0
     tone[2] += (tone[1] - tone[2]) * cool
     const first = out.vertices
-    out.sprigs[out.cards++] = far ? 3 : Math.floor(random() * 3)
+    out.sprigs[out.cards++] = far ? 3 : pine && tuft ? tuft.sprig : Math.floor(random() * 3)
     for (let corner = 0; corner < out.sprigCorners; corner++) {
       // At the coarse level a card carries several shoots and straddles the twig.
       const tip = corner > 1 ? 1 : 0
-      const forward = (tip - (far ? 0.28 : 0.04)) * size
+      const forward = (tip - (far ? 0.28 : pine ? 0.24 : 0.04)) * size
       const across = far && tip ? 0 : (corner === 0 || corner === 3 ? -1 : 1) * halfWidth
       writeVertex(
         out,

@@ -190,6 +190,27 @@ describe('tree render and plan adapters', () => {
     }
   })
 
+  test('every reserved sprig card is written, so atlas UVs match the vertices', () => {
+    // A batch copies each attribute at the position count; one stray card breaks the upload.
+    for (const form of ['conifer', 'round', 'weeping'] as const)
+      for (const [heightM, spreadM] of [
+        [3, 5.7],
+        [3, 10],
+        [6, 6.4],
+        [12.4, 14],
+      ] as const)
+        for (const seed of [1, 3]) {
+          const { near, far } = buildTree({
+            ...{ form, seed, heightM, spreadM, foliage: '#609343' },
+            ...{ density: 1, branchDensity: 0.5, leafScale: 1.48 },
+          })
+          for (const mesh of [near, far])
+            expect(mesh.barkUV.length / 2 + mesh.sprigs.length * mesh.sprigCorners).toBe(
+              mesh.position.length / 3,
+            )
+        }
+  })
+
   test('disposing one tree preserves its shared peer; the last owner disposes once', () => {
     const first = buildTreeGeometry(tree(), context(tree()))
     const second = buildTreeGeometry(tree({ id: 'tree_peer' }), context(tree()))
