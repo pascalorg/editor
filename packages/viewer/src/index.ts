@@ -32,6 +32,11 @@ export {
   type DroneControllerProps,
 } from './components/viewer/drone-controller'
 export {
+  buildFirstPersonColliderWorldFromRegistry,
+  type FirstPersonColliderWorld,
+} from './components/viewer/first-person/build-collider-world'
+export { mechanismHudInteract } from './components/viewer/first-person/mechanism-targets'
+export {
   buildGlbInteractiveItems,
   GlbInteractive,
   type GlbInteractiveItem,
@@ -99,6 +104,7 @@ export {
   ViewerPresentations,
   viewerPresentationRegistry,
 } from './components/viewer/viewer-presentations'
+export { type WalkerStatus, walkerStatus } from './components/viewer/walker-status'
 export { worldBounds } from './engine/compiler/stand-in'
 export { useAssetUrl } from './hooks/use-asset-url'
 export { useGLTFKTX2 } from './hooks/use-gltf-ktx2'
@@ -106,6 +112,7 @@ export { useLibraryMaterialsVersion } from './hooks/use-library-materials-versio
 export { useNodeEvents } from './hooks/use-node-events'
 export { resolveAssetUrl, resolveCdnUrl } from './lib/asset-url'
 export { backdropColors, backdropGradient, deepSkyColor, horizonHazeColor } from './lib/backdrop'
+export { warmRenderPipelines } from './lib/background-pipelines'
 export { applyWorldScaleBoxUVs } from './lib/box-uv'
 export { createBatchSettleWindow, notifyUserEditCommitted } from './lib/committed-edit'
 export { pendingCompiledFrameCount, settleCompiledFrames } from './lib/compiled-frame-sync'
@@ -198,6 +205,7 @@ export {
   requestViewerFrame,
 } from './lib/frame-demand'
 export { geometryShapeHash, sameGeometryShape } from './lib/geometry-shape-hash'
+export { GltfNestedUrlRefused, refuseDisallowedGltfUrls } from './lib/gltf-nested-urls'
 export { preserveGltfUnlit } from './lib/gltf-unlit'
 export {
   diffGpuWorkCounters,

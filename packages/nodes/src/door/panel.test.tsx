@@ -1,7 +1,13 @@
 import { expect, test } from 'bun:test'
 import { type AnyNode, type AnyNodeId, DoorNode, useScene } from '@pascal-app/core'
+import { doorTypeFields, slidingStyleChange } from '@pascal-app/core/building'
 import { useViewer } from '@pascal-app/viewer'
-import { control, renderPanelControls, sections } from '../__tests__/panel-controls'
+import {
+  control,
+  renderPanelControls,
+  renderPanelMarkup,
+  sections,
+} from '../__tests__/panel-controls'
 import DoorPanel from './panel'
 
 function select(door: DoorNode) {
@@ -122,6 +128,7 @@ test('pocket, sliding, folding and barn doors show only the hardware finish', ()
 
 test('a swing door takes sidelights and a transom; 0 is none', () => {
   select(DoorNode.parse({ id: 'door_lights', doorType: 'hinged' }))
+  expect(control(render(), 'SliderControl', 'Dimensions', 'Left sidelight').max).toBe(0.6)
   control(render(), 'SliderControl', 'Dimensions', 'Left sidelight').onChange(0.35)
   expect(live('door_lights').sidelightLeft).toBe(0.35)
   control(render(), 'SliderControl', 'Dimensions', 'Right sidelight').onChange(0.3)
@@ -156,6 +163,169 @@ test('a sliding door picks a patio or bypass layout of two to four panels', () =
   }
 })
 
+test('an automatic sliding layout sizes the door, shows its side panels and hides the panel count', () => {
+  select(DoorNode.parse({ id: 'door_auto', doorType: 'sliding', leafCount: 2 }))
+  const layout = segmented('Slide', 'bypass')!
+  expect(layout.options.map((o: { value: string }) => o.value)).toEqual([
+    'patio',
+    'bypass',
+    'single',
+    'bi-parting',
+  ])
+  layout.onChange('bi-parting')
+  expect(live('door_auto')).toMatchObject({
+    slidingStyle: 'bi-parting',
+    leafCount: 2,
+    width: 1.1,
+    sidelightLeft: 0.6,
+    sidelightRight: 0.6,
+    handle: false,
+  })
+  expect(segmented('Slide', '3')).toBeUndefined()
+  // Both sides move: no direction row.
+  expect(segmented('Slide', 'left')).toBeUndefined()
+  expect(shown('Dimensions', 'Left sidelight')).toBe(true)
+  // A side panel may be as wide as the leaf parking behind it; the transom keeps its cap.
+  expect(control(render(), 'SliderControl', 'Dimensions', 'Left sidelight').max).toBeCloseTo(1.13)
+  expect(control(render(), 'SliderControl', 'Dimensions', 'Transom').max).toBe(0.6)
+  control(render(), 'SliderControl', 'Dimensions', 'Transom').onChange(0.3)
+  expect(live('door_auto').transomHeight).toBe(0.3)
+
+  segmented('Slide', 'bypass')!.onChange('single')
+  expect(live('door_auto')).toMatchObject({ slidingStyle: 'single', leafCount: 1 })
+  const single = control(render(), 'SliderControl', 'Dimensions', 'Left sidelight')
+  expect(single.value).toBeCloseTo(1.03)
+  expect(single.max).toBeCloseTo(1.03)
+  expect(segmented('Slide', 'left')!.value).toBe('left')
+
+  segmented('Slide', 'bypass')!.onChange('patio')
+  expect(live('door_auto')).toMatchObject({ slidingStyle: 'patio', leafCount: 2 })
+  expect(live('door_auto').sidelightLeft).toBeUndefined()
+  expect(segmented('Slide', '3')).toBeDefined()
+  expect(shown('Dimensions', 'Left sidelight')).toBe(false)
+})
+
+test('a telescopic door is a single or bi-parting layout with more panels', () => {
+  select(DoorNode.parse({ id: 'door_tele', doorType: 'sliding', leafCount: 2 }))
+  segmented('Slide', 'bypass')!.onChange('single')
+  const panels = () => segmented('Slide', '1')!
+  expect(panels().options.map((o: { value: string }) => o.value)).toEqual(['1', '2', '3'])
+  expect(panels().value).toBe('1')
+
+  panels().onChange('3')
+  expect(live('door_tele')).toMatchObject({ slidingStyle: 'telescopic', leafCount: 3, width: 1.5 })
+  // Still the single layout, sliding one way.
+  expect(segmented('Slide', 'bypass')!.value).toBe('single')
+  expect(segmented('Slide', 'left')!.value).toBe('left')
+  expect(panels().value).toBe('3')
+  // Picking the layout it already has keeps its leaves.
+  segmented('Slide', 'bypass')!.onChange('single')
+  expect(live('door_tele').leafCount).toBe(3)
+  panels().onChange('2')
+  expect(live('door_tele')).toMatchObject({
+    slidingStyle: 'telescopic',
+    leafCount: 2,
+    width: 1.2,
+    sidelightLeft: 0.7,
+  })
+  panels().onChange('1')
+  expect(live('door_tele')).toMatchObject({ slidingStyle: 'single', leafCount: 1 })
+
+  segmented('Slide', 'bypass')!.onChange('bi-parting')
+  const centre = () => segmented('Slide', '6')!
+  expect(centre().options.map((o: { value: string }) => o.value)).toEqual(['2', '4', '6'])
+  centre().onChange('6')
+  expect(live('door_tele')).toMatchObject({
+    slidingStyle: 'telescopic-bi-parting',
+    leafCount: 6,
+    width: 2.4,
+    sidelightLeft: 0.5,
+    sidelightRight: 0.5,
+  })
+  expect(segmented('Slide', 'bypass')!.value).toBe('bi-parting')
+  expect(segmented('Slide', 'left')).toBeUndefined()
+  expect(shown('Dimensions', 'Right sidelight')).toBe(true)
+  centre().onChange('4')
+  expect(live('door_tele')).toMatchObject({ slidingStyle: 'telescopic-bi-parting', leafCount: 4 })
+  centre().onChange('2')
+  expect(live('door_tele')).toMatchObject({ slidingStyle: 'bi-parting', leafCount: 2 })
+})
+
+test('an automatic door picks its operator, mounting and floor guide', () => {
+  select(DoorNode.parse({ id: 'door_operator', doorType: 'sliding', leafCount: 2 }))
+  // Patio and bypass doors have none of these rows.
+  expect(segmented('Slide', 'flush')).toBeUndefined()
+  expect(segmented('Slide', 'face')).toBeUndefined()
+  expect(segmented('Slide', 'pins')).toBeUndefined()
+
+  segmented('Slide', 'bypass')!.onChange('bi-parting')
+  // The automatic layout comes with an exposed operator in the reveal, on guide pins.
+  expect(live('door_operator').operator).toBe('exposed')
+  expect(segmented('Slide', 'flush')!.value).toBe('exposed')
+  expect(segmented('Slide', 'face')!.value).toBe('reveal')
+  expect(segmented('Slide', 'pins')!.value).toBe('pins')
+  const height = control(render(), 'SliderControl', 'Slide', 'Operator height')
+  expect([height.min, height.max, height.value]).toEqual([0.05, 0.5, 0.15])
+  height.onChange(0.2)
+  expect(live('door_operator').operatorHeight).toBe(0.2)
+
+  segmented('Slide', 'flush')!.onChange('flush')
+  expect(live('door_operator').operator).toBe('flush')
+  expect(shown('Slide', 'Operator height')).toBe(false)
+  segmented('Slide', 'flush')!.onChange('none')
+  expect(live('door_operator').operator).toBeUndefined()
+
+  // Overlap and offset are the face mounting's.
+  expect(shown('Slide', 'Overlap')).toBe(false)
+  segmented('Slide', 'face')!.onChange('face')
+  expect(live('door_operator').mounting).toBe('face')
+  const overlap = control(render(), 'SliderControl', 'Slide', 'Overlap')
+  expect([overlap.min, overlap.max, overlap.value]).toEqual([0, 0.3, 0.05])
+  overlap.onChange(0.08)
+  const offset = control(render(), 'SliderControl', 'Slide', 'Offset from wall')
+  expect([offset.min, offset.max, offset.value]).toEqual([0, 0.2, 0.02])
+  offset.onChange(0.04)
+  expect(live('door_operator')).toMatchObject({ mountingOverlap: 0.08, mountingOffset: 0.04 })
+
+  segmented('Slide', 'pins')!.onChange('track')
+  expect(live('door_operator').floorGuide).toBe('track')
+
+  // Back to patio: the automatic fields go with the layout.
+  segmented('Slide', 'bypass')!.onChange('patio')
+  for (const field of ['operator', 'mounting', 'floorGuide'] as const)
+    expect(live('door_operator')[field]).toBeUndefined()
+})
+
+test('an automatic door shows its clear width fully open, read only', () => {
+  const clearWidth = () =>
+    renderPanelMarkup(<DoorPanel />).match(/Clear width<\/span><span[^>]*>([^<]*)</)?.[1]
+  select(
+    DoorNode.parse({
+      id: 'door_clear',
+      doorType: 'sliding',
+      slidingStyle: 'single',
+      leafCount: 1,
+      slideDirection: 'right',
+      frameThickness: 0.02,
+      width: 1,
+      sidelightRight: 0.6,
+      operationState: 0.3,
+    }),
+  )
+  // getDoorClearSpan at t = 1, whatever the slider shows: 0.96 m less the 0.41 m left in it.
+  expect(clearWidth()).toBe('0.55m')
+  expect(control(render(), 'SliderControl', 'Slide', 'Open').value).toBe(30)
+  // No control writes it.
+  expect(render().some((c) => c.props.label === 'Clear width')).toBe(false)
+  useScene.getState().updateNode('door_clear' as AnyNodeId, { sidelightRight: 1.1 })
+  expect(clearWidth()).toBe('0.96m')
+  // Patio and swing doors show none.
+  select(DoorNode.parse({ id: 'door_patio', doorType: 'sliding', leafCount: 2 }))
+  expect(clearWidth()).toBeUndefined()
+  select(DoorNode.parse({ id: 'door_swing', doorType: 'hinged' }))
+  expect(clearWidth()).toBeUndefined()
+})
+
 test('a folding door folds 2, 4, 6 or 8 panels', () => {
   select(DoorNode.parse({ id: 'door_folding', doorType: 'folding', leafCount: 4 }))
   const panels = segmented('Fold', '6')!
@@ -163,4 +333,59 @@ test('a folding door folds 2, 4, 6 or 8 panels', () => {
   expect(panels.value).toBe('4')
   panels.onChange('8')
   expect(live('door_folding').leafCount).toBe(8)
+})
+
+test('every automatic layout edits its leaves in the Segments section, as a swing door does', () => {
+  for (const [style, count] of [
+    ['single', 1],
+    ['bi-parting', 2],
+    ['telescopic', 2],
+    ['telescopic', 3],
+    ['telescopic-bi-parting', 4],
+    ['telescopic-bi-parting', 6],
+  ] as const) {
+    const sliding = DoorNode.parse({ id: 'door_auto_segments', ...doorTypeFields('sliding') })
+    select(DoorNode.parse({ ...sliding, ...slidingStyleChange(sliding, style, count) }))
+    // The layout's own look is all glass, its card pressed.
+    expect(renderPanelMarkup(<DoorPanel />)).toMatch(
+      /aria-pressed="true"[^>]*>[^<]*<span[^>]*>All glass</,
+    )
+    segmented('Segments', 'glass')!.onChange('panel')
+    expect(live('door_auto_segments').segments[0]!.type).toBe('panel')
+    control(render(), 'SliderControl', 'Segments', 'Columns').onChange(3)
+    expect(live('door_auto_segments').segments[0]!.columnRatios).toHaveLength(3)
+    expect(live('door_auto_segments').leafCount).toBe(count)
+  }
+})
+
+test('every automatic layout toggles its pull in the hardware; patio and bypass do not', () => {
+  for (const [style, count] of [
+    ['single', 1],
+    ['bi-parting', 2],
+    ['telescopic', 3],
+    ['telescopic-bi-parting', 4],
+  ] as const) {
+    const sliding = DoorNode.parse({ id: 'door_auto_pull', ...doorTypeFields('sliding') })
+    select(DoorNode.parse({ ...sliding, ...slidingStyleChange(sliding, style, count) }))
+    const toggle = () => control(render(), 'ToggleControl', 'Hardware', 'Enable handle')
+    // An automatic layout comes without one; the toggle adds it.
+    expect(toggle().checked).toBe(false)
+    expect(shown('Hardware', 'Height')).toBe(false)
+    toggle().onChange(true)
+    expect(live('door_auto_pull').handle).toBe(true)
+    control(render(), 'SliderControl', 'Hardware', 'Height').onChange(1.1)
+    expect(live('door_auto_pull').handleHeight).toBe(1.1)
+    toggle().onChange(false)
+    expect(live('door_auto_pull').handle).toBe(false)
+    expect(shown('Hardware', 'Height')).toBe(false)
+    // A flush pull has no lever or knob to pick, and no closer or panic bar.
+    expect(handleStyle()).toBeUndefined()
+    expect(shown('Hardware', 'Door closer')).toBe(false)
+    expect(shown('Hardware', 'Panic bar')).toBe(false)
+  }
+  for (const style of ['patio', 'bypass'] as const) {
+    const sliding = DoorNode.parse({ id: 'door_inline_pull', ...doorTypeFields('sliding') })
+    select(DoorNode.parse({ ...sliding, ...slidingStyleChange(sliding, style, 2) }))
+    expect(shown('Hardware', 'Enable handle')).toBe(false)
+  }
 })

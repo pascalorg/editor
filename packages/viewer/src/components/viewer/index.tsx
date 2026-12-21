@@ -51,6 +51,7 @@ import { FloorElevationSystem } from '../../systems/floor-elevation/floor-elevat
 import { GeometrySystem } from '../../systems/geometry/geometry-system'
 import { PerfActionSettleSystem } from '../../systems/perf-action-settle/perf-action-settle-system'
 import { getPendingRoofMergeCount, hasPendingRoofMerges } from '../../systems/roof/roof-system'
+import { getPendingStairMergeCount } from '../../systems/stair/stair-system'
 import { subscribeWallBuildInteractions } from '../../systems/wall/wall-build-lifecycle'
 import { getPendingWallRebuildCount } from '../../systems/wall/wall-system'
 import type { ViewportTelemetryHandler } from '../../telemetry'
@@ -290,8 +291,10 @@ export function pendingSceneBuildCount(): number {
   const compiled = pendingCompiledFrameCount()
   if (!hasCommittedSceneRoot()) return 1 + compiled
   const state = useScene.getState()
-  // A roof's dirty mark clears when its merged shell is queued, frames before it is built.
-  let count = getPendingRoofMergeCount() + scenePendingWork.size + compiled
+  // A roof's or a stair's dirty mark clears when its merged body is queued, frames before it
+  // is built.
+  let count =
+    getPendingRoofMergeCount() + getPendingStairMergeCount() + scenePendingWork.size + compiled
   for (const id of state.dirtyNodes) {
     if (isPendingSceneBuild(id, state)) count++
   }
@@ -303,7 +306,7 @@ export const pendingFrameWork = () =>
   getPendingWallRebuildCount() +
   (PERF_OVERLAY_ENABLED && perfPendingWork.needsFrames ? 1 : 0)
 
-function hasCommittedSceneRoot() {
+export function hasCommittedSceneRoot() {
   const { nodes, rootNodeIds } = useScene.getState()
   if (rootNodeIds.length === 0) return Object.keys(nodes).length === 0
   return rootNodeIds.some((id) => sceneRegistry.nodes.has(id))

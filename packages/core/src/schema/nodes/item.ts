@@ -57,6 +57,9 @@ const animationEffectSchema = z.object({
     off: z.string().optional(),
     loop: z.string().optional(),
   }),
+  // The sound an ambient clip makes while it plays, heard in the walkthrough (`hum`: a fan's
+  // motor). Opt-in: a clip without it is silent, so a clock or a turntable never hums.
+  sound: z.enum(['hum']).optional(),
 })
 
 const lightEffectSchema = z.object({
@@ -85,6 +88,7 @@ export type SliderControl = z.infer<typeof sliderControlSchema>
 export type TemperatureControl = z.infer<typeof temperatureControlSchema>
 export type Control = z.infer<typeof controlSchema>
 export type AnimationEffect = z.infer<typeof animationEffectSchema>
+export type AmbientSound = NonNullable<AnimationEffect['sound']>
 export type LightEffect = z.infer<typeof lightEffectSchema>
 export type Effect = z.infer<typeof effectSchema>
 export type Interactive = z.infer<typeof interactiveSchema>
@@ -93,10 +97,13 @@ const assetSchema = z.object({
   id: z.string(),
   category: z.string(),
   name: z.string(),
-  thumbnail: z.string(),
+  // Empty when the asset has no thumbnail. This and `floorPlanUrl` drop a URL
+  // outside the allowlist instead of failing the node, so scenes saved before
+  // the allowlist covered them still load and save.
+  thumbnail: z.union([z.literal(''), AssetUrl]).catch(''),
   // Optional top-down 2D image shown inside the item's footprint on the
   // floor plan. When present, replaces the default diagonal-cross marker.
-  floorPlanUrl: z.string().optional(),
+  floorPlanUrl: AssetUrl.optional().catch(undefined),
   // Where the item came from in the catalog. Used by the editor's items
   // panel to filter Library / Community / Mine. The server populates it
   // from `items.userId`: null → 'library', current user → 'mine',

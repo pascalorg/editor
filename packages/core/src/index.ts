@@ -125,6 +125,12 @@ export {
   useRegistry,
 } from './hooks/scene-registry/scene-registry'
 export {
+  nearestSoundEmitter,
+  registerSoundEmitter,
+  type SoundEmitter,
+  soundEmitterRegistry,
+} from './hooks/scene-registry/sound-emitter-registry'
+export {
   type FloorPlacedElevationArgs,
   GROUND_SUPPORT_ID,
   getFloorPlacedElevation,
@@ -328,6 +334,30 @@ export {
   isOperationDoorType,
   SECTIONAL_GARAGE_RENDER_OPEN_SCALE,
 } from './lib/door-operation'
+export {
+  type DoorDepth,
+  type DoorLocalBox,
+  doorSlidingLeafCount,
+  doorWallFaces,
+  getDoorClearSpan,
+  getDoorDepth,
+  getDoorFloorGuides,
+  getDoorHeadroom,
+  getDoorOperatorBox,
+  getSlidingLeafStack,
+  getSlidingLeaves,
+  getSlidingRail,
+  OPERATOR_BOX_CLEARANCE,
+  OPERATOR_COVER_HEIGHT,
+  SLIDING_LEAF_DEPTH,
+  SLIDING_LEAF_LAP,
+  SLIDING_RAIL_HEIGHT,
+  SLIDING_TRACK_GAP,
+  type SlidingLeaf,
+  slidingStyleLeafCounts,
+  slidingTrackZ,
+} from './lib/door-sliding'
+export { doorWallOpening } from './lib/door-wall-opening'
 export { triangulatePlanPolygon } from './lib/earcut'
 export { createElementTransformResolver, resolveElementTransform } from './lib/element-transform'
 export {
@@ -512,6 +542,7 @@ export {
   hedgeNormal,
 } from './lib/hedge-line'
 export { hierarchyCycleErrors, wouldCreateHierarchyCycle } from './lib/hierarchy'
+export { ITEM_FALLBACK_ICON, itemFloorPlanUrl, itemThumbnailUrl } from './lib/item-images'
 export {
   buildLawn,
   buildLawnChunk,

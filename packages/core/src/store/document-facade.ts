@@ -439,10 +439,13 @@ export function createDocumentFacade(
       }
     },
   }
+  // Next wraps inline hooks in a Fast Refresh call that can return undefined
+  // inside a dev worker. Keep the store bound to the function itself.
+  function useDocumentStore(selector = (value: SceneState) => value) {
+    return useStore(api, selector)
+  }
   const store = Object.assign(
-    ((selector = (value: SceneState) => value) => useStore(api, selector)) as UseBoundStore<
-      StoreApi<SceneState>
-    >,
+    useDocumentStore as UseBoundStore<StoreApi<SceneState>>,
     api,
   ) as DocumentSceneStore
   store.subscribeChanges = (listener) => {

@@ -17,6 +17,7 @@ import type { HandleList } from './handles'
 import type { HandleListInput } from './legacy-handles'
 import type { PlacementDefinition } from './placement'
 import type { CloneNodesIntoOptions, Subtree } from './subtree'
+import type { WallOpeningContribution } from './wall-opening'
 
 // ─── GeometryContext ─────────────────────────────────────────────────
 //
@@ -1196,6 +1197,8 @@ export type NodeDefinition<S extends ZodObject<any>> = {
    */
   intent?: IntentConfig<z.infer<S>>
   placement?: PlacementDefinition<z.infer<S>>
+  /** What the kind adds to the shared checks when it sits in a wall cutout. */
+  wallOpening?: WallOpeningContribution<z.infer<S>>
   category: NodeCategory
   /** Opaque host/plugin contributions. Core stores but never interprets them. */
   extensions?: Readonly<Record<string, unknown>>
@@ -2047,6 +2050,12 @@ export type Capabilities = {
    */
   mechanism?: MechanismCapability
   /**
+   * Lights a viewer switches on and off: the editor's all-lights switch reads
+   * this instead of a field name, so only kinds that declare it are switched.
+   * See `LightingCapability`.
+   */
+  lighting?: LightingCapability
+  /**
    * Declares the kind's paintable slots — the `{ slotId, label, default }`
    * contract shared by items (scanned from the GLB) and procedural kinds
    * (declared here). Procedural generators tag their emitted geometry with
@@ -2308,6 +2317,34 @@ export type MechanismCapability = {
   verb?: 'open' | 'run'
   /** Action-menu glyph: openable kinds show their own instead of Play/Stop. */
   icon?: 'door' | 'window'
+  /**
+   * `false`: the editor's action menu leaves out the generic Open/Close (or Play/Stop) button,
+   * because the kind's own action-menu contribution operates the node there (a gate's button
+   * saves its open angle). The walkthrough and the viewer's callout still run the mechanism.
+   */
+  actionMenu?: false
+  /**
+   * `true`: the parts move through the node's own geometry and the kind emits
+   * `mechanism:settled` once they are at rest. The walkthrough's close sound waits for it,
+   * so the latch lands with the parts, as a built-in door's does.
+   */
+  settles?: true
+}
+
+/**
+ * A kind's lights, as a viewer switches them (a lamp, a street light). Like a
+ * mechanism, the switch is transient: `set` writes `useInteractive`, never the
+ * node, so it never enters undo, autosave or collaboration, and works in a
+ * read-only scene. The saved node keeps its authored state. A kind with a single
+ * switch keeps it in `useInteractive.lights`.
+ */
+export type LightingCapability = {
+  /** Whether this node has lights to switch. */
+  has: (node: AnyNode) => boolean
+  /** Whether its lights are lit as shown now, a viewer's switch included. */
+  isOn: (node: AnyNode, state: InteractiveState) => boolean
+  /** Lights or darkens all of them, for viewing only. */
+  set: (node: AnyNode, on: boolean) => void
 }
 
 export type NodeQuickActionIcon = 'add-left' | 'add-right' | 'add' | 'convert'

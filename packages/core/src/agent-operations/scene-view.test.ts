@@ -1363,6 +1363,18 @@ describe('a look from inside a room', () => {
           children: [...(empty.level_0 as LevelNode).children, item.id],
         },
       }) as Record<string, AnyNode>
+    // A cycle cannot place the wardrobe on this level. Bound reads so a regression fails promptly.
+    const orphan = piece('item_orphan', 2.1)
+    let reads = 0
+    Object.defineProperty(orphan, 'parentId', {
+      get() {
+        if (++reads > 100) throw new Error('Unbounded item parent walk')
+        return orphan.id
+      },
+    })
+    expect(sceneViewPlan(furnished(orphan), { interior: { zoneId: 'zone_a' } }).pose).toEqual(
+      before,
+    )
     const wardrobe = sceneViewPlan(furnished(piece('item_wardrobe', 2.1)), {
       interior: { zoneId: 'zone_a' },
     }).pose

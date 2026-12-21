@@ -50,5 +50,12 @@ export function savedSceneCamera(
   const saved =
     all.find((node) => node.type === 'site')?.camera ??
     all.find((node) => node.type === 'building')?.camera
-  return saved ? { position: saved.position, target: saved.target } : null
+  if (!saved) return null
+
+  const { position, target, mode, fov } = saved
+  const perspectiveFov =
+    mode !== 'orthographic' && fov !== undefined && Number.isFinite(fov) && fov >= 1 && fov <= 179
+      ? fov
+      : undefined
+  return { position, target, ...(perspectiveFov === undefined ? {} : { fov: perspectiveFov }) }
 }

@@ -68,6 +68,48 @@ describe('savedSceneCamera', () => {
     expect(savedSceneCamera(nodes)).toEqual({ position: [30, 10, 30], target: [0, 0, 0] })
   })
 
+  test('preserves the field of view from the same saved perspective camera as the orbit', () => {
+    const nodes = scene([
+      { id: 'site_a', type: 'site', camera: { ...camera(20), fov: 34 } },
+      { id: 'building_a', type: 'building', camera: { ...camera(30), fov: 64 } },
+    ])
+    expect(savedSceneCamera(nodes)).toEqual({
+      position: [20, 10, 20],
+      target: [0, 0, 0],
+      fov: 34,
+    })
+  })
+
+  test('also preserves field of view for an older camera without a projection mode', () => {
+    const nodes = scene([
+      { id: 'building_a', type: 'building', camera: { ...camera(30), mode: undefined, fov: 64 } },
+    ])
+    expect(savedSceneCamera(nodes)).toEqual({
+      position: [30, 10, 30],
+      target: [0, 0, 0],
+      fov: 64,
+    })
+  })
+
+  test.each([Number.NaN, Number.POSITIVE_INFINITY, 0, 180])(
+    'does not apply an invalid saved field of view (%s)',
+    (fov) => {
+      const nodes = scene([{ id: 'site_a', type: 'site', camera: { ...camera(20), fov } }])
+      expect(savedSceneCamera(nodes)).toEqual({ position: [20, 10, 20], target: [0, 0, 0] })
+    },
+  )
+
+  test('does not apply a perspective field of view from an orthographic bookmark', () => {
+    const nodes = scene([
+      {
+        id: 'site_a',
+        type: 'site',
+        camera: { ...camera(20), mode: 'orthographic', zoom: 4, fov: 34 },
+      },
+    ])
+    expect(savedSceneCamera(nodes)).toEqual({ position: [20, 10, 20], target: [0, 0, 0] })
+  })
+
   test('is null when the scene saved no view', () => {
     const nodes = scene([
       { id: 'site_a', type: 'site' },

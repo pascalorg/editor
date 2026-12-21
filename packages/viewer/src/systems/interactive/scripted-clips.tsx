@@ -3,9 +3,12 @@
 import {
   type AnimationEffect,
   type AnyNodeId,
+  findLevelAncestorId,
   type Interactive,
+  registerSoundEmitter,
   setItemAnimationActive,
   useInteractive,
+  useScene,
 } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
 import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
@@ -177,6 +180,20 @@ const PlayClip = ({
       action.paused = true
     }
   }, [actions, name, on, onPlay])
+  // Heard while the clip plays, when the effect asks for a sound.
+  const sound = effect.sound
+  useEffect(() => {
+    const action = name ? actions[name] : undefined
+    if (!on || !sound || !action) return
+    return registerSoundEmitter(`${nodeId}:${name}`, {
+      sound,
+      // `useClipActions` binds every action to the model root.
+      object: action.getRoot() as Object3D,
+      level: () => (action.isRunning() ? 1 : 0),
+      // Its storey, read when heard: a sound does not carry through floors.
+      levelId: () => findLevelAncestorId(nodeId, useScene.getState().nodes),
+    })
+  }, [actions, name, on, sound, nodeId])
   return null
 }
 

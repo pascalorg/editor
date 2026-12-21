@@ -86,7 +86,8 @@ reference files and runs that load chain.
   `@pascal-app/ifc-converter/export`) keep their node id (imported meshes
   included) and skip wall cleanup
   (merging, joins, duplicate-opening removal); storeys read the `GrossHeight`
-  quantity for the top storey's height.
+  quantity for the top storey's height. Automatic sliding doors retain mounting,
+  frame and sidelight dimensions so the leaves can still slide clear on import.
 
 Browser callers use the default WebIFC WASM path (`/`). Node callers can pass
 `{ wasmPath: '/absolute/path/to/web-ifc/' }` in `ConversionOptions`.

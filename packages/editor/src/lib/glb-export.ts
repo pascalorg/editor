@@ -81,6 +81,8 @@ export type GlbExport = {
 export type GlbExportOptions = {
   textures?: 'embed' | 'reference'
   onlyVisible?: boolean
+  /** Include authored node metadata in node extras. Off by default. */
+  includeNodeMetadata?: boolean
   /** Omit these node kinds and their rendered subtrees before baking. */
   excludedNodeTypes?: readonly string[]
   /** Selected static viewer-presentation contributions; omitted means none. */
@@ -601,11 +603,12 @@ async function completeSceneExportPreparation(
         byReference && getPascalTextureRef(texture) !== null,
     }
     await decompressCanonicalNormalMaps(prepared.scene, decompressor.decompress, normalizeOptions)
-    prepared.warnings.push(
-      ...(options.purpose === 'viewer'
-        ? normalizeViewerArtifactMaterials(prepared.scene, normalizeOptions)
-        : normalizePortableScene(prepared.scene, normalizeOptions)),
-    )
+    if (options.purpose === 'viewer') {
+      prepared.warnings.push(...normalizeViewerArtifactMaterials(prepared.scene, normalizeOptions))
+    } else {
+      prepared.warnings.push(...normalizePortableScene(prepared.scene, normalizeOptions))
+      prepared.warnings.push(...dropFrozenMorphTracks(prepared))
+    }
     return prepared
   } catch (error) {
     disposeExportResources(preparation.scene)
@@ -671,7 +674,14 @@ function finishSceneExportPreparation(preparation: SceneExportPreparation): GlbE
       if (node?.type === 'procedural-item' && clone) bakeRegistryAnimationClips(node, clone)
     }
   }
-  stampIdentity(scene, retainedCloneByOriginal, nodes, animation.clipNamesByNode, registryEntries)
+  stampIdentity(
+    scene,
+    retainedCloneByOriginal,
+    nodes,
+    animation.clipNamesByNode,
+    registryEntries,
+    options.includeNodeMetadata === true,
+  )
 
   let disposed = false
   return {
@@ -1502,6 +1512,50 @@ function createReferencePlaceholder(texture: THREE.Texture): THREE.Texture {
 
 // --- Animation clip baking ----------------------------------------------
 
+/**
+ * Portable normalization freezes morph deformation into plain vertices
+ * (`freezeDeformedMeshes`), so a clip track that drives morph weights has no
+ * weights left to drive, and GLTFExporter throws on it. Drop those tracks (a
+ * clip with none left goes too) and keep the stamped `clips` lists true to the file.
+ */
+function dropFrozenMorphTracks(prepared: GlbExport): string[] {
+  const droppedClips = new Set<string>()
+  const thinnedClips = new Set<string>()
+  prepared.animations = prepared.animations.flatMap((clip) => {
+    const tracks = clip.tracks.filter((track) => {
+      const { nodeName, propertyName } = THREE.PropertyBinding.parseTrackName(track.name)
+      if (propertyName !== 'morphTargetInfluences') return true
+      const target = THREE.PropertyBinding.findNode(prepared.scene, nodeName) as
+        | THREE.Mesh
+        | undefined
+      return Boolean(target?.morphTargetInfluences?.length)
+    })
+    if (tracks.length === clip.tracks.length) return [clip]
+    if (tracks.length === 0) {
+      droppedClips.add(clip.name)
+      return []
+    }
+    thinnedClips.add(clip.name)
+    return [new THREE.AnimationClip(clip.name, clip.duration, tracks, clip.blendMode)]
+  })
+  if (droppedClips.size > 0) {
+    prepared.scene.traverse((object) => {
+      const clips = object.userData.clips as string[] | undefined
+      if (!Array.isArray(clips) || !clips.some((name) => droppedClips.has(name))) return
+      const kept = clips.filter((name) => !droppedClips.has(name))
+      if (kept.length > 0) object.userData.clips = kept
+      else delete object.userData.clips
+      if (!kept.some((name) => name.endsWith(': open'))) delete object.userData.openable
+    })
+  }
+  const affected = [...droppedClips, ...thinnedClips]
+  return affected.length > 0
+    ? [
+        `Portable files freeze morph deformation, so these animations lost their morph motion: ${affected.join(', ')}.`,
+      ]
+    : []
+}
+
 function bakeAnimationClips(
   cloneByOriginal: Map<THREE.Object3D, THREE.Object3D>,
   nodes: Record<string, AnyNode>,
@@ -1889,6 +1943,7 @@ function stampIdentity(
   nodes: Record<string, AnyNode>,
   clipNamesByNode: Map<string, string[]>,
   registryEntries: readonly RegistryEntry[],
+  includeNodeMetadata: boolean,
 ) {
   scene.traverse((object) => {
     const presentationId = object.userData.pascalPresentationId
@@ -1952,6 +2007,14 @@ function stampIdentity(
     // Camera bookmarks ride on the identity node (any kind can carry one) so the
     // baked viewer flies to a saved pose on selection without a side file.
     if (node.camera) extras.camera = node.camera
+    if (includeNodeMetadata && node.metadata && Object.keys(node.metadata).length > 0) {
+      // A non-JSON value must not make GLTFExporter drop all of the node's extras.
+      try {
+        extras.metadata = JSON.parse(JSON.stringify(node.metadata))
+      } catch (cause) {
+        throw new Error(`GLB export cannot encode metadata for node "${id}" as JSON.`, { cause })
+      }
+    }
     // Levels carry no stored name; stamp the editor's display name ("Level 1")
     // so the baked viewer's level/breadcrumb UI reads the same labels. Force the
     // node visible: the bake must capture every floor regardless of the editor's

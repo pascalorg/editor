@@ -8,6 +8,7 @@ import type {
 } from '@pascal-app/core'
 import {
   doorHandleStyle,
+  doorOperator,
   type FloorplanSchedule,
   getDoorOpeningSize,
   getOpeningFloorDatum,
@@ -160,29 +161,25 @@ export function buildWindowFloorplanSchedule(args: {
       { key: 'head', label: 'HEAD', weight: 0.9 },
       { key: 'operation', label: 'OPERATION', weight: 1.35 },
     ],
-    rows: args.siblings.map((window) => ({
-      id: window.id,
-      cells: {
-        mark: marks.markById.get(window.id) ?? '—',
-        type: window.openingKind === 'opening' ? 'Opening' : titleCase(window.windowType),
-        size: formatSize(window.width, window.height, args.unit, args.profile ?? 'document'),
-        roughOpening: formatRoughOpening(window, args.unit, args.profile ?? 'document'),
-        sill: formatConstructionLength(
-          Math.max(
-            0,
-            window.position[1] - window.height / 2 + openingDatumOffset(window, args.nodes),
-          ),
-          args.unit,
-          args.profile ?? 'document',
-        ),
-        head: formatConstructionLength(
-          window.position[1] + window.height / 2 + openingDatumOffset(window, args.nodes),
-          args.unit,
-          args.profile ?? 'document',
-        ),
-        operation: windowOperation(window),
-      },
-    })),
+    rows: args.siblings.map((window) => {
+      const center = window.position[1] + openingDatumOffset(window, args.nodes)
+      const profile = args.profile ?? 'document'
+      // A sunken floor puts the sill below the wall datum. Keep its sign unless it rounds to zero.
+      const elevation = (metres: number) =>
+        formatConstructionLength(metres, args.unit, profile).replace(/^-0"$/, '0"')
+      return {
+        id: window.id,
+        cells: {
+          mark: marks.markById.get(window.id) ?? '—',
+          type: window.openingKind === 'opening' ? 'Opening' : titleCase(window.windowType),
+          size: formatSize(window.width, window.height, args.unit, profile),
+          roughOpening: formatRoughOpening(window, args.unit, profile),
+          sill: elevation(center - window.height / 2),
+          head: elevation(center + window.height / 2),
+          operation: windowOperation(window),
+        },
+      }
+    }),
     issues: marks.issues,
   }
 }
@@ -617,6 +614,11 @@ function doorOperation(door: DoorNode): string {
   if (door.openingKind === 'opening') return 'None'
   if (door.doorType === 'hinged')
     return `${titleCase(door.hingesSide)} / ${titleCase(door.swingDirection)}`
+  if (door.doorType === 'sliding' && door.slidingStyle === 'bi-parting') return 'Bi-parting'
+  if (door.doorType === 'sliding' && door.slidingStyle === 'telescopic-bi-parting')
+    return 'Telescopic Bi-parting'
+  if (door.doorType === 'sliding' && door.slidingStyle === 'telescopic')
+    return `Telescopic ${titleCase(door.slideDirection)}`
   if (door.doorType === 'sliding' || door.doorType === 'pocket' || door.doorType === 'barn') {
     return `Slide ${titleCase(door.slideDirection)}`
   }
@@ -639,6 +641,8 @@ function doorHardware(door: DoorNode): string {
   }
   if (door.doorCloser) hardware.push(hardware.length ? 'closer' : 'Closer')
   if (door.panicBar) hardware.push(hardware.length ? 'panic bar' : 'Panic bar')
+  if (doorOperator(door))
+    hardware.push(hardware.length ? 'automatic operator' : 'Automatic operator')
   return hardware.length > 0 ? hardware.join(', ') : 'Standard'
 }
 

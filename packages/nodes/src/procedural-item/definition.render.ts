@@ -1,5 +1,6 @@
 import {
   type AnyNode,
+  allowedAssetUrl,
   type FloorplanGeometry,
   getEffectiveNode,
   proceduralItemSlots,
@@ -18,7 +19,7 @@ import {
 } from '@pascal-app/core/procedural-items'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
-import { proceduralMechanism } from '../shared/item-interactions'
+import { itemLighting, proceduralMechanism } from '../shared/item-interactions'
 import { bakeProceduralAnimationClips, isProceduralMotionPlaying } from './animation'
 
 export const proceduralItemRenderDefinition: NodeRenderDefinition<typeof ProceduralItemNode> & {
@@ -59,6 +60,7 @@ export const proceduralItemRenderDefinition: NodeRenderDefinition<typeof Procedu
     },
     selectable: { hitVolume: 'bbox' },
     mechanism: proceduralMechanism,
+    lighting: itemLighting,
     dragBounds: (n) => {
       const node = n as unknown as ProceduralItemNode
       const e = evaluateRecipe(node.recipe, node.parameters)
@@ -117,8 +119,8 @@ export const proceduralItemRenderDefinition: NodeRenderDefinition<typeof Procedu
     }
     const q = queryProceduralItem(node, chain),
       b = q.levelBounds
-    const floorPlanUrl = node.metadata.floorPlanUrl
-    if (typeof floorPlanUrl === 'string' && floorPlanUrl.trim()) {
+    const floorPlanUrl = allowedAssetUrl(node.metadata.floorPlanUrl)
+    if (floorPlanUrl) {
       const local = q.localBounds
       const center = transformPoint(
         q.frame,

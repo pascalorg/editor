@@ -1,9 +1,22 @@
 import { afterEach, expect, test } from 'bun:test'
-import { type AnyNode, toggleMechanism, useInteractive } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeDefinition,
+  type AnyNodeId,
+  ItemNode,
+  nodeRegistry,
+  registerNode,
+  subscribeSceneCommits,
+  toggleMechanism,
+  useInteractive,
+  useScene,
+} from '@pascal-app/core'
+import { toggleHouseLights } from '@pascal-app/editor'
 import { itemDefinition } from '../item/definition'
 import { proceduralItemDefinition } from '../procedural-item/definition'
 import {
   itemHasLights,
+  itemLighting,
   itemLightsOn,
   itemMechanism,
   proceduralMechanism,
@@ -91,4 +104,74 @@ test('a light-only procedural item has no mechanism', () => {
   const node = proceduralItem('procedural_pendant', [{ id: 'bulb', light: {} }])
   expect(proceduralMechanism.has(node)).toBe(false)
   expect(itemHasLights(node)).toBe(true)
+})
+
+test('item and procedural item declare their lights through the registry capability', () => {
+  expect(itemDefinition.capabilities.lighting).toBe(itemLighting)
+  expect(proceduralItemDefinition.capabilities.lighting).toBe(itemLighting)
+})
+
+// A real catalog lamp: one light toggle, starting from the shared lamp default.
+const catalogLamp = (id: string, toggle: Record<string, unknown> = {}) =>
+  ItemNode.parse({
+    id,
+    asset: {
+      id: 'floor-lamp',
+      category: 'furniture',
+      name: 'Floor Lamp',
+      src: '/items/floor-lamp/model.glb',
+      thumbnail: '/items/floor-lamp/thumbnail.webp',
+      dimensions: [0.7, 1.86, 0.69],
+      interactive: {
+        controls: [{ kind: 'toggle', label: 'Light', ...toggle }],
+        effects: [{ kind: 'light', color: '#ffd9a3', intensityRange: [0, 1], offset: [0, 1.6, 0] }],
+      },
+    },
+  }) as AnyNode
+
+test('an untouched lamp shows the state it starts from', () => {
+  const state = { ...useInteractive.getState(), lampDefault: false }
+  expect(itemLighting.isOn(catalogLamp('item_lamp_plain'), state)).toBe(false)
+  expect(itemLighting.isOn(catalogLamp('item_lamp_plain'), { ...state, lampDefault: true })).toBe(
+    true,
+  )
+  // A toggle with its own default starts there, whatever the lamp default.
+  expect(itemLighting.isOn(catalogLamp('item_lamp_lit', { default: true }), state)).toBe(true)
+})
+
+test('in daylight, one lamp switched on makes the all-lights switch turn every light off', () => {
+  const restore = nodeRegistry._snapshot()
+  registerNode(itemDefinition as unknown as AnyNodeDefinition)
+  registerNode(proceduralItemDefinition as unknown as AnyNodeDefinition)
+  const lamps = [catalogLamp('item_lamp_a'), catalogLamp('item_lamp_b')]
+  const bulb = proceduralItem('procedural_bulb', [{ id: 'bulb', light: {} }])
+  ids.push(...lamps.map((lamp) => lamp.id), bulb.id)
+  const nodes = Object.fromEntries([...lamps, bulb].map((n) => [n.id, n])) as Record<
+    AnyNodeId,
+    AnyNode
+  >
+  useScene.setState({ nodes, readOnly: false })
+  useScene.temporal.getState().clear()
+  const saved = useScene.getState().nodes
+  useInteractive.setState({ lampDefault: false })
+  const lit = () => [...lamps, bulb].map((n) => itemLightsOn(n, useInteractive.getState()))
+  const commits: unknown[] = []
+  const stop = subscribeSceneCommits((commit) => commits.push(commit))
+  try {
+    toggleItemLights(lamps[0]!)
+    expect(lit()).toEqual([true, false, false])
+
+    expect(toggleHouseLights()).toBe(false)
+    expect(lit()).toEqual([false, false, false])
+    expect(toggleHouseLights()).toBe(true)
+    expect(lit()).toEqual([true, true, true])
+
+    // Viewing only: the saved lamps are untouched, with nothing to undo or autosave.
+    expect(useScene.getState().nodes).toBe(saved)
+    expect(useScene.temporal.getState().pastStates.length).toBe(0)
+    expect(commits).toEqual([])
+  } finally {
+    stop()
+    restore()
+  }
 })

@@ -1,6 +1,7 @@
 import {
   migrateLegacyWallAssemblies,
   type SceneQuarantine,
+  sanitizeItemAssetUrls,
   upgradeFamilies,
 } from '@pascal-app/core/scene-migrations'
 import { ANY_NODE_KINDS, AnyNode, AssetUrl, BaseNode, SceneMaterial } from '@pascal-app/core/schema'
@@ -63,18 +64,59 @@ function isUrlShaped(value: string): boolean {
   return SCHEME.test(bare) || bare.startsWith('//')
 }
 
+/**
+ * Streetscape keys the parts it generates with colon-joined ids
+ * (`roadside:regular-lighting:e1:right:6.00`, `road-auto:streetscape:…`), which
+ * read as URL schemes. Such an id is exempt only where streetscape holds it as
+ * an identifier, never in a field a plugin could load. The positions, from the
+ * node's root (`*` is any map key):
+ *
+ * - a keyed part's own `id`, equal to the key it is stored under
+ *   (`SELF_KEYED_ID_PATHS`);
+ * - the fields that point back at a part streetscape generated
+ *   (`IDENTIFIER_PATHS`).
+ *
+ * Even there the id must be in one of streetscape's namespaces (an allowlist,
+ * like `AssetUrl`'s, so no scheme a browser or the OS opens can pass as one) and
+ * three or more plain segments (no slash, query or call).
+ */
+const NAMESPACED_ID = /^(?:roadside|road-auto)(?::[\w.-]+){2,}$/
+const SELF_KEYED_ID_PATHS: readonly (readonly string[])[] = [
+  ['roadsideDecorations', '*', 'id'],
+  ['attachments', '*', 'id'],
+]
+const IDENTIFIER_PATHS: readonly (readonly string[])[] = [
+  ['attachments', '*', 'generatedKey'],
+  ['metadata', 'roadAutoInfrastructureKey'],
+]
+function matchesPath(pattern: readonly string[], path: readonly (string | number)[]): boolean {
+  return (
+    pattern.length === path.length &&
+    pattern.every((segment, i) => segment === '*' || segment === path[i])
+  )
+}
+function isNamespacedIdAt(value: string, path: readonly (string | number)[]): boolean {
+  if (!NAMESPACED_ID.test(value)) return false
+  if (SELF_KEYED_ID_PATHS.some((pattern) => matchesPath(pattern, path))) {
+    return path[path.length - 2] === value
+  }
+  return IDENTIFIER_PATHS.some((pattern) => matchesPath(pattern, path))
+}
+
 type ScanResult = { path: (string | number)[]; reason: 'url' | 'too-complex' }
 
 /**
  * First URL-shaped string `AssetUrl` rejects, or a breach of the walk bounds.
  *
- * Namespaced kinds and attachment slot identifiers are not asset URLs.
+ * Namespaced kinds, attachment slot identifiers and plugin part ids (see
+ * `isNamespacedIdAt`) are not asset URLs.
  */
 function findRejectedUrl(root: unknown): ScanResult | null {
   let budget = MAX_SCAN_VALUES
   const walk = (value: unknown, path: (string | number)[], depth: number): ScanResult | null => {
     if (depth > MAX_SCAN_DEPTH || budget-- <= 0) return { path, reason: 'too-complex' }
     if (typeof value === 'string') {
+      if (isNamespacedIdAt(value, path)) return null
       if (isUrlShaped(value) && !AssetUrl.safeParse(value).success) return { path, reason: 'url' }
       return null
     }
@@ -130,8 +172,18 @@ export const apiGraphSchema = z
   })
   .transform((graph, ctx) => {
     try {
-      const migration = migrateLegacyWallAssemblies(graph.nodes)
-      return upgradeFamilies(migration.changed ? { ...graph, nodes: migration.nodes } : graph)
+      // `ItemNode` drops a thumbnail or floor-plan URL outside the allowlist
+      // rather than rejecting the node; clear the stored copy to match.
+      let sanitized = false
+      const nodes: Record<string, unknown> = {}
+      for (const [id, node] of Object.entries(graph.nodes)) {
+        nodes[id] = sanitizeItemAssetUrls(node)
+        if (nodes[id] !== node) sanitized = true
+      }
+      const migration = migrateLegacyWallAssemblies(sanitized ? nodes : graph.nodes)
+      return upgradeFamilies(
+        migration.changed || sanitized ? { ...graph, nodes: migration.nodes } : graph,
+      )
     } catch (error) {
       ctx.addIssue({
         code: 'custom',
