@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { collectGeometryTransferables } from '@pascal-app/core/geometry'
 import { compileGeometryScript } from '@pascal-app/geometry-script'
 
-test('the sandbox iframe transfers the glb and every plain-geometry buffer', async () => {
+test('the sandbox relays only requested results and transfers every geometry buffer', async () => {
   // Run FRAME_HTML's inline script against a fake parent window and Worker.
   const source = readFileSync(fileURLToPath(new URL('./client.ts', import.meta.url)), 'utf8')
   const iframeScript = source.match(/<script>([\s\S]*?)<\/script>/)![1]!
@@ -38,7 +38,17 @@ test('the sandbox iframe transfers the glb and every plain-geometry buffer', asy
     Blob,
   )
   onMessage({ source: parent, data: { type: 'start', source: '' } })
+  worker.onmessage!({ data: { ready: true } })
+  worker.onmessage!({ data: { ready: true } })
   worker.onmessage!({ data: { id: 1, ok: true, output: compiled } })
+  expect(posted.map(({ message }) => message)).toEqual([{ frame: true }, { ready: true }])
+  onMessage({ source: parent, data: { id: 1, code: '' } })
+  worker.onmessage!({ data: { id: 1, ok: true, output: compiled } })
+  worker.onmessage!({ data: { id: 1, ok: true, output: compiled } })
+  expect(posted).toHaveLength(3)
+  onMessage({ source: parent, data: { id: 2, code: '' } })
+  worker.onmessage!({ data: { id: 2, ok: false, error: 'x'.repeat(3000) } })
+  expect(posted.at(-1)?.message).toEqual({ id: 2, ok: false, error: 'x'.repeat(2000) })
   const reply = posted.find(({ message }) => typeof message === 'object' && 'id' in message!)
   const transferred = new Set(reply!.transfer)
   expect([transferred.size, [...expected].every((b) => transferred.has(b))]).toEqual([
