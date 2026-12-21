@@ -14,15 +14,20 @@ type SegmentKind = 'wall' | 'fence'
 type SegmentDraftChainState = {
   wall: WallPlanPoint | null
   fence: WallPlanPoint | null
+  wallRefused: boolean
   setChainStart(kind: SegmentKind, point: WallPlanPoint | null): void
+  refuseWall(): void
   clear(kind: SegmentKind): void
 }
 
 const useSegmentDraftChain = create<SegmentDraftChainState>((set) => ({
   wall: null,
   fence: null,
-  setChainStart: (kind, point) => set({ [kind]: point }),
-  clear: (kind) => set({ [kind]: null }),
+  wallRefused: false,
+  setChainStart: (kind, point) =>
+    set(kind === 'wall' ? { wall: point, wallRefused: false } : { fence: point }),
+  refuseWall: () => set({ wallRefused: true }),
+  clear: (kind) => set(kind === 'wall' ? { wall: null, wallRefused: false } : { fence: null }),
 }))
 
 export default useSegmentDraftChain
