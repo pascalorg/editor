@@ -274,8 +274,11 @@ export function reconcileSceneStructure({
       { hole: [number, number][]; metadata: { source: 'floor-opening'; openingId: string } }
     >
   >()
-  for (const node of queryNodes(draft, { type: 'floor-opening' })) {
-    if (node.type !== 'floor-opening') continue
+  // The shared opening index excludes orphaned stair and elevator cuts even
+  // before level reconciliation removes the obsolete opening nodes.
+  for (const id of openingIndex.targets.keys()) {
+    const node = draft[id]
+    if (node?.type !== 'floor-opening') continue
     for (const [surfaceId, cuts] of Object.entries({
       ...node.legacyPlateCuts,
       ...node.legacyCeilingCuts,
@@ -335,7 +338,10 @@ export function reconcileSceneStructure({
           return [{ hole, metadata: metadata ?? { source: 'manual' as const } }]
         // Rebuild a slab's derived cuts so a moved or disabled opening heals its old hole.
         if (surface.type === 'slab') return []
-        const opening = metadata.openingId ? draft[metadata.openingId] : undefined
+        const opening =
+          metadata.openingId && openingIndex.targets.has(metadata.openingId)
+            ? draft[metadata.openingId]
+            : undefined
         // An owner's cut map is complete: a surface it no longer names must heal.
         return opening?.type === 'floor-opening' &&
           !opening.legacyPlateCuts &&

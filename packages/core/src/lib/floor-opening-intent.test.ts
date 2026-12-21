@@ -5,6 +5,7 @@ import { applyToScratch, structureChangeBatch } from '../commands/structure/shar
 import {
   type AnyNode,
   BuildingNode,
+  CeilingNode,
   LevelNode,
   SeparatorNode,
   SlabNode,
@@ -492,9 +493,27 @@ test('deleting a stair retires its owned opening and restores the surfaces', () 
     mintId,
   }).nodes
   expect(withStair[plan.openingIds[0]!]?.type).toBe('floor-opening')
-  const withoutStair = { ...withStair }
+  const openingId = plan.openingIds[0]!
+  const opening = withStair[openingId]
+  if (opening?.type !== 'floor-opening') throw Error('Expected a stair opening')
+  const manual = CeilingNode.parse({
+    parentId: stair.parentId,
+    polygon: outline,
+    holes: [aperture],
+    holeMetadata: [{ source: 'floor-opening', openingId }],
+  })
+  const withoutStair = { ...withStair, [manual.id]: manual }
   delete withoutStair[stair.id]
   const restored = reconcileSceneStructure({ nodes: withoutStair, mintId }).nodes
+  const legacy = reconcileSceneStructure({
+    nodes: {
+      ...withoutStair,
+      [openingId]: { ...opening, legacyCeilingCuts: { [manual.id]: [aperture] } },
+    },
+    mintId,
+  }).nodes
+  expect((restored[manual.id] as CeilingNode).holes).toEqual([])
+  expect((legacy[manual.id] as CeilingNode).holes).toEqual([])
   expect(restored[plan.openingIds[0]!]).toBeUndefined()
   expect(surface(restored, 'level_openings_1', 'slab')?.holeMetadata).not.toContainEqual(
     expect.objectContaining({ openingId: plan.openingIds[0] }),
