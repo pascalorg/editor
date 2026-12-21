@@ -230,6 +230,8 @@ test('a slow rebuild cannot overwrite a newer index and re-grant a removed artif
 test('a burst of shared reads after an outside save joins one rebuild instead of spending the budget', async () => {
   await saveScene(KEPT.hash)
   process.env.PASCAL_SCENE_API_RATE_LIMIT = '1'
+  // One client with its own budget: only a trusted proxy's address splits the anonymous bucket.
+  process.env.PASCAL_TRUSTED_PROXY_HOPS = '1'
   try {
     const responses = await Promise.all(
       Array.from({ length: 4 }, () => anonymousArtifactGet(KEPT.hash, '192.0.2.40')),
@@ -238,6 +240,7 @@ test('a burst of shared reads after an outside save joins one rebuild instead of
     expect(store.graphLoads).toBe(1)
   } finally {
     delete process.env.PASCAL_SCENE_API_RATE_LIMIT
+    delete process.env.PASCAL_TRUSTED_PROXY_HOPS
   }
 })
 

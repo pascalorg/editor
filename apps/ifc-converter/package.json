@@ -18,12 +18,12 @@
     "@pascal-app/ifc-converter": "*",
     "@pascal-app/nodes": "*",
     "@pascal-app/viewer": "*",
-    "lucide-react": "^1.91.0",
+    "lucide-react": "^1.94.0",
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
     "@tailwindcss/postcss": "^4.3.5",
     "clsx": "^2.1.1",
-    "next": "16.5.1",
+    "next": "16.5.3",
     "postcss": "^8.5.35",
     "react": "19.3.1",
     "react-dom": "19.3.1",
@@ -35,9 +35,9 @@
   "devDependencies": {
     "@pascal/typescript-config": "*",
     "@types/node": "^26.6.12",
-    "@types/react": "19.3.3",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@types/three": "^0.187",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   }
 }

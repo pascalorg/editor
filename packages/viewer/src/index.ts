@@ -110,6 +110,7 @@ export { useLibraryMaterialsVersion } from './hooks/use-library-materials-versio
 export { useNodeEvents } from './hooks/use-node-events'
 export { resolveAssetUrl, resolveCdnUrl } from './lib/asset-url'
 export { backdropColors, backdropGradient, deepSkyColor, horizonHazeColor } from './lib/backdrop'
+export { warmRenderPipelines } from './lib/background-pipelines'
 export { applyWorldScaleBoxUVs } from './lib/box-uv'
 export { createBatchSettleWindow, notifyUserEditCommitted } from './lib/committed-edit'
 export { pendingCompiledFrameCount, settleCompiledFrames } from './lib/compiled-frame-sync'
