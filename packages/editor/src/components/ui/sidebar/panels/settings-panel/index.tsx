@@ -5,6 +5,7 @@ import {
   getArtifactStore,
   getLevelDisplayName,
   getProjectFileSink,
+  isNodeDuplicable,
   isNodeKindEnabled,
   type LevelNode,
   type MessageDescriptor,
@@ -25,6 +26,7 @@ import {
   ChevronDown,
   Copy,
   Download,
+  DownloadCloud,
   Layers,
   ListTree,
   Map as MapIcon,
@@ -68,6 +70,13 @@ import {
 import { deleteLevelWithFallbackSelection } from './../../../../../lib/level-selection'
 import { bringBuildArtifacts } from './../../../../../lib/scene-clipboard'
 import {
+  applyPull,
+  describePull,
+  fetchLocalChanges,
+  planPull,
+} from '../../../../../lib/pull-from-app'
+import {
+  type LocalAppProbe,
   LocalAppError,
   probeLocalApp,
   sendGlbToLocalApp,
@@ -122,6 +131,14 @@ const SEND_TO_BLENDER_STEP_LABEL: Record<SendToAppStep, string> = {
   exporting: 'Preparing the scene…',
   sending: 'Sending to Blender…',
   importing: 'Blender is importing…',
+  pulling: 'Pulling from Blender…',
+}
+
+/** What to tell the user when Blender cannot be talked to. */
+function blenderProbeProblem(probe: Exclude<LocalAppProbe, { status: 'listening' }>): string {
+  return probe.status === 'unreachable'
+    ? 'Blender isn’t listening. Open Blender with the Pascal add-on installed and enabled, then try again.'
+    : `Blender is open but hasn’t allowed ${window.location.origin} yet. In Blender, open the Pascal tab in the 3D viewport sidebar (N) and click Allow.`
 }
 
 const BLENDER_ADDON_URL = 'https://github.com/pascalorg/blender-addon#install'
@@ -661,6 +678,7 @@ export function SettingsPanel({
   const [saveLoadError, setSaveLoadError] = useState<string | null>(null)
   const [modelExportWarning, setModelExportWarning] = useState<string | null>(null)
   const sendToBlenderStep = useSendToApp((state) => state.step)
+  const sendToBlenderAction = useSendToApp((state) => state.action)
   const sendToBlenderMessage = useSendToApp((state) => state.message)
   const setSendToBlenderStep = useSendToApp((state) => state.setStep)
   const setSendToBlenderMessage = useSendToApp((state) => state.setMessage)
@@ -948,18 +966,8 @@ export function SettingsPanel({
     setSendToBlenderStep('probing')
     try {
       const probe = await probeLocalApp()
-      if (probe.status === 'unreachable') {
-        setSendToBlenderMessage({
-          tone: 'error',
-          text: 'Blender isn’t listening. Open Blender with the Pascal add-on installed and enabled, then try again.',
-        })
-        return
-      }
-      if (probe.status === 'refused') {
-        setSendToBlenderMessage({
-          tone: 'error',
-          text: `Blender is open but hasn’t allowed ${window.location.origin} yet. In Blender, open the Pascal tab in the 3D viewport sidebar (N) and click Allow.`,
-        })
+      if (probe.status !== 'listening') {
+        setSendToBlenderMessage({ tone: 'error', text: blenderProbeProblem(probe) })
         return
       }
 
@@ -991,6 +999,42 @@ export function SettingsPanel({
         error instanceof LocalAppError || error instanceof Error
           ? error.message
           : 'Couldn’t send the scene to Blender. Try again.'
+      setSendToBlenderMessage({ tone: 'error', text })
+    } finally {
+      setSendToBlenderStep(null)
+    }
+  }
+
+  const handlePullFromBlender = async () => {
+    if (activeModelExport || useSendToApp.getState().step) return
+
+    setSendToBlenderMessage(null)
+    setSendToBlenderStep('probing', 'pull')
+    try {
+      const probe = await probeLocalApp()
+      if (probe.status !== 'listening') {
+        setSendToBlenderMessage({ tone: 'error', text: blenderProbeProblem(probe) })
+        return
+      }
+      setSendToBlenderStep('pulling', 'pull')
+      const changes = await fetchLocalChanges(probe.base)
+      const { nodes, rootNodeIds } = useScene.getState()
+      const siteId = rootNodeIds.find((id) => nodes[id]?.type === 'site')
+      const plan = planPull(nodes, changes, {
+        siteId,
+        pulledBatches: useSendToApp.getState().pulledBatches,
+        canDuplicate: isNodeDuplicable,
+      })
+      applyPull(plan)
+      useSendToApp.getState().markPulled(plan.batch)
+      const notes = plan.notes.length ? ` Blender also listed: ${plan.notes.join(' · ')}` : ''
+      setSendToBlenderMessage({
+        tone: 'info',
+        text: `Pulled from Blender: ${describePull(plan.counts)}.${notes}`,
+      })
+    } catch (error) {
+      const text =
+        error instanceof Error ? error.message : 'Couldn’t pull changes from Blender. Try again.'
       setSendToBlenderMessage({ tone: 'error', text })
     } finally {
       setSendToBlenderStep(null)
@@ -1323,7 +1367,7 @@ export function SettingsPanel({
 
               <div className="space-y-2">
                 <Button
-                  aria-busy={sendToBlenderStep !== null}
+                  aria-busy={sendToBlenderStep !== null && sendToBlenderAction === 'send'}
                   className="w-full justify-start gap-2"
                   disabled={
                     activeModelExport !== null || sendToBlenderStep !== null || !modelExport
@@ -1332,9 +1376,24 @@ export function SettingsPanel({
                   variant="outline"
                 >
                   <Send aria-hidden="true" className="size-4" />
-                  {sendToBlenderStep
+                  {sendToBlenderStep && sendToBlenderAction === 'send'
                     ? SEND_TO_BLENDER_STEP_LABEL[sendToBlenderStep]
                     : 'Send to Blender'}
+                </Button>
+                <Button
+                  aria-busy={sendToBlenderStep !== null && sendToBlenderAction === 'pull'}
+                  className="w-full justify-start gap-2"
+                  disabled={activeModelExport !== null || sendToBlenderStep !== null}
+                  onClick={() => void handlePullFromBlender()}
+                  variant="outline"
+                >
+                  <DownloadCloud aria-hidden="true" className="size-4" />
+                  {sendToBlenderStep && sendToBlenderAction === 'pull'
+                    ? SEND_TO_BLENDER_STEP_LABEL[sendToBlenderStep]
+                    : i18n._({
+                        id: 'editor.settings.export.pullFromBlender',
+                        message: 'Pull from Blender',
+                      })}
                 </Button>
                 <p className="text-muted-foreground text-xs">
                   Needs the{' '}

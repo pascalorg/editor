@@ -16633,6 +16633,17 @@ msgstr "项目仍在加载中。加载完成前暂停编辑。"
 msgid "editor.sceneUpgradeNotice.objectsKept"
 msgstr "部分对象无法升级。它们已被隐藏并保留在文件中。"
 
+# Source-Hash: 3d111a703ba6e594
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Pull from Blender"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.export.pullFromBlender"
+msgstr "从 Blender 拉取"
+
 # Source-Hash: de08a723510c9449
 # Review: required
 # AI-Provider: claude-code
