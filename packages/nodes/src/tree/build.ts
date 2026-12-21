@@ -10,7 +10,6 @@ import {
   type TreeParameters,
   type TreeSkeleton,
 } from '@pascal-app/core'
-import { foliagePalette } from '../shared/foliage'
 import { treeBranching, treeSkeleton, treeUnit, treeWoodTriangles } from './branches'
 import {
   finishTreeMesh,
@@ -19,6 +18,7 @@ import {
   writeTreeBranch,
   writeTreeSprigs,
 } from './mesh-writer'
+import { seasonalLeafShare, seasonalPalette } from './season'
 
 /** Counts use only numbers, never a skeleton or attribute arrays. */
 export function estimateTree(rawInput: TreeInput): TreeEstimate {
@@ -31,9 +31,11 @@ export function estimateTree(rawInput: TreeInput): TreeEstimate {
   // The far level writes every other conifer bough, starting with the first.
   const farWood = stems * 36 + (pine ? Math.ceil(boughs / 2) : boughs) * 6
   // Conifer sprays overlap in dense layers, so they take more cards.
-  const wanted = Math.round((2740 + input.heightM * 85) * input.density * (pine ? 1.35 : 1))
+  // The season thins the leaves the owner's density asked for; the wood stays.
+  const density = input.density * seasonalLeafShare(input)
+  const wanted = Math.round((2740 + input.heightM * 85) * density * (pine ? 1.35 : 1))
   const leaves = Math.max(0, Math.min(wanted, Math.floor((TREE_MAX_TRIANGLES - woodTriangles) / 2)))
-  const farCards = Math.max(0, Math.round(input.density * (TREE_FAR_MAX_TRIANGLES - farWood)))
+  const farCards = Math.max(0, Math.round(density * (TREE_FAR_MAX_TRIANGLES - farWood)))
   return {
     triangles: woodTriangles + leaves * 2,
     farTriangles: farWood + farCards,
@@ -153,7 +155,6 @@ export function buildTree(rawInput: TreeInput) {
     if (!pine || i % 2 === 0) writeTreeBranch(far, bough, true)
   }
   for (const branch of skeleton.branches) writeTreeBranch(near, branch)
-  const palette = foliagePalette(input.foliage)
   // Vigorous terminal shoots carry more growth. The same weights preserve gaps
   // at the far level, and cumulative integer quotas spend exactly the estimate.
   const buds = skeleton.shoots.map((shoot) => {
@@ -179,6 +180,7 @@ export function buildTree(rawInput: TreeInput) {
       near.cards
     const farCount =
       (i === last ? farCards : Math.floor((cumulative * farCards) / total)) - far.cards
+    const palette = seasonalPalette(input, shoot.seed)
     writeTreeSprigs(near, shoot, input, palette, nearCount)
     writeTreeSprigs(far, shoot, input, palette, farCount)
   }

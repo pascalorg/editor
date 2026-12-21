@@ -10,6 +10,12 @@ export const TREE_FORMS = [
 /** Trunk and branch material. Pear is the original painted bark (the default); the rest are bark photos. */
 export const TREE_BARKS = ['pear', 'birch', 'oak', 'pine', 'willow'] as const
 
+/** The time of year turns the leaves; it does not move the wood. */
+export const TREE_SEASONS = ['spring', 'summer', 'autumn', 'winter'] as const
+
+/** What lies on the tree in any season: rain wets it, snow settles on what faces the sky. */
+export const TREE_WEATHERS = ['none', 'rain', 'snow'] as const
+
 export const TREE_LIMITS = {
   minHeight: 0.2,
   maxHeight: 1000,

@@ -3,7 +3,9 @@ import {
   TREE_DEFAULT_BRANCH_DENSITY,
   type TREE_FORMS,
   TREE_LEAF_SCALE,
+  type TREE_SEASONS,
   TREE_TRUNK_THICKNESS,
+  type TREE_WEATHERS,
 } from '../schema/nodes/tree-limits'
 import type { Rgb } from './color-rgb'
 
@@ -12,10 +14,14 @@ export {
   TREE_DEFAULT_BRANCH_DENSITY,
   TREE_FORMS,
   TREE_LEAF_SCALE,
+  TREE_SEASONS,
   TREE_TRUNK_THICKNESS,
+  TREE_WEATHERS,
 } from '../schema/nodes/tree-limits'
 export type TreeForm = (typeof TREE_FORMS)[number]
 export type TreeBark = (typeof TREE_BARKS)[number]
+export type TreeSeason = (typeof TREE_SEASONS)[number]
+export type TreeWeather = (typeof TREE_WEATHERS)[number]
 export const TREE_MAX_TRIANGLES = 12_000
 export const TREE_FAR_MAX_TRIANGLES = 600
 
@@ -31,14 +37,17 @@ export type TreeParameters = {
   leafScale: number
   /** Multiplier on trunk and branch thickness; 1 natural. */
   trunkThickness: number
+  /** Turns the leaves; summer is the owner's colour. */
+  season: TreeSeason
   seed: number
   gen: 1
 }
 
 export type TreeInput = Omit<
   TreeParameters,
-  'spreadM' | 'branchDensity' | 'leafScale' | 'trunkThickness'
+  'spreadM' | 'branchDensity' | 'leafScale' | 'trunkThickness' | 'season'
 > & {
+  season?: TreeSeason
   spreadM?: number
   branchDensity?: number
   leafScale?: number
@@ -131,6 +140,7 @@ export function resolveTreeParameters(input: TreeInput): TreeParameters {
     branchDensity: input.branchDensity ?? TREE_DEFAULT_BRANCH_DENSITY,
     leafScale: input.leafScale ?? TREE_LEAF_SCALE.default,
     trunkThickness: input.trunkThickness ?? TREE_TRUNK_THICKNESS.default,
+    season: input.season ?? 'summer',
   }
 }
 

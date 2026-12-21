@@ -1,4 +1,4 @@
-import { sceneRegistry, type TreeBark } from '@pascal-app/core'
+import { sceneRegistry, type TreeBark, type TreeWeather } from '@pascal-app/core'
 import {
   heldReasons,
   hideFromScene,
@@ -10,7 +10,6 @@ import {
   type BufferGeometry,
   type Camera,
   type Mesh,
-  type MeshStandardMaterial,
   type Object3D,
   Vector3,
 } from 'three'
@@ -19,6 +18,7 @@ import { collectTintedNodes } from '../shared/node-batch/candidates'
 import { type TreeDetail, treeDetailFor, treeDetailMesh, treeScreenShare } from './detail'
 import { createTreeMaterial, treeDetailLevels } from './geometry'
 import { treeAtlas } from './sprig-atlas'
+import type { TreeMaterial } from './weather'
 
 /**
  * Trees drawn together. Each tree is its own mesh, and a forest of separate meshes costs a
@@ -43,8 +43,9 @@ type Member = {
   far: BufferGeometry
   heightM: number
   bark: TreeBark
+  weather: TreeWeather
   world: Float64Array
-  /** Ground tile, plus the bark when it is not pear: one batch draws one material. */
+  /** Ground tile, plus the bark and weather when not the defaults: one batch draws one material. */
   tile: string
   /** Instance in its tile's batch, or -1 until the tile is rebuilt with it. */
   instance: number
@@ -88,7 +89,7 @@ export class TreeBatches {
   /** Tiles waiting to be rebuilt, with the time of their latest change. */
   private readonly dirtyTiles = new Map<string, number>()
   private readonly meshes = new Map<string, Mesh>()
-  private readonly materials = new Map<TreeBark, MeshStandardMaterial>()
+  private readonly materials = new Map<string, TreeMaterial>()
   private now = 0
   private suspendedUntil = 0
 
@@ -121,10 +122,12 @@ export class TreeBatches {
         member.mesh !== mesh ||
         member.near !== levels.near ||
         member.far !== levels.far ||
+        member.weather !== levels.weather ||
         !sameMatrix(member.world, world)
       ) {
         if (member) this.drop(id)
-        const tile = levels.bark === 'pear' ? tileOf(world) : `${tileOf(world)}:${levels.bark}`
+        const look = `${levels.bark === 'pear' ? '' : `:${levels.bark}`}${levels.weather === 'none' ? '' : `:${levels.weather}`}`
+        const tile = `${tileOf(world)}${look}`
         this.members.set(id, {
           id,
           mesh,
@@ -132,6 +135,7 @@ export class TreeBatches {
           far: levels.far,
           heightM: levels.heightM,
           bark: levels.bark,
+          weather: levels.weather,
           world: Float64Array.from(world),
           tile,
           instance: -1,
@@ -221,15 +225,16 @@ export class TreeBatches {
     this.dirtyTiles.set(member.tile, this.now)
   }
 
-  private sharedMaterial(bark: TreeBark): MeshStandardMaterial {
-    let material = this.materials.get(bark)
+  private sharedMaterial(bark: TreeBark, weather: TreeWeather): TreeMaterial {
+    const key = `${bark}:${weather}`
+    let material = this.materials.get(key)
     if (material && material.map !== treeAtlas(bark)) {
       material.dispose()
       material = undefined
     }
     if (!material) {
-      material = createTreeMaterial(bark)
-      this.materials.set(bark, material)
+      material = createTreeMaterial(bark, weather)
+      this.materials.set(key, material)
     }
     return material
   }
@@ -258,7 +263,7 @@ export class TreeBatches {
       members.length,
       vertices,
       indices,
-      this.sharedMaterial(members[0]!.bark),
+      this.sharedMaterial(members[0]!.bark, members[0]!.weather),
     )
     batched.name = 'tree-batch'
     guardBatchUpload(batched)

@@ -3018,6 +3018,10 @@ msgid "editor.inspector.field.seamDetail.197za48"
 msgstr "Seam detail"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.season.5t5ldk"
+msgstr "Season"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.seed.1lu3q30"
 msgstr "Seed"
 
@@ -3264,6 +3268,10 @@ msgstr "Wall skirt height"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.wallThickness.17wn4iv"
 msgstr "Wall thickness"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.weather.sk09wz"
+msgstr "Weather"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.weathering.xdn5ut"
@@ -3522,6 +3530,10 @@ msgid "editor.inspector.group.return.1klrjrz"
 msgstr "Return"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.season.5t5ldk"
+msgstr "Season"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.settings.ktdb8o"
 msgstr "Settings"
 
@@ -3586,6 +3598,10 @@ msgid "editor.inspector.group.type.1m2zofh"
 msgstr "Type"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.weather.sk09wz"
+msgstr "Weather"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.abs.132mz8b"
 msgstr "Abs"
 
@@ -3612,6 +3628,10 @@ msgstr "Auto"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.automatic.r122ro"
 msgstr "Automatic"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.autumn.3bhdtf"
+msgstr "Autumn"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.back.1hzmxtu"
@@ -4058,6 +4078,10 @@ msgid "editor.inspector.option.rail.39zqc9"
 msgstr "Rail"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.rain.2q0iyb"
+msgstr "Rain"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.raised.4kyx9h"
 msgstr "Raised"
 
@@ -4166,6 +4190,10 @@ msgid "editor.inspector.option.sloped.lo4sh0"
 msgstr "Sloped"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.snow.1auyaa"
+msgstr "Snow"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.soil.12gbeoy"
 msgstr "Soil"
 
@@ -4192,6 +4220,10 @@ msgstr "Spread"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.spreading.is7i8y"
 msgstr "Spreading"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.spring.1ng89l8"
+msgstr "Spring"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.square.1xl1lk6"
@@ -4240,6 +4272,10 @@ msgstr "Straight"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.strap.14q0ps9"
 msgstr "Strap"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.summer.ikvmtw"
+msgstr "Summer"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.supply.1oy2zwu"
@@ -4316,6 +4352,10 @@ msgstr "Weeping"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.willow.13evnn"
 msgstr "Willow"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.winter.2zyib0"
+msgstr "Winter"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.wye.14vupc8"

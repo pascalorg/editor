@@ -29,6 +29,8 @@ export const treeRenderDefinition: NodeRenderDefinition<typeof TreeNode> & { kin
       'leafScale',
       'trunkThickness',
       'bark',
+      'season',
+      'weather',
       'seed',
     ],
     drawTool: true,
@@ -63,6 +65,6 @@ export const treeRenderDefinition: NodeRenderDefinition<typeof TreeNode> & { kin
   },
   mcp: {
     description:
-      'A procedural Site tree: form, height and crown spread in metres, foliage colour, density and seed. Position is Site XZ with stored Y=0; its base follows the ground.',
+      'A procedural Site tree: form, height and crown spread in metres, foliage colour, density, season, weather and seed. Position is Site XZ with stored Y=0; its base follows the ground.',
   },
 }

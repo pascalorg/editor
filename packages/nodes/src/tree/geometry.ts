@@ -6,6 +6,7 @@ import {
   type TreeMesh,
   type TreeNode,
   type TreeParameters,
+  type TreeWeather,
 } from '@pascal-app/core'
 import { markPureRaycast } from '@pascal-app/viewer/geometry'
 import {
@@ -24,13 +25,13 @@ import {
 import { siteContextNodes } from '../shared/site-context'
 import { buildTree } from './build'
 import { TREE_BARK_TONE } from './mesh-writer'
-
 import { disposeTreeAtlas, treeAtlas, treeAtlasUV } from './sprig-atlas'
+import { type TreeMaterial, weatheredTreeMaterial } from './weather'
 
 type TreeLevel = 'near' | 'far'
 type CachedTree = { near: BufferGeometry; far: BufferGeometry; users: number }
 const geometries = new Map<string, CachedTree>()
-const ownedMaterials = new WeakMap<Mesh, MeshStandardMaterial>()
+const ownedMaterials = new WeakMap<Mesh, TreeMaterial>()
 
 /** Both detail levels of a live near tree, so the tree system can draw the far one when the
  * tree is small on screen. The near geometry stays the mesh's own for exports and captures. */
@@ -39,6 +40,7 @@ export type TreeDetailLevels = {
   far: BufferGeometry
   heightM: number
   bark: TreeBark
+  weather: TreeWeather
 }
 const detailLevels = new WeakMap<Mesh, TreeDetailLevels>()
 
@@ -51,6 +53,11 @@ export function treeBarkOf(node: Pick<TreeNode, 'bark'>): TreeBark {
   return node.bark ?? 'pear'
 }
 
+/** Nodes saved before weather existed stand dry. */
+export function treeWeatherOf(node: Pick<TreeNode, 'weather'>): TreeWeather {
+  return node.weather ?? 'none'
+}
+
 function treeGeometryKey(parameters: TreeParameters, bark: TreeBark): string {
   const {
     form,
@@ -61,6 +68,7 @@ function treeGeometryKey(parameters: TreeParameters, bark: TreeBark): string {
     branchDensity,
     leafScale,
     trunkThickness,
+    season,
     seed,
     gen,
   } = parameters
@@ -75,6 +83,7 @@ function treeGeometryKey(parameters: TreeParameters, bark: TreeBark): string {
     trunkThickness,
     seed,
     gen,
+    ...(season === 'summer' ? [] : [season]),
   ]
   // The pear key is unchanged, so pear trees keep sharing geometry as before.
   return JSON.stringify(bark === 'pear' ? key : [...key, bark])
@@ -179,8 +188,12 @@ function treeSilhouetteRaycast(atlas: DataTexture, cutoff: number) {
   })
 }
 
-/** The one look every tree draws with, alone or in a batch. */
-export function createTreeMaterial(bark: TreeBark = 'pear'): MeshStandardMaterial {
+/** The one look every tree draws with, alone or in a batch; rain and snow add to it. */
+export function createTreeMaterial(
+  bark: TreeBark = 'pear',
+  weather: TreeWeather = 'none',
+): TreeMaterial {
+  if (weather !== 'none') return weatheredTreeMaterial(treeAtlas(bark), weather)
   const material = new MeshStandardMaterial({
     vertexColors: true,
     map: treeAtlas(bark),
@@ -203,9 +216,10 @@ function buildTreeLevel(
   group.name = 'tree-geometry'
   const parameters = resolveTreeParameters(node)
   const bark = treeBarkOf(node)
+  const weather = treeWeatherOf(node)
   const lease = acquireTree(parameters, bark)
   // Each subtree owns its ordinary material; its disposal releases one shared geometry lease.
-  const material = createTreeMaterial(bark)
+  const material = createTreeMaterial(bark, weather)
   material.addEventListener('dispose', lease.release)
   const mesh = new Mesh(lease.entry[level], material)
   // Selection highlights may replace the material, but not the tree's leaf silhouette.
@@ -217,6 +231,7 @@ function buildTreeLevel(
       far: lease.entry.far,
       heightM: parameters.heightM,
       bark,
+      weather,
     })
   mesh.name = `tree-${level}`
   mesh.position.y = resolveTreeGround(node, siteContextNodes(node, ctx)).heightAt(

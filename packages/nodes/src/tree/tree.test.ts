@@ -429,3 +429,29 @@ test('ground invalidation and plan dependencies remain restricted to the owning 
   ).toEqual([])
   expect(treeFloorplanDependencies(node, nodes)).toEqual([site.id, slab.id])
 })
+
+test('a season turns the leaves and keeps the wood', () => {
+  const tree = (form: 'round' | 'conifer', season: 'spring' | 'summer' | 'autumn' | 'winter') =>
+    buildTree({ form, heightM: 9, foliage: '#609343', density: 0.85, seed: 7, gen: 1, season })
+  const woodOf = (mesh: ReturnType<typeof buildTree>['near']) =>
+    mesh.position.slice(0, (mesh.barkUV.length / 2) * 3)
+  const cards = (mesh: ReturnType<typeof buildTree>['near']) => mesh.sprigs.length
+  // Mean red over green of the leaf vertices: warm in autumn, green in summer.
+  const warmth = (mesh: ReturnType<typeof buildTree>['near']) => {
+    let red = 0
+    let green = 0
+    for (let i = (mesh.barkUV.length / 2) * 3; i < mesh.color.length; i += 3) {
+      red += mesh.color[i] as number
+      green += mesh.color[i + 1] as number
+    }
+    return red / green
+  }
+  const summer = tree('round', 'summer')
+  for (const season of ['spring', 'autumn', 'winter'] as const)
+    expect(woodOf(tree('round', season).near)).toEqual(woodOf(summer.near))
+  expect(cards(tree('round', 'winter').near)).toBeLessThan(cards(summer.near) * 0.03)
+  expect(cards(tree('round', 'spring').near)).toBeLessThan(cards(summer.near))
+  expect(warmth(tree('round', 'autumn').near)).toBeGreaterThan(warmth(summer.near) * 2)
+  // Needles stay all winter.
+  expect(cards(tree('conifer', 'winter').near)).toBe(cards(tree('conifer', 'summer').near))
+})

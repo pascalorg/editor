@@ -6,10 +6,20 @@ import {
   TREE_FORMS,
   TREE_LEAF_SCALE,
   TREE_LIMITS,
+  TREE_SEASONS,
   TREE_TRUNK_THICKNESS,
+  TREE_WEATHERS,
 } from './tree-limits'
 
-export { TREE_BARKS, TREE_FORMS, TREE_LEAF_SCALE, TREE_LIMITS, TREE_TRUNK_THICKNESS }
+export {
+  TREE_BARKS,
+  TREE_FORMS,
+  TREE_LEAF_SCALE,
+  TREE_LIMITS,
+  TREE_SEASONS,
+  TREE_TRUNK_THICKNESS,
+  TREE_WEATHERS,
+}
 
 const coordinate = z
   .number()
@@ -43,10 +53,12 @@ export const TreeNode = BaseNode.extend({
     .max(TREE_TRUNK_THICKNESS.max)
     .default(TREE_TRUNK_THICKNESS.default),
   bark: z.enum(TREE_BARKS).default('pear'),
+  season: z.enum(TREE_SEASONS).default('summer'),
+  weather: z.enum(TREE_WEATHERS).default('none'),
   seed: z.number().int().min(-2147483648).max(2147483647).default(1),
   gen: z.literal(1).default(1),
 }).describe(
-  'A seeded procedural tree owned by a Site. Position is a Site XZ ground anchor with stored Y zero; ground supplies elevation. Height and crown width are metres. Omitted spreadM follows form and height. Foliage is a six-digit hex colour; density zero is bare winter wood. Branch density scales how many limbs and twigs grow; 0.5 is the natural habit. Leaf scale multiplies leaf size; 1 is natural. Trunk thickness multiplies trunk and branch thickness together; 1 is natural. Bark picks the trunk material; pear, the default, is the original bark. Gen pins the branching rule.',
+  'A seeded procedural tree owned by a Site. Position is a Site XZ ground anchor with stored Y zero; ground supplies elevation. Height and crown width are metres. Omitted spreadM follows form and height. Foliage is a six-digit hex colour; density zero is bare winter wood. Branch density scales how many limbs and twigs grow; 0.5 is the natural habit. Leaf scale multiplies leaf size; 1 is natural. Trunk thickness multiplies trunk and branch thickness together; 1 is natural. Bark picks the trunk material; pear, the default, is the original bark. Season spring, summer, autumn or winter turns the leaves: fresh in spring, autumn colours, bare deciduous wood in winter; conifers keep their needles. Weather none, rain or snow wets the tree or lays snow on what faces the sky, in any season. Gen pins the branching rule.',
 )
 
 export type TreeNode = z.infer<typeof TreeNode>

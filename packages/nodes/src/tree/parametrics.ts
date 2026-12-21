@@ -4,7 +4,9 @@ import {
   TREE_FORMS,
   TREE_LEAF_SCALE,
   TREE_LIMITS,
+  TREE_SEASONS,
   TREE_TRUNK_THICKNESS,
+  TREE_WEATHERS,
   type TreeNode,
   useScene,
 } from '@pascal-app/core'
@@ -46,6 +48,14 @@ export const treeParametrics: ParametricDescriptor<TreeNode> = {
         },
         { key: 'bark', kind: 'enum', options: TREE_BARKS },
       ],
+    },
+    {
+      label: 'Season',
+      fields: [{ key: 'season', kind: 'enum', options: TREE_SEASONS }],
+    },
+    {
+      label: 'Weather',
+      fields: [{ key: 'weather', kind: 'enum', options: TREE_WEATHERS, display: 'segmented' }],
     },
   ],
   actions: [
