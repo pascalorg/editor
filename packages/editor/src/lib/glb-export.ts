@@ -81,6 +81,8 @@ export type GlbExport = {
 export type GlbExportOptions = {
   textures?: 'embed' | 'reference'
   onlyVisible?: boolean
+  /** Include authored node metadata in node extras. Off by default. */
+  includeNodeMetadata?: boolean
   /** Omit these node kinds and their rendered subtrees before baking. */
   excludedNodeTypes?: readonly string[]
   /** Selected static viewer-presentation contributions; omitted means none. */
@@ -672,7 +674,14 @@ function finishSceneExportPreparation(preparation: SceneExportPreparation): GlbE
       if (node?.type === 'procedural-item' && clone) bakeRegistryAnimationClips(node, clone)
     }
   }
-  stampIdentity(scene, retainedCloneByOriginal, nodes, animation.clipNamesByNode, registryEntries)
+  stampIdentity(
+    scene,
+    retainedCloneByOriginal,
+    nodes,
+    animation.clipNamesByNode,
+    registryEntries,
+    options.includeNodeMetadata === true,
+  )
 
   let disposed = false
   return {
@@ -1934,6 +1943,7 @@ function stampIdentity(
   nodes: Record<string, AnyNode>,
   clipNamesByNode: Map<string, string[]>,
   registryEntries: readonly RegistryEntry[],
+  includeNodeMetadata: boolean,
 ) {
   scene.traverse((object) => {
     const presentationId = object.userData.pascalPresentationId
@@ -1997,6 +2007,14 @@ function stampIdentity(
     // Camera bookmarks ride on the identity node (any kind can carry one) so the
     // baked viewer flies to a saved pose on selection without a side file.
     if (node.camera) extras.camera = node.camera
+    if (includeNodeMetadata && node.metadata && Object.keys(node.metadata).length > 0) {
+      // A non-JSON value must not make GLTFExporter drop all of the node's extras.
+      try {
+        extras.metadata = JSON.parse(JSON.stringify(node.metadata))
+      } catch (cause) {
+        throw new Error(`GLB export cannot encode metadata for node "${id}" as JSON.`, { cause })
+      }
+    }
     // Levels carry no stored name; stamp the editor's display name ("Level 1")
     // so the baked viewer's level/breadcrumb UI reads the same labels. Force the
     // node visible: the bake must capture every floor regardless of the editor's
