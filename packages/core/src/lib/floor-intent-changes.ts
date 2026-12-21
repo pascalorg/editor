@@ -149,6 +149,21 @@ function normalizeBasePlateIntent(
   })
 }
 
+function basePlateMove(nodes: Readonly<Record<string, AnyNode>>, { id, data }: Update) {
+  const plate = nodes[id]
+  if (
+    plate?.type !== 'slab' ||
+    plate.plateRole !== 'base' ||
+    (!Object.hasOwn(data, 'floorHeight') && !Object.hasOwn(data, 'elevation'))
+  )
+    return null
+  const patch = data as Partial<SlabNode>
+  const delta =
+    (patch.elevation ?? patch.floorHeight ?? automaticFloorHeight(nodes, plate)) -
+    (plate.floorHeight ?? plate.elevation)
+  return { plate, delta }
+}
+
 function movedRoofAndCeilingPlans(
   nodes: Readonly<Record<string, AnyNode>>,
   constructionUpdates: readonly Update[],
@@ -160,19 +175,9 @@ function movedRoofAndCeilingPlans(
   const roofs = new Map<string, { node: RoofNode; plateIds: string[]; deltas: number[] }>()
   const ceilings = new Map<string, { node: CeilingNode; plateIds: string[]; deltas: number[] }>()
   const plateDeltas = new Map<string, number>()
-  for (const { id, data } of constructionUpdates) {
-    const plate = nodes[id]
-    if (
-      plate?.type !== 'slab' ||
-      plate.plateRole !== 'base' ||
-      (!Object.hasOwn(data, 'floorHeight') && !Object.hasOwn(data, 'elevation'))
-    )
-      continue
-    const patch = data as Partial<SlabNode>
-    const delta =
-      (patch.elevation ?? patch.floorHeight ?? automaticFloorHeight(nodes, plate)) -
-      (plate.floorHeight ?? plate.elevation)
-    if (Math.abs(delta) >= 1e-6) plateDeltas.set(id, delta)
+  for (const update of constructionUpdates) {
+    const move = basePlateMove(nodes, update)
+    if (move && Math.abs(move.delta) >= 1e-6) plateDeltas.set(move.plate.id, move.delta)
   }
   if (!plateDeltas.size) return { roofs, ceilings }
 
@@ -198,9 +203,9 @@ function movedRoofAndCeilingPlans(
     ...queryNodes<RoofNode | CeilingNode>(after, { type: ['roof', 'ceiling'] }),
   ].sort(byId)) {
     if (!node.parentId) continue
-    if (node.type === 'roof' && node.support && node.support.kind !== 'level') continue
-    if (node.type === 'ceiling' && node.height === undefined) continue
-    const owner = node.type === 'roof' ? coveredStoreyId(after, node) : node.parentId
+    const isRoof = node.type === 'roof'
+    if (isRoof ? node.support && node.support.kind !== 'level' : node.height === undefined) continue
+    const owner = isRoof ? coveredStoreyId(after, node) : node.parentId
     if (!owner) continue
     const group = plates.get(owner)
     if (!group) continue
@@ -217,7 +222,7 @@ function movedRoofAndCeilingPlans(
     const deltas = supports.map((plate) => (plateDeltas.get(plate.id) ?? 0) + relativeShift)
     if (!deltas.some((delta) => Math.abs(delta) >= 1e-6)) continue
     const plateIds = supports.map((plate) => plate.id)
-    if (node.type === 'roof') roofs.set(node.id, { node, plateIds, deltas })
+    if (isRoof) roofs.set(node.id, { node, plateIds, deltas })
     else ceilings.set(node.id, { node, plateIds, deltas })
   }
   return { roofs, ceilings }
@@ -232,17 +237,9 @@ export function expandFloorIntentChanges(
   const constructionUpdates = [...intent, ...stack.updates]
   const result = constructionUpdates.map((update) => ({ ...update }))
   for (const update of constructionUpdates) {
-    const plate = nodes[update.id]
-    if (
-      plate?.type !== 'slab' ||
-      plate.plateRole !== 'base' ||
-      (!Object.hasOwn(update.data, 'floorHeight') && !Object.hasOwn(update.data, 'elevation'))
-    )
-      continue
-    const patch = update.data as Partial<typeof plate>
-    const delta =
-      (patch.elevation ?? patch.floorHeight ?? automaticFloorHeight(nodes, plate)) -
-      (plate.floorHeight ?? plate.elevation)
+    const move = basePlateMove(nodes, update)
+    if (!move) continue
+    const { plate, delta } = move
     if (!delta) continue
     for (const zone of Object.values(nodes)) {
       if (

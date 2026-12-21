@@ -236,7 +236,7 @@
     "core/src/lib/floor-footprint-name.ts": 3,
     "core/src/lib/floor-foundation-datum.ts": 18,
     "core/src/lib/floor-foundation-stack.ts": 23,
-    "core/src/lib/floor-intent-changes.ts": 35,
+    "core/src/lib/floor-intent-changes.ts": 34,
     "core/src/lib/floor-opening-footprints.ts": 2,
     "core/src/lib/floor-opening-intent.ts": 5,
     "core/src/lib/floor-plate-paint.ts": 4,
