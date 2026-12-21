@@ -154,6 +154,7 @@ export type {
   KeyboardAction,
   KeyboardActions,
   LazyComponent,
+  LightingCapability,
   LiveTransformLike,
   McpOverrides,
   MeasurementContribution,

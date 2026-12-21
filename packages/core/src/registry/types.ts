@@ -2041,6 +2041,12 @@ export type Capabilities = {
    */
   mechanism?: MechanismCapability
   /**
+   * Lights a viewer switches on and off: the editor's all-lights switch reads
+   * this instead of a field name, so only kinds that declare it are switched.
+   * See `LightingCapability`.
+   */
+  lighting?: LightingCapability
+  /**
    * Declares the kind's paintable slots — the `{ slotId, label, default }`
    * contract shared by items (scanned from the GLB) and procedural kinds
    * (declared here). Procedural generators tag their emitted geometry with
@@ -2302,6 +2308,22 @@ export type MechanismCapability = {
   verb?: 'open' | 'run'
   /** Action-menu glyph: openable kinds show their own instead of Play/Stop. */
   icon?: 'door' | 'window'
+}
+
+/**
+ * A kind's lights, as a viewer switches them (a lamp, a street light). Like a
+ * mechanism, the switch is transient: `set` writes `useInteractive`, never the
+ * node, so it never enters undo, autosave or collaboration, and works in a
+ * read-only scene. The saved node keeps its authored state. A kind with a single
+ * switch keeps it in `useInteractive.lights`.
+ */
+export type LightingCapability = {
+  /** Whether this node has lights to switch. */
+  has: (node: AnyNode) => boolean
+  /** Whether its lights are lit as shown now, a viewer's switch included. */
+  isOn: (node: AnyNode, state: InteractiveState) => boolean
+  /** Lights or darkens all of them, for viewing only. */
+  set: (node: AnyNode, on: boolean) => void
 }
 
 export type NodeQuickActionIcon = 'add-left' | 'add-right' | 'add' | 'convert'
