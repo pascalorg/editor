@@ -220,7 +220,9 @@ export function clampDoorToWall(
   const targetSill =
     requestedSill ??
     (door?.position && overHead > height ? Math.min(0, door.position[1] - height / 2) : 0)
-  const place = (bottom: number) => {
+  const desired = localX - offset
+  const sillAt = (x: number) => doorSillAt(wall, nodes, x, size.width, parts[1], targetSill)
+  const place = (bottom: number, start: number, end: number) => {
     const fit = parts.reduce<[number, number] | null>(
       (range, part) =>
         range &&
@@ -233,29 +235,55 @@ export function clampDoorToWall(
           range[0],
           range[1],
         ),
-      [min, max],
+      [start, end],
     )
-    const [lo, hi] = fit ?? [min, max]
-    const centre = Math.max(lo, Math.min(hi, localX - offset))
-    const sill = doorSillAt(wall, nodes, centre, size.width, parts[1], targetSill)
-    return { centre, sill, fit }
+    const [lo, hi] = fit ?? [start, end]
+    const centre = Math.max(lo, Math.min(hi, desired))
+    const sill = sillAt(centre)
+    const fits =
+      fit !== null &&
+      (overHead === height ||
+        (min <= max + TOUCHING && wallEnvelopeUnderTop(wall, nodes, parts, centre, sill).fits))
+    return { centre, sill, fits }
   }
-  // Each lift moves the allowable range up the slope. Cross at most one step per
-  // support segment before using the level floor as a conservative upper bound.
-  let fitAt = targetSill
-  let placement = place(fitAt)
-  if (placement.sill > fitAt && wallTopSlopes(wall, nodes)) {
+  let placement = place(targetSill, min, max)
+  if (!placement.fits && placement.sill > targetSill && min < max) {
+    // A step can force the operator above the ceiling at the nearest centre.
+    // Partition at each point where the cutout or parked leaves cross a step.
+    // Fit the door within each span, keeping the nearest verified placement.
     const support = wallSupportForNodes(wall, nodes)
-    for (
-      let steps = support.baseSegments.length;
-      steps >= 0 && placement.sill > fitAt + TOUCHING;
-      steps--
-    ) {
-      fitAt = steps > 0 ? placement.sill : margin
-      placement = place(fitAt)
+    const footprint = parts[1] ?? parts[0]!
+    const segments = parts[1]
+      ? support.baseSegments
+      : [...support.baseSegments, ...support.faceBottom.a, ...support.faceBottom.b]
+    const boundaries = new Set([min, max])
+    for (const segment of segments) {
+      for (const station of [segment.start * length, segment.end * length]) {
+        for (const x of [station - footprint.left, station - footprint.right]) {
+          if (x > min && x < max) boundaries.add(x)
+        }
+      }
+    }
+    const sorted = [...boundaries].sort((a, b) => a - b)
+    let distance = Number.POSITIVE_INFINITY
+    for (let i = 1; i < sorted.length; i++) {
+      const start = sorted[i - 1]!
+      const end = sorted[i]!
+      if (start > desired + distance || end < desired - distance) continue
+      const bottom = sillAt((start + end) / 2)
+      let candidate = place(bottom, start, end)
+      // Touching a step has no overlap. Try just inside the span if the shared edge
+      // belongs to the higher floor. The actual envelope is rechecked at the result.
+      if (!candidate.fits && end - start > 2 * TOUCHING)
+        candidate = place(bottom, start + TOUCHING, end - TOUCHING)
+      const delta = Math.abs(candidate.centre - desired)
+      if (candidate.fits && delta < distance) {
+        placement = candidate
+        distance = delta
+      }
     }
   }
-  const { centre, sill, fit } = placement
+  const { centre, sill, fits } = placement
   const room =
     wallOpeningCeilingOver(wall, nodes, centre - size.width / 2, centre + size.width / 2) - margin
   const transomHeight =
@@ -265,11 +293,7 @@ export function clampDoorToWall(
   return {
     clampedX: centre + offset,
     clampedY: sill + height / 2,
-    // A door with nothing over its leaves keeps today's rule: only a sloped top refuses it here.
-    fits:
-      fit !== null &&
-      (overHead === height ||
-        (min <= max + TOUCHING && wallEnvelopeUnderTop(wall, nodes, parts, centre, sill).fits)),
+    fits,
     ...(transomHeight === undefined ? {} : { transomHeight }),
   }
 }

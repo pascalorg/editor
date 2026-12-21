@@ -185,6 +185,34 @@ describe('a door given a sill', () => {
       if (mounting === 'face') expect(place(nodes, -0.3, 'left').sillHeight).toBeCloseTo(0, 6)
     })
 
+  test('a low wall has room over the sunken floor beyond the first candidate', () => {
+    const nodes = sunken()
+    const wall = {
+      ...(nodes[OPENING_SCENE.main] as WallNodeType),
+      height: 2.12,
+      endHeightOffset: -0.05,
+    }
+    const placed = planWallOpening(
+      { ...nodes, [wall.id]: wall },
+      {
+        kind: 'door',
+        wallId: wall.id,
+        t: 0.35,
+        width: 0.75,
+        height: 2.1,
+        slideDirection: 'right',
+        doorType: 'sliding',
+        slidingStyle: 'single',
+        mounting: 'face',
+        operator: 'exposed',
+        sillHeight: -0.5,
+      },
+    )
+    expect(placed.sillHeight).toBeCloseTo(-0.5, 6)
+    expect(placed.node.position[0]).toBeCloseTo(2.405, 4)
+    expect(placed.clamped).toBe(true)
+  })
+
   test('a slope can drive a door up two floor steps before the operator clears', () => {
     const nodes = sunken(true)
     const wall = {
