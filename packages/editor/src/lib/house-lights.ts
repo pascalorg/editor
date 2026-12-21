@@ -1,6 +1,7 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  hidesDescendants,
   isNodeKindEnabled,
   type LightingCapability,
   nodeRegistry,
@@ -35,7 +36,7 @@ function isShown(
   if (!isNodeKindEnabled(node.type, installedPlugins)) return false
   const seen = new Set<string>()
   for (let at: AnyNode | undefined = node; at && !seen.has(at.id); ) {
-    if (at.visible === false) return false
+    if (at.visible === false && (at === node || hidesDescendants(at))) return false
     seen.add(at.id)
     at = at.parentId ? nodes[at.parentId] : undefined
   }

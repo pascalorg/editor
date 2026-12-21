@@ -81,6 +81,17 @@ test('one light lit counts as on, so the toggle turns every light off', () => {
   expect(shown()).toEqual([true, true])
 })
 
+test('a hidden site leaves its lights visible, while a hidden building hides them', () => {
+  for (const type of ['site', 'building']) {
+    const parent = { ...node(type + '_home', type, false), visible: false }
+    const lamp = { ...lampOn, parentId: parent.id }
+    useScene.setState({
+      nodes: { [parent.id]: parent, [lamp.id]: lamp } as Record<AnyNodeId, AnyNode>,
+    })
+    expect(areHouseLightsOn()).toBe(type === 'site')
+  }
+})
+
 test('kinds without the lighting capability are never touched, whatever fields they have', () => {
   const before = useScene.getState().nodes[unrelated.id as AnyNodeId]
   setHouseLights(false)
