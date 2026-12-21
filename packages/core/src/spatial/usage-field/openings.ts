@@ -1,3 +1,13 @@
+import { getDoorOpeningSize } from '../../lib/door-opening'
+import {
+  getDoorClearSpan,
+  getDoorDepth,
+  getSlidingLeafStack,
+  getSlidingLeaves,
+  SLIDING_LEAF_DEPTH,
+  slidingTrackZ,
+} from '../../lib/door-sliding'
+import { openingHostFacing } from '../../lib/opening-casing'
 import { getOpeningFloorDatum } from '../../lib/opening-floor-datum'
 import { resolveOpeningFrameDepth } from '../../lib/opening-frame-depth'
 import type { AnyNode, DoorNode, WallNode, WindowNode } from '../../schema'
@@ -60,9 +70,10 @@ function push(
 /**
  * A door's frame as the door builder cuts it (`viewer/src/systems/door/door-system.tsx`, "Frame
  * members"): two posts of `frameThickness` and a head across the width, `frameDepth` deep, centred
- * on the wall's body; a threshold of `thresholdHeight` between the posts. The leaf is not an
+ * on the wall's body; a threshold of `thresholdHeight` between the posts. A swing leaf is not an
  * obstacle (a door is passed open). A frameless opening has no frame. The arch and the rounded head
- * are left out and the door is marked approximate; a scripted door is its bounds.
+ * are left out and the door is marked approximate; a scripted door is its bounds. The fixed panels
+ * the cutout also holds and an automatic door's parked leaves are `doorPanels`.
  */
 function doorFrame(wall: WallNode, door: DoorNode, yc: number, out: Prism[]) {
   const pose = poseOf(wall, door)
@@ -145,6 +156,79 @@ function doorFrame(wall: WallNode, door: DoorNode, yc: number, out: Prism[]) {
       rect(pose, -(w - 2 * ft) / 2, (w - 2 * ft) / 2, -half, half),
       common,
     )
+  doorPanels(door, pose, half, getWallThickness(wall), bottom, common, out)
+}
+
+/**
+ * What else stands in a door's cutout (`viewer/src/systems/door/door-recipe.ts`, fixed lights and
+ * sliding leaves), so no way is found through it: each side panel, `frameDepth` deep over the leaf
+ * height; the transom, with the head an exposed operator fills in the reveal, over the whole
+ * cutout; and an automatic door's leaves, parked fully open on their tracks. Door-local x and z
+ * run along and across the wall, or against them for a door facing the other way.
+ */
+function doorPanels(
+  door: DoorNode,
+  pose: Pose,
+  half: number,
+  wallThickness: number,
+  bottom: number,
+  common: Common,
+  out: Prism[],
+) {
+  const facing = openingHostFacing(door)
+  const box = (x0: number, x1: number, z0: number, z1: number) => {
+    const [u0, u1] = [x0 * facing, x1 * facing].sort((a, b) => a - b) as [number, number]
+    const [a0, a1] = [z0 * facing, z1 * facing].sort((a, b) => a - b) as [number, number]
+    return rect(pose, u0, u1, a0, a1)
+  }
+  const w = door.width
+  const size = getDoorOpeningSize(door)
+  const left = -size.leafOffsetX - size.width / 2
+  const right = -size.leafOffsetX + size.width / 2
+  for (const [id, x0, x1] of [
+    ['l', left, -w / 2],
+    ['r', w / 2, right],
+  ] as const)
+    if (x1 - x0 > 1e-4)
+      push(
+        out,
+        `${door.id}#sidelight.${id}`,
+        'door-panel',
+        bottom,
+        bottom + door.height,
+        box(x0, x1, -half, half),
+        common,
+      )
+  push(
+    out,
+    `${door.id}#transom`,
+    'door-panel',
+    bottom + door.height,
+    bottom + size.height,
+    box(left, right, -half, half),
+    common,
+  )
+  const depth = getDoorDepth(door, wallThickness)
+  const stack = getSlidingLeafStack(door, depth)
+  if (!stack) return
+  for (const leaf of getSlidingLeaves(door)) {
+    const x = leaf.x + leaf.travel
+    const z = slidingTrackZ(door, leaf.track, depth)
+    push(
+      out,
+      `${door.id}#leaf.${leaf.side}.${leaf.track}`,
+      'door-panel',
+      bottom,
+      bottom + stack.top,
+      box(
+        x - leaf.width / 2,
+        x + leaf.width / 2,
+        z - SLIDING_LEAF_DEPTH / 2,
+        z + SLIDING_LEAF_DEPTH / 2,
+      ),
+      common,
+    )
+  }
 }
 
 function scriptedBounds(bounds: { min: readonly number[]; max: readonly number[] }) {
@@ -231,15 +315,21 @@ function window(wall: WallNode, win: WindowNode, yc: number, out: Prism[]) {
 }
 
 /**
- * The plan rectangle of the hole a door is walked through, across the wall's thickness: the width
- * between its frame members, or the whole width for a frameless opening. Null for a scripted door,
- * whose frame is not known.
+ * The plan rectangle of the hole a door is walked through, across the wall's thickness: its clear
+ * span fully open (`getDoorClearSpan`), the width between its frame members for most doors. Null
+ * for a scripted door, whose frame is not known.
  */
 export function doorwayRing(wall: WallNode, door: DoorNode): Ring | null {
   if (door.source) return null
-  const clear = door.openingKind === 'opening' ? door.width : door.width - 2 * door.frameThickness
+  const span = getDoorClearSpan(door)
+  // Door-local x runs along the wall, or against it for a door facing the other way.
+  const facing = openingHostFacing(door)
+  const [u0, u1] = [span.left * facing, span.right * facing].sort((a, b) => a - b) as [
+    number,
+    number,
+  ]
   const half = getWallThickness(wall) / 2 + 0.01
-  return rect(poseOf(wall, door), -clear / 2, clear / 2, -half, half)
+  return rect(poseOf(wall, door), u0, u1, -half, half)
 }
 
 /** Doors' frames and windows' frames and sills of one level, in level-local heights. */
