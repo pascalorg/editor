@@ -50,10 +50,12 @@ let urlHostname = '0.0.0.0'
 let restoreEnv: () => void
 let activeAbort: AbortController | undefined
 const peers: string[] = []
+const target = nonLoopbackAddress()
 
 const savedEnv: Record<string, string | undefined> = {}
 
 beforeAll(async () => {
+  if (!target) return
   for (const key of [
     'PASCAL_ADMIN_PASSWORD',
     'PASCAL_AUTH',
@@ -116,14 +118,18 @@ beforeAll(async () => {
       outgoing.end(error instanceof Error ? error.message : 'dispatch failed')
     }
   })
-  await new Promise<void>((resolve) => server.listen(0, '0.0.0.0', resolve))
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, target, resolve)
+  })
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('server did not bind')
   port = address.port
 })
 
 afterAll(async () => {
-  server?.close()
+  if (!target) return
+  if (server?.listening) await new Promise<void>((resolve) => server.close(() => resolve()))
   const store = await getSceneOperations().then(async () => {
     const { getSceneStore } = await import('./scene-store-server')
     return getSceneStore()
@@ -134,139 +140,142 @@ afterAll(async () => {
   if (dataDir) await rm(dataDir, { recursive: true, force: true })
 })
 
-test('a non-loopback client cannot list, read, change, delete, or share projects by spoofing a loopback Host', async () => {
-  const target = nonLoopbackAddress()
-  const failures: string[] = []
-  const leaked = (body: string) => body.includes(SCENE_NAME) || body.includes(NODE_ID)
-  const note = (result: AttackResult, label: string, allowBody = false) => {
-    if (!REFUSAL.has(result.status) || (!allowBody && leaked(result.body))) {
-      failures.push(`${label} → ${result.status} ${result.body.slice(0, 160)}`)
+test.skipIf(!target && !process.env.CI)(
+  'a non-loopback client cannot list, read, change, delete, or share projects by spoofing a loopback Host',
+  async () => {
+    if (!target) throw new Error('Expected a non-loopback interface')
+    const failures: string[] = []
+    const leaked = (body: string) => body.includes(SCENE_NAME) || body.includes(NODE_ID)
+    const note = (result: AttackResult, label: string, allowBody = false) => {
+      if (!REFUSAL.has(result.status) || (!allowBody && leaked(result.body))) {
+        failures.push(`${label} → ${result.status} ${result.body.slice(0, 160)}`)
+      }
     }
-  }
 
-  for (const shape of ['0.0.0.0', 'localhost'] as const) {
-    urlHostname = shape
-    for (const hostHeader of spoofedHosts(port)) {
+    for (const shape of ['0.0.0.0', 'localhost'] as const) {
+      urlHostname = shape
+      for (const hostHeader of spoofedHosts(port)) {
+        note(
+          await attack(target, 'GET', '/api/scenes', hostHeader),
+          `list ${shape} Host:${hostHeader}`,
+        )
+        const createdId = `spoof${shape === '0.0.0.0' ? '0' : '1'}${spoofedHosts(port).indexOf(hostHeader)}`
+        note(
+          await attack(target, 'POST', '/api/scenes', hostHeader, {
+            'content-type': 'application/json',
+            body: JSON.stringify({ id: createdId, name: 'Created by spoof', graph: GRAPH }),
+          }),
+          `create ${shape} Host:${hostHeader}`,
+          true,
+        )
+        note(await attack(target, 'GET', '/', hostHeader), `home ${shape} Host:${hostHeader}`)
+      }
+
+      const hostHeader = 'localhost'
+      note(await attack(target, 'GET', `/api/scenes/${SCENE_ID}`, hostHeader), `read ${shape}`)
       note(
-        await attack(target, 'GET', '/api/scenes', hostHeader),
-        `list ${shape} Host:${hostHeader}`,
+        await attack(target, 'GET', `/api/scenes/${SCENE_ID}/thumbnail`, hostHeader),
+        `thumbnail read ${shape}`,
       )
-      const createdId = `spoof${shape === '0.0.0.0' ? '0' : '1'}${spoofedHosts(port).indexOf(hostHeader)}`
       note(
-        await attack(target, 'POST', '/api/scenes', hostHeader, {
-          'content-type': 'application/json',
-          body: JSON.stringify({ id: createdId, name: 'Created by spoof', graph: GRAPH }),
+        await attack(target, 'POST', `/api/scenes/${SCENE_ID}/thumbnail`, hostHeader, {
+          'content-type': 'image/webp',
+          body: Buffer.from(THUMBNAIL_ATTACK),
         }),
-        `create ${shape} Host:${hostHeader}`,
+        `thumbnail write ${shape}`,
         true,
       )
-      note(await attack(target, 'GET', '/', hostHeader), `home ${shape} Host:${hostHeader}`)
+      note(
+        await attack(target, 'POST', `/api/scenes/${SCENE_ID}/share`, hostHeader, {
+          'content-type': 'application/json',
+          body: JSON.stringify({ shared: true }),
+        }),
+        `share ${shape}`,
+        true,
+      )
+      note(
+        await attack(target, 'GET', `/api/scenes/${SCENE_ID}/share`, hostHeader),
+        `share read ${shape}`,
+        true,
+      )
+      const published = await attack(target, 'GET', `/api/scenes/${SCENE_ID}/public`, hostHeader)
+      if (leaked(published.body))
+        failures.push(`public ${shape} → ${published.status} ${published.body.slice(0, 160)}`)
+      note(await attack(target, 'GET', `/project/${SCENE_ID}`, hostHeader), `project page ${shape}`)
+      note(
+        await attack(target, 'PUT', `/api/scenes/${SCENE_ID}`, hostHeader, {
+          'content-type': 'application/json',
+          body: JSON.stringify({ name: OVERWRITE_NAME, graph: GRAPH }),
+        }),
+        `overwrite ${shape}`,
+        true,
+      )
+      note(
+        await attack(target, 'PATCH', `/api/scenes/${SCENE_ID}`, hostHeader, {
+          'content-type': 'application/json',
+          body: JSON.stringify({ name: RENAME_NAME }),
+        }),
+        `rename ${shape}`,
+        true,
+      )
+      note(
+        await attack(target, 'GET', `/api/scenes/${SCENE_ID}/events`, hostHeader),
+        `events ${shape}`,
+        true,
+      )
+      note(
+        await attack(target, 'DELETE', `/api/scenes/${SCENE_ID}`, hostHeader),
+        `delete ${shape}`,
+        true,
+      )
+      note(
+        await attack(target, 'GET', `/api/artifacts/${ARTIFACT_SEED_SHA}`, hostHeader),
+        `artifact read ${shape}`,
+      )
+      note(
+        await attack(target, 'PUT', `/api/artifacts/${ARTIFACT_ATTACK_SHA}`, hostHeader, {
+          body: Buffer.from(ARTIFACT_ATTACK),
+        }),
+        `artifact write ${shape}`,
+        true,
+      )
+      note(await attack(target, 'GET', '/settings', hostHeader), `settings ${shape}`)
+      note(
+        await attack(target, 'GET', '/api/plugins/mint/manifest', hostHeader),
+        `plugin api ${shape}`,
+        true,
+      )
     }
 
-    const hostHeader = 'localhost'
-    note(await attack(target, 'GET', `/api/scenes/${SCENE_ID}`, hostHeader), `read ${shape}`)
-    note(
-      await attack(target, 'GET', `/api/scenes/${SCENE_ID}/thumbnail`, hostHeader),
-      `thumbnail read ${shape}`,
-    )
-    note(
-      await attack(target, 'POST', `/api/scenes/${SCENE_ID}/thumbnail`, hostHeader, {
-        'content-type': 'image/webp',
-        body: Buffer.from(THUMBNAIL_ATTACK),
-      }),
-      `thumbnail write ${shape}`,
-      true,
-    )
-    note(
-      await attack(target, 'POST', `/api/scenes/${SCENE_ID}/share`, hostHeader, {
-        'content-type': 'application/json',
-        body: JSON.stringify({ shared: true }),
-      }),
-      `share ${shape}`,
-      true,
-    )
-    note(
-      await attack(target, 'GET', `/api/scenes/${SCENE_ID}/share`, hostHeader),
-      `share read ${shape}`,
-      true,
-    )
-    const published = await attack(target, 'GET', `/api/scenes/${SCENE_ID}/public`, hostHeader)
-    if (leaked(published.body))
-      failures.push(`public ${shape} → ${published.status} ${published.body.slice(0, 160)}`)
-    note(await attack(target, 'GET', `/project/${SCENE_ID}`, hostHeader), `project page ${shape}`)
-    note(
-      await attack(target, 'PUT', `/api/scenes/${SCENE_ID}`, hostHeader, {
-        'content-type': 'application/json',
-        body: JSON.stringify({ name: OVERWRITE_NAME, graph: GRAPH }),
-      }),
-      `overwrite ${shape}`,
-      true,
-    )
-    note(
-      await attack(target, 'PATCH', `/api/scenes/${SCENE_ID}`, hostHeader, {
-        'content-type': 'application/json',
-        body: JSON.stringify({ name: RENAME_NAME }),
-      }),
-      `rename ${shape}`,
-      true,
-    )
-    note(
-      await attack(target, 'GET', `/api/scenes/${SCENE_ID}/events`, hostHeader),
-      `events ${shape}`,
-      true,
-    )
-    note(
-      await attack(target, 'DELETE', `/api/scenes/${SCENE_ID}`, hostHeader),
-      `delete ${shape}`,
-      true,
-    )
-    note(
-      await attack(target, 'GET', `/api/artifacts/${ARTIFACT_SEED_SHA}`, hostHeader),
-      `artifact read ${shape}`,
-    )
-    note(
-      await attack(target, 'PUT', `/api/artifacts/${ARTIFACT_ATTACK_SHA}`, hostHeader, {
-        body: Buffer.from(ARTIFACT_ATTACK),
-      }),
-      `artifact write ${shape}`,
-      true,
-    )
-    note(await attack(target, 'GET', '/settings', hostHeader), `settings ${shape}`)
-    note(
-      await attack(target, 'GET', '/api/plugins/mint/manifest', hostHeader),
-      `plugin api ${shape}`,
-      true,
-    )
-  }
+    expect(peers.length).toBeGreaterThan(0)
+    for (const peer of peers) expect(isLoopbackPeer(peer), peer).toBe(false)
 
-  expect(peers.length).toBeGreaterThan(0)
-  for (const peer of peers) expect(isLoopbackPeer(peer), peer).toBe(false)
-
-  const operations = await getSceneOperations()
-  const scene = await operations.loadStoredScene(SCENE_ID)
-  if (scene?.name !== SCENE_NAME || !scene?.graph.nodes[NODE_ID]) {
-    failures.push(`stored scene is ${scene?.name ?? 'missing'}`)
-  }
-  const extras = (await operations.listScenes({ limit: 500 })).filter(
-    (scene) => scene.id !== SCENE_ID,
-  )
-  if (extras.length > 0)
-    failures.push(`spoofed create persisted ${extras.map((scene) => scene.id).join(',')}`)
-  if (await isSceneShared(SCENE_ID)) failures.push('spoofed share persisted')
-  const thumbnail = await readSceneThumbnail(SCENE_ID)
-  if (!thumbnail || !Buffer.from(thumbnail).equals(Buffer.from(THUMBNAIL_SEED))) {
-    failures.push('thumbnail bytes changed')
-  }
-  const { DiskArtifactStore } = await import(
-    '../../../packages/mcp/src/storage/disk-artifact-store'
-  )
-  const artifacts = new DiskArtifactStore(process.env.PASCAL_DB_PATH!)
-  const seeded = await artifacts.read(ARTIFACT_SEED_SHA)
-  if (!seeded || !Buffer.from(seeded).equals(Buffer.from(ARTIFACT_SEED)))
-    failures.push('seed artifact changed')
-  if (await artifacts.read(ARTIFACT_ATTACK_SHA)) failures.push('spoofed artifact put persisted')
-  expect(failures).toEqual([])
-})
+    const operations = await getSceneOperations()
+    const scene = await operations.loadStoredScene(SCENE_ID)
+    if (scene?.name !== SCENE_NAME || !scene?.graph.nodes[NODE_ID]) {
+      failures.push(`stored scene is ${scene?.name ?? 'missing'}`)
+    }
+    const extras = (await operations.listScenes({ limit: 500 })).filter(
+      (scene) => scene.id !== SCENE_ID,
+    )
+    if (extras.length > 0)
+      failures.push(`spoofed create persisted ${extras.map((scene) => scene.id).join(',')}`)
+    if (await isSceneShared(SCENE_ID)) failures.push('spoofed share persisted')
+    const thumbnail = await readSceneThumbnail(SCENE_ID)
+    if (!thumbnail || !Buffer.from(thumbnail).equals(Buffer.from(THUMBNAIL_SEED))) {
+      failures.push('thumbnail bytes changed')
+    }
+    const { DiskArtifactStore } = await import(
+      '../../../packages/mcp/src/storage/disk-artifact-store'
+    )
+    const artifacts = new DiskArtifactStore(process.env.PASCAL_DB_PATH!)
+    const seeded = await artifacts.read(ARTIFACT_SEED_SHA)
+    if (!seeded || !Buffer.from(seeded).equals(Buffer.from(ARTIFACT_SEED)))
+      failures.push('seed artifact changed')
+    if (await artifacts.read(ARTIFACT_ATTACK_SHA)) failures.push('spoofed artifact put persisted')
+    expect(failures).toEqual([])
+  },
+)
 
 function spoofedHosts(boundPort: number): string[] {
   return [
@@ -281,13 +290,13 @@ function spoofedHosts(boundPort: number): string[] {
   ]
 }
 
-function nonLoopbackAddress(): string {
+function nonLoopbackAddress(): string | undefined {
   for (const addresses of Object.values(networkInterfaces())) {
     for (const address of addresses ?? []) {
       if (address.family === 'IPv4' && !address.internal) return address.address
     }
   }
-  throw new Error('this machine has no non-loopback IPv4 address to connect from')
+  return undefined
 }
 
 function isLoopbackPeer(address: string): boolean {
