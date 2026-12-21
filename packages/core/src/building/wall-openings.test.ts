@@ -185,6 +185,32 @@ describe('a door given a sill', () => {
       if (mounting === 'face') expect(place(nodes, -0.3, 'left').sillHeight).toBeCloseTo(0, 6)
     })
 
+  test('a face-mounted leaf clears a step above the supporting slab when parked', () => {
+    const nodes = sunken()
+    const wall = nodes[OPENING_SCENE.main] as WallNodeType
+    const raised = {
+      ...nodes,
+      [wall.id]: { ...wall, supportSlabId: 'slab_house' },
+      slab_garage: { ...nodes.slab_garage, elevation: 0.15 },
+    } as Record<string, AnyNode>
+    const place = (slideDirection: 'left' | 'right') =>
+      planWallOpening(raised, {
+        kind: 'door',
+        wallId: wall.id,
+        t: 0.36,
+        width: 0.75,
+        height: 2.1,
+        slideDirection,
+        doorType: 'sliding',
+        slidingStyle: 'single',
+        mounting: 'face',
+        operator: 'exposed',
+      })
+    expect(place('left').node.position[1]).toBeCloseTo(1.05, 6)
+    expect(place('right').node.position[1]).toBeCloseTo(1.15, 6)
+    expect(place('right').clamped).toBe(true)
+  })
+
   test('a low wall has room over the sunken floor beyond the first candidate', () => {
     const nodes = sunken()
     const wall = {
