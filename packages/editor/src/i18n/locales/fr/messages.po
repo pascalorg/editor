@@ -16689,6 +16689,36 @@ msgstr "Maintenir le mouvement"
 msgid "editor.settings.soundAndShortcuts.title"
 msgstr "Son et raccourcis"
 
+# Source-Hash: 9bcf904bcb16c844
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Connected. Move the cap to pan, zoom and orbit."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.spaceMouse.connected"
+msgstr "Connecté. Bougez le capuchon pour déplacer, zoomer et tourner autour."
+
+# Source-Hash: c860fd79cf29f5b0
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Pan, zoom and orbit with a 3Dconnexion SpaceMouse. Needs its driver."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.spaceMouse.description"
+msgstr "Déplacez, zoomez et tournez autour avec une SpaceMouse 3Dconnexion. Nécessite son pilote."
+
+# Source-Hash: 68c4cb117c21db85
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "The 3Dconnexion driver did not answer. Check that it is installed and running, then return to this page."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.spaceMouse.unavailable"
+msgstr "Le pilote 3Dconnexion n’a pas répondu. Vérifiez qu’il est installé et lancé, puis revenez sur cette page."
+
 # Source-Hash: 99926cd22134f3db
 # Review: required
 # AI-Provider: claude-code

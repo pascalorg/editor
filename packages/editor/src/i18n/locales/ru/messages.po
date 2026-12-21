@@ -12402,6 +12402,36 @@ msgstr "Не останавливать движение"
 msgid "editor.settings.soundAndShortcuts.title"
 msgstr "Звук и сочетания клавиш"
 
+# Source-Hash: 9bcf904bcb16c844
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Connected. Move the cap to pan, zoom and orbit."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.spaceMouse.connected"
+msgstr "Подключено. Двигайте колпачок, чтобы перемещать, масштабировать и вращать вид."
+
+# Source-Hash: c860fd79cf29f5b0
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Pan, zoom and orbit with a 3Dconnexion SpaceMouse. Needs its driver."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.spaceMouse.description"
+msgstr "Перемещение, масштабирование и вращение вида с помощью 3Dconnexion SpaceMouse. Нужен его драйвер."
+
+# Source-Hash: 68c4cb117c21db85
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "The 3Dconnexion driver did not answer. Check that it is installed and running, then return to this page."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.spaceMouse.unavailable"
+msgstr "Драйвер 3Dconnexion не ответил. Проверьте, что он установлен и запущен, затем вернитесь на эту страницу."
+
 # Source-Hash: 99926cd22134f3db
 # Review: required
 # AI-Provider: cursor-agent
