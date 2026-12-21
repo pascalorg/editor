@@ -282,8 +282,8 @@ export function formatScheduleLength(metres: number, unit: ScheduleUnit): string
   if (!Number.isFinite(metres)) return '—'
   if (unit === 'metric') return `${Math.round(metres * 1000)}`
   const denominator = 16
-  const sign = metres < 0 ? '-' : ''
   const totalUnits = Math.round(Math.abs(metres) * INCHES_PER_METER * denominator)
+  const sign = metres < 0 && totalUnits > 0 ? '-' : ''
   const unitsPerFoot = 12 * denominator
   const feet = Math.floor(totalUnits / unitsPerFoot)
   const remainder = totalUnits - feet * unitsPerFoot
