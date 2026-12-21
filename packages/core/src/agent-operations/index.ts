@@ -29,6 +29,7 @@ import { paint } from './paint'
 import { placeInRoom } from './place-in-room'
 import { placeItems } from './place-items'
 import { addPlanting } from './planting'
+import { reviewOpenings } from './review-openings'
 import { addRock } from './rock'
 import { ROOM_OPERATIONS } from './room-structure'
 import { searchAssets } from './search-assets'
@@ -163,6 +164,7 @@ const SINGLE_OPERATIONS = {
   move_node: moveNode,
   duplicate_node: duplicateNode,
   find_by_type: findByType,
+  review_openings: reviewOpenings,
   create_room: createRoom,
   furnish_room: gatedByBrief('furnish_room', furnishRoom),
   paint,

@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server'
+import { doorStandsUnderWallTop } from '@pascal-app/core/building'
 import {
   type AnyNode,
+  DoorNode,
   LevelNode,
   RoofNode,
   RoofSegmentNode,
@@ -52,6 +54,175 @@ describe('apply_patch', () => {
     const stored = bridge.getNode(wall.id)
     expect(stored).not.toBeNull()
     expect((stored as { thickness?: number }).thickness).toBe(0.2)
+  })
+
+  test('tells the clear width of each automatic sliding door it writes', async () => {
+    const level = Object.values(bridge.getNodes()).find((n) => n.type === 'level')!
+    const wall = WallNode.parse({ start: [0, 0], end: [6, 0], thickness: 0.2 })
+    const door = (fields: Partial<DoorNode>) =>
+      DoorNode.parse({
+        parentId: wall.id,
+        wallId: wall.id,
+        frameThickness: 0.02,
+        width: 1,
+        height: 2.1,
+        ...fields,
+      })
+    const automatic = door({
+      position: [1.5, 1.05, 0],
+      doorType: 'sliding',
+      slidingStyle: 'single',
+      leafCount: 1,
+      slideDirection: 'right',
+      sidelightRight: 1.1,
+    })
+    const hinged = door({ position: [4.5, 1.05, 0] })
+    const call = async (patches: unknown[]) => {
+      const result = await client.callTool({ name: 'apply_patch', arguments: { patches } })
+      expect(result.isError).toBeFalsy()
+      return JSON.parse((result.content as Array<{ type: string; text: string }>)[0]!.text)
+    }
+
+    const created = await call([
+      { op: 'create', node: wall, parentId: level.id },
+      { op: 'create', node: automatic, parentId: wall.id },
+      { op: 'create', node: hinged, parentId: wall.id },
+    ])
+    // Its 1.1 m panel takes the whole leaf: the 0.96 m between the frame members is clear.
+    expect(created.doorFacts).toEqual([
+      { doorId: automatic.id, clearWidth: 0.96, clearSpan: { left: -0.48, right: 0.48 } },
+    ])
+    // A shorter panel leaves the leaf 0.41 m in the opening, as add_door reports it.
+    const updated = await call([{ op: 'update', id: automatic.id, data: { sidelightRight: 0.6 } }])
+    expect(updated.doorFacts).toEqual([
+      { doorId: automatic.id, clearWidth: 0.55, clearSpan: { left: -0.48, right: 0.07 } },
+    ])
+    const swing = await call([{ op: 'update', id: hinged.id, data: { width: 0.8 } }])
+    expect(swing).not.toHaveProperty('doorFacts')
+  })
+
+  test('refuses a door write that takes what laps its head past the wall top', async () => {
+    const level = Object.values(bridge.getNodes()).find((n) => n.type === 'level')!
+    const wall = WallNode.parse({ start: [0, 0], end: [6, 0], thickness: 0.2, height: 2.4 })
+    // 2.35 m face-mounted leaves: lapping the head by 0.15 m under their rail they reach 2.53 m.
+    const door = DoorNode.parse({
+      parentId: wall.id,
+      wallId: wall.id,
+      position: [2, 1.175, 0],
+      width: 1,
+      height: 2.35,
+      doorType: 'sliding',
+      slidingStyle: 'single',
+      leafCount: 1,
+      mounting: 'face',
+      mountingOverlap: 0,
+      operator: 'hidden',
+    })
+    const plain = DoorNode.parse({
+      parentId: wall.id,
+      wallId: wall.id,
+      position: [4.5, 1.05, 0],
+      width: 0.9,
+      height: 2.1,
+    })
+    const call = (patches: unknown[]) =>
+      client.callTool({ name: 'apply_patch', arguments: { patches } })
+    const text = (result: Awaited<ReturnType<typeof call>>) =>
+      (result.content as Array<{ type: string; text: string }>)[0]!.text
+
+    expect(
+      (
+        await call([
+          { op: 'create', node: wall, parentId: level.id },
+          { op: 'create', node: door, parentId: wall.id },
+          { op: 'create', node: plain, parentId: wall.id },
+        ])
+      ).isError,
+    ).toBeFalsy()
+    // Lapping the head further, choosing the face for a door in the reveal or lowering the wall.
+    for (const patches of [
+      [{ op: 'update', id: door.id, data: { mountingOverlap: 0.15 } }],
+      [{ op: 'update', id: door.id, data: { height: 2.38 } }],
+      [{ op: 'update', id: wall.id, data: { height: 2.3 } }],
+      // A create naming its wall only as the op's parent, its fields left to the schema's defaults.
+      [
+        {
+          op: 'create',
+          node: {
+            object: 'node',
+            type: 'door',
+            id: 'door_new',
+            position: [4.5, 1.175, 0],
+            width: 1,
+            height: 2.35,
+            doorType: 'sliding',
+            slidingStyle: 'single',
+            mounting: 'face',
+            mountingOverlap: 0.15,
+          },
+          parentId: wall.id,
+        },
+      ],
+    ]) {
+      const refused = await call(patches)
+      expect(refused.isError).toBe(true)
+      expect(text(refused)).toContain('wall_too_low')
+    }
+    expect((bridge.getNodes()[door.id] as DoorNode).mountingOverlap).toBe(0)
+    expect((bridge.getNodes()[wall.id] as WallNode).height).toBe(2.4)
+    // A plain door keeps today's patches, taller than its wall or not.
+    expect(
+      (await call([{ op: 'update', id: plain.id, data: { height: 2.6 } }])).isError,
+    ).toBeFalsy()
+  })
+
+  test('reads the wall top as the panel does: a wall that follows its storey, on a slab', async () => {
+    const level = Object.values(bridge.getNodes()).find((n) => n.type === 'level')!
+    const wall = WallNode.parse({ start: [0, 0], end: [6, 0], thickness: 0.2 })
+    const slab = SlabNode.parse({
+      polygon: [
+        [-1, -3],
+        [7, -3],
+        [7, 3],
+        [-1, 3],
+      ],
+      elevation: 0.05,
+    })
+    const call = (patches: unknown[]) =>
+      client.callTool({ name: 'apply_patch', arguments: { patches } })
+    expect(
+      (
+        await call([
+          { op: 'create', node: wall, parentId: level.id },
+          { op: 'create', node: slab, parentId: level.id },
+        ])
+      ).isError,
+    ).toBeFalsy()
+    // The panel's verdict on the real scene: a face-mounted door whose rail stops half way into
+    // the slab's thickness above the wall top it reads.
+    const nodes = bridge.getNodes() as Record<string, AnyNode>
+    const host = nodes[wall.id] as WallNode
+    const door = (height: number) =>
+      DoorNode.parse({
+        parentId: wall.id,
+        wallId: wall.id,
+        position: [3, height / 2, 0],
+        width: 1,
+        height,
+        doorType: 'sliding',
+        slidingStyle: 'single',
+        mounting: 'face',
+        mountingOverlap: 0,
+      })
+    let height = 2
+    while (doorStandsUnderWallTop(host, door(height + 0.005), nodes as never)) height += 0.005
+    const over = door(height + 0.03)
+    expect(doorStandsUnderWallTop(host, over, nodes as never)).toBe(false)
+    const refused = await call([{ op: 'create', node: over, parentId: wall.id }])
+    expect(refused.isError).toBe(true)
+    expect(
+      (await call([{ op: 'create', node: door(height), parentId: wall.id }])).isError,
+    ).toBeFalsy()
   })
 
   test('can replace site ground presentation without changing the site or its buildings', async () => {

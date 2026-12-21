@@ -67,6 +67,7 @@ import {
   placeItemsTool,
   ROOM_TOOL_CONTRACTS,
   refuse,
+  reviewOpeningsTool,
   runBatchTool,
   searchAssetsTool,
   searchMaterialsTool,
@@ -175,6 +176,14 @@ const levelRoleOutput = {
   referenceLevelId: z.string().nullable(),
 }
 
+const openingDimensions = z.object({
+  width: z.number(),
+  height: z.number(),
+  sill: z.number(),
+  head: z.number(),
+  handleHeight: z.number().optional(),
+})
+
 const SHARED_TOOLS: SharedTool[] = [
   {
     contract: validateDesignTool,
@@ -191,6 +200,29 @@ const SHARED_TOOLS: SharedTool[] = [
       parentId: z.string(),
       surfaceId: z.string().nullable(),
       ...liveSyncOutput,
+    },
+  },
+  {
+    contract: reviewOpeningsTool,
+    operation: AGENT_OPERATIONS.review_openings,
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
+    outputSchema: {
+      levelId: z.string(),
+      unit: z.literal('m'),
+      ready: z.boolean(),
+      rows: z.array(
+        z.object({
+          id: z.string(),
+          wallId: z.string().nullable(),
+          issue: z
+            .enum(['unsupported', 'locked', 'invalid', 'bounds', 'overlap', 'stale', 'unchanged'])
+            .nullable(),
+          before: openingDimensions.nullable(),
+          after: openingDimensions.nullable(),
+        }),
+      ),
+      affectedWallIds: z.array(z.string()),
+      proposedIds: z.array(z.string()),
     },
   },
   {

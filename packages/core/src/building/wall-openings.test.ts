@@ -9,6 +9,7 @@ import { openingHostFacing } from '../lib/opening-casing'
 import { getOpeningWallCut } from '../lib/opening-floor-datum'
 import {
   type AnyNode,
+  type DoorNode,
   type LevelNode,
   RAILING_GUARD_HEIGHT,
   railingWallDefaults,
@@ -17,7 +18,12 @@ import {
   type WallNode as WallNodeType,
 } from '../schema'
 import { OPENING_SCENE, openingScene, WALL_OPENING_CASES } from './__fixtures__/wall-opening-cases'
-import { clampDoorToWall, placedDoorFace, planWallOpening } from './wall-openings'
+import {
+  clampDoorToWall,
+  doorStandsUnderWallTop,
+  placedDoorFace,
+  planWallOpening,
+} from './wall-openings'
 
 // Layer 1 of 3: the operation both agent surfaces call. The cases are the spec.
 describe('planWallOpening', () => {
@@ -72,7 +78,7 @@ describe('a window taller than its wall, with no sill given', () => {
 // add_door's sill is rare: a door down to a floor sunk beside its wall (a garage under the house).
 describe('a door given a sill', () => {
   /** The opening scene with a garage sunk 0.73 m beside the house, under wall_main past x = 2. */
-  const sunken = () => {
+  const sunken = (stepped = false) => {
     const { nodes } = openingScene()
     const slab = (id: string, x0: number, x1: number, elevation: number) =>
       SlabNode.parse({
@@ -86,14 +92,19 @@ describe('a door given a sill', () => {
         ],
         elevation,
       })
-    const house = slab('slab_house', -1, 2, 0.05)
-    const garage = slab('slab_garage', 2, 5, -0.68)
+    const house = slab('slab_house', -1, stepped ? 2.3 : 2, 0.05)
+    const garage = slab('slab_garage', stepped ? 3.5 : 2, 5, -0.68)
+    const step = slab('slab_step', 2.3, 3.5, -0.2)
     const level = nodes[OPENING_SCENE.levelId] as LevelNode
     return {
       ...nodes,
       [house.id]: house,
       [garage.id]: garage,
-      [level.id]: { ...level, children: [...level.children, house.id, garage.id] },
+      ...(stepped ? { [step.id]: step } : {}),
+      [level.id]: {
+        ...level,
+        children: [...level.children, house.id, garage.id, ...(stepped ? [step.id] : [])],
+      },
     } as Record<string, AnyNode>
   }
   const bottomOf = (nodes: Record<string, AnyNode>, sillHeight: number) => {
@@ -120,6 +131,138 @@ describe('a door given a sill', () => {
     expect(planned.sillHeight).toBeCloseTo(0, 6)
     expect(planned.node.position[1]).toBeCloseTo(1.1, 6)
     expect(planned.clamped).toBe(true)
+  })
+
+  for (const mounting of ['reveal', 'face'] as const)
+    test(`an automatic door (${mounting}) stops at the wall bottom, including beside a sunken garage`, () => {
+      const place = (
+        nodes: Record<string, AnyNode>,
+        sillHeight: number,
+        slideDirection: 'left' | 'right' = 'right',
+      ) =>
+        planWallOpening(nodes, {
+          kind: 'door',
+          wallId: OPENING_SCENE.main,
+          t: 0.65,
+          width: 0.75,
+          height: 2.1,
+          doorType: 'sliding',
+          slidingStyle: 'single',
+          operator: 'exposed',
+          mounting,
+          slideDirection,
+          sillHeight,
+        })
+      const ordinary = place(openingScene().nodes, -0.5)
+      expect(ordinary.node.position[1]).toBeCloseTo(1.05, 6)
+      expect(ordinary.clamped).toBe(true)
+      const nodes = sunken()
+      const wall = nodes[OPENING_SCENE.main] as WallNodeType
+      expect(getOpeningWallCut(wall, place(nodes, -2).node, nodes).bottom).toBeCloseTo(-0.68, 6)
+      expect(place(nodes, -0.3).sillHeight).toBeCloseTo(-0.3, 6)
+      const lowered = { ...nodes, [wall.id]: { ...wall, height: 2.15 } } as Record<string, AnyNode>
+      const lowWall = lowered[wall.id] as WallNodeType
+      const door = place(lowered, -0.3).node as DoorNode
+      expect(doorStandsUnderWallTop(lowWall, door, lowered)).toBe(true)
+      const moved = clampDoorToWall(
+        lowWall,
+        door.position[0],
+        door.width,
+        door.height,
+        door,
+        lowered,
+      )
+      expect(moved.fits).toBe(true)
+      expect(moved.clampedY).toBeCloseTo(door.position[1], 6)
+      expect(
+        doorStandsUnderWallTop(
+          lowWall,
+          { ...door, position: [door.position[0], 1.05, 0] },
+          lowered,
+        ),
+      ).toBe(false)
+      // Parking on the left crosses onto the higher floor only for the face-mounted rail.
+      if (mounting === 'face') expect(place(nodes, -0.3, 'left').sillHeight).toBeCloseTo(0, 6)
+    })
+
+  test('a face-mounted leaf clears a step above the supporting slab when parked', () => {
+    const nodes = sunken()
+    const wall = nodes[OPENING_SCENE.main] as WallNodeType
+    const raised = {
+      ...nodes,
+      [wall.id]: { ...wall, supportSlabId: 'slab_house' },
+      slab_garage: { ...nodes.slab_garage, elevation: 0.15 },
+    } as Record<string, AnyNode>
+    const place = (slideDirection: 'left' | 'right') =>
+      planWallOpening(raised, {
+        kind: 'door',
+        wallId: wall.id,
+        t: 0.36,
+        width: 0.75,
+        height: 2.1,
+        slideDirection,
+        doorType: 'sliding',
+        slidingStyle: 'single',
+        mounting: 'face',
+        operator: 'exposed',
+      })
+    expect(place('left').node.position[1]).toBeCloseTo(1.05, 6)
+    expect(place('right').node.position[1]).toBeCloseTo(1.15, 6)
+    expect(place('right').clamped).toBe(true)
+  })
+
+  test('a low wall has room over the sunken floor beyond the first candidate', () => {
+    const nodes = sunken()
+    const wall = {
+      ...(nodes[OPENING_SCENE.main] as WallNodeType),
+      height: 2.12,
+      endHeightOffset: -0.05,
+    }
+    const placed = planWallOpening(
+      { ...nodes, [wall.id]: wall },
+      {
+        kind: 'door',
+        wallId: wall.id,
+        t: 0.35,
+        width: 0.75,
+        height: 2.1,
+        slideDirection: 'right',
+        doorType: 'sliding',
+        slidingStyle: 'single',
+        mounting: 'face',
+        operator: 'exposed',
+        sillHeight: -0.5,
+      },
+    )
+    expect(placed.sillHeight).toBeCloseTo(-0.5, 6)
+    expect(placed.node.position[0]).toBeCloseTo(2.405, 4)
+    expect(placed.clamped).toBe(true)
+  })
+
+  test('a slope can drive a door up two floor steps before the operator clears', () => {
+    const nodes = sunken(true)
+    const wall = {
+      ...(nodes[OPENING_SCENE.main] as WallNodeType),
+      height: 2.85,
+      endHeightOffset: -1.65,
+    }
+    const placed = planWallOpening(
+      { ...nodes, [wall.id]: wall },
+      {
+        kind: 'door',
+        wallId: wall.id,
+        t: 0.94,
+        width: 0.4,
+        height: 2.1,
+        doorType: 'sliding',
+        slidingStyle: 'single',
+        mounting: 'reveal',
+        operator: 'exposed',
+        sillHeight: -2,
+      },
+    )
+    expect(placed.sillHeight).toBeCloseTo(0, 6)
+    expect(placed.node.position[0]).toBeCloseTo((0.6 * 4) / 1.65 - 0.2, 5)
   })
 
   test('without one, a door stands on the floor and says no sill', () => {
@@ -406,4 +549,167 @@ test('door clamp resolves a plane-bound wall ceiling and leaves an overheight le
   const fitted = clampDoorToWall(wall, 2, 0.9, 3, { transomHeight: 1 }, nodes)
   expect(fitted.transomHeight).toBe(0)
   expect(fitted.clampedY).toBe(1.5)
+})
+
+describe('a face-mounted operator box', () => {
+  // A 1 m single leaf, 2.1 m high, at 2 m on the 4 m × 2.5 m main wall. On the face, its box laps
+  // the head by 0.05 m and is 0.15 m high: 2.15–2.3 m, along the rail the leaf runs (its open
+  // position included); in the reveal, the box fills the cutout's head, 2.1–2.25 m.
+  const withDoor = (mounting: 'face' | 'reveal') => {
+    const { nodes } = openingScene()
+    const door = planWallOpening(nodes, {
+      kind: 'door',
+      wallId: 'wall_main',
+      t: 0.5,
+      width: 1,
+      doorType: 'sliding',
+      slidingStyle: 'single',
+      slideDirection: 'right',
+      operator: 'exposed',
+      mounting,
+    }).node
+    const wall = nodes.wall_main as WallNodeType
+    return {
+      ...nodes,
+      [door.id]: door,
+      [wall.id]: { ...wall, children: [...wall.children, door.id] },
+    }
+  }
+  const windowCode = (
+    nodes: ReturnType<typeof withDoor>,
+    x: number,
+    sill: number,
+    height: number,
+  ) => {
+    try {
+      planWallOpening(nodes, {
+        kind: 'window',
+        wallId: 'wall_main',
+        t: x / 4,
+        width: 0.3,
+        height,
+        sillHeight: sill,
+      })
+    } catch (error) {
+      return isAgentRefusal(error) ? error.code : String(error)
+    }
+    return undefined
+  }
+
+  test('keeps a window out of its band, over the cutout and along its rail', () => {
+    const nodes = withDoor('face')
+    expect(windowCode(nodes, 2, 2.18, 0.1)).toBe('opening_overlap')
+    // Beside the cutout, over where the open leaf parks.
+    expect(windowCode(nodes, 2.9, 2.18, 0.1)).toBe('opening_overlap')
+    // Just above the box.
+    expect(windowCode(nodes, 2, 2.3, 0.15)).toBeUndefined()
+    // Past the end of the rail, 3.62 m along the wall.
+    expect(windowCode(nodes, 3.8, 2.18, 0.1)).toBeUndefined()
+  })
+
+  test('a door is refused where its box would run through a window already on the wall', () => {
+    const { nodes } = openingScene()
+    const window = planWallOpening(nodes, {
+      kind: 'window',
+      wallId: 'wall_main',
+      t: 2.9 / 4,
+      width: 0.4,
+      height: 0.1,
+      sillHeight: 2.18,
+    }).node
+    const wall = nodes.wall_main as WallNodeType
+    const scene = {
+      ...nodes,
+      [window.id]: window,
+      [wall.id]: { ...wall, children: [...wall.children, window.id] },
+    }
+    const door = (mounting: 'face' | 'reveal') => () =>
+      planWallOpening(scene, {
+        kind: 'door',
+        wallId: 'wall_main',
+        t: 0.5,
+        width: 1,
+        doorType: 'sliding',
+        slidingStyle: 'single',
+        slideDirection: 'right',
+        operator: 'exposed',
+        mounting,
+      })
+    let code: string | undefined
+    try {
+      door('face')()
+    } catch (error) {
+      code = isAgentRefusal(error) ? error.code : String(error)
+    }
+    expect(code).toBe('opening_overlap')
+    expect(door('reveal')).not.toThrow()
+  })
+
+  test('the refusal quotes the span that collides: the box when it is the box', () => {
+    const nodes = withDoor('face')
+    const door = { id: (nodes.wall_main as WallNodeType).children.at(-1) }
+    const windowMessage = (x: number, sill: number, height: number) => {
+      try {
+        planWallOpening(nodes, {
+          kind: 'window',
+          wallId: 'wall_main',
+          t: x / 4,
+          width: 0.3,
+          height,
+          sillHeight: sill,
+        })
+      } catch (error) {
+        return (error as Error).message
+      }
+      return ''
+    }
+    // Over the parked leaf, only the box is hit: its span along the rail, not the leaf's.
+    const rail = windowMessage(2.9, 2.18, 0.1)
+    expect(rail).toContain(`what door ${door.id} carries over its head (1.47 m–3.62 m)`)
+    // Through the cutout under the box, the leaf's span as before.
+    expect(windowMessage(2, 1, 0.5)).toContain(`overlap door ${door.id} (1.50 m–2.50 m).`)
+    // The door brought under a window on its rail quotes its own box.
+    const { nodes: bare } = openingScene()
+    const window = planWallOpening(bare, {
+      kind: 'window',
+      wallId: 'wall_main',
+      t: 2.9 / 4,
+      width: 0.4,
+      height: 0.1,
+      sillHeight: 2.18,
+    }).node
+    const wall = bare.wall_main as WallNodeType
+    let placed = ''
+    try {
+      planWallOpening(
+        {
+          ...bare,
+          [window.id]: window,
+          [wall.id]: { ...wall, children: [...wall.children, window.id] },
+        },
+        {
+          kind: 'door',
+          wallId: 'wall_main',
+          t: 0.5,
+          width: 1,
+          doorType: 'sliding',
+          slidingStyle: 'single',
+          slideDirection: 'right',
+          operator: 'exposed',
+          mounting: 'face',
+        },
+      )
+    } catch (error) {
+      placed = (error as Error).message
+    }
+    expect(placed).toContain(
+      `window ${window.id} (2.70 m–3.10 m) with what it carries over its head (1.47 m–3.62 m)`,
+    )
+  })
+
+  test('in the reveal, the box stays in the cutout: a window beside it is placed as before', () => {
+    const nodes = withDoor('reveal')
+    expect(windowCode(nodes, 2, 2.18, 0.05)).toBe('opening_overlap')
+    expect(windowCode(nodes, 2.9, 2.18, 0.1)).toBeUndefined()
+  })
 })

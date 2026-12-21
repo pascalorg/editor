@@ -8,6 +8,7 @@ import type {
 import {
   clampRectToRoofWallFace,
   doorPositionForFacing,
+  getDoorHeadroom,
   getDoorOpeningSize,
   getRoofSegmentWallFace,
   railingOpeningFields,
@@ -17,10 +18,13 @@ import {
   DOOR_STYLE_LABELS,
   DOOR_STYLES,
   DOOR_TYPE_SIZES,
+  doorStandsUnderWallTop,
   doorStyleLook,
   doorTypeFields,
   findWallChildOverlap,
+  openingRules,
   placedDoorFace,
+  scaleHandleHeight,
 } from '@pascal-app/core/building'
 import type { FloorplanNodeExtension } from '@pascal-app/editor'
 import type { NodeEditContribution } from '../definition-contributions'
@@ -34,7 +38,6 @@ import { scriptedOpeningHandles } from '../shared/scripted-opening-handles'
 import { readHostWallCeiling, readHostWallCeilingMaxWidth } from '../shared/wall-opening-ceiling'
 import { wallFloorplanSiblingOverrides } from '../wall/floorplan-overrides'
 import { buildDoorContextualDimensions } from './contextual-dimensions'
-import { scaleHandleHeight } from './door-math'
 import { flipDoor } from './flip'
 import { doorPaint } from './paint'
 import { doorParametrics } from './parametrics'
@@ -50,6 +53,35 @@ const MIN_DOOR_HEIGHT = 0.5
 
 const MIN_DOOR_WIDTH = 0.3
 
+/**
+ * How far a handle may take a door whose leaves carry parts over its cutout (an operator box, or
+ * on the wall face the leaves lapping the head and their rail), from `current` toward `max`: up
+ * to where those parts would pass its wall's top, as the panel holds them. Found by halving, the
+ * door's envelope only growing with the value. Any other door, or one already past the top, keeps
+ * `max`, as before.
+ */
+function underWallTopMax(
+  door: DoorNodeType,
+  scene: { get: (id: AnyNodeId) => unknown; nodes: () => Record<AnyNodeId, unknown> },
+  current: number,
+  max: number,
+  patch: (value: number) => Partial<DoorNodeType>,
+): number {
+  const wall = scene.get((door.wallId || door.parentId) as AnyNodeId) as WallNode | undefined
+  if (wall?.type !== 'wall' || door.source || !(max > current)) return max
+  if (getDoorHeadroom({ ...door, transomHeight: 0 }) === door.height) return max
+  const nodes = scene.nodes() as Parameters<typeof doorStandsUnderWallTop>[2]
+  const fits = (value: number) => doorStandsUnderWallTop(wall, { ...door, ...patch(value) }, nodes)
+  if (!fits(current) || fits(max)) return max
+  let [lo, hi] = [current, max]
+  while (hi - lo > 1e-4) {
+    const mid = (lo + hi) / 2
+    if (fits(mid)) lo = mid
+    else hi = mid
+  }
+  return lo
+}
+
 function readWallLength(door: DoorNodeType, scene: { get: (id: AnyNodeId) => unknown }): number {
   const hostId = door.wallId || door.parentId
   if (!hostId) return Number.POSITIVE_INFINITY
@@ -63,6 +95,25 @@ function readWallLength(door: DoorNodeType, scene: { get: (id: AnyNodeId) => unk
 // re-centers so the anchored edge stays put.
 function doorWidthHandle(side: 'left' | 'right'): HandleDescriptor<DoorNodeType> {
   const sign = side === 'right' ? 1 : -1
+  const widthPatch = (initial: DoorNodeType, newWidth: number) => {
+    // Anchored edge stays fixed in wall-local coords. Door rotation is
+    // applied by the inner ride group (the renderer mounts a nested
+    // <group> at the door's pose), so the apply math here is in
+    // door-local coords AND the patch.position must be in wall-local
+    // coords. We compute the anchored wall-local point from the
+    // initial node, then derive the new wall-local center from it.
+    const rotY = initial.rotation[1]
+    const armX = Math.cos(rotY)
+    const armZ = -Math.sin(rotY)
+    const anchorX = initial.position[0] - sign * (initial.width / 2) * armX
+    const anchorZ = initial.position[2] - sign * (initial.width / 2) * armZ
+    const newCenterX = anchorX + sign * (newWidth / 2) * armX
+    const newCenterZ = anchorZ + sign * (newWidth / 2) * armZ
+    return {
+      width: newWidth,
+      position: [newCenterX, initial.position[1], newCenterZ] as DoorNodeType['position'],
+    }
+  }
   return {
     kind: 'extent',
     axis: 'x',
@@ -82,7 +133,7 @@ function doorWidthHandle(side: 'left' | 'right'): HandleDescriptor<DoorNodeType>
       const growSign = sign * Math.cos(n.rotation[1]) > 0 ? 1 : -1
       const fixedEdgeS = n.position[0] - (growSign * n.width) / 2
       const topY = n.position[1] - n.height / 2 + getDoorOpeningSize(n).height
-      return Math.max(
+      const max = Math.max(
         MIN_DOOR_WIDTH,
         readHostWallCeilingMaxWidth(
           n.wallId || n.parentId,
@@ -94,28 +145,11 @@ function doorWidthHandle(side: 'left' | 'right'): HandleDescriptor<DoorNodeType>
           n,
         ),
       )
+      return underWallTopMax(n, scene, n.width, max, (width) => widthPatch(n, width))
     },
     currentValue: (n) => n.width,
     onDrag: (node) => publishOpeningResizeGuides(node, false),
-    apply: (initial, newWidth) => {
-      // Anchored edge stays fixed in wall-local coords. Door rotation is
-      // applied by the inner ride group (the renderer mounts a nested
-      // <group> at the door's pose), so the apply math here is in
-      // door-local coords AND the patch.position must be in wall-local
-      // coords. We compute the anchored wall-local point from the
-      // initial node, then derive the new wall-local center from it.
-      const rotY = initial.rotation[1]
-      const armX = Math.cos(rotY)
-      const armZ = -Math.sin(rotY)
-      const anchorX = initial.position[0] - sign * (initial.width / 2) * armX
-      const anchorZ = initial.position[2] - sign * (initial.width / 2) * armZ
-      const newCenterX = anchorX + sign * (newWidth / 2) * armX
-      const newCenterZ = anchorZ + sign * (newWidth / 2) * armZ
-      return {
-        width: newWidth,
-        position: [newCenterX, initial.position[1], newCenterZ],
-      }
-    },
+    apply: (initial, newWidth) => widthPatch(initial, newWidth),
     placement: {
       // door-local: +X axis lives along door's own X. Inner ride group
       // applies door.rotation, so we sit purely on door-local +X / -X.
@@ -144,12 +178,16 @@ function doorHeightHandle(): HandleDescriptor<DoorNodeType> {
       const curtainMax = curtainOpeningResizeMax(n, scene.nodes(), 'y', 1)
       if (curtainMax !== undefined) return curtainMax
       const bottom = n.position[1] - n.height / 2
-      return Math.max(
+      const max = Math.max(
         MIN_DOOR_HEIGHT,
         readHostWallCeiling(n.wallId || n.parentId, scene, n) -
           bottom -
           (getDoorOpeningSize(n).height - n.height),
       )
+      return underWallTopMax(n, scene, n.height, max, (height) => ({
+        height,
+        position: [n.position[0], bottom + height / 2, n.position[2]],
+      }))
     },
     currentValue: (n) => n.height,
     onDrag: (node) => publishOpeningResizeGuides(node, true),
@@ -221,6 +259,7 @@ export const doorEditContribution: NodeEditContribution<typeof DoorNode> = {
   facingIndicator: true,
   extensions: {
     'pascal:editor/floorplan': {
+      data: openingRules.door,
       contextualDimensions: buildDoorContextualDimensions,
       schedule: buildDoorFloorplanSchedule,
       // Swap hinge / swing side from the action bar, in 2D and 3D.
@@ -312,6 +351,7 @@ export const doorEditContribution: NodeEditContribution<typeof DoorNode> = {
             size.width,
             size.height,
             node.id,
+            { ...node, position: [result.clampedX, result.clampedY, 0] },
           ),
       }
     },
