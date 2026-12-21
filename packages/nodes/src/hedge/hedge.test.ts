@@ -18,7 +18,6 @@ import {
   HEDGE_TRUNK_TRIANGLES,
   HEDGE_TRUNK_VERTICES,
   HedgeNode,
-  hedgeCentreline,
   hedgeSeasonLeafColor,
   LevelNode,
   SITE_GROUND_DEPENDENCY_TYPES,
@@ -38,7 +37,7 @@ import { buildHedgeArrays, buildHedgeArraysOn, hedgeArrayTransfers } from './hed
 import { buildHedge, HEDGE_ATLAS_INSET } from './hedge-mesh'
 import { HEDGE_LEAF_ATLAS_WEBP } from './leaf-atlas-data'
 import { hedgeCardMaterial, hedgeMaterial } from './material'
-import { hedgeParametrics } from './parametrics'
+import { deriveHedgeEdit, hedgeFieldValue, hedgeParametrics } from './parametrics'
 import { placeHedge } from './placement'
 
 const hedgesOnChangedGround = (nodes: Record<string, AnyNode>, previous: Map<string, unknown[]>) =>
@@ -718,6 +717,8 @@ describe('the hedge definition', () => {
       'leafSize',
       'leafDensity',
       'leafTilt',
+      'leafLean',
+      'leafWander',
       'leafColor',
       'bodyColor',
       'colorVariation',
@@ -731,6 +732,48 @@ describe('the hedge definition', () => {
       'edgingOffset',
     ])
     expect(hedgeParametrics.actions?.map((action) => action.label)).toEqual(['Randomise'])
+    const shown = hedgeParametrics.target!.groups(hedge(), {} as never).flatMap((g) => g.fields)
+    expect(shown.map((f) => f.key)).toEqual(
+      hedgeParametrics.groups.flatMap((g) => g.fields.map((f) => f.key)),
+    )
+  })
+
+  test("choosing a plant writes its usual look and clears the last plant's leaf direction", () => {
+    const before = hedge({ leafTilt: 0.5, season: 'autumn' })
+    const after = { ...before, species: 'beech' as const }
+    expect(deriveHedgeEdit(after, { species: 'beech' }, before)).toEqual({
+      ...HEDGE_SPECIES.beech,
+      leafColor: hedgeSeasonLeafColor('beech', 'autumn'),
+      leafTilt: undefined,
+      leafLean: undefined,
+      leafWander: undefined,
+    })
+    // The same plant again, or any other edit, changes nothing else.
+    expect(deriveHedgeEdit(after, { species: 'beech' }, after)).toEqual({})
+    expect(deriveHedgeEdit(after, { height: 2 }, after)).toEqual({})
+  })
+
+  test('choosing a season writes its leaf colour and lets the body follow the leaves', () => {
+    const before = { ...hedge({ bodyColor: '#112233' }), species: 'beech' as const }
+    const after = { ...before, season: 'winter' as const }
+    expect(deriveHedgeEdit(after, { season: 'winter' }, before)).toEqual({
+      leafColor: hedgeSeasonLeafColor('beech', 'winter'),
+      bodyColor: undefined,
+    })
+  })
+
+  test("a single hedge shows its plant's own values and a reset on what it sets itself", () => {
+    const own = { ...hedge({}), species: 'beech' as const, leafLean: 1.5, bodyColor: '#112233' }
+    expect(hedgeFieldValue(own, 'leafLean')).toBe(1.5)
+    expect(typeof hedgeFieldValue(own, 'leafTilt')).toBe('number')
+    expect(hedgeFieldValue(own, 'bodyColor')).toBe('#112233')
+    expect(hedgeFieldValue({ ...own, bodyColor: undefined }, 'bodyColor')).toMatch(/^#[0-9a-f]{6}$/)
+    const fields = hedgeParametrics.target!.groups(own, {} as never).flatMap((g) => g.fields)
+    const reset = (key: string) => fields.find((f) => f.key === key)?.overridden === true
+    expect(['leafTilt', 'leafLean', 'leafWander', 'bodyColor'].filter(reset)).toEqual([
+      'leafLean',
+      'bodyColor',
+    ])
   })
 })
 

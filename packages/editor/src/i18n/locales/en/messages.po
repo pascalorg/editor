@@ -2183,6 +2183,10 @@ msgid "editor.inspector.field.bladeWidth.6rnj1x"
 msgstr "Blade width"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.bodyColor.xgrum"
+msgstr "Body color"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.bodyHollowDepth.1tds9i1"
 msgstr "Body hollow depth"
 
@@ -2671,8 +2675,24 @@ msgid "editor.inspector.field.leafColor.103kjmm"
 msgstr "Leaf color"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.leafDensity.1y0r4ht"
+msgstr "Leaf density"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.leafLean.lj4v03"
+msgstr "Leaf lean"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.leafSize.nq3bxi"
 msgstr "Leaf size"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.leafTilt.1paj8vs"
+msgstr "Leaf tilt"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.leafWander.1h9w3a2"
+msgstr "Leaf wander"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.ledgerDepth.7av8k9"
@@ -3035,6 +3055,10 @@ msgid "editor.inspector.field.seamDetail.197za48"
 msgstr "Seam detail"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.season.5t5ldk"
+msgstr "Season"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.seed.1lu3q30"
 msgstr "Seed"
 
@@ -3125,6 +3149,10 @@ msgstr "Slide direction"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.span.1bmmuw1"
 msgstr "Span"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.species.1j6krvd"
+msgstr "Species"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.speed.2w2xwg"
@@ -3653,6 +3681,10 @@ msgstr "Auto"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.automatic.r122ro"
 msgstr "Automatic"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.autumn.3bhdtf"
+msgstr "Autumn"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.back.1hzmxtu"
@@ -4235,6 +4267,10 @@ msgid "editor.inspector.option.spreading.is7i8y"
 msgstr "Spreading"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.spring.1ng89l8"
+msgstr "Spring"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.square.1xl1lk6"
 msgstr "Square"
 
@@ -4281,6 +4317,10 @@ msgstr "Straight"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.strap.14q0ps9"
 msgstr "Strap"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.summer.ikvmtw"
+msgstr "Summer"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.supply.1oy2zwu"
@@ -4353,6 +4393,10 @@ msgstr "Weathered"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.weeping.1kqivx8"
 msgstr "Weeping"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.winter.2zyib0"
+msgstr "Winter"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.wye.14vupc8"
@@ -12214,14 +12258,6 @@ msgstr "Remove downspout"
 msgid "node.gutter.label"
 msgstr "Gutter"
 
-#: packages/nodes/src/hedge/body-color-control.tsx
-msgid "node.hedge.bodyColor"
-msgstr "Body color"
-
-#: packages/nodes/src/hedge/body-color-control.tsx
-msgid "node.hedge.bodyColor.reset"
-msgstr "Match the body to the leaves"
-
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.hedge.description"
 msgstr "A planted hedge along a line, freshly clipped or left to grow."
@@ -12230,79 +12266,39 @@ msgstr "A planted hedge along a line, freshly clipped or left to grow."
 msgid "node.hedge.label"
 msgstr "Hedge"
 
-#: packages/nodes/src/hedge/leaf-density-control.tsx
-msgid "node.hedge.leafDensity"
-msgstr "Leaf density"
-
-#: packages/nodes/src/hedge/leaf-direction-control.tsx
-msgid "node.hedge.leafLean"
-msgstr "Leaf lean"
-
-#: packages/nodes/src/hedge/leaf-direction-control.tsx
-msgid "node.hedge.leafTilt"
-msgstr "Leaf tilt"
-
-#: packages/nodes/src/hedge/leaf-direction-control.tsx
-msgid "node.hedge.leafWander"
-msgstr "Leaf spread"
-
-#: packages/nodes/src/hedge/season-control.tsx
-msgid "node.hedge.season.autumn"
-msgstr "Autumn"
-
-#: packages/nodes/src/hedge/season-control.tsx
-msgid "node.hedge.season.label"
-msgstr "Season"
-
-#: packages/nodes/src/hedge/season-control.tsx
-msgid "node.hedge.season.spring"
-msgstr "Spring"
-
-#: packages/nodes/src/hedge/season-control.tsx
-msgid "node.hedge.season.summer"
-msgstr "Summer"
-
-#: packages/nodes/src/hedge/season-control.tsx
-msgid "node.hedge.season.winter"
-msgstr "Winter"
-
-#: packages/nodes/src/hedge/species-control.tsx
+#: packages/nodes/src/hedge/parametrics.ts
 msgid "node.hedge.species.beech"
 msgstr "Beech"
 
-#: packages/nodes/src/hedge/species-control.tsx
+#: packages/nodes/src/hedge/parametrics.ts
 msgid "node.hedge.species.boxwood"
 msgstr "Boxwood"
 
-#: packages/nodes/src/hedge/species-control.tsx
+#: packages/nodes/src/hedge/parametrics.ts
 msgid "node.hedge.species.copperBeech"
 msgstr "Copper beech"
 
-#: packages/nodes/src/hedge/species-control.tsx
+#: packages/nodes/src/hedge/parametrics.ts
 msgid "node.hedge.species.default"
 msgstr "Default"
 
-#: packages/nodes/src/hedge/species-control.tsx
+#: packages/nodes/src/hedge/parametrics.ts
 msgid "node.hedge.species.hornbeam"
 msgstr "Hornbeam"
 
-#: packages/nodes/src/hedge/species-control.tsx
-msgid "node.hedge.species.label"
-msgstr "Species"
-
-#: packages/nodes/src/hedge/species-control.tsx
+#: packages/nodes/src/hedge/parametrics.ts
 msgid "node.hedge.species.laurel"
 msgstr "Laurel"
 
-#: packages/nodes/src/hedge/species-control.tsx
+#: packages/nodes/src/hedge/parametrics.ts
 msgid "node.hedge.species.leylandii"
 msgstr "Leylandii"
 
-#: packages/nodes/src/hedge/species-control.tsx
+#: packages/nodes/src/hedge/parametrics.ts
 msgid "node.hedge.species.privet"
 msgstr "Privet"
 
-#: packages/nodes/src/hedge/species-control.tsx
+#: packages/nodes/src/hedge/parametrics.ts
 msgid "node.hedge.species.yew"
 msgstr "Yew"
 
