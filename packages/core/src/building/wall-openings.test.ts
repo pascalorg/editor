@@ -124,17 +124,22 @@ describe('a door given a sill', () => {
 
   for (const mounting of ['reveal', 'face'] as const)
     test(`an automatic door (${mounting}) stops at the wall bottom, including beside a sunken garage`, () => {
-      const place = (nodes: Record<string, AnyNode>, sillHeight: number) =>
+      const place = (
+        nodes: Record<string, AnyNode>,
+        sillHeight: number,
+        slideDirection: 'left' | 'right' = 'right',
+      ) =>
         planWallOpening(nodes, {
           kind: 'door',
           wallId: OPENING_SCENE.main,
-          t: 0.7,
-          width: 1,
+          t: 0.65,
+          width: 0.75,
           height: 2.1,
           doorType: 'sliding',
           slidingStyle: 'single',
           operator: 'exposed',
           mounting,
+          slideDirection,
           sillHeight,
         })
       const ordinary = place(openingScene().nodes, -0.5)
@@ -144,6 +149,8 @@ describe('a door given a sill', () => {
       const wall = nodes[OPENING_SCENE.main] as WallNodeType
       expect(getOpeningWallCut(wall, place(nodes, -2).node, nodes).bottom).toBeCloseTo(-0.68, 6)
       expect(place(nodes, -0.3).sillHeight).toBeCloseTo(-0.3, 6)
+      // Parking on the left crosses onto the higher floor only for the face-mounted rail.
+      if (mounting === 'face') expect(place(nodes, -0.3, 'left').sillHeight).toBeCloseTo(0, 6)
     })
 
   test('without one, a door stands on the floor and says no sill', () => {
