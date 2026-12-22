@@ -6,6 +6,7 @@ import type {
   WallNode,
 } from '@pascal-app/core'
 import {
+  floorplanGeometryMetadata,
   getDoorDepth,
   getDoorOpeningSize,
   getDoorOperatorBox,
@@ -182,6 +183,7 @@ export function buildDoorFloorplan(node: DoorNode, ctx: GeometryContext): Floorp
             strokeWidth: showSelectedChrome ? 2 : 1.25,
             vectorEffect: 'non-scaling-stroke' as const,
             strokeLinejoin: 'round' as const,
+            metadata: floorplanGeometryMetadata({ hostCutout: true }),
           },
         ]),
     // Background — the cutout is filled white so the swing arc sits on
@@ -194,6 +196,7 @@ export function buildDoorFloorplan(node: DoorNode, ctx: GeometryContext): Floorp
       strokeWidth: showSelectedChrome ? 2 : 1.25,
       vectorEffect: 'non-scaling-stroke',
       strokeLinejoin: 'round',
+      metadata: plane.offset === 0 ? floorplanGeometryMetadata({ hostCutout: true }) : undefined,
     },
   ]
 

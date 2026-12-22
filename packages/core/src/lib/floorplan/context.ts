@@ -57,6 +57,11 @@ type FloorplanGeometryMetadata = {
   annotationObstacle?: 'bounds' | 'outline'
   renderPass?: 'overlay'
   /**
+   * This polygon is the hole its node cuts through the node it is mounted in.
+   * Screens and PDFs paint it over the host; linework exports cut the host.
+   */
+  hostCutout?: true
+  /**
    * Annotation text only: the size to print at, in paper points, instead of
    * the size its role implies. Lets a sheet set a room tag's name larger than
    * its number without inventing a role per size.

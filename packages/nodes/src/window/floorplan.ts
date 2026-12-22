@@ -157,6 +157,7 @@ export function buildWindowFloorplan(
   // cut through its whole thickness: that hole is drawn too.
   const cutoutPoints = plane.offset === 0 ? null : rectangle(bodyOffset, halfWallDepth)
   const points = rectangle(across, halfDepth)
+  const hostCutout = cutoutPoints ? undefined : (true as const)
 
   const view = ctx.viewState
   const palette = view?.palette
@@ -201,6 +202,7 @@ export function buildWindowFloorplan(
               stroke: '#1f2937',
               strokeWidth: 0.01,
               strokeLinejoin: 'miter',
+              metadata: floorplanGeometryMetadata({ hostCutout: true }),
             }
           : {
               kind: 'polygon',
@@ -210,7 +212,10 @@ export function buildWindowFloorplan(
               strokeWidth: showSelectedChrome || isHovered ? 1.9 : 1.25,
               vectorEffect: 'non-scaling-stroke',
               strokeLinejoin: 'round',
-              metadata: floorplanGeometryMetadata({ annotationObstacle: 'bounds' }),
+              metadata: floorplanGeometryMetadata({
+                annotationObstacle: 'bounds',
+                hostCutout: true,
+              }),
             },
       ]
     : []
@@ -224,6 +229,7 @@ export function buildWindowFloorplan(
           stroke: '#1f2937',
           strokeWidth: 0.01,
           strokeLinejoin: 'miter',
+          metadata: floorplanGeometryMetadata({ hostCutout }),
         },
         {
           kind: 'line',
@@ -247,7 +253,7 @@ export function buildWindowFloorplan(
           strokeWidth: showSelectedChrome || isHovered ? 1.9 : 1.25,
           vectorEffect: 'non-scaling-stroke',
           strokeLinejoin: 'round',
-          metadata: floorplanGeometryMetadata({ annotationObstacle: 'bounds' }),
+          metadata: floorplanGeometryMetadata({ annotationObstacle: 'bounds', hostCutout }),
         },
         // Inset glass-pane outline.
         {

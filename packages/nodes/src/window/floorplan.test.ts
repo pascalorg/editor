@@ -3,6 +3,7 @@ import {
   type FloorplanGeometry,
   type GeometryContext,
   LevelNode,
+  readFloorplanGeometryMetadata,
   WallNode,
   WindowNode,
 } from '@pascal-app/core'
@@ -152,4 +153,30 @@ test('tilt-turn plan shows a tilt mark or an inward turn arc, following room top
       else expect(numbers[3]!).toBeGreaterThan(0)
     }
   }
+})
+
+test.each([
+  ['centred', 0],
+  ['offset', -0.205],
+])('a %s window marks one hole, through the whole wall', (_name, offset) => {
+  const opening = WindowNode.parse({
+    id: 'window_cutout',
+    parentId: wall.id,
+    wallId: wall.id,
+    position: [2, 1.2, offset],
+    width: 1,
+    frameDepth: 0.07,
+  })
+  const geometry = buildWindowFloorplan(opening, {
+    children: [],
+    parent: wall,
+    resolve: () => undefined,
+    siblings: [],
+  } as GeometryContext)
+  const holes = (geometry?.kind === 'group' ? geometry.children : []).flatMap((item) =>
+    item.kind === 'polygon' && readFloorplanGeometryMetadata(item).hostCutout ? [item.points] : [],
+  )
+  expect(holes).toHaveLength(1)
+  const across = holes[0]!.map(([, z]) => z)
+  expect([Math.min(...across), Math.max(...across)]).toEqual([-0.1, 0.1])
 })
