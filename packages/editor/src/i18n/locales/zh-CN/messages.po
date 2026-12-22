@@ -17147,6 +17147,36 @@ msgstr "项目仍在加载中。加载完成前暂停编辑。"
 msgid "editor.sceneUpgradeNotice.objectsKept"
 msgstr "部分对象无法升级。它们已被隐藏并保留在文件中。"
 
+# Source-Hash: a941b4a851c9f95d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Full plan, DXF"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.export.floorPlanDxf.full"
+msgstr "完整平面图，DXF"
+
+# Source-Hash: ffbdef5537edeccf
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "{count, plural, one {# image was} other {# images were}} left out of the DXF file."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.export.floorPlanDxf.skippedImages"
+msgstr "{count, plural, other {# 张图片}}未包含在 DXF 文件中。"
+
+# Source-Hash: e8f19dc3fa28266e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Structure, DXF"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.export.floorPlanDxf.structure"
+msgstr "仅结构，DXF"
+
 # Source-Hash: b6e625780ac021d6
 # Review: required
 # AI-Provider: OpenAI

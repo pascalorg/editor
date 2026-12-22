@@ -61,6 +61,7 @@ import {
 import { Input } from './../../../../../components/ui/primitives/input'
 import { addStoreyBelow, addStoreyOnTop } from './../../../../../lib/add-storey'
 import { downloadProjectFile } from '../../../../../lib/download-project-file'
+import { exportFloorplanDxf } from '../../../../../lib/floorplan/floorplan-dxf-export'
 import {
   exportFloorplanPdf,
   type FloorplanExportScope,
@@ -706,6 +707,8 @@ export function SettingsPanel({
     null,
   )
   const [floorplanExportError, setFloorplanExportError] = useState<string | null>(null)
+  const [activeFloorplanDxfExport, setActiveFloorplanDxfExport] = useState(false)
+  const [floorplanDxfSkippedImages, setFloorplanDxfSkippedImages] = useState(0)
   const [pendingImport, setPendingImport] = useState<PendingImport | null>(null)
   const [projectIdCopyState, setProjectIdCopyState] = useState<'idle' | 'copied' | 'error'>('idle')
   const exportableNodeTypes = useMemo(() => {
@@ -1036,10 +1039,11 @@ export function SettingsPanel({
   }
 
   const handleFloorplanExport = async (scope: FloorplanExportScope) => {
-    if (activeFloorplanExport) return
+    if (activeFloorplanExport || activeFloorplanDxfExport) return
 
     setActiveFloorplanExport(scope)
     setFloorplanExportError(null)
+    setFloorplanDxfSkippedImages(0)
     try {
       await exportFloorplanPdf(scope)
     } catch (error) {
@@ -1048,6 +1052,24 @@ export function SettingsPanel({
       )
     } finally {
       setActiveFloorplanExport(null)
+    }
+  }
+
+  const handleFloorplanDxfExport = async (scope: FloorplanExportScope) => {
+    if (activeFloorplanExport || activeFloorplanDxfExport) return
+
+    setActiveFloorplanDxfExport(true)
+    setFloorplanExportError(null)
+    setFloorplanDxfSkippedImages(0)
+    try {
+      const { skippedImages } = await exportFloorplanDxf(scope)
+      setFloorplanDxfSkippedImages(skippedImages)
+    } catch (error) {
+      setFloorplanExportError(
+        `Couldn’t export the floor plan. ${error instanceof Error ? error.message : 'Try again.'}`,
+      )
+    } finally {
+      setActiveFloorplanDxfExport(false)
     }
   }
 
@@ -1459,7 +1481,7 @@ export function SettingsPanel({
                 <Button
                   aria-busy={activeFloorplanExport === 'full'}
                   className="w-full justify-start gap-2"
-                  disabled={activeFloorplanExport !== null}
+                  disabled={activeFloorplanExport !== null || activeFloorplanDxfExport}
                   onClick={() => void handleFloorplanExport('full')}
                   variant="outline"
                 >
@@ -1469,17 +1491,51 @@ export function SettingsPanel({
                 <Button
                   aria-busy={activeFloorplanExport === 'structure'}
                   className="w-full justify-start gap-2"
-                  disabled={activeFloorplanExport !== null}
+                  disabled={activeFloorplanExport !== null || activeFloorplanDxfExport}
                   onClick={() => void handleFloorplanExport('structure')}
                   variant="outline"
                 >
                   <MapIcon className="size-4" />
                   Structure only
                 </Button>
+                <Button
+                  className="w-full justify-start gap-2"
+                  disabled={activeFloorplanExport !== null || activeFloorplanDxfExport}
+                  onClick={() => void handleFloorplanDxfExport('full')}
+                  variant="outline"
+                >
+                  <MapIcon className="size-4" />
+                  {i18n._({
+                    id: 'editor.settings.export.floorPlanDxf.full',
+                    message: 'Full plan, DXF',
+                  })}
+                </Button>
+                <Button
+                  className="w-full justify-start gap-2"
+                  disabled={activeFloorplanExport !== null || activeFloorplanDxfExport}
+                  onClick={() => void handleFloorplanDxfExport('structure')}
+                  variant="outline"
+                >
+                  <MapIcon className="size-4" />
+                  {i18n._({
+                    id: 'editor.settings.export.floorPlanDxf.structure',
+                    message: 'Structure, DXF',
+                  })}
+                </Button>
               </div>
               {activeFloorplanExport ? (
                 <p className="text-muted-foreground text-xs" role="status">
                   Preparing floor-plan PDF…
+                </p>
+              ) : null}
+              {floorplanDxfSkippedImages > 0 ? (
+                <p className="text-foreground text-xs" role="status">
+                  {i18n._({
+                    id: 'editor.settings.export.floorPlanDxf.skippedImages',
+                    message:
+                      '{count, plural, one {# image was} other {# images were}} left out of the DXF file.',
+                    values: { count: floorplanDxfSkippedImages },
+                  })}
                 </p>
               ) : null}
               {floorplanExportError ? (

@@ -7,6 +7,7 @@ import {
   LevelNode,
   OPENING_CASING_PROUD,
   openingHostFacing,
+  readFloorplanGeometryMetadata,
   registerNode,
   useLiveNodeOverrides,
   useLiveTransforms,
@@ -495,4 +496,31 @@ describe('automatic sliding door plan symbol', () => {
       expect(operatorOutline(geometry)).toHaveLength(0)
     }
   })
+})
+
+test.each([
+  ['centred', 0],
+  ['offset', -0.205],
+])('a %s door marks one hole, through the whole wall', (_name, offset) => {
+  const opening = DoorNode.parse({
+    id: 'door_cutout',
+    parentId: wall.id,
+    wallId: wall.id,
+    position: [2, 1.2, offset],
+    width: 1,
+    frameDepth: 0.07,
+    sidelightLeft: 0.4,
+  })
+  const geometry = buildDoorFloorplan(opening, {
+    children: [],
+    parent: wall,
+    resolve: () => undefined,
+    siblings: [],
+  } as GeometryContext)
+  const holes = (geometry?.kind === 'group' ? geometry.children : []).flatMap((item) =>
+    item.kind === 'polygon' && readFloorplanGeometryMetadata(item).hostCutout ? [item.points] : [],
+  )
+  expect(holes).toHaveLength(1)
+  const across = holes[0]!.map(([, z]) => z)
+  expect([Math.min(...across), Math.max(...across)]).toEqual([-0.1, 0.1])
 })

@@ -1363,6 +1363,7 @@ export const METADATA_NON_REFERENCES: readonly { path: string; reason: string }[
     'floorReassignmentHeight',
     'footprintApproximated',
     'generatedBy',
+    'hostCutout',
     'ifcDerived',
     'ifcSplit',
     'isFloorplanPreview',

@@ -655,6 +655,7 @@ export {
   planDimensionDrive,
   resolveDimensionDrive,
 } from './lib/floorplan/dimension-drive'
+export { exportFloorplanDxf } from './lib/floorplan/floorplan-dxf-export'
 export {
   exportFloorplanPdf,
   type FloorplanExportScope,

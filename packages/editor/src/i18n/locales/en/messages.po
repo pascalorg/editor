@@ -6988,6 +6988,18 @@ msgid "editor.sceneUpgradeNotice.objectsKept"
 msgstr "Some objects could not be upgraded. They are hidden and kept in the file."
 
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.export.floorPlanDxf.full"
+msgstr "Full plan, DXF"
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.export.floorPlanDxf.skippedImages"
+msgstr "{count, plural, one {# image was} other {# images were}} left out of the DXF file."
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.export.floorPlanDxf.structure"
+msgstr "Structure, DXF"
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
 msgid "editor.settings.export.includeNodeMetadata"
 msgstr "Include node metadata in GLB"
 

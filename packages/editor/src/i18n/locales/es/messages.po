@@ -17147,6 +17147,36 @@ msgstr "Todavía se está cargando el proyecto. La edición está en pausa hasta
 msgid "editor.sceneUpgradeNotice.objectsKept"
 msgstr "Algunos objetos no se pudieron actualizar. Están ocultos y se conservan en el archivo."
 
+# Source-Hash: a941b4a851c9f95d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Full plan, DXF"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.export.floorPlanDxf.full"
+msgstr "Plano completo, DXF"
+
+# Source-Hash: ffbdef5537edeccf
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "{count, plural, one {# image was} other {# images were}} left out of the DXF file."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.export.floorPlanDxf.skippedImages"
+msgstr "{count, plural, one {# imagen quedó} many {# imágenes quedaron} other {# imágenes quedaron}} fuera del archivo DXF."
+
+# Source-Hash: e8f19dc3fa28266e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Structure, DXF"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.export.floorPlanDxf.structure"
+msgstr "Estructura, DXF"
+
 # Source-Hash: b6e625780ac021d6
 # Review: required
 # AI-Provider: OpenAI
