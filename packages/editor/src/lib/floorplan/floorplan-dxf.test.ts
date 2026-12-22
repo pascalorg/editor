@@ -318,6 +318,22 @@ describe('openings', () => {
   })
 })
 
+test.each([
+  ['above', 1, [0, 0], [2, 1]],
+  ['below', 0, [0, -1], [2, 0]],
+])('measures a door swing by its arc, not its ends (%s)', (_side, sweep, min, max) => {
+  const d = `M 0 0 A 1 1 0 0 ${sweep} 2 0`
+  const groups = readGroups(
+    renderFloorplanGeometryToDxf([entry({ kind: 'path', d, stroke: '#000' })]).dxf,
+  )
+  const corner = (name: string) => {
+    const at = groups.findIndex(([, value]) => value === name)
+    return groups.slice(at + 1, at + 3).map(([, value]) => Number(value))
+  }
+  expect(corner('$EXTMIN')).toEqual(min)
+  expect(corner('$EXTMAX')).toEqual(max)
+})
+
 test('skips the white masks that only hide what lies below', () => {
   expect(render({ kind: 'rect', x: 0, y: 0, width: 1, height: 1, fill: '#fff' })).toEqual([])
 })

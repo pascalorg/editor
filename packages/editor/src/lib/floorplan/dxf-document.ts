@@ -259,6 +259,23 @@ function entityGroups(entity: DxfEntity, handle: string, owner: string): Group[]
   }
 }
 
+/** Where the arc between two vertices reaches furthest left, right, up and down. */
+function arcExtremes(from: DxfVertex, to: DxfVertex): DxfVertex[] {
+  const bulge = from.bulge ?? 0
+  if (bulge === 0) return []
+  const [dx, dy] = [to.x - from.x, to.y - from.y]
+  const offset = (1 - bulge * bulge) / (4 * bulge)
+  const center = { x: (from.x + to.x) / 2 - dy * offset, y: (from.y + to.y) / 2 + dx * offset }
+  const radius = Math.hypot(from.x - center.x, from.y - center.y)
+  return [
+    { x: center.x + radius, y: center.y },
+    { x: center.x - radius, y: center.y },
+    { x: center.x, y: center.y + radius },
+    { x: center.x, y: center.y - radius },
+    // A counter-clockwise arc lies to the right of its chord.
+  ].filter(({ x, y }) => (dx * (y - from.y) - dy * (x - from.x)) * bulge < 0)
+}
+
 function extents(entities: readonly DxfEntity[]): { min: DxfVertex; max: DxfVertex } {
   const min = { x: Infinity, y: Infinity }
   const max = { x: -Infinity, y: -Infinity }
@@ -269,10 +286,16 @@ function extents(entities: readonly DxfEntity[]): { min: DxfVertex; max: DxfVert
     max.y = Math.max(max.y, y + margin)
   }
   for (const entity of entities) {
-    if (entity.kind === 'circle') add(entity.center, entity.radius)
-    else
-      for (const vertex of entity.kind === 'line' ? [entity.start, entity.end] : entity.vertices)
-        add(vertex)
+    if (entity.kind === 'circle') {
+      add(entity.center, entity.radius)
+      continue
+    }
+    const vertices = entity.kind === 'line' ? [entity.start, entity.end] : entity.vertices
+    for (const [index, vertex] of vertices.entries()) {
+      add(vertex)
+      const next = vertices[index + 1] ?? vertices[0]!
+      for (const extreme of arcExtremes(vertex, next)) add(extreme)
+    }
   }
   return Number.isFinite(min.x) ? { min, max } : { min: { x: 0, y: 0 }, max: { x: 0, y: 0 } }
 }
