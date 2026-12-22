@@ -17147,6 +17147,36 @@ msgstr "プロジェクトを読み込み中です。完了するまで編集は
 msgid "editor.sceneUpgradeNotice.objectsKept"
 msgstr "一部のオブジェクトを更新できませんでした。非表示のままファイルに保持されています。"
 
+# Source-Hash: a941b4a851c9f95d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Full plan, DXF"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.export.floorPlanDxf.full"
+msgstr "平面図全体、DXF"
+
+# Source-Hash: ffbdef5537edeccf
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "{count, plural, one {# image was} other {# images were}} left out of the DXF file."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.export.floorPlanDxf.skippedImages"
+msgstr "{count, plural, other {#件の画像}}はDXFファイルに含まれていません。"
+
+# Source-Hash: e8f19dc3fa28266e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-6
+# English: "Structure, DXF"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.export.floorPlanDxf.structure"
+msgstr "構造のみ、DXF"
+
 # Source-Hash: b6e625780ac021d6
 # Review: required
 # AI-Provider: OpenAI
