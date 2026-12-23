@@ -14,6 +14,22 @@ describe('parseDimensionInput', () => {
     expect(parseDimensionInput(`12'-6 1/2"`)).toBeCloseTo((12 * 12 + 6.5) * 0.0254, 9)
   })
 
+  test.each([
+    [`13/16"`, 13 / 16],
+    ['11/16 in', 11 / 16],
+    [`12' 11/16"`, 144 + 11 / 16],
+    [`12'-11/16"`, 144 + 11 / 16],
+    [`12'11/16"`, 144 + 11 / 16],
+    [`12'-0 11/16"`, 144 + 11 / 16],
+    [`1/2"`, 1 / 2],
+    [`1 1/16"`, 1 + 1 / 16],
+    [`12' 1 1/16"`, 145 + 1 / 16],
+    [`6 13/16"`, 6 + 13 / 16],
+    [`12'-6 13/16`, 150 + 13 / 16],
+  ])('reads the fraction in %s whole', (raw, inches) => {
+    expect(parseDimensionInput(raw)).toBeCloseTo(inches * 0.0254, 9)
+  })
+
   test('metric suffixes', () => {
     expect(parseDimensionInput('3810mm')).toBeCloseTo(3.81, 9)
     expect(parseDimensionInput('3810 mm')).toBeCloseTo(3.81, 9)
@@ -36,6 +52,8 @@ describe('parseDimensionInput', () => {
     expect(parseDimensionInput('abc')).toBeNull()
     expect(parseDimensionInput('0')).toBeNull()
     expect(parseDimensionInput('-3m')).toBeNull()
+    expect(parseDimensionInput(`11/0"`)).toBeNull()
+    expect(parseDimensionInput(`6.11/16"`)).toBeNull()
   })
 })
 
