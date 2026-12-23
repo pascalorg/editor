@@ -86,3 +86,28 @@ describe('wall trim profiles', () => {
     expect(WALL_SURFACE_SLOT_DEFAULTS.bChairRail).toBe(WALL_CHAIR_RAIL_SLOT_DEFAULT)
   })
 })
+
+describe('wall children', () => {
+  test('accepts built-in children and plugin fixtures on a wall', () => {
+    const wall = WallNode.parse({
+      start: [0, 0],
+      end: [4, 0],
+      children: [
+        'item_chair',
+        'procedural-item_shelf',
+        'door_main',
+        'window_side',
+        'lean-to-extension_garden',
+        'bath-space-paper-holder_01',
+      ],
+    })
+    expect(wall.children).toEqual([
+      'item_chair',
+      'procedural-item_shelf',
+      'door_main',
+      'window_side',
+      'lean-to-extension_garden',
+      'bath-space-paper-holder_01',
+    ])
+  })
+})
