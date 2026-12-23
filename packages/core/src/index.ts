@@ -1012,18 +1012,27 @@ export { type TreeFacts, treeFacts } from './lib/tree-facts'
 export {
   defaultTreeSpread,
   resolveTreeParameters,
+  TREE_BARKS,
+  TREE_DEFAULT_BRANCH_DENSITY,
   TREE_FAR_MAX_TRIANGLES,
   TREE_FORMS,
   TREE_HABITS,
+  TREE_LEAF_SCALE,
   TREE_MAX_TRIANGLES,
+  TREE_SEASONS,
+  TREE_TRUNK_THICKNESS,
+  TREE_WEATHERS,
+  type TreeBark,
   type TreeBranch,
   type TreeEstimate,
   type TreeForm,
   type TreeInput,
   type TreeMesh,
   type TreeParameters,
+  type TreeSeason,
   type TreeShoot,
   type TreeSkeleton,
+  type TreeWeather,
 } from './lib/tree-form'
 export { resolveTreeGround } from './lib/tree-scene'
 export {

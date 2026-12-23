@@ -18,7 +18,21 @@ export const treeRenderDefinition: NodeRenderDefinition<typeof TreeNode> & { kin
   },
   capabilities: {
     exterior: true,
-    revealOnEdit: ['position', 'form', 'heightM', 'spreadM', 'foliage', 'density', 'seed'],
+    revealOnEdit: [
+      'position',
+      'form',
+      'heightM',
+      'spreadM',
+      'foliage',
+      'density',
+      'branchDensity',
+      'leafScale',
+      'trunkThickness',
+      'bark',
+      'season',
+      'weather',
+      'seed',
+    ],
     drawTool: true,
     movable: {
       axes: ['x', 'z'],
@@ -51,6 +65,6 @@ export const treeRenderDefinition: NodeRenderDefinition<typeof TreeNode> & { kin
   },
   mcp: {
     description:
-      'A procedural Site tree: form, height and crown spread in metres, foliage colour, density and seed. Position is Site XZ with stored Y=0; its base follows the ground.',
+      'A procedural Site tree: form, height and crown spread in metres, foliage colour, density, season, weather and seed. Position is Site XZ with stored Y=0; its base follows the ground.',
   },
 }

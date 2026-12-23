@@ -5411,6 +5411,14 @@ msgstr "支架样式"
 msgid "editor.inspector.field.branchAngle.v56zme"
 msgstr "分支角度"
 
+# Source-Hash: 4c894d728180523b
+# Review: required
+# English: "Branch density"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.branchDensity.118x2dt"
+msgstr "枝条密度"
+
 # Source-Hash: dec709f1f9c714ee
 # Review: required
 # AI-Provider: claude-code
@@ -6547,6 +6555,22 @@ msgstr "灯笼顶部比例"
 msgid "editor.inspector.field.leafColor.103kjmm"
 msgstr "叶色"
 
+# Source-Hash: dfbd1dc9b74e9139
+# Review: required
+# English: "Leaf density"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.leafDensity.1y0r4ht"
+msgstr "叶片密度"
+
+# Source-Hash: e336d4489a3450b5
+# Review: required
+# English: "Leaf scale"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.leafScale.1n5lc0f"
+msgstr "叶片缩放"
+
 # Source-Hash: 5a8eef541e013b50
 # Review: required
 # AI-Provider: anthropic
@@ -7455,6 +7479,16 @@ msgstr "比例"
 msgid "editor.inspector.field.seamDetail.197za48"
 msgstr "接缝细节"
 
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Season"
+# Source-Hash: ff74f2c8fc64aa3a
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.season.5t5ldk"
+msgstr "季节"
+
 # Source-Hash: c5defa463b46241a
 # Review: required
 # AI-Provider: anthropic
@@ -8001,6 +8035,22 @@ msgstr "过渡方式"
 msgid "editor.inspector.field.transitionWidth.rtgz3m"
 msgstr "过渡宽度"
 
+# Source-Hash: 1167fec594ed49e2
+# Review: required
+# English: "Trunk"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.trunk.10dj5lp"
+msgstr "树干"
+
+# Source-Hash: eac64c206a7c5f5e
+# Review: required
+# English: "Trunk thickness"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.trunkThickness.1u4kvbj"
+msgstr "树干粗细"
+
 # Source-Hash: 812d27902509339f
 # Review: required
 # AI-Provider: claude-code
@@ -8050,6 +8100,16 @@ msgstr "墙裙高度"
 #, fuzzy
 msgid "editor.inspector.field.wallThickness.17wn4iv"
 msgstr "墙厚"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Weather"
+# Source-Hash: a1100ef1041993bd
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.weather.sk09wz"
+msgstr "天气"
 
 # Source-Hash: ba6dea89d42791a8
 # Review: required
@@ -8685,6 +8745,16 @@ msgstr "重复"
 msgid "editor.inspector.group.return.1klrjrz"
 msgstr "回风"
 
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Season"
+# Source-Hash: ff74f2c8fc64aa3a
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.season.5t5ldk"
+msgstr "季节"
+
 # Source-Hash: 83909f82446ee9c3
 # Review: required
 # AI-Provider: claude-code
@@ -8844,6 +8914,16 @@ msgstr "树木"
 msgid "editor.inspector.group.type.1m2zofh"
 msgstr "类型"
 
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Weather"
+# Source-Hash: a1100ef1041993bd
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.weather.sk09wz"
+msgstr "天气"
+
 # Source-Hash: c8fd17853839516f
 # Review: required
 # AI-Provider: claude-code
@@ -8914,6 +8994,16 @@ msgstr "自动"
 msgid "editor.inspector.option.automatic.r122ro"
 msgstr "自动"
 
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Autumn"
+# Source-Hash: d181c54ad41c5858
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.autumn.3bhdtf"
+msgstr "秋季"
+
 # Source-Hash: 7ceade8f25b58fe9
 # Review: required
 # AI-Provider: claude-code
@@ -8953,6 +9043,14 @@ msgstr "腰线"
 #, fuzzy
 msgid "editor.inspector.option.basePlate.17fcg8k"
 msgstr "底板"
+
+# Source-Hash: 2e35df9f51f659f1
+# Review: required
+# English: "Birch"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.birch.1xutuyp"
+msgstr "白桦"
 
 # Source-Hash: 19ae2360207ecf5a
 # Review: required
@@ -9826,6 +9924,14 @@ msgstr "多干型"
 msgid "editor.inspector.option.none.deku7v"
 msgstr "无"
 
+# Source-Hash: 2622a785456608c0
+# Review: required
+# English: "Oak"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.oak.30bb4i"
+msgstr "橡树"
+
 # Source-Hash: 7b6e4a6b86ba5112
 # Review: required
 # AI-Provider: claude-code
@@ -9866,6 +9972,14 @@ msgstr "开放式架"
 msgid "editor.inspector.option.oval.1jiqzxx"
 msgstr "椭圆"
 
+# Source-Hash: 9c7957ed641f6c33
+# Review: required
+# English: "Pear"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.pear.f9cr65"
+msgstr "梨树"
+
 # Source-Hash: 9295ddc2805b21e2
 # Review: required
 # AI-Provider: claude-code
@@ -9875,6 +9989,14 @@ msgstr "椭圆"
 #, fuzzy
 msgid "editor.inspector.option.picket.zyeoy1"
 msgstr "尖桩"
+
+# Source-Hash: f651cd41557013b2
+# Review: required
+# English: "Pine"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.pine.yvrloj"
+msgstr "松树"
 
 # Source-Hash: 180ffb8b75c977aa
 # Review: required
@@ -9985,6 +10107,16 @@ msgstr "椽子"
 #, fuzzy
 msgid "editor.inspector.option.rail.39zqc9"
 msgstr "横杆"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Rain"
+# Source-Hash: 7ea787c8e68e6270
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.rain.2q0iyb"
+msgstr "雨"
 
 # Source-Hash: bd50bd18e682db41
 # Review: required
@@ -10257,6 +10389,16 @@ msgstr "坡度"
 msgid "editor.inspector.option.sloped.lo4sh0"
 msgstr "倾斜"
 
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Snow"
+# Source-Hash: be7a0942006e830c
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.snow.1auyaa"
+msgstr "雪"
+
 # Source-Hash: fa3774de133240ba
 # Review: required
 # AI-Provider: anthropic
@@ -10325,6 +10467,16 @@ msgstr "展开"
 #, fuzzy
 msgid "editor.inspector.option.spreading.is7i8y"
 msgstr "开展型"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Spring"
+# Source-Hash: 36a83e12c87eb96a
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.spring.1ng89l8"
+msgstr "春季"
 
 # Source-Hash: 39287346366fc206
 # Review: required
@@ -10449,6 +10601,16 @@ msgstr "直跑"
 #, fuzzy
 msgid "editor.inspector.option.strap.14q0ps9"
 msgstr "吊带"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Summer"
+# Source-Hash: 0ccbd59008f8e62c
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.summer.ikvmtw"
+msgstr "夏季"
 
 # Source-Hash: b45f382a67d6c0eb
 # Review: required
@@ -10627,6 +10789,24 @@ msgstr "风化"
 #, fuzzy
 msgid "editor.inspector.option.weeping.1kqivx8"
 msgstr "垂枝型"
+
+# Source-Hash: 1dc3d1c917a62f49
+# Review: required
+# English: "Willow"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.willow.13evnn"
+msgstr "柳树"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Winter"
+# Source-Hash: 9da21b5019bd861a
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.winter.2zyib0"
+msgstr "冬季"
 
 # Source-Hash: 00249876bb37079f
 # Review: required
