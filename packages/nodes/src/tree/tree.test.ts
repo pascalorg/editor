@@ -30,7 +30,7 @@ import { buildTreeFloorplan } from './floorplan'
 import { buildTreeFarGeometry, buildTreeGeometry } from './geometry'
 import { treeParametrics } from './parametrics'
 import { placeTree } from './placement'
-import { seasonFoliage } from './season'
+import { seasonFoliage, treeFoliage } from './season'
 
 const treesOnChangedGround = (nodes: Record<string, AnyNode>, previous: Map<string, unknown[]>) =>
   siteKindsOnChangedGround(nodes, previous, 'tree', SITE_GROUND_DEPENDENCY_TYPES)
@@ -475,4 +475,43 @@ test('a season turns the leaves and keeps the wood', () => {
   expect(warmth(tree('round', 'autumn').near)).toBeGreaterThan(warmth(summer.near) * 2)
   // Needles stay all winter.
   expect(cards(tree('conifer', 'winter').near)).toBe(cards(tree('conifer', 'summer').near))
+})
+
+test('switching between broadleaf and conifer moves the season colour, not a picked one', () => {
+  const autumn = tree({ season: 'autumn', foliage: seasonFoliage('round', 'autumn') })
+  const conifer = { ...autumn, form: 'conifer' as const }
+  expect(treeParametrics.derive?.(conifer, { form: 'conifer' }, autumn)).toEqual({
+    foliage: seasonFoliage('conifer', 'autumn'),
+  })
+  const spreading = { ...autumn, form: 'spreading' as const }
+  expect(treeParametrics.derive?.(spreading, { form: 'spreading' }, autumn)).toEqual({})
+  const picked = { ...autumn, foliage: '#654321' }
+  expect(
+    treeParametrics.derive?.({ ...picked, form: 'conifer' }, { form: 'conifer' }, picked),
+  ).toEqual({})
+})
+
+test('a season set outside the inspector colours a tree left in the default green', () => {
+  const autumn = tree({ season: 'autumn' })
+  expect(treeFoliage(autumn)).toBe(seasonFoliage('round', 'autumn'))
+  expect(treeFoliage({ ...autumn, foliage: '#654321' })).toBe('#654321')
+  const leaves = (input: Parameters<typeof buildTree>[0]) => buildTree(input).near.color
+  expect(leaves(autumn)).toEqual(leaves({ ...autumn, foliage: seasonFoliage('round', 'autumn') }))
+})
+
+test('no conifer bough collapses at any branch density', () => {
+  for (let seed = 1; seed <= 12; seed++)
+    for (let step = 0; step <= 20; step++) {
+      const input = resolveTreeParameters(tree({ form: 'conifer', seed, branchDensity: step / 20 }))
+      for (const bough of treeSkeleton(input).scaffolds) {
+        const [a, b] = [bough.points[0]!, bough.points.at(-1)!]
+        expect(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])).toBeGreaterThan(0.01)
+      }
+    }
+})
+
+test('leaf scale leaves the wood of a bare tree alone', () => {
+  const bare = (leafScale: number) =>
+    buildTree(tree({ heightM: 6, density: 0, leafScale })).near.position
+  expect(bare(0.25)).toEqual(bare(3))
 })

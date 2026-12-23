@@ -286,9 +286,12 @@ function growStem(tree: TreeSkeleton, input: TreeParameters, stem: number, stems
         tier++
         whorlStart = i
         whorlEnd = tier % 2 === 0 ? i + 3 + Math.floor(random() * 5) : (tier + 1) * 5
+        // The last whorl takes every bough left, or one more would start above the leader.
+        if (tier === pineTiers - 1) whorlEnd = Math.max(whorlEnd, scaffolds)
         whorlHeight = (tier + 0.12 + random() * 0.68) / pineTiers
       }
-      const t = Math.min(1, whorlHeight + (random() - 0.5) * 0.045)
+      // Stop short of the very top, where a bough would have no length.
+      const t = Math.min(0.98, whorlHeight + (random() - 0.5) * 0.045)
       const turn =
         rotation + tier * 0.381966 + (i - whorlStart + random() * 0.56) / (whorlEnd - whorlStart)
       const [dx, dz] = treeCircle(turn)

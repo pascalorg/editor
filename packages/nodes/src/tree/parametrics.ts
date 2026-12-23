@@ -11,18 +11,28 @@ import {
   type TreeNode,
   useScene,
 } from '@pascal-app/core'
-import { seasonFoliage } from './season'
+import { seasonFoliage, treeFoliage } from './season'
 import { TreeSpreadControl } from './spread-control'
 
 // The auto-inspector translates definition labels and options at display time.
 export const treeParametrics: ParametricDescriptor<TreeNode> = {
   // Picking a season also sets the foliage to that season's colour, so the colour picker
-  // always shows what the leaves are drawn in and tunes them from there.
+  // always shows what the leaves are drawn in and tunes them from there. Switching between
+  // broadleaf and conifer does the same, unless the owner picked a colour of their own.
   derive: (next, patch, previous) => {
-    if (!('season' in patch)) return {}
+    if ('foliage' in patch) return {}
     const { form, season } = resolveTreeParameters(next)
-    if (previous && resolveTreeParameters(previous).season === season) return {}
-    return { foliage: seasonFoliage(form, season) }
+    const before = previous && resolveTreeParameters(previous)
+    if ('season' in patch && before?.season !== season)
+      return { foliage: seasonFoliage(form, season) }
+    if (
+      'form' in patch &&
+      before &&
+      (before.form === 'conifer') !== (form === 'conifer') &&
+      treeFoliage(before).toLowerCase() === seasonFoliage(before.form, before.season)
+    )
+      return { foliage: seasonFoliage(form, season) }
+    return {}
   },
   groups: [
     {

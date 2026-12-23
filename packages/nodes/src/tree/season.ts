@@ -31,6 +31,18 @@ export function seasonFoliage(
   return SEASON_FOLIAGE[form === 'conifer' ? 'conifer' : 'broadleaf'][season]
 }
 
+/**
+ * The colour a tree's leaves are drawn around. A tree still in the default summer green follows
+ * its season, so one given a season outside the inspector turns too; any other colour is kept.
+ */
+export function treeFoliage(
+  input: Pick<TreeParameters, 'form' | 'foliage'> & { season?: TreeParameters['season'] },
+): string {
+  return input.foliage.toLowerCase() === SEASON_FOLIAGE.broadleaf.summer
+    ? seasonFoliage(input.form, input.season ?? 'summer')
+    : input.foliage
+}
+
 const SUMMER_GREEN = linearColor(SEASON_FOLIAGE.broadleaf.summer)
 
 const blend = (a: Rgb, b: Rgb, t: number): Rgb => [
@@ -50,7 +62,7 @@ export function seasonalPalette(
   input: Pick<TreeParameters, 'form' | 'season' | 'foliage' | 'seed'>,
   shootSeed: number,
 ): FoliagePalette {
-  const own = linearColor(input.foliage)
+  const own = linearColor(treeFoliage(input))
   const draw = hash3(shootSeed, 41, 17, 5)
   if (input.form === 'conifer') {
     // New growth lightens the tips of some shoots in spring.

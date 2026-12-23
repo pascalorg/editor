@@ -415,8 +415,9 @@ export function treeAtlasUV(bark: Float32Array, sprigs: Uint8Array, corners: 3 |
     const at = bark.length + i * 2 * corners
     for (let k = 0; k < corners; k++) {
       const u = corners === 3 && k === 2 ? 0.5 : k === 1 || k === 2 ? 1 : 0
-      uv[at + k * 2] = (col + u) / 4
-      uv[at + k * 2 + 1] = (row + (k > 1 ? 1 : 0)) / 4
+      // Inset like the bark: needle photos fill their tile, and filtering would mix in the next.
+      uv[at + k * 2] = (col + (2 + (TILE - 4) * u) / TILE) / 4
+      uv[at + k * 2 + 1] = (row + (2 + (TILE - 4) * (k > 1 ? 1 : 0)) / TILE) / 4
     }
   }
   return uv

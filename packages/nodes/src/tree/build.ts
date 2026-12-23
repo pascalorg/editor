@@ -54,11 +54,12 @@ function crownScale(tree: TreeSkeleton, input: TreeParameters, requestedSpread: 
       reaches.push(Math.sqrt(point[0] * point[0] + point[2] * point[2]))
       top = Math.max(top, point[1])
     }
-  // Sprig cards are drawn this long times the leaf scale, so the margin follows it.
+  // Sprig cards are drawn this long times the leaf scale, so the margin follows it. A bare
+  // tree draws none, so its wood stays put whatever the leaf scale.
   const length =
     (input.form === 'conifer'
       ? treeSprigLength(input)
-      : 0.044 * input.heightM + 0.018 * input.spreadM) * input.leafScale
+      : 0.044 * input.heightM + 0.018 * input.spreadM) * (input.density > 0 ? input.leafScale : 1)
   // A single unusually long twig should not shrink the rest of the crown.
   reaches.sort((a, b) => a - b)
   const outer = reaches[Math.floor(0.92 * (reaches.length - 1))] as number

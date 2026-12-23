@@ -62,7 +62,9 @@ test('settled trees draw in one batch, a hovered tree draws itself and a capture
 test('deleting batched trees lets go of their meshes without a capture or an unmount', () => {
   const camera = new PerspectiveCamera(50, 16 / 9, 0.1, 1000)
   const unplant = (id: string) => {
-    sceneRegistry.nodes.get(id)!.removeFromParent()
+    const root = sceneRegistry.nodes.get(id)!
+    disposeTreeResources(root)
+    root.removeFromParent()
     sceneRegistry.nodes.delete(id)
     sceneRegistry.byType.tree!.delete(id)
   }

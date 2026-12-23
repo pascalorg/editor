@@ -5,14 +5,16 @@ import {
   resolveTreeParameters,
   type TreeNode,
 } from '@pascal-app/core'
+import { treeFoliage } from './season'
 
 /** Site XZ metres, in the planting bed's line style. */
 export function buildTreeFloorplan(node: TreeNode, ctx: GeometryContext): FloorplanGeometry {
-  const { spreadM } = resolveTreeParameters(node)
+  const parameters = resolveTreeParameters(node)
+  const { spreadM } = parameters
   const view = ctx.viewState
   const marked = view?.selected || view?.highlighted
   const stroke = marked ? (view?.palette?.selectedStroke ?? '#0ea5e9') : '#526443'
-  const fill = marked ? (view?.palette?.selectedFill ?? '#dbeafe') : node.foliage
+  const fill = marked ? (view?.palette?.selectedFill ?? '#dbeafe') : treeFoliage(parameters)
   const [x, , z] = node.position
   return {
     kind: 'group',
