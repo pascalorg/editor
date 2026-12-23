@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import { PlantingNode, PlantingSpecies } from '@pascal-app/core'
 import type { Mesh } from 'three'
+import * as meshes from './bed-meshes'
 import { buildPlantingGeometry } from './geometry'
 import * as material from './material'
 
@@ -59,6 +60,32 @@ test('the summer it stands in is the whole of it, snow and thinned grass include
           .sort((a, b) => a - b)
       expect(drawn(group)).toEqual(drawn(summer))
     }
+})
+
+test('summer gets a mesh of its own where the season had too few', () => {
+  const chunksOf = meshes.bedPlants
+  const spied = spyOn(meshes, 'bedPlants').mockImplementation((plan) => {
+    const chunks = chunksOf(plan)
+    if (plan.input.node.season === 'summer') return chunks
+    // The season draws from its own atlas alone.
+    return chunks.map((chunk) => ({ ...chunk, index: [], snow: undefined }))
+  })
+  try {
+    const [group, summer] = [bed('autumn'), bed('summer')]
+    // As the renderer marks what a builder returned.
+    for (const mesh of group.children) mesh.userData.marked = true
+    settle('plants', 'ready')
+    settle('seasons', 'failed')
+    const drawn = (of: typeof group) =>
+      ['planting-plants', 'planting-season', 'planting-snow', 'planting-summer']
+        .flatMap((name) => looks(of, name))
+        .sort((a, b) => a - b)
+    expect(drawn(summer).length).toBeGreaterThan(1)
+    expect(drawn(group)).toEqual(drawn(summer))
+    expect(group.children.every((mesh) => mesh.userData.marked)).toBe(true)
+  } finally {
+    spied.mockRestore()
+  }
 })
 
 for (const first of ['seasons', 'plants'] as const)

@@ -7,6 +7,7 @@ import {
   Group,
   type Material,
   Mesh,
+  type Object3D,
   type Scene,
 } from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
@@ -44,7 +45,7 @@ function bufferGeometry(data: PlantWriter): BufferGeometry {
   return geometry
 }
 
-function add(group: Group, name: string, geometry: BufferGeometry, material: Material) {
+function add(group: Object3D, name: string, geometry: BufferGeometry, material: Material) {
   const mesh = new Mesh(geometry, material)
   mesh.name = name
   mesh.castShadow = true
@@ -170,9 +171,10 @@ export function buildPlantingGeometry(
     let ready = false
     /** Without its season's sprigs a bed stands in summer, whose sprigs are all in the main atlas. */
     const fallBackToSummer = () => {
-      if (plainer) return
-      const summer = bedPlants(planPlanting({ ...node, season: 'summer' }, ground, accept))
       const mounted = [...plants, ...seasonal, ...snow]
+      const home = mounted[0]?.parent
+      if (plainer || !home) return
+      const summer = bedPlants(planPlanting({ ...node, season: 'summer' }, ground, accept))
       plants.length = seasonal.length = snow.length = 0
       for (const mesh of mounted) mesh.visible = false
       for (const [index, chunk] of chunks.entries()) {
@@ -182,9 +184,13 @@ export function buildPlantingGeometry(
           (mesh) => mesh !== undefined,
         )
         const redraw = (into: Mesh[], own: Mesh | undefined, next: PlantWriter, look: Material) => {
-          const mesh = own && free.includes(own) ? own : free[0]
-          if (!mesh) return
-          free.splice(free.indexOf(mesh), 1)
+          let mesh = own && free.includes(own) ? own : free[0]
+          if (mesh) free.splice(free.indexOf(mesh), 1)
+          else {
+            // One more beside the others, marked as they are, so whoever clears them clears it.
+            mesh = add(home, `planting-summer-${index}`, new BufferGeometry(), look)
+            Object.assign(mesh.userData, mounted[0]?.userData)
+          }
           undress.get(mesh)?.()
           undress.delete(mesh)
           for (const twin of [...mesh.children]) mesh.remove(twin)
