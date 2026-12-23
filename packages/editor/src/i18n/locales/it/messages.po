@@ -5244,6 +5244,16 @@ msgstr "Larghezza trave"
 msgid "editor.inspector.field.bladeWidth.6rnj1x"
 msgstr "Larghezza dei fili d'erba"
 
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Body color"
+# Source-Hash: 5da90f2a320726e2
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.bodyColor.xgrum"
+msgstr "Colore del corpo"
+
 # Review: required
 # AI-Provider: claude-code
 # Source-Hash: 16c3f6ea49c3a1d5
@@ -5449,6 +5459,17 @@ msgstr "Larghezza collare"
 #, fuzzy
 msgid "editor.inspector.field.color.1rqg6wo"
 msgstr "Colore"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: cf32bcb700661334
+# Review: required
+# English: "Color variation"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.colorVariation.1xxsf7x"
+msgstr "Variazione di colore"
 
 # Source-Hash: 30edd1c180aac9b4
 # Review: required
@@ -5856,6 +5877,28 @@ msgstr "Rientro bordo"
 #, fuzzy
 msgid "editor.inspector.field.edging.azwyfj"
 msgstr "Bordura"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 0293bfafd42064c6
+# Review: required
+# English: "Edging offset"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.edgingOffset.gnz33m"
+msgstr "Distanza della bordura"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 14e62ca99aba2a84
+# Review: required
+# English: "Edging width"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.edgingWidth.blwqvb"
+msgstr "Larghezza della bordura"
 
 # Source-Hash: 8a3bc5111b9e97f4
 # Review: required
@@ -6425,6 +6468,26 @@ msgstr "Scala superiore lanterna"
 msgid "editor.inspector.field.leafColor.103kjmm"
 msgstr "Colore delle foglie"
 
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Leaf density"
+# Source-Hash: dfbd1dc9b74e9139
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.leafDensity.1y0r4ht"
+msgstr "Densità delle foglie"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Leaf lean"
+# Source-Hash: 3ae036ce1aac5f30
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.leafLean.lj4v03"
+msgstr "Portamento delle foglie"
+
 # Source-Hash: 5a8eef541e013b50
 # Review: required
 # AI-Provider: claude-code
@@ -6434,6 +6497,26 @@ msgstr "Colore delle foglie"
 #, fuzzy
 msgid "editor.inspector.field.leafSize.nq3bxi"
 msgstr "Dimensione delle foglie"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Leaf tilt"
+# Source-Hash: 9b033c892bdea8d6
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.leafTilt.1paj8vs"
+msgstr "Inclinazione delle foglie"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Leaf wander"
+# Source-Hash: cb22ec8f3ab30f3d
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.leafWander.1h9w3a2"
+msgstr "Dispersione delle foglie"
 
 # Source-Hash: 17f854a76ebc033a
 # Review: required
@@ -7328,6 +7411,16 @@ msgstr "Proporzione"
 msgid "editor.inspector.field.seamDetail.197za48"
 msgstr "Dettaglio giunto"
 
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Season"
+# Source-Hash: ff74f2c8fc64aa3a
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.season.5t5ldk"
+msgstr "Stagione"
+
 # Source-Hash: c5defa463b46241a
 # Review: required
 # AI-Provider: claude-code
@@ -7555,6 +7648,16 @@ msgstr "Direzione scorrimento"
 msgid "editor.inspector.field.span.1bmmuw1"
 msgstr "Campata"
 
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Species"
+# Source-Hash: 155c313d644b5d3f
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.species.1j6krvd"
+msgstr "Specie"
+
 # Source-Hash: 3b006be0b1f0493f
 # Review: required
 # AI-Provider: claude-code
@@ -7624,6 +7727,17 @@ msgstr "Palo iniziale"
 #, fuzzy
 msgid "editor.inspector.field.stepCount.nzorrw"
 msgstr "Numero gradini"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 7a2527d94c30f5f2
+# Review: required
+# English: "Stilts"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.stilts.1nk2ya6"
+msgstr "Su fusti"
 
 # Source-Hash: cadbb9cadd6a5e6f
 # Review: required
@@ -7872,6 +7986,28 @@ msgstr "Modalità transizione"
 msgid "editor.inspector.field.transitionWidth.rtgz3m"
 msgstr "Larghezza transizione"
 
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 3d1e893e9fa54075
+# Review: required
+# English: "Trunk height"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.trunkHeight.gymj88"
+msgstr "Altezza del fusto"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: a7a1667c440ce639
+# Review: required
+# English: "Trunk spacing"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.trunkSpacing.i62olg"
+msgstr "Distanza tra i fusti"
+
 # Source-Hash: 812d27902509339f
 # Review: required
 # AI-Provider: claude-code
@@ -7921,6 +8057,16 @@ msgstr "Altezza zoccolo"
 #, fuzzy
 msgid "editor.inspector.field.wallThickness.17wn4iv"
 msgstr "Spessore muro"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Weather"
+# Source-Hash: a1100ef1041993bd
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.weather.sk09wz"
+msgstr "Meteo"
 
 # Source-Hash: ba6dea89d42791a8
 # Review: required
@@ -8180,6 +8326,17 @@ msgstr "Tetto dell'abbaino"
 #, fuzzy
 msgid "editor.inspector.group.drainage.7easy0"
 msgstr "Drenaggio"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 50d824d68d4d35f6
+# Review: required
+# English: "Edging"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.edging.azwyfj"
+msgstr "Bordura"
 
 # Source-Hash: 8a3bc5111b9e97f4
 # Review: required
@@ -8552,6 +8709,16 @@ msgstr "Ripetizione"
 msgid "editor.inspector.group.return.1klrjrz"
 msgstr "Ritorno"
 
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Season"
+# Source-Hash: ff74f2c8fc64aa3a
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.season.5t5ldk"
+msgstr "Stagione"
+
 # Source-Hash: 83909f82446ee9c3
 # Review: required
 # AI-Provider: claude-code
@@ -8601,6 +8768,17 @@ msgstr "Spalla"
 #, fuzzy
 msgid "editor.inspector.group.size.1a4x3zw"
 msgstr "Dimensione"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 7a2527d94c30f5f2
+# Review: required
+# English: "Stilts"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.stilts.1nk2ya6"
+msgstr "Su fusti"
 
 # Source-Hash: 44c6466e6907a0b4
 # Review: required
@@ -8712,6 +8890,16 @@ msgstr "Albero"
 msgid "editor.inspector.group.type.1m2zofh"
 msgstr "Tipo"
 
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Weather"
+# Source-Hash: a1100ef1041993bd
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.weather.sk09wz"
+msgstr "Meteo"
+
 # Source-Hash: c8fd17853839516f
 # Review: required
 # AI-Provider: claude-code
@@ -8781,6 +8969,16 @@ msgstr "Auto"
 #, fuzzy
 msgid "editor.inspector.option.automatic.r122ro"
 msgstr "Automatico"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Autumn"
+# Source-Hash: d181c54ad41c5858
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.autumn.3bhdtf"
+msgstr "Autunno"
 
 # Source-Hash: 7ceade8f25b58fe9
 # Review: required
@@ -8891,6 +9089,17 @@ msgstr "Scatola"
 #, fuzzy
 msgid "editor.inspector.option.break.17spnvc"
 msgstr "Interruzione"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: abff67400a76e5eb
+# Review: required
+# English: "Brick"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.brick.1ptrcsa"
+msgstr "Mattone"
 
 # Source-Hash: 0d5a25303d3d8058
 # Review: required
@@ -9391,6 +9600,17 @@ msgstr "Globo"
 msgid "editor.inspector.option.granite.18t7615"
 msgstr "Granito"
 
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 6396e022b98f4262
+# Review: required
+# English: "Gravel"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.gravel.1x2nuai"
+msgstr "Ghiaia"
+
 # Source-Hash: 398af4f45ba60c85
 # Review: required
 # AI-Provider: claude-code
@@ -9851,6 +10071,16 @@ msgstr "Puntoni"
 msgid "editor.inspector.option.rail.39zqc9"
 msgstr "Traverso"
 
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Rain"
+# Source-Hash: 7ea787c8e68e6270
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.rain.2q0iyb"
+msgstr "Pioggia"
+
 # Source-Hash: bd50bd18e682db41
 # Review: required
 # AI-Provider: claude-code
@@ -10120,6 +10350,16 @@ msgstr "Pendenza"
 msgid "editor.inspector.option.sloped.lo4sh0"
 msgstr "Inclinato"
 
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Snow"
+# Source-Hash: be7a0942006e830c
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.snow.1auyaa"
+msgstr "Neve"
+
 # Source-Hash: fa3774de133240ba
 # Review: required
 # AI-Provider: claude-code
@@ -10189,6 +10429,16 @@ msgstr "Diffuso"
 #, fuzzy
 msgid "editor.inspector.option.spreading.is7i8y"
 msgstr "Espansa"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Spring"
+# Source-Hash: 36a83e12c87eb96a
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.spring.1ng89l8"
+msgstr "Primavera"
 
 # Source-Hash: 39287346366fc206
 # Review: required
@@ -10309,6 +10559,16 @@ msgstr "Dritta"
 #, fuzzy
 msgid "editor.inspector.option.strap.14q0ps9"
 msgstr "Staffa"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Summer"
+# Source-Hash: 0ccbd59008f8e62c
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.summer.ikvmtw"
+msgstr "Estate"
 
 # Source-Hash: b45f382a67d6c0eb
 # Review: required
@@ -10489,6 +10749,16 @@ msgstr "Erosa"
 #, fuzzy
 msgid "editor.inspector.option.weeping.1kqivx8"
 msgstr "Piangente"
+
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Winter"
+# Source-Hash: 9da21b5019bd861a
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.winter.2zyib0"
+msgstr "Inverno"
 
 # Source-Hash: 00249876bb37079f
 # Review: required
@@ -29812,6 +30082,105 @@ msgstr "Una siepe piantata lungo una linea, appena potata o lasciata crescere."
 #, fuzzy
 msgid "node.hedge.label"
 msgstr "Siepe"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: bb91cc025d16f90d
+# Review: required
+# English: "Beech"
+#: packages/nodes/src/hedge/parametrics.ts
+#, fuzzy
+msgid "node.hedge.species.beech"
+msgstr "Faggio"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: f10db6c75370934c
+# Review: required
+# English: "Boxwood"
+#: packages/nodes/src/hedge/parametrics.ts
+#, fuzzy
+msgid "node.hedge.species.boxwood"
+msgstr "Bosso"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 10136f785292f495
+# Review: required
+# English: "Copper beech"
+#: packages/nodes/src/hedge/parametrics.ts
+#, fuzzy
+msgid "node.hedge.species.copperBeech"
+msgstr "Faggio rosso"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 4ca0e0e73229540c
+# Review: required
+# English: "Default"
+#: packages/nodes/src/hedge/parametrics.ts
+#, fuzzy
+msgid "node.hedge.species.default"
+msgstr "Predefinita"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 585aac0455083685
+# Review: required
+# English: "Hornbeam"
+#: packages/nodes/src/hedge/parametrics.ts
+#, fuzzy
+msgid "node.hedge.species.hornbeam"
+msgstr "Carpino"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 09ce0a3170260429
+# Review: required
+# English: "Laurel"
+#: packages/nodes/src/hedge/parametrics.ts
+#, fuzzy
+msgid "node.hedge.species.laurel"
+msgstr "Lauro"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 0966e8df05389a96
+# Review: required
+# English: "Leylandii"
+#: packages/nodes/src/hedge/parametrics.ts
+#, fuzzy
+msgid "node.hedge.species.leylandii"
+msgstr "Leylandii"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: c05f49bfc4a36a7a
+# Review: required
+# English: "Privet"
+#: packages/nodes/src/hedge/parametrics.ts
+#, fuzzy
+msgid "node.hedge.species.privet"
+msgstr "Ligustro"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: cd4a9e83bcb62c0c
+# Review: required
+# English: "Yew"
+#: packages/nodes/src/hedge/parametrics.ts
+#, fuzzy
+msgid "node.hedge.species.yew"
+msgstr "Tasso"
 
 # Source-Hash: 387082cd5f118bed
 # Review: required

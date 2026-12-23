@@ -56,7 +56,7 @@ export const lawnRenderDefinition: NodeRenderDefinition<typeof LawnNode> & { kin
     surfaces: { hosting: false },
   },
   geometry: buildLawnGeometry,
-  geometryKey: lawnGeometryKey,
+  geometryKey: (node) => lawnGeometryKey(node),
   bake: 'replace',
   bakeGeometry: buildLawnBakeGeometry,
   bakeReplaceRenderer: { module: () => import('./static-renderer') },

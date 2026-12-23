@@ -2183,6 +2183,10 @@ msgid "editor.inspector.field.bladeWidth.6rnj1x"
 msgstr "Blade width"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.bodyColor.xgrum"
+msgstr "Body color"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.bodyHollowDepth.1tds9i1"
 msgstr "Body hollow depth"
 
@@ -2265,6 +2269,10 @@ msgstr "Collar width"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.color.1rqg6wo"
 msgstr "Color"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.colorVariation.1xxsf7x"
+msgstr "Color variation"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.columns.1sy73ks"
@@ -2429,6 +2437,14 @@ msgstr "Edge inset"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.edging.azwyfj"
 msgstr "Edging"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.edgingOffset.gnz33m"
+msgstr "Edging offset"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.edgingWidth.blwqvb"
+msgstr "Edging width"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.elevation.4jbp44"
@@ -2659,8 +2675,24 @@ msgid "editor.inspector.field.leafColor.103kjmm"
 msgstr "Leaf color"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.leafDensity.1y0r4ht"
+msgstr "Leaf density"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.leafLean.lj4v03"
+msgstr "Leaf lean"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.leafSize.nq3bxi"
 msgstr "Leaf size"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.leafTilt.1paj8vs"
+msgstr "Leaf tilt"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.leafWander.1h9w3a2"
+msgstr "Leaf wander"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.ledgerDepth.7av8k9"
@@ -3023,6 +3055,10 @@ msgid "editor.inspector.field.seamDetail.197za48"
 msgstr "Seam detail"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.season.5t5ldk"
+msgstr "Season"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.seed.1lu3q30"
 msgstr "Seed"
 
@@ -3115,6 +3151,10 @@ msgid "editor.inspector.field.span.1bmmuw1"
 msgstr "Span"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.species.1j6krvd"
+msgstr "Species"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.speed.2w2xwg"
 msgstr "Speed"
 
@@ -3141,6 +3181,10 @@ msgstr "Start post"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.stepCount.nzorrw"
 msgstr "Step count"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.stilts.1nk2ya6"
+msgstr "Stilts"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.strapSpacing.1cyt3dc"
@@ -3243,6 +3287,14 @@ msgid "editor.inspector.field.transitionWidth.rtgz3m"
 msgstr "Transition width"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.trunkHeight.gymj88"
+msgstr "Trunk height"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.trunkSpacing.i62olg"
+msgstr "Trunk spacing"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.vaneCount.55vtye"
 msgstr "Vane count"
 
@@ -3261,6 +3313,10 @@ msgstr "Wall skirt height"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.wallThickness.17wn4iv"
 msgstr "Wall thickness"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.weather.sk09wz"
+msgstr "Weather"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.weathering.xdn5ut"
@@ -3365,6 +3421,10 @@ msgstr "Dormer roof"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.drainage.7easy0"
 msgstr "Drainage"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.edging.azwyfj"
+msgstr "Edging"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.elevation.4jbp44"
@@ -3519,6 +3579,10 @@ msgid "editor.inspector.group.return.1klrjrz"
 msgstr "Return"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.season.5t5ldk"
+msgstr "Season"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.settings.ktdb8o"
 msgstr "Settings"
 
@@ -3537,6 +3601,10 @@ msgstr "Shoulder"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.size.1a4x3zw"
 msgstr "Size"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.stilts.1nk2ya6"
+msgstr "Stilts"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.stone.uh2n4q"
@@ -3583,6 +3651,10 @@ msgid "editor.inspector.group.type.1m2zofh"
 msgstr "Type"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.weather.sk09wz"
+msgstr "Weather"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.abs.132mz8b"
 msgstr "Abs"
 
@@ -3609,6 +3681,10 @@ msgstr "Auto"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.automatic.r122ro"
 msgstr "Automatic"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.autumn.3bhdtf"
+msgstr "Autumn"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.back.1hzmxtu"
@@ -3653,6 +3729,10 @@ msgstr "Box"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.break.17spnvc"
 msgstr "Break"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.brick.1ptrcsa"
+msgstr "Brick"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.butterfly.pvv0g4"
@@ -3855,6 +3935,10 @@ msgid "editor.inspector.option.granite.18t7615"
 msgstr "Granite"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.gravel.1x2nuai"
+msgstr "Gravel"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.grounded.jwoq73"
 msgstr "Grounded"
 
@@ -4039,6 +4123,10 @@ msgid "editor.inspector.option.rail.39zqc9"
 msgstr "Rail"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.rain.2q0iyb"
+msgstr "Rain"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.raised.4kyx9h"
 msgstr "Raised"
 
@@ -4147,6 +4235,10 @@ msgid "editor.inspector.option.sloped.lo4sh0"
 msgstr "Sloped"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.snow.1auyaa"
+msgstr "Snow"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.soil.12gbeoy"
 msgstr "Soil"
 
@@ -4173,6 +4265,10 @@ msgstr "Spread"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.spreading.is7i8y"
 msgstr "Spreading"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.spring.1ng89l8"
+msgstr "Spring"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.square.1xl1lk6"
@@ -4221,6 +4317,10 @@ msgstr "Straight"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.strap.14q0ps9"
 msgstr "Strap"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.summer.ikvmtw"
+msgstr "Summer"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.supply.1oy2zwu"
@@ -4293,6 +4393,10 @@ msgstr "Weathered"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.weeping.1kqivx8"
 msgstr "Weeping"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.winter.2zyib0"
+msgstr "Winter"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.wye.14vupc8"
@@ -12161,6 +12265,42 @@ msgstr "A planted hedge along a line, freshly clipped or left to grow."
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.hedge.label"
 msgstr "Hedge"
+
+#: packages/nodes/src/hedge/parametrics.ts
+msgid "node.hedge.species.beech"
+msgstr "Beech"
+
+#: packages/nodes/src/hedge/parametrics.ts
+msgid "node.hedge.species.boxwood"
+msgstr "Boxwood"
+
+#: packages/nodes/src/hedge/parametrics.ts
+msgid "node.hedge.species.copperBeech"
+msgstr "Copper beech"
+
+#: packages/nodes/src/hedge/parametrics.ts
+msgid "node.hedge.species.default"
+msgstr "Default"
+
+#: packages/nodes/src/hedge/parametrics.ts
+msgid "node.hedge.species.hornbeam"
+msgstr "Hornbeam"
+
+#: packages/nodes/src/hedge/parametrics.ts
+msgid "node.hedge.species.laurel"
+msgstr "Laurel"
+
+#: packages/nodes/src/hedge/parametrics.ts
+msgid "node.hedge.species.leylandii"
+msgstr "Leylandii"
+
+#: packages/nodes/src/hedge/parametrics.ts
+msgid "node.hedge.species.privet"
+msgstr "Privet"
+
+#: packages/nodes/src/hedge/parametrics.ts
+msgid "node.hedge.species.yew"
+msgstr "Yew"
 
 #: packages/nodes/src/ceiling/panel.tsx
 #: packages/nodes/src/slab/panel.tsx

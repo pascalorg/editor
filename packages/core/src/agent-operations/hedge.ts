@@ -7,7 +7,7 @@ import { classifyEdges, outwardNormal, resolveFrontEdge } from '../lib/setback-e
 import { levelLocalToWorldXZ } from '../lib/terrain-support-query'
 import { queryNodes } from '../runtime/node-queries'
 import { type AnyNode, type BuildingNode, HedgeNode, type SiteNode } from '../schema'
-import { HEDGE_LIMITS } from '../schema/nodes/hedge-limits'
+import { HEDGE_LIMITS, HEDGE_SPECIES, hedgeSeasonLeafColor } from '../schema/nodes/hedge-limits'
 import type { AgentOperation, SceneNodes } from './types'
 
 const inputSchema = z.strictObject(addHedgeTool.input)
@@ -183,19 +183,52 @@ function placeGaps(
   })
 }
 
-function fields(input: Input, line: { points: Point[]; closed: boolean } | null) {
+function fields(
+  input: Input,
+  line: { points: Point[]; closed: boolean } | null,
+  previous: Pick<HedgeNode, 'season'> | null | undefined,
+) {
   return {
     ...(line ? { path: line.points } : {}),
     ...(line?.closed || input.closed !== undefined
       ? { closed: line?.closed || (input.closed ?? false) }
       : {}),
     ...(input.name === undefined ? {} : { name: input.name }),
+    ...(input.species === undefined
+      ? {}
+      : {
+          // Another plant points its leaves its own way: the last one's direction goes with it.
+          leafTilt: undefined,
+          leafLean: undefined,
+          leafWander: undefined,
+          ...(input.species === 'default'
+            ? { species: input.species }
+            : {
+                ...HEDGE_SPECIES[input.species],
+                // The new plant's leaves wear the season the hedge is already in.
+                leafColor: hedgeSeasonLeafColor(input.species, previous?.season ?? 'summer'),
+                species: input.species,
+              }),
+        }),
     ...(input.curve === undefined ? {} : { curve: input.curve }),
     ...(input.height === undefined ? {} : { height: input.height }),
     ...(input.width === undefined ? {} : { width: input.width }),
     ...(input.clip === undefined ? {} : { clip: input.clip }),
+    ...(input.profile === undefined ? {} : { profile: input.profile }),
     ...(input.leafSize === undefined ? {} : { leafSize: input.leafSize }),
     ...(input.leafColor === undefined ? {} : { leafColor: input.leafColor }),
+    ...(input.bodyColor === undefined ? {} : { bodyColor: input.bodyColor ?? undefined }),
+    ...(input.colorVariation === undefined ? {} : { colorVariation: input.colorVariation }),
+    ...(input.leafDensity === undefined ? {} : { leafDensity: input.leafDensity }),
+    ...(input.leafTilt === undefined ? {} : { leafTilt: input.leafTilt }),
+    ...(input.leafLean === undefined ? {} : { leafLean: input.leafLean }),
+    ...(input.leafWander === undefined ? {} : { leafWander: input.leafWander }),
+    ...(input.stilts === undefined ? {} : { stilts: input.stilts }),
+    ...(input.trunkHeight === undefined ? {} : { trunkHeight: input.trunkHeight }),
+    ...(input.trunkSpacing === undefined ? {} : { trunkSpacing: input.trunkSpacing }),
+    ...(input.edging === undefined ? {} : { edging: input.edging }),
+    ...(input.edgingWidth === undefined ? {} : { edgingWidth: input.edgingWidth }),
+    ...(input.edgingOffset === undefined ? {} : { edgingOffset: input.edgingOffset }),
     ...(input.seed === undefined ? {} : { seed: input.seed }),
   }
 }
@@ -261,7 +294,7 @@ export const addHedge: AgentOperation<Input> = (nodes, rawInput) => {
   const closed = line?.closed || (input.closed ?? previous?.closed ?? false)
   if (line) requireLine(line.points, closed)
 
-  const changed = fields(input, line)
+  const changed = fields(input, line, previous)
   const asked = input.gaps
     ? placeGaps(
         input.gaps,

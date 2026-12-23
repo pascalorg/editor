@@ -129,4 +129,4 @@ export const builtinEditContributions: BuiltinEditContributions = {
   'pipe-fitting': pipeFittingEditContribution,
   'pipe-trap': pipeTrapEditContribution,
   robot: robotEditContribution,
-} satisfies BuiltinEditContributions
+}
