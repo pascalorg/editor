@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
-import { PlantingNode } from '@pascal-app/core'
+import { PlantingNode, PlantingSpecies } from '@pascal-app/core'
 import type { Mesh } from 'three'
 import { buildPlantingGeometry } from './geometry'
 import * as material from './material'
@@ -20,9 +20,16 @@ afterEach(() => {
   waiting.plants.length = waiting.seasons.length = 0
 })
 
-const bed = (season: PlantingNode['season']) =>
+const bed = (season: PlantingNode['season'], extra: Partial<PlantingNode> = {}) =>
   buildPlantingGeometry(
-    PlantingNode.parse({ id: 'planting_fallback', area: 12, seed: 3, season, weather: 'snow' }),
+    PlantingNode.parse({
+      id: 'planting_fallback',
+      area: 12,
+      seed: 3,
+      season,
+      weather: 'snow',
+      ...extra,
+    }),
   )
 const shown = (group: ReturnType<typeof bed>, name: string) =>
   group.children.filter((mesh) => mesh.visible && mesh.name.startsWith(name)) as Mesh[]
@@ -31,6 +38,28 @@ const triangles = (group: ReturnType<typeof bed>) =>
     (sum, mesh) => sum + mesh.geometry.getIndex()!.count / 3,
     0,
   )
+
+const looks = (group: ReturnType<typeof bed>, name: string) =>
+  shown(group, name).map((mesh) => mesh.geometry.getIndex()!.count)
+
+test('the summer it stands in is the whole of it, snow and thinned grass included', () => {
+  const plant = { habit: 'tuft', height: 0.6, spread: 0.5, spacing: 0.3 } as const
+  for (const extra of [
+    {},
+    { plants: [PlantingSpecies.parse({ habit: 'mound', flowerColor: '#ffffff' })] },
+    { area: 400, plants: [PlantingSpecies.parse(plant)] },
+  ])
+    for (const season of ['spring', 'autumn', 'winter'] as const) {
+      const [group, summer] = [bed(season, extra), bed('summer', extra)]
+      settle('plants', 'ready')
+      settle('seasons', 'failed')
+      const drawn = (of: typeof group) =>
+        ['planting-plants', 'planting-season', 'planting-snow']
+          .flatMap((name) => looks(of, name))
+          .sort((a, b) => a - b)
+      expect(drawn(group)).toEqual(drawn(summer))
+    }
+})
 
 for (const first of ['seasons', 'plants'] as const)
   test(`a bed whose season cannot be loaded stands in summer, ${first} settling first`, () => {

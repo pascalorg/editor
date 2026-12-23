@@ -88,52 +88,69 @@ export function buildPlantingGeometry(
     const plants: Mesh[] = []
     const seasonal: Mesh[] = []
     const snow: Mesh[] = []
+    // What puts a mesh back on its own material when the pre-pass has swapped it.
+    const undress = new Map<Mesh, () => void>()
+    const dress = (
+      mesh: Mesh,
+      data: PlantWriter,
+      material: Material,
+      atlas: 'plants' | 'seasons' | null,
+    ) => {
+      const levels = largestFirst(data.position, data.uv, data.index)
+      const geometry = bufferGeometry({ ...data, index: levels.index })
+      mesh.geometry = geometry
+      if (PLANT_PREPASS && atlas) {
+        // `?prepass`: near beds get a depth-only twin, drawn first, and shade over its depth;
+        // far ones, where cards seldom stack, draw once as before. A child, so it shows and
+        // hides with the mesh. The switch lands on the next frame, and either way is whole.
+        const depth = new Mesh(geometry, plantDepthMaterial(atlas))
+        depth.name = `${mesh.name}-depth`
+        depth.renderOrder = -1
+        depth.raycast = () => {}
+        depth.visible = false
+        drawBySize(depth, levels.counts)
+        // Drawn just before the mesh, the twin checks what the mesh draws in this very pass:
+        // a highlight copied from the over-depth material keeps it, while a pass that swaps in
+        // its own material, such as the id capture, draws none of it.
+        const sized = depth.onBeforeRender
+        depth.onBeforeRender = function (this: Mesh, ...args) {
+          sized.apply(this, args)
+          if ((mesh.material as Material).depthWrite !== false) args[3].setDrawRange(0, 0)
+        }
+        mesh.add(depth)
+        let over: Material | undefined
+        undress.set(mesh, () => {
+          if (mesh.material === over) mesh.material = material
+        })
+        let near = false
+        drawBySize(mesh, levels.counts, (pixels, camera, scene) => {
+          const drawn = mesh.material as Material
+          // Only the view decides: shadow maps of every light draw with an override material,
+          // and other materials, such as a selection highlight, belong to whoever set them.
+          const ours = drawn === material || drawn === over
+          const view =
+            (camera as Camera & { isPerspectiveCamera?: boolean }).isPerspectiveCamera === true &&
+            !(scene as Scene).overrideMaterial
+          if (ours && view) {
+            near = pixels >= PLANT_PREPASS_PIXELS * (near ? 0.8 : 1)
+            over ??= plantOverDepth(material)
+            mesh.material = near ? over : material
+            depth.visible = near
+          }
+        })
+      } else drawBySize(mesh, levels.counts)
+    }
     // A chunk may have nothing for an atlas to draw, such as one of fallen leaves alone. The
     // first mesh it does have stands in for all of it when the textures cannot be had.
     const chunks = bedPlants(plan).map((chunk, index) => {
       const mount = (into: Mesh[], name: string, data: PlantWriter, material: Material) => {
-        const levels = largestFirst(data.position, data.uv, data.index)
-        const geometry = bufferGeometry({ ...data, index: levels.index })
-        const mesh = add(group, `${name}-${index}`, geometry, material)
-        const atlas =
-          name === 'planting-plants' ? 'plants' : name === 'planting-season' ? 'seasons' : null
-        if (PLANT_PREPASS && atlas) {
-          // `?prepass`: near beds get a depth-only twin, drawn first, and shade over its depth;
-          // far ones, where cards seldom stack, draw once as before. A child, so it shows and
-          // hides with the mesh. The switch lands on the next frame, and either way is whole.
-          const depth = new Mesh(geometry, plantDepthMaterial(atlas))
-          depth.name = `${name}-depth-${index}`
-          depth.renderOrder = -1
-          depth.raycast = () => {}
-          depth.visible = false
-          drawBySize(depth, levels.counts)
-          // Drawn just before the mesh, the twin checks what the mesh draws in this very pass:
-          // a highlight copied from the over-depth material keeps it, while a pass that swaps in
-          // its own material, such as the id capture, draws none of it.
-          const sized = depth.onBeforeRender
-          depth.onBeforeRender = function (this: Mesh, ...args) {
-            sized.apply(this, args)
-            if ((mesh.material as Material).depthWrite !== false) args[3].setDrawRange(0, 0)
-          }
-          mesh.add(depth)
-          let over: Material | undefined
-          let near = false
-          drawBySize(mesh, levels.counts, (pixels, camera, scene) => {
-            const drawn = mesh.material as Material
-            // Only the view decides: shadow maps of every light draw with an override material,
-            // and other materials, such as a selection highlight, belong to whoever set them.
-            const ours = drawn === material || drawn === over
-            const view =
-              (camera as Camera & { isPerspectiveCamera?: boolean }).isPerspectiveCamera === true &&
-              !(scene as Scene).overrideMaterial
-            if (ours && view) {
-              near = pixels >= PLANT_PREPASS_PIXELS * (near ? 0.8 : 1)
-              over ??= plantOverDepth(material)
-              mesh.material = near ? over : material
-              depth.visible = near
-            }
-          })
-        } else drawBySize(mesh, levels.counts)
+        const mesh = add(group, `${name}-${index}`, new BufferGeometry(), material)
+        dress(
+          mesh,
+          data,
+          material,
+          name === 'planting-plants' ? 'plants' : name === 'planting-season' ? 'seasons' : null,
+        )
         mesh.visible = false
         into.push(mesh)
         return mesh
@@ -154,26 +171,32 @@ export function buildPlantingGeometry(
     /** Without its season's sprigs a bed stands in summer, whose sprigs are all in the main atlas. */
     const fallBackToSummer = () => {
       if (plainer) return
-      const redraw = (mesh: Mesh, data: PlantWriter) => {
-        const levels = largestFirst(data.position, data.uv, data.index)
-        mesh.geometry.dispose()
-        mesh.geometry = bufferGeometry({ ...data, index: levels.index })
-        for (const twin of [...mesh.children]) mesh.remove(twin)
-        drawBySize(mesh, levels.counts)
-      }
       const summer = bedPlants(planPlanting({ ...node, season: 'summer' }, ground, accept))
-      for (const mesh of seasonal) mesh.visible = false
+      const mounted = [...plants, ...seasonal, ...snow]
+      plants.length = seasonal.length = snow.length = 0
+      for (const mesh of mounted) mesh.visible = false
       for (const [index, chunk] of chunks.entries()) {
         const data = summer[index]
-        const mesh = chunk.plants ?? chunk.seasonal
-        if (!data?.index.length || !mesh) continue
-        redraw(mesh, data)
-        if (!chunk.plants) {
-          mesh.material = plantMaterial('plants', node.weather)
-          plants.push(mesh)
+        // The mounted meshes are reused, each for whatever summer has to draw.
+        const free: Mesh[] = [chunk.plants, chunk.seasonal, chunk.snow].filter(
+          (mesh) => mesh !== undefined,
+        )
+        const redraw = (into: Mesh[], own: Mesh | undefined, next: PlantWriter, look: Material) => {
+          const mesh = own && free.includes(own) ? own : free[0]
+          if (!mesh) return
+          free.splice(free.indexOf(mesh), 1)
+          undress.get(mesh)?.()
+          undress.delete(mesh)
+          for (const twin of [...mesh.children]) mesh.remove(twin)
+          mesh.geometry.dispose()
+          if (mesh !== own) mesh.material = look
+          dress(mesh, next, look, into === plants ? 'plants' : null)
           mesh.visible = ready
+          into.push(mesh)
         }
-        if (chunk.snow && data.snow) redraw(chunk.snow, data.snow)
+        const { weather } = node
+        if (data?.index.length) redraw(plants, chunk.plants, data, plantMaterial('plants', weather))
+        if (data?.snow) redraw(snow, chunk.snow, data.snow, snowMaterial())
       }
     }
     const fallBack = () => {
