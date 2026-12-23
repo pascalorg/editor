@@ -41,17 +41,18 @@ export function weatheredTreeMaterial(
   material.name = `tree-foliage-and-wood-${weather}`
   const bare = materialColor.mul(vec4(vertexColor().rgb, 1))
   // Cards deep in the crown are drawn dark; neither rain nor snow reaches them much.
-  const open = smoothstep(0.015, 0.08, luminance(bare.rgb))
+  const light = luminance(bare.rgb)
   if (weather === 'rain') {
+    const open = smoothstep(0.015, 0.08, light)
     // Water deepens the colour and lies in streaks: gloss all over turns a whole card white.
-    const deep = mix(vec3(luminance(bare.rgb)), bare.rgb, 1.2)
-      .max(0)
-      .mul(0.66)
+    const deep = mix(vec3(light), bare.rgb, 1.2).max(0).mul(0.66)
     material.colorNode = vec4(deep, bare.a)
     const film = smoothstep(0.05, 0.4, mx_noise_float(positionLocal.mul(vec3(9, 3, 9))))
     material.roughnessNode = mix(float(0.88), float(0.22), film.mul(open))
     return material
   }
+  // Winter needles are dark all over, so only the very darkest cards count as deep.
+  const open = smoothstep(0.003, 0.02, light)
   // Snow on what faces the sky, broken up so wood and needles show at its edge. A card's
   // own face says whether the seen side looks up: the crown normal it is lit by points out.
   const face = positionWorld.dFdx().cross(positionWorld.dFdy()).normalize()
