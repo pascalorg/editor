@@ -90,7 +90,7 @@ export function buildPlantingGeometry(
     const snow: Mesh[] = []
     // A chunk may have nothing for an atlas to draw, such as one of fallen leaves alone. The
     // first mesh it does have stands in for all of it when the textures cannot be had.
-    const standIns = bedPlants(plan).map((chunk, index) => {
+    const chunks = bedPlants(plan).map((chunk, index) => {
       const mount = (into: Mesh[], name: string, data: PlantWriter, material: Material) => {
         const levels = largestFirst(data.position, data.uv, data.index)
         const geometry = bufferGeometry({ ...data, index: levels.index })
@@ -139,16 +139,43 @@ export function buildPlantingGeometry(
         return mesh
       }
       const { weather } = node
-      return [
-        chunk.index.length
+      return {
+        plants: chunk.index.length
           ? mount(plants, 'planting-plants', chunk, plantMaterial('plants', weather))
           : undefined,
-        chunk.seasonal &&
+        seasonal:
+          chunk.seasonal &&
           mount(seasonal, 'planting-season', chunk.seasonal, plantMaterial('seasons', weather)),
-        chunk.snow && mount(snow, 'planting-snow', chunk.snow, snowMaterial()),
-      ].find((mesh) => mesh !== undefined)
+        snow: chunk.snow && mount(snow, 'planting-snow', chunk.snow, snowMaterial()),
+      }
     })
     let plainer = false
+    let ready = false
+    /** Without its season's sprigs a bed stands in summer, whose sprigs are all in the main atlas. */
+    const fallBackToSummer = () => {
+      if (plainer) return
+      const redraw = (mesh: Mesh, data: PlantWriter) => {
+        const levels = largestFirst(data.position, data.uv, data.index)
+        mesh.geometry.dispose()
+        mesh.geometry = bufferGeometry({ ...data, index: levels.index })
+        for (const twin of [...mesh.children]) mesh.remove(twin)
+        drawBySize(mesh, levels.counts)
+      }
+      const summer = bedPlants(planPlanting({ ...node, season: 'summer' }, ground, accept))
+      for (const mesh of seasonal) mesh.visible = false
+      for (const [index, chunk] of chunks.entries()) {
+        const data = summer[index]
+        const mesh = chunk.plants ?? chunk.seasonal
+        if (!data?.index.length || !mesh) continue
+        redraw(mesh, data)
+        if (!chunk.plants) {
+          mesh.material = plantMaterial('plants', node.weather)
+          plants.push(mesh)
+          mesh.visible = ready
+        }
+        if (chunk.snow && data.snow) redraw(chunk.snow, data.snow)
+      }
+    }
     const fallBack = () => {
       if (plainer) return
       plainer = true
@@ -157,7 +184,8 @@ export function buildPlantingGeometry(
       // owns and clears them; only what they draw changes. Litter alone has no untextured form.
       const bodies = buildPlanting(node, ground, accept).meshes.slice(plan.groundTriangles ? 1 : 0)
       for (const [index, body] of bodies.entries()) {
-        const mesh = standIns[index]
+        const chunk = chunks[index]
+        const mesh = chunk?.plants ?? chunk?.seasonal ?? chunk?.snow
         if (!mesh?.parent) continue
         mesh.geometry.dispose()
         mesh.geometry = hedgeBufferGeometry(body)
@@ -166,12 +194,19 @@ export function buildPlantingGeometry(
         mesh.visible = true
       }
     }
-    const reveal = (meshes: Mesh[]) => (state: 'ready' | 'failed') => {
-      if (state === 'failed') fallBack()
-      else if (!plainer) for (const mesh of meshes) mesh.visible = true
+    const reveal = (meshes: Mesh[]) => {
+      if (!plainer) for (const mesh of meshes) mesh.visible = true
     }
-    onPlantAtlasSettled('plants', reveal([...plants, ...snow]))
-    if (seasonal.length) onPlantAtlasSettled('seasons', reveal(seasonal))
+    onPlantAtlasSettled('plants', (state) => {
+      if (state === 'failed') return fallBack()
+      ready = true
+      reveal([...plants, ...snow])
+    })
+    if (seasonal.length)
+      onPlantAtlasSettled('seasons', (state) => {
+        if (state === 'failed') fallBackToSummer()
+        else reveal(seasonal)
+      })
   }
   group.userData.planting = {
     triangles: group.children.reduce(

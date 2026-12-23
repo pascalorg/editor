@@ -17,8 +17,14 @@ import {
   usePascalI18n,
   useScene,
 } from '@pascal-app/core'
-import { PanelSection, SelectControl, SliderControl, ToggleControl } from '@pascal-app/editor'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  PanelSection,
+  SelectControl,
+  SliderControl,
+  TextControl,
+  ToggleControl,
+} from '@pascal-app/editor'
+import { useCallback, useMemo } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 
 type Species = PlantingNode['plants'][number]
@@ -207,34 +213,17 @@ function SpeciesName({
   onCommit: (name?: string) => void
 }) {
   const i18n = usePascalI18n()
-  const [draft, setDraft] = useState(label)
-  useEffect(() => setDraft(label), [label])
-  const commit = () => {
-    const typed = draft.trim().slice(0, 60)
-    // Emptied, or left as it was: an unnamed plant keeps its automatic name.
-    const next = typed === label ? value : typed || undefined
-    if (next !== value) onCommit(next)
-    else setDraft(label)
-  }
-  // Enter submits the form, which leaves the field; leaving it saves the name.
   return (
-    <form
-      onSubmit={(event) => {
-        event.preventDefault()
-        event.currentTarget.querySelector('input')?.blur()
+    <TextControl
+      label={i18n._({ id: 'node.planting.plants.name', message: 'Name' })}
+      maxLength={60}
+      onCommit={(typed) => {
+        // Emptied, or left as it was: an unnamed plant keeps its automatic name.
+        const next = typed === label ? value : typed || undefined
+        if (next !== value) onCommit(next)
       }}
-    >
-      <label className="flex items-center justify-between gap-2 text-xs">
-        {i18n._({ id: 'node.planting.plants.name', message: 'Name' })}
-        <input
-          className="h-7 min-w-0 flex-1 rounded-[7px] bg-control px-2 text-right text-[13px] shadow-control"
-          maxLength={60}
-          onBlur={commit}
-          onChange={(event) => setDraft(event.target.value)}
-          value={draft}
-        />
-      </label>
-    </form>
+      value={label}
+    />
   )
 }
 

@@ -92,13 +92,14 @@ type EdgingCorner = {
   /** Where the outer face of the side before this corner ends, and that of the next one starts. */
   arriving: PlantingPoint
   leaving: PlantingPoint
+  width: number
   bevelled: boolean
 }
 
 /**
  * The outer corners of the edging. Neighbouring sides meet on a mitre, so a curve has no open
  * joints. A mitre too long to look right is cut off with a bevel. Where a tight inward bend has no
- * room for one, the sides keep square ends, which overlap there.
+ * room for one, the rim narrows into the corner instead, so its sides still meet.
  */
 function edgingCorners(
   outline: readonly PlantingPoint[],
@@ -117,19 +118,22 @@ function edgingCorners(
     const turn = sign * (before.x * after.z - before.z * after.x)
     // How far past the corner, along each side, the mitre reaches.
     const reach = (thickness * Math.abs(turn)) / open
-    const room = turn > 0 ? thickness * 1.75 : Math.min(before.length, after.length) / 2
-    if (reach <= room) {
-      const outer: PlantingPoint = [
-        p[0] + ((before.x + after.x) / open) * thickness,
-        p[1] + ((before.z + after.z) / open) * thickness,
-      ]
-      return { arriving: outer, leaving: outer, bevelled: false }
-    }
-    return {
-      arriving: [p[0] + before.x * thickness, p[1] + before.z * thickness],
-      leaving: [p[0] + after.x * thickness, p[1] + after.z * thickness],
-      bevelled: turn > 0,
-    }
+    if (turn >= 0 && !(reach <= thickness * 1.75))
+      return {
+        arriving: [p[0] + before.x * thickness, p[1] + before.z * thickness],
+        leaving: [p[0] + after.x * thickness, p[1] + after.z * thickness],
+        width: thickness,
+        bevelled: true,
+      }
+    // An inward mitre runs back along both sides, and may take up to half of the shorter one.
+    // Outward it only lengthens them, however short they are.
+    const room = Math.min(before.length, after.length) / 2
+    const width = turn < 0 && reach > room ? (room * open) / -turn : thickness
+    const outer: PlantingPoint = [
+      p[0] + ((before.x + after.x) / open) * width,
+      p[1] + ((before.z + after.z) / open) * width,
+    ]
+    return { arriving: outer, leaving: outer, width, bevelled: false }
   })
 }
 
@@ -158,7 +162,8 @@ export function plantingGroundGeometry(
   }
   let part: 'ground' | 'edging' = 'ground'
   const emit = (a: Rgb, b: Rgb, c: Rgb, color: Rgb) => {
-    if (!home(a, b, c)) return
+    // The rim stands outside the bed, maybe over a paving beside it: its sides are checked whole.
+    if (part === 'edging' ? ![...a, ...b, ...c].every(Number.isFinite) : !home(a, b, c)) return
     triangles++
     if (emitTriangle) emitTriangle(a, b, c, color, part)
   }
@@ -215,6 +220,12 @@ export function plantingGroundGeometry(
       const next = (i + 1) % outline.length
       const a = outline[i] as PlantingPoint
       const b = outline[next] as PlantingPoint
+      if (ground.regionAt) {
+        // A side across a step in the ground would bridge it.
+        const region = ground.regionAt(...a)
+        if (ground.regionAt(...b) !== region || ground.regionAt(...middle(a, b)) !== region)
+          continue
+      }
       const from = corners[i] as EdgingCorner
       const to = corners[next] as EdgingCorner
       const ya = ground.heightAt(...a)
@@ -223,7 +234,9 @@ export function plantingGroundGeometry(
       const bi = at(b, yb + rise)
       const ao = at(from.leaving, ya + rise)
       const bo = at(to.arriving, yb + rise)
-      quad(ai, bi, bo, ao)
+      // Split from the narrower end, or a rim that narrows would fold over itself.
+      if (to.width <= from.width) quad(ai, bi, bo, ao)
+      else quad(bi, bo, ao, ai)
       quad(at(from.leaving, ya - 0.02), ao, bo, at(to.arriving, yb - 0.02))
       // The soil meets the rim below its top, so the side facing the bed shows too.
       quad(at(b, yb - 0.02), bi, ai, at(a, ya - 0.02))

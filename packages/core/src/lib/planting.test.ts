@@ -10,6 +10,7 @@ import {
   planPlanting,
   plantingArea,
   plantingBedInputs,
+  plantingBodyCount,
   plantingCentroid,
   plantingContains,
   plantingEdgeDistance,
@@ -554,6 +555,18 @@ describe('planting meshes and budget', () => {
   })
 })
 
+test('no bed the schema allows can outgrow the triangle budget', () => {
+  const heaviest = Math.max(
+    ...(['mound', 'ball', 'spike', 'tuft', 'carpet'] as const).map(
+      (habit) => plantingBodyCount({ ...bed().plants[0]!, habit }).triangles,
+    ),
+  )
+  const points = PLANTING_LIMITS.maxOutlinePoints
+  // Each soil triangle is split in 16; a side of the edging is six faces, and three for a bevel.
+  const ground = (points - 2) * 16 + points * 9
+  expect(PLANTING_LIMITS.maxPlants * heaviest + ground).toBeLessThanOrEqual(PLANTING_MAX_TRIANGLES)
+})
+
 describe('planting edging', () => {
   // Every free edge of the rim must be its foot; an open joint leaves free edges higher up.
   const openEdges = (outline: Point[], edging: 'steel' | 'stone') => {
@@ -594,8 +607,37 @@ describe('planting edging', () => {
     [2, 1.5],
     [0, 3],
   ]
+  // The mitre at (2, 0.1) is longer than half its short side.
+  const notch: Point[] = [
+    [0, 0],
+    [4, 0],
+    [4, 3],
+    [2.05, 3],
+    [2, 0.1],
+    [1.95, 3],
+    [0, 3],
+  ]
+  const nick: Point[] = [
+    [0, 0],
+    [4, 0],
+    [4, 2],
+    [2.02, 2],
+    [2, 1.97],
+    [1.98, 2],
+    [0, 2],
+  ]
+  const chamfer: Point[] = [
+    [0, 0],
+    [4, 0],
+    [4, 2.99],
+    [3.99, 3],
+    [0, 3],
+  ]
   for (const edging of ['steel', 'stone'] as const)
     for (const [name, outline] of [
+      ['sharp inward corner', notch],
+      ['tiny inward nick', nick],
+      ['short side', chamfer],
       ['curve', plantingOrganicOutline(rectangle, 19)],
       ['square corners', rectangle],
       ['sharp point', spike],
@@ -605,6 +647,27 @@ describe('planting edging', () => {
         expect(openEdges([...outline], edging)).toBe(0)
         expect(openEdges([...outline].reverse(), edging)).toBe(0)
       })
+  test('a bed right beside a paving keeps the edging that stands over it', () => {
+    const count = (ground: typeof FLAT_GROUND) => {
+      let faces = 0
+      plantingGroundGeometry(
+        bed({ edging: 'stone' }),
+        rectangle,
+        ground,
+        (_a, _b, _c, _color, part) => {
+          if (part === 'edging') faces++
+        },
+      )
+      return faces
+    }
+    const right = Math.max(...rectangle.map(([x]) => x))
+    // The paving starts just past the bed's side, under the 65 mm rim.
+    const paved = { ...FLAT_GROUND, regionAt: (x: number) => (x > right + 0.01 ? 'slab' : 'site') }
+    expect(count(paved as typeof FLAT_GROUND)).toBe(count(FLAT_GROUND))
+    // A side that runs across a step still leaves its gap there rather than bridging it.
+    const stepped = { ...FLAT_GROUND, regionAt: (x: number) => (x > right - 0.5 ? 'slab' : 'site') }
+    expect(count(stepped as typeof FLAT_GROUND)).toBeLessThan(count(FLAT_GROUND))
+  })
 })
 
 describe('planting scene inputs', () => {
