@@ -4,7 +4,6 @@ import {
   HEDGE_LIMITS,
   HEDGE_PLANTS,
   HEDGE_PROFILES,
-  HEDGE_SEASONS,
   HEDGE_SPECIES,
   HEDGE_WEATHERS,
   type HedgeNode,
@@ -39,6 +38,9 @@ const PLANT_PRESETS: readonly ParamPresetOption<HedgeNode>[] = HEDGE_PLANTS.map(
   label: PLANT_NAMES[plant],
   patch: { species: plant },
 }))
+
+/** Summer first: a hedge that sets no season is shown in summer, and the list reads it so. */
+const SEASON_OPTIONS = ['summer', 'autumn', 'winter', 'spring'] as const
 
 const LEAF_DIRECTION_KEYS = ['leafTilt', 'leafLean', 'leafWander'] as const
 type LeafDirectionKey = (typeof LEAF_DIRECTION_KEYS)[number]
@@ -194,7 +196,7 @@ const hedgeGroups: ParamGroup<HedgeNode>[] = [
   },
   {
     label: 'Season',
-    fields: [{ key: 'season', kind: 'enum', options: HEDGE_SEASONS }],
+    fields: [{ key: 'season', kind: 'enum', options: SEASON_OPTIONS }],
   },
   {
     label: 'Weather',

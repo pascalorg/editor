@@ -124,11 +124,6 @@ export interface PolygonEditorProps {
    */
   onPolygonPreview?: (polygon: ReadonlyArray<readonly [number, number]> | null) => void
   minVertices?: number
-  /**
-   * Whether the last point joins the first. An open line (a hedge, a path) has no closing
-   * edge: no midpoint, edge handle or border segment between its ends.
-   */
-  closed?: boolean
   /** Level ID to mount the editor to. If provided, uses createPortal for automatic level animation following. */
   levelId?: string
   /** Height of the surface being edited (e.g. slab elevation). Handles adapt to this. */
@@ -157,8 +152,6 @@ export interface PolygonEditorProps {
   showMidpointHandles?: boolean
   /** Whether hovering a handle should also tint its connected edges and endpoint handles. */
   highlightConnectedHandles?: boolean
-  /** Whether the other points stay shown while one is dragged, so it can be aimed at them. */
-  showVerticesWhileDragging?: boolean
   /** Optional host-owned point snapper. Defaults to the existing half-grid snap. */
   resolvePlanPoint?: (context: PolygonEditorPlanPointSnapContext) => [number, number]
   /** Optional vertex handle renderer for host-specific affordances. */
@@ -208,11 +201,6 @@ export type PolygonVertexHandleRenderProps = {
   index: number
   isDragging: boolean
   isHovered: boolean
-  /**
-   * Another point is being dragged: this one is only shown, as a place to aim for
-   * (see `showVerticesWhileDragging`), and should not take the pointer.
-   */
-  isPassive: boolean
   point: [number, number]
   position: [number, number, number]
   radius: number
@@ -434,7 +422,6 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
   onPolygonChange,
   onPolygonPreview,
   minVertices = 3,
-  closed = true,
   levelId,
   surfaceHeight = 0,
   allowPolygonMove = false,
@@ -449,7 +436,6 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
   showBorderLine = true,
   showMidpointHandles = true,
   highlightConnectedHandles = false,
-  showVerticesWhileDragging = false,
   resolvePlanPoint,
   renderMidpointHandle,
   renderVertexHandle,
@@ -681,13 +667,12 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
   // Calculate midpoints for adding new vertices
   const midpoints = useMemo(() => {
     if (displayPolygon.length < 2) return []
-    const edges = closed ? displayPolygon : displayPolygon.slice(0, -1)
-    return edges.map(([x1, z1], index) => {
+    return displayPolygon.map(([x1, z1], index) => {
       const nextIndex = (index + 1) % displayPolygon.length
       const [x2, z2] = displayPolygon[nextIndex]!
       return [(x1! + x2) / 2, (z1! + z2) / 2] as [number, number]
     })
-  }, [closed, displayPolygon])
+  }, [displayPolygon])
 
   const edgeHandles = useMemo(() => {
     if (displayPolygon.length < 2) return []
@@ -702,7 +687,6 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
     cz /= displayPolygon.length
 
     return displayPolygon.flatMap(([x1, z1], index) => {
-      if (!closed && index === displayPolygon.length - 1) return []
       const nextIndex = (index + 1) % displayPolygon.length
       const [x2, z2] = displayPolygon[nextIndex]!
       const dx = x2 - x1
@@ -732,7 +716,7 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
         },
       ]
     })
-  }, [closed, displayPolygon])
+  }, [displayPolygon])
 
   const activeVertexIndex = dragState?.mode === 'vertex' ? dragState.vertexIndex : hoveredVertex
   const activeEdgeIndex = dragState?.mode === 'edge' ? dragState.edgeIndex : hoveredEdge
@@ -743,8 +727,8 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
     if (!highlightConnectedHandles || edgeCount < 2) return next
 
     if (activeVertexIndex !== null && activeVertexIndex !== undefined) {
-      if (closed || activeVertexIndex < edgeCount - 1) next.add(activeVertexIndex)
-      if (closed || activeVertexIndex > 0) next.add((activeVertexIndex - 1 + edgeCount) % edgeCount)
+      next.add(activeVertexIndex)
+      next.add((activeVertexIndex - 1 + edgeCount) % edgeCount)
     }
     if (hoveredMidpoint !== null) {
       next.add(hoveredMidpoint)
@@ -757,7 +741,6 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
   }, [
     activeEdgeIndex,
     activeVertexIndex,
-    closed,
     displayPolygon.length,
     highlightConnectedHandles,
     hoveredMidpoint,
@@ -966,17 +949,15 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
       positions.push(x!, editY + 0.01, z!)
     }
     // Close the loop
-    if (closed) {
-      const first = displayPolygon[0]!
-      positions.push(first[0]!, editY + 0.01, first[1]!)
-    }
+    const first = displayPolygon[0]!
+    positions.push(first[0]!, editY + 0.01, first[1]!)
 
     const geometry = new BufferGeometry()
     geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
 
     lineRef.current.geometry.dispose()
     lineRef.current.geometry = geometry
-  }, [closed, displayPolygon, editY, showBorderLine])
+  }, [displayPolygon, editY, showBorderLine])
 
   if (displayPolygon.length < minVertices) return null
 
@@ -1037,8 +1018,7 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
       {displayPolygon.map(([x, z], index) => {
         const isHovered = hoveredVertex === index
         const isDragging = dragState?.mode === 'vertex' && dragState.vertexIndex === index
-        const isPassive = showVerticesWhileDragging && dragState?.mode === 'vertex' && !isDragging
-        if (dragState && !isDragging && !isPassive) return null
+        if (dragState && !isDragging) return null
         const isLinkedHighlighted = isVertexLinkedHighlighted(index)
         const isHighlighted = isDragging || isHovered || isLinkedHighlighted
         const radius = 0.08
@@ -1095,7 +1075,6 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
                 index,
                 isDragging,
                 isHovered,
-                isPassive,
                 point,
                 position,
                 radius,
@@ -1109,8 +1088,7 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
             color={isHighlighted ? EDGE_ARROW_HOVER_COLOR : EDGE_ARROW_COLOR}
             height={height}
             key={`vertex-${index}`}
-            // A passive handle is only shown: it never takes the pointer from the drag.
-            {...(isPassive ? {} : handleProps)}
+            {...handleProps}
             position={position}
             radius={radius}
           />
