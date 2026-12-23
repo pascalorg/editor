@@ -9,6 +9,7 @@ import {
   LevelNode,
   nodeRegistry,
   PipeSegmentNode,
+  PlantingNode,
   registerNode,
   SiteNode,
   SlabNode,
@@ -44,6 +45,7 @@ import { useBeamDraft } from '../beam/draft-settings'
 import BeamPreview from '../beam/preview'
 import { columnDefinition } from '../column/definition'
 import { hedgeDefinition } from '../hedge/definition'
+import { plantingDefinition } from '../planting/definition'
 import { slabDefinition } from '../slab/definition'
 import { wallDefinition } from '../wall/definition'
 
@@ -397,6 +399,50 @@ for (const view of ['2d', '3d'] as const)
       await renderer.unmount()
     }
   })
+
+test.each(['planting', 'hedge'] as const)(
+  'dropping a moved %s rebuilds its mesh where its points now are',
+  async (kind) => {
+    for (const definition of [hedgeDefinition, plantingDefinition])
+      registerNode(definition as never)
+    const site = SiteNode.parse({ id: 'site_moved' })
+    useScene.getState().createNode(site)
+    const node =
+      kind === 'hedge'
+        ? HedgeNode.parse({
+            parentId: site.id,
+            path: [
+              [0, 0],
+              [3, 0],
+            ],
+          })
+        : PlantingNode.parse({
+            parentId: site.id,
+            outline: [
+              [0, 0],
+              [3, 0],
+              [3, 3],
+            ],
+          })
+    useScene.getState().createNode(node, node.parentId as never)
+    useEditor.setState({ mode: 'select', tool: null, viewLayouts: { edit: sceneLayout('3d') } })
+    useEditor.getState().setMovingNode(node)
+    const renderer = await create(<DrawingFamilyMoveTool />)
+    try {
+      await move(0, 0)
+      await move(2, 1)
+      await act(async () => new Promise((done) => setTimeout(done, 40)))
+      useScene.getState().clearDirty(node.id)
+      await click(2, 1)
+      await act(async () => new Promise((done) => setTimeout(done, 40)))
+      expect(useScene.document.get(node.id)).not.toEqual(node)
+      expect(useLiveTransforms.getState().get(node.id)).toBeUndefined()
+      expect(useScene.getState().dirtyNodes.has(node.id)).toBe(true)
+    } finally {
+      await renderer.unmount()
+    }
+  },
+)
 
 test('path options close a ring without duplicating its endpoint and constrain typed vertical length', () => {
   const input = (x: number, y: number, z: number) => ({

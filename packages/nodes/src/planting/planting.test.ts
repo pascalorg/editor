@@ -4,31 +4,40 @@ import {
   type AnyNodeId,
   BuildingNode,
   clearSceneHistory,
+  createI18n,
   createSceneApi,
   FLAT_GROUND,
   type GeometryContext,
   LevelNode,
+  PLANTING_MAX_TRIANGLES,
   PLANTING_SCENE_DEPENDENCY_TYPES,
   PlantingNode,
   planPlanting,
+  plantingClearance,
+  plantingPreset,
   SiteNode,
   SlabNode,
   useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
-import { Mesh } from 'three'
-import { hedgeMaterial } from '../hedge/material'
+import { Mesh, type MeshStandardMaterial } from 'three'
 import {
   siteFloorplanDependencies,
   siteKindsOnChangedGround,
 } from '../shared/site-ground-invalidation'
+import { bedPlants } from './bed-meshes'
 import { plantingDefinition } from './definition'
 import { buildPlantingFloorplan } from './floorplan'
-
 import { buildPlantingGeometry } from './geometry'
+import { bedGroundMaterial, edgingMaterial, plantMaterial, snowMaterial } from './material'
 import { plantingParametrics } from './parametrics'
 import { placePlanting } from './placement'
-import { editPlantingPlants } from './plants-panel'
+import { largestFirst } from './plant-detail'
+import { writePlantCopy } from './plant-prototypes'
+import { type PlantWriter, plantWriter } from './plant-writer'
+import { plantParts, plantTriangles, writePlant } from './plants'
+import { editPlantingPlants, plantLabels, withHabit } from './plants-panel'
+import { weatherNoiseTexels } from './weather-noise'
 
 const plantingsOnChangedScene = (
   nodes: Record<string, AnyNode>,
@@ -61,8 +70,16 @@ const context = (node: PlantingNode, extra: AnyNode[] = []) => {
   } as unknown as GeometryContext
 }
 
+const everyLook = (['mound', 'ball', 'spike', 'tuft', 'carpet'] as const).flatMap((habit) =>
+  (['spring', 'summer', 'autumn', 'winter'] as const).flatMap((season) =>
+    (['none', 'rain', 'snow'] as const).map((weather) => [habit, season, weather] as const),
+  ),
+)
+const writersOf = (chunk: PlantWriter) =>
+  [chunk, chunk.seasonal, chunk.snow].filter((writer) => writer !== undefined)
+
 describe('planting render and plan adapters', () => {
-  test('merged indexed meshes use the foliage material, shadows and a body-only prefix', () => {
+  test('a bed is textured soil, edging and merged chunks of atlas plants', () => {
     const node = bed(),
       group = buildPlantingGeometry(node, context(node))
     const meshes = group.children as Mesh[]
@@ -73,17 +90,259 @@ describe('planting render and plan adapters', () => {
     expect(group.userData.planting.area).toBeCloseTo(24, 7)
     for (const mesh of meshes) {
       expect(mesh).toBeInstanceOf(Mesh)
-      expect(Object.keys(mesh.geometry.attributes).sort()).toEqual(['color', 'normal', 'position'])
-      expect(mesh.material).toBe(hedgeMaterial())
-      expect(mesh.castShadow && mesh.receiveShadow).toBe(true)
+      expect(mesh.receiveShadow).toBe(true)
       expect(mesh.geometry.boundingSphere).not.toBeNull()
-      expect(mesh.userData.plantingBodyIndexCount).toBeGreaterThan(0)
-      expect(mesh.userData.plantingBodyIndexCount).toBeLessThanOrEqual(
-        mesh.geometry.getIndex()!.count,
-      )
     }
-    const plain = buildPlantingGeometry(node, context(node), undefined, false).children[0] as Mesh
-    expect(plain.material).not.toBe(hedgeMaterial())
+    const [soil, edging, ...plants] = meshes
+    expect(soil!.material).toBe(bedGroundMaterial('mulch'))
+    expect(edging!.material).toBe(edgingMaterial('steel'))
+    expect(plants.length).toBeGreaterThan(0)
+    for (const mesh of plants) {
+      expect(mesh.material).toBe(plantMaterial())
+      expect(mesh.castShadow).toBe(true)
+    }
+    const plain = buildPlantingGeometry(node, context(node), undefined, false).children as Mesh[]
+    for (const mesh of plain) {
+      expect((mesh.material as MeshStandardMaterial).map).toBeNull()
+      expect(Object.keys(mesh.geometry.attributes).sort()).toEqual(['color', 'normal', 'position'])
+    }
+  })
+  test('every habit writes finite, unit-normal plants inside the atlas and near their crown', () => {
+    for (const [habit, season, weather] of everyLook) {
+      const plant = { habit, height: 0.6, spread: 0.6, leafColor: '#5d7a3c', layer: 'mid' as const }
+      const node = bed({
+        outline: [
+          [-1, -0.7],
+          [1, -0.7],
+          [1, 0.7],
+          [-1, 0.7],
+        ],
+        season,
+        weather,
+        plants: PlantingNode.parse({
+          id: 'planting_species',
+          outline,
+          plants: [plant, { ...plant, flowerColor: '#ffffff' }],
+        }).plants,
+      })
+      for (const { position, normal, color, uv, sway, index } of bedPlants(
+        planPlanting(node, FLAT_GROUND),
+      ).flatMap(writersOf)) {
+        const count = position.length / 3
+        expect(index.length).toBeGreaterThan(0)
+        expect(index.every((i) => i >= 0 && i < count)).toBe(true)
+        expect([normal.length, color.length, uv.length, sway.length]).toEqual([
+          count * 3,
+          count * 3,
+          count * 2,
+          count,
+        ])
+        expect(position.every(Number.isFinite)).toBe(true)
+        expect(uv.every((v) => v >= 0 && v <= 1)).toBe(true)
+        expect(color.every((v) => v >= 0 && v <= 1)).toBe(true)
+        // Gathered first: an assertion per vertex takes seconds over every look.
+        let [uneven, low, high] = [0, 0, 0]
+        for (let i = 0; i < count; i++) {
+          const length = Math.hypot(normal[i * 3]!, normal[i * 3 + 1]!, normal[i * 3 + 2]!)
+          uneven = Math.max(uneven, Math.abs(length - 1))
+          low = Math.min(low, position[i * 3 + 1]!)
+          high = Math.max(high, position[i * 3 + 1]!)
+        }
+        expect(uneven).toBeLessThan(1e-6)
+        expect(high).toBeLessThan(0.6 * 1.9)
+        expect(low).toBeGreaterThan(-0.12)
+      }
+    }
+  })
+  test('a season changes how the plants look and never where they stand', () => {
+    const summer = planPlanting(bed(), FLAT_GROUND)
+    const top = (writers: PlantWriter[]) =>
+      writers.flatMap(writersOf).reduce((most, { position }) => {
+        for (let i = 1; i < position.length; i += 3) most = Math.max(most, position[i]!)
+        return most
+      }, 0)
+    expect(bedPlants(summer).every((chunk) => chunk.seasonal === undefined)).toBe(true)
+    for (const season of ['spring', 'autumn', 'winter'] as const) {
+      const plan = planPlanting(bed({ season }), FLAT_GROUND)
+      expect(plan.placements).toEqual(summer.placements)
+      expect(bedPlants(plan).some((chunk) => chunk.seasonal?.index.length)).toBe(true)
+      const group = buildPlantingGeometry(bed({ season }), context(bed({ season })))
+      const materials = (group.children as Mesh[]).map((mesh) => mesh.material)
+      expect(materials).toContain(plantMaterial('seasons'))
+    }
+    const grass = { habit: 'tuft', height: 1 } as PlantingNode['plants'][number]
+    const heightIn = (season: PlantingNode['season']) =>
+      top(bedPlants(planPlanting(bed({ season, plants: [grass] }), FLAT_GROUND)))
+    expect(heightIn('spring')).toBeLessThan(heightIn('summer') * 0.7)
+  })
+  test('weather covers a bed in any season without moving its plants', () => {
+    const dry = planPlanting(bed(), FLAT_GROUND)
+    for (const season of ['summer', 'winter'] as const) {
+      const rain = bed({ season, weather: 'rain' })
+      const snow = bed({ season, weather: 'snow' })
+      expect(planPlanting(rain, FLAT_GROUND).placements).toEqual(dry.placements)
+      expect(planPlanting(snow, FLAT_GROUND).placements).toEqual(dry.placements)
+      const materials = (node: PlantingNode) =>
+        (buildPlantingGeometry(node, context(node)).children as Mesh[]).map((mesh) => mesh.material)
+      expect(materials(rain)).toContain(plantMaterial('plants', 'rain'))
+      expect(materials(rain)).toContain(bedGroundMaterial('mulch', 'rain'))
+      expect(materials(rain)).not.toContain(snowMaterial())
+      expect(materials(snow)).toContain(snowMaterial())
+    }
+  })
+  test('the weather noise repeats without a seam and is centred, so it fades to nothing afar', () => {
+    const size = 256
+    const texels = weatherNoiseTexels()
+    expect(texels).toHaveLength(size * size * 4)
+    const at = (x: number, y: number, channel: number) => texels[(y * size + x) * 4 + channel]!
+    for (const channel of [0, 1, 2, 3]) {
+      let inside = 0
+      let seam = 0
+      let sum = 0
+      for (let y = 0; y < size; y++)
+        for (let x = 0; x < size; x++) {
+          sum += at(x, y, channel)
+          const step = Math.abs(at(x, y, channel) - at((x + 1) % size, y, channel))
+          const down = Math.abs(at(y, x, channel) - at(y, (x + 1) % size, channel))
+          if (x === size - 1) seam = Math.max(seam, step, down)
+          else inside = Math.max(inside, step, down)
+        }
+      expect(inside).toBeGreaterThan(0)
+      expect(seam).toBeLessThanOrEqual(inside)
+      if (channel !== 2) expect(Math.abs(sum / size ** 2 - 127.5)).toBeLessThan(4)
+    }
+  })
+  test('a bed saved before seasons and weather opens in a dry summer', () => {
+    const { season: _season, weather: _weather, ...saved } = bed()
+    expect(PlantingNode.parse(saved)).toMatchObject({ season: 'summer', weather: 'none' })
+  })
+  test('a shrub turned into a carpet lies low, and comes back as a shrub', () => {
+    const shrub = bed().plants[0]!
+    const carpet = withHabit(shrub, 'carpet')
+    expect(carpet).toMatchObject({ habit: 'carpet', spread: shrub.spread })
+    expect(carpet.height).toBeLessThan(0.2)
+    expect(withHabit(carpet, 'mound').height).toBeGreaterThan(0.5)
+    const narrow = withHabit({ ...shrub, spread: 0.2 }, 'carpet')
+    expect(withHabit(narrow, 'mound').height).toBeGreaterThan(narrow.height)
+  })
+  test('an unnamed plant is called after its form, told apart from its like, until it is named', () => {
+    const { name: _name, ...spike } = plantingPreset('lavender')
+    const i18n = createI18n()
+    expect(plantLabels([spike, spike, { ...spike, name: 'Lavender' }], i18n)).toEqual([
+      'Flower spikes',
+      'Flower spikes 2',
+      'Lavender',
+    ])
+    expect(plantLabels([{ ...spike, habit: 'tuft' }], i18n)).toEqual(['Ornamental grass'])
+    // A name the owner gave is never handed to another plant.
+    expect(plantLabels([spike, { ...spike, name: 'Flower spikes' }], i18n)).toEqual([
+      'Flower spikes 2',
+      'Flower spikes',
+    ])
+    expect(new Set(plantLabels(bed().plants, i18n)).size).toBe(bed().plants.length)
+  })
+  test('renaming a plant changes neither its shape nor its place', () => {
+    const drawn = (name: string) =>
+      bedPlants(
+        planPlanting(bed({ plants: [{ ...plantingPreset('lavender'), name }] }), FLAT_GROUND),
+      ).map((chunk) => chunk.position)
+    expect(drawn('Hidcote')).toEqual(drawn('Lavender'))
+  })
+
+  test('a bed whose plants are all rejected keeps its fallen leaves', () => {
+    const plan = planPlanting(bed(), FLAT_GROUND, () => false)
+    expect(plan.placements).toHaveLength(0)
+    expect(bedPlants(plan)).toHaveLength(1)
+  })
+  test('fallen leaves lie on the soil in any weather, and draw no empty mesh', () => {
+    const plants = [{ habit: 'spike' } as PlantingNode['plants'][number]]
+    const litterHeights = (weather: PlantingNode['weather']) => {
+      const node = bed({ season: 'autumn', weather, plants })
+      const alone = bedPlants(planPlanting(node, FLAT_GROUND, () => false))[0]!.seasonal!
+      // Litter is written last, so it ends the first chunk.
+      return bedPlants(planPlanting(node, FLAT_GROUND))[0]!
+        .seasonal!.position.slice(-alone.position.length)
+        .filter((_, i) => i % 3 === 1)
+    }
+    expect(litterHeights('rain')).toEqual(litterHeights('none'))
+
+    const node = bed({ season: 'autumn' })
+    const building = BuildingNode.parse({ id: 'building_paved', parentId: site.id })
+    const level = LevelNode.parse({ id: 'level_paved', parentId: building.id, level: 0 })
+    const paving = SlabNode.parse({
+      id: 'slab_paved',
+      parentId: level.id,
+      polygon: [
+        [-8, -8],
+        [8, -8],
+        [8, 8],
+        [-8, 8],
+      ],
+      metadata: { flatwork: 'walk' },
+    })
+    const group = buildPlantingGeometry(node, context(node, [building, level, paving]))
+    expect(group.userData.planting.plants).toBe(0)
+    const names = group.children.map((mesh) => mesh.name)
+    expect(names).toContain('planting-season-0')
+    expect(names).not.toContain('planting-plants-0')
+  })
+
+  test('the budget counts exactly the triangles each habit writes', () => {
+    const plan = planPlanting(bed(), FLAT_GROUND)
+    for (const [habit, season, weather] of everyLook)
+      for (const [share, height] of [
+        [1, 0.12],
+        [0.4, 0.12],
+        [1, 1.5],
+      ] as const) {
+        const plant = { ...plan.input.node.plants[0]!, habit, height, flowerColor: '#ffffff' }
+        const placement = plan.placements[0]!
+        const out = plantWriter()
+        writePlant(out, plant, placement, 0, share, season, weather)
+        expect(writersOf(out).reduce((sum, { index }) => sum + index.length / 3, 0)).toBe(
+          plantTriangles(plantParts(plant, placement, season, weather), share),
+        )
+      }
+  })
+  test('the fullest beds stay within the triangle budget and rebuild identically', () => {
+    for (const [area, season, weather] of [
+      [60, 'summer', 'snow'],
+      [150, 'spring', 'none'],
+      [150, 'autumn', 'rain'],
+      [400, 'winter', 'snow'],
+      [400, 'summer', 'none'],
+    ] as const) {
+      const node = bed({ outline: undefined, area, season, weather })
+      const plan = planPlanting(node, FLAT_GROUND)
+      if (!plan.withinBudget) continue
+      const chunks = bedPlants(plan)
+      const plants = chunks.reduce(
+        (sum, chunk) => writersOf(chunk).reduce((n, { index }) => n + index.length / 3, sum),
+        0,
+      )
+      expect(plants + plan.groundTriangles).toBeLessThanOrEqual(PLANTING_MAX_TRIANGLES)
+      expect(bedPlants(plan)).toEqual(chunks)
+    }
+  })
+  test("the budget counts the shared shapes it draws, whatever the plants' scale", () => {
+    for (const [area, season, weather] of [
+      [150, 'spring', 'none'],
+      [400, 'summer', 'none'],
+      [400, 'winter', 'snow'],
+    ] as const) {
+      const plan = planPlanting(bed({ outline: undefined, area, season, weather }), FLAT_GROUND)
+      if (!plan.withinBudget) continue
+      // Small plants count fewer parts, but each copies a full-scale shape.
+      for (const scale of [0.85, 1.15]) {
+        const placements = plan.placements.map((placement) => ({ ...placement, scale }))
+        const chunks = bedPlants({ ...plan, placements, input: { ...plan.input, placements } })
+        const plants = chunks.reduce(
+          (sum, chunk) => writersOf(chunk).reduce((n, { index }) => n + index.length / 3, sum),
+          0,
+        )
+        expect(plants + plan.groundTriangles).toBeLessThanOrEqual(PLANTING_MAX_TRIANGLES)
+      }
+    }
   })
   test('plan dots are the actual accepted plants, with the same outline and selection palette', () => {
     const node = bed(),
@@ -229,6 +488,8 @@ describe('planting registration and editing surfaces', () => {
       'area',
       'pattern',
       'seed',
+      'season',
+      'weather',
       'ground',
       'edging',
     ])
@@ -385,5 +646,126 @@ describe('planting dependency invalidation', () => {
     const removed = { ...nodes }
     delete removed[slab.id]
     expect(plantingsOnChangedScene(removed, first.parts).dirty).toEqual([node.id])
+  })
+})
+
+describe('planting detail by size on screen', () => {
+  test('coarser levels draw a prefix of the same triangles, fewer of them, each sprite kept', () => {
+    const [chunk] = bedPlants(planPlanting(bed(), FLAT_GROUND))
+    const { index, counts } = largestFirst(chunk!.position, chunk!.uv, chunk!.index)
+    const triangles = (list: readonly number[]) => {
+      const keys: string[] = []
+      for (let i = 0; i < list.length; i += 3) keys.push(`${list[i]},${list[i + 1]},${list[i + 2]}`)
+      return keys.sort()
+    }
+    expect(triangles(index)).toEqual(triangles(chunk!.index))
+    expect(counts[0]).toBe(index.length)
+    for (let level = 1; level < counts.length; level++) {
+      expect(counts[level]! % 3).toBe(0)
+      expect(counts[level]!).toBeLessThan(counts[level - 1]!)
+    }
+    expect(counts.at(-1)!).toBeLessThan(index.length / 2)
+    // Flowers and leaves alike survive the coarsest level: every sprite drawn at all still is.
+    const uv = chunk!.uv
+    const cells = (list: readonly number[]) =>
+      new Set(
+        Array.from({ length: list.length / 3 }, (_, t) => {
+          const at = list[t * 3]! * 2
+          return `${Math.floor(uv[at]! * 4)},${Math.floor(uv[at + 1]! * 4)}`
+        }),
+      )
+    expect(cells(index.slice(0, counts.at(-1)))).toEqual(cells(index))
+  })
+
+  test('every level draws whole cards, heads and clumps, never part of one', () => {
+    for (const weather of ['none', 'snow'] as const) {
+      const [chunk] = bedPlants(planPlanting(bed({ weather, season: 'autumn' }), FLAT_GROUND))
+      if (weather === 'snow') expect(chunk!.snow?.index.length).toBeGreaterThan(0)
+      for (const writer of [chunk!, chunk!.seasonal, chunk!.snow]) {
+        if (!writer?.index.length) continue
+        const { index, counts } = largestFirst(writer.position, writer.uv, writer.index)
+        // A part is the triangles that share vertices: each card or head writes its own.
+        const part = new Map<number, number>()
+        const find = (v: number): number => {
+          const up = part.get(v) ?? v
+          if (up === v) return v
+          const root = find(up)
+          part.set(v, root)
+          return root
+        }
+        for (let i = 0; i < index.length; i += 3) {
+          const a = find(index[i]!)
+          part.set(find(index[i + 1]!), a)
+          part.set(find(index[i + 2]!), a)
+        }
+        const sizes = new Map<number, number>()
+        for (let i = 0; i < index.length; i += 3) {
+          const root = find(index[i]!)
+          sizes.set(root, (sizes.get(root) ?? 0) + 1)
+        }
+        for (const count of counts) {
+          const kept = new Map<number, number>()
+          for (let i = 0; i < count; i += 3) {
+            const root = find(index[i]!)
+            kept.set(root, (kept.get(root) ?? 0) + 1)
+          }
+          const torn = [...kept].filter(([root, n]) => n !== sizes.get(root)).length
+          expect(torn).toBe(0)
+        }
+      }
+    }
+  })
+})
+
+describe('shared plant shapes', () => {
+  test('a copied carpet never reaches past the clearance its placement was checked for', () => {
+    const base = PlantingNode.parse({ id: 'planting_reach', area: 4 }).plants[0]!
+    let worst = 0
+    const habit = 'carpet'
+    for (const spread of [0.1, 0.15, 0.3, 0.8])
+      for (const tall of [0.1, 0.5]) {
+        const height = Math.max(0.05, spread * tall)
+        const species = { ...base, habit, layer: 'edge' as const, spread, height, spacing: 0.12 }
+        for (let seed = 1; seed < 13; seed++)
+          for (const scale of [0.85, 1.15]) {
+            const out = plantWriter()
+            const at = { x: 0, y: 0, z: 0, species: 0, layer: species.layer, radius: 0, scale }
+            writePlantCopy(out, species, { ...at, seed: seed * 7777 }, 0, 1, 'summer', 'none')
+            for (let i = 0; i < out.position.length; i += 3)
+              worst = Math.max(
+                worst,
+                Math.hypot(out.position[i]!, out.position[i + 2]!) / plantingClearance(species),
+              )
+          }
+      }
+    expect(worst).toBeLessThanOrEqual(1 + 1e-9)
+  })
+
+  test('back mounds keep their seeded stature, apart from their spread scale', () => {
+    const base = PlantingNode.parse({ id: 'planting_stature', area: 4 }).plants[0]!
+    const species = { ...base, layer: 'back' as const, habit: 'mound' as const }
+    const top = (seed: number, scale: number) => {
+      const out = plantWriter()
+      const at = { x: 0, y: 0, z: 0, species: 0, layer: species.layer, radius: 0, scale, seed }
+      writePlantCopy(out, species, at, 0, 1, 'summer', 'none')
+      let y = 0
+      for (let i = 1; i < out.position.length; i += 3) y = Math.max(y, out.position[i]!)
+      return y
+    }
+    const sway = (seed: number, scale: number) => {
+      const out = plantWriter()
+      const at = { x: 0, y: 0, z: 0, species: 0, layer: species.layer, radius: 0, scale, seed }
+      writePlantCopy(out, species, at, 0, 1, 'summer', 'none')
+      return Math.max(...out.sway)
+    }
+    // Both seeds use the same shared shape (seed % 3), but `shell` gives them 0.8 and 1.2 statures.
+    const low = 3
+    const tall = 0xffffff00
+    expect(top(tall, 1) / top(low, 1)).toBeCloseTo(1.2 / 0.8, 1)
+    // Spread scale widens a crown; it does not raise its top.
+    expect(top(low, 1.15) / top(low, 0.85)).toBeCloseTo(1, 3)
+    // Wind moves what was drawn: sway follows the stature, not the spread.
+    expect(sway(tall, 1) / sway(low, 1)).toBeCloseTo(1.2 / 0.8, 1)
+    expect(sway(low, 1.15) / sway(low, 0.85)).toBeCloseTo(1, 3)
   })
 })

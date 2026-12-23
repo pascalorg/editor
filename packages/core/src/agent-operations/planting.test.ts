@@ -5,6 +5,9 @@ import {
   BuildingNode,
   FLAT_GROUND,
   LevelNode,
+  PLANTING_MIX_IDS,
+  PLANTING_MIXES,
+  PLANTING_PRESETS,
   type PlantingFacts,
   PlantingNode,
   planPlanting,
@@ -465,5 +468,46 @@ describe('planting scene clearance', () => {
     expect(separate(12, 0, 0.4)).toBe(false)
     expect(separate(22, 0, 0.4)).toBe(false)
     expect(separate(7.5, 0, 0.4)).toBe(true)
+  })
+})
+
+describe('add_planting presets', () => {
+  const nodes = { [site.id]: site }
+  test('every mix plants every one of its named plants in a bed', () => {
+    for (const mix of PLANTING_MIX_IDS) {
+      const outcome = call(nodes, { area: 24, mix, seed: 3 })
+      const facts = factsOf(outcome)
+      expect(created(outcome).plants.map((plant) => plant.name)).toEqual(
+        PLANTING_MIXES[mix].plants.map((id) => PLANTING_PRESETS[id].name),
+      )
+      expect(facts.bySpecies.reduce((sum, entry) => sum + entry.count, 0)).toBe(facts.plants)
+      for (const entry of facts.bySpecies) expect(entry.count).toBeGreaterThan(0)
+    }
+  })
+  test('a library plant keeps its look unless a field overrides it', () => {
+    const node = created(
+      call(nodes, {
+        area: 12,
+        plants: [{ preset: 'lavender' }, { preset: 'box', name: 'Yew', height: 1.1 }, {}],
+      }),
+    )
+    expect(node.plants[0]).toMatchObject(PLANTING_PRESETS.lavender)
+    expect(node.plants[1]).toMatchObject({ ...PLANTING_PRESETS.box, name: 'Yew', height: 1.1 })
+    expect(node.plants[2]!.name).toBeUndefined()
+  })
+  test('a mix replaces an existing bed’s plants, and cannot be combined with a list', () => {
+    const first = call(nodes, { area: 12 })
+    const bed = created(first)
+    const scene = { ...nodes, [bed.id]: bed }
+    const changed = call(scene, { plantingId: bed.id, mix: 'formal' })
+    expect(changed.changes?.update?.[0]?.data.plants?.map((plant) => plant.name)).toEqual([
+      'Box ball',
+      'Lavender',
+      'Creeping thyme',
+    ])
+    expect(codeOf(() => call(nodes, { area: 12, mix: 'shade', plants: [{}] }))).toBe(
+      'invalid_input',
+    )
+    expect(codeOf(() => call(nodes, { area: 12, mix: 'jungle' }))).toBe('invalid_input')
   })
 })

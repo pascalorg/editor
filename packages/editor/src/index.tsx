@@ -466,6 +466,7 @@ export {
   type SliderProps,
 } from './components/ui/controls/slider-control-wrappers'
 export { TerrainSculptPanel } from './components/ui/controls/terrain-sculpt-panel'
+export { TextControl } from './components/ui/controls/text-control'
 export { ToggleControl } from './components/ui/controls/toggle-control'
 export { ToolOptionsPanel } from './components/ui/controls/tool-options-panel'
 export { FloatingLevelSelector } from './components/ui/floating-level-selector'

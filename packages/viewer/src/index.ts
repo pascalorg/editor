@@ -391,6 +391,7 @@ export {
 export { SCRIPTED_MODEL_FLAG } from './lib/scripted-opening'
 export { filterSectionHits, type SectionAxis, type SectionShadows } from './lib/section'
 export { sectionBounds } from './lib/section-bounds'
+export { requestShadowUpdate } from './lib/shadow-cache'
 export { sortBatchByGeometryThenDepth } from './lib/shared-batch-builds'
 export {
   SITE_GROUND,

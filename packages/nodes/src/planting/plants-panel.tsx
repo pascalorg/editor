@@ -2,14 +2,30 @@
 
 import {
   PLANTING_LIMITS,
+  PLANTING_MIX_IDS,
+  PLANTING_MIXES,
+  PLANTING_PRESET_IDS,
+  type PlantingMixId,
   PlantingNode,
+  type PlantingPresetId,
   PlantingSpecies,
+  plantingBedInputs,
+  plantingFacts,
+  plantingPreset,
+  plantingSiteInputs,
   useLiveNodeOverrides,
   usePascalI18n,
   useScene,
 } from '@pascal-app/core'
-import { PanelSection, SelectControl, SliderControl, ToggleControl } from '@pascal-app/editor'
-import { useCallback } from 'react'
+import {
+  PanelSection,
+  SelectControl,
+  SliderControl,
+  TextControl,
+  ToggleControl,
+} from '@pascal-app/editor'
+import { useCallback, useMemo } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 
 type Species = PlantingNode['plants'][number]
 type NumberField = 'height' | 'spread' | 'spacing' | 'share'
@@ -29,6 +45,17 @@ export function editPlantingPlants(
   if (!parsed.success) return false
   useScene.getState().updateNode(id, { plants: parsed.data.plants })
   return true
+}
+
+const CARPET_HEIGHT = 0.12
+
+/** A groundcover is ankle high and a shrub is not, so crossing between them brings a height along. */
+export function withHabit(plant: Species, habit: Species['habit']): Species {
+  const low = Math.min(plant.height, CARPET_HEIGHT)
+  if (habit === 'carpet') return { ...plant, habit, height: low }
+  if (plant.habit === 'carpet' && plant.height <= Math.max(CARPET_HEIGHT, plant.spread * 0.5))
+    return { ...plant, habit, height: Math.max(plant.height, Math.min(0.9, plant.spread)) }
+  return { ...plant, habit }
 }
 
 function SpeciesNumber({
@@ -95,7 +122,124 @@ function SpeciesNumber({
   )
 }
 
-function SpeciesRow({ node, plant, index }: { node: PlantingNode; plant: Species; index: number }) {
+type I18n = ReturnType<typeof usePascalI18n>
+
+/** Library names in the reader's language; the chosen name is then the bed's own. */
+function presetNames(i18n: I18n): Record<PlantingPresetId, string> {
+  return {
+    lavender: i18n._({ id: 'node.planting.preset.lavender', message: 'Lavender' }),
+    rosemary: i18n._({ id: 'node.planting.preset.rosemary', message: 'Rosemary' }),
+    salvia: i18n._({ id: 'node.planting.preset.salvia', message: 'Salvia' }),
+    foxglove: i18n._({ id: 'node.planting.preset.foxglove', message: 'Foxglove' }),
+    catmint: i18n._({ id: 'node.planting.preset.catmint', message: 'Catmint' }),
+    geranium: i18n._({ id: 'node.planting.preset.geranium', message: 'Hardy geranium' }),
+    coneflower: i18n._({ id: 'node.planting.preset.coneflower', message: 'Coneflower' }),
+    rudbeckia: i18n._({ id: 'node.planting.preset.rudbeckia', message: 'Black-eyed Susan' }),
+    rose: i18n._({ id: 'node.planting.preset.rose', message: 'Shrub rose' }),
+    hydrangea: i18n._({ id: 'node.planting.preset.hydrangea', message: 'Hydrangea' }),
+    box: i18n._({ id: 'node.planting.preset.box', message: 'Box ball' }),
+    hosta: i18n._({ id: 'node.planting.preset.hosta', message: 'Hosta' }),
+    fern: i18n._({ id: 'node.planting.preset.fern', message: 'Fern' }),
+    reedGrass: i18n._({ id: 'node.planting.preset.reedGrass', message: 'Feather reed grass' }),
+    fountainGrass: i18n._({ id: 'node.planting.preset.fountainGrass', message: 'Fountain grass' }),
+    blueFescue: i18n._({ id: 'node.planting.preset.blueFescue', message: 'Blue fescue' }),
+    thyme: i18n._({ id: 'node.planting.preset.thyme', message: 'Creeping thyme' }),
+    periwinkle: i18n._({ id: 'node.planting.preset.periwinkle', message: 'Periwinkle' }),
+  }
+}
+
+function mixNames(i18n: I18n): Record<PlantingMixId, string> {
+  return {
+    cottage: i18n._({ id: 'node.planting.mix.cottage', message: 'Cottage' }),
+    prairie: i18n._({ id: 'node.planting.mix.prairie', message: 'Prairie' }),
+    mediterranean: i18n._({ id: 'node.planting.mix.mediterranean', message: 'Mediterranean' }),
+    shade: i18n._({ id: 'node.planting.mix.shade', message: 'Shade' }),
+    formal: i18n._({ id: 'node.planting.mix.formal', message: 'Formal' }),
+  }
+}
+
+export function namedPreset(id: PlantingPresetId, names: Record<PlantingPresetId, string>) {
+  return { ...plantingPreset(id), name: names[id] }
+}
+
+function automaticName(plant: Species, i18n: I18n): string {
+  const flowers = plant.flowerColor !== undefined
+  switch (plant.habit) {
+    case 'ball':
+      return i18n._({ id: 'node.planting.plants.auto.ball', message: 'Clipped ball' })
+    case 'spike':
+      return flowers
+        ? i18n._({ id: 'node.planting.plants.auto.spike', message: 'Flower spikes' })
+        : i18n._({ id: 'node.planting.plants.auto.leafySpike', message: 'Leafy spikes' })
+    case 'tuft':
+      return i18n._({ id: 'node.planting.plants.auto.tuft', message: 'Ornamental grass' })
+    case 'carpet':
+      return flowers
+        ? i18n._({
+            id: 'node.planting.plants.auto.floweringCarpet',
+            message: 'Flowering groundcover',
+          })
+        : i18n._({ id: 'node.planting.plants.auto.carpet', message: 'Groundcover' })
+    default:
+      return flowers
+        ? i18n._({ id: 'node.planting.plants.auto.floweringMound', message: 'Flowering shrub' })
+        : i18n._({ id: 'node.planting.plants.auto.mound', message: 'Leafy shrub' })
+  }
+}
+
+/**
+ * What each plant is called in the panel: the owner's name for it, or one that describes it. A
+ * described name is never saved, so it follows the plant's form and the reader's language.
+ */
+export function plantLabels(plants: readonly Species[], i18n: I18n): string[] {
+  const taken = new Set(plants.flatMap(({ name }) => (name ? [name] : [])))
+  return plants.map((plant) => {
+    if (plant.name) return plant.name
+    const base = automaticName(plant, i18n)
+    let label = base
+    for (let number = 2; taken.has(label); number++) label = `${base} ${number}`
+    taken.add(label)
+    return label
+  })
+}
+
+function SpeciesName({
+  value,
+  label,
+  onCommit,
+}: {
+  value?: string
+  label: string
+  onCommit: (name?: string) => void
+}) {
+  const i18n = usePascalI18n()
+  return (
+    <TextControl
+      label={i18n._({ id: 'node.planting.plants.name', message: 'Name' })}
+      maxLength={60}
+      onCommit={(typed) => {
+        // Emptied, or left as it was: an unnamed plant keeps its automatic name.
+        const next = typed === label ? value : typed || undefined
+        if (next !== value) onCommit(next)
+      }}
+      value={label}
+    />
+  )
+}
+
+function SpeciesRow({
+  node,
+  plant,
+  index,
+  label,
+  count,
+}: {
+  node: PlantingNode
+  plant: Species
+  index: number
+  label: string
+  count?: number
+}) {
   const i18n = usePascalI18n()
   const update = (patch: Partial<Species>) =>
     editPlantingPlants(node.id, (plants) =>
@@ -104,15 +248,30 @@ function SpeciesRow({ node, plant, index }: { node: PlantingNode; plant: Species
   return (
     <fieldset className="space-y-2 rounded-lg border border-border p-3">
       <legend className="px-1 text-xs font-medium">
-        {i18n._({
-          id: 'node.planting.plants.plant',
-          message: 'Plant {number}',
-          values: { number: index + 1 },
-        })}
+        {label}
+        {count !== undefined &&
+          i18n._({
+            id: 'node.planting.plants.count',
+            message: ' · {count, plural, one {# plant} other {# plants}}',
+            values: { count },
+          })}
       </legend>
+      <SpeciesName
+        label={label}
+        onCommit={(name) =>
+          editPlantingPlants(node.id, (plants) =>
+            plants.map((entry, at) => {
+              if (at !== index) return entry
+              const { name: _old, ...rest } = entry
+              return name ? { ...rest, name } : rest
+            }),
+          )
+        }
+        value={plant.name}
+      />
       <SelectControl
         label={i18n._({ id: 'node.planting.plants.habit', message: 'Habit' })}
-        onChange={(habit) => update({ habit })}
+        onChange={(habit) => update(withHabit(plant, habit))}
         options={[
           {
             value: 'mound',
@@ -225,10 +384,39 @@ function SpeciesRow({ node, plant, index }: { node: PlantingNode; plant: Species
   )
 }
 
+type SceneNodes = ReturnType<typeof useScene.getState>['nodes']
+
+/**
+ * The same retained scatter the bed draws, so the list is what gets planted. Laying a bed out
+ * costs about a frame, so it is redone only when the bed or something near it changes.
+ */
+function usePlantingFacts(planting: PlantingNode) {
+  const readInputs = useMemo(() => {
+    let seen: SceneNodes | undefined
+    let inputs: unknown[] = []
+    return ({ nodes }: { nodes: SceneNodes }) => {
+      if (nodes !== seen) {
+        seen = nodes
+        const site = planting.parentId ? plantingSiteInputs(planting.parentId, nodes) : null
+        inputs = plantingBedInputs(planting, site)
+      }
+      return inputs
+    }
+  }, [planting])
+  const inputs = useScene(useShallow(readInputs))
+  // biome-ignore lint/correctness/useExhaustiveDependencies: inputs stands for every scene node the layout reads.
+  return useMemo(() => plantingFacts(planting, useScene.getState().nodes), [planting, inputs])
+}
+
 export default function PlantingPlantsPanel({ node }: { node: PlantingNode }) {
   const i18n = usePascalI18n()
   const current = useScene((state) => state.nodes[node.id])
   const planting = current?.type === 'planting' ? current : node
+  const facts = usePlantingFacts(planting)
+  const presets = presetNames(i18n)
+  const mixes = mixNames(i18n)
+  const labels = plantLabels(planting.plants, i18n)
+  const full = planting.plants.length >= PLANTING_LIMITS.maxSpecies
   return (
     <PanelSection title={i18n._({ id: 'node.planting.plants.title', message: 'Plants' })}>
       <p className="mb-3 text-xs text-muted-foreground">
@@ -239,12 +427,51 @@ export default function PlantingPlantsPanel({ node }: { node: PlantingNode }) {
         })}
       </p>
       <div className="space-y-3">
+        <SelectControl<PlantingMixId | ''>
+          label={i18n._({ id: 'node.planting.plants.mix', message: 'Use a mix' })}
+          onChange={(mix) => {
+            if (!mix) return
+            editPlantingPlants(planting.id, () =>
+              PLANTING_MIXES[mix].plants.map((id) => namedPreset(id, presets)),
+            )
+          }}
+          options={PLANTING_MIX_IDS.map((id) => ({ value: id, label: mixes[id] }))}
+          value=""
+        />
+        <p className="text-xs text-muted-foreground">
+          {i18n._({
+            id: 'node.planting.plants.total',
+            message: '{count, plural, one {# plant} other {# plants}} in this bed',
+            values: { count: facts.plants },
+          })}
+        </p>
         {planting.plants.map((plant, index) => (
-          <SpeciesRow index={index} key={`${planting.id}-${index}`} node={planting} plant={plant} />
+          <SpeciesRow
+            count={facts.bySpecies[index]?.count}
+            index={index}
+            key={`${planting.id}-${index}`}
+            label={labels[index] as string}
+            node={planting}
+            plant={plant}
+          />
         ))}
+        {!full && (
+          <SelectControl<PlantingPresetId | ''>
+            label={i18n._({
+              id: 'node.planting.plants.addFromLibrary',
+              message: 'Add from library',
+            })}
+            onChange={(id) => {
+              if (!id) return
+              editPlantingPlants(planting.id, (plants) => [...plants, namedPreset(id, presets)])
+            }}
+            options={PLANTING_PRESET_IDS.map((id) => ({ value: id, label: presets[id] }))}
+            value=""
+          />
+        )}
         <button
           className="rounded-full border border-border px-3 py-1 text-xs disabled:opacity-40"
-          disabled={planting.plants.length >= PLANTING_LIMITS.maxSpecies}
+          disabled={full}
           onClick={() =>
             editPlantingPlants(planting.id, (plants) => [...plants, PlantingSpecies.parse({})])
           }

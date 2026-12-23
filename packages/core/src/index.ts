@@ -680,13 +680,27 @@ export {
   plantingSimple,
 } from './lib/planting-outline'
 export {
+  PLANTING_MIX_IDS,
+  PLANTING_MIXES,
+  PLANTING_PRESET_IDS,
+  PLANTING_PRESETS,
+  type PlantingMixId,
+  type PlantingPresetId,
+  plantingMix,
+  plantingPreset,
+} from './lib/planting-presets'
+export {
   type PlantingAccept,
   type PlantingPlacement,
+  plantingClearance,
   plantingSeenDepth,
   scatterPlanting,
 } from './lib/planting-scatter'
 export {
   PLANTING_SCENE_DEPENDENCY_TYPES,
+  type PlantingSiteInputs,
+  plantingBedInputs,
+  plantingSiteInputs,
   resolvePlantingAccept,
   resolvePlantingGround,
 } from './lib/planting-scene'

@@ -22,6 +22,16 @@ export const plantingParametrics: ParametricDescriptor<PlantingNode> = {
       ],
     },
     {
+      label: 'Season',
+      fields: [{ key: 'season', kind: 'enum', options: ['spring', 'summer', 'autumn', 'winter'] }],
+    },
+    {
+      label: 'Weather',
+      fields: [
+        { key: 'weather', kind: 'enum', options: ['none', 'rain', 'snow'], display: 'segmented' },
+      ],
+    },
+    {
       label: 'Ground',
       fields: [
         { key: 'ground', kind: 'enum', options: ['soil', 'mulch', 'none'], display: 'segmented' },

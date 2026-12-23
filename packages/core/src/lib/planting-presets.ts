@@ -1,0 +1,230 @@
+import type { PlantingSpecies } from '../schema'
+
+/** Familiar garden plants drawn with the bed's own habits; sizes are mature, in metres. */
+export const PLANTING_PRESETS = {
+  lavender: {
+    name: 'Lavender',
+    habit: 'spike',
+    height: 0.6,
+    spread: 0.6,
+    spacing: 0.45,
+    share: 1,
+    layer: 'mid',
+    leafColor: '#8a9a86',
+    flowerColor: '#8a6fc0',
+  },
+  rosemary: {
+    name: 'Rosemary',
+    habit: 'mound',
+    height: 0.9,
+    spread: 0.8,
+    spacing: 0.7,
+    share: 1,
+    layer: 'back',
+    leafColor: '#5f7058',
+    flowerColor: '#9db3e0',
+  },
+  salvia: {
+    name: 'Salvia',
+    habit: 'spike',
+    height: 0.6,
+    spread: 0.5,
+    spacing: 0.4,
+    share: 1,
+    layer: 'mid',
+    leafColor: '#567a4c',
+    flowerColor: '#5a3fa0',
+  },
+  foxglove: {
+    name: 'Foxglove',
+    habit: 'spike',
+    height: 1.2,
+    spread: 0.5,
+    spacing: 0.45,
+    share: 1,
+    layer: 'back',
+    leafColor: '#4f7046',
+    flowerColor: '#c76aa8',
+  },
+  catmint: {
+    name: 'Catmint',
+    habit: 'mound',
+    height: 0.45,
+    spread: 0.6,
+    spacing: 0.45,
+    share: 1,
+    layer: 'edge',
+    leafColor: '#8fa58a',
+    flowerColor: '#9a8fd6',
+  },
+  geranium: {
+    name: 'Hardy geranium',
+    habit: 'mound',
+    height: 0.4,
+    spread: 0.5,
+    spacing: 0.4,
+    share: 1,
+    layer: 'mid',
+    leafColor: '#577f45',
+    flowerColor: '#b98ad8',
+  },
+  coneflower: {
+    name: 'Coneflower',
+    habit: 'mound',
+    height: 0.8,
+    spread: 0.5,
+    spacing: 0.45,
+    share: 1,
+    layer: 'mid',
+    leafColor: '#4e6f40',
+    flowerColor: '#d06a8a',
+  },
+  rudbeckia: {
+    name: 'Black-eyed Susan',
+    habit: 'mound',
+    height: 0.7,
+    spread: 0.5,
+    spacing: 0.45,
+    share: 1,
+    layer: 'mid',
+    leafColor: '#55733f',
+    flowerColor: '#e8b02a',
+  },
+  rose: {
+    name: 'Shrub rose',
+    habit: 'mound',
+    height: 1,
+    spread: 0.9,
+    spacing: 0.8,
+    share: 1,
+    layer: 'back',
+    leafColor: '#3f6236',
+    flowerColor: '#d6476b',
+  },
+  hydrangea: {
+    name: 'Hydrangea',
+    habit: 'mound',
+    height: 1.2,
+    spread: 1.2,
+    spacing: 1,
+    share: 1,
+    layer: 'back',
+    leafColor: '#4b7a3c',
+    flowerColor: '#eef0f6',
+  },
+  box: {
+    name: 'Box ball',
+    habit: 'ball',
+    height: 0.6,
+    spread: 0.6,
+    spacing: 0.7,
+    share: 1,
+    layer: 'mid',
+    leafColor: '#2f4f2a',
+  },
+  hosta: {
+    name: 'Hosta',
+    habit: 'mound',
+    height: 0.5,
+    spread: 0.8,
+    spacing: 0.6,
+    share: 1,
+    layer: 'mid',
+    leafColor: '#4f7a4a',
+  },
+  fern: {
+    name: 'Fern',
+    habit: 'tuft',
+    height: 0.7,
+    spread: 0.7,
+    spacing: 0.55,
+    share: 1,
+    layer: 'mid',
+    leafColor: '#5d8a3e',
+  },
+  reedGrass: {
+    name: 'Feather reed grass',
+    habit: 'tuft',
+    height: 1.5,
+    spread: 0.6,
+    spacing: 0.55,
+    share: 1,
+    layer: 'back',
+    leafColor: '#a39a55',
+  },
+  fountainGrass: {
+    name: 'Fountain grass',
+    habit: 'tuft',
+    height: 0.8,
+    spread: 0.8,
+    spacing: 0.6,
+    share: 1,
+    layer: 'mid',
+    leafColor: '#8f9a5a',
+  },
+  blueFescue: {
+    name: 'Blue fescue',
+    habit: 'tuft',
+    height: 0.25,
+    spread: 0.3,
+    spacing: 0.25,
+    share: 1,
+    layer: 'edge',
+    leafColor: '#7f9fa8',
+  },
+  thyme: {
+    name: 'Creeping thyme',
+    habit: 'carpet',
+    height: 0.08,
+    spread: 0.5,
+    spacing: 0.35,
+    share: 1,
+    layer: 'edge',
+    leafColor: '#6b8250',
+    flowerColor: '#c79ad6',
+  },
+  periwinkle: {
+    name: 'Periwinkle',
+    habit: 'carpet',
+    height: 0.15,
+    spread: 0.6,
+    spacing: 0.4,
+    share: 1,
+    layer: 'edge',
+    leafColor: '#3e6337',
+    flowerColor: '#6f74c8',
+  },
+} as const satisfies Record<string, PlantingSpecies & { name: string }>
+
+export type PlantingPresetId = keyof typeof PLANTING_PRESETS
+export const PLANTING_PRESET_IDS = Object.keys(PLANTING_PRESETS) as [
+  PlantingPresetId,
+  ...PlantingPresetId[],
+]
+
+/** Whole-bed plantings in a recognisable style; each lists plants back to edge. */
+export const PLANTING_MIXES = {
+  cottage: { name: 'Cottage', plants: ['rose', 'foxglove', 'geranium', 'lavender', 'catmint'] },
+  prairie: {
+    name: 'Prairie',
+    plants: ['reedGrass', 'coneflower', 'rudbeckia', 'salvia', 'fountainGrass', 'blueFescue'],
+  },
+  mediterranean: {
+    name: 'Mediterranean',
+    plants: ['rosemary', 'lavender', 'salvia', 'blueFescue', 'thyme'],
+  },
+  shade: { name: 'Shade', plants: ['hydrangea', 'fern', 'hosta', 'geranium', 'periwinkle'] },
+  formal: { name: 'Formal', plants: ['box', 'lavender', 'thyme'] },
+} as const satisfies Record<string, { name: string; plants: readonly PlantingPresetId[] }>
+
+export type PlantingMixId = keyof typeof PLANTING_MIXES
+export const PLANTING_MIX_IDS = Object.keys(PLANTING_MIXES) as [PlantingMixId, ...PlantingMixId[]]
+
+/** A fresh, editable copy: the bed owns its plants once chosen. */
+export function plantingPreset(id: PlantingPresetId): PlantingSpecies {
+  return { ...PLANTING_PRESETS[id] }
+}
+
+export function plantingMix(id: PlantingMixId): PlantingSpecies[] {
+  return PLANTING_MIXES[id].plants.map(plantingPreset)
+}

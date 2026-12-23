@@ -4,10 +4,22 @@ import { belongsToSite } from './site-context'
 type NodeType = AnyNode['type']
 type Nodes = Readonly<Record<string, AnyNode>>
 
+/**
+ * Of a Site's nodes of one kind, those an edit of its ground actually reaches. A kind that
+ * reads only the ground near it leaves the rest built.
+ */
+export type SiteGroundAffected = (
+  ids: AnyNodeId[],
+  siteId: string,
+  before: Nodes,
+  after: Nodes,
+) => AnyNodeId[]
+
 type Registration = {
   kind: NodeType
   types: ReadonlySet<string>
   previous: Map<string, unknown[]>
+  affected?: SiteGroundAffected
 }
 
 const registrations = new Map<symbol, Registration>()
@@ -18,7 +30,13 @@ function ensureSceneSubscription() {
   unsubscribeScene = useScene.subscribe((state, before) => {
     if (state.nodes === before.nodes) return
     for (const entry of registrations.values()) {
-      const next = siteKindsOnChangedGround(state.nodes, entry.previous, entry.kind, entry.types)
+      const next = siteKindsOnChangedGround(
+        state.nodes,
+        entry.previous,
+        entry.kind,
+        entry.types,
+        entry.affected && { affected: entry.affected, before: before.nodes },
+      )
       entry.previous = next.parts
       for (const id of next.dirty) state.markDirty(id)
     }
@@ -71,6 +89,7 @@ export function siteKindsOnChangedGround(
   previous: Map<string, unknown[]>,
   kind: NodeType,
   dependencyTypes: ReadonlySet<string> | readonly string[],
+  narrow?: { affected: SiteGroundAffected; before: Nodes },
 ): { dirty: AnyNodeId[]; parts: Map<string, unknown[]> } {
   const types = toTypeSet(dependencyTypes)
   const bySite = new Map<string, AnyNodeId[]>()
@@ -92,7 +111,9 @@ export function siteKindsOnChangedGround(
     const now = siteGroundParts(nodes, siteId, types)
     const before = previous.get(siteId)
     parts.set(siteId, now)
-    if (previous.has(siteId) && !sameParts(before, now)) for (const id of ids) dirty.add(id)
+    if (!previous.has(siteId) || sameParts(before, now)) continue
+    const reached = narrow ? narrow.affected(ids, siteId, narrow.before, nodes) : ids
+    for (const id of reached) dirty.add(id)
   }
   return { dirty: [...dirty], parts }
 }
@@ -104,6 +125,7 @@ export function siteKindsOnChangedGround(
 export function registerSiteGroundInvalidation(
   kind: NodeType,
   dependencyTypes: ReadonlySet<string> | readonly string[],
+  affected?: SiteGroundAffected,
 ): () => void {
   const types = toTypeSet(dependencyTypes)
   const key = Symbol(kind)
@@ -111,6 +133,7 @@ export function registerSiteGroundInvalidation(
     kind,
     types,
     previous: siteKindsOnChangedGround(useScene.getState().nodes, new Map(), kind, types).parts,
+    affected,
   })
   ensureSceneSubscription()
   return () => {

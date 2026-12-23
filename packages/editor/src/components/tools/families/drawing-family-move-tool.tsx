@@ -206,6 +206,10 @@ export function DrawingFamilyMoveTool({ headless = false }: { headless?: boolean
         gesture = createGesture()
         throw error
       }
+      // The preview was only a transform. These kinds keep their place in their points, so the
+      // mesh must be rebuilt from the saved ones or it falls back to where it started.
+      for (const id of [node.id, ...connected.map((update) => update.id)])
+        useScene.getState().markDirty(id)
       swallowNextClick()
       finish()
       useViewer.getState().setSelection({ selectedIds: [node.id] })
