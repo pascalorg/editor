@@ -1,6 +1,7 @@
 import type { SurfacePoseAdapter } from '../intent/surface-pose-adapters'
 import { composeFrames, frame, matrixEuler } from '../procedural-items/spatial'
 import type { AnyNode } from '../schema/types'
+import { sceneRoles } from '../schema/types'
 
 export const itemSurfacePose: SurfacePoseAdapter<Extract<AnyNode, { type: 'item' }>> = (
   _node,
@@ -12,7 +13,7 @@ export const itemSurfacePose: SurfacePoseAdapter<Extract<AnyNode, { type: 'item'
     frame(pose.position, pose.rotation),
     frame([0, 0, 0], [-Math.PI / 2, 0, 0]),
   )
-  const wallYaw = host.type === 'wall' ? binding.wallYaw : undefined
+  const wallYaw = sceneRoles.wall.node(host) ? binding.wallYaw : undefined
   const result =
     wallYaw !== undefined ? composeFrames(mounted, frame([0, 0, 0], [0, wallYaw, 0])) : mounted
   // Keep the yaw canonical for plan editing, including turns past 90 degrees.

@@ -1,4 +1,5 @@
 import type { AnyNode } from '../schema'
+import { sceneRoles } from '../schema/types'
 import type { SceneEntry } from './scene-index'
 
 type Nodes = Readonly<Record<string, AnyNode>>
@@ -143,7 +144,7 @@ export function resolveDistributionGroups(entries: SceneEntry[], nodes: Nodes) {
   }
   for (const row of entries) {
     const n = nodes[row.id]!
-    if (n.type === 'building') {
+    if (sceneRoles.building.node(n)) {
       buildings++
       const nets = (n.metadata?.bim as { networks?: unknown })?.networks
       if (Array.isArray(nets))
@@ -217,12 +218,18 @@ export function resolveDistributionGroups(entries: SceneEntry[], nodes: Nodes) {
   // A light can be a compound item. Its child geometry follows the
   // assembly even though only the assembly ID is wired to the branch.
   for (const r of rows.values()) {
-    if (r.kind !== 'item' || r.systemGroup || r.run || references.has(scope.get(r.id)! + r.id))
+    if (
+      !sceneRoles.item.entry(r) ||
+      r.systemGroup ||
+      r.run ||
+      references.has(scope.get(r.id)! + r.id)
+    )
       continue
     const id = nodes[r.id]?.parentId
     const parent = id ? rows.get(id) : undefined
     if (
-      parent?.kind === 'item' &&
+      parent &&
+      sceneRoles.item.entry(parent) &&
       parent.systemGroup &&
       parent.groupBasis !== 'Assembly part' &&
       scope.get(parent.id) === scope.get(r.id)

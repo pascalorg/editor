@@ -14,6 +14,7 @@ import {
   isUnlinkedLighting,
   optionalServiceLabel,
   sceneRegistry,
+  sceneRoles,
   usePascalI18n,
   useScene,
   useSceneNodeSelector,
@@ -151,7 +152,7 @@ export function useBimLayers() {
       if (!index.physical.has(id)) continue
       members.add(id)
       const parent = current[id]
-      if (parent?.type === 'roof')
+      if (sceneRoles.roof.node(parent))
         for (const child of parent.children) if (index.physical.has(child)) members.add(child)
     }
     return [...members]
@@ -238,7 +239,7 @@ export function useBimLayers() {
       if (!index.physical.has(id)) continue
       result.add(id)
       const node = current[id]
-      if (node?.type === 'roof') for (const child of node.children) result.add(child)
+      if (sceneRoles.roof.node(node)) for (const child of node.children) result.add(child)
     }
     return result.size === shown.length ? shown : [...result]
   }, [
@@ -358,7 +359,7 @@ export function frameBuilding(exploded = false, site = false, animate = false) {
   const box = new Box3()
   const point = new Vector3()
   for (const building of scene) {
-    if (building.type !== 'building') continue
+    if (!sceneRoles.building.node(building)) continue
     const rotation = new Euler(...building.rotation)
     const origin = new Vector3(...building.position)
     const add = (px: number, pz: number) => {
@@ -366,10 +367,10 @@ export function frameBuilding(exploded = false, site = false, animate = false) {
     }
     for (const levelId of building.children) {
       const level = nodes[levelId]
-      if (level?.type !== 'level') continue
+      if (!sceneRoles.level.node(level)) continue
       for (const id of level.children) {
         const n = nodes[id]
-        if (n?.type === 'wall') {
+        if (sceneRoles.wall.node(n)) {
           add(n.start[0], n.start[1])
           add(n.end[0], n.end[1])
         } else if (n && isElementNode(n) && bimClassOf(n) === 'slab') {
@@ -384,11 +385,11 @@ export function frameBuilding(exploded = false, site = false, animate = false) {
     z = center.z
   const depth = box.max.z - box.min.z
   const span = Math.max(box.max.x - box.min.x, depth, 4)
-  const roofed = exploded && scene.some((n) => n.type === 'roof')
-  const levels = scene.filter((n) => n.type === 'level' && n.visible !== false)
+  const roofed = exploded && scene.some((n) => sceneRoles.roof.node(n))
+  const levels = scene.filter((n) => sceneRoles.level.node(n) && n.visible !== false)
   const height =
     levels.reduce(
-      (h, n) => h + (n.type === 'level' ? (n.height ?? 3) + (n.baseElevation ?? 0) : 0),
+      (h, n) => h + (sceneRoles.level.node(n) ? (n.height ?? 3) + (n.baseElevation ?? 0) : 0),
       0,
     ) +
     Math.max(0, levels.length - 1) * (roofed ? EXPLODED_GAP : 0)
@@ -401,7 +402,7 @@ export function frameBuilding(exploded = false, site = false, animate = false) {
   const forward = Math.hypot(0.29, 0.78)
   const along = ((box.max.x - box.min.x) * 0.29 + depth * 0.78) / forward
   const fit = ((height * forward + along * pitch) / Math.hypot(forward, pitch)) * aspect * 1.45
-  const lot = site ? scene.find((n) => n.type === 'site') : undefined
+  const lot = site ? scene.find((n) => sceneRoles.site.node(n)) : undefined
   const width = lot
     ? Math.max(
         span * 3.6,
@@ -448,7 +449,7 @@ function revealSelection(element: HTMLDivElement | null) {
   element?.scrollIntoView({ block: 'nearest' })
 }
 export function inspectPart(n: AnyNode, { frame = true } = {}) {
-  if (n.type === 'level') {
+  if (sceneRoles.level.node(n)) {
     navigateToLevel(n.id)
     return
   }
@@ -461,18 +462,18 @@ export function inspectPart(n: AnyNode, { frame = true } = {}) {
   )
     focusSystem(null)
   const nodes = useScene.document.view().nodes
-  if (n.type === 'building') {
+  if (sceneRoles.building.node(n)) {
     useViewer.getState().setSelection({ buildingId: n.id, selectedIds: [] })
     return
   }
-  if (n.type === 'site' || n.type === 'element-type') {
+  if (sceneRoles.site.node(n) || sceneRoles.elementType.node(n)) {
     useViewer.getState().setSelection({ selectedIds: [n.id] })
     return
   }
   const ancestor = findLevelAncestorId(n.id, nodes)
   const level = ancestor ? nodes[ancestor] : undefined
   useViewer.getState().setSelection({
-    ...(level?.type === 'level' ? { levelId: level.id } : {}),
+    ...(sceneRoles.level.node(level) ? { levelId: level.id } : {}),
     selectedIds: [n.id],
   })
   if (frame) framePart(n)
@@ -499,10 +500,10 @@ function framePart(n: AnyNode) {
     if (
       'surfaceBinding' in n &&
       n.surfaceBinding &&
-      nodes[n.surfaceBinding.target]?.type === 'wall'
+      sceneRoles.wall.node(nodes[n.surfaceBinding.target])
     ) {
       const yaw =
-        n.type === 'item' && n.surfaceBinding.pose !== 'vertical'
+        sceneRoles.item.node(n) && n.surfaceBinding.pose !== 'vertical'
           ? (n.surfaceBinding.wallYaw ?? 0)
           : undefined
       direction.copy(inspectionWallDirection(yaw)).transformDirection(obj.matrixWorld)

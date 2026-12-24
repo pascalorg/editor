@@ -42,13 +42,14 @@ import {
 import { ObjectDetails } from './object-details'
 import { useObjectDrafts } from './object-drafts'
 import { classLabel } from './object-filter'
+import { PageSelect } from './page-select'
 import {
   canFocus,
   groupPath,
+  type SystemPage,
   searchGroups,
   searchMembers,
   summarizeGroup,
-  type SystemPage,
   systemPage,
   visitGroup,
 } from './system-navigation'
@@ -365,23 +366,7 @@ export default function SystemExplorer() {
           >
             <ChevronLeft size={14} />
           </button>
-          <input
-            type="number"
-            aria-label={i18n._({ id: 'editor.objects.page', message: 'Page' })}
-            key={page}
-            min={1}
-            max={last + 1}
-            defaultValue={page + 1}
-            className="w-12 rounded border border-border bg-background px-1 text-center text-foreground"
-            onBlur={(event) => {
-              const n = event.currentTarget.valueAsNumber
-              if (Number.isInteger(n) && n > 0 && n <= last + 1) changePage(n - 1)
-              else event.currentTarget.value = String(page + 1)
-            }}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') event.currentTarget.blur()
-            }}
-          />
+          <PageSelect page={page} last={last} onChange={changePage} />
           <span className="tabular-nums">
             {offset + 1}–{Math.min(size, offset + pageSize)} / {size}
           </span>

@@ -1,12 +1,13 @@
 import type { AnyNode, AnyNodeId } from '../schema'
 import type { Distribution } from '../schema/base'
 import { bimClassOf, ELEMENT_CLASSES, isElementNode } from '../schema/element-classes'
+import { sceneRoles } from '../schema/types'
 
 import { resolveDistributionGroups } from './distribution-groups'
 
 /** Explicit opt-in for imported building inspections. Never infer this from a name or collection. */
 export function inspectionInfo(site: Pick<AnyNode, 'type' | 'metadata'> | null | undefined) {
-  const value = site?.type === 'site' ? site.metadata?.inspection : undefined
+  const value = sceneRoles.site.node(site) ? site.metadata?.inspection : undefined
   if (
     !value ||
     typeof value !== 'object' ||
@@ -180,7 +181,7 @@ export function pathMetres(path: readonly Point[]) {
 export function profileLegs(n: AnyNode, nodes: Nodes) {
   if (!isElementNode(n)) return
   const type = n.typeId ? nodes[n.typeId] : undefined
-  const def = type?.type === 'element-type' ? type : undefined
+  const def = sceneRoles.elementType.node(type) ? type : undefined
   const shape = n.shapeSource ?? def?.shapeSource
   if (shape?.kind !== 'recipe' || shape.recipeId !== 'pascal:extruded-profile') return
   const h = n.params.height ?? def?.params.height
@@ -220,12 +221,12 @@ export function indexEntry(n: AnyNode, nodes: Nodes): SceneEntry {
   const mounting = n.metadata?.wallMount as { basis?: string; review?: string } | undefined
   const d = n.distribution
   const kind = isElementNode(n) ? bimClassOf(n) : n.type
-  const asset = n.type === 'item' ? text(n.asset?.category) : undefined
-  const name = n.name || (n.type === 'item' && n.asset?.name) || kind.replaceAll('-', ' ')
+  const asset = sceneRoles.item.node(n) ? text(n.asset?.category) : undefined
+  const name = n.name || (sceneRoles.item.node(n) && n.asset?.name) || kind.replaceAll('-', ' ')
   // Some imported families put end caps in the same category as their pipe.
   const cap = kind === 'flow-segment' && bim.role === 'cleanout-cap'
   const run: Run | undefined =
-    cap || bim.quantityOwner === false || n.type === 'element-type'
+    cap || bim.quantityOwner === false || sceneRoles.elementType.node(n)
       ? undefined
       : (d?.run ?? runFor(kind, bim))
   const ifcClass = cap
@@ -249,7 +250,7 @@ export function indexEntry(n: AnyNode, nodes: Nodes): SceneEntry {
   const parent = n.parentId ? nodes[n.parentId] : undefined
   const hostId =
     ('wallId' in n ? text(n.wallId) : undefined) ??
-    (n.type === 'item' ? n.roofSegmentId : undefined) ??
+    (sceneRoles.item.node(n) ? n.roofSegmentId : undefined) ??
     ('surfaceBinding' in n ? n.surfaceBinding?.target : undefined) ??
     ('hostedBy' in n ? n.hostedBy?.hostId : undefined) ??
     text(bim.host) ??
@@ -264,17 +265,16 @@ export function indexEntry(n: AnyNode, nodes: Nodes): SceneEntry {
     text(bim.network) ??
     text(recordedSystems.join(' / ')) ??
     ('system' in n ? text(n.system) : undefined)
-  const material =
-    n.type === 'pipe-segment'
-      ? n.pipeMaterial
-      : n.type === 'duct-segment'
-        ? n.ductMaterial
-        : d?.material
+  const material = sceneRoles.pipeRun.node(n)
+    ? n.pipeMaterial
+    : sceneRoles.ductRun.node(n)
+      ? n.ductMaterial
+      : d?.material
   const measurement = run ? length(n, nodes, bim) : undefined
   const basis =
     text(mounting?.basis) ??
     text(bim.basis) ??
-    (n.type === 'item' && n.source?.kind === 'script' ? 'Procedural' : undefined)
+    (sceneRoles.item.node(n) && n.source?.kind === 'script' ? 'Procedural' : undefined)
   const room = text(bim.room)
   const guid = text(bim.guid)
   const issue =
@@ -307,7 +307,7 @@ export function indexEntry(n: AnyNode, nodes: Nodes): SceneEntry {
     bim.confidence,
     bim.sourceId,
     Array.isArray(bim.sourceIds) && bim.sourceIds.filter(text).join(' '),
-    n.type === 'site' &&
+    sceneRoles.site.node(n) &&
       [
         n.address?.street,
         n.address?.city,
@@ -367,7 +367,7 @@ function level(node: AnyNode, nodes: Nodes) {
   let parent: AnyNode | undefined = node
   const visited = new Set<string>()
   while (parent && !visited.has(parent.id)) {
-    if (parent.type === 'level') return parent.id
+    if (sceneRoles.level.node(parent)) return parent.id
     visited.add(parent.id)
     parent = parent.parentId ? nodes[parent.parentId] : undefined
   }
@@ -452,8 +452,8 @@ const paving =
   /^(?:driveway|lot ground|bed (?:dg|river rock|artificial turf)|path entry|front entry walk|garage bank garden)\b/i
 
 export function isSiteDetail(node: AnyNode) {
-  if (node.type === 'slab') return paving.test(node.name ?? '')
-  if (node.type !== 'item') return false
+  if (sceneRoles.slab.node(node)) return paving.test(node.name ?? '')
+  if (!sceneRoles.item.node(node)) return false
   const category = node.asset?.category?.toLowerCase() ?? ''
   return (
     exterior.has(category) ||

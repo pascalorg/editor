@@ -3,6 +3,7 @@ import {
   type AnyNode,
   type AnyNodeId,
   inspectionInfo,
+  sceneRoles,
   useScene,
   useSceneNodeSelector,
 } from '@pascal-app/core'
@@ -75,7 +76,9 @@ export function watchInspectionLevels(
     const leaveRoof =
       title === 'Roof' &&
       !index.entries.some(
-        (row) => row.levelId === levelId && (row.kind === 'roof' || row.kind === 'roof-segment'),
+        (row) =>
+          row.levelId === levelId &&
+          (sceneRoles.roof.entry(row) || sceneRoles.roofSegment.entry(row)),
       )
     if (focused) useBimFocus.setState({ key: null })
     if (isolated) clearObjectIsolation()
@@ -108,14 +111,14 @@ export function groupAtHit(id: AnyNodeId) {
   ) {
     const levelId = index.byId.get(id)?.levelId
     const level = levelId && nodes[levelId]
-    if (level && level.type === 'level') {
+    if (level && sceneRoles.level.node(level)) {
       for (const roofId of level.children) {
         const roof = nodes[roofId]
-        if (roof?.type !== 'roof' || !index.physical.has(roof.id)) continue
+        if (!sceneRoles.roof.node(roof) || !index.physical.has(roof.id)) continue
         for (const childId of roof.children) {
           const part = nodes[childId]
           if (
-            part?.type !== 'roof-segment' ||
+            !sceneRoles.roofSegment.node(part) ||
             !part.fittedSurface ||
             part.roofType !== 'shed' ||
             part.roofSystem === 'glazed' ||

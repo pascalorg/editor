@@ -1,4 +1,5 @@
 import type { SceneEntry } from '@pascal-app/core'
+import { sceneRoles } from '@pascal-app/core'
 
 export const categories = ['all', 'mep', 'furniture', 'walls', 'roof', 'mounted', 'review'] as const
 export type Category = (typeof categories)[number]
@@ -29,7 +30,8 @@ const missingLength = (e: SceneEntry) => !!e.run && e.lengthM == null
 const missingSystem = (e: SceneEntry) => isService(e) && !e.system
 const matches: Record<Category, (e: SceneEntry, roof?: ReadonlySet<string>) => boolean> = {
   roof: (e, roof) =>
-    roof?.has(e.id) ?? (e.ifcClass === 'IfcRoof' || e.kind === 'roof' || e.kind === 'roof-segment'),
+    roof?.has(e.id) ??
+    (e.ifcClass === 'IfcRoof' || sceneRoles.roof.entry(e) || sceneRoles.roofSegment.entry(e)),
   all: () => true,
   mep: isService,
   furniture: (e) =>
@@ -37,7 +39,8 @@ const matches: Record<Category, (e: SceneEntry, roof?: ReadonlySet<string>) => b
     e.kind === 'furniture' ||
     e.ifcClass === 'IfcFurniture' ||
     e.ifcClass === 'IfcSystemFurnitureElement',
-  walls: (e) => e.kind === 'wall' || e.ifcClass === 'IfcWall' || e.ifcClass === 'IfcCurtainWall',
+  walls: (e) =>
+    sceneRoles.wall.entry(e) || e.ifcClass === 'IfcWall' || e.ifcClass === 'IfcCurtainWall',
   mounted: (e) => !!e.hostId,
   review: (e) => !!e.issue || missingLength(e) || missingSystem(e),
 }

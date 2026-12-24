@@ -1,46 +1,74 @@
 'use client'
 import {
   type AnyNode,
+  DuctSegmentNode,
   isElementNode,
   nodeRegistry,
+  PipeSegmentNode,
   profileLegs,
+  sceneRoles,
   usePascalI18n,
   useScene,
 } from '@pascal-app/core'
-import { useViewer } from '@pascal-app/viewer'
 import { useState } from 'react'
+import { SliderControl } from '../ui/controls/slider-control'
 import { InspectorExtension } from '../ui/panels/parametric-inspector'
 
 export function RunEditor({ node }: { node: AnyNode }) {
+  const legs = profileLegs(node, useScene.document.view().nodes)
+  const profile = legs && isElementNode(node) && node.params.profile === 'circle' ? node : null
+  const diameter = profile ? Number(profile.params.radius) * 2 : undefined
+  const length = profile ? legs?.at(-1) : undefined
+  const native = sceneRoles.pipeRun.node(node) || sceneRoles.ductRun.node(node) ? node : null
+  if (!native && !profile) return null
+  const material = native && 'pipeMaterial' in native ? native.pipeMaterial : native?.ductMaterial
+  return (
+    <RunForm
+      key={JSON.stringify([node.id, diameter, length, material])}
+      node={node}
+      native={native}
+      material={material}
+      diameter={diameter}
+      length={length}
+    />
+  )
+}
+
+function RunForm({
+  native,
+  material,
+  node,
+  diameter,
+  length,
+}: {
+  node: AnyNode
+  native: PipeSegmentNode | DuctSegmentNode | null
+  material: string | undefined
+  diameter: number | undefined
+  length: number | undefined
+}) {
   const i18n = usePascalI18n()
-  const imperial = useViewer((s) => s.unit === 'imperial')
+  const [size, setSize] = useState(diameter)
+  const [last, setLast] = useState(length)
   const update = useScene((s) => s.updateNode)
   const [error, setError] = useState('')
   const field =
     'w-full rounded-lg border border-border bg-transparent px-2 py-1.5 text-xs tabular-nums'
-  const native = node.type === 'pipe-segment' || node.type === 'duct-segment' ? node : null
-  const legHeights = profileLegs(node, useScene.document.view().nodes)
-  const profile =
-    legHeights && isElementNode(node) && node.params.profile === 'circle' ? node : null
-  if (!native && !profile) return null
   // Native reducers, collars and fittings must change together. Delegate size
   // edits to the registered pipe/duct inspector, never patch a diameter here.
   const extension = native && nodeRegistry.get(native.type)?.parametrics?.trailingSection
-  const diameter = profile ? Number(profile.params.radius) * 2000 : undefined
-  const material = native?.type === 'pipe-segment' ? native.pipeMaterial : native?.ductMaterial
   const choices =
-    native?.type === 'pipe-segment'
-      ? ['pvc', 'abs', 'cast-iron']
-      : ['sheet-metal', 'spiral', 'flex', 'duct-board']
-  const length = legHeights?.at(-1)
-  const sizeScale = imperial ? 1 / 25.4 : 1
-  const lengthScale = imperial ? 1 / 0.3048 : 1
+    native && 'pipeMaterial' in native
+      ? PipeSegmentNode.shape.pipeMaterial.unwrap().options
+      : DuctSegmentNode.shape.ductMaterial.unwrap().options
   return (
     <>
       <form
-        key={JSON.stringify([node.id, diameter, length, material, imperial])}
         className="mt-3 grid gap-2 border-border border-t pt-3 text-xs"
-        onKeyDown={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          e.stopPropagation()
+          if (e.key === 'Enter' && e.target instanceof HTMLInputElement) e.preventDefault()
+        }}
         onSubmit={(event) => {
           event.preventDefault()
           const data = new FormData(event.currentTarget)
@@ -55,19 +83,14 @@ export function RunEditor({ node }: { node: AnyNode }) {
             return
           }
           if (native) {
-            const mat = String(data.get('material'))
-            if (native.type === 'pipe-segment')
-              update(node.id, { pipeMaterial: mat as typeof native.pipeMaterial })
-            else update(node.id, { ductMaterial: mat as typeof native.ductMaterial })
-          } else if (profile && diameter !== undefined) {
-            const entered = Number(data.get('diameter'))
-            const size = entered === diameter * sizeScale ? diameter : entered / sizeScale
-            const leg = Number(data.get('length'))
-            const last =
-              length !== undefined && leg === length * lengthScale ? length : leg / lengthScale
-            const resized: Record<string, number> = size !== diameter ? { radius: size / 2000 } : {}
-            const params = { ...profile.params, ...resized }
-            const placements = profile.placements
+            const mat = data.get('material')
+            if ('pipeMaterial' in native)
+              update(node.id, { pipeMaterial: PipeSegmentNode.shape.pipeMaterial.parse(mat) })
+            else update(node.id, { ductMaterial: DuctSegmentNode.shape.ductMaterial.parse(mat) })
+          } else if (isElementNode(node) && size !== undefined && last !== undefined) {
+            const resized: Record<string, number> = size !== diameter ? { radius: size / 2 } : {}
+            const params = { ...node.params, ...resized }
+            const placements = node.placements
             if (!placements) update(node.id, { params: { ...params, height: last } })
             else {
               let end = placements.rows.length - 1
@@ -103,38 +126,30 @@ export function RunEditor({ node }: { node: AnyNode }) {
             </select>
           </label>
         )}
-        {diameter !== undefined && (
-          <label>
-            {i18n._({ id: 'editor.inspection.diameter', message: 'Outside diameter' })} (
-            {imperial ? 'in' : 'mm'})
-            <input
-              required
-              className={field}
-              name="diameter"
-              type="number"
-              step="any"
-              min={0.01 * sizeScale}
-              max={3000 * sizeScale}
-              defaultValue={diameter * sizeScale}
-            />
-          </label>
+        {size !== undefined && (
+          <SliderControl
+            label={i18n._({ id: 'editor.inspection.diameter', message: 'Outside diameter' })}
+            unit="m"
+            min={0.00001}
+            max={3}
+            precision={5}
+            step={0.001}
+            value={size}
+            onChange={setSize}
+          />
         )}
-        {length !== undefined && (
+        {last !== undefined && (
           <>
-            <label>
-              {i18n._({ id: 'editor.inspection.lastLeg', message: 'Last leg' })} (
-              {imperial ? 'ft' : 'm'})
-              <input
-                required
-                className={field}
-                type="number"
-                step="any"
-                min={0.00001 * lengthScale}
-                max={1000 * lengthScale}
-                name="length"
-                defaultValue={length * lengthScale}
-              />
-            </label>
+            <SliderControl
+              label={i18n._({ id: 'editor.inspection.lastLeg', message: 'Last leg' })}
+              unit="m"
+              min={0.00001}
+              max={1000}
+              precision={5}
+              step={0.01}
+              value={last}
+              onChange={setLast}
+            />
             <span className="text-muted-foreground">
               {i18n._({
                 id: 'editor.inspection.tip',

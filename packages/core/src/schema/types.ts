@@ -181,6 +181,32 @@ export const nodeKindsOf = (option: AnyNodeOption): readonly AnyNodeType[] =>
 
 export const ANY_NODE_KINDS: ReadonlySet<string> = new Set(AnyNode.options.flatMap(nodeKindsOf))
 
+/** Role guards for already parsed documents and their lightweight index rows.
+ * Use the schema discriminator for both forms. Never parse nodes again on a
+ * selection or a frame, and never treat a catalog category as a native node. */
+function role<K extends AnyNodeType>(schema: { shape: { type: { unwrap(): { value: K } } } }) {
+  const tag = schema.shape.type.unwrap().value
+  return {
+    node: <T extends { type: string }>(n: T | null | undefined): n is T & { type: K } =>
+      n?.type === tag,
+    entry: (row: { kind: string } | null | undefined) => row?.kind === tag,
+  }
+}
+export const sceneRoles = {
+  building: role(BuildingNode),
+  site: role(SiteNode),
+  wall: role(WallNode),
+  item: role(ItemNode),
+  elementType: role(ElementTypeNode),
+  level: role(LevelNode),
+  roof: role(RoofNode),
+  roofSegment: role(RoofSegmentNode),
+  slab: role(SlabNode),
+  pipeRun: role(PipeSegmentNode),
+  ductRun: role(DuctSegmentNode),
+  zone: role(ZoneNode),
+}
+
 // ─── Fidelity F0 contract names (frozen, type-only) ─────────────────────
 //
 // Frozen by plan item A-02 (`editor-fidelity-foundations.md` F0). Nothing in

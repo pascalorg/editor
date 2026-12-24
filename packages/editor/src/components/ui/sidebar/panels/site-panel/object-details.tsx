@@ -4,6 +4,7 @@ import {
   type AnyNode,
   type Distribution,
   type SceneEntry,
+  sceneRoles,
   usePascalI18n,
   useScene,
   useSceneNodeSelector,
@@ -40,7 +41,7 @@ function PropertiesForm({
   if (entry.discipline || entry.run)
     fields.push(['system', i18n._({ id: 'editor.objects.system', message: 'System' })])
   // Native runs own their material enum in the geometry controls.
-  if (node.type !== 'pipe-segment' && node.type !== 'duct-segment')
+  if (!(sceneRoles.pipeRun.node(node) || sceneRoles.ductRun.node(node)))
     fields.push(['material', i18n._({ id: 'editor.objects.material', message: 'Material' })])
   fields.push(
     ['specification', i18n._({ id: 'editor.objects.specification', message: 'Specification' })],

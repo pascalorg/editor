@@ -1,9 +1,9 @@
 'use client'
-
 import {
   getLinearUnitLabel,
   metersToLinearUnit,
   type SceneEntry,
+  sceneRoles,
   usePascalI18n,
   useScene,
 } from '@pascal-app/core'
@@ -33,9 +33,9 @@ import { cn } from '../../../../../lib/utils'
 import { frameInspection, inspectPart } from '../../../../editor/bim-layers'
 import {
   clearObjectIsolation,
+  focusSystem,
   inspectSearchResult,
   leaveSearchResult,
-  focusSystem,
   useBimFocus,
   useBuildingSystems,
   useObjectIsolation,
@@ -53,6 +53,7 @@ import {
   objectIndex,
   resultPage,
 } from './object-filter'
+import { PageSelect } from './page-select'
 import { canFocus } from './system-navigation'
 
 function reveal(element: HTMLButtonElement | null) {
@@ -84,14 +85,13 @@ function EntryIcon({ entry }: { entry: SceneEntry }) {
     const [Icon, color] = trades[entry.discipline]
     return <Icon size={16} aria-label={entry.discipline} className={cn('shrink-0', color)} />
   }
-  const Icon =
-    entry.kind === 'wall'
-      ? BrickWall
-      : entry.kind === 'furniture'
-        ? Armchair
-        : entry.hostId
-          ? Paperclip
-          : Box
+  const Icon = sceneRoles.wall.entry(entry)
+    ? BrickWall
+    : entry.kind === 'furniture'
+      ? Armchair
+      : entry.hostId
+        ? Paperclip
+        : Box
   return <Icon size={16} className="shrink-0 text-muted-foreground" />
 }
 
@@ -407,7 +407,9 @@ export default function ObjectBrowser({ inspection = false }: { inspection?: boo
                 frameInspection(matches)
               }}
             >
-              {isolated ? i18n._({ id: 'editor.inspection.restoreView', message: 'Restore view' }) : i18n._({ id: 'editor.inspection.isolate', message: 'Isolate' })}
+              {isolated
+                ? i18n._({ id: 'editor.inspection.restoreView', message: 'Restore view' })
+                : i18n._({ id: 'editor.inspection.isolate', message: 'Isolate' })}
             </button>
           )}
           {visible > 0 && (
@@ -536,23 +538,7 @@ export default function ObjectBrowser({ inspection = false }: { inspection?: boo
           </button>
           <label className="flex items-center gap-1">
             {i18n._({ id: 'editor.objects.page', message: 'Page' })}
-            <input
-              type="number"
-              key={current}
-              min={1}
-              max={last + 1}
-              defaultValue={current + 1}
-              className="w-14 rounded border border-border bg-background px-1 text-center text-foreground"
-              onBlur={(event) => {
-                const n = event.currentTarget.valueAsNumber
-                if (Number.isInteger(n) && n > 0 && n <= last + 1) changePage(n - 1)
-                else event.currentTarget.value = String(current + 1)
-              }}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') event.currentTarget.blur()
-              }}
-            />{' '}
-            / {last + 1}
+            <PageSelect page={current} last={last} onChange={changePage} /> / {last + 1}
           </label>
           <button
             type="button"

@@ -12934,7 +12934,7 @@ msgstr "Escluso dai filtri · Mostra nell’elenco"
 # Review: required
 # English: "Page"
 #: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
-#: packages/editor/src/components/ui/sidebar/panels/site-panel/system-explorer.tsx
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/page-select.tsx
 #, fuzzy
 msgid "editor.objects.page"
 msgstr "Pagina"

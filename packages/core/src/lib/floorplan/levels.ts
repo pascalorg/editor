@@ -3,6 +3,7 @@ import type { GeometryContext } from '../../registry/types'
 import { nodeRecordVersion } from '../../runtime/record-edits'
 import type { AnyNode, WallNode } from '../../schema'
 import { isElementNode } from '../../schema/element-classes'
+import { sceneRoles } from '../../schema/types'
 import { getLevelElevations } from '../../services/storey'
 import { getOpeningFloorDatum } from '../opening-floor-datum'
 import { createFloorplanContextExtensions, readFloorplanContext } from './context'
@@ -90,7 +91,7 @@ export function floorplanLevelContext(
     node,
     nodes,
     levelId,
-    node.type === 'wall' || isElementNode(node) ? projectLevel(nodes, levelId) : undefined,
+    sceneRoles.wall.node(node) || isElementNode(node) ? projectLevel(nodes, levelId) : undefined,
   )
 }
 
@@ -99,7 +100,7 @@ export function prepareFloorplanLevel(nodes: Record<string, AnyNode>, levelId: s
   const projection = projectLevel(nodes, levelId)
   const byType = new Map<string, AnyNode[]>()
   for (const entry of projection.entries) {
-    if (entry.type !== 'wall' && !isElementNode(entry)) continue
+    if (!sceneRoles.wall.node(entry) && !isElementNode(entry)) continue
     const group = byType.get(entry.type)
     if (group) group.push(entry)
     else byType.set(entry.type, [entry])

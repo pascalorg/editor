@@ -25,6 +25,7 @@ import {
   type StairSegmentEvent,
   type StairSurfaceMaterialRole,
   sceneRegistry,
+  sceneRoles,
   useLiveNodeOverrides,
   useRegistryVersion,
   useScene,
@@ -306,9 +307,9 @@ function passesThroughForSelection(event: NodeEvent): boolean {
   if (event.viaHandle) return false
   const { node } = event
   const policy = (node.metadata as { selection3d?: string } | null)?.selection3d
-  if (node.type === 'item') return policy === 'pass-through'
+  if (sceneRoles.item.node(node)) return policy === 'pass-through'
   return (
-    node.type === 'wall' &&
+    sceneRoles.wall.node(node) &&
     policy === 'element' &&
     !!node.children?.length &&
     wallHitInOpening(
@@ -424,7 +425,7 @@ const roomHitPoint = new Vector3()
 const roomHitXZ: [number, number] = [0, 0]
 export function roomForEvent(event: NodeEvent) {
   if (
-    event.node.type === 'wall' &&
+    sceneRoles.wall.node(event.node) &&
     (event.node.metadata as { selection3d?: string } | null)?.selection3d === 'element'
   )
     return null
@@ -1830,7 +1831,7 @@ export const SelectionManager = () => {
         let nodeToSelect: AnyNode = footprint ?? node
         // Fitted roofs already had their assembly pick in groupAtHit.
         // Honor direct part picking and drill to the editable segment itself.
-        if (!(node.type === 'roof-segment' && node.fittedSurface))
+        if (!(sceneRoles.roofSegment.node(node) && node.fittedSurface))
           nodeToSelect = resolveCanvasSelectionNode({
             node: nodeToSelect,
             nodes: useScene.getState().nodes,

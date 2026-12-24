@@ -6,6 +6,7 @@ import {
   isSiteDetail,
   roofParts,
   type SceneEntry,
+  sceneRoles,
 } from '@pascal-app/core'
 
 export type SystemGroup = {
@@ -75,7 +76,7 @@ export function buildBuildingSystems(nodes: Nodes, collections: Collections = {}
     for (const id of c.nodeIds) if (!collection.has(id)) collection.set(id, c.name)
   const layerById = new Map<string, string>()
   const physical = new Set<AnyNodeId>()
-  const multipleBuildings = entries.filter((r) => r.kind === 'building').length > 1
+  const multipleBuildings = entries.filter((r) => sceneRoles.building.entry(r)).length > 1
   const hints = new Map<string, string>()
   const identity = new Map<string, string>()
   const add = (r: SceneEntry, layer: string, cat: string, ...path: string[]) => {
@@ -119,18 +120,18 @@ export function buildBuildingSystems(nodes: Nodes, collections: Collections = {}
       c === 'Delivery reference' ||
       c === 'Roof source reference' ||
       c === 'Patio roof reference' ||
-      r.kind === 'element-type'
+      sceneRoles.elementType.entry(r)
     ) {
       add(
         r,
         'Reference',
         'references',
-        r.kind === 'element-type' ? 'Reusable types' : (c ?? 'Delivery reference'),
+        sceneRoles.elementType.entry(r) ? 'Reusable types' : (c ?? 'Delivery reference'),
       )
       continue
     }
     if (nonspatial.has(r.kind)) {
-      add(r, 'Spaces', 'spatial', r.kind === 'zone' ? 'Rooms' : label(r.kind))
+      add(r, 'Spaces', 'spatial', sceneRoles.zone.entry(r) ? 'Rooms' : label(r.kind))
       continue
     }
     if (d.layer === 'context') {
@@ -181,7 +182,7 @@ export function buildBuildingSystems(nodes: Nodes, collections: Collections = {}
       const group = r.systemGroup ?? `Unassigned · ${label(r.assetCategory ?? r.kind)}`
       add(
         r,
-        n.type === 'item' ? 'Lighting & devices' : trade,
+        sceneRoles.item.node(n) ? 'Lighting & devices' : trade,
         'mep',
         trade,
         multipleBuildings && !r.systemGroup && buildingId
@@ -208,7 +209,7 @@ export function buildBuildingSystems(nodes: Nodes, collections: Collections = {}
         r,
         c === 'Insulation'
           ? 'Insulation'
-          : asset === 'foundation-stem' || (c === 'Structure' && n.type === 'item')
+          : asset === 'foundation-stem' || (c === 'Structure' && sceneRoles.item.node(n))
             ? 'Foundation reference'
             : 'Structure',
         'structure',

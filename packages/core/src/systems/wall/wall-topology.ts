@@ -20,6 +20,7 @@ import {
   type WindowNode,
   type ZoneNode,
 } from '../../schema'
+import { sceneRoles } from '../../schema/types'
 import { getWallTop } from '../../services/storey'
 import {
   getWallArcData,
@@ -433,7 +434,9 @@ export function wallAttachmentSpan(
     const { u, wallYaw = 0 } = node.surfaceBinding
     // A device without a declared envelope has a point support. Catalog
     // geometry can have its long dimension along either local axis.
-    const [width, , depth] = node.type === 'item' ? getScaledDimensions(node) : ([0, 0, 0] as const)
+    const [width, , depth] = sceneRoles.item.node(node)
+      ? getScaledDimensions(node)
+      : ([0, 0, 0] as const)
     const half = (Math.abs(width * Math.cos(wallYaw)) + Math.abs(depth * Math.sin(wallYaw))) / 2
     return { min: u - half, max: u + half, center: u }
   }

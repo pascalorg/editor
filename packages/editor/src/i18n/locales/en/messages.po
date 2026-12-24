@@ -5389,7 +5389,7 @@ msgid "editor.objects.outside"
 msgstr "Outside filters · Show in list"
 
 #: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
-#: packages/editor/src/components/ui/sidebar/panels/site-panel/system-explorer.tsx
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/page-select.tsx
 msgid "editor.objects.page"
 msgstr "Page"
 

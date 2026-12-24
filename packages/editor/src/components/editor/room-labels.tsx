@@ -7,6 +7,7 @@ import {
   queryNodes,
   roomFloorElevation,
   sceneRegistry,
+  sceneRoles,
   usePascalI18n,
   useScene,
   useSceneNodeSelector,
@@ -219,11 +220,11 @@ export function RoomLabels3D() {
   // exterior openings. The plan and room list keep their normal targets.
   const elementPicking = useSceneNodeSelector((nodes) => {
     const level = levelId ? nodes[levelId as AnyNodeId] : undefined
-    if (level?.type !== 'level') return false
+    if (!sceneRoles.level.node(level)) return false
     return level.children.some((id) => {
       const node = nodes[id as AnyNodeId]
       return (
-        node?.type === 'wall' &&
+        sceneRoles.wall.node(node) &&
         (node.metadata as { selection3d?: string } | null)?.selection3d === 'element'
       )
     })

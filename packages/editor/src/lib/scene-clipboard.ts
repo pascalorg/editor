@@ -23,6 +23,7 @@ import {
   SceneMaterial,
   type SceneMaterialId,
   type StairNode,
+  sceneRoles,
   scriptedSize,
   seatRoofs,
   storeyOf,
@@ -270,7 +271,7 @@ function remapNodeReferences(
     const segment = idMap.get(clone.roofSegmentId as AnyNodeId)
     if (segment) clone.roofSegmentId = segment
   }
-  if (clone.type === 'roof' && clone.support?.kind === 'roof') {
+  if (sceneRoles.roof.node(clone) && clone.support && 'roofSegmentId' in clone.support) {
     const segment = idMap.get(clone.support.roofSegmentId)
     if (segment) clone.support.roofSegmentId = segment as typeof clone.support.roofSegmentId
   }
@@ -322,7 +323,7 @@ function requiredTypes(occurrences: AnyNode[], get: (id: AnyNodeId) => AnyNode |
   const types: ElementTypeNode[] = []
   for (const id of pending) {
     const node = get(id)
-    if (node?.type !== 'element-type') continue
+    if (!sceneRoles.elementType.node(node)) continue
     types.push(node)
     for (const part of node.parts ?? []) if (part.typeId) pending.add(part.typeId)
   }
@@ -665,7 +666,7 @@ function applyClipboardPayloadToLevel(
   const materialsToCreate: SceneMaterial[] = []
 
   for (const node of payload.nodes) {
-    if (node.type === 'element-type' || isDerivedNode(node)) continue
+    if (sceneRoles.elementType.node(node) || isDerivedNode(node)) continue
     idMap.set(node.id as AnyNodeId, generateId(extractIdPrefix(node.id)) as AnyNodeId)
   }
   for (const material of payload.materials) {
@@ -717,7 +718,7 @@ function applyClipboardPayloadToLevel(
   const skippedIds: AnyNodeId[] = []
 
   for (const node of payload.nodes) {
-    if (node.type === 'element-type') continue
+    if (sceneRoles.elementType.node(node)) continue
     if (isDerivedNode(node)) {
       skippedIds.push(node.id as AnyNodeId)
       continue
@@ -769,7 +770,7 @@ function applyClipboardPayloadToLevel(
       parentId: (node.parentId as AnyNodeId | null) ?? undefined,
       // A copy is in its source's collections; an item brings them in its own `collectionIds`.
       ...(node.type !== 'item' &&
-        node.type !== 'element-type' && {
+        !sceneRoles.elementType.node(node) && {
           collectionIds: collectionIdsOf(scene.collections, sourceIds.get(node.id as AnyNodeId)!),
         }),
     })),
