@@ -1,6 +1,11 @@
 import { expect, test } from 'bun:test'
 import { Vector3 } from 'three'
-import { inspectedService, inspectionFraming, inspectionWallDirection } from './inspection-views'
+import {
+  inspectedService,
+  inspectionFraming,
+  inspectionMask,
+  inspectionWallDirection,
+} from './inspection-views'
 
 test('the X-ray shell clears only during a single focused service pick and returns on Back', () => {
   const ids = ['duct', 'diffuser']
@@ -32,4 +37,11 @@ test('wall search faces the front of catalog furniture with an authored yaw', ()
     expect(view.x).toBeCloseTo(Math.sin(0.23))
   }
   expect(inspectionWallDirection().y).toBe(1)
+})
+
+test('empty presets recover but empty searches retain an explicit exact mask', () => {
+  expect(inspectionMask(null, undefined, [])).toBeNull()
+  expect(inspectionMask(null, [], ['wall'])).toEqual(['wall'])
+  expect(inspectionMask(null, ['tap'], ['wall'])).toEqual(['tap'])
+  expect(inspectionMask([], ['tap'], ['wall'])).toEqual([])
 })

@@ -44,7 +44,12 @@ import {
   watchInspectionLevels,
 } from './bim-systems'
 import { useReviewLevels } from './bim-views'
-import { inspectedService, inspectionFraming, inspectionWallDirection } from './inspection-views'
+import {
+  inspectedService,
+  inspectionFraming,
+  inspectionMask,
+  inspectionWallDirection,
+} from './inspection-views'
 
 type Layer = { name: string; ids: AnyNodeId[] }
 const services = ['HVAC', 'Electrical', 'Plumbing', 'Pipework', 'Fire protection']
@@ -343,7 +348,7 @@ export function useBimLayers() {
     title,
     names,
     change,
-    ids: info && isolated !== null ? isolated : focused?.length ? focused : info ? ids : null,
+    ids: info ? inspectionMask(isolated, focused, ids) : null,
   }
 }
 

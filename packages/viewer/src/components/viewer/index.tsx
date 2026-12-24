@@ -29,7 +29,7 @@ import {
   SOFTWARE_MAX_FPS,
 } from '../../lib/device-tier'
 import { PERF_OVERLAY_ENABLED } from '../../lib/gpu-perf'
-import { applyIsolation, clearIsolation } from '../../lib/isolation'
+import { applyIsolation, clearIsolation, isIsolationActive } from '../../lib/isolation'
 import { ensureKtx2Support, ktx2Loader } from '../../lib/ktx2-loader'
 import { holdLiveFrame } from '../../lib/live-frame-hold'
 import {
@@ -615,8 +615,8 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
   // Reconcile directly from one layer to the next. Clearing in the dependency
   // cleanup would briefly restore every hidden part, even those still hidden.
   useEffect(() => {
-    propIsolation.current = !!isolate?.length
     applyIsolation(isolate ?? null, exactIsolation, isolationContext)
+    propIsolation.current = isIsolationActive()
   }, [isolate, exactIsolation, isolationContext])
   useEffect(
     () => () => {

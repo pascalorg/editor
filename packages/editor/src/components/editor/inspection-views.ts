@@ -38,3 +38,9 @@ export function inspectionWallDirection(catalogYaw?: number) {
   const yaw = 0.23 - catalogYaw
   return new Vector3(Math.sin(yaw), 0, Math.cos(yaw))
 }
+
+export function inspectionMask<T>(search: T[] | null, focus: T[] | undefined, preset: T[]) {
+  if (search !== null) return search
+  if (focus?.length) return focus
+  return preset.length ? preset : null
+}
