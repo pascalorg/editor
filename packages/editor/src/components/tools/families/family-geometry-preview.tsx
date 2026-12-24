@@ -7,12 +7,19 @@ export function GeometryPreview({ node, invalid }: { node: AnyNode; invalid?: bo
   const definition = nodeRegistry.get(node.type)
   const object = usePreviewObject3D(() => {
     const document = useScene.document
-    const built = definition?.geometry?.(node, {
-      resolve: document.get.bind(document) as never,
-      children: [],
-      siblings: [],
-      parent: node.parentId ? (document.get(node.parentId) ?? null) : null,
-    })
+    let built: ReturnType<NonNullable<NonNullable<typeof definition>['geometry']>> | undefined
+    try {
+      built = definition?.geometry?.(node, {
+        resolve: document.get.bind(document) as never,
+        children: [],
+        siblings: [],
+        parent: node.parentId ? (document.get(node.parentId) ?? null) : null,
+      })
+    } catch {
+      // A draft mid-draw can be a shape its node refuses (a sliver or self-crossing planting
+      // outline). Show no body for that frame; throwing here would take down the whole scene.
+      return null
+    }
     if (built)
       prepareTranslucentPreview(built, {
         layer: EDITOR_LAYER,
