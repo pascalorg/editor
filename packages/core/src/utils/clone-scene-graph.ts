@@ -1,3 +1,4 @@
+import { BIM_NODE_REFERENCES } from '../contracts/bim-references'
 import { GROUND_SUPPORT_ID } from '../hooks/spatial-grid/floor-placed-elevation'
 import type { SceneVersionFields } from '../ingress/normalize-scene'
 import { bindingEntries } from '../intent/bindings'
@@ -86,36 +87,31 @@ function remapSurfaceFeature(node: AnyNode, ids: ReadonlyMap<string, string>): v
   }
 }
 
+const bimPaths = BIM_NODE_REFERENCES.map(([path]) => path.replace(/\[\]/g, '.[]').split('.'))
+
+function remapBimReferences(bim: unknown, ids: ReadonlyMap<string, string>): unknown {
+  const copy = structuredClone(bim)
+  function rewrite(value: unknown, path: string[], index: number) {
+    if (!value || typeof value !== 'object') return
+    const field = path[index]!
+    if (field === '[]') {
+      if (Array.isArray(value)) for (const entry of value) rewrite(entry, path, index + 1)
+      return
+    }
+    const record = value as Record<string, unknown>
+    const next = record[field]
+    if (index + 1 < path.length) rewrite(next, path, index + 1)
+    else if (typeof next === 'string') record[field] = ids.get(next) ?? next
+  }
+  for (const path of bimPaths) rewrite(copy, path, 0)
+  return copy
+}
+
 /** Remap authored links; external shared types and owner-local keys survive. */
 export function remapElementReferences(node: AnyNode, ids: ReadonlyMap<string, string>): void {
   const remap = <T extends string>(id: T): T => (ids.get(id) ?? id) as T
-  // These are occurrence references, unlike source IDs, IFC GUIDs and
-  // owner-local port names. Preserve provenance even when a label matches an ID.
-  const bim = node.metadata?.bim
-  if (bim && typeof bim === 'object' && !Array.isArray(bim)) {
-    const data = { ...bim } as Record<string, unknown>
-    for (const key of ['host', 'serves', 'deviceRef']) {
-      const value = data[key]
-      if (typeof value === 'string') data[key] = remap(value)
-    }
-    const room = data.importRoom
-    if (room && typeof room === 'object' && 'zoneId' in room && typeof room.zoneId === 'string') {
-      data.importRoom = { ...room, zoneId: remap(room.zoneId) }
-    }
-    if (Array.isArray(data.ports)) {
-      data.ports = data.ports.map((port) =>
-        Array.isArray(port?.connections)
-          ? {
-              ...port,
-              connections: port.connections.map((edge: { nodeId?: string }) =>
-                typeof edge?.nodeId === 'string' ? { ...edge, nodeId: remap(edge.nodeId) } : edge,
-              ),
-            }
-          : port,
-      )
-    }
-    node.metadata = { ...node.metadata, bim: data }
-  }
+  if (node.metadata?.bim)
+    node.metadata = { ...node.metadata, bim: remapBimReferences(node.metadata.bim, ids) }
   for (const { binding } of bindingEntries(node)) binding.target = remap(binding.target)
   remapSurfaceFeature(node, ids)
   if ('showOnLevels' in node && node.showOnLevels) node.showOnLevels = node.showOnLevels.map(remap)
@@ -147,10 +143,22 @@ export function remapNodeReferences(
     remapElementReferences(copy, ids)
     return copy
   }
-  // Provenance source ids are history, not links: clones carry them verbatim (D5).
-  const { provenance, ...links } = node as AnyNode & { provenance?: unknown }
+  // History, catalog keys and user-entered text can look like node IDs.
+  // Only the inventoried occurrence fields within BIM metadata are links.
+  const { provenance, distribution, metadata, ...links } = node as AnyNode & {
+    provenance?: unknown
+    distribution?: unknown
+  }
   const remapped = remapNodeIdStrings(links, ids) as Record<string, unknown>
   if (provenance !== undefined) remapped.provenance = provenance
+  if (distribution !== undefined) remapped.distribution = structuredClone(distribution)
+  if (metadata !== undefined) {
+    const { bim, presetId, ...extras } = metadata
+    const result = remapNodeIdStrings(extras, ids) as Record<string, unknown>
+    if (bim !== undefined) result.bim = remapBimReferences(bim, ids)
+    if (presetId !== undefined) result.presetId = presetId
+    remapped.metadata = result
+  }
   for (const key of SORTED_ID_LISTS) {
     const before = (node as Record<string, unknown>)[key]
     const after = remapped[key]

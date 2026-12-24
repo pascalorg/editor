@@ -56,6 +56,12 @@ export const VOCABULARY: VocabularyRow[] = [
     status: 'adopted',
   },
   {
+    concept: 'Upright wall mount yaw offset in radians',
+    pascal: 'SurfaceBinding.wallYaw',
+    area: 'intent',
+    status: 'adopted',
+  },
+  {
     concept: 'Element surface binding',
     pascal: 'element.surfaceBinding',
     area: 'intent',
@@ -195,6 +201,12 @@ export const VOCABULARY: VocabularyRow[] = [
   {
     concept: 'Node provenance',
     pascal: 'base.provenance',
+    area: 'common',
+    status: 'adopted',
+  },
+  {
+    concept: 'Editable occurrence run, trade, system, material, specification and comment',
+    pascal: 'base.distribution',
     area: 'common',
     status: 'adopted',
   },
