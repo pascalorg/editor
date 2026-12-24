@@ -47,6 +47,8 @@ const APRON = 0.35
 const MARGIN = 3
 /** Rooms of a level closer than this (in tiles) share a cluster. */
 const CLUSTER_GAP = 2
+/** A point belongs to the level whose floor lies at least this far below it, metres. */
+export const FLOOR_CLEARANCE = 0.12
 const LEVEL_W = 256
 /** Directory cells, at most (they grow coarser on vast sites). */
 const MAX_DIR_CELLS = 65536
@@ -707,7 +709,7 @@ export class RoomMap {
       const [start, count] = this.buildingRange[b]!
       let found = start
       for (let pos = start; pos < start + count; pos++)
-        if (this.levels[this.order[pos]!]!.y <= y - 0.12) found = pos
+        if (this.levels[this.order[pos]!]!.y <= y - FLOOR_CLEARANCE) found = pos
       // The point in the building's turned frame.
       const [cos, sin] = this.turns[b]!
       const mx = x * cos + z * sin
@@ -913,7 +915,7 @@ export class RoomMap {
         },
       )
     })
-    const y = p.y.sub(0.12)
+    const y = p.y.sub(FLOOR_CLEARANCE)
     Loop({ start: int(0), end: count, type: 'int', condition: '<' }, ({ i }: N) => {
       If(room.lessThan(0), () => {
         const start = int(0).toVar()
