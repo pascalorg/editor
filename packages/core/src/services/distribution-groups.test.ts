@@ -46,3 +46,15 @@ test('pipe coverings follow confirmed assembly membership only', () => {
   expect(pair('pipe-segment', 'covering', { parentId: 'unit' }, {}, run)[0]).toBeUndefined()
   expect(pair('pipe-segment', 'covering', insulation, { system: 'Own' }, run)[0]).toBe('Own')
 })
+
+test('a blank distribution override preserves the source air handler', () => {
+  const duct = { discipline: 'HVAC', system: 'supply' }
+  const fields = {
+    metadata: { bim: { sourceId: 'sys-hvac-ahu-2-supply-trunk/branch' } },
+    distribution: { system: '  ' },
+  }
+  expect(pair('tank', 'duct-segment', fields, duct)[0]).toBe('AHU 2')
+  expect(
+    pair('tank', 'duct-segment', { ...fields, distribution: { system: 'supply' } }, duct)[0],
+  ).toBe('Supply')
+})

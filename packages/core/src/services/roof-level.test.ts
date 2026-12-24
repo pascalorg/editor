@@ -288,6 +288,9 @@ describe('roofsOver', () => {
     nodes.level_1 = { ...(nodes.level_1 as LevelNode), height: 5 }
     const roof = nodes.roof_porch as RoofNode
     const segment = nodes[roof.children[0]!] as RoofSegmentNode
+    // A framing plugin can pass the raw segment before the schema supplies its origin.
+    Reflect.deleteProperty(segment, 'position')
+    expect(coveredStoreyId(nodes, roof)).toBe('level_g')
     nodes[segment.id] = { ...segment, position: [1.216, 2.44, 3.416] }
     expect(coveredStoreyId(nodes, roof)).toBe('level_1')
     const low = RoofSegmentNode.parse({ parentId: roof.id, position: [0, 0, 0] })

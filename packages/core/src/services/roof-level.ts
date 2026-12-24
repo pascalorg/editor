@@ -263,7 +263,8 @@ function roofStandingHeight(nodes: Nodes, roof: RoofNode): number {
   const eaves = roofFaceShapes(roof, nodes).map((face) => face.low)
   for (const id of roof.children ?? []) {
     const segment = nodes[id]
-    if (segment?.type === 'roof-segment') eaves.push(roof.position[1] + segment.position[1])
+    if (segment?.type === 'roof-segment')
+      eaves.push(roof.position[1] + (segment.position?.[1] ?? 0))
   }
   return eaves.length ? Math.min(...eaves) : roof.position[1]
 }

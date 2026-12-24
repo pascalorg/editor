@@ -100,7 +100,7 @@ function PropertiesForm({
               className={inputClass}
               name={key}
               maxLength={key === 'name' ? undefined : 128}
-              required={key === 'system' && !!original.system && !node.distribution?.system}
+              required={key === 'system' && !!original.system && !node.distribution?.system?.trim()}
               defaultValue={draft.values[key] ?? original[key] ?? ''}
             />
           )}

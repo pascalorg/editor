@@ -41,7 +41,13 @@ function recorded(name: string, circuit: boolean): Group {
 // role ("supply" alone can include several independent air handlers).
 function origin(r: SceneEntry, n: AnyNode, d: Evidence): Group | undefined {
   const family = typeof d.sourceId === 'string' ? /^(sys-[^/]+)\//.exec(d.sourceId)?.[1] : undefined
-  if (family && !n.distribution?.system && !d.network && !d.circuit && r.discipline === 'HVAC') {
+  if (
+    family &&
+    !n.distribution?.system?.trim() &&
+    !d.network &&
+    !d.circuit &&
+    r.discipline === 'HVAC'
+  ) {
     const ahu = /^(sys-hvac-ahu-\d+)(?:-supply-(?:flex|trunk)|-boots)?$/.exec(family)?.[1]
     const assembly =
       ahu && (!r.system || r.system === 'supply')
