@@ -152,7 +152,8 @@ export function remapNodeReferences(
   const remapped = remapNodeIdStrings(links, ids) as Record<string, unknown>
   if (provenance !== undefined) remapped.provenance = provenance
   if (distribution !== undefined) remapped.distribution = structuredClone(distribution)
-  if (metadata !== undefined) {
+  if (metadata === null) remapped.metadata = null
+  else if (metadata !== undefined) {
     const { bim, presetId, ...extras } = metadata
     const result = remapNodeIdStrings(extras, ids) as Record<string, unknown>
     if (bim !== undefined) result.bim = remapBimReferences(bim, ids)

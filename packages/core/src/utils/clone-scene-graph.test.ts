@@ -7,6 +7,7 @@ import {
   cloneLevelSubtree,
   cloneSceneGraph,
   forkSceneGraph,
+  remapNodeReferences,
   type SceneGraph,
 } from './clone-scene-graph'
 
@@ -508,4 +509,12 @@ test('fork updates internal BIM links in typed occurrences but keeps source iden
     ports: [{ connections: [{ nodeId: newId, guid: 'external' }] }],
   })
   expect(tail.metadata.bim).toMatchObject({ host: host.id })
+})
+
+test('legacy null metadata survives node remapping', () => {
+  const node = makeNode('site_1', 'site', { metadata: null })
+  expect(remapNodeReferences(node, new Map([['site_1', 'site_2']]))).toMatchObject({
+    id: 'site_2',
+    metadata: null,
+  })
 })

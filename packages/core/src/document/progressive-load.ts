@@ -80,7 +80,7 @@ export async function loadSceneProgressively(
         // Capture the published revision (including replay settlers) before a
         // host callback or queued task can replace it between stages.
         const current = document.revision()
-        if (current !== expected) {
+        if (current.epoch === epoch && current !== expected) {
           expected = current
           complete = final
         }
@@ -179,6 +179,9 @@ export async function loadSceneProgressively(
           waiting = { resolve, reject }
           Promise.resolve().then(start).catch(reject)
         })
+      // A worker may fail to start. Once publication begins, replaying the
+      // input would repeat host side effects and could overwrite host edits.
+      let publishing = false
       try {
         let stage = await receive(async () => {
           if (typeof input === 'string')
@@ -214,12 +217,14 @@ export async function loadSceneProgressively(
           }
         })
         while (stage) {
+          publishing = true
           await publish(stage.snapshot, stage.final)
+          if (stage.final) return
           stage = await receive(() => send({ kind: 'next' }))
         }
         return
       } catch (error) {
-        if (!workerFailed) throw error
+        if (publishing || !workerFailed) throw error
       } finally {
         options.signal?.removeEventListener('abort', abort)
       }

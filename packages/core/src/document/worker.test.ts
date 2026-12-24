@@ -180,6 +180,7 @@ function controlledWorker() {
       holdResults = false
       for (const result of held.splice(0)) emit('message', result)
     },
+    reply: (message: unknown) => emit('message', message),
     crash: () => emit('error'),
     missPatch: () => {
       dropPatch = true
@@ -601,3 +602,32 @@ test('load streams several small batches per task and stops at cancellation', as
     time.mockRestore()
   }
 })
+
+for (const final of [false, true]) {
+  test(`worker loss after publication never replays a stage (final=${final})`, async () => {
+    const worker = controlledWorker()
+    worker.port.postMessage = (message) => {
+      const { kind } = message as { kind: string }
+      if (kind === 'hello') worker.reply({ kind })
+      if (kind !== 'prepare') return
+      const { nodes, ...header } = scene()
+      worker.reply({ kind: 'begin', header })
+      worker.reply({ kind: 'nodes', nodes: Object.values(nodes) })
+      worker.reply({ kind: 'publish', final })
+    }
+    const document = new SceneDocument()
+    const stages: boolean[] = []
+    const load = loadSceneProgressively(document, scene(), {
+      createWorker: () => worker.port,
+      onStage: (done) => {
+        stages.push(done)
+        worker.crash()
+      },
+    })
+    if (final) await load
+    else await expect(load).rejects.toThrow('worker failed')
+    expect(stages).toEqual([final])
+    expect(document.nodeCount).toBe(final ? 5 : 0)
+    expect(worker.terminated()).toBe(true)
+  })
+}
