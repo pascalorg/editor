@@ -40,7 +40,8 @@ export const nodeType = <T extends string>(type: T) => z.literal(type).default(t
 
 // Occurrence data is independent of render shape, type catalog and spatial parent.
 // Imported evidence remains immutable under metadata, separate from editable values.
-const property = z.string().trim().max(128)
+// Plugin hosts use JSON Schema. Keep transforms out of the stored contract.
+const property = z.string().max(128)
 export const Distribution = z
   .object({
     run: z.enum(['pipe', 'duct', 'cable', 'carrier']).optional(),
@@ -50,7 +51,7 @@ export const Distribution = z
     system: property.optional(),
     material: property.optional(),
     specification: property.optional(),
-    comment: z.string().trim().max(1500).optional(),
+    comment: z.string().max(1500).optional(),
   })
   .strict()
 export type Distribution = z.infer<typeof Distribution>

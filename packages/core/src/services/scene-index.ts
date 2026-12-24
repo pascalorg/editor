@@ -260,7 +260,7 @@ export function indexEntry(n: AnyNode, nodes: Nodes): SceneEntry {
     ? [...new Set(bim.systems.map(text).filter((s): s is string => !!s))]
     : []
   const system =
-    d?.system ??
+    text(d?.system) ??
     text(bim.circuit) ??
     text(bim.network) ??
     text(recordedSystems.join(' / ')) ??
@@ -269,7 +269,7 @@ export function indexEntry(n: AnyNode, nodes: Nodes): SceneEntry {
     ? n.pipeMaterial
     : sceneRoles.ductRun.node(n)
       ? n.ductMaterial
-      : d?.material
+      : text(d?.material)
   const measurement = run ? length(n, nodes, bim) : undefined
   const basis =
     text(mounting?.basis) ??
@@ -293,8 +293,8 @@ export function indexEntry(n: AnyNode, nodes: Nodes): SceneEntry {
     system,
     run,
     material,
-    d?.specification,
-    d?.comment,
+    text(d?.specification),
+    text(d?.comment),
     issue,
     room,
     guid,
@@ -342,12 +342,12 @@ export function indexEntry(n: AnyNode, nodes: Nodes): SceneEntry {
     discipline: service,
     system,
     systemNames:
-      recordedSystems.length > 1 && !d?.system && !text(bim.circuit) && !text(bim.network)
+      recordedSystems.length > 1 && !text(d?.system) && !text(bim.circuit) && !text(bim.network)
         ? recordedSystems
         : undefined,
     material,
-    specification: d?.specification,
-    comment: d?.comment,
+    specification: text(d?.specification),
+    comment: text(d?.comment),
     run,
     ...measurement,
     basis,
