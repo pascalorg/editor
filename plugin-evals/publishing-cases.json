@@ -21,8 +21,8 @@
   ],
   "tool_annotation_validation": {
     "status": "local_pass",
-    "checked_at": "2026-12-21",
-    "registered_tools": 107,
+    "checked_at": "2026-12-24",
+    "registered_tools": 108,
     "required_hints": [
       "readOnlyHint",
       "destructiveHint",
@@ -30,7 +30,7 @@
     ],
     "justification_packet": "plugin-evals/tool-annotation-justifications.json",
     "evidence": [
-      "The machine-readable packet records exact values and non-empty per-hint justifications for all 107 tools the package registers when the host supplies its hosted service and project file executors, as the hosted server does.",
+      "The machine-readable packet records exact values and non-empty per-hint justifications for all 108 tools the package registers when the host supplies its hosted service and project file executors, as the hosted server does.",
       "The repository policy validator rejects missing, unexpected, duplicate, reordered, or wrongly classified tools and missing, blank, or extra hint justifications.",
       "The live MCP tools/list regression test requires every registered tool to have a title and the packet's exact inventory and annotation values. The hosted server also exposes the hosted-only Capture tools list_captures, get_capture, and open_capture_as_project, which are outside this repository and this packet."
     ],

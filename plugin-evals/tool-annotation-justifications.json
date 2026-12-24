@@ -1060,6 +1060,19 @@
       }
     },
     {
+      "name": "query_bim",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "It queries the current scene index for building components, system metadata and quantities.",
+        "destructiveHint": "It returns matches and totals without changing objects, links or scene history.",
+        "openWorldHint": "It uses only the connected Pascal scene and makes no external requests."
+      }
+    },
+    {
       "name": "rebase_floor_reference",
       "annotations": {
         "readOnlyHint": false,
