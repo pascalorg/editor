@@ -4,7 +4,7 @@ import { type OpenWallEnd, sceneRegistry } from '@pascal-app/core'
 import { MEASUREMENT_DANGLING_COLOR, useViewer } from '@pascal-app/viewer'
 import { LocalizedHtml as Html } from '@pascal-app/viewer/ui'
 import { useFrame } from '@react-three/fiber'
-import { memo, useEffect, useMemo, useRef } from 'react'
+import { createContext, memo, useContext, useEffect, useMemo, useRef } from 'react'
 import { BoxGeometry, CircleGeometry, type Group, RingGeometry } from 'three'
 import { MeshBasicNodeMaterial } from 'three/webgpu'
 import {
@@ -65,6 +65,8 @@ type MarkerResources = ReturnType<typeof createMarkerResources>
 
 type Vec3 = [number, number, number]
 
+// Exact BIM isolation can hide a wall while the level remains active.
+export const VisibleInspectionParts = createContext<readonly string[] | null>(null)
 export const OpenWallEnds3DLayer = memo(function OpenWallEnds3DLayer() {
   const visible = useEditor((state) => isViewVisible(state, VIEW_3D))
   const suppressed = useOpenWallEndsSuppressed()
@@ -74,7 +76,13 @@ export const OpenWallEnds3DLayer = memo(function OpenWallEnds3DLayer() {
 const ActiveOpenWallEnds3DLayer = memo(function ActiveOpenWallEnds3DLayer() {
   const levelId = useViewer((state) => state.selection.levelId)
   const unit = useViewer((state) => state.unit)
-  const { drafting, ends } = useOpenWallEnds()
+  const { drafting, ends: allEnds } = useOpenWallEnds()
+  const visibleParts = useContext(VisibleInspectionParts)
+  const ends = useMemo(() => {
+    if (!visibleParts || !allEnds.length) return allEnds
+    const visible = new Set(visibleParts)
+    return allEnds.filter((end) => visible.has(end.wallId))
+  }, [allEnds, visibleParts])
   // Split view shows the hint once, over the floor plan.
   const hintHere = useEditor((state) => visibleScene(state) === '3d')
   const focus = useOpenWallEndFocus(ends, drafting)

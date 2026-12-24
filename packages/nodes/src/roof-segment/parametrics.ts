@@ -5,18 +5,27 @@ import {
   type RoofSegmentNode,
   roofTypeHasRakes,
 } from '@pascal-app/core'
+import { roofResizeMinimum } from './resize-limits'
 
 export const roofSegmentParametrics: ParametricDescriptor<RoofSegmentNode> = {
   groups: [
     {
       label: 'Footprint',
       fields: [
-        { key: 'width', kind: 'number', unit: 'm', min: MIN_ROOF_SEGMENT_DIMENSION, step: 0.5 },
+        {
+          key: 'width',
+          kind: 'number',
+          unit: 'm',
+          min: MIN_ROOF_SEGMENT_DIMENSION,
+          bounds: (node) => ({ min: roofResizeMinimum(node) }),
+          step: 0.5,
+        },
         {
           key: 'depth',
           kind: 'number',
           unit: 'm',
           min: MIN_ROOF_SEGMENT_DIMENSION,
+          bounds: (node) => ({ min: roofResizeMinimum(node) }),
           step: 0.5,
           visibleIf: (node) => node.roofType !== 'conical',
         },

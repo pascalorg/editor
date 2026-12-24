@@ -58,6 +58,7 @@ import { type BufferGeometry, Matrix4 } from 'three'
 import { generateFenceSlotGeometries } from '../fence/geometry-parts'
 import { creaseCrossings } from '../site/terrain-drape'
 import { buildDeckMeshParts } from './deck-parts'
+import { slabFinishVariant } from './finish-depth'
 import { clipPlateTerrainFill, splitPlateFaces, splitSlabFacesByFacing } from './surface-split'
 
 export interface SlabGeometryDeps {
@@ -620,7 +621,9 @@ export function buildPlainSlabGeometry(input: PlainGeometryInput<SlabNode>): Pla
         }
       } else {
         const { top, side } = splitSlabFacesByFacing(merged)
-        pushSlabRolePart(top, 'surface', slabSlotDescriptor(node, 'surface', 'surface'))
+        const descriptor = slabSlotDescriptor(node, 'surface', 'surface')
+        const variant = slabFinishVariant(input.node, polygonContext.siblingSlabs)
+        pushSlabRolePart(top, 'surface', variant ? { ...descriptor, variant } : descriptor)
         pushSlabRolePart(side, 'side', slabSlotDescriptor(node, 'side', 'side'))
       }
     } finally {

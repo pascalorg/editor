@@ -18,10 +18,24 @@ export const signedArea = (ring: Point2[]) => {
   const o = ring[0]!
   return ring.reduce((sum, a, i) => sum + cross(o, a, ring[(i + 1) % ring.length]!), 0) / 2
 }
-const coordinateScale = (points: Point2[]) =>
-  Math.max(...points.flat().map(Math.abs), Number.MIN_VALUE)
+const coordinateScale = (points: Point2[]) => {
+  let scale = Number.MIN_VALUE
+  for (const p of points) scale = Math.max(scale, Math.abs(p[0]), Math.abs(p[1]))
+  return scale
+}
 const onEdge = (p: Point2, a: Point2, b: Point2) => {
-  const tolerance = coordinateScale([p, a, b]) * Number.EPSILON * 16
+  const tolerance =
+    Math.max(
+      Number.MIN_VALUE,
+      Math.abs(p[0]),
+      Math.abs(p[1]),
+      Math.abs(a[0]),
+      Math.abs(a[1]),
+      Math.abs(b[0]),
+      Math.abs(b[1]),
+    ) *
+    Number.EPSILON *
+    16
   return (
     Math.abs(cross(a, b, p)) <= tolerance * Math.hypot(b[0] - a[0], b[1] - a[1]) &&
     p[0] >= Math.min(a[0], b[0]) - tolerance &&
@@ -57,16 +71,17 @@ export function validRing(input: readonly Point2[], label = 'polygon'): Point2[]
   const ring = input.map((p): Point2 => [p[0], p[1]])
   if (ring.length > 3 && ring[0]![0] === ring.at(-1)![0] && ring[0]![1] === ring.at(-1)![1])
     ring.pop()
+  const scale = coordinateScale(ring)
   if (
     ring.length < 3 ||
     !ring.flat().every(Number.isFinite) ||
-    Math.abs(signedArea(ring)) <= coordinateScale(ring) ** 2 * Number.EPSILON * 16
+    Math.abs(signedArea(ring)) <= scale ** 2 * Number.EPSILON * 16
   )
     throw new Error(`Degenerate ${label}`)
   for (let i = 0; i < ring.length; i++) {
     const a = ring[i]!,
       b = ring[(i + 1) % ring.length]!
-    if (Math.hypot(a[0] - b[0], a[1] - b[1]) <= coordinateScale(ring) * Number.EPSILON * 16)
+    if (Math.hypot(a[0] - b[0], a[1] - b[1]) <= scale * Number.EPSILON * 16)
       throw new Error(`Degenerate ${label} edge`)
     for (let j = i + 1; j < ring.length; j++) {
       if (j === i + 1 || (i === 0 && j === ring.length - 1)) continue

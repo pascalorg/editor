@@ -10,6 +10,7 @@ import {
   getRoofSegmentSurfaceY,
   getSelectableKinds,
   type ItemNode,
+  inspectionInfo,
   isRegistrySelectable,
   isSelectionHighlightEnabled,
   type NodeEvent,
@@ -24,6 +25,7 @@ import {
   type StairSegmentEvent,
   type StairSurfaceMaterialRole,
   sceneRegistry,
+  sceneRoles,
   useLiveNodeOverrides,
   useRegistryVersion,
   useScene,
@@ -164,6 +166,7 @@ import useInteractionScope, {
 } from '../../store/use-interaction-scope'
 import { expandSessionSelectionForNode } from '../../store/use-session-groups'
 import { boxSelectHandled, suppressBoxSelectForPointer } from '../tools/select/box-select-state'
+import { focusSystem, groupAtHit } from './bim-systems'
 import { armGroupMove3d } from './group-move-3d'
 import { classifyParticipant } from './group-transform-shared'
 import { swallowNextClick } from './node-arrow-handles'
@@ -298,6 +301,25 @@ function resolveRoofMaterialTarget(
   return null
 }
 
+// Detail geometry can cover several hosts. Opt in per node so other
+// projects retain room-first picking and the normal wall collision target.
+function passesThroughForSelection(event: NodeEvent): boolean {
+  if (event.viaHandle) return false
+  const { node } = event
+  const policy = (node.metadata as { selection3d?: string } | null)?.selection3d
+  if (sceneRoles.item.node(node)) return policy === 'pass-through'
+  return (
+    sceneRoles.wall.node(node) &&
+    policy === 'element' &&
+    !!node.children?.length &&
+    wallHitInOpening(
+      getRegisteredNodeObject(node.id),
+      event.nativeEvent.ray,
+      event.nativeEvent.distance,
+    )
+  )
+}
+
 function isCeilingGridHit(event: NodeEvent): boolean {
   return (
     !event.viaHandle &&
@@ -402,6 +424,11 @@ const wallPaintWorldPoint = new Vector3()
 const roomHitPoint = new Vector3()
 const roomHitXZ: [number, number] = [0, 0]
 export function roomForEvent(event: NodeEvent) {
+  if (
+    sceneRoles.wall.node(event.node) &&
+    (event.node.metadata as { selection3d?: string } | null)?.selection3d === 'element'
+  )
+    return null
   if (event.node.type !== 'wall' && event.node.type !== 'slab' && event.node.type !== 'ceiling')
     return null
   // The floor edge band and the foundation belong to the footprint, not the
@@ -711,7 +738,10 @@ const SELECTION_STRATEGIES: Record<Phase, SelectionStrategy> = {
       useViewer.getState().setSelection({ selectedIds: [], zoneId: null })
     },
     isValid: (node) => {
-      if (!isNodeInCurrentLevel(node)) return false
+      if (!isNodeInCurrentLevel(node)) {
+        const root = useScene.getState().rootNodeIds[0]
+        if (!root || !inspectionInfo(useScene.document.get(root))) return false
+      }
       return (
         node.type === 'wall' ||
         node.type === 'fence' ||
@@ -1343,7 +1373,7 @@ export const SelectionManager = () => {
     if (movingNode || isCurveReshape) return
 
     const onPointerDown = (event: NodeEvent) => {
-      if (isCeilingGridHit(event)) return
+      if (isCeilingGridHit(event) || passesThroughForSelection(event)) return
       if (!selectionEnabled(useInteractionScope.getState().scope)) return
       if (useEditor.getState().phase === 'site') return
       const pointer = pointerEventFromNodeEvent(event)
@@ -1671,7 +1701,7 @@ export const SelectionManager = () => {
     if (movingNode || isCurveReshape) return
 
     const onClick = (event: NodeEvent) => {
-      if (isCeilingGridHit(event)) return
+      if (isCeilingGridHit(event) || passesThroughForSelection(event)) return
       // Skip if box-select just completed (drag ended over a node)
       if (boxSelectHandled) return
 
@@ -1773,6 +1803,16 @@ export const SelectionManager = () => {
           clickHandledRef.current = false
         }, 50)
 
+        // Focus the system as a single view operation. A later click drills down.
+        // Modifier-assisted selection keeps the existing object-level semantics.
+        const mods = selectionModifiersFromEvent(event.nativeEvent, modifierKeysRef.current)
+        if (!mods.alt && !mods.shift && !mods.ctrl && !mods.meta) {
+          const group = groupAtHit(node.id)
+          if (group) {
+            focusSystem(group)
+            return
+          }
+        }
         // Room first: a raised or sunken room's plate and a mezzanine's plate
         // belong to their room, never selected on their own. Past the room (the
         // drill click, or Alt) a raised or sunken room continues to the
@@ -1789,11 +1829,14 @@ export const SelectionManager = () => {
         }
 
         let nodeToSelect: AnyNode = footprint ?? node
-        nodeToSelect = resolveCanvasSelectionNode({
-          node: nodeToSelect,
-          nodes: useScene.getState().nodes,
-          selectedIds: selectedIdsBeforeRouting,
-        })
+        // Fitted roofs already had their assembly pick in groupAtHit.
+        // Honor direct part picking and drill to the editable segment itself.
+        if (!(sceneRoles.roofSegment.node(node) && node.fittedSurface))
+          nodeToSelect = resolveCanvasSelectionNode({
+            node: nodeToSelect,
+            nodes: useScene.getState().nodes,
+            selectedIds: selectedIdsBeforeRouting,
+          })
         // Clicking any node (e.g. the slab surface outside a hole) exits slab
         // hole-edit mode. The hole handles + hit mesh stopPropagation, so a
         // click reaching here means the user clicked outside the hole.
@@ -1984,7 +2027,7 @@ export const SelectionManager = () => {
     if (movingNode || isCurveReshape) return
 
     const onEnter = (event: NodeEvent) => {
-      if (isCeilingGridHit(event)) return
+      if (isCeilingGridHit(event) || passesThroughForSelection(event)) return
       if (!selectionEnabled(useInteractionScope.getState().scope)) return
       // A host-driven drag (handle resize/rotate, box-select) sets
       // `inputDragging`. useNodeEvents still emits hover events during it so
@@ -2058,7 +2101,7 @@ export const SelectionManager = () => {
     }
 
     const onDoubleClick = (event: NodeEvent) => {
-      if (isCeilingGridHit(event)) return
+      if (isCeilingGridHit(event) || passesThroughForSelection(event)) return
       if (useInteractionScope.getState().scope.kind === 'mesh-editing') return
       const node = resolveCanvasSelectionNode({
         node: resolveSelectModeNodeTarget(event, true),

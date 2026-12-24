@@ -7,10 +7,12 @@ import {
   type CabinetModuleNode as CabinetModuleNodeType,
   CabinetNode,
   type CabinetNode as CabinetNodeType,
+  ClassElementNode,
   type CollectionId,
   ColumnNode,
   configureArtifactStore,
   DoorNode,
+  ElementTypeNode,
   getArtifactStore,
   ItemNode,
   LevelNode,
@@ -154,6 +156,69 @@ describe('scene clipboard', () => {
   beforeEach(() => {
     seedCabinetRun()
     useScene.temporal.getState().clear()
+  })
+
+  test('portable copies of typed furniture share their shape even when a destination ID is taken', () => {
+    const definition = ElementTypeNode.parse({
+      id: 'element-type_chair',
+      name: 'Chair',
+      bimClass: 'furniture',
+      shapeSource: {
+        kind: 'mesh',
+        plainGeometry: {
+          bounds: [0, 0, 0, 1, 0, 1],
+          geometryHash: 'chair',
+          parts: [
+            {
+              partId: 'seat',
+              materialSlot: 'finish',
+              positions: [0, 0, 0, 0, 0, 1, 1, 0, 0],
+              indices: [0, 1, 2],
+              normals: [0, 1, 0, 0, 1, 0, 0, 1, 0],
+            },
+          ],
+          materialSlots: [
+            { slotId: 'finish', default: { color: '#b69473', metalness: 0.08, roughness: 0.62 } },
+          ],
+        },
+      },
+    })
+    const chairs = ['furniture_blue', 'furniture_red'].map((id) =>
+      ClassElementNode.parse({
+        id,
+        type: 'furniture',
+        typeId: definition.id,
+        parentId: sourceLevelId,
+        containedIn: sourceLevelId,
+      }),
+    )
+    useScene.setState({
+      nodes: {
+        [sourceLevelId]: makeLevel(
+          sourceLevelId,
+          chairs.map((n) => n.id),
+        ),
+        [definition.id]: definition,
+        ...Object.fromEntries(chairs.map((n) => [n.id, n])),
+      },
+      rootNodeIds: [sourceLevelId, definition.id],
+    })
+    expect(copySelectedNodesToEditorClipboard(chairs.map((n) => n.id))).toBe(true)
+    const other = { ...definition, name: 'Different type' }
+    useScene.setState({
+      nodes: { [targetLevelId]: makeLevel(targetLevelId), [other.id]: other },
+      rootNodeIds: [targetLevelId, other.id],
+    })
+    const result = pasteEditorClipboardToLevel(targetLevelId)!
+    expect(result.pastedIds).toHaveLength(2)
+    const { nodes, rootNodeIds } = useScene.getState()
+    const types = result.pastedIds.map((id) => (nodes[id] as (typeof chairs)[number]).typeId!)
+    expect(types[0]).toBe(types[1])
+    expect(nodes[other.id]?.name).toBe('Different type')
+    expect(nodes[types[0]!]?.name).toBe('Chair')
+    expect(rootNodeIds).toContain(types[0]!)
+    expect(useViewer.getState().selection.selectedIds).toEqual(result.pastedIds)
+    expect(nodes[types[0]!]).toMatchObject({ shapeSource: definition.shapeSource })
   })
 
   test('copying a run still works with a cycle above it', () => {
@@ -571,6 +636,67 @@ describe('scene clipboard', () => {
     }))
     return { walls, roof }
   }
+
+  test('a pasted dormer follows a copied support but preserves an external support', () => {
+    const storey = LevelNode.parse({ level: 0 })
+    const { roof } = seedHouse(storey)
+    const support = { kind: 'roof', roofSegmentId: roof.children[0], localPosition: [1, 2] }
+    const dormer = RoofNode.parse({ parentId: sourceLevelId, support })
+    useScene.setState((state) => ({
+      nodes: {
+        ...state.nodes,
+        [dormer.id]: dormer,
+        [sourceLevelId]: makeLevel(sourceLevelId, [roof.id, dormer.id]),
+      },
+    }))
+    expect(copySelectedNodesToEditorClipboard([roof.id, dormer.id])).toBe(true)
+    const { pastedIds } = pasteEditorClipboardToLevel(storey.id)!
+    const nodes = useScene.getState().nodes
+    const copies = pastedIds.map((id) => nodes[id] as RoofNode)
+    const host = copies.find((n) => n.support.kind !== 'roof')!
+    expect(host.children[0]).not.toBe(roof.children[0])
+    expect(copies.find((n) => n.support.kind === 'roof')?.support).toMatchObject({
+      ...support,
+      roofSegmentId: host.children[0],
+    })
+    expect((nodes[dormer.id] as RoofNode).support).toMatchObject(support)
+    expect(copySelectedNodesToEditorClipboard([dormer.id])).toBe(true)
+    const single = pasteEditorClipboardToLevel(storey.id)!
+    expect((useScene.getState().nodes[single.pastedIds[0]!] as RoofNode).support).toMatchObject(
+      support,
+    )
+  })
+
+  test('a roof copied with an opening keeps the opening on the copied segment', () => {
+    const storey = LevelNode.parse({ level: 0 })
+    const { roof } = seedHouse(storey)
+    const segment = useScene.getState().nodes[roof.children[0]! as AnyNodeId] as RoofSegmentNode
+    const window = WindowNode.parse({
+      parentId: segment.id,
+      roofSegmentId: segment.id,
+      roofFace: 'front',
+      position: [2, 1, 0],
+    })
+    useScene.setState((state) => ({
+      nodes: {
+        ...state.nodes,
+        [segment.id]: { ...segment, children: [window.id] },
+        [window.id]: window,
+      },
+    }))
+    expect(copySelectedNodesToEditorClipboard([roof.id])).toBe(true)
+    const { pastedIds } = pasteEditorClipboardToLevel(storey.id)!
+    const nodes = useScene.getState().nodes
+    const copy = nodes[pastedIds[0]!] as RoofNode
+    const copiedSegment = nodes[copy.children[0]! as AnyNodeId] as RoofSegmentNode
+    expect(copiedSegment.id).not.toBe(segment.id)
+    expect(nodes[copiedSegment.children[0]! as AnyNodeId]).toMatchObject({
+      parentId: copiedSegment.id,
+      roofSegmentId: copiedSegment.id,
+      roofFace: 'front',
+    })
+    expect((nodes[window.id] as WindowNode).roofSegmentId).toBe(segment.id)
+  })
 
   test('walls pasted with the roof they carry: the roof lands on a new Roof level, in one undo step', () => {
     const storey = LevelNode.parse({ level: 0 })

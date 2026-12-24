@@ -628,7 +628,7 @@ export type {
   WallMountDatum,
 } from './types'
 // Union types
-export { ANY_NODE_KINDS, AnyNode, nodeKindsOf } from './types'
+export { ANY_NODE_KINDS, AnyNode, nodeKindsOf, sceneRoles } from './types'
 export {
   CUSTOM_WALL_TYPE_PREFIX,
   newWallTypeId,

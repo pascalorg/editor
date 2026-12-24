@@ -2,6 +2,7 @@ import {
   type AnyNode,
   type AnyNodeId,
   emitter,
+  type LevelNode,
   nodeRegistry,
   pauseSpaceDetection,
   resumeSpaceDetection,
@@ -30,8 +31,9 @@ import { DATA_VIEW, isSceneView } from '../lib/editor-views'
 import { cancelGestures } from '../lib/gesture-lifecycle'
 import { guideEmitter } from '../lib/guide-events'
 import { isHistoryShortcut, runRedo, runUndo, shouldCancelDraftOnHistoryJump } from '../lib/history'
-import { markGestureCancelled, markLevelSwitch } from '../lib/input-marks'
+import { markGestureCancelled } from '../lib/input-marks'
 import { isActive } from '../lib/interaction/scope'
+import { navigateToLevel } from '../lib/level-selection'
 import { playRotationKeySFX, resolveRotationKey } from '../lib/node-rotation'
 import { paintRegionModeActive } from '../lib/paint-region-mode'
 import { popRoomSelection } from '../lib/room-selection-commands'
@@ -627,11 +629,9 @@ export const useKeyboard = ({
             const currentIdx = levelId ? levels.indexOf(levelId as any) : -1
             const nextIdx = currentIdx < levels.length - 1 ? currentIdx + 1 : currentIdx
             if (nextIdx !== -1 && nextIdx !== currentIdx) {
-              markLevelSwitch(levels[nextIdx] as string, e.timeStamp)
-              useViewer.getState().setSelection({ levelId: levels[nextIdx] as any })
+              navigateToLevel(levels[nextIdx] as LevelNode['id'], { timeStamp: e.timeStamp })
             } else if (currentIdx === -1) {
-              markLevelSwitch(levels[0] as string, e.timeStamp)
-              useViewer.getState().setSelection({ levelId: levels[0] as any })
+              navigateToLevel(levels[0] as LevelNode['id'], { timeStamp: e.timeStamp })
             }
           }
         }
@@ -650,11 +650,11 @@ export const useKeyboard = ({
             const currentIdx = levelId ? levels.indexOf(levelId as any) : -1
             const prevIdx = currentIdx > 0 ? currentIdx - 1 : currentIdx
             if (prevIdx !== -1 && prevIdx !== currentIdx) {
-              markLevelSwitch(levels[prevIdx] as string, e.timeStamp)
-              useViewer.getState().setSelection({ levelId: levels[prevIdx] as any })
+              navigateToLevel(levels[prevIdx] as LevelNode['id'], { timeStamp: e.timeStamp })
             } else if (currentIdx === -1) {
-              markLevelSwitch(levels[levels.length - 1] as string, e.timeStamp)
-              useViewer.getState().setSelection({ levelId: levels[levels.length - 1] as any })
+              navigateToLevel(levels[levels.length - 1] as LevelNode['id'], {
+                timeStamp: e.timeStamp,
+              })
             }
           }
         }

@@ -50,8 +50,10 @@ import * as THREE from 'three'
 import { acceleratedRaycast } from 'three-mesh-bvh'
 import { isSectionObject } from '../components/viewer/section-group'
 import useViewer from '../store/use-viewer'
+import { isInspectionContext } from './isolation'
 import { pureRaycast } from './pure-raycast'
 import { filterSectionHits } from './section'
+import { surfaceHitOrder } from './surface-depth'
 import { filterXrayHits } from './xray'
 
 /** A diagnostic the viewer hands its host, shaped for an error reporter's breadcrumb trail. */
@@ -112,10 +114,11 @@ function isSupportedRaycast(raycast: THREE.Object3D['raycast']) {
 export function choosePointerEvents(
   search = typeof window !== 'undefined' ? window.location.search : '',
   onBreadcrumb?: ViewerBreadcrumbHandler,
+  deferOrbitHover?: () => boolean,
 ): typeof createWebEvents {
   return isDevelopmentBuild() && new URLSearchParams(search).has('stockEvents')
     ? createWebEvents
-    : (store) => createPascalPointerEvents(store, onBreadcrumb)
+    : (store) => createPascalPointerEvents(store, onBreadcrumb, deferOrbitHover)
 }
 
 function querySnapshot(raycaster: THREE.Raycaster): unknown[] | undefined {
@@ -203,10 +206,6 @@ export function hasMaterialsForGroups(
   return true
 }
 
-function distanceOrder(a: THREE.Intersection, b: THREE.Intersection) {
-  return a.distance - b.distance
-}
-
 type SkipInvalidMaterial = (object: THREE.Object3D) => void
 
 /** The scene node `object` draws for: itself or its nearest registered ancestor. */
@@ -266,7 +265,7 @@ export function intersectDrawable(
     for (let i = 0, length = children.length; i < length; i++) visit(children[i]!)
   }
   visit(object)
-  return hits.sort(distanceOrder)
+  return hits.sort(surfaceHitOrder)
 }
 
 function createCachedRaycast(skip: SkipInvalidMaterial) {
@@ -372,7 +371,7 @@ function createCachedRaycast(skip: SkipInvalidMaterial) {
       // Sorting must not disturb subtree emission order, including equal-distance hits.
       rootHits.length = 0
       for (let i = range.start; i < range.end; i++) rootHits.push(query.hits[i]!)
-      if (rootHits.length > 1) rootHits.sort(distanceOrder)
+      if (rootHits.length > 1) rootHits.sort(surfaceHitOrder)
       return rootHits
     },
   }
@@ -381,6 +380,7 @@ function createCachedRaycast(skip: SkipInvalidMaterial) {
 export function createPascalPointerEvents(
   store: RootStore,
   onBreadcrumb?: ViewerBreadcrumbHandler,
+  deferOrbitHover?: () => boolean,
 ): EventManager<HTMLElement> {
   const manager = createWebEvents(store)
   const { handlePointer } = createEvents(store, onBreadcrumb)
@@ -390,6 +390,15 @@ export function createPascalPointerEvents(
   const move = manager.handlers!.onPointerMove
   let lastCameraDragMove = Number.NEGATIVE_INFINITY
   manager.handlers!.onPointerMove = (event) => {
+    // Direct orbit input can precede the camera transition event. Keep
+    // captured handles on the ordinary path through pointer up.
+    if (
+      'buttons' in event &&
+      event.buttons === 2 &&
+      deferOrbitHover?.() &&
+      !store.getState().internal.capturedMap.size
+    )
+      return
     if (useViewer.getState().cameraDragging) {
       const now = performance.now()
       if (now - lastCameraDragMove < CAMERA_DRAG_MOVE_INTERVAL_MS) return
@@ -581,11 +590,12 @@ function createEvents(store: RootStore, onBreadcrumb?: ViewerBreadcrumbHandler) 
       filterSectionHits(hits, useViewer.getState(), (hit) => isSectionObject(hit.object)),
       useViewer.getState(),
     )
+      .filter((hit) => !isInspectionContext(hit.object))
       .sort((a, b) => {
         const aState = getRootState(a.object)
         const bState = getRootState(b.object)
-        if (!aState || !bState) return a.distance - b.distance
-        return bState.events.priority - aState.events.priority || a.distance - b.distance
+        if (!aState || !bState) return surfaceHitOrder(a, b)
+        return bState.events.priority - aState.events.priority || surfaceHitOrder(a, b)
       })
       .filter((item) => {
         const id = makeId(item as Intersection)
@@ -812,7 +822,17 @@ function createEvents(store: RootStore, onBreadcrumb?: ViewerBreadcrumbHandler) 
       const isPointerMove = name === 'onPointerMove'
       const isClickEvent =
         name === 'onClick' || name === 'onContextMenu' || name === 'onDoubleClick'
-      const filter = isPointerMove ? filterPointerEvents : undefined
+      // The DOM camera controls consume wheel events themselves. Without
+      // a scene listener no intersection can be delivered. Keep the normal
+      // root compute step, captured pointers and any custom hit filtering.
+      const skipWheel =
+        name === 'onWheel' &&
+        !internal.capturedMap.size &&
+        !store.getState().events.filter &&
+        !internal.interaction.some(
+          (object) => (object as Instance<THREE.Object3D>['object']).__r3f?.handlers.onWheel,
+        )
+      const filter = isPointerMove ? filterPointerEvents : skipWheel ? () => [] : undefined
 
       const hits = intersect(event, filter)
       const delta = isClickEvent ? calculateDistance(event) : 0

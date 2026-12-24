@@ -119,6 +119,9 @@ export function planWallDivision(
           ...op.data,
           ...(op.data.parentId === firstId ? { parentId: wallId } : {}),
           ...('wallId' in op.data && op.data.wallId === firstId ? { wallId } : {}),
+          ...('surfaceBinding' in op.data && op.data.surfaceBinding?.target === firstId
+            ? { surfaceBinding: { ...op.data.surfaceBinding, target: wallId } }
+            : {}),
         } as Partial<AnyNode>,
       })),
     ],

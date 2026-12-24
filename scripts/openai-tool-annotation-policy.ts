@@ -32,6 +32,7 @@ export const EXPECTED_OPENAI_TOOL_ANNOTATIONS = {
   analyze_room_photo: policy(true, false, true),
   apply_patch: policy(false, true, false),
   find_by_type: policy(true, false, false),
+  query_bim: policy(true, false, false),
   get_source: policy(true, false, false),
   add_object: policy(false, true, false),
   author_scene: policy(false, true, false),

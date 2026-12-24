@@ -73,7 +73,10 @@ export function roofMaterialSlots(
       'library:preset-softwhite',
       'ceiling',
     ),
-    make('top', spec('top'), 'library:roof-terracottatiles'),
+    {
+      ...make('top', spec('top'), 'library:roof-terracottatiles'),
+      ...(node.type === 'roof-segment' && node.fittedSurface ? { variant: 'fitted-roof' } : {}),
+    },
     make('heel', heel, face ?? trimDefault),
     make(
       'gable-left',

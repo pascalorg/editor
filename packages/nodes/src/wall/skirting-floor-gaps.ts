@@ -20,9 +20,10 @@ const REACH = 0.05
 export function skirtingFloorOpeningRanges(
   wall: WallNode,
   face: WallFace,
-  nodes: Readonly<Record<string, AnyNode>>,
+  nodes: Readonly<Record<string, AnyNode>> | readonly AnyNode[],
 ): [number, number][] {
-  const openings = Object.values(nodes).filter(
+  const candidates: readonly AnyNode[] = Array.isArray(nodes) ? nodes : Object.values(nodes)
+  const openings = candidates.filter(
     (node) =>
       node.type === 'floor-opening' &&
       node.parentId === wall.parentId &&

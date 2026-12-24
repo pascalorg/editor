@@ -3,6 +3,7 @@ import {
   type AnyNodeId,
   ancestorOfKind,
   collectionIdsOf,
+  type ElementTypeNode,
   generateId,
   generateSceneMaterialId,
   getArtifactStore,
@@ -22,6 +23,7 @@ import {
   SceneMaterial,
   type SceneMaterialId,
   type StairNode,
+  sceneRoles,
   scriptedSize,
   seatRoofs,
   storeyOf,
@@ -168,7 +170,7 @@ function isClipboardRoot(
 
 function isCopyableRootType(node: AnyNode) {
   if (isDerivedNode(node) || !isNodeDuplicable(node)) return false
-  if (COPYABLE_ROOT_TYPES.has(node.type)) return true
+  if (isElementNode(node) || COPYABLE_ROOT_TYPES.has(node.type)) return true
   const definition = nodeRegistry.get(node.type)
   return !!definition && definition.capabilities?.duplicable !== false
 }
@@ -264,6 +266,16 @@ function remapNodeReferences(
       .filter((childId): childId is AnyNodeId => !!childId)
   }
 
+  // A hosted opening resolves its frame from the segment reference as well as its parent.
+  if ('roofSegmentId' in clone && typeof clone.roofSegmentId === 'string') {
+    const segment = idMap.get(clone.roofSegmentId as AnyNodeId)
+    if (segment) clone.roofSegmentId = segment
+  }
+  if (sceneRoles.roof.node(clone) && clone.support && 'roofSegmentId' in clone.support) {
+    const segment = idMap.get(clone.support.roofSegmentId)
+    if (segment) clone.support.roofSegmentId = segment as typeof clone.support.roofSegmentId
+  }
+
   if ('wallId' in clone && typeof clone.wallId === 'string') {
     const nextWallId = idMap.get(clone.wallId as AnyNodeId)
     if (nextWallId) {
@@ -303,6 +315,21 @@ function remapNodeReferences(
   return AnyNode.parse(remapPortLinks(clone, idMap))
 }
 
+// Types are scene roots, not children of the selected objects. Walk the
+// definition graph once and include only definitions the selection reaches.
+function requiredTypes(occurrences: AnyNode[], get: (id: AnyNodeId) => AnyNode | undefined) {
+  const pending = new Set<AnyNodeId>()
+  for (const n of occurrences) if (isElementNode(n) && n.typeId) pending.add(n.typeId)
+  const types: ElementTypeNode[] = []
+  for (const id of pending) {
+    const node = get(id)
+    if (!sceneRoles.elementType.node(node)) continue
+    types.push(node)
+    for (const part of node.parts ?? []) if (part.typeId) pending.add(part.typeId)
+  }
+  return types
+}
+
 function buildClipboardPayload(ids: AnyNodeId[]): ClipboardPayload | null {
   const scene = useScene.getState()
   const selectedIdSet = new Set(ids)
@@ -334,6 +361,8 @@ function buildClipboardPayload(ids: AnyNodeId[]): ClipboardPayload | null {
     .map((id) => scene.nodes[id])
     .filter((node): node is AnyNode => !!node)
     .map((node) => JSON.parse(JSON.stringify(node)) as AnyNode)
+  for (const type of requiredTypes(copiedNodes, (id) => scene.nodes[id]))
+    copiedNodes.push(structuredClone(type))
   const materialIds = referencedSceneMaterialIds(copiedNodes)
 
   return {
@@ -637,7 +666,7 @@ function applyClipboardPayloadToLevel(
   const materialsToCreate: SceneMaterial[] = []
 
   for (const node of payload.nodes) {
-    if (isDerivedNode(node)) continue
+    if (sceneRoles.elementType.node(node) || isDerivedNode(node)) continue
     idMap.set(node.id as AnyNodeId, generateId(extractIdPrefix(node.id)) as AnyNodeId)
   }
   for (const material of payload.materials) {
@@ -652,10 +681,44 @@ function applyClipboardPayloadToLevel(
     materialsToCreate.push({ ...material, id: nextId })
   }
 
+  const definitions = new Map(payload.nodes.map((n) => [n.id, n]))
+  const types = requiredTypes(payload.nodes, (id) => definitions.get(id)).map((type) =>
+    remapSceneMaterialRefs(structuredClone(type), materialIdMap),
+  )
+  // A collision further down an assembly also changes its parent's definition.
+  // Resolve those conflicts before remapping the references in the new roots.
+  const imported = new Set<AnyNodeId>()
+  for (const type of types) {
+    const existing = scene.nodes[type.id]
+    if (!existing) imported.add(type.id)
+    else if (JSON.stringify(existing) !== JSON.stringify(type)) {
+      imported.add(type.id)
+      idMap.set(type.id, generateId('element-type'))
+    }
+  }
+  for (let changed = true; changed; ) {
+    changed = false
+    for (const type of types) {
+      if (
+        imported.has(type.id) ||
+        !type.parts?.some((part) => part.typeId && idMap.has(part.typeId))
+      )
+        continue
+      imported.add(type.id)
+      idMap.set(type.id, generateId('element-type'))
+      changed = true
+    }
+  }
+  const roots = types.filter((type) => imported.has(type.id))
+  for (const type of roots) {
+    type.id = (idMap.get(type.id) ?? type.id) as ElementTypeNode['id']
+    remapElementReferences(type, idMap)
+  }
   const pastedNodes: AnyNode[] = []
   const skippedIds: AnyNodeId[] = []
 
   for (const node of payload.nodes) {
+    if (sceneRoles.elementType.node(node)) continue
     if (isDerivedNode(node)) {
       skippedIds.push(node.id as AnyNodeId)
       continue
@@ -702,13 +765,14 @@ function applyClipboardPayloadToLevel(
   const sourceIds = new Map([...idMap].map(([source, copy]) => [copy, source]))
   // A roof pasted onto the walls that carry it goes to the level above them, in the paste itself.
   const { changes } = seatRoofs(scene.nodes, {
-    create: pastedNodes.map((node) => ({
+    create: [...roots, ...pastedNodes].map((node) => ({
       node,
       parentId: (node.parentId as AnyNodeId | null) ?? undefined,
       // A copy is in its source's collections; an item brings them in its own `collectionIds`.
-      ...(node.type !== 'item' && {
-        collectionIds: collectionIdsOf(scene.collections, sourceIds.get(node.id as AnyNodeId)!),
-      }),
+      ...(node.type !== 'item' &&
+        !sceneRoles.elementType.node(node) && {
+          collectionIds: collectionIdsOf(scene.collections, sourceIds.get(node.id as AnyNodeId)!),
+        }),
     })),
   })
   runAsSingleSceneHistoryStep(useScene, () => {

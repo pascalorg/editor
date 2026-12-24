@@ -114,7 +114,7 @@ function UndergroundFill({ lightRef }: { lightRef: RefObject<DirectionalLight | 
   return <directionalLight intensity={0} ref={lightRef} />
 }
 
-export function Lights() {
+export function Lights({ inspectionQuality = false }: { inspectionQuality?: boolean } = {}) {
   const theme = useViewer((state) => state.sceneAppearance)
   const shadows = useViewer((state) => state.shadows)
   const veiled = useViewer(groundVeiled)
@@ -476,9 +476,11 @@ export function Lights() {
       }
 
       if (index === 0 && light.shadow?.intensity !== undefined) {
-        const shadowIntensity = daylightShadow
+        const strength = daylightShadow
           ? 1
           : (sourceShadow?.intensity ?? (intensity <= 1 ? intensity : MAX_SHADOW_INTENSITY))
+        // With the roof lifted, the unfiltered sun casts service silhouettes across desks.
+        const shadowIntensity = inspectionQuality ? strength * 0.68 : strength
         light.shadow.intensity =
           atmosphere || !initialized.current
             ? shadowIntensity

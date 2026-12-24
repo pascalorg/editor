@@ -10,6 +10,7 @@ import {
   useScene,
 } from '@pascal-app/core'
 import * as THREE from 'three'
+import { fittedSurfaceY } from '../roof-segment/fitted-plan'
 
 const worldPoint = new THREE.Vector3()
 const localPoint = new THREE.Vector3()
@@ -44,7 +45,8 @@ export type RoofSegmentHit = {
  *    segment with the click projected into its frame — matches the
  *    legacy "always commit somewhere" behaviour.
  *
- * Returns null only if the roof has zero registered segments.
+ * Fitted sheets and glazed roofs require actual support and never serve
+ * as the generic fallback for a click inside a hole or removed corner.
  */
 export function resolveRoofSegmentHit(
   roof: RoofNode,
@@ -65,14 +67,18 @@ export function resolveRoofSegmentHit(
     segObj.updateWorldMatrix(true, false)
     const local = segObj.worldToLocal(localPoint.copy(worldPoint))
 
-    if (!firstSegment && !isGlazedRoofSegment(seg)) firstSegment = { seg, segObj }
+    const fitted = seg.roofType === 'shed' && !!seg.fittedSurface && !isGlazedRoofSegment(seg)
+    if (!firstSegment && !fitted && !isGlazedRoofSegment(seg)) firstSegment = { seg, segObj }
 
     const reach = getRoofSegmentDeckReach(seg)
     const halfW = seg.width / 2 + reach.x
     const halfD = seg.depth / 2 + reach.z
     if (isGlazedRoofSegment(seg) && !glazedRoofSupportsPoint(seg, local.x, local.z)) continue
     if (Math.abs(local.x) <= halfW && Math.abs(local.z) <= halfD) {
-      const surfaceY = getRoofSegmentSurfaceY(seg, local.x, local.z)
+      const surfaceY = fitted
+        ? fittedSurfaceY(seg, local.x, local.z)
+        : getRoofSegmentSurfaceY(seg, local.x, local.z)
+      if (surfaceY === null) continue
       const score = Math.abs(local.y - surfaceY)
       if (!best || score < best.score) {
         best = {

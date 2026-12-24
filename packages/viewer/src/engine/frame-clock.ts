@@ -28,11 +28,16 @@ export function createEngineFrameClock(initialTime = 0): EngineFrameClock {
       }
 
       const elapsedMs = wallTimeMs - previousWallTime
-      if (elapsedMs < intervalMs) return null
+      // Browser timestamps can alternate 16.6 and 16.7 ms at 60 Hz.
+      // Allow one timestamp quantum, carrying any early time as debt so
+      // the tolerance never accumulates into a higher frame rate.
+      const tolerance = Math.min(0.1, intervalMs * 0.01)
+      const steps = Math.floor((elapsedMs + tolerance) / intervalMs)
+      if (steps < 1) return null
 
-      const remainderMs = elapsedMs % intervalMs
-      frameTime += (elapsedMs - remainderMs) / 1000
-      previousWallTime = wallTimeMs - remainderMs
+      const advance = steps * intervalMs
+      frameTime += advance / 1000
+      previousWallTime += advance
       return frameTime
     },
     step(seconds) {

@@ -231,3 +231,116 @@ describe('preset isolation includes presentation geometry', () => {
     batch.dispose()
   })
 })
+
+test('exact isolation excludes registered openings but preserves wall geometry and restores preset semantics', () => {
+  const wall = register('wall_test')
+  const opening = register('door_test')
+  const geometry = new THREE.Mesh()
+  wall.add(opening, geometry)
+  try {
+    applyIsolation(['wall_test'], true)
+    expect(opening.layers.isEnabled(SCENE_LAYER)).toBe(false)
+    expect(geometry.layers.isEnabled(SCENE_LAYER)).toBe(true)
+    isolate('wall_test')
+    expect(opening.layers.isEnabled(SCENE_LAYER)).toBe(true)
+  } finally {
+    clearIsolation()
+    sceneRegistry.nodes.delete('wall_test')
+    sceneRegistry.nodes.delete('door_test')
+  }
+})
+
+test('observed isolation skips unchanged scene walks but sees inserted geometry and changed masks', async () => {
+  const { LayerPassIndex } = await import('./layer-pass')
+  const scene = new THREE.Scene()
+  const focus = register('wall_keep')
+  scene.add(focus)
+  const index = new LayerPassIndex(scene, [SCENE_LAYER])
+  const traverse = scene.traverse.bind(scene)
+  let calls = 0
+  scene.traverse = (fn) => {
+    calls++
+    traverse(fn)
+  }
+  try {
+    applyIsolation(['wall_keep'], true)
+    refreshIsolation(scene)()
+    const first = calls
+    for (let i = 0; i < 100; i++) refreshIsolation(scene)()
+    expect(calls).toBe(first)
+    const other = new THREE.Mesh()
+    scene.add(other)
+    refreshIsolation(scene)()
+    expect(other.layers.isEnabled(SCENE_LAYER)).toBe(false)
+    other.layers.enable(SCENE_LAYER)
+    refreshIsolation(scene)()
+    expect(other.layers.isEnabled(SCENE_LAYER)).toBe(false)
+  } finally {
+    clearIsolation()
+    index.dispose()
+    sceneRegistry.nodes.delete('wall_keep')
+  }
+})
+
+test('X-ray fades context only for the draw, keeps hosted services solid, and restores picking', async () => {
+  const { isInspectionContext } = await import('./isolation')
+  const scene = new THREE.Scene(),
+    wall = register('wall_ghost'),
+    socket = register('outlet_keep')
+  const solid = new THREE.MeshBasicMaterial(),
+    a = new THREE.Mesh(new THREE.BoxGeometry(), solid),
+    b = new THREE.Mesh(a.geometry, solid)
+  scene.add(wall)
+  wall.add(a, socket)
+  socket.add(b)
+  try {
+    applyIsolation(['outlet_keep'], true, ['wall_ghost'])
+    const done = refreshIsolation(scene)
+    expect(a.material.opacity).toBeLessThan(0.3)
+    expect(b.material).toBe(solid)
+    expect(isInspectionContext(a)).toBe(true)
+    expect(isInspectionContext(b)).toBe(false)
+    done()
+    expect(a.material).toBe(solid)
+    clearIsolation()
+    expect(isInspectionContext(a)).toBe(false)
+  } finally {
+    clearIsolation()
+    sceneRegistry.nodes.delete('wall_ghost')
+    sceneRegistry.nodes.delete('outlet_keep')
+    solid.dispose()
+    a.geometry.dispose()
+  }
+})
+
+test('a resting canvas wakes to switch or clear a layer without a pointer event', async () => {
+  const { subscribeViewerFrameRequests } = await import('./frame-demand')
+  const requests: string[] = []
+  const stop = subscribeViewerFrameRequests((reason) => requests.push(reason))
+  try {
+    applyIsolation(['wall_first'], true)
+    applyIsolation(['wall_second'], true)
+    clearIsolation()
+    clearIsolation()
+    expect(requests).toEqual(['isolation', 'isolation', 'isolation'])
+  } finally {
+    stop()
+    clearIsolation()
+  }
+})
+
+test('an empty exact search stays isolated until restored, unlike an empty preset', () => {
+  const wall = register('wall-search')
+  try {
+    applyIsolation([], true)
+    expect(isIsolationActive()).toBe(true)
+    expect(wall.layers.isEnabled(SCENE_LAYER)).toBe(false)
+    applyIsolation(null, true)
+    expect(wall.layers.isEnabled(SCENE_LAYER)).toBe(true)
+    applyIsolation([])
+    expect(isIsolationActive()).toBe(false)
+  } finally {
+    clearIsolation()
+    sceneRegistry.clear()
+  }
+})

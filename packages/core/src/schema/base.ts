@@ -38,6 +38,23 @@ export const objectId = <T extends string>(prefix: T) => {
 }
 export const nodeType = <T extends string>(type: T) => z.literal(type).default(type)
 
+// Occurrence data is independent of render shape, type catalog and spatial parent.
+// Imported evidence remains immutable under metadata, separate from editable values.
+const property = z.string().trim().max(128)
+export const Distribution = z
+  .object({
+    run: z.enum(['pipe', 'duct', 'cable', 'carrier']).optional(),
+    discipline: z
+      .enum(['Electrical', 'Plumbing', 'HVAC', 'Fire protection', 'Pipework', 'Other'])
+      .optional(),
+    system: property.optional(),
+    material: property.optional(),
+    specification: property.optional(),
+    comment: z.string().trim().max(1500).optional(),
+  })
+  .strict()
+export type Distribution = z.infer<typeof Distribution>
+
 export const BaseNode = z.object({
   object: z.literal('node').default('node'),
   id: z.string(), // objectId('node'), @Aymericr: Thing is if we specify objectId here, when using BaseNode.extend, TS complains that the id is not assignable to the more specific type in the extended node
@@ -55,6 +72,7 @@ export const BaseNode = z.object({
   // unchecked values is the whole contract we need.
   metadata: z.record(z.string(), z.unknown()).optional().default({}),
   provenance: Provenance.optional(),
+  distribution: Distribution.optional(),
 })
 
 export type BaseNode = z.infer<typeof BaseNode>

@@ -601,7 +601,9 @@ export function buildTrimGeometry(
   const face = resolveTreatmentSideSign(node, side) > 0 ? 'a' : 'b'
   const faceScript = kind === 'skirting' ? node.finishScripts?.[face] : undefined
   const floorGaps =
-    kind === 'skirting' ? skirtingFloorOpeningRanges(node, face, useScene.getState().nodes) : []
+    kind === 'skirting'
+      ? skirtingFloorOpeningRanges(node, face, useScene.document.byKind('floor-opening'))
+      : []
   const runs = bases.flatMap((base) => {
     const bottom = support ? base.elevation - support.elevation : yBottom
     const openingRanges = [

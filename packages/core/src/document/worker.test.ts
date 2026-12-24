@@ -172,6 +172,7 @@ function controlledWorker() {
   return {
     port,
     posted,
+    terminated: () => dead,
     holdResults: () => {
       holdResults = true
     },
@@ -179,6 +180,7 @@ function controlledWorker() {
       holdResults = false
       for (const result of held.splice(0)) emit('message', result)
     },
+    reply: (message: unknown) => emit('message', message),
     crash: () => emit('error'),
     missPatch: () => {
       dropPatch = true
@@ -221,6 +223,24 @@ test('serializer falls back on construction, crashes and post failures; restart 
   } finally {
     serializer.dispose()
   }
+})
+
+test('worker hydration failures identify the generation that failed', () => {
+  const results: unknown[] = []
+  const handle = createDocumentWorkerHandler(
+    () => 0,
+    (result) => results.push(result),
+  )
+  const { nodes: _, ...snapshot } = scene()
+  handle({ kind: 'begin', snapshot, generation: 7 })
+  handle({ kind: 'rows', id: 'element_active', rows: [] })
+  expect(results).toEqual([
+    expect.objectContaining({
+      id: 0,
+      generation: 7,
+      error: 'Missing placement table during worker hydration',
+    }),
+  ])
 })
 
 test('missed worker patches reseed from the current snapshot', async () => {
@@ -266,6 +286,60 @@ for (const workerless of [false, true]) {
     expect(document.nodeCount).toBe(0)
   })
 }
+
+test('a replacement in the publication callback cannot become the next stage base', async () => {
+  const document = new SceneDocument()
+  const replacement = { ...scene(), nodes: {}, rootNodeIds: [] }
+  let replaced = false
+  await expect(
+    loadSceneProgressively(document, scene(), {
+      smallLoadChars: 0,
+      onTask: () => {
+        if (!replaced && document.nodeCount > 0) {
+          replaced = true
+          document.load(replacement)
+        }
+      },
+    }),
+  ).rejects.toThrow('superseded')
+  expect(document.nodeCount).toBe(0)
+})
+
+test('a host write during the active-level preview cannot strand a partial document', async () => {
+  const document = new SceneDocument(scene())
+  const before = document.snapshot()
+  await expect(
+    loadSceneProgressively(document, scene(), {
+      smallLoadChars: 0,
+      activeLevel: 'level_active',
+      onStage: (final) => {
+        if (final) return
+        expect(document.get('element_first')).toBeUndefined()
+        document.transact({ origin: 'host', history: 'ignore' }, (tx) =>
+          tx.updateNode('element_active', { name: 'Preview' }),
+        )
+      },
+    }),
+  ).rejects.toThrow('superseded')
+  expect(document.get('element_first')).toBeDefined()
+  expect(document.snapshot()).toEqual(before)
+})
+
+test('a write to a fully published document survives a superseded loader', async () => {
+  const document = new SceneDocument()
+  await expect(
+    loadSceneProgressively(document, scene(), {
+      onStage: (final) => {
+        if (final)
+          document.transact({ origin: 'local', history: 'record' }, (tx) =>
+            tx.updateNode('element_active', { name: 'Edited' }),
+          )
+      },
+    }),
+  ).rejects.toThrow('superseded')
+  expect(document.get('element_active')?.name).toBe('Edited')
+  expect(document.history.canUndo()).toBe(true)
+})
 
 test('a later stage failure restores the preceding document', async () => {
   const document = new SceneDocument(scene())
@@ -494,3 +568,66 @@ test('snapshot streaming yields on elapsed work before sending the remaining nod
     time.mockRestore()
   }
 })
+
+test('load streams several small batches per task and stops at cancellation', async () => {
+  const controller = new AbortController()
+  const worker = controlledWorker()
+  const nodes = Object.fromEntries(
+    Array.from({ length: 256 }, (_, i) => [`item_${i}`, { id: `item_${i}` }]),
+  )
+  let now = 0
+  const time = spyOn(performance, 'now').mockImplementation(() => now)
+  const batches: number[] = []
+  worker.port.postMessage = (value) => {
+    const message = value as { kind: string; nodes: unknown[] }
+    if (message.kind !== 'nodes') return
+    batches.push(message.nodes.length)
+    now += 2
+    if (batches.length === 1) queueMicrotask(() => controller.abort())
+  }
+  try {
+    await expect(
+      loadSceneProgressively(
+        new SceneDocument(),
+        { ...scene(), nodes },
+        {
+          createWorker: () => worker.port,
+          signal: controller.signal,
+        },
+      ),
+    ).rejects.toThrow('aborted')
+    expect(batches).toEqual([64, 64])
+    expect(worker.terminated()).toBe(true)
+  } finally {
+    time.mockRestore()
+  }
+})
+
+for (const final of [false, true]) {
+  test(`worker loss after publication never replays a stage (final=${final})`, async () => {
+    const worker = controlledWorker()
+    worker.port.postMessage = (message) => {
+      const { kind } = message as { kind: string }
+      if (kind === 'hello') worker.reply({ kind })
+      if (kind !== 'prepare') return
+      const { nodes, ...header } = scene()
+      worker.reply({ kind: 'begin', header })
+      worker.reply({ kind: 'nodes', nodes: Object.values(nodes) })
+      worker.reply({ kind: 'publish', final })
+    }
+    const document = new SceneDocument()
+    const stages: boolean[] = []
+    const load = loadSceneProgressively(document, scene(), {
+      createWorker: () => worker.port,
+      onStage: (done) => {
+        stages.push(done)
+        worker.crash()
+      },
+    })
+    if (final) await load
+    else await expect(load).rejects.toThrow('worker failed')
+    expect(stages).toEqual([final])
+    expect(document.nodeCount).toBe(final ? 5 : 0)
+    expect(worker.terminated()).toBe(true)
+  })
+}

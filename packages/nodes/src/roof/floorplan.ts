@@ -1,5 +1,7 @@
 import {
   type AnyNodeId,
+  area,
+  distanceToBoundary,
   type FloorplanGeometry,
   type FloorplanPoint,
   floorplanGeometryMetadata,
@@ -7,6 +9,7 @@ import {
   getGlazedRoofPlanLines,
   getRoofSegmentVisibleTopBounds,
   getSegmentSlopeFrame,
+  polygonInteriorPoint,
   type RoofNode,
   type RoofSegmentNode,
   readFloorplanContext,
@@ -14,6 +17,7 @@ import {
   subtractPolygonsFromPolygon,
   unionPolygons,
 } from '@pascal-app/core'
+import { fittedPlan } from '../roof-segment/fitted-plan'
 import { getConicalRoofPlanFootprint, getRoofSegmentPlanLinework } from '../roof-segment/floorplan'
 import { getRoofSurfaceCreases, type RoofCreaseSurface, type RoofPlane } from './roof-plan-creases'
 
@@ -24,6 +28,7 @@ type Seg = [Pt, Pt]
 type SlopeArrow = { tail: Pt; head: Pt; pitch: string }
 
 type SegPlan = {
+  fitted?: Pt[][]
   footprint: Pt[]
   /** The visible roof edge — the footprint plus the eave / rake overhang. */
   eave: Pt[]
@@ -176,6 +181,49 @@ function buildSegPlan(roof: RoofNode, seg: RoofSegmentNode, drafting: boolean): 
     segCx + lx * cos - lz * sin,
     segCz + lx * sin + lz * cos,
   ]
+  const projected = fittedPlan(seg, tp)
+  if (projected) {
+    const fitted = projected.flatMap((p) => [p.outer, ...p.holes])
+    if (!projected.length) {
+      return {
+        fitted,
+        outline: [],
+        footprint: [],
+        eave: [],
+        slopes: [],
+        ridges: [],
+        hips: [],
+        breaks: [],
+        glazing: [],
+        surface: null,
+      }
+    }
+    const largest = projected.reduce((a, b) => (area([a]) >= area([b]) ? a : b))
+    const outline = largest.outer
+    const slopes: SlopeArrow[] = []
+    if (seg.pitch > 0) {
+      const [x, z] = polygonInteriorPoint({ polygon: outline, holes: largest.holes }, true)
+      const length = Math.min(0.85, distanceToBoundary([largest], [x, z]) * 0.8)
+      if (length > 0.12)
+        slopes.push({
+          tail: [x + sin * length, z - cos * length],
+          head: [x - sin * length, z + cos * length],
+          pitch: drafting ? roofPitchLabel(seg.pitch) : '',
+        })
+    }
+    return {
+      fitted,
+      outline,
+      footprint: outline,
+      eave: outline,
+      slopes,
+      ridges: [],
+      hips: [],
+      breaks: [],
+      glazing: [],
+      surface: null,
+    }
+  }
   const hw = Math.max(seg.width, 0.01) / 2
   const hd = Math.max(seg.depth, 0.01) / 2
   const conical = seg.roofType === 'conical'
@@ -350,7 +398,12 @@ export function buildRoofFloorplan(node: RoofNode, ctx: GeometryContext): Floorp
       if (candidate.segment.roofType === 'shed') return false
       return roofPlanOverlapEntryOwns(overlapEntry(candidate, ctx), overlapEntry(entry, ctx))
     })
+  // Fitted planes already have their valleys and openings cut. Outlining
+  // each piece retains the internal joins and any separate islands.
+  const fittedRings = currentEntries.flatMap(({ plan }) => plan.fitted ?? [])
   const visiblePlans = currentEntries.map((entry) => {
+    if (entry.plan.fitted)
+      return { plan: entry.plan, cutters: [], outlines: [], eaves: [], hasOverhang: false }
     const cutters = owningCandidates(entry).map((candidate) => candidate.plan.outline)
     return {
       plan: entry.plan,
@@ -363,6 +416,7 @@ export function buildRoofFloorplan(node: RoofNode, ctx: GeometryContext): Floorp
     }
   })
   const rings = unionPolygons(visiblePlans.flatMap(({ outlines }) => outlines)) as Pt[][]
+  rings.push(...fittedRings)
   if (rings.length === 0) return null
   const eaveRings = unionPolygons(
     visiblePlans.flatMap(({ eaves, hasOverhang }) => (hasOverhang ? eaves : [])),
@@ -434,6 +488,7 @@ export function buildRoofFloorplan(node: RoofNode, ctx: GeometryContext): Floorp
   // centre lines (a selected segment draws its own).
   if (!drafting && palette && ((view?.moving ?? false) || showSelectedChrome)) {
     for (const { plan } of visiblePlans) {
+      if (plan.fitted) continue
       children.push({
         kind: 'polygon',
         points: plan.footprint.map(([x, z]) => [x, z] as FloorplanPoint),

@@ -11,7 +11,7 @@ import { create } from 'zustand'
 import { useShallow } from 'zustand/shallow'
 import { Dialog, DialogContent, DialogTitle } from './../../../components/ui/primitives/dialog'
 import { getLevelDisplayName } from '@pascal-app/core'
-import { markLevelSwitch } from '../../../lib/input-marks'
+import { navigateToLevel } from '../../../lib/level-selection'
 import { type CommandAction, useCommandRegistry } from '../../../store/use-command-registry'
 import { usePaletteViewRegistry } from '../../../store/use-palette-view-registry'
 
@@ -428,14 +428,7 @@ export function CommandPalette({ emptyAction }: { emptyAction?: CommandPaletteEm
                       isActive={level.id === activeLevelId}
                       key={level.id}
                       label={getLevelDisplayName(level)}
-                      onSelect={() =>
-                        run(() => {
-                          if (level.id !== useViewer.getState().selection.levelId) {
-                            markLevelSwitch(level.id)
-                          }
-                          useViewer.getState().setSelection({ levelId: level.id })
-                        })
-                      }
+                      onSelect={() => run(() => navigateToLevel(level.id))}
                     />
                   ))}
                 </Command.Group>

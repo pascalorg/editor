@@ -1,4 +1,7 @@
 import { getWallEffectiveHeightForNodes } from '../../hooks/spatial-grid/spatial-grid-manager'
+import { wallSupportForNodes } from '../../lib/opening-floor-datum'
+import { queryNodes } from '../../runtime/node-queries'
+import { editRecord } from '../../runtime/record-edits'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -446,6 +449,48 @@ export function buildMergedWallAttachmentUpdates(
         ...('wallT' in child ? { wallT: nextLocalX / mergedLength } : {}),
       } as Partial<AnyNode>,
     })
+  }
+
+  // The single-child projection helper passes one wall twice. A real merge
+  // must also transfer surface-bound siblings and rebase the kept wall's u.
+  if (primary.id !== secondary.id) {
+    const merged = {
+      ...primary,
+      id: mergedWallId as WallNode['id'],
+      start: mergedStart,
+      end: mergedEnd,
+    }
+    let after: Record<AnyNodeId, AnyNode> | undefined
+    for (const node of queryNodes(nodes, {})) {
+      if (!('surfaceBinding' in node && node.surfaceBinding)) continue
+      const binding = node.surfaceBinding
+      const source =
+        binding.target === primary.id ? primary : binding.target === secondary.id ? secondary : null
+      if (!source) continue
+      const reversed =
+        (source.end[0] - source.start[0]) * tangentX +
+          (source.end[1] - source.start[1]) * tangentZ <
+        0
+      const start =
+        (source.start[0] - mergedStart[0]) * tangentX +
+        (source.start[1] - mergedStart[1]) * tangentZ
+      const u = start + (reversed ? -binding.u : binding.u)
+      if (!after) {
+        after = editRecord(nodes) as Record<AnyNodeId, AnyNode>
+        delete after[primary.id]
+        delete after[secondary.id]
+        after[merged.id] = merged
+      }
+      const lift =
+        wallSupportForNodes(source, nodes).elevation - wallSupportForNodes(merged, after).elevation
+      const feature = reversed ? (binding.feature === 'a' ? 'b' : 'a') : binding.feature
+      updates.push({
+        id: node.id,
+        data: {
+          surfaceBinding: { ...binding, target: mergedWallId, feature, u, v: binding.v + lift },
+        } as Partial<AnyNode>,
+      })
+    }
   }
 
   return updates

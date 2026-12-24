@@ -48,6 +48,7 @@ import { RoofGlazingPanel } from '../roof/glazing-panel'
 import { commitSeatedRoofEdit } from '../roof/roof-level-target'
 import { RoofTypeThumbnail } from '../roof/type-thumbnail'
 import { RoofBuildUpSection } from './build-up-section'
+import { roofResizeMinimum } from './resize-limits'
 
 const ROOF_TYPE_OPTIONS: { label: MessageDescriptor; value: RoofType }[] = [
   { label: /* i18n */ { id: 'node.roofSegment.panel.hip', message: 'Hip' }, value: 'hip' },
@@ -382,6 +383,34 @@ export default function RoofSegmentPanel() {
   const halfWall = node.wallThickness / 2
   const { cosTheta } = getSegmentSlopeFrame(node)
 
+  const fitted = node.roofType === 'shed' && !!node.fittedSurface && !isGlazedRoofSegment(node)
+  const pitchSection =
+    node.roofType === 'barrel' ? (
+      <BarrelRoofPanel node={node} />
+    ) : (
+      <PanelSection title={i18n._({ id: 'node.roofSegment.panel.pitch', message: 'Pitch' })}>
+        <SliderControl
+          label={i18n._({ id: 'node.roofSegment.panel.angle', message: 'Angle' })}
+          max={MAX_ROOF_PITCH}
+          min={0}
+          onChange={(v) => handleUpdate({ pitch: v })}
+          precision={fitted ? 2 : 0}
+          step={fitted ? 0.1 : 1}
+          unit="°"
+          value={fitted ? node.pitch : Math.round(node.pitch)}
+        />
+        <div className="flex gap-1.5 px-1 pt-2 pb-1">
+          {PITCH_PRESETS.map((preset) => (
+            <ActionButton
+              key={preset.label}
+              label={preset.label}
+              onClick={() => handleUpdate({ pitch: preset.deg })}
+            />
+          ))}
+        </div>
+      </PanelSection>
+    )
+
   return (
     <PanelWrapper
       icon="/icons/roof.webp"
@@ -393,8 +422,23 @@ export default function RoofSegmentPanel() {
       width={300}
     >
       <RoofGeometryNotice ids={[node.id, ...(node.parentId ? [node.parentId as AnyNodeId] : [])]} />
+      {fitted && (
+        <>
+          <p className="px-3 py-2 text-muted-foreground text-xs">
+            {i18n._({
+              id: 'node.roofSegment.panel.fittedNote',
+              message:
+                'Fitted roof plane. Check adjoining planes and finishes after edits. The fitted outline applies only to an unglazed shed plane.',
+            })}
+          </p>
+          {pitchSection}
+        </>
+      )}
       <RoofGlazingPanel segments={[node]} />
-      <PanelSection title={i18n._({ id: 'node.roofSegment.panel.roofType', message: 'Roof Type' })}>
+      <PanelSection
+        defaultExpanded={!fitted}
+        title={i18n._({ id: 'node.roofSegment.panel.roofType', message: 'Roof Type' })}
+      >
         <SegmentedControl
           onChange={(v) => handleRoofTypeChange(v)}
           options={ROOF_TYPE_OPTIONS.map((option) => ({
@@ -514,10 +558,10 @@ export default function RoofSegmentPanel() {
                   ? i18n._({ id: 'node.roofSegment.panel.length', message: 'Length' })
                   : i18n._({ id: 'node.roofSegment.panel.width', message: 'Width' })
               }
-              min={MIN_ROOF_SEGMENT_DIMENSION}
+              min={roofResizeMinimum(node)}
               onChange={(v) => handleUpdate({ width: v })}
-              precision={2}
-              step={0.5}
+              precision={fitted ? 3 : 2}
+              step={fitted ? 0.01 : 0.5}
               unit="m"
               value={node.width}
             />
@@ -527,10 +571,10 @@ export default function RoofSegmentPanel() {
                   ? i18n._({ id: 'node.roofSegment.panel.span', message: 'Span' })
                   : i18n._({ id: 'node.roofSegment.panel.depth', message: 'Depth' })
               }
-              min={MIN_ROOF_SEGMENT_DIMENSION}
+              min={roofResizeMinimum(node)}
               onChange={(v) => handleUpdate({ depth: v })}
-              precision={2}
-              step={0.5}
+              precision={fitted ? 3 : 2}
+              step={fitted ? 0.01 : 0.5}
               unit="m"
               value={node.depth}
             />
@@ -598,31 +642,7 @@ export default function RoofSegmentPanel() {
         />
       </PanelSection>
 
-      {node.roofType === 'barrel' ? (
-        <BarrelRoofPanel node={node} />
-      ) : (
-        <PanelSection title={i18n._({ id: 'node.roofSegment.panel.pitch', message: 'Pitch' })}>
-          <SliderControl
-            label={i18n._({ id: 'node.roofSegment.panel.angle', message: 'Angle' })}
-            max={MAX_ROOF_PITCH}
-            min={0}
-            onChange={(v) => handleUpdate({ pitch: v })}
-            precision={0}
-            step={1}
-            unit="°"
-            value={Math.round(node.pitch)}
-          />
-          <div className="flex gap-1.5 px-1 pt-2 pb-1">
-            {PITCH_PRESETS.map((preset) => (
-              <ActionButton
-                key={preset.label}
-                label={preset.label}
-                onClick={() => handleUpdate({ pitch: preset.deg })}
-              />
-            ))}
-          </div>
-        </PanelSection>
-      )}
+      {!fitted && pitchSection}
 
       {node.roofType === 'gambrel' && (
         <PanelSection title={i18n._({ id: 'node.roofSegment.panel.shape', message: 'Shape' })}>
@@ -739,110 +759,121 @@ export default function RoofSegmentPanel() {
         </PanelSection>
       )}
 
-      <PanelSection
-        title={i18n._({ id: 'node.roofSegment.panel.structure', message: 'Structure' })}
-      >
-        <SliderControl
-          label={i18n._({ id: 'node.roofSegment.panel.wallThick', message: 'Wall Thick.' })}
-          min={0.05}
-          onChange={(v) => handleUpdate({ wallThickness: v })}
-          precision={2}
-          step={0.05}
-          unit="m"
-          value={node.wallThickness}
-        />
-        {/* With layers, the Layers section sets it and shows it. */}
-        {!(isGlazedRoofSegment(node) || node.buildUp) && (
+      {!fitted && (
+        <PanelSection
+          title={i18n._({ id: 'node.roofSegment.panel.structure', message: 'Structure' })}
+        >
           <SliderControl
-            label={i18n._({ id: 'node.roofSegment.panel.deckThick', message: 'Deck Thick.' })}
-            min={0.04}
-            onChange={(v) => handleUpdate({ deckThickness: v })}
-            precision={2}
-            step={0.01}
-            unit="m"
-            value={node.deckThickness}
-          />
-        )}
-        {node.roofType === 'barrel' ? (
-          <SliderControl
-            label={i18n._({ id: 'node.roofSegment.panel.endOverhang', message: 'End overhang' })}
-            min={0}
-            onChange={(v) => handleUpdate({ overhang: v })}
+            label={i18n._({ id: 'node.roofSegment.panel.wallThick', message: 'Wall Thick.' })}
+            min={0.05}
+            onChange={(v) => handleUpdate({ wallThickness: v })}
             precision={2}
             step={0.05}
             unit="m"
-            value={reach.x - halfWall}
+            value={node.wallThickness}
           />
-        ) : (
-          <SliderControl
-            label={i18n._({ id: 'node.roofSegment.panel.eaveOverhang', message: 'Eave overhang' })}
-            min={0}
-            onChange={(v) => handleUpdate({ overhang: v / cosTheta })}
-            precision={2}
-            step={0.05}
-            unit="m"
-            value={reach.z - halfWall}
-          />
-        )}
-        {roofTypeHasRakes(node.roofType) && (
-          <SliderControl
-            label={i18n._({
-              id: 'node.roofSegment.panel.gableOverhang',
-              message: 'Gable overhang',
-            })}
-            min={0}
-            onChange={(v) => handleUpdate({ gableOverhang: v })}
-            precision={2}
-            step={0.05}
-            unit="m"
-            value={reach.x - halfWall}
-          />
-        )}
-        {!(isGlazedRoofSegment(node) || node.buildUp) && (
-          <SliderControl
-            label={i18n._({ id: 'node.roofSegment.panel.shingleThick', message: 'Shingle Thick.' })}
-            min={0.02}
-            onChange={(v) => handleUpdate({ shingleThickness: v })}
-            precision={2}
-            step={0.01}
-            unit="m"
-            value={node.shingleThickness}
-          />
-        )}
-        {EAVE_CUT_ROOF_TYPES.has(node.roofType) && node.pitch > 0 && (
-          <div>
-            <div className="px-1 pb-1 text-[10px] text-muted-foreground uppercase tracking-wide">
-              {i18n._({ id: 'node.roofSegment.panel.eaveCut', message: 'Eave cut' })}
-            </div>
-            <SegmentedControl
-              onChange={(v) => handleUpdate({ eaveCut: v })}
-              options={EAVE_CUT_OPTIONS.map((option) => ({
-                ...option,
-                label: i18n._(option.label),
-              }))}
-              value={node.eaveCut ?? 'plumb'}
+          {/* With layers, the Layers section sets it and shows it. */}
+          {!(isGlazedRoofSegment(node) || node.buildUp) && (
+            <SliderControl
+              label={i18n._({ id: 'node.roofSegment.panel.deckThick', message: 'Deck Thick.' })}
+              min={0.04}
+              onChange={(v) => handleUpdate({ deckThickness: v })}
+              precision={2}
+              step={0.01}
+              unit="m"
+              value={node.deckThickness}
             />
-          </div>
-        )}
-        <ToggleControl
-          checked={node.fascia ?? false}
-          label={i18n._({ id: 'node.roofSegment.panel.fascia', message: 'Fascia' })}
-          onChange={(checked) => handleUpdate({ fascia: checked })}
-        />
-        {node.fascia && (
-          <SliderControl
-            label={i18n._({ id: 'node.roofSegment.panel.fasciaHeight', message: 'Fascia height' })}
-            min={0.1}
-            onChange={(v) => handleUpdate({ fasciaHeight: v })}
-            precision={2}
-            step={0.01}
-            unit="m"
-            value={node.fasciaHeight ?? roofSegmentEaveProfile(node).fascia.height}
+          )}
+          {node.roofType === 'barrel' ? (
+            <SliderControl
+              label={i18n._({ id: 'node.roofSegment.panel.endOverhang', message: 'End overhang' })}
+              min={0}
+              onChange={(v) => handleUpdate({ overhang: v })}
+              precision={2}
+              step={0.05}
+              unit="m"
+              value={reach.x - halfWall}
+            />
+          ) : (
+            <SliderControl
+              label={i18n._({
+                id: 'node.roofSegment.panel.eaveOverhang',
+                message: 'Eave overhang',
+              })}
+              min={0}
+              onChange={(v) => handleUpdate({ overhang: v / cosTheta })}
+              precision={2}
+              step={0.05}
+              unit="m"
+              value={reach.z - halfWall}
+            />
+          )}
+          {roofTypeHasRakes(node.roofType) && (
+            <SliderControl
+              label={i18n._({
+                id: 'node.roofSegment.panel.gableOverhang',
+                message: 'Gable overhang',
+              })}
+              min={0}
+              onChange={(v) => handleUpdate({ gableOverhang: v })}
+              precision={2}
+              step={0.05}
+              unit="m"
+              value={reach.x - halfWall}
+            />
+          )}
+          {!(isGlazedRoofSegment(node) || node.buildUp) && (
+            <SliderControl
+              label={i18n._({
+                id: 'node.roofSegment.panel.shingleThick',
+                message: 'Shingle Thick.',
+              })}
+              min={0.02}
+              onChange={(v) => handleUpdate({ shingleThickness: v })}
+              precision={2}
+              step={0.01}
+              unit="m"
+              value={node.shingleThickness}
+            />
+          )}
+          {EAVE_CUT_ROOF_TYPES.has(node.roofType) && node.pitch > 0 && (
+            <div>
+              <div className="px-1 pb-1 text-[10px] text-muted-foreground uppercase tracking-wide">
+                {i18n._({ id: 'node.roofSegment.panel.eaveCut', message: 'Eave cut' })}
+              </div>
+              <SegmentedControl
+                onChange={(v) => handleUpdate({ eaveCut: v })}
+                options={EAVE_CUT_OPTIONS.map((option) => ({
+                  ...option,
+                  label: i18n._(option.label),
+                }))}
+                value={node.eaveCut ?? 'plumb'}
+              />
+            </div>
+          )}
+          <ToggleControl
+            checked={node.fascia ?? false}
+            label={i18n._({ id: 'node.roofSegment.panel.fascia', message: 'Fascia' })}
+            onChange={(checked) => handleUpdate({ fascia: checked })}
           />
-        )}
-      </PanelSection>
+          {node.fascia && (
+            <SliderControl
+              label={i18n._({
+                id: 'node.roofSegment.panel.fasciaHeight',
+                message: 'Fascia height',
+              })}
+              min={0.1}
+              onChange={(v) => handleUpdate({ fasciaHeight: v })}
+              precision={2}
+              step={0.01}
+              unit="m"
+              value={node.fasciaHeight ?? roofSegmentEaveProfile(node).fascia.height}
+            />
+          )}
+        </PanelSection>
+      )}
 
-      {!isGlazedRoofSegment(node) && (
+      {!fitted && !isGlazedRoofSegment(node) && (
         <RoofBuildUpSection
           node={node}
           onApplyToRoof={roofPlaneCount > 1 ? handleApplyToRoof : undefined}

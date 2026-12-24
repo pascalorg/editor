@@ -8,10 +8,12 @@ import {
   type PlainMeshPart,
 } from '@pascal-app/core/geometry'
 import { box } from './box'
+import { cutStock } from './cut-stock'
 import { extrude, type PlanarSurface, type Point2, surfaceAxes } from './planar'
 
 export const ELEMENT_RECIPE_IDS = [
   'pascal:box',
+  'pascal:cut-stock',
   'pascal:equipment-rack',
   'pascal:cable-tray',
   'pascal:extruded-slab',
@@ -88,7 +90,26 @@ export function buildElementRecipe(
       localMatrix: new Float64Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1]),
     })
   }
-  if (recipeId === 'pascal:extruded-slab' || recipeId === 'pascal:extruded-plate') {
+  if (recipeId === 'pascal:cut-stock') {
+    const section =
+      params.section === undefined
+        ? '[[[-0.5,-0.5,-0.5,0.5,0.5,0.5,0.5,-0.5]],[0,1,2,0,2,3],[0,2,1,0,3,2],"0101"]'
+        : params.section
+    if (holes.length || typeof section !== 'string') throw new Error('Expected a stock section')
+    const length = dimension(params, 'length', 1)
+    const breadth = dimension(params, 'breadth', 0.1)
+    const thickness = dimension(params, 'thickness', 0.02)
+    const { bevelX = 0, bevelY = 0 } = params
+    if (
+      typeof bevelX !== 'number' ||
+      typeof bevelY !== 'number' ||
+      !Number.isFinite(bevelX) ||
+      !Number.isFinite(bevelY)
+    )
+      throw new Error('Invalid bevel')
+    parts.push(cutStock(section, length, breadth, thickness, bevelX, bevelY))
+    shapeParams = [section, length, breadth, thickness, bevelX, bevelY]
+  } else if (recipeId === 'pascal:extruded-slab' || recipeId === 'pascal:extruded-plate') {
     const surface = recipeSurface(recipeId, params, contracts)
     parts.push(extrude(surface, holes))
     shapeParams = {

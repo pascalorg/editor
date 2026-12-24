@@ -161,6 +161,24 @@ const KINDS: Record<string, (s: Scene) => Case | Promise<Case>> = {
       },
     }
   },
+  'wall-hosted assets apply the support offset once': async (s) => {
+    const level = s.root(P.LevelNode, { height: 3 })
+    const wall = s.wall(level, [0, 0], [4, 0])
+    wall.supportOffset = 0.25
+    const fixture = await group(box(0.4, 0.4, 0.2, 0, 0.2))
+    const light = s.at(wall, P.ItemNode, {
+      position: [2, 1.5, 0],
+      source: P.scriptSource(fixture),
+      asset: asset(0.4, 0.4, 0.2),
+    })
+    return {
+      scripts: [fixture],
+      check: (get) => {
+        expect(get(wall.id).min[1]).toBeCloseTo(0.25, 5)
+        expect(get(light.id).min[1]).toBeCloseTo(1.75, 5)
+      },
+    }
+  },
   'scripted, operable and roof-hosted doors and windows': async (s) => {
     const level = s.root(P.LevelNode, { height: 3 })
     const wall = s.wall(level, [0, 0], [16, 0])

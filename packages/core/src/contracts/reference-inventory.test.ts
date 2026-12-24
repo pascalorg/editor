@@ -586,14 +586,37 @@ describe('clone columns match today (R3 extractor evidence)', () => {
     })
   }
 
+  for (const row of METADATA_REFERENCES.filter((row) => row.path.startsWith('metadata.bim.'))) {
+    test(`BIM occurrence and source namespaces: ${row.path}`, () => {
+      const outcome = row.namespace === 'node' ? 'remapped' : 'kept'
+      for (const kind of ['wall', 'outlet']) {
+        expect(observeClones(kind, row)).toEqual({
+          'clone-scene-graph': outcome,
+          'clone-level-subtree': outcome,
+          'clone-nodes-into': outcome,
+        })
+      }
+    })
+  }
+
   test('typed provenance is kept verbatim by all three clones today (D5)', () => {
     const provenance = {
       refs: [{ ns: 'al', id: 'ground-exterior-01' }],
       lineage: { op: 'split', fromIds: ['wall_b'] },
     }
+    const distribution = { comment: 'wall_b', system: 'wall_b' }
+    const metadata = { presetId: 'wall_b', bim: { room: 'wall_b' } }
     const nodes = {
       level_l: { id: 'level_l', type: 'level', parentId: null, children: ['wall_a', 'wall_b'] },
-      wall_a: { id: 'wall_a', type: 'wall', name: 'owner', parentId: 'level_l', provenance },
+      wall_a: {
+        id: 'wall_a',
+        type: 'wall',
+        name: 'owner',
+        parentId: 'level_l',
+        provenance,
+        distribution,
+        metadata,
+      },
       wall_b: { id: 'wall_b', type: 'wall', name: 'target', parentId: 'level_l' },
     } as unknown as Record<AnyNodeId, AnyNode>
     const graph = cloneSceneGraph({ nodes, rootNodeIds: ['level_l' as AnyNodeId] })
@@ -602,6 +625,8 @@ describe('clone columns match today (R3 extractor evidence)', () => {
     for (const all of [Object.values(graph.nodes), level.clonedNodes, into.nodes]) {
       expect(byName(all, 'target').id).not.toBe('wall_b')
       expect(byName(all, 'owner').provenance).toEqual(provenance)
+      expect(byName(all, 'owner').distribution).toEqual(distribution)
+      expect(byName(all, 'owner').metadata).toEqual(metadata)
     }
   })
 

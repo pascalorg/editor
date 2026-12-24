@@ -144,6 +144,8 @@ type ViewerState = {
    * tracking the browser locale across sessions. */
   unitExplicit: boolean
 
+  /** Preserve the user's level preference while the inspection temporarily overrides it. */
+  levelModeBeforeInspection?: ViewerState['levelMode'] | undefined
   levelMode: 'stacked' | 'exploded' | 'solo' | 'manual'
   setLevelMode: (mode: 'stacked' | 'exploded' | 'solo' | 'manual') => void
   /**
@@ -1057,7 +1059,7 @@ const useViewer = create<ViewerState>()(
         shadows: state.lookDefaults.shadows,
         ...(state.unitExplicit ? { unit: state.unit } : {}),
         metricNotation: state.metricNotation,
-        levelMode: state.levelMode,
+        levelMode: state.levelModeBeforeInspection ?? state.levelMode,
         wallMode: state.wallMode,
         projectPreferences: Object.fromEntries(
           Object.entries(state.projectPreferences).filter(([key]) => key !== ''),

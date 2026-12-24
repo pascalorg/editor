@@ -8,12 +8,11 @@ import {
   type FloorplanGeometry,
   type FloorplanPalette,
   floorplanLayerRank,
-  floorplanLevelContext,
-  floorplanLevelNodes,
   floorplanLocalToWorldPoint,
   type GeometryContext,
   isNodeKindEnabled,
   nodeRegistry,
+  prepareFloorplanLevel,
   useLocale,
   usePascalI18n,
   useRegistryVersion,
@@ -183,7 +182,8 @@ function buildFloorplanGeometries(
   metricNotation: 'meters' | 'millimeters',
 ): FloorplanRenderEntry[] {
   const building = level.parentId ? nodes[level.parentId] : undefined
-  const levelTree = floorplanLevelNodes(nodes, level.id)
+  const plan = prepareFloorplanLevel(nodes, level.id)
+  const levelTree = plan.entries
   const entries: FloorplanSourceEntry[] = levelTree.map((node) => ({ node }))
   const entryIds = new Set(entries.map((entry) => entry.node.id))
   if (building) {
@@ -268,10 +268,7 @@ function buildFloorplanGeometries(
     )
     const context = contextOverrides ? { ...baseContext, ...contextOverrides } : baseContext
     try {
-      const geometry = definition.floorplan(
-        node as never,
-        floorplanLevelContext(context, node, nodes, level.id),
-      )
+      const geometry = definition.floorplan(node as never, plan.context(context, node))
       if (geometry) {
         geometries.push({
           id: node.id,
@@ -339,12 +336,19 @@ export function FloorplanPreview({
   )
   const buildingRotationY = activeBuilding?.type === 'building' ? activeBuilding.rotation[1] : 0
   const buildingRotationDeg = (buildingRotationY * 180) / Math.PI
+  // A hidden plan still drives the 3D compass. Delay just the drawing until
+  // first use, then keep it mounted across layout switches to preserve pan/zoom.
+  const [opened, setOpened] = useState(navigationVisible)
+  useEffect(() => {
+    if (navigationVisible) setOpened(true)
+  }, [navigationVisible])
+  const drawPlan = navigationVisible || opened
   const renderEntries = useMemo(() => {
     void registryVersion
-    return activeLevel
+    return activeLevel && drawPlan
       ? buildFloorplanGeometries(nodes, installedPlugins, activeLevel, unit, metricNotation)
       : []
-  }, [activeLevel, installedPlugins, metricNotation, nodes, unit, registryVersion])
+  }, [activeLevel, drawPlan, installedPlugins, metricNotation, nodes, unit, registryVersion])
   const framingEntries = useMemo(() => {
     const structural = renderEntries.filter((entry) => entry.includeInInitialFit)
     return structural.length > 0 ? structural : renderEntries

@@ -36,6 +36,9 @@ function localPoint(object: Object3D, point: Vector3): Vector3 {
 
 export function createNodeEventHandlers<K extends AnyNodeType>(node: NodeByKind<K>, type: K) {
   const emit = (suffix: EventSuffix, e: ThreeEvent<PointerEvent>) => {
+    // Three raycasts hidden meshes too. Respect the graph flag, not the mesh
+    // flag (invisible pick proxies are intentional). Still clear stale hover.
+    if (node.visible === false && suffix !== 'leave') return
     const eventKey = `${type}:${suffix}` as `${K}:${EventSuffix}`
     const local = localPoint(e.object, e.point)
     const hitSubId = resolveHitSubId(e)

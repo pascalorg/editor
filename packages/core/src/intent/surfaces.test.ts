@@ -8,6 +8,7 @@ import {
   CabinetModuleNode,
   CabinetNode,
   ClassElementNode,
+  ItemNode,
   LevelNode,
   RoofNode,
   RoofSegmentNode,
@@ -20,7 +21,12 @@ import { SurfaceBinding } from '../schema/intent'
 import { cloneLevelSubtree } from '../utils/clone-scene-graph'
 import { authoredProjection, derivedParts, mergeAuthoredParts } from './derived'
 import { resolveAll, settleIntentGraph } from './graph'
-import { evaluateSurface, resolveSurfacePose, surfaceFeatures } from './surfaces'
+import {
+  evaluateSurface,
+  resolveNodeSurfacePose,
+  resolveSurfacePose,
+  surfaceFeatures,
+} from './surfaces'
 
 const local = { origin: 'local', history: 'record' } as const
 function fixture() {
@@ -325,4 +331,61 @@ test('a frozen shelf stays at its world height above another elevated floor', ()
     before,
   )
   expect((doc.get(shelf.id) as ShelfNode).surfaceBinding?.target).toBe(host.id)
+})
+
+test('vertical wall item preserves authored yaw, normal wall item faces the wall normal', () => {
+  const wall = WallNode.parse({ start: [0, 0], end: [4, 0], thickness: 0.2, justification: 'a' })
+  const item = ItemNode.parse({
+    rotation: [0, 0.7, 0],
+    asset: { id: 'shelf', category: 'cabinet', name: 'Shelf', src: 'asset://shelf', thumbnail: '' },
+  })
+  const binding = SurfaceBinding.parse({
+    target: wall.id,
+    feature: 'a',
+    u: 2,
+    v: 1,
+    pose: 'vertical',
+  })
+  const nodes = { [wall.id]: wall }
+  const vertical = resolveNodeSurfacePose(item, binding, null, nodes)
+  expect(vertical.position).toEqual([2, 1, 0.2])
+  expect(vertical.rotation).toEqual([0, 0.7, 0])
+  const normal = resolveNodeSurfacePose(item, { ...binding, pose: 'normal' }, null, nodes)
+  expect(normal.rotation).not.toEqual(vertical.rotation)
+})
+
+test('a wall fixture with a baked facing keeps its local yaw through a wall turn and undo', () => {
+  const wall = WallNode.parse({ id: 'wall_host', start: [1, 1], end: [1, 5], thickness: 0.2 })
+  const item = ItemNode.parse({
+    id: 'item_mirror',
+    asset: {
+      id: 'mirror',
+      category: 'furniture',
+      name: 'Mirror',
+      src: 'asset://mirror',
+      thumbnail: '',
+    },
+    surfaceBinding: {
+      target: wall.id,
+      feature: 'b',
+      u: 2,
+      v: 1,
+      pose: 'normal',
+      wallYaw: -Math.PI / 2,
+    },
+  })
+  const doc = new SceneDocument()
+  doc.transact(local, (tx) => tx.createNodes([{ node: wall }, { node: item }]))
+  doc.history.clear()
+  const read = () => doc.get(item.id) as ItemNode
+  expect(read().surfaceBinding?.wallYaw).toBe(-Math.PI / 2)
+  expect(read().rotation).toEqual([0, 0, 0])
+  doc.transact(local, (tx) => tx.updateNode(wall.id, { start: [4, 3], end: [8, 3] }))
+  expect(read().rotation[1]).toBeCloseTo(Math.PI / 2, 10)
+  expect(read().position[0]).toBeCloseTo(6, 10)
+  expect(read().position[2]).toBeCloseTo(2.9, 10)
+  doc.history.undo()
+  expect(read().rotation).toEqual([0, 0, 0])
+  doc.history.redo()
+  expect(read().rotation[1]).toBeCloseTo(Math.PI / 2, 10)
 })

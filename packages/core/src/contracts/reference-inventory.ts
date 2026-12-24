@@ -7,6 +7,7 @@ import type {
 } from '../registry/types'
 import { FREE_ELEMENT_CLASSES, isElementNode } from '../schema/element-classes'
 import { PORT_NODE_KINDS } from '../services/ports'
+import { BIM_NODE_REFERENCES } from './bim-references'
 
 /**
  * How today's code reads an inventoried reference: a plain `path`, a
@@ -1181,6 +1182,19 @@ const meta = (path: string, r: Omit<Row, 'kind' | 'path'>) =>
   row({ kind: '*', path: `metadata.${path}`, ...r })
 
 export const METADATA_REFERENCES: readonly ExistingReference[] = [
+  ...BIM_NODE_REFERENCES.map(([path, role]) =>
+    meta(`bim.${path}`, {
+      ...policy('node', role, 'drop', 'strip'),
+      remaps: [...ELEMENT_CLONES, 'scene-clipboard'],
+      note: 'Imported occurrence link. A deviceRef without a matching node is a source label.',
+    }),
+  ),
+  ...['sourceNodeId', 'sourceId', 'sourceIds[]', 'guid', 'ports[].connections[].guid'].map((key) =>
+    meta(`bim.${key}`, {
+      ...policy('source', 'content', 'freeze', 'strip'),
+      note: 'Original import identity, including the predecessor of a reconstructed node.',
+    }),
+  ),
   meta('authorSceneState.buildingId', {
     ...policy('node', 'internal', 'drop', 'strip'),
     remaps: ['clone-scene-graph', 'clone-level-subtree'],
@@ -1323,6 +1337,21 @@ const described = (reason: string, paths: readonly string[]) =>
 
 /** Metadata keys found in editor sources that are not references. */
 export const METADATA_NON_REFERENCES: readonly { path: string; reason: string }[] = [
+  ...described('Inspection opt-in, site review flag and 3D picking policy.', [
+    'inspection',
+    'contextReview',
+    'selection3d',
+  ]),
+  ...described('Imported class, display layer, room label, position and dimensions.', [
+    'bim.layer',
+    'bim.category',
+    'bim.kind',
+    'bim.room',
+    'bim.box',
+    'bim.location',
+  ]),
+  { path: 'wallMount', reason: 'Mounting method and review notes. The host is a separate link.' },
+  { path: 'presetId', reason: 'Catalog entry key independent of scene node identity.' },
   { path: 'metadata.roomBoundary', reason: 'Boolean opt-out from room boundary detection.' },
   ...described(
     "author_scene's provenance: the payload's own ids on walls and openings, a room's seed, a level's elevation, a slab's finish, a wall's colour, and on the building the stored payload's script hash, the payload items waiting for an add_object piece (by payload id and piece id) and when it was written; none of it names a node.",

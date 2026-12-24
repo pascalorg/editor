@@ -24,11 +24,15 @@ export function isGlazedRoofSegment(
   return node.roofSystem === 'glazed' && supportsRoofGlazing(node)
 }
 
-/** Built from its own pieces rather than the merged roof shell: a glazed segment, or a barrel. */
+/** Built from its own pieces rather than the merged roof shell: a fitted surface, glazing or a barrel. */
 export function isIndependentRoofSegment(
-  node: Pick<RoofSegmentNode, 'roofType' | 'arc' | 'roofSystem'>,
+  node: Pick<RoofSegmentNode, 'roofType' | 'arc' | 'roofSystem' | 'fittedSurface'>,
 ): boolean {
-  return node.roofType === 'barrel' || isGlazedRoofSegment(node)
+  return (
+    node.roofType === 'barrel' ||
+    isGlazedRoofSegment(node) ||
+    (node.roofType === 'shed' && !!node.fittedSurface)
+  )
 }
 
 export function getRoofGlazing(node: { glazing?: RoofGlazing }): RoofGlazing {

@@ -323,6 +323,8 @@ export interface CameraControlFrameEvent {
 }
 
 export interface CameraPose {
+  /** Apply the target and framing together, e.g. when centering an inspection pick. */
+  immediate?: boolean
   position: [number, number, number]
   target: [number, number, number]
   projection: 'perspective' | 'orthographic'

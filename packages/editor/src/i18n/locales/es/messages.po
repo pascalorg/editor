@@ -5143,6 +5143,407 @@ msgstr "Abrir / cerrar"
 msgid "editor.helpers.registeredToolHelper.guidedConstraintsBypassed"
 msgstr "Restricciones guiadas omitidas"
 
+# Source-Hash: 0855c9f6eda5766a
+# Review: required
+# English: "Apply geometry"
+#: packages/editor/src/components/editor/run-editor.tsx
+#, fuzzy
+msgid "editor.inspection.apply"
+msgstr "Aplicar geometría"
+
+# Source-Hash: d42f7d29e3fc4af7
+# Review: required
+# English: "Building"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.building"
+msgstr "Edificio"
+
+# Source-Hash: de6105cb4053fea1
+# Review: required
+# English: "Check port orientation"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.checkPort"
+msgstr "Comprobar la orientación del puerto"
+
+# Source-Hash: e377ee578d49971f
+# Review: required
+# English: "Close layers"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.close"
+msgstr "Cerrar capas"
+
+# Source-Hash: 7d5fd539fb2a051f
+# Review: required
+# English: "Connected"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.connected"
+msgstr "Conectado"
+
+# Source-Hash: 9e9715d52410c86f
+# Review: required
+# English: "Custom"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.custom"
+msgstr "Personalizado"
+
+# Source-Hash: fa4b97d3aa600bcd
+# Review: required
+# English: "Cut"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.cut"
+msgstr "Sección"
+
+# Source-Hash: eda17ab62fa424bb
+# Review: required
+# English: "Cut {axis}"
+#: packages/viewer/src/ui/components/inspection-views.tsx
+#, fuzzy
+msgid "editor.inspection.cutAxis"
+msgstr "Sección en el eje {axis}"
+
+# Source-Hash: 6305416c0573ce11
+# Review: required
+# English: "Display extent differs by up to"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.deviation"
+msgstr "Desviación máxima de las dimensiones mostradas"
+
+# Source-Hash: f8c47804fc32cc20
+# Review: required
+# English: "Outside diameter"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#: packages/editor/src/components/editor/run-editor.tsx
+#, fuzzy
+msgid "editor.inspection.diameter"
+msgstr "Diámetro exterior"
+
+# Source-Hash: 388897251830f7bb
+# Review: required
+# English: "No matching objects"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.empty"
+msgstr "No hay objetos que coincidan"
+
+# Source-Hash: e2ef70699fa52ee1
+# Review: required
+# English: "Exit results"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.exitResults"
+msgstr "Salir de los resultados"
+
+# Source-Hash: 3d0f1806ed653038
+# Review: required
+# English: "Exit system"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.exitSystem"
+msgstr "Salir del sistema"
+
+# Source-Hash: 0b026721d48208ba
+# Review: required
+# English: "Explode"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.explode"
+msgstr "Vista explosionada"
+
+# Source-Hash: 70fa7950d35f37fe
+# Review: required
+# English: "Find in visible layers"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.find"
+msgstr "Buscar en las capas visibles"
+
+# Source-Hash: bcf5ee2e86d246c3
+# Review: required
+# English: "Flip"
+#: packages/viewer/src/ui/components/inspection-views.tsx
+#, fuzzy
+msgid "editor.inspection.flip"
+msgstr "Invertir"
+
+# Source-Hash: bbc6c7c11eb2f49b
+# Review: required
+# English: "Frame building"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.frame"
+msgstr "Encuadrar el edificio"
+
+# Source-Hash: c01c03772fe4e8cb
+# Review: required
+# English: "3D layers"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.heading"
+msgstr "Capas 3D"
+
+# Source-Hash: 591087ea83a48ead
+# Review: required
+# English: "Hide"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.hide"
+msgstr "Ocultar"
+
+# Source-Hash: 80f6117dde7e53a6
+# Review: required
+# English: "Host"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.host"
+msgstr "Anfitrión"
+
+# Source-Hash: ff005196861cef68
+# Review: required
+# English: "Interior"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.interior"
+msgstr "Interior"
+
+# Source-Hash: 4030e2e0cc68785a
+# Review: required
+# English: "Isolate"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#, fuzzy
+msgid "editor.inspection.isolate"
+msgstr "Aislar"
+
+# Source-Hash: 946fc792d0213571
+# Review: required
+# English: "Last leg"
+#: packages/editor/src/components/editor/run-editor.tsx
+#, fuzzy
+msgid "editor.inspection.lastLeg"
+msgstr "Último tramo"
+
+# Source-Hash: 4ccd2fc1a471fca5
+# Review: required
+# English: "Layers"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.layers"
+msgstr "Capas"
+
+# Source-Hash: 643687bc3adaac76
+# Review: required
+# English: "Length"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.length"
+msgstr "Longitud"
+
+# Source-Hash: 964b86ae1474ff98
+# Review: required
+# English: "Material"
+#: packages/editor/src/components/editor/run-editor.tsx
+#, fuzzy
+msgid "editor.inspection.material"
+msgstr "Material"
+
+# Source-Hash: 8e52f2709c954617
+# Review: required
+# English: "Show more results"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.more"
+msgstr "Mostrar más resultados"
+
+# Source-Hash: 04efb78508ccc6c2
+# Review: required
+# English: "Source port offset {offset} mm"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.offset"
+msgstr "Desfase del puerto de origen de {offset} mm"
+
+# Source-Hash: 0512f5d4e01ecbfc
+# Review: required
+# English: "Only"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.only"
+msgstr "Solo"
+
+# Source-Hash: 204fd8cd9246c619
+# Review: required
+# English: "Only {name}"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.onlyNamed"
+msgstr "Mostrar solo {name}"
+
+# Source-Hash: d1ba5f53bfdc37ef
+# Review: required
+# English: "BIM layers"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.panel"
+msgstr "Capas BIM"
+
+# Source-Hash: 0c247e29568efc7a
+# Review: required
+# English: "Part"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.part"
+msgstr "Componente"
+
+# Source-Hash: be0a62074e4633d9
+# Review: required
+# English: "{count} parts"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.parts"
+msgstr "{count} componentes"
+
+# Source-Hash: ed2aaf0a8d5a9b7b
+# Review: required
+# English: "Pick"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.pick"
+msgstr "Selección"
+
+# Source-Hash: 0d27ca79b16c4fb0
+# Review: required
+# English: "Cut position"
+#: packages/viewer/src/ui/components/inspection-views.tsx
+#, fuzzy
+msgid "editor.inspection.position"
+msgstr "Posición de la sección"
+
+# Source-Hash: 7b6f60ecafed22c9
+# Review: required
+# English: "View presets"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.presets"
+msgstr "Vistas predefinidas"
+
+# Source-Hash: 624993593fdee938
+# Review: required
+# English: "Restore building"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.restore"
+msgstr "Volver a mostrar el edificio"
+
+# Source-Hash: b4b3fa9fed5caac7
+# Review: required
+# English: "Restore view"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#, fuzzy
+msgid "editor.inspection.restoreView"
+msgstr "Restaurar la vista"
+
+# Source-Hash: 2e2e4747e4c8257c
+# Review: required
+# English: "Results"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.results"
+msgstr "Resultados"
+
+# Source-Hash: f5f730969df63d1d
+# Review: required
+# English: "Roof"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.roof"
+msgstr "Cubierta"
+
+# Source-Hash: 1482395d09a3f74b
+# Review: required
+# English: "Run geometry"
+#: packages/editor/src/components/editor/run-editor.tsx
+#, fuzzy
+msgid "editor.inspection.run"
+msgstr "Geometría del trazado"
+
+# Source-Hash: 639f86b8d6577c54
+# Review: required
+# English: "Services"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.services"
+msgstr "Instalaciones"
+
+# Source-Hash: 827e0c6ac9936b69
+# Review: required
+# English: "Show"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.show"
+msgstr "Mostrar"
+
+# Source-Hash: 2e927422968fda62
+# Review: required
+# English: "Simplified display mesh"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.simplified"
+msgstr "Malla de visualización simplificada"
+
+# Source-Hash: 91f90818d42a984e
+# Review: required
+# English: "Site"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.site"
+msgstr "Parcela"
+
+# Source-Hash: 2167eee044cf5fc9
+# Review: required
+# English: "This object changed. Select it again."
+#: packages/editor/src/components/editor/run-editor.tsx
+#, fuzzy
+msgid "editor.inspection.stale"
+msgstr "Este objeto ha cambiado. Vuelve a seleccionarlo."
+
+# Source-Hash: 505301761ea31377
+# Review: required
+# English: "Switch between whole-system and individual selection"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.switch"
+msgstr "Alternar entre seleccionar todo el sistema y seleccionar un componente"
+
+# Source-Hash: 88e6c2e1c344b2fc
+# Review: required
+# English: "System"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.system"
+msgstr "Sistema"
+
+# Source-Hash: 607b381f7f853ee2
+# Review: required
+# English: "Moves the free end. Check nearby connections after resizing."
+#: packages/editor/src/components/editor/run-editor.tsx
+#, fuzzy
+msgid "editor.inspection.tip"
+msgstr "Desplaza el extremo libre. Comprueba las conexiones cercanas tras cambiar el tamaño."
+
+# Source-Hash: 6ba237620f75d944
+# Review: required
+# English: "X-ray"
+#: packages/editor/src/components/editor/bim-layers.tsx
+#, fuzzy
+msgid "editor.inspection.xray"
+msgstr "Rayos X"
+
 # Review: required
 # AI-Provider: claude-code
 # Source-Hash: 134df6040485699b
@@ -7481,9 +7882,9 @@ msgstr "Detalle de junta"
 
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
-# English: "Season"
 # Source-Hash: ff74f2c8fc64aa3a
 # Review: required
+# English: "Season"
 #: packages/nodes/src/i18n/definition-messages.ts
 #, fuzzy
 msgid "editor.inspector.field.season.5t5ldk"
@@ -8103,9 +8504,9 @@ msgstr "Espesor del muro"
 
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
-# English: "Weather"
 # Source-Hash: a1100ef1041993bd
 # Review: required
+# English: "Weather"
 #: packages/nodes/src/i18n/definition-messages.ts
 #, fuzzy
 msgid "editor.inspector.field.weather.sk09wz"
@@ -8747,9 +9148,9 @@ msgstr "Retorno"
 
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
-# English: "Season"
 # Source-Hash: ff74f2c8fc64aa3a
 # Review: required
+# English: "Season"
 #: packages/nodes/src/i18n/definition-messages.ts
 #, fuzzy
 msgid "editor.inspector.group.season.5t5ldk"
@@ -8916,9 +9317,9 @@ msgstr "Tipo"
 
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
-# English: "Weather"
 # Source-Hash: a1100ef1041993bd
 # Review: required
+# English: "Weather"
 #: packages/nodes/src/i18n/definition-messages.ts
 #, fuzzy
 msgid "editor.inspector.group.weather.sk09wz"
@@ -8996,9 +9397,9 @@ msgstr "Automático"
 
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
-# English: "Autumn"
 # Source-Hash: d181c54ad41c5858
 # Review: required
+# English: "Autumn"
 #: packages/nodes/src/i18n/definition-messages.ts
 #, fuzzy
 msgid "editor.inspector.option.autumn.3bhdtf"
@@ -10110,9 +10511,9 @@ msgstr "Travesaño"
 
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
-# English: "Rain"
 # Source-Hash: 7ea787c8e68e6270
 # Review: required
+# English: "Rain"
 #: packages/nodes/src/i18n/definition-messages.ts
 #, fuzzy
 msgid "editor.inspector.option.rain.2q0iyb"
@@ -10391,9 +10792,9 @@ msgstr "Inclinado"
 
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
-# English: "Snow"
 # Source-Hash: be7a0942006e830c
 # Review: required
+# English: "Snow"
 #: packages/nodes/src/i18n/definition-messages.ts
 #, fuzzy
 msgid "editor.inspector.option.snow.1auyaa"
@@ -10470,9 +10871,9 @@ msgstr "Extendido"
 
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
-# English: "Spring"
 # Source-Hash: 36a83e12c87eb96a
 # Review: required
+# English: "Spring"
 #: packages/nodes/src/i18n/definition-messages.ts
 #, fuzzy
 msgid "editor.inspector.option.spring.1ng89l8"
@@ -10604,9 +11005,9 @@ msgstr "Fleje"
 
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
-# English: "Summer"
 # Source-Hash: 0ccbd59008f8e62c
 # Review: required
+# English: "Summer"
 #: packages/nodes/src/i18n/definition-messages.ts
 #, fuzzy
 msgid "editor.inspector.option.summer.ikvmtw"
@@ -10800,9 +11201,9 @@ msgstr "Sauce"
 
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
-# English: "Winter"
 # Source-Hash: 9da21b5019bd861a
 # Review: required
+# English: "Winter"
 #: packages/nodes/src/i18n/definition-messages.ts
 #, fuzzy
 msgid "editor.inspector.option.winter.2zyib0"
@@ -12434,6 +12835,438 @@ msgstr "Ventana"
 #, fuzzy
 msgid "editor.nodeDisplay.zone"
 msgstr "Zona"
+
+# Source-Hash: 663175a9c461a96d
+# Review: required
+# English: "All"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#, fuzzy
+msgid "editor.objects.all"
+msgstr "Todos"
+
+# Source-Hash: 2c611b1bef6310aa
+# Review: required
+# English: "Evidence"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+#, fuzzy
+msgid "editor.objects.basis"
+msgstr "Evidencia"
+
+# Source-Hash: c0774c185060fc13
+# Review: required
+# English: "Cancel"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+#, fuzzy
+msgid "editor.objects.cancel"
+msgstr "Cancelar"
+
+# Source-Hash: 7453f06cff664fc7
+# Review: required
+# English: "All classes"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#, fuzzy
+msgid "editor.objects.classes"
+msgstr "Todas las clases"
+
+# Source-Hash: a42852706d641f56
+# Review: required
+# English: "Close details"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+#, fuzzy
+msgid "editor.objects.close"
+msgstr "Cerrar detalles"
+
+# Source-Hash: 87267099b175edf4
+# Review: required
+# English: "Close search"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/index.tsx
+#, fuzzy
+msgid "editor.objects.closeSearch"
+msgstr "Cerrar búsqueda"
+
+# Source-Hash: af3f2a0025aa014b
+# Review: required
+# English: "Comment"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+#, fuzzy
+msgid "editor.objects.comment"
+msgstr "Comentario"
+
+# Source-Hash: d9485528084e5d04
+# Review: required
+# English: "This field changed elsewhere. Cancel and reopen to see the latest value."
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+#, fuzzy
+msgid "editor.objects.conflict"
+msgstr "Este campo se ha modificado en otro lugar. Cancela la edición y vuelve a abrir el campo para ver el valor más reciente."
+
+# Source-Hash: de0005e2b4a91d5d
+# Review: required
+# English: "Edit & comment"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+#, fuzzy
+msgid "editor.objects.edit"
+msgstr "Editar y comentar"
+
+# Source-Hash: 79731c45042f8179
+# Review: required
+# English: "Object filters"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#, fuzzy
+msgid "editor.objects.filters"
+msgstr "Filtros de objetos"
+
+# Source-Hash: ed68e72f5353712b
+# Review: required
+# English: "Furniture"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#, fuzzy
+msgid "editor.objects.furniture"
+msgstr "Mobiliario"
+
+# Source-Hash: f2b6ceadcbfa5979
+# Review: required
+# English: "Grouped by"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+#, fuzzy
+msgid "editor.objects.groupBasis"
+msgstr "Agrupado por"
+
+# Source-Hash: e265c3a60ba6a50a
+# Review: required
+# English: "Has comment"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#, fuzzy
+msgid "editor.objects.hasComment"
+msgstr "Con comentario"
+
+# Source-Hash: 229199467e9cf2db
+# Review: required
+# English: "Hidden"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#, fuzzy
+msgid "editor.objects.hidden"
+msgstr "Ocultos"
+
+# Source-Hash: 80f6117dde7e53a6
+# Review: required
+# English: "Host"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+#, fuzzy
+msgid "editor.objects.host"
+msgstr "Anfitrión"
+
+# Source-Hash: 8a2637c41d7f742d
+# Review: required
+# English: "Node ID"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+#, fuzzy
+msgid "editor.objects.id"
+msgstr "ID del nodo"
+
+# Source-Hash: 3e32acc15c704527
+# Review: required
+# English: "Flagged"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#, fuzzy
+msgid "editor.objects.issue"
+msgstr "Marcados"
+
+# Source-Hash: 4ec7a6737f8efa25
+# Review: required
+# English: "scene-visible"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#, fuzzy
+msgid "editor.objects.isVisible"
+msgstr "visibles en la escena"
+
+# Source-Hash: 643687bc3adaac76
+# Review: required
+# English: "Length"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+#, fuzzy
+msgid "editor.objects.length"
+msgstr "Longitud"
+
+# Source-Hash: 491dc4ad3bce384a
+# Review: required
+# English: "All levels"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#, fuzzy
+msgid "editor.objects.levels"
+msgstr "Todas las plantas"
+
+# Source-Hash: fb077badb70aedf1
+# Review: required
+# English: "Location"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+#, fuzzy
+msgid "editor.objects.location"
+msgstr "Ubicación"
+
+# Source-Hash: 63165f45c9a686bd
+# Review: required
+# English: "matches"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/system-explorer.tsx
+#, fuzzy
+msgid "editor.objects.matches"
+msgstr "resultados"
+
+# Source-Hash: 964b86ae1474ff98
+# Review: required
+# English: "Material"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+#, fuzzy
+msgid "editor.objects.material"
+msgstr "Material"
+
+# Source-Hash: 1545d7a9c52a1e5d
+# Review: required
+# English: "100 max"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#, fuzzy
+msgid "editor.objects.maxSelection"
+msgstr "100 máx."
+
+# Source-Hash: c97a90cafe7fe066
+# Review: required
+# English: "Method"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+#, fuzzy
+msgid "editor.objects.method"
+msgstr "Método"
+
+# Source-Hash: 012ceedaf5b4f555
+# Review: required
+# English: "Mounted"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#, fuzzy
+msgid "editor.objects.mounted"
+msgstr "Montados"
+
+# Source-Hash: 931385f357cb232d
+# Review: required
+# English: "Mounted here"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+#, fuzzy
+msgid "editor.objects.mountedHere"
+msgstr "Montados aquí"
+
+# Source-Hash: 6cc5df35f0338e23
+# Review: required
+# English: "Name"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+#, fuzzy
+msgid "editor.objects.name"
+msgstr "Nombre"
+
+# Source-Hash: dd826818d65e6ca8
+# Review: required
+# English: "Next objects"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/system-explorer.tsx
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/tree-page.tsx
+#, fuzzy
+msgid "editor.objects.next"
+msgstr "Objetos siguientes"
+
+# Source-Hash: 388897251830f7bb
+# Review: required
+# English: "No matching objects"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#, fuzzy
+msgid "editor.objects.noMatches"
+msgstr "No hay objetos que coincidan"
+
+# Source-Hash: e386a27508d4869c
+# Review: required
+# English: "Search objects"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/index.tsx
+#, fuzzy
+msgid "editor.objects.openSearch"
+msgstr "Buscar objetos"
+
+# Source-Hash: 4da72119b4ac3c70
+# Review: required
+# English: "Outside filters · Show in list"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+#, fuzzy
+msgid "editor.objects.outside"
+msgstr "Fuera de los filtros · Mostrar en la lista"
+
+# Source-Hash: 8bbbede63344badf
+# Review: required
+# English: "Page"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/page-select.tsx
+#, fuzzy
+msgid "editor.objects.page"
+msgstr "Página"
+
+# Source-Hash: 242050220caada8f
+# Review: required
+# English: "Previous objects"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/system-explorer.tsx
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/tree-page.tsx
+#, fuzzy
+msgid "editor.objects.prev"
+msgstr "Objetos anteriores"
+
+# Source-Hash: bf91b71a9aa76e94
+# Review: required
+# English: "Reset"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#, fuzzy
+msgid "editor.objects.reset"
+msgstr "Restablecer"
+
+# Source-Hash: 552e425de43e12fc
+# Review: required
+# English: "Review"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#, fuzzy
+msgid "editor.objects.review"
+msgstr "Por revisar"
+
+# Source-Hash: f5f730969df63d1d
+# Review: required
+# English: "Roof"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#, fuzzy
+msgid "editor.objects.roof"
+msgstr "Cubierta"
+
+# Source-Hash: a9851c28b343e87b
+# Review: required
+# English: "Save changes"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+#, fuzzy
+msgid "editor.objects.save"
+msgstr "Guardar cambios"
+
+# Source-Hash: 8589f2ebe5885ae3
+# Review: required
+# English: "Search objects, systems or materials"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#, fuzzy
+msgid "editor.objects.search"
+msgstr "Buscar objetos, sistemas o materiales"
+
+# Source-Hash: d16a1229b02c482f
+# Review: required
+# English: "Filter to 100 visible objects or fewer to select them together."
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#, fuzzy
+msgid "editor.objects.selectionLimit"
+msgstr "Filtra los resultados hasta que queden 100 objetos visibles o menos para seleccionarlos juntos."
+
+# Source-Hash: f598dba692b4fb22
+# Review: required
+# English: "Select visible"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#, fuzzy
+msgid "editor.objects.selectVisible"
+msgstr "Seleccionar los objetos visibles"
+
+# Source-Hash: 461ec8a22f5bc5e0
+# Review: required
+# English: "Specification"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+#, fuzzy
+msgid "editor.objects.specification"
+msgstr "Especificación"
+
+# Source-Hash: 0164e9e467a7c410
+# Review: required
+# English: "All statuses"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#, fuzzy
+msgid "editor.objects.status"
+msgstr "Todos los estados"
+
+# Source-Hash: 88e6c2e1c344b2fc
+# Review: required
+# English: "System"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+#, fuzzy
+msgid "editor.objects.system"
+msgstr "Sistema"
+
+# Source-Hash: b0e7e3b47dfb5a0b
+# Review: required
+# English: "Group"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+#, fuzzy
+msgid "editor.objects.systemGroup"
+msgstr "Grupo"
+
+# Source-Hash: c475d0464c4fff9b
+# Review: required
+# English: "All groups"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#, fuzzy
+msgid "editor.objects.systemGroups"
+msgstr "Todos los grupos"
+
+# Source-Hash: 7beeb4c4997f5edb
+# Review: required
+# English: "All systems"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#, fuzzy
+msgid "editor.objects.systems"
+msgstr "Todos los sistemas"
+
+# Source-Hash: 58744f91ce52f9b0
+# Review: required
+# English: "Run lengths in results"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#, fuzzy
+msgid "editor.objects.totals"
+msgstr "Longitudes de los trazados en los resultados"
+
+# Source-Hash: 7e50bbb029406e22
+# Review: required
+# English: "Unassigned"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+#, fuzzy
+msgid "editor.objects.unassigned"
+msgstr "Sin asignar"
+
+# Source-Hash: eb8bf0d80db32399
+# Review: required
+# English: "unknown"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#, fuzzy
+msgid "editor.objects.unknown"
+msgstr "desconocido"
+
+# Source-Hash: 65a540c45b571acc
+# Review: required
+# English: "Length unknown"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+#, fuzzy
+msgid "editor.objects.unknownLength"
+msgstr "Longitud desconocida"
+
+# Source-Hash: 828f481bc749caef
+# Review: required
+# English: "Visible"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#, fuzzy
+msgid "editor.objects.visible"
+msgstr "Visibles"
+
+# Source-Hash: aac9a732d2159ccc
+# Review: required
+# English: "Walls"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#, fuzzy
+msgid "editor.objects.walls"
+msgstr "Muros"
 
 # Source-Hash: 06fa39cf6f25a444
 # Review: required
@@ -18579,6 +19412,78 @@ msgstr "Fijación a la cubierta"
 #, fuzzy
 msgid "editor.snapTarget.wall"
 msgstr "Fijación a la pared"
+
+# Source-Hash: 7ceade8f25b58fe9
+# Review: required
+# English: "Back"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/system-explorer.tsx
+#, fuzzy
+msgid "editor.systems.back"
+msgstr "Volver"
+
+# Source-Hash: 5e2429ced8144ab4
+# Review: required
+# English: "Cable"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/system-explorer.tsx
+#, fuzzy
+msgid "editor.systems.cable"
+msgstr "Cable"
+
+# Source-Hash: 21b693459007bac2
+# Review: required
+# English: "Carrier"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/system-explorer.tsx
+#, fuzzy
+msgid "editor.systems.carrier"
+msgstr "Bandeja portacables"
+
+# Source-Hash: e971d82044e2f48e
+# Review: required
+# English: "Duct"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/system-explorer.tsx
+#, fuzzy
+msgid "editor.systems.duct"
+msgstr "Conducto"
+
+# Source-Hash: 2f9543133582b92e
+# Review: required
+# English: "Pipe"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/system-explorer.tsx
+#, fuzzy
+msgid "editor.systems.pipe"
+msgstr "Tubería"
+
+# Source-Hash: bd3bfb1bb0f3c035
+# Review: required
+# English: "Find a system or object"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/system-explorer.tsx
+#, fuzzy
+msgid "editor.systems.search"
+msgstr "Buscar un sistema u objeto"
+
+# Source-Hash: 0c33465cd2929ae0
+# Review: required
+# English: "Show all"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/system-explorer.tsx
+#, fuzzy
+msgid "editor.systems.showAll"
+msgstr "Mostrar todo"
+
+# Source-Hash: 2d61b7213705e320
+# Review: required
+# English: "Systems"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/index.tsx
+#, fuzzy
+msgid "editor.systems.title"
+msgstr "Sistemas"
+
+# Source-Hash: ab526daf383a5d19
+# Review: required
+# English: "unmeasured"
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/system-explorer.tsx
+#, fuzzy
+msgid "editor.systems.unmeasured"
+msgstr "sin medir"
 
 # Source-Hash: 834de1a7027c4da1
 # Review: required
@@ -33923,6 +34828,14 @@ msgstr "Tabica"
 msgid "node.roofSegment.panel.fasciaHeight"
 msgstr "Altura de la tabica"
 
+# Source-Hash: c13695654976cc02
+# Review: required
+# English: "Fitted roof plane. Check adjoining planes and finishes after edits. The fitted outline applies only to an unglazed shed plane."
+#: packages/nodes/src/roof-segment/panel.tsx
+#, fuzzy
+msgid "node.roofSegment.panel.fittedNote"
+msgstr "Faldón de cubierta ajustado. Tras hacer cambios, comprueba los faldones contiguos y los acabados. El contorno ajustado solo se aplica a una cubierta a un agua sin acristalamiento."
+
 # Source-Hash: 9cab4d4c95f63cdd
 # Review: required
 # AI-Provider: claude-code
@@ -35106,6 +36019,14 @@ msgstr "Buscar parcela"
 msgid "node.site.panel.frontStreetEdge"
 msgstr "Borde frontal (calle)"
 
+# Source-Hash: 417b5a748184dce7
+# Review: required
+# English: "Historical ground"
+#: packages/nodes/src/site/panel.tsx
+#, fuzzy
+msgid "node.site.panel.historicGround"
+msgstr "Terreno histórico"
+
 # Source-Hash: 4232218226616327
 # Review: required
 # AI-Provider: claude-code
@@ -35175,6 +36096,14 @@ msgstr "Sin líneas topográficas: las curvas se dibujan a partir del terreno mo
 #, fuzzy
 msgid "node.site.panel.orientation"
 msgstr "Orientación"
+
+# Source-Hash: d63aa3c27b23c3bb
+# Review: required
+# English: "Model origin"
+#: packages/nodes/src/site/panel.tsx
+#, fuzzy
+msgid "node.site.panel.origin"
+msgstr "Origen del modelo"
 
 # Source-Hash: 9a3961409e34bf66
 # Review: required

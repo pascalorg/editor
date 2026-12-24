@@ -8,6 +8,7 @@ import {
   type RoofNode,
   type RoofSegmentNode,
 } from '@pascal-app/core'
+import { fittedPlan } from './fitted-plan'
 
 /**
  * Stage C floor-plan builder for roof segment. Renders the segment as a
@@ -78,8 +79,24 @@ export function buildRoofSegmentFloorplan(
   const baseInk = '#111111'
   const stroke = showSelectedChrome && palette ? palette.selectedStroke : baseInk
 
-  const footprint: FloorplanGeometry =
-    node.roofType === 'conical' && isFullCone
+  const polygons = fittedPlan(node, toPlan)
+  if (polygons?.length === 0) return null
+  const fittedPath = polygons
+    ?.flatMap((p) => [p.outer, ...p.holes])
+    .map((ring) => `M${ring.map(([x, z]) => `${x} ${z}`).join('L')}Z`)
+    .join('')
+  const footprint: FloorplanGeometry = fittedPath
+    ? {
+        kind: 'path',
+        d: fittedPath,
+        fillRule: 'evenodd',
+        fill: stroke,
+        fillOpacity: 0,
+        stroke: 'none',
+        strokeWidth: 0,
+        pointerEvents: 'fill',
+      }
+    : node.roofType === 'conical' && isFullCone
       ? {
           kind: 'circle',
           cx,
@@ -115,26 +132,37 @@ export function buildRoofSegmentFloorplan(
   // shape instead of stacked rectangles. Ridges/hips below always draw.
   if (showSelectedChrome) {
     children.push(
-      node.roofType === 'conical' && isFullCone
+      fittedPath
         ? {
-            kind: 'circle',
-            cx,
-            cy: cz,
-            r: halfWidth,
+            kind: 'path',
+            d: fittedPath,
+            fillRule: 'evenodd',
             fill: '#fed7aa',
             fillOpacity: 0.55,
             stroke,
             strokeWidth: 0.035,
+            pointerEvents: 'none',
           }
-        : {
-            kind: 'polygon',
-            points: node.roofType === 'conical' ? conicalFootprint : points,
-            fill: '#fed7aa',
-            fillOpacity: 0.55,
-            stroke,
-            strokeWidth: 0.035,
-            strokeLinejoin: 'miter',
-          },
+        : node.roofType === 'conical' && isFullCone
+          ? {
+              kind: 'circle',
+              cx,
+              cy: cz,
+              r: halfWidth,
+              fill: '#fed7aa',
+              fillOpacity: 0.55,
+              stroke,
+              strokeWidth: 0.035,
+            }
+          : {
+              kind: 'polygon',
+              points: node.roofType === 'conical' ? conicalFootprint : points,
+              fill: '#fed7aa',
+              fillOpacity: 0.55,
+              stroke,
+              strokeWidth: 0.035,
+              strokeLinejoin: 'miter',
+            },
     )
   }
 

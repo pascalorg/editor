@@ -35,6 +35,7 @@ import {
 import { useViewerUiSounds } from '@pascal-app/viewer/sfx'
 import {
   type ActionMenuPlacement,
+  ExplodeAssemblies,
   FLOATING_SURFACE,
   ParametricViewerRooms,
   SceneLoader,
@@ -98,6 +99,7 @@ import { cn } from '../../lib/utils'
 import { type CameraHintAction, useCameraHintFocus } from '../../store/use-camera-hint-focus'
 import useEditor from '../../store/use-editor'
 import useFloorplanMode from '../../store/use-floorplan-mode'
+import useInteractionScope from '../../store/use-interaction-scope'
 import { useModelDownload } from '../../store/use-model-download'
 import useSessionGroups from '../../store/use-session-groups'
 import { paneOfView, VIEW_2D, VIEW_3D, type ViewPaneIndex } from '../../store/view-layout'
@@ -130,6 +132,7 @@ import { SitePanel, type SitePanelProps } from '../ui/sidebar/panels/site-panel'
 import { PluginsMenuPanel } from '../ui/sidebar/plugins-menu-panel'
 import type { SidebarTab } from '../ui/sidebar/tab-bar'
 import { PLUGINS_MANAGER_PANEL_ID, useHostPanels } from '../ui/sidebar/use-plugin-panels'
+import { BimLayers, useBimLayers } from './bim-layers'
 import { CaptureCameraRig } from './capture-camera-rig'
 import { CustomCameraControls } from './custom-camera-controls'
 import { DeleteConfirmationDialog } from './delete-confirmation-dialog'
@@ -149,6 +152,7 @@ import { GroupRotateHandle } from './group-rotate-handle'
 import { GroupSelectionBox3D } from './group-selection-box-3d'
 import { EditorHandleHitPriority } from './handles/handle-hit-priority'
 import { NodeArrowHandles } from './node-arrow-handles'
+import { VisibleInspectionParts } from './open-wall-ends-3d-layer'
 import { QuickMeasurementHud } from './quick-measurement-hud'
 import { RiserDiagramPanel } from './riser-diagram-panel'
 import { RoomLabels3D } from './room-labels'
@@ -1326,7 +1330,15 @@ const ViewerCanvas = memo(function ViewerCanvas({
       captureLevelId: s.captureLevelId,
     }),
   )
-  useEditorLevelDisplay(wholeBuilding)
+  const bimLayers = useBimLayers()
+  // Right-drag is reserved for camera rotation. Keep picking for every
+  // tool, active gesture and captured handle, even in a dense BIM scene.
+  const idleGesture = useInteractionScope((s) => s.scope.kind === 'idle')
+  const selecting = useEditor(
+    (s) => s.mode === 'select' && !s.tool && s.floorplanSelectionTool !== 'marquee',
+  )
+  const review = !!bimLayers.info && !isCaptureMode && !isVersionPreviewMode && !isStudioMode
+  useEditorLevelDisplay(wholeBuilding || review)
   const presetIsolation = useEditor((s) =>
     s.captureMode.mode === 'preset' ? s.captureMode.isolated : null,
   )
@@ -1456,7 +1468,20 @@ const ViewerCanvas = memo(function ViewerCanvas({
             ref={viewer3dRef}
             style={paneStyle(pane3d)}
           >
-            <div className="relative isolate h-full">
+            <div
+              className="relative isolate h-full"
+              style={
+                review
+                  ? {
+                      background: bimLayers.names.some((n) =>
+                        ['Floors', 'Walls', 'Parcel'].includes(n),
+                      )
+                        ? '#e1e5eb'
+                        : '#202b3b',
+                    }
+                  : undefined
+              }
+            >
               <DeleteCursorLayer
                 containerRef={viewer3dRef}
                 isVersionPreviewMode={isVersionPreviewMode}
@@ -1471,15 +1496,32 @@ const ViewerCanvas = memo(function ViewerCanvas({
                   onDismiss={dismissCameraControlsHint}
                 />
               ) : null}
+              {/* The shell can time out before the scene is editable. Do not let
+                  a preset act on that partial graph or reset during hydration. */}
+              {review &&
+                !isSceneDataLoading &&
+                !showLoader &&
+                !isFirstPersonMode &&
+                !paintIsolation && <BimLayers model={bimLayers} />}
               <SelectionPersistenceManager enabled={hasLoadedInitialScene && !showLoader} />
               <Viewer
                 defaultRender={EDITOR_DEFAULT_RENDER}
                 disablePostFx={disablePostFx}
                 hoverStyles={EDITOR_HOVER_STYLES}
-                isolate={presetIsolation ?? paintIsolation}
+                daylight={!review}
+                deferOrbitHover={
+                  review && selecting && idleGesture && !isFirstPersonMode && !immersive
+                }
+                inspectionResolution={review && !immersive}
+                deferInitialDraw={review && showLoader && !immersive}
+                isolationContext={
+                  review && !presetIsolation && !paintIsolation ? bimLayers.context : undefined
+                }
+                exactIsolation={review && !presetIsolation && !paintIsolation}
+                isolate={presetIsolation ?? paintIsolation ?? (review ? bimLayers.ids : null)}
                 // Preset captures isolate one subtree and keep the exterior transparent.
                 // Other modes retain the viewer's configured background policy.
-                transparent={presetIsolation === null ? undefined : true}
+                transparent={presetIsolation === null && !review ? undefined : true}
                 onSceneReadyChange={onSceneReadyChange}
                 onBreadcrumb={onViewerBreadcrumb}
                 onTelemetry={onViewerTelemetry}
@@ -1493,18 +1535,24 @@ const ViewerCanvas = memo(function ViewerCanvas({
                 // the cursor crosses, which orbit capture never does.
                 selectionManager={isFirstPersonMode && !isCaptureMode ? 'default' : 'custom'}
               >
-                <ViewerSceneContent
-                  isFirstPersonMode={isFirstPersonMode}
-                  isLoading={showLoader}
-                  isXRMode={immersive != null}
-                  isStudioMode={isStudioMode}
-                  isVersionPreviewMode={isVersionPreviewMode}
-                  onThumbnailCapture={onThumbnailCapture}
-                  presentationsReady={presentationsReady}
-                  viewerSceneSlot={viewerSceneSlot}
-                />
+                {review && !paintIsolation && !presetIsolation && bimLayers.motion && (
+                  <ExplodeAssemblies {...bimLayers.motion} />
+                )}
+                <VisibleInspectionParts.Provider value={review ? bimLayers.ids : null}>
+                  <ViewerSceneContent
+                    isFirstPersonMode={isFirstPersonMode}
+                    isLoading={showLoader}
+                    isXRMode={immersive != null}
+                    isStudioMode={isStudioMode}
+                    isVersionPreviewMode={isVersionPreviewMode}
+                    onThumbnailCapture={onThumbnailCapture}
+                    presentationsReady={presentationsReady}
+                    viewerSceneSlot={viewerSceneSlot}
+                  />
+                </VisibleInspectionParts.Provider>
               </Viewer>
               {!showLoader &&
+              !review &&
               textures &&
               !isMobile &&
               !(

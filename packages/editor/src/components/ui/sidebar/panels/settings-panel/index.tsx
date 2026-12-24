@@ -65,7 +65,7 @@ import {
   exportFloorplanPdf,
   type FloorplanExportScope,
 } from '../../../../../lib/floorplan/floorplan-export'
-import { deleteLevelWithFallbackSelection } from './../../../../../lib/level-selection'
+import { deleteLevelWithFallbackSelection, navigateToLevel } from './../../../../../lib/level-selection'
 import { bringBuildArtifacts } from './../../../../../lib/scene-clipboard'
 import {
   LocalAppError,
@@ -611,7 +611,7 @@ function FloorSettingsSection() {
                       ? 'bg-accent text-foreground'
                       : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground',
                   )}
-                  onClick={() => setSelection({ buildingId: building.id, levelId: level.id })}
+                  onClick={() => navigateToLevel(level.id, { buildingId: building.id })}
                   type="button"
                 >
                   <Layers className="size-3.5 shrink-0" />

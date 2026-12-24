@@ -1,4 +1,6 @@
+import { markExteriorMaterial } from './exterior-material'
 import { GLASS_OPACITY_THRESHOLD } from './material-shadow'
+import { markSurfaceFinish } from './surface-depth'
 
 export { materialCastsShadow } from './material-shadow'
 
@@ -318,6 +320,9 @@ function getTexture(
 
   const resolvedUrl = /^(?:asset|blob|data):/.test(url) ? url : (resolveCdnUrl(url) ?? url)
   const texture = loadTexture(resolvedUrl, cacheKey, slotAffectsShadow(slot))
+  // Protect oblique roof and floor detail. Limit the extra sampling to the
+  // project colour map and retain the loader’s mip chain and placement.
+  if (slot === 'map') texture.anisotropy = 4
   texture.wrapS = THREE.RepeatWrapping
   texture.wrapT = THREE.RepeatWrapping
 
@@ -684,10 +689,12 @@ export function createMaterialFromPresetRef(
 export function createMaterial(
   material?: MaterialSchema,
   shading: RenderShading = 'rendered',
+  finishRank = 0,
+  exterior = false,
 ): THREE.Material {
   const props = resolveMaterial(material)
   const glassPreset = material?.preset === 'glass'
-  const cacheKey = `${getCacheKey(props, shading)}-${getTextureKey(material)}-${glassPreset}`
+  const cacheKey = `${getCacheKey(props, shading)}-${getTextureKey(material)}-${glassPreset}-${finishRank}-${exterior}`
 
   if (materialCache.has(cacheKey)) {
     return materialCache.get(cacheKey)!
@@ -732,6 +739,11 @@ export function createMaterial(
 
   // Explicit source transparency keeps its opacity; the glass preset owns this styling.
   if (glassPreset) maybeApplyGlassFresnel(threeMaterial)
+  // Reuse the daylight renderer's outdoor path. A room is a vertical
+  // prism and can extend through a sloping roof below the ceiling datum.
+  if (exterior) markExteriorMaterial(threeMaterial)
+  if (finishRank && !threeMaterial.transparent && threeMaterial.depthWrite)
+    markSurfaceFinish(threeMaterial, finishRank)
   threeMaterial.userData.__pascalCachedMaterial = true
   materialCache.set(cacheKey, threeMaterial)
   return threeMaterial
@@ -759,15 +771,17 @@ export function resolveMaterialRef(
   ref: string | undefined,
   sceneMaterials: Record<SceneMaterialId, SceneMaterial> | undefined,
   shading: RenderShading = 'rendered',
+  finishRank = 0,
+  exterior = false,
 ): THREE.Material | null {
   const color = parseMaterialColor(ref)
-  if (color) return createMaterial(materialColorPaint(color), shading)
+  if (color) return createMaterial(materialColorPaint(color), shading, finishRank, exterior)
   const parsed = parseMaterialRef(ref)
   if (!parsed) return null
   if (parsed.kind === 'library') return createMaterialFromPresetRef(ref, shading)
   const sceneMaterial = sceneMaterials?.[parsed.id as SceneMaterialId]
   if (!sceneMaterial) return null
-  return createMaterial(sceneMaterial.material, shading)
+  return createMaterial(sceneMaterial.material, shading, finishRank, exterior)
 }
 
 /**
@@ -896,14 +910,16 @@ export function resolveSlotDefaultMaterial(
   slotDefault: string,
   shading: RenderShading = 'rendered',
   roughness = 0.9,
+  sceneMaterials?: Record<SceneMaterialId, SceneMaterial>,
 ): THREE.Material {
   slotDefault = resolveSlotDefaultRef(slotDefault)
   if (slotDefault === SOLAR_PANEL_DEFAULT_REF) {
     return getSolarPanelDefaultMaterial(shading)
   }
-  if (parseMaterialRef(slotDefault)?.kind === 'library') {
+  // Assembly finishes may reference a scene material. Never pass a reference to THREE.Color.
+  if (parseMaterialRef(slotDefault)) {
     return (
-      createMaterialFromPresetRef(slotDefault, shading) ??
+      resolveMaterialRef(slotDefault, sceneMaterials, shading) ??
       cachedDefaultMaterial(`slot-#ffffff-${roughness}`, '#ffffff', roughness, shading)
     )
   }

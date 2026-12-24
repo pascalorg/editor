@@ -4,9 +4,20 @@ import {
   collectGeometryTransferables,
   type PlainGeometryResult,
 } from '@pascal-app/core/geometry'
-import { Euler, Matrix4, type Mesh, Quaternion, Vector3 } from 'three'
+import {
+  Euler,
+  type Intersection,
+  type Material,
+  Matrix4,
+  type Mesh,
+  OrthographicCamera,
+  PerspectiveCamera,
+  Quaternion,
+  Vector3,
+} from 'three'
 import { disposeObject3DResources } from './dispose-object3d'
-import { plainGeometryToObject3D } from './plain-geometry'
+import { materialForGeometrySlot, plainGeometryToObject3D } from './plain-geometry'
+import { surfaceHitOrder } from './surface-depth'
 
 function triangle(): PlainGeometryResult {
   return {
@@ -112,4 +123,85 @@ test('group transforms preserve negative scale and non-XYZ rotations without cor
     })
   }
   disposeObject3DResources(built)
+})
+
+test('a finish can win against its substrate without biasing a shared material or changing geometry', () => {
+  const result = triangle()
+  const base = plainGeometryToObject3D(result, 'base').children[0] as Mesh
+  result.materialSlots[0]!.variant = 'surface-finish'
+  const top = plainGeometryToObject3D(result, 'top').children[0] as Mesh
+  const repeat = plainGeometryToObject3D(result, 'repeat').children[0] as Mesh
+  expect(top.material).not.toBe(base.material)
+  expect(top.geometry).toBe(base.geometry)
+  expect(top.material).toBe(repeat.material)
+  if (Array.isArray(top.material) || Array.isArray(base.material)) throw Error()
+  expect(top.material.polygonOffset).toBe(true)
+  expect(top.material.polygonOffsetUnits).toBeLessThan(0)
+  expect(top.material.polygonOffsetFactor).toBe(0)
+  expect(base.material.polygonOffset).toBe(false)
+  for (const m of [base, top, repeat]) disposeObject3DResources(m)
+})
+
+test('the visible finish wins coplanar hits only and uses the current camera depth convention', () => {
+  const result = triangle()
+  const base = plainGeometryToObject3D(result, 'base').children[0] as Mesh
+  result.materialSlots[0]!.variant = 'surface-finish'
+  const top = plainGeometryToObject3D(result, 'top').children[0] as Mesh
+  const a = { object: base, distance: 20 } as Intersection
+  const b = { object: top, distance: 20.000002 } as Intersection
+  expect([a, b].sort(surfaceHitOrder)).toEqual([b, a])
+  expect(b.distance).toBe(20.000002)
+  a.distance -= 0.001
+  expect([b, a].sort(surfaceHitOrder)).toEqual([a, b])
+  const mat = top.material as Material
+  for (const [reversedDepthBuffer, camera, units] of [
+    [true, new PerspectiveCamera(), -48],
+    [true, new OrthographicCamera(), -8],
+    [false, new PerspectiveCamera(), -2],
+  ] as const) {
+    top.onBeforeRender(
+      { reversedDepthBuffer } as never,
+      {} as never,
+      camera,
+      top.geometry,
+      mat,
+      null as never,
+    )
+    expect(mat.polygonOffsetUnits).toBe(units)
+  }
+  for (const m of [base, top]) disposeObject3DResources(m)
+})
+
+test('node paint finish priority never leaks to another face using the same colour', () => {
+  const result = triangle()
+  const slot = result.materialSlots[0]!
+  const paint = (variant?: string) => {
+    slot.variant = variant
+    slot.materialRef = '#aabbcc'
+    return (plainGeometryToObject3D(result, 'tile').children[0] as Mesh).material as Material
+  }
+  const base = paint()
+  const top = paint('surface-finish')
+  const inlay = paint('surface-inlay')
+  expect(base.polygonOffset).toBe(false)
+  expect(top.polygonOffsetUnits).toBe(-2)
+  expect(inlay.polygonOffsetUnits).toBe(-4)
+  expect(paint('surface-inlay')).toBe(inlay)
+  expect(paint()).toBe(base)
+})
+
+test('inspection finishes keep depth priority when textures are off and mipmap their textured version', () => {
+  const slot = {
+    slotId: 'test',
+    variant: 'inspection-tile',
+    default: { color: '#cccccc', metalness: 0, roughness: 0.8 },
+  }
+  const lit = materialForGeometrySlot(slot)
+  const plain = materialForGeometrySlot(slot, 'front', { textures: false })
+  expect(lit).not.toBe(plain)
+  expect(plain.polygonOffsetUnits).toBe(-4)
+  expect(lit.polygonOffsetUnits).toBe(-4)
+  expect('map' in plain && plain.map).toBeNull()
+  if (!('map' in lit) || !lit.map) throw new Error('Missing pattern')
+  expect(lit.map).toMatchObject({ generateMipmaps: true, anisotropy: 4 })
 })

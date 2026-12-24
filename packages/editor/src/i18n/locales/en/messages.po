@@ -2090,6 +2090,207 @@ msgstr "Open / close"
 msgid "editor.helpers.registeredToolHelper.guidedConstraintsBypassed"
 msgstr "Guided constraints bypassed"
 
+#: packages/editor/src/components/editor/run-editor.tsx
+msgid "editor.inspection.apply"
+msgstr "Apply geometry"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.building"
+msgstr "Building"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.checkPort"
+msgstr "Check port orientation"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.close"
+msgstr "Close layers"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.connected"
+msgstr "Connected"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.custom"
+msgstr "Custom"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.cut"
+msgstr "Cut"
+
+#: packages/viewer/src/ui/components/inspection-views.tsx
+msgid "editor.inspection.cutAxis"
+msgstr "Cut {axis}"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.deviation"
+msgstr "Display extent differs by up to"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+#: packages/editor/src/components/editor/run-editor.tsx
+msgid "editor.inspection.diameter"
+msgstr "Outside diameter"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.empty"
+msgstr "No matching objects"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.exitResults"
+msgstr "Exit results"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.exitSystem"
+msgstr "Exit system"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.explode"
+msgstr "Explode"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.find"
+msgstr "Find in visible layers"
+
+#: packages/viewer/src/ui/components/inspection-views.tsx
+msgid "editor.inspection.flip"
+msgstr "Flip"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.frame"
+msgstr "Frame building"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.heading"
+msgstr "3D layers"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.hide"
+msgstr "Hide"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.host"
+msgstr "Host"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.interior"
+msgstr "Interior"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+msgid "editor.inspection.isolate"
+msgstr "Isolate"
+
+#: packages/editor/src/components/editor/run-editor.tsx
+msgid "editor.inspection.lastLeg"
+msgstr "Last leg"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.layers"
+msgstr "Layers"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.length"
+msgstr "Length"
+
+#: packages/editor/src/components/editor/run-editor.tsx
+msgid "editor.inspection.material"
+msgstr "Material"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.more"
+msgstr "Show more results"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.offset"
+msgstr "Source port offset {offset} mm"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.only"
+msgstr "Only"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.onlyNamed"
+msgstr "Only {name}"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.panel"
+msgstr "BIM layers"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.part"
+msgstr "Part"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.parts"
+msgstr "{count} parts"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.pick"
+msgstr "Pick"
+
+#: packages/viewer/src/ui/components/inspection-views.tsx
+msgid "editor.inspection.position"
+msgstr "Cut position"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.presets"
+msgstr "View presets"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.restore"
+msgstr "Restore building"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+msgid "editor.inspection.restoreView"
+msgstr "Restore view"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.results"
+msgstr "Results"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.roof"
+msgstr "Roof"
+
+#: packages/editor/src/components/editor/run-editor.tsx
+msgid "editor.inspection.run"
+msgstr "Run geometry"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.services"
+msgstr "Services"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.show"
+msgstr "Show"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.simplified"
+msgstr "Simplified display mesh"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.site"
+msgstr "Site"
+
+#: packages/editor/src/components/editor/run-editor.tsx
+msgid "editor.inspection.stale"
+msgstr "This object changed. Select it again."
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.switch"
+msgstr "Switch between whole-system and individual selection"
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.system"
+msgstr "System"
+
+#: packages/editor/src/components/editor/run-editor.tsx
+msgid "editor.inspection.tip"
+msgstr "Moves the free end. Check nearby connections after resizing."
+
+#: packages/editor/src/components/editor/bim-layers.tsx
+msgid "editor.inspection.xray"
+msgstr "X-ray"
+
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.action.addLiquidLineBesideLeft.1g77ctw"
 msgstr "Add liquid line beside (left)"
@@ -5056,6 +5257,226 @@ msgstr "Window"
 msgid "editor.nodeDisplay.zone"
 msgstr "Zone"
 
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+msgid "editor.objects.all"
+msgstr "All"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+msgid "editor.objects.basis"
+msgstr "Evidence"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+msgid "editor.objects.cancel"
+msgstr "Cancel"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+msgid "editor.objects.classes"
+msgstr "All classes"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+msgid "editor.objects.close"
+msgstr "Close details"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/index.tsx
+msgid "editor.objects.closeSearch"
+msgstr "Close search"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+msgid "editor.objects.comment"
+msgstr "Comment"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+msgid "editor.objects.conflict"
+msgstr "This field changed elsewhere. Cancel and reopen to see the latest value."
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+msgid "editor.objects.edit"
+msgstr "Edit & comment"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+msgid "editor.objects.filters"
+msgstr "Object filters"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+msgid "editor.objects.furniture"
+msgstr "Furniture"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+msgid "editor.objects.groupBasis"
+msgstr "Grouped by"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+msgid "editor.objects.hasComment"
+msgstr "Has comment"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+msgid "editor.objects.hidden"
+msgstr "Hidden"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+msgid "editor.objects.host"
+msgstr "Host"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+msgid "editor.objects.id"
+msgstr "Node ID"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+msgid "editor.objects.issue"
+msgstr "Flagged"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+msgid "editor.objects.isVisible"
+msgstr "scene-visible"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+msgid "editor.objects.length"
+msgstr "Length"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+msgid "editor.objects.levels"
+msgstr "All levels"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+msgid "editor.objects.location"
+msgstr "Location"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/system-explorer.tsx
+msgid "editor.objects.matches"
+msgstr "matches"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+msgid "editor.objects.material"
+msgstr "Material"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+msgid "editor.objects.maxSelection"
+msgstr "100 max"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+msgid "editor.objects.method"
+msgstr "Method"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+msgid "editor.objects.mounted"
+msgstr "Mounted"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+msgid "editor.objects.mountedHere"
+msgstr "Mounted here"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+msgid "editor.objects.name"
+msgstr "Name"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/system-explorer.tsx
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/tree-page.tsx
+msgid "editor.objects.next"
+msgstr "Next objects"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+msgid "editor.objects.noMatches"
+msgstr "No matching objects"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/index.tsx
+msgid "editor.objects.openSearch"
+msgstr "Search objects"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+msgid "editor.objects.outside"
+msgstr "Outside filters · Show in list"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/page-select.tsx
+msgid "editor.objects.page"
+msgstr "Page"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/system-explorer.tsx
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/tree-page.tsx
+msgid "editor.objects.prev"
+msgstr "Previous objects"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+msgid "editor.objects.reset"
+msgstr "Reset"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+msgid "editor.objects.review"
+msgstr "Review"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+msgid "editor.objects.roof"
+msgstr "Roof"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+msgid "editor.objects.save"
+msgstr "Save changes"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+msgid "editor.objects.search"
+msgstr "Search objects, systems or materials"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+msgid "editor.objects.selectionLimit"
+msgstr "Filter to 100 visible objects or fewer to select them together."
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+msgid "editor.objects.selectVisible"
+msgstr "Select visible"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+msgid "editor.objects.specification"
+msgstr "Specification"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+msgid "editor.objects.status"
+msgstr "All statuses"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+msgid "editor.objects.system"
+msgstr "System"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+msgid "editor.objects.systemGroup"
+msgstr "Group"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+msgid "editor.objects.systemGroups"
+msgstr "All groups"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+msgid "editor.objects.systems"
+msgstr "All systems"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+msgid "editor.objects.totals"
+msgstr "Run lengths in results"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+msgid "editor.objects.unassigned"
+msgstr "Unassigned"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+msgid "editor.objects.unknown"
+msgstr "unknown"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-details.tsx
+msgid "editor.objects.unknownLength"
+msgstr "Length unknown"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+msgid "editor.objects.visible"
+msgstr "Visible"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/object-browser.tsx
+msgid "editor.objects.walls"
+msgstr "Walls"
+
 #: packages/editor/src/components/ui/opening-data/review.tsx
 msgid "editor.openings.after"
 msgstr "After"
@@ -7575,6 +7996,42 @@ msgstr "Roof attachment"
 #: packages/editor/src/components/ui/snap-target-badge.tsx
 msgid "editor.snapTarget.wall"
 msgstr "Wall attachment"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/system-explorer.tsx
+msgid "editor.systems.back"
+msgstr "Back"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/system-explorer.tsx
+msgid "editor.systems.cable"
+msgstr "Cable"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/system-explorer.tsx
+msgid "editor.systems.carrier"
+msgstr "Carrier"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/system-explorer.tsx
+msgid "editor.systems.duct"
+msgstr "Duct"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/system-explorer.tsx
+msgid "editor.systems.pipe"
+msgstr "Pipe"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/system-explorer.tsx
+msgid "editor.systems.search"
+msgstr "Find a system or object"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/system-explorer.tsx
+msgid "editor.systems.showAll"
+msgstr "Show all"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/index.tsx
+msgid "editor.systems.title"
+msgstr "Systems"
+
+#: packages/editor/src/components/ui/sidebar/panels/site-panel/system-explorer.tsx
+msgid "editor.systems.unmeasured"
+msgstr "unmeasured"
 
 #: packages/editor/src/components/editor/index.tsx
 msgid "editor.theEditorSceneFailedToRender"
@@ -13734,6 +14191,10 @@ msgid "node.roofSegment.panel.fasciaHeight"
 msgstr "Fascia height"
 
 #: packages/nodes/src/roof-segment/panel.tsx
+msgid "node.roofSegment.panel.fittedNote"
+msgstr "Fitted roof plane. Check adjoining planes and finishes after edits. The fitted outline applies only to an unglazed shed plane."
+
+#: packages/nodes/src/roof-segment/panel.tsx
 msgid "node.roofSegment.panel.flat"
 msgstr "Flat"
 
@@ -14209,6 +14670,10 @@ msgid "node.site.panel.frontStreetEdge"
 msgstr "Front (street) edge"
 
 #: packages/nodes/src/site/panel.tsx
+msgid "node.site.panel.historicGround"
+msgstr "Historical ground"
+
+#: packages/nodes/src/site/panel.tsx
 msgid "node.site.panel.lookingUpTheParcel"
 msgstr "Looking up the parcel and the streets around it…"
 
@@ -14235,6 +14700,10 @@ msgstr "No surveyed lines — contours are drawn from the sculpted ground."
 #: packages/nodes/src/site/panel.tsx
 msgid "node.site.panel.orientation"
 msgstr "Orientation"
+
+#: packages/nodes/src/site/panel.tsx
+msgid "node.site.panel.origin"
+msgstr "Model origin"
 
 #: packages/nodes/src/site/panel.tsx
 msgid "node.site.panel.parcel"

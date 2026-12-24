@@ -16,6 +16,7 @@
 import {
   DepthTexture,
   FloatType,
+  type Material,
   Mesh,
   Object3D,
   RenderTarget,
@@ -182,7 +183,7 @@ export class MergedOutlineNode extends TempNode {
   private readonly _cacheB = new Set<Object3D>()
   private readonly _proxiesA = new Map<Object3D, Mesh | Sprite>()
   private readonly _proxiesB = new Map<Object3D, Mesh | Sprite>()
-  private readonly _proxyMaskMaterials = new WeakMap<Mesh | Sprite, NodeMaterial>()
+  private readonly _proxyMaskMaterials = new WeakMap<Mesh | Sprite, Map<Material, NodeMaterial>>()
   private readonly _cutoutMasksA = new Map<any, NodeMaterial>()
   private readonly _cutoutMasksB = new Map<any, NodeMaterial>()
   private readonly _usedCutoutMasksA = new Set<any>()
@@ -224,8 +225,8 @@ export class MergedOutlineNode extends TempNode {
       secondaryObjects = [],
       primaryEdgeThickness = float(1),
       secondaryEdgeThickness = float(1),
-      primaryEdgeGlow = float(0),
-      secondaryEdgeGlow = float(0),
+      primaryEdgeGlow,
+      secondaryEdgeGlow,
       downSampleRatio = 2,
       sceneDepthNode = null,
     } = params
@@ -241,8 +242,10 @@ export class MergedOutlineNode extends TempNode {
     this.secondaryObjects = secondaryObjects
     this.primaryEdgeThicknessNode = nodeObject(primaryEdgeThickness)
     this.secondaryEdgeThicknessNode = nodeObject(secondaryEdgeThickness)
-    this.primaryEdgeGlowNode = nodeObject(primaryEdgeGlow)
-    this.secondaryEdgeGlowNode = nodeObject(secondaryEdgeGlow)
+    this.primaryEdgeGlowNode =
+      primaryEdgeGlow === undefined ? undefined : nodeObject(primaryEdgeGlow)
+    this.secondaryEdgeGlowNode =
+      secondaryEdgeGlow === undefined ? undefined : nodeObject(secondaryEdgeGlow)
     this.downSampleRatio = downSampleRatio
     this.updateBeforeType = NodeUpdateType.FRAME
 
@@ -354,11 +357,16 @@ export class MergedOutlineNode extends TempNode {
     }
 
     // The scene pass above may render here as this node's producer; only what follows is outline.
+    const { renderer } = frame
+    const savedName = this.scene.name
+    _rendererState = RendererUtils.resetRendererAndSceneState(renderer, this.scene, _rendererState)
     const previousPass = enterGpuPass('outline')
     try {
       this._renderOutline(frame, hasPrimary, hasSecondary, hasAny, needsCleanupA, needsCleanupB)
     } finally {
       leaveGpuPass(previousPass)
+      this.scene.name = savedName
+      RendererUtils.restoreRendererAndSceneState(renderer, this.scene, _rendererState)
     }
   }
 
@@ -372,8 +380,6 @@ export class MergedOutlineNode extends TempNode {
   ) {
     const { renderer } = frame
     const { camera, scene } = this
-
-    _rendererState = RendererUtils.resetRendererAndSceneState(renderer, scene, _rendererState)
 
     const size = renderer.getDrawingBufferSize(_size)
     this.setSize(size.width, size.height)
@@ -410,7 +416,6 @@ export class MergedOutlineNode extends TempNode {
 
     if (!hasAny) {
       this._pruneCutoutMasks()
-      RendererUtils.restoreRendererAndSceneState(renderer, scene, _rendererState)
       return
     }
 
@@ -447,7 +452,6 @@ export class MergedOutlineNode extends TempNode {
     if (hasSecondary) this._runEdgePipeline(renderer, 'B')
 
     this._pruneCutoutMasks()
-    RendererUtils.restoreRendererAndSceneState(renderer, scene, _rendererState)
   }
 
   private _renderMask(renderer: any, group: 'A' | 'B', useProxies: boolean) {
@@ -524,12 +528,18 @@ export class MergedOutlineNode extends TempNode {
             }
           }
           if (useProxies) {
-            let ownedMaterial = this._proxyMaskMaterials.get(obj)
+            // Different groups of a proxy can need different alpha and vertex nodes.
+            let masks = this._proxyMaskMaterials.get(obj)
+            if (!masks) {
+              masks = new Map()
+              this._proxyMaskMaterials.set(obj, masks)
+            }
+            let ownedMaterial = masks.get(sourceMaterial)
             if (!ownedMaterial) {
               // Disposing this private material releases the proxy's RenderObjects
               // without disposing geometry or materials owned by the source scene.
               ownedMaterial = maskMaterial.clone()
-              this._proxyMaskMaterials.set(obj, ownedMaterial)
+              masks.set(sourceMaterial, ownedMaterial)
             }
             if (
               ownedMaterial.colorNode !== maskMaterial.colorNode ||
@@ -584,6 +594,19 @@ export class MergedOutlineNode extends TempNode {
       } else if (proxy.geometry !== source.geometry) {
         // Three's RenderObject.setGeometry does not move its dispose listener.
         this._disposeProxyMaterial(proxy)
+      }
+      const masks = this._proxyMaskMaterials.get(proxy)
+      if (masks) {
+        for (const [material, mask] of masks) {
+          if (
+            Array.isArray(source.material)
+              ? source.material.includes(material)
+              : source.material === material
+          )
+            continue
+          mask.dispose()
+          masks.delete(material)
+        }
       }
       let visible = true
       let attached = false
@@ -646,7 +669,7 @@ export class MergedOutlineNode extends TempNode {
   }
 
   private _disposeProxyMaterial(proxy: Mesh | Sprite) {
-    this._proxyMaskMaterials.get(proxy)?.dispose()
+    for (const mask of this._proxyMaskMaterials.get(proxy)?.values() ?? []) mask.dispose()
     this._proxyMaskMaterials.delete(proxy)
   }
 
@@ -693,17 +716,20 @@ export class MergedOutlineNode extends TempNode {
     renderer.setRenderTarget(g.edgeBuffer1)
     _quadMesh.render(renderer)
 
-    blurColorTex.value = g.edgeBuffer1.texture
-    blurDir.value.copy(_BLUR_X)
-    _quadMesh.material = blur2
-    renderer.setRenderTarget(g.blurBuffer2)
-    _quadMesh.render(renderer)
+    // The second blur supplies only the optional glow. A supplied uniform
+    // may change during a drag, even if its current value is zero.
+    if ((isA ? this.primaryEdgeGlowNode : this.secondaryEdgeGlowNode) !== undefined) {
+      blurColorTex.value = g.edgeBuffer1.texture
+      blurDir.value.copy(_BLUR_X)
+      _quadMesh.material = blur2
+      renderer.setRenderTarget(g.blurBuffer2)
+      _quadMesh.render(renderer)
 
-    blurColorTex.value = g.blurBuffer2.texture
-    blurDir.value.copy(_BLUR_Y)
-    renderer.setRenderTarget(g.edgeBuffer2)
-    _quadMesh.render(renderer)
-
+      blurColorTex.value = g.blurBuffer2.texture
+      blurDir.value.copy(_BLUR_Y)
+      renderer.setRenderTarget(g.edgeBuffer2)
+      _quadMesh.render(renderer)
+    }
     _quadMesh.material = compositeMat
     renderer.setRenderTarget(g.composite)
     _quadMesh.render(renderer)
@@ -866,7 +892,11 @@ export class MergedOutlineNode extends TempNode {
 
     // ── Composite ─────────────────────────────────────────────────────────────
     const buildComposite = (maskTex: any, edge1Tex: any, edge2Tex: any, edgeGlowNode: any) =>
-      Fn(() => maskTex.r.mul(edge1Tex.add(edge2Tex.mul(edgeGlowNode))))()
+      Fn(() =>
+        maskTex.r.mul(
+          edgeGlowNode === undefined ? edge1Tex : edge1Tex.add(edge2Tex.mul(edgeGlowNode)),
+        ),
+      )()
 
     this._compositeMatA.fragmentNode = buildComposite(
       this._maskTexA,

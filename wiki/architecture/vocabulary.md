@@ -5,7 +5,7 @@
 Canonical field names and their meanings. Status describes the current schema: adopted,
 kept with a reason, to-fix with a reason, or to-add when the proposed field does not exist yet.
 
-Rows: 144 (116 adopted, 17 kept, 10 to-fix, 1 to-add).
+Rows: 146 (118 adopted, 17 kept, 10 to-fix, 1 to-add).
 
 The gate covers every direct field of BaseNode, ElementBaseShape, ElementTypeNode, SiteNode,
 BuildingNode, LevelNode, StructuralGridNode, ZoneNode and UnitNode. Inherited BaseNode fields
@@ -41,6 +41,7 @@ Regenerate with `bun scripts/generate-vocabulary.ts`; check with
 | Surface second coordinate | SurfaceBinding.v | intent |  |  |  | adopted |  |
 | Surface normal offset | SurfaceBinding.offset | intent |  |  |  | adopted |  |
 | Surface orientation policy | SurfaceBinding.pose | intent |  |  |  | adopted |  |
+| Upright wall mount yaw offset in radians | SurfaceBinding.wallYaw | intent |  |  |  | adopted |  |
 | Element surface binding | element.surfaceBinding | intent |  |  |  | adopted |  |
 | Authored surface turn | element.surfaceRotation | intent |  |  |  | adopted |  |
 | Referenced node | Reference.target | intent |  |  |  | adopted |  |
@@ -67,6 +68,7 @@ Regenerate with `bun scripts/generate-vocabulary.ts`; check with
 | Saved node camera | base.camera | common |  |  |  | adopted |  |
 | Untyped node extras | base.metadata | common |  |  |  | kept | An open bag for extension data; typed provenance and common properties have separate contracts (packages/core/src/schema/base.ts:56). |
 | Node provenance | base.provenance | common |  |  |  | adopted |  |
+| Editable occurrence run, trade, system, material, specification and comment | base.distribution | common |  |  |  | adopted |  |
 | Instance scale prohibition | element.scale | element-base |  |  |  | kept | Never accepted: dimensions come from parameters so physical sizes and repeated instances stay consistent. |
 | Instance IFC subtype | element.predefinedType | element-base |  |  |  | adopted |  |
 | Spatial containment | element.containedIn | element-base | IfcRelContainedInSpatialStructure | Base constraint | Home story | adopted |  |

@@ -7,6 +7,7 @@ import {
   cloneLevelSubtree,
   cloneSceneGraph,
   forkSceneGraph,
+  remapNodeReferences,
   type SceneGraph,
 } from './clone-scene-graph'
 
@@ -468,4 +469,52 @@ test('whole-scene and level clones remap railing supports and stair destinations
     )
     expect(copiedSlab.id).not.toBe(slab.id)
   }
+})
+
+test('fork updates internal BIM links in typed occurrences but keeps source identity', () => {
+  const g = makeSceneGraph()
+  const host = makeNode('furniture_a', 'furniture', {
+    parentId: 'level_1',
+    containedIn: 'level_1',
+    children: [],
+  })
+  const tail = makeNode('outlet_b', 'outlet', {
+    parentId: 'level_1',
+    containedIn: 'level_1',
+    children: [],
+    metadata: {
+      bim: {
+        host: host.id,
+        serves: host.id,
+        deviceRef: host.id,
+        importRoom: { zoneId: host.id, basis: 'import' },
+        sourceId: host.id,
+        ports: [{ connections: [{ nodeId: host.id, guid: 'external' }] }],
+      },
+    },
+  })
+  g.nodes[host.id] = host
+  g.nodes[tail.id] = tail
+  const level = g.nodes['level_1']
+  if (level?.type === 'level') level.children.push(host.id, tail.id)
+  const copies = Object.values(cloneSceneGraph(g).nodes)
+  const newId = copies.find((n) => n.type === 'furniture')!.id
+  expect(newId).not.toBe(host.id)
+  expect(copies.find((n) => n.type === 'outlet')?.metadata.bim).toEqual({
+    host: newId,
+    serves: newId,
+    deviceRef: newId,
+    importRoom: { zoneId: newId, basis: 'import' },
+    sourceId: host.id,
+    ports: [{ connections: [{ nodeId: newId, guid: 'external' }] }],
+  })
+  expect(tail.metadata.bim).toMatchObject({ host: host.id })
+})
+
+test('legacy null metadata survives node remapping', () => {
+  const node = makeNode('site_1', 'site', { metadata: null })
+  expect(remapNodeReferences(node, new Map([['site_1', 'site_2']]))).toMatchObject({
+    id: 'site_2',
+    metadata: null,
+  })
 })

@@ -577,7 +577,9 @@ export class SpatialGridManager {
           this.itemCeilingMap.set(item.id, ceilingId)
         }
       } else if (!item.asset.attachTo) {
-        // Floor item
+        // Surrounding terrain and streets are reference surfaces. Their bounding
+        // box must not block furniture placement throughout the entire building.
+        if ((item.metadata?.bim as { layer?: string } | undefined)?.layer === 'context') return
         this.getFloorGrid(levelId).insert(
           item.id,
           item.position,
@@ -643,6 +645,10 @@ export class SpatialGridManager {
           this.itemCeilingMap.set(item.id, ceilingId)
         }
       } else if (!item.asset.attachTo) {
+        if ((item.metadata?.bim as { layer?: string } | undefined)?.layer === 'context') {
+          this.getFloorGrid(levelId).remove(item.id)
+          return
+        }
         this.getFloorGrid(levelId).update(
           item.id,
           item.position,

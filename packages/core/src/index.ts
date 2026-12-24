@@ -1125,6 +1125,7 @@ export { useRegistryVersion } from './registry/use-registry-version'
 export { nodeQueryOrder, queryNodes } from './runtime/node-queries'
 export { changedNodeKeys, editRecord } from './runtime/record-edits'
 export * from './schema'
+export { Distribution } from './schema/base'
 export { Binding, PlanBinding, Reference } from './schema/intent'
 export * from './schema/nodes/stair-defaults'
 export { PortLink, PortLinks } from './schema/port-link'
@@ -1139,6 +1140,7 @@ export {
 export * from './services/port-links'
 export * from './services/ports'
 export * from './services/project-file-sink'
+export * from './services/scene-index'
 export {
   collectionIdsOf,
   getPendingNodeUpdateCount,

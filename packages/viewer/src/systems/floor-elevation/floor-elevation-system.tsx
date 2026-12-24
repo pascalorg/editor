@@ -14,6 +14,8 @@ import { useFrame } from '@react-three/fiber'
 import { useEffect, useMemo } from 'react'
 import { Euler, Matrix4, type Object3D, Quaternion, Vector3 } from 'three'
 
+import { floorSupportCache } from './support-cache'
+
 type PositionedNode = AnyNode & {
   position?: [number, number, number]
   rotation?: [number, number, number] | number
@@ -82,6 +84,7 @@ function restoreMountedExitPose(saved: MountedExitPose) {
  */
 export const FloorElevationSystem = () => {
   const clearDirty = useScene((s) => s.clearDirty)
+  const supportHeight = useMemo(floorSupportCache, [])
   const consumed = useMemo(() => new Set<AnyNodeId>(), [])
   // Meshes already lifted once. A mesh mounts at its base Y, and a remount (entering Preview
   // builds a fresh viewer tree) raises no dirty mark, so the lift would never be applied.
@@ -151,6 +154,7 @@ export const FloorElevationSystem = () => {
       return
     const nodes = useScene.document.view().nodes
 
+    const revision = overrides.size || transforms.size ? null : useScene.document.revision()
     const applyLift = (id: AnyNodeId) => {
       const node = nodes[id]
       if (!node) return
@@ -194,16 +198,20 @@ export const FloorElevationSystem = () => {
       // committed or applied twice.
       const resolverNodes =
         effectiveNode === node ? nodes : { ...nodes, [effectiveNode.id]: effectiveNode }
-      const visualPosition = getFloorStackedPosition({
-        node: effectiveNode,
-        nodes: resolverNodes,
-        position,
-        // 3D drags publish the pointer-decided surface cap with their live
-        // transform; honoring it here keeps this system's per-frame Y in
-        // agreement with the tool's preview (no deck/floor flicker).
-        maxElevation: liveTransform?.supportElevationCap,
-      })
-      mesh.position.y = visualPosition[1]
+      mesh.position.y = supportHeight(
+        effectiveNode === node && !liveTransform ? revision : null,
+        node,
+        () =>
+          getFloorStackedPosition({
+            node: effectiveNode,
+            nodes: resolverNodes,
+            position,
+            // 3D drags publish the pointer-decided surface cap with their live
+            // transform; honoring it here keeps this system's per-frame Y in
+            // agreement with the tool's preview (no deck/floor flicker).
+            maxElevation: liveTransform?.supportElevationCap,
+          })[1],
+      )
     }
 
     if (registryChanged) {

@@ -3,7 +3,7 @@ import { useViewer } from '@pascal-app/viewer'
 import { Layers } from 'lucide-react'
 import { memo, useCallback, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { markLevelSwitch } from '../../../../../lib/input-marks'
+import { navigateToLevel } from '../../../../../lib/level-selection'
 import { InlineRenameInput } from './inline-rename-input'
 import { focusTreeNode, TreeNode, TreeNodeWrapper } from './tree-node'
 import { TreeNodeActions } from './tree-node-actions'
@@ -32,12 +32,7 @@ export const LevelTreeNode = memo(function LevelTreeNode({
   const levelName = useSceneNodeSelector((nodes) => (nodes[nodeId] as LevelNode | undefined)?.name)
   const isSelected = useViewer((state) => state.selection.levelId === nodeId)
   const isHovered = useViewer((state) => state.hoveredId === nodeId)
-  const setSelection = useViewer((state) => state.setSelection)
-
-  const handleClick = useCallback(() => {
-    if (!isSelected) markLevelSwitch(nodeId)
-    setSelection({ levelId: nodeId })
-  }, [isSelected, nodeId, setSelection])
+  const handleClick = useCallback(() => navigateToLevel(nodeId), [nodeId])
   const handleDoubleClick = useCallback(() => focusTreeNode(nodeId), [nodeId])
   const handleToggle = useCallback(() => setExpanded((prev) => !prev), [])
   const handleStartEditing = useCallback(() => setIsEditing(true), [])

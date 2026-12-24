@@ -40,6 +40,7 @@ import { ADDITION, Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg'
 import { computeBoundsTree } from 'three-mesh-bvh'
 import { applyWorldScaleBoxUVs } from '../../lib/box-uv'
 import { ensureRenderableGeometryAttributes, subtractCsgBrush } from '../../lib/csg-utils'
+import { fittedEdgeUVs } from './fitted-edge-uv'
 import {
   ROOF_GABLE_LEFT_MATERIAL_INDEX,
   ROOF_GABLE_RIGHT_MATERIAL_INDEX,
@@ -1967,15 +1968,43 @@ export function getRoofSegmentBrushes(
   return null
 }
 
+/** Keep an imported plane's split vertices and holes. The lower eave is the pitch pivot. */
+function fittedRoofGeometry(
+  node: RoofSegmentNode,
+  source: NonNullable<RoofSegmentNode['fittedSurface']>,
+) {
+  const { tanTheta } = getSegmentSlopeFrame(node)
+  const points = new Float32Array(source.positions.length)
+  for (let i = 0; i < points.length; i += 3) {
+    const z = (source.positions[i + 2]! * node.depth) / source.depth
+    points[i] = (source.positions[i]! * node.width) / source.width
+    points[i + 1] = node.wallHeight + (node.depth / 2 - z) * tanTheta + source.positions[i + 1]!
+    points[i + 2] = z
+  }
+  const geometry = new THREE.BufferGeometry()
+  const mapped = source.uvs ? fittedEdgeUVs(node, points, source.indices, source.uvs) : undefined
+  geometry.setAttribute('position', new THREE.BufferAttribute(mapped?.points ?? points, 3))
+  if (mapped) geometry.setAttribute('uv', new THREE.Float32BufferAttribute(mapped.uvs, 2))
+  geometry.setIndex(mapped?.indices ?? source.indices)
+  geometry.addGroup(0, source.indices.length, 3)
+  geometry.computeVertexNormals()
+  ensureRenderableGeometryAttributes(geometry)
+  return geometry
+}
+
 function buildIndependentRoofSegmentGeometry(
   node: RoofSegmentNode,
   nodes: Record<string, AnyNode> | undefined,
   cuts: RoofCuts,
 ): THREE.BufferGeometry | null {
   if (!isIndependentRoofSegment(node)) return null
-  const pieces = isGlazedRoofSegment(node)
-    ? getGlazedRoofPieces(node)
-    : getBarrelRoofSolidPieces(node)
+  const fitted =
+    node.roofType === 'shed' && !isGlazedRoofSegment(node) ? node.fittedSurface : undefined
+  const pieces = fitted
+    ? []
+    : isGlazedRoofSegment(node)
+      ? getGlazedRoofPieces(node)
+      : getBarrelRoofSolidPieces(node)
   const build = (pieces: GlazedRoofPiece[]) => {
     const parts = pieces.map((piece) =>
       createGeometryFromFaces(
@@ -1994,7 +2023,10 @@ function buildIndependentRoofSegmentGeometry(
     ensureRenderableGeometryAttributes(geometry)
     return geometry
   }
-  let covering = build(pieces.filter((piece) => piece.face.normal[1] > 0))
+  let covering = fitted
+    ? fittedRoofGeometry(node, fitted)
+    : build(pieces.filter((piece) => piece.face.normal[1] > 0))
+  if (fitted && !cuts[node.id]?.length) return clipGeometryBySegmentTrim(covering, node) ?? covering
   let walls = build(pieces.filter((piece) => piece.face.normal[1] <= 0))
   const subtract = (geometry: THREE.BufferGeometry, cutter: Brush): THREE.BufferGeometry => {
     if (!geometry.getAttribute('position')?.count) return geometry
@@ -2068,6 +2100,10 @@ function buildRoofSegmentGeometry(
     return buildCustomShedGeometry(node, nodes) ?? buildDirectConicalSectorGeometry(node)
   })
   if (directSegmentGeometry) {
+    // Surveyed joins are already cut. Re-clipping against a rectangular
+    // sibling envelope would erase valleys and fill openings.
+    if (node.fittedSurface && node.roofType === 'shed' && !isGlazedRoofSegment(node))
+      return directSegmentGeometry
     let result = addShedInsetEndPanels(directSegmentGeometry, [node], false)
     if (nodes) {
       result = clipDirectRoofGeometryAgainstSiblings(result, node, nodes, 'segment')

@@ -18,6 +18,20 @@ import { buildElementTemplate } from './template'
 
 export type ElementGeometryDeps = { nodes?: Record<string, JsonValue> }
 
+// IFC often encodes finishes as thin slabs inset flush with their supporting slab.
+// Use actual decoded dimensions so edits to the mesh cannot leave a stale depth hint.
+function isSurfaceFinish(node: ElementLike, bounds: PlainGeometryResult['bounds']) {
+  const bim = node.metadata?.bim
+  const covering =
+    node.type === 'covering' ||
+    (bim && typeof bim === 'object' && 'kind' in bim && bim.kind === 'IfcCovering')
+  const slab = node.bimClass === 'slab'
+  if (!slab && !covering) return false
+  const [x, y, z, X, Y, Z] = bounds
+  const thin = Y - y
+  return thin <= 0.05 && Math.min(X - x, Z - z) >= Math.max(0.1, thin * 4)
+}
+
 /** Groups by shape and appearance; changing one row never expands its unchanged siblings. */
 export const buildPlainElementGeometry: PlainGeometryBuilder<ElementLike, ElementGeometryDeps> = ({
   node,
@@ -129,6 +143,7 @@ export const buildPlainElementGeometry: PlainGeometryBuilder<ElementLike, Elemen
               : decodeElementGeometry(shape.plainGeometry, detail)
         shapes.set(recipeKey, built)
       }
+      const finish = shape.kind === 'mesh' && !part && isSurfaceFinish(node, built.bounds)
       const hash = built.geometryHash
       const address = { nodeId: node.id, placementId: row?.placementId, partId: part?.partId }
       const transform = transforms.resolve(address)
@@ -138,6 +153,7 @@ export const buildPlainElementGeometry: PlainGeometryBuilder<ElementLike, Elemen
         )!
         const descriptor = {
           ...sourceSlot,
+          ...(finish && !sourceSlot.variant ? { variant: 'surface-finish' } : {}),
           materialRef: appearance[sourceSlot.slotId] ?? sourceSlot.materialRef,
         }
         const slotId = JSON.stringify(
