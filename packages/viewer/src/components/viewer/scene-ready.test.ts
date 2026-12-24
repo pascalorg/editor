@@ -77,12 +77,24 @@ test('scene build counts follow each compiler publication without waiting for di
 describe('deferred first draw', () => {
   const names = ['cancelAnimationFrame', 'IS_REACT_ACT_ENVIRONMENT'] as const
   const saved = new Map<string, PropertyDescriptor | undefined>()
+  const level = LevelNode.parse({ id: 'level_deferred', children: [] })
+  let previous: ReturnType<typeof useScene.getState>
   beforeEach(() => {
+    // Start with a mounted root so only compiler publication gates readiness.
+    previous = useScene.getState()
+    useScene.setState({
+      nodes: { [level.id]: level },
+      rootNodeIds: [level.id],
+      dirtyNodes: new Set(),
+    })
+    sceneRegistry.nodes.set(level.id, new Group())
     for (const key of names) saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key))
     globalThis.cancelAnimationFrame ??= () => {}
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   })
   afterEach(() => {
+    sceneRegistry.nodes.delete(level.id)
+    useScene.setState(previous, true)
     for (const [key, descriptor] of saved) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor)
       else Reflect.deleteProperty(globalThis, key)

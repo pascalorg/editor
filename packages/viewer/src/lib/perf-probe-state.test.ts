@@ -26,9 +26,20 @@ function resetHistory() {
   useScene.temporal.getState().clear()
 }
 
-// Other test files share this process's scene store: start and end with clean history.
-beforeEach(resetHistory)
-afterEach(resetHistory)
+// Tests in this process share the stores. A cleared history still leaves the
+// edited building as an unmounted root unless the scene itself is restored.
+let previousScene: ReturnType<typeof useScene.getState>
+let previousViewer: ReturnType<typeof useViewer.getState>
+beforeEach(() => {
+  previousScene = useScene.getState()
+  previousViewer = useViewer.getState()
+  resetHistory()
+})
+afterEach(() => {
+  useScene.setState(previousScene, true)
+  useViewer.setState(previousViewer, true)
+  resetHistory()
+})
 
 describe('readPerfHistory', () => {
   test('counts entries and reports refcounted pauses', () => {

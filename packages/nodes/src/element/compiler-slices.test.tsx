@@ -381,8 +381,16 @@ test('legacy hosted children follow changing crossings after mounting and tolera
       await act(async () => {
         useViewer.setState({ levelMode: mode })
         await engine.documentCompiler!.settle(() => Promise.resolve())
+        // A large first delta after idle starts the transition without skipping it.
         await renderer.advanceFrames(2, 1)
         syncCompiledFrames()
+        if (mode === 'exploded') {
+          const y = sceneRegistry.nodes.get('item_upper')!.getWorldPosition(new Vector3()).y
+          expect(y).toBeGreaterThan(4)
+          expect(y).toBeLessThan(4 + EXPLODED_GAP)
+          await renderer.advanceFrames(60, 1 / 60)
+          syncCompiledFrames()
+        }
       })
       const lower = sceneRegistry.nodes.get('item_lower')!,
         upper = sceneRegistry.nodes.get('item_upper')!
