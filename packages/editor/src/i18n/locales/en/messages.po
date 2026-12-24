@@ -2199,10 +2199,6 @@ msgstr "Material"
 msgid "editor.inspection.more"
 msgstr "Show more results"
 
-#: packages/editor/src/components/editor/run-editor.tsx
-msgid "editor.inspection.nominal"
-msgstr "Nominal diameter"
-
 #: packages/editor/src/components/editor/bim-layers.tsx
 msgid "editor.inspection.offset"
 msgstr "Source port offset {offset} mm"
@@ -2274,10 +2270,6 @@ msgstr "Simplified display mesh"
 #: packages/editor/src/components/editor/bim-layers.tsx
 msgid "editor.inspection.site"
 msgstr "Site"
-
-#: packages/editor/src/components/editor/run-editor.tsx
-msgid "editor.inspection.size"
-msgstr "Diameter"
 
 #: packages/editor/src/components/editor/run-editor.tsx
 msgid "editor.inspection.stale"

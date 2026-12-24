@@ -250,10 +250,6 @@ export function ParametricInspector({
       ),
   )
 
-  const TrailingSection = parametrics.trailingSection
-    ? resolveCustomPanel(parametrics.trailingSection)
-    : null
-
   return (
     <PanelWrapper
       footer={footer}
@@ -289,10 +285,8 @@ export function ParametricInspector({
           )}
         </PanelSection>
       ))}
-      {TrailingSection && (
-        <Suspense fallback={null}>
-          <CustomPanelSlot Component={TrailingSection} nodeId={selectedId} />
-        </Suspense>
+      {parametrics.trailingSection && (
+        <InspectorExtension nodeId={selectedId} loader={parametrics.trailingSection} />
       )}
       {(canMove || canDuplicate || canSelectParent || canDelete || actions.length > 0) && (
         <PanelSection title={i18n._({ id: 'editor.panels.parametricInspector.actions', message: 'Actions' })}>
@@ -418,6 +412,22 @@ function renderIcon(ref: IconRef | undefined): React.ReactNode | undefined {
 // Cache lazy custom panel components by their loader so React.lazy isn't
 // re-invoked across renders.
 const customPanelCache = new WeakMap<() => Promise<unknown>, ComponentType<{ node: AnyNode }>>()
+
+/** Mount the registered inspector controls wherever a live node is inspected. */
+export function InspectorExtension({
+  nodeId,
+  loader,
+}: {
+  nodeId: AnyNodeId
+  loader: Parameters<typeof resolveCustomPanel>[0]
+}) {
+  const Component = resolveCustomPanel(loader)
+  return (
+    <Suspense fallback={null}>
+      <CustomPanelSlot Component={Component} nodeId={nodeId} />
+    </Suspense>
+  )
+}
 
 function resolveCustomPanel(
   loader: () => Promise<{ default: ComponentType<any> }>,

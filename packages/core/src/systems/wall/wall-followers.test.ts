@@ -168,3 +168,26 @@ test('the world height of a fixture survives a split and rejoin across a slab st
   expect(heights()[0]).toBeCloseTo(prev[0]!, 6)
   expect(heights()[1]).toBeCloseTo(prev[1]!, 6)
 })
+
+test('reversing a wall preserves the world pose of an angled shelf on either face', () => {
+  const kept = wall('wall_a', [4, 0], [8, 0])
+  const removed = wall('wall_b', [4, 0], [0, 0])
+  for (const feature of ['a', 'b'] as const) {
+    const shelf = follower(removed, 2)
+    seed(kept, removed, shelf)
+    // The mount's yaw is relative to the outward face. The face swap already
+    // accounts for reversal of the wall tangent, so a second turn is incorrect.
+    scene().updateNode(shelf.id, {
+      surfaceBinding: { ...shelf.surfaceBinding!, feature, u: 1.8, wallYaw: -Math.PI / 3 },
+    })
+    const before = read(shelf.id)
+    expect(before.position[0]).toBeCloseTo(2.2)
+    scene().applyNodeChanges(planWallMerge(scene().nodes, [kept.id, removed.id]).changes)
+    const after = read(shelf.id)
+    for (let i = 0; i < 3; i++) {
+      expect(after.position[i]).toBeCloseTo(before.position[i]!)
+      expect(Math.sin(after.rotation[i]!)).toBeCloseTo(Math.sin(before.rotation[i]!))
+      expect(Math.cos(after.rotation[i]!)).toBeCloseTo(Math.cos(before.rotation[i]!))
+    }
+  }
+})

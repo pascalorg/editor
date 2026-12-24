@@ -328,3 +328,19 @@ test('a resting canvas wakes to switch or clear a layer without a pointer event'
     clearIsolation()
   }
 })
+
+test('an empty exact search stays isolated until restored, unlike an empty preset', () => {
+  const wall = register('wall-search')
+  try {
+    applyIsolation([], true)
+    expect(isIsolationActive()).toBe(true)
+    expect(wall.layers.isEnabled(SCENE_LAYER)).toBe(false)
+    applyIsolation(null, true)
+    expect(wall.layers.isEnabled(SCENE_LAYER)).toBe(true)
+    applyIsolation([])
+    expect(isIsolationActive()).toBe(false)
+  } finally {
+    clearIsolation()
+    sceneRegistry.clear()
+  }
+})

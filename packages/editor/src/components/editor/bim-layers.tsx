@@ -186,7 +186,7 @@ export function useBimLayers() {
   const { collapsing, motion } = useAssemblyTransition(
     offsets,
     title,
-    !!(isolated?.length || focused?.length),
+    isolated !== null || !!focused?.length,
   )
   const presetNames = useMemo(
     () =>
@@ -308,14 +308,14 @@ export function useBimLayers() {
   }, [detail])
   const context = useMemo(
     () =>
-      title === 'X-ray' && !detail
+      title === 'X-ray' && !detail && isolated === null
         ? layers
             .filter((l) =>
               ['Walls', 'Glazing', 'Floors', 'Doors', 'Windows', 'Structure'].includes(l.name),
             )
             .flatMap((l) => l.ids)
         : undefined,
-    [layers, title, detail],
+    [layers, title, detail, isolated],
   )
   return {
     context,
@@ -343,14 +343,7 @@ export function useBimLayers() {
     title,
     names,
     change,
-    ids:
-      info && isolated?.length
-        ? isolated
-        : focused?.length
-          ? focused
-          : info && ids.length
-            ? ids
-            : null,
+    ids: info && isolated !== null ? isolated : focused?.length ? focused : info ? ids : null,
   }
 }
 

@@ -95,7 +95,8 @@ export function applyIsolation(
   exact = false,
   context?: readonly AnyNodeId[],
 ): void {
-  if (ids == null || ids.length === 0) {
+  // An exact filter can have zero matches. Only a null filter restores the scene.
+  if (ids == null || (!exact && ids.length === 0)) {
     clearIsolation()
     return
   }

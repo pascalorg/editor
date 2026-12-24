@@ -5360,14 +5360,6 @@ msgstr "Matériau"
 msgid "editor.inspection.more"
 msgstr "Afficher plus de résultats"
 
-# Source-Hash: 7e601d7e2f965796
-# Review: required
-# English: "Nominal diameter"
-#: packages/editor/src/components/editor/run-editor.tsx
-#, fuzzy
-msgid "editor.inspection.nominal"
-msgstr "Diamètre nominal"
-
 # Source-Hash: 04efb78508ccc6c2
 # Review: required
 # English: "Source port offset {offset} mm"
@@ -5511,14 +5503,6 @@ msgstr "Maillage d’affichage simplifié"
 #, fuzzy
 msgid "editor.inspection.site"
 msgstr "Terrain"
-
-# Source-Hash: 016d8e70618916d4
-# Review: required
-# English: "Diameter"
-#: packages/editor/src/components/editor/run-editor.tsx
-#, fuzzy
-msgid "editor.inspection.size"
-msgstr "Diamètre"
 
 # Source-Hash: 2167eee044cf5fc9
 # Review: required

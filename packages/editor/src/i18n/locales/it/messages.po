@@ -5242,14 +5242,6 @@ msgstr "Materiale"
 msgid "editor.inspection.more"
 msgstr "Mostra altri risultati"
 
-# Source-Hash: 7e601d7e2f965796
-# Review: required
-# English: "Nominal diameter"
-#: packages/editor/src/components/editor/run-editor.tsx
-#, fuzzy
-msgid "editor.inspection.nominal"
-msgstr "Diametro nominale"
-
 # Source-Hash: 04efb78508ccc6c2
 # Review: required
 # English: "Source port offset {offset} mm"
@@ -5393,14 +5385,6 @@ msgstr "Mesh di visualizzazione semplificata"
 #, fuzzy
 msgid "editor.inspection.site"
 msgstr "Sito"
-
-# Source-Hash: 016d8e70618916d4
-# Review: required
-# English: "Diameter"
-#: packages/editor/src/components/editor/run-editor.tsx
-#, fuzzy
-msgid "editor.inspection.size"
-msgstr "Diametro"
 
 # Source-Hash: 2167eee044cf5fc9
 # Review: required
