@@ -390,8 +390,13 @@ export function getWallCurveStationAtPoint(
         chord.length,
     )
   }
-  let angle = Math.atan2(point[1] - arc.center.y, point[0] - arc.center.x) - arc.startAngle
-  if (arc.delta > 0 && angle < 0) angle += Math.PI * 2
-  if (arc.delta < 0 && angle > 0) angle -= Math.PI * 2
-  return clamp01(angle / arc.delta)
+  const turn = Math.PI * 2
+  const sweep = Math.abs(arc.delta)
+  const raw =
+    (Math.atan2(point[1] - arc.center.y, point[0] - arc.center.x) - arc.startAngle) *
+    Math.sign(arc.delta)
+  const angle = ((raw % turn) + turn) % turn
+  // Off the arc, snap to the angularly nearer end: just before the start must not read as the end.
+  if (angle > sweep) return angle - sweep < turn - angle ? 1 : 0
+  return angle / sweep
 }
