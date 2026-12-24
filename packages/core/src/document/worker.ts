@@ -177,7 +177,7 @@ if (channel) {
   ;(channel.port1 as { unref?: () => void }).unref?.()
 }
 /** A task continuation: unlike nested `setTimeout(0)`, a message is not clamped to 4 ms. */
-function yieldToTask(): Promise<void> {
+export function yieldToTask(): Promise<void> {
   return new Promise((resolve) => {
     if (!channel) {
       setTimeout(resolve, 0)

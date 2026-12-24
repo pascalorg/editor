@@ -29,6 +29,7 @@ import { paint } from './paint'
 import { placeInRoom } from './place-in-room'
 import { placeItems } from './place-items'
 import { addPlanting } from './planting'
+import { queryBim } from './query-bim'
 import { reviewOpenings } from './review-openings'
 import { addRock } from './rock'
 import { ROOM_OPERATIONS } from './room-structure'
@@ -133,6 +134,7 @@ const SINGLE_OPERATIONS = {
   fit_stair: fitStair,
   list_levels: listLevels,
   get_node: getNode,
+  query_bim: queryBim,
   get_level_summary: getLevelSummary,
   get_walls: getWalls,
   get_zones: getZones,

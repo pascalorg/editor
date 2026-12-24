@@ -1,4 +1,5 @@
 import {
+  containsPoint,
   getBarrelRoofFaces,
   getConicalRoofCoverage,
   getGlazedRoofFaces,
@@ -10,10 +11,12 @@ import {
   getSegmentSlopeFrame,
   glazedRoofFacePoint,
   isGlazedRoofSegment,
+  type Polygon,
   ROOF_SHAPE_DEFAULTS,
   type RoofSegmentNode,
 } from '@pascal-app/core'
 import * as THREE from 'three'
+import { fittedSurfaceY, localFittedPlan } from '../roof-segment/fitted-plan'
 
 // ─── Roof-surface helpers ────────────────────────────────────────────
 // Analytical slope geometry for a roof segment, shared by every roof
@@ -47,6 +50,23 @@ export function getRoofSurfaceFaceBoundsAt(
   lx: number,
   lz: number,
 ): RoofSurfaceFaceBounds {
+  const plan = localFittedPlan(segment)
+  if (plan) {
+    const face = plan.find((p) => containsPoint([p], [lx, lz]))
+    const polygon = face?.outer ?? []
+    const xs = polygon.map((p) => p[0]),
+      zs = polygon.map((p) => p[1])
+    return {
+      polygon,
+      minX: polygon.length ? Math.min(...xs) : lx,
+      maxX: polygon.length ? Math.max(...xs) : lx,
+      minZ: polygon.length ? Math.min(...zs) : lz,
+      maxZ: polygon.length ? Math.max(...zs) : lz,
+      surfaceYAt: (x, z) => fittedSurfaceY(segment, x, z) ?? getRoofSegmentSurfaceY(segment, x, z),
+      xIntervalAtZ: (z) => (face ? fittedInterval(face, 0, z, lx) : null),
+      zIntervalAtX: (x) => (face ? fittedInterval(face, 1, x, lz) : null),
+    }
+  }
   const faces = getRoofSurfaceFaces(segment)
   const face = topmostFaceAtPoint(faces, lx, lz) ?? nearestFaceToPoint(faces, [lx, lz])
   const { polygon } = face
@@ -383,6 +403,33 @@ function distanceToSegment(
   if (lengthSq <= FACE_TOLERANCE) return Math.hypot(point[0] - a[0], point[1] - a[1])
   const t = Math.max(0, Math.min(1, ((point[0] - a[0]) * abx + (point[1] - a[1]) * abz) / lengthSq))
   return Math.hypot(point[0] - (a[0] + abx * t), point[1] - (a[1] + abz * t))
+}
+
+// On an irregular sheet the same scanline can cross several separate
+// sections. Measure only the section containing the accessory.
+function fittedInterval(
+  face: Polygon,
+  axis: 0 | 1,
+  value: number,
+  anchor: number,
+): [number, number] | null {
+  const fixed = axis === 0 ? 1 : 0
+  const hits: number[] = []
+  for (const ring of [face.outer, ...face.holes]) {
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i]!,
+        b = ring[(i + 1) % ring.length]!
+      if (a[fixed] > value === b[fixed] > value) continue
+      hits.push(a[axis] + ((b[axis] - a[axis]) * (value - a[fixed])) / (b[fixed] - a[fixed]))
+    }
+  }
+  hits.sort((a, b) => a - b)
+  for (let i = 0; i + 1 < hits.length; i += 2) {
+    const lo = hits[i]!,
+      hi = hits[i + 1]!
+    if (lo <= anchor && anchor <= hi) return [lo, hi]
+  }
+  return null
 }
 
 function lineInterval(

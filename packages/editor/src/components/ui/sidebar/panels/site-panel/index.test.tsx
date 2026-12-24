@@ -17,6 +17,7 @@ import { renderCurrentMarkup } from '../../../../../test-utils/render-current-ma
 import { ParametricInspector } from '../../../panels/parametric-inspector'
 import { SitePanel } from './index'
 import { handleTreeSelection } from './tree-node'
+import { TreeRows } from './tree-page'
 
 const siteId = 'site_garden_tree'
 const buildingId = 'building_garden_tree'
@@ -210,4 +211,51 @@ describe('Site-owned elements in the Scene panel', () => {
       else expect(markup).toContain('No buildings yet')
     })
   }
+})
+
+test('an inspection scene keeps the native site, level and building tree with optional system and search controls', () => {
+  openSite('building', true)
+  const scene = useScene.getState()
+  useScene.setState({
+    nodes: {
+      ...scene.nodes,
+      [siteId]: { ...scene.nodes[siteId], metadata: { inspection: { key: 'review', source: 'fixture' } } },
+    } as Record<AnyNodeId, AnyNode>,
+  })
+  const markup = renderCurrentMarkup(<SitePanel />)
+  expect(markup).toContain('data-site-header=')
+  expect(markup).toContain('Garden house')
+  expect(markup).toContain('data-system-toggle=')
+  expect(markup).toContain('Search objects')
+  expect(markup).not.toContain('data-scene-objects=')
+  expect(markup).not.toContain('data-scene-systems=')
+  expect(markup).not.toContain('Hierarchy')
+})
+
+test('inspection sibling pages reveal a selected descendant while regular project trees stay continuous', () => {
+  openSite('building', true)
+  const scene = useScene.getState()
+  const ids = Array.from({ length: 67 }, (_, i) => `garden_tree_row_${i}` as AnyNodeId)
+  const nested = 'garden_tree_nested' as AnyNodeId
+  const nodes = {
+    ...scene.nodes,
+    [siteId]: { ...scene.nodes[siteId], children: [...ids, buildingId] },
+    ...Object.fromEntries(ids.map((id) => [id, {
+      id, type: gardenKinds[0]!.kind, parentId: siteId, name: id, children: id === ids[66] ? [nested] : [],
+    }])),
+    [nested]: { id: nested, type: gardenKinds[1]!.kind, parentId: ids[66] },
+  } as Record<AnyNodeId, AnyNode>
+  useScene.setState({ nodes })
+  const markup = () => renderCurrentMarkup(<TreeRows ids={ids} depth={2} />)
+  expect(markup().match(/data-treenode-id="garden_tree_row_/g)).toHaveLength(67)
+  useScene.setState({
+    nodes: {
+      ...nodes,
+      [siteId]: { ...nodes[siteId], metadata: { inspection: { key: 'review', source: 'fixture' } } },
+    } as Record<AnyNodeId, AnyNode>,
+  })
+  expect(markup().match(/data-treenode-id="garden_tree_row_/g)).toHaveLength(64)
+  useViewer.getState().setSelection({ selectedIds: [nested] })
+  expect(markup()).toContain('data-treenode-id="garden_tree_row_66"')
+  expect(markup().match(/data-treenode-id="garden_tree_row_/g)).toHaveLength(3)
 })

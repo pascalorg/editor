@@ -15,7 +15,10 @@ interface SpatialGridConfig {
   cellSize: number // e.g., 0.5 meters = Sims-style half-tile
 }
 
+const MAX_CELLS = 4096
 export class SpatialGrid {
+  // Site-scale geometry is rare and may cover millions of floor cells.
+  private readonly oversized = new Set<string>()
   private readonly cells = new Map<CellKey, GridCell>()
   private readonly itemCells = new Map<string, Set<CellKey>>() // reverse lookup
   private readonly itemBounds = new Map<string, ItemBounds>() // actual AABB for narrow-phase
@@ -58,12 +61,17 @@ export class SpatialGrid {
   }
 
   // Get all cells an item occupies based on its AABB
-  private getItemCells(bounds: ItemBounds): CellKey[] {
+  private getItemCells(bounds: ItemBounds): CellKey[] | null {
     const { minX, maxX, minZ, maxZ } = bounds
 
     const [minCx, minCz] = this.posToCell(minX, minZ)
     const [maxCx, maxCz] = this.posToCell(maxX, maxZ)
 
+    if (
+      (maxCx - minCx + 1) * (maxCz - minCz + 1) > MAX_CELLS ||
+      ![minCx, minCz, maxCx, maxCz].every(Number.isSafeInteger)
+    )
+      return null
     const keys: CellKey[] = []
     for (let cx = minCx; cx <= maxCx; cx++) {
       for (let cz = minCz; cz <= maxCz; cz++) {
@@ -83,8 +91,13 @@ export class SpatialGrid {
     const bounds = this.getAABB(position, dimensions, rotation)
     const cellKeys = this.getItemCells(bounds)
 
-    this.itemCells.set(itemId, new Set(cellKeys))
+    this.remove(itemId)
     this.itemBounds.set(itemId, bounds)
+    if (!cellKeys) {
+      this.oversized.add(itemId)
+      return
+    }
+    this.itemCells.set(itemId, new Set(cellKeys))
 
     for (const key of cellKeys) {
       if (!this.cells.has(key)) {
@@ -96,6 +109,8 @@ export class SpatialGrid {
 
   // Remove an item
   remove(itemId: string) {
+    this.oversized.delete(itemId)
+    this.itemBounds.delete(itemId)
     const cellKeys = this.itemCells.get(itemId)
     if (!cellKeys) return
 
@@ -109,7 +124,6 @@ export class SpatialGrid {
       }
     }
     this.itemCells.delete(itemId)
-    this.itemBounds.delete(itemId)
   }
 
   // Update = remove + insert
@@ -138,7 +152,9 @@ export class SpatialGrid {
 
     // Broad phase: collect candidate items from overlapping cells
     const candidates = new Set<string>()
-    for (const key of cellKeys) {
+    for (const id of cellKeys ? this.oversized : this.itemBounds.keys())
+      if (!ignoreSet.has(id)) candidates.add(id)
+    for (const key of cellKeys ?? []) {
       const cell = this.cells.get(key)
       if (cell) {
         for (const id of cell.itemIds) {
@@ -178,6 +194,20 @@ export class SpatialGrid {
     const [cx, cz] = this.posToCell(x, z)
     const found = new Set<string>()
 
+    const large = (cellRadius * 2 + 1) ** 2 > MAX_CELLS
+    for (const id of large ? this.itemBounds.keys() : this.oversized) {
+      const bounds = this.itemBounds.get(id)!
+      const [x0, z0] = this.posToCell(bounds.minX, bounds.minZ)
+      const [x1, z1] = this.posToCell(bounds.maxX, bounds.maxZ)
+      if (
+        x0 <= cx + cellRadius &&
+        z0 <= cz + cellRadius &&
+        x1 >= cx - cellRadius &&
+        z1 >= cz - cellRadius
+      )
+        found.add(id)
+    }
+    if (large) return [...found]
     for (let dx = -cellRadius; dx <= cellRadius; dx++) {
       for (let dz = -cellRadius; dz <= cellRadius; dz++) {
         const cell = this.cells.get(this.cellKey(cx + dx, cz + dz))
@@ -192,6 +222,6 @@ export class SpatialGrid {
   }
 
   getItemCount(): number {
-    return this.itemCells.size
+    return this.itemBounds.size
   }
 }

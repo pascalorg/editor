@@ -1354,12 +1354,8 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
         const wall = current as WallNode
         const support = wallSupportForNodes(wall, nodes)
         const angle = Math.atan2(wall.end[1] - wall.start[1], wall.end[0] - wall.start[0])
-        steps.push(
-          affineStep(
-            [wall.start[0], support.elevation + (wall.supportOffset ?? 0), wall.start[1]],
-            [0, -angle, 0],
-          ),
-        )
+        // The resolved support already includes the wall's vertical offset.
+        steps.push(affineStep([wall.start[0], support.elevation, wall.start[1]], [0, -angle, 0]))
       } else if (current.type === 'ceiling') {
         const ceiling = current as CeilingNode
         steps.push(affineStep([0, resolveCeilingHeight(ceiling, nodes) - CEILING_DRAW_OFFSET, 0]))

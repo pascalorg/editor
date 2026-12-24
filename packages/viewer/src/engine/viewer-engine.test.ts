@@ -361,6 +361,7 @@ describe('ViewerEngine lifecycle and device failure', () => {
     })
     expect(fallback.backend).toBe('webgl')
     expect(params.map((p) => Boolean(p.forceWebGL))).toEqual([false, true])
+    expect(params.map((p) => p.reversedDepthBuffer)).toEqual([true, false])
     expect(failedDispose).toHaveBeenCalledTimes(1)
     expect(destroy).toHaveBeenCalledTimes(1)
     await fallback.dispose()

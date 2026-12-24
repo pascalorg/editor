@@ -70,8 +70,7 @@ import {
 } from '@pascal-app/viewer/ui'
 import { messageWithSlot } from '../../i18n/message-slot'
 import { addStoreyBelow, addStoreyOnTop, setGroundFloor } from '../../lib/add-storey'
-import { markLevelSwitch } from '../../lib/input-marks'
-import { deleteLevelWithFallbackSelection } from '../../lib/level-selection'
+import { deleteLevelWithFallbackSelection, navigateToLevel } from '../../lib/level-selection'
 import { unitMemberLevels, leaveUnitFocus } from '../../lib/units'
 import { useLinearDisplay } from '../../lib/use-linear-display'
 import { cn } from '../../lib/utils'
@@ -862,14 +861,7 @@ export function FloatingLevelSelector() {
                         isGround={ground?.levelId === level.id && ground.seated}
                         onRequestDelete={() => setDeletingLevel(level)}
                         onSetGround={() => handleSetGround(level.id)}
-                        onSelect={() => {
-                          if (!isSelected) markLevelSwitch(level.id)
-                          setSelection(
-                            resolvedBuildingId
-                              ? { buildingId: resolvedBuildingId, levelId: level.id }
-                              : { levelId: level.id },
-                          )
-                        }}
+                        onSelect={() => navigateToLevel(level.id, { buildingId: resolvedBuildingId })}
                       />
 
                       {showGapBelow && !draggingLevelId && (

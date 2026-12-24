@@ -475,7 +475,7 @@ export function useDaylightRooms() {
         // once and reserve the pose cost again for restoring presentation before yielding.
         if (!s.job) s.lampKey = lampGeometryKey()
         const poseStartedAt = performance.now()
-        const restore = restRoomLevels(s.live, s.bakedRoot)
+        const restore = restRoomLevels(s.live, s.bakedRoot, s.levelObjects)
         const restoreBudget = performance.now() - poseStartedAt
         let ready = false
         try {

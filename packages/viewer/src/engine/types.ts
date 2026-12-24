@@ -71,6 +71,7 @@ export type EngineRendererCreateParams = RendererBackendParameters & {
   canvas: HTMLCanvasElement
   alpha: boolean
   antialias: boolean
+  reversedDepthBuffer?: boolean
   trackTimestamp: boolean
 }
 

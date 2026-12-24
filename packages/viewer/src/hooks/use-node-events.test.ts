@@ -120,3 +120,32 @@ test('enter, move and leave on a picked placement refresh its frame without crea
     material.dispose()
   }
 })
+
+test('hidden items pass hover and clicks through to a visible opening', () => {
+  const received: string[] = []
+  const record = ({ node }: { node: { id: string } }) => {
+    received.push(node.id)
+  }
+  emitter.on('node:enter', record)
+  emitter.on('node:click', record)
+  const hit = {
+    button: 0,
+    object: new Group(),
+    point: new Vector3(),
+    stopPropagation() {},
+  } as never
+  try {
+    for (const type of ['item', 'window'] as const) {
+      const handlers = createNodeEventHandlers(
+        { id: type, type, visible: type === 'window' } as never,
+        type,
+      )
+      handlers.onPointerEnter(hit)
+      handlers.onPointerUp(hit)
+    }
+    expect(received).toEqual(['window', 'window'])
+  } finally {
+    emitter.off('node:enter', record)
+    emitter.off('node:click', record)
+  }
+})

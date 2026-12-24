@@ -519,7 +519,11 @@ const PostProcessingPasses = ({
           ? scenePass.getTexture('depth')
           : null
       setOverlaySceneDepth(overlayDepth)
-      const sampleEdgeDepth = createEdgeDepthSampler(scenePassDepth, camera)
+      const sampleEdgeDepth = createEdgeDepthSampler(
+        scenePassDepth,
+        camera,
+        (renderer as unknown as WebGPURenderer).reversedDepthBuffer,
+      )
       let scenePassNormal: any = null
       if (needsNormalMRT) {
         scenePass.setMRT(
@@ -572,6 +576,7 @@ const PostProcessingPasses = ({
       if (inkEnabled && scenePassDepth && scenePassNormal) {
         sceneColor = vec4(
           inkedEdges({
+            camera,
             sceneRgb: sceneColor.rgb,
             sampleDepth: sampleEdgeDepth,
             normalTex: scenePassNormal,

@@ -27,9 +27,17 @@ export function openingIntersectsPlan(
   return bottom < floor + FLOORPLAN_CUT_HEIGHT && bottom + opening.height > floor
 }
 
-const cache = new WeakMap<object, { version: number | undefined; levels: Map<string, AnyNode[]> }>()
+type LevelProjection = { entries: AnyNode[]; indexes: ReturnType<typeof verticalLevelIndexes> }
+const cache = new WeakMap<
+  object,
+  { version: number | undefined; levels: Map<string, LevelProjection> }
+>()
 /** Plan membership only: ownership, rooms, export and compiled storeys retain physical membership. */
 export function floorplanLevelNodes(nodes: Record<string, AnyNode>, levelId: string): AnyNode[] {
+  return projectLevel(nodes, levelId).entries
+}
+
+function projectLevel(nodes: Record<string, AnyNode>, levelId: string): LevelProjection {
   const version = nodeRecordVersion(nodes)
   let cached = cache.get(nodes)
   if (!cached || version === undefined || cached.version !== version) {
@@ -65,8 +73,9 @@ export function floorplanLevelNodes(nodes: Record<string, AnyNode>, levelId: str
   visit(levelId)
   for (const id of indexes.crossedLevels.get(levelId) ?? []) visit(id)
   for (const id of indexes.shownLevels.get(levelId) ?? []) visit(id)
-  cached.levels.set(levelId, result)
-  return result
+  const projection = { entries: result, indexes }
+  cached.levels.set(levelId, projection)
+  return projection
 }
 
 /** Supplies the active plan without replacing an opening's actual host. */
@@ -76,10 +85,43 @@ export function floorplanLevelContext(
   nodes: Record<string, AnyNode>,
   levelId: string,
 ): GeometryContext {
-  const entries = floorplanLevelNodes(nodes, levelId)
-  const indexes = verticalLevelIndexes(nodes)
+  return planContext(
+    ctx,
+    node,
+    nodes,
+    levelId,
+    node.type === 'wall' || isElementNode(node) ? projectLevel(nodes, levelId) : undefined,
+  )
+}
+
+/** Reuse membership only within one synchronous render. Detached records can change between renders. */
+export function prepareFloorplanLevel(nodes: Record<string, AnyNode>, levelId: string) {
+  const projection = projectLevel(nodes, levelId)
+  const byType = new Map<string, AnyNode[]>()
+  for (const entry of projection.entries) {
+    if (entry.type !== 'wall' && !isElementNode(entry)) continue
+    const group = byType.get(entry.type)
+    if (group) group.push(entry)
+    else byType.set(entry.type, [entry])
+  }
+  return {
+    entries: projection.entries,
+    context: (ctx: GeometryContext, node: AnyNode) =>
+      planContext(ctx, node, nodes, levelId, projection, byType.get(node.type) ?? []),
+  }
+}
+
+function planContext(
+  ctx: GeometryContext,
+  node: AnyNode,
+  nodes: Record<string, AnyNode>,
+  levelId: string,
+  projection: LevelProjection | undefined,
+  entries = projection?.entries ?? [],
+): GeometryContext {
   const filterChildren =
-    node.type === 'wall' && (indexes.members.get(node.id)?.crossed.length || node.showOnLevels)
+    node.type === 'wall' &&
+    (projection?.indexes.members.get(node.id)?.crossed.length || node.showOnLevels)
   return {
     ...ctx,
     children: filterChildren

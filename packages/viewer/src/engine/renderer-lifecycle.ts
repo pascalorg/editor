@@ -199,6 +199,9 @@ export async function acquireEngineRenderer(
         alpha,
         antialias,
         trackTimestamp,
+        // Float depth keeps millimetre-scale separation at building/site distances.
+        // The WebGL fallback cannot assume EXT_clip_control.
+        reversedDepthBuffer: !backendParameters.forceWebGL,
         ...backendParameters,
       }
       const renderer = options.createRenderer

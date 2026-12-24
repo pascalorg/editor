@@ -80,6 +80,7 @@ export function normalizeCameraPose(value: unknown): CameraPose | null {
   }
 
   return {
+    ...(candidate.immediate === true ? { immediate: true } : {}),
     ...(candidate.fov === undefined ? {} : { fov: candidate.fov }),
     position,
     projection: candidate.projection,
@@ -158,6 +159,9 @@ export function stepCameraPoseInterpolation(
   destination: CameraPose,
   deltaSeconds: number,
 ): CameraPoseInterpolationStep {
+  if (destination.immediate) {
+    return { position: [...destination.position], target: [...destination.target], settled: true }
+  }
   const finiteDelta = Number.isFinite(deltaSeconds) ? deltaSeconds : 0
   const elapsed = Math.min(Math.max(finiteDelta, 0), MAX_INTERPOLATION_DELTA_SECONDS)
   const alpha = 1 - Math.exp(-elapsed / INTERPOLATION_TIME_CONSTANT_SECONDS)

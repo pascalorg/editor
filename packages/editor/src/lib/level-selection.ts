@@ -1,6 +1,28 @@
 import type { AnyNode, AnyNodeId, BuildingNode, LevelNode } from '@pascal-app/core'
 import { findLevelAncestorId, useScene } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
+import mitt from 'mitt'
+import { markLevelSwitch } from './input-marks'
+
+const navigation = mitt<{ level: LevelNode['id'] }>()
+
+// Explicit navigation includes clicking the already-active storey. Selecting
+// a part on another storey also changes levelId, but is not navigation.
+export function navigateToLevel(
+  levelId: LevelNode['id'],
+  options: { buildingId?: BuildingNode['id'] | null; timeStamp?: number } = {},
+) {
+  const { selection, setSelection } = useViewer.getState()
+  if (selection.levelId !== levelId) markLevelSwitch(levelId, options.timeStamp)
+  const { buildingId } = options
+  setSelection(buildingId ? { buildingId, levelId } : { levelId })
+  navigation.emit('level', levelId)
+}
+
+export function onLevelNavigation(handler: (id: LevelNode['id']) => void) {
+  navigation.on('level', handler)
+  return () => navigation.off('level', handler)
+}
 
 function getAdjacentLevelIdForDeletion(levelId: AnyNodeId): LevelNode['id'] | null {
   const { nodes } = useScene.getState()

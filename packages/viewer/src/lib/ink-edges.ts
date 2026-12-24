@@ -1,4 +1,4 @@
-import type { Camera, PerspectiveCamera } from 'three'
+import type { Camera, OrthographicCamera, PerspectiveCamera } from 'three'
 import {
   abs,
   float,
@@ -17,8 +17,11 @@ import {
 import type { Node } from 'three/webgpu'
 import { unpackRGBToNormal } from './tsl-compat'
 
-export function createEdgeDepthSampler(depthTex: any, camera: Camera) {
-  if (!('isPerspectiveCamera' in camera)) return (uv: any) => depthTex.sample(uv).r
+export function createEdgeDepthSampler(depthTex: any, camera: Camera, reversedDepth: boolean) {
+  if (!('isPerspectiveCamera' in camera)) {
+    // The perspective conversion below already reads the renderer's depth convention.
+    return (uv: any) => (reversedDepth ? depthTex.sample(uv).r.oneMinus() : depthTex.sample(uv).r)
+  }
   const perspective = camera as PerspectiveCamera
   const near = uniform(perspective.near).onRenderUpdate(() => perspective.near)
   const far = uniform(perspective.far).onRenderUpdate(() => perspective.far)
@@ -49,6 +52,7 @@ export function createEdgeDepthSampler(depthTex: any, camera: Camera) {
 // only sees the rendered buffers. `intensity` scales the final mask; `inkColor`
 // should track the background luminance (dark lines on light scenes).
 export function inkedEdges({
+  camera,
   sampleDepth,
   normalTex,
   inkColor,
@@ -56,6 +60,7 @@ export function inkedEdges({
   opacity,
   sceneRgb,
 }: {
+  camera: Camera
   sampleDepth: (uv: any) => any
   normalTex: any
   inkColor: any
@@ -98,7 +103,25 @@ export function inkedEdges({
     max(float(1).sub(nC.dot(nR)), float(1).sub(nC.dot(nL))),
     max(float(1).sub(nC.dot(nU)), float(1).sub(nC.dot(nD))),
   )
-  const normalEdge = smoothstep(float(0.01), float(0.05), nDiff)
+  const crease = smoothstep(float(0.01), float(0.05), nDiff)
+  // On an orthographic plane depth is affine, even on a steep roof. Shading
+  // normals alone can put ink on every tile. Require a change of slope on
+  // either axis, above float depth rounding. Use opposed pairs separately so
+  // ridges cannot cancel out. No extra texture reads or lighting changes.
+  // Scale the 3–9 cm ramp with the clip range, including when it changes
+  // for a close inspection. Architectural silhouettes keep a full line.
+  const ortho = 'isOrthographicCamera' in camera ? (camera as OrthographicCamera) : null
+  const normalEdge = ortho
+    ? crease.mul(
+        smoothstep(
+          float(0.03),
+          float(0.09),
+          max(abs(dR.sub(dC).add(dL.sub(dC))), abs(dU.sub(dC).add(dD.sub(dC)))).mul(
+            uniform(ortho.far - ortho.near).onRenderUpdate(() => ortho.far - ortho.near),
+          ),
+        ),
+      )
+    : crease
 
   // TSL's typed overloads are finicky across versions; the runtime is proven in
   // the aesthetic sandbox, so cast at the mask/mix boundary.

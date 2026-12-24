@@ -416,10 +416,27 @@ function segmentCurveOffset(wall: WallNode, startT: number, endT: number) {
   return arc.direction * arc.radius * (1 - Math.cos(angle / 2))
 }
 
+// Surface-bound accessories and devices are siblings of their wall. Their
+// local station belongs to the binding, not to the cached level-space pose.
+function attachmentHost(node: AnyNode) {
+  return (
+    ('surfaceBinding' in node ? node.surfaceBinding?.target : undefined) ??
+    ('wallId' in node ? node.wallId : undefined)
+  )
+}
+
 /** Where a door, window or wall item sits along its wall: metres from the wall start. */
 export function wallAttachmentSpan(
   node: AnyNode,
 ): { min: number; max: number; center: number } | null {
+  if ('surfaceBinding' in node && node.surfaceBinding) {
+    const { u, wallYaw = 0 } = node.surfaceBinding
+    // A device without a declared envelope has a point support. Catalog
+    // geometry can have its long dimension along either local axis.
+    const [width, , depth] = node.type === 'item' ? getScaledDimensions(node) : ([0, 0, 0] as const)
+    const half = (Math.abs(width * Math.cos(wallYaw)) + Math.abs(depth * Math.sin(wallYaw))) / 2
+    return { min: u - half, max: u + half, center: u }
+  }
   if (node.type === 'door') {
     const door = node as DoorNode
     const size = getDoorOpeningSize(door)
@@ -464,11 +481,12 @@ function baseWallIdAttachmentsIndex(
   let entry = wallIdAttachmentsMemo.get(nodes)
   if (!entry || entry.version !== version) {
     const byWallId = new Map<string, AnyNode[]>()
-    for (const node of queryNodes(nodes, { type: ['door', 'window', 'item'] })) {
-      if ('wallId' in node && typeof node.wallId === 'string') {
-        const list = byWallId.get(node.wallId)
+    for (const node of queryNodes(nodes, {})) {
+      const hostId = attachmentHost(node)
+      if (hostId) {
+        const list = byWallId.get(hostId)
         if (list) list.push(node)
-        else byWallId.set(node.wallId, [node])
+        else byWallId.set(hostId, [node])
       }
     }
     entry = { version, byWallId }
@@ -490,11 +508,7 @@ function wallAttachments(wall: WallNode, nodes: Record<AnyNodeId, AnyNode>) {
     for (const node of rootIndex.get(wall.id) ?? []) {
       if (edits?.has(node.id)) {
         const edited = edits.get(node.id) as AnyNode | undefined
-        if (
-          edited &&
-          (edited.parentId === wall.id ||
-            ('wallId' in edited && typeof edited.wallId === 'string' && edited.wallId === wall.id))
-        ) {
+        if (edited && (edited.parentId === wall.id || attachmentHost(edited) === wall.id)) {
           ids.add(edited.id)
         }
       } else {
@@ -504,18 +518,14 @@ function wallAttachments(wall: WallNode, nodes: Record<AnyNodeId, AnyNode>) {
     if (edits) {
       for (const value of edits.values()) {
         const edited = value as AnyNode | undefined
-        if (
-          edited &&
-          (edited.parentId === wall.id ||
-            ('wallId' in edited && typeof edited.wallId === 'string' && edited.wallId === wall.id))
-        ) {
+        if (edited && (edited.parentId === wall.id || attachmentHost(edited) === wall.id)) {
           ids.add(edited.id)
         }
       }
     }
   } else {
-    for (const node of queryNodes(nodes, { type: ['door', 'window', 'item'] })) {
-      if ('wallId' in node && typeof node.wallId === 'string' && node.wallId === wall.id) {
+    for (const node of queryNodes(nodes, {})) {
+      if (attachmentHost(node) === wall.id) {
         ids.add(node.id)
       }
     }
@@ -532,10 +542,28 @@ function remapAttachment(
   node: AnyNode,
   wall: WallNode,
   nextLocalX: number,
+  source: WallNode,
+  nodes: Record<AnyNodeId, AnyNode>,
+  after: Record<AnyNodeId, AnyNode>,
 ): Partial<AnyNode> | null {
-  if (!(node.type === 'door' || node.type === 'window' || node.type === 'item')) return null
   const nextLength = wallLength(wall)
   const clampedX = Math.max(0, Math.min(nextLength, nextLocalX))
+  if ('surfaceBinding' in node && node.surfaceBinding) {
+    // Splitting over a step can elect a different supporting slab for each
+    // piece. v is measured above the host base, not the level datum.
+    const lift =
+      wallSupportForNodes(source, nodes).elevation - wallSupportForNodes(wall, after).elevation
+    return {
+      surfaceBinding: {
+        ...node.surfaceBinding,
+        target: wall.id,
+        u: clampedX,
+        v: node.surfaceBinding.v + lift,
+      },
+      ...(node.parentId === node.surfaceBinding.target ? { parentId: wall.id } : {}),
+    } as Partial<AnyNode>
+  }
+  if (!(node.type === 'door' || node.type === 'window' || node.type === 'item')) return null
   return {
     parentId: wall.id,
     wallId: wall.id,
@@ -610,6 +638,8 @@ export function splitWall(
 
   const totalLength = wallLength(wall)
   const parsedSegments = segments.map((segment) => WallSchema.parse(segment))
+  const placedSegments = parsedSegments.map((segment) => ({ ...segment, parentId: wall.parentId }))
+  let after: Record<AnyNodeId, AnyNode> | undefined
   const segmentChildren = parsedSegments.map(() => [] as WallNode['children'])
   const updates: WallTopologyChanges['update'] = []
   for (const attachment of wallAttachments(wall, nodes)) {
@@ -617,17 +647,31 @@ export function splitWall(
     if (!span) return null
     const segmentIndex = parameters.slice(0, -1).findIndex((startT, index) => {
       const endT = parameters[index + 1]!
-      return span.min >= totalLength * startT - 1e-4 && span.max <= totalLength * endT + 1e-4
+      // Test new seams. A bound cabinet can already overhang an outside end
+      // slightly; don't invalidate a cut on the other side of it.
+      const mounted = 'surfaceBinding' in attachment && attachment.surfaceBinding
+      const min = mounted && startT === 0 ? span.center : span.min
+      const max = mounted && endT === 1 ? span.center : span.max
+      return min >= totalLength * startT - 1e-4 && max <= totalLength * endT + 1e-4
     })
     if (segmentIndex < 0) return null
-    const segment = parsedSegments[segmentIndex]!
+    const segment = placedSegments[segmentIndex]!
+    if (!after && 'surfaceBinding' in attachment && attachment.surfaceBinding) {
+      after = editRecord(nodes) as Record<AnyNodeId, AnyNode>
+      delete after[wall.id]
+      for (const placed of placedSegments) after[placed.id] = placed
+    }
     const update = remapAttachment(
       attachment,
       segment,
       span.center - totalLength * parameters[segmentIndex]!,
+      wall,
+      nodes,
+      after ?? nodes,
     )
     if (!update) return null
-    segmentChildren[segmentIndex]!.push(attachment.id as WallNode['children'][number])
+    if (update.parentId === segment.id)
+      segmentChildren[segmentIndex]!.push(attachment.id as WallNode['children'][number])
     updates.push({ id: attachment.id, data: update })
   }
 
@@ -1025,6 +1069,8 @@ function planWallEndJoin(
   const nextLength = wallLength(nextWall)
   const adjusted = editRecord(nodes) as Record<AnyNodeId, AnyNode>
   const attachmentUpdates: WallTopologyChanges['update'] = []
+  adjusted[wall.id] = nextWall
+  if (nextTarget) adjusted[target.id] = nextTarget
   const remapAttachments = (before: WallNode, after: WallNode) => {
     const length = wallLength(after)
     const dx = (after.end[0] - after.start[0]) / length
@@ -1046,7 +1092,7 @@ function planWallEndJoin(
         center + (span.max - span.center) > length + 1e-4
       )
         return false
-      const data = remapAttachment(attachment, after, center)!
+      const data = remapAttachment(attachment, after, center, before, nodes, adjusted)!
       adjusted[attachment.id] = { ...attachment, ...data } as AnyNode
       attachmentUpdates.push({ id: attachment.id, data })
     }
@@ -1054,7 +1100,6 @@ function planWallEndJoin(
   }
   if (!remapAttachments(wall, nextWall) || (nextTarget && !remapAttachments(target, nextTarget)))
     return { ok: false, reason: 'attachment-outside-wall' }
-  if (nextTarget) adjusted[target.id] = nextTarget
   delete adjusted[wall.id]
   let insertion: WallInsertionResult
   if (isCurvedWall(wall)) {
@@ -1121,7 +1166,7 @@ function planWallEndJoin(
     )
     if (!split) return { ok: false, reason: 'attachment-straddles-junction' }
     replacements = split.create.map((segment) => ({ ...segment, parentId: wall.parentId }))
-    updates = split.update
+    updates = [...attachmentUpdates, ...split.update]
   }
   const zoneUpdates: WallTopologyChanges['update'] =
     replacements.length > 1

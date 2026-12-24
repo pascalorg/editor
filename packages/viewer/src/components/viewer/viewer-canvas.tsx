@@ -27,6 +27,7 @@ import { type EngineBackend, type EngineRenderMode, ViewerEngine } from '../../e
 import { PERF_OVERLAY_ENABLED } from '../../lib/gpu-perf'
 import type { ViewportTelemetryCollector } from '../../lib/viewport-telemetry'
 import useViewer from '../../store/use-viewer'
+import { inspectionDpr } from './inspection-resolution'
 import {
   ViewerDomOverlayContext,
   ViewerDomOverlayStore,
@@ -49,6 +50,7 @@ export type ViewerCanvasProps = {
   /** `webgl` for an immersive session, which needs WebXR. */
   backend: 'auto' | 'webgl'
   maxDpr: number
+  sharpen?: boolean
   shadows: { type: ShadowMapType; enabled: boolean }
   renderMode: EngineRenderMode
   maxFps: number
@@ -150,7 +152,8 @@ function ViewerCanvasHost({
   children,
   events,
   externalLoop,
-  maxDpr,
+  maxDpr: tierDpr,
+  sharpen,
   maxFps,
   onFrameError,
   onRendererFailed,
@@ -169,6 +172,7 @@ function ViewerCanvasHost({
   const canvasElement = useRef<HTMLCanvasElement | null>(null)
   const [container, setContainer] = useState<HTMLDivElement | null>(null)
   const size = useCanvasSize(container)
+  const maxDpr = sharpen ? inspectionDpr(tierDpr, size.width, size.height) : tierDpr
 
   const engineRef = useRef<ViewerEngine | null>(null)
   const rootRef = useRef<ReconcilerRoot<HTMLCanvasElement> | null>(null)

@@ -27,6 +27,7 @@ import {
 } from '../roof/wall-catch'
 import { createFloorplanCursorResolver } from '../shared/floorplan-cursor'
 import { rotateAffordanceDelta } from '../shared/rotate-affordance'
+import { roofResizeMinimum } from './resize-limits'
 
 const MIN_ROOF_DIM = MIN_ROOF_SEGMENT_DIMENSION
 
@@ -166,7 +167,7 @@ export const roofSegmentResizeAffordance: FloorplanAffordance<RoofSegmentNode> =
           snappedValue =
             catchRoofSideOnWalls({ line, axis, side, value: rawValue, walls }) ?? snappedValue
         }
-        const newValue = Math.max(MIN_ROOF_DIM, snappedValue)
+        const newValue = Math.max(roofResizeMinimum(node), snappedValue)
         lastValue = newValue
         useLiveNodeOverrides.getState().set(segmentId, resized(newValue))
         useScene.getState().markDirty(segmentId)

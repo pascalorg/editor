@@ -1625,3 +1625,63 @@ test('a settled frame cancels the outstanding wake instead of just forgetting it
   await Bun.sleep(220)
   expect(wakes).toBe(0)
 })
+
+test('exact layers keep a shared batch, filter per source and restore without rebuilding', () => {
+  const { root, meshes } = setup()
+  const visible = (batch: BatchedMesh) => meshes.map((_, i) => batch.getVisibleAt(i))
+  try {
+    viewerExports.applyIsolation(['ceiling_0', 'ceiling_2'], true)
+    settle()
+    viewerExports.refreshIsolation(root)()
+    expect(batches(root)).toHaveLength(1)
+    const batch = batches(root)[0]!
+    expect(batch.layers.isEnabled(SCENE_LAYER)).toBe(true)
+    expect(visible(batch)).toEqual([true, false, true, false])
+    expect(meshes[1]!.layers.isEnabled(viewerExports.BATCHED_LAYER)).toBe(false)
+    expect(meshes[0]!.layers.isEnabled(viewerExports.BATCHED_LAYER)).toBe(true)
+    const restore = viewerExports.temporarilyShowPresentation(root)
+    expect(visible(batch)).toEqual([true, true, true, true])
+    restore()
+    expect(visible(batch)).toEqual([true, false, true, false])
+    viewerExports.applyIsolation(['ceiling_1'], true)
+    frame()
+    expect(visible(batch)).toEqual([false, true, false, false])
+    viewerExports.clearIsolation()
+    expect(visible(batch)).toEqual([true, true, true, true])
+    expect(batches(root)[0]).toBe(batch)
+    viewerExports.applyIsolation(['ceiling_0'], true, ['ceiling_1'])
+    frame()
+    expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
+    expect(meshes[1]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
+    expect(batches(root)).toHaveLength(0)
+  } finally {
+    viewerExports.clearIsolation()
+  }
+})
+
+test('growth, X-ray and delayed releases preserve the isolated source mask', () => {
+  const { root, meshes } = setup('ceiling', 12)
+  const store = new NodeBatchStore(() => root)
+  stores.push(store)
+  const initial = meshes.map((_, i) => candidate(`ceiling_${i}`))
+  try {
+    store.join(initial.slice(0, 2), 1)
+    viewerExports.applyIsolation(['ceiling_0', 'ceiling_9'], true)
+    store.setVisibility((id) => id !== 'ceiling_0')
+    store.join(initial.slice(2), 1)
+    const batch = batches(root)[0]!
+    expect(store.stats().overflowRebuilds).toBe(1)
+    const shown = () => meshes.flatMap((_, i) => (batch.getVisibleAt(i) ? [i] : []))
+    expect(shown()).toEqual([9])
+    store.setVisibility(null)
+    expect(shown()).toEqual([0, 9])
+    store.release('ceiling_9')
+    viewerExports.applyIsolation(['ceiling_1', 'ceiling_9'], true)
+    expect(shown()).toEqual([1])
+    viewerExports.clearIsolation()
+    expect(shown()).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11])
+    store.flushReleases()
+  } finally {
+    viewerExports.clearIsolation()
+  }
+})

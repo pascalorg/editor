@@ -55,7 +55,15 @@ export function sceneLoadStages(snapshot: SceneSnapshot, activeLevel?: string): 
     if (node.type === 'element-type') for (const part of node.parts ?? []) include(part.typeId)
   }
   for (const id of visible) addDependencies(nodes[id]!)
-  if (visible.size === Object.keys(nodes).length) return [snapshot]
+  const total = Object.keys(nodes).length
+  // Each publication rebuilds the document indexes and mounts its renderers.
+  // Avoid doing most of that work twice for a large floor plus a modest
+  // remainder (typically a roof). Keep the preview for large later floors.
+  if (
+    visible.size === total ||
+    (visible.size >= 2000 && visible.size >= total * 0.65 && total - visible.size <= 2500)
+  )
+    return [snapshot]
   const first: SceneSnapshot = { ...snapshot, nodes: {}, collections: {} }
   for (const id of visible) {
     const node = nodes[id]!

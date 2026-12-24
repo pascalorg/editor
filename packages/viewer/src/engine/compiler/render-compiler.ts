@@ -25,6 +25,7 @@ import { acceleratedRaycast, MeshBVH } from 'three-mesh-bvh'
 import { markHighlight, tintEmissive } from '../../lib/editor-highlight'
 import { BATCHED_LAYER, SCENE_LAYER } from '../../lib/layers'
 import { materialCastsShadow, opaqueShadowState } from '../../lib/material-shadow'
+import { bindSurfaceDepth, surfaceHitOrder } from '../../lib/surface-depth'
 import { yieldTask } from '../../lib/yield-task'
 import { CompilerIdentityTable } from './identity'
 import { type MergedRange, mergePage } from './merged-page'
@@ -54,6 +55,7 @@ const local = new Matrix4()
 type Shape = { geometry: BufferGeometry; users: number; bvh: boolean }
 type Cell = { group: Group; bounds: Box3; pages: Set<number> }
 type Page = {
+  splitCount: number
   ranges?: Map<string, MergedRange>
   id: number
   bucket: string
@@ -116,6 +118,7 @@ export class RenderCompiler {
   private readonly nodeVisibility = new Map<string, { visible?: boolean; mask?: number }>()
   private readonly storeyVisibility = new Map<string, { visible?: boolean; mask?: number }>()
   private readonly shadowMaterials = new Map<string, string | null>()
+  private readonly inspectionMaterials = new Map<string, Material>()
   private readonly overrides = new Map<string, Material>()
   private readonly tints = new Map<string, { color: number; amount: number }>()
   private readonly tintMaterials = new WeakMap<Material, Map<string, Material>>()
@@ -161,7 +164,7 @@ export class RenderCompiler {
   private readonly buckets = new Map<string, Set<number>>()
   private readonly previewMeshes = new Map<
     string,
-    { mesh: InstancedMesh; pageId: number; indices?: Uint16Array | Uint32Array; start?: number }
+    { mesh?: InstancedMesh; indices?: Uint16Array | Uint32Array; start?: number }
   >()
   private readonly previews = new Map<string, Matrix4>()
   private readonly pickingSuppressions = new Map<string, number>()
@@ -174,6 +177,9 @@ export class RenderCompiler {
   }
 
   constructor(readonly root: Group) {
+    // The shared pick target must remain reachable while individual slots
+    // change layers. Compiled page meshes do not raycast independently.
+    root.userData.compilerRoot = true
     root.raycast = (raycaster, hits) => {
       hits.push(...this.pick(raycaster))
       return false
@@ -298,6 +304,7 @@ export class RenderCompiler {
       (separate(first)
         ? new Mesh(this.shape(first).geometry, first.material)
         : new BatchedMesh(Math.max(1, entries.size), vertices, indices, first.material))
+    bindSurfaceDepth(mesh, first.material)
     mesh.name = 'compiled-page'
     mesh.castShadow = (first.part.castShadow ?? false) && materialCastsShadow(first.material)
     mesh.receiveShadow = first.part.receiveShadow ?? false
@@ -319,7 +326,7 @@ export class RenderCompiler {
     try {
       for (const entry of entries.values()) {
         let instance = merged ? mergedInstance++ : 0
-        const matrix = this.previews.get(entry.key) ?? entry.matrix
+        const matrix = this.displayPose(entry)
         if (mesh instanceof BatchedMesh) {
           let geometryId = geometries.get(entry.geometryHash)
           if (geometryId === undefined) {
@@ -356,6 +363,7 @@ export class RenderCompiler {
       entries,
       mesh,
       bounds: pageBounds,
+      splitCount: 0,
       ranges: merged?.ranges,
     }
   }
@@ -738,6 +746,50 @@ export class RenderCompiler {
     return after === before.size
   }
 
+  private lifts?: ReadonlyMap<string, number>
+  private displayPose(entry: CompilerPrimitive): Matrix4 {
+    const base = this.previews.get(entry.key) ?? entry.matrix
+    const dy = this.lifts?.get(entry.nodeId)
+    if (!dy) return base
+    const pose = base.clone()
+    pose.elements[13] += dy
+    return pose
+  }
+
+  /** View-only separation composes with ongoing edits. Published parts, outlines
+   * and the picking BVH must all see the same pose, including late arrivals. */
+  setPresentationLifts(next?: ReadonlyMap<string, number>) {
+    const before = this.lifts
+    this.lifts = next
+    const pages = new Set<Page>()
+    for (const id of new Set([...(before?.keys() ?? []), ...(next?.keys() ?? [])])) {
+      if (before?.get(id) === next?.get(id)) continue
+      const keys = this.identity.nodes.get(id)
+      if (!keys) continue
+      this.syncStandIn(id, false)
+      for (const key of keys) {
+        this.refreshSlot(key, true)
+        pages.add(this.pages.get(this.identity.slots.get(key)!.pageId)!)
+      }
+    }
+    const cells = new Set<Cell>()
+    for (const page of pages) {
+      page.bounds.makeEmpty()
+      for (const entry of page.entries.values())
+        page.bounds.union(bounds(entry.part, this.displayPose(entry)))
+      if (page.mesh instanceof BatchedMesh) {
+        page.bounds.getBoundingSphere(page.mesh.boundingSphere!)
+        page.mesh.boundingSphere!.center.sub(page.cell.group.position)
+      }
+      cells.add(page.cell)
+    }
+    for (const cell of cells) {
+      cell.bounds.makeEmpty()
+      for (const id of cell.pages) cell.bounds.union(this.pages.get(id)!.bounds)
+    }
+    if (pages.size) this.onShadowsChanged?.()
+  }
+
   /** Transient poses change only matrix textures. Page membership stays fixed until commit. */
   preview(key: string, matrix: Matrix4 | null): void {
     const slot = this.identity.slots.get(key)
@@ -755,11 +807,21 @@ export class RenderCompiler {
       const page = this.pages.get(slot.pageId)!
       page.bounds.makeEmpty()
       for (const entry of page.entries.values())
-        page.bounds.union(bounds(entry.part, this.previews.get(entry.key) ?? entry.matrix))
+        page.bounds.union(bounds(entry.part, this.displayPose(entry)))
       page.cell.bounds.makeEmpty()
       for (const id of page.cell.pages) page.cell.bounds.union(this.pages.get(id)!.bounds)
     }
     this.stats.matrixWrites++
+  }
+
+  // Presentation is independent of paint, tint and authoring previews. Keep the
+  // override for late parts of this node, without constructing a mesh per pick.
+  setInspectionMaterial(nodeId: string, material: Material | null) {
+    if ((this.inspectionMaterials.get(nodeId) ?? null) === material) return
+    if (material) this.inspectionMaterials.set(nodeId, material)
+    else this.inspectionMaterials.delete(nodeId)
+    for (const key of this.identity.nodes.get(nodeId) ?? []) this.refreshSlot(key)
+    this.onShadowsChanged?.()
   }
 
   /** Material assignment on a proxy is the existing paint/tint seam. */
@@ -869,18 +931,19 @@ export class RenderCompiler {
     return node & storey
   }
 
-  private refreshSlot(key: string): void {
+  private refreshSlot(key: string, deferBounds = false): void {
     const slot = this.identity.slots.get(key)
     if (!slot) return
     const { primitive: entry } = slot
     const page = this.pages.get(slot.pageId)!
-    const pose = this.previews.get(key) ?? entry.matrix
-    const material = this.resolveSlotMaterial(key, entry.material)
+    const pose = this.displayPose(entry)
+    const material =
+      this.inspectionMaterials.get(entry.nodeId) ?? this.resolveSlotMaterial(key, entry.material)
     const mask = this.mask(entry)
     const visible =
       entry.part.visible !== false && this.nodeVisibility.get(entry.nodeId)?.visible !== false
     const split = !!(
-      (page.ranges && this.previews.has(key)) ||
+      (page.ranges && (this.previews.has(key) || this.lifts?.has(entry.nodeId))) ||
       material !== entry.material ||
       mask !== page.mesh.layers.mask ||
       !visible
@@ -894,10 +957,30 @@ export class RenderCompiler {
         index.needsUpdate = true
       }
       this.removePreviewMesh(key)
+      page.splitCount--
       preview = undefined
     }
-    if (split) {
-      if (!preview) {
+    // A slot can leave its shared page without needing a replacement draw.
+    // Keep just the index range for hidden geometry, including while painted.
+    if (split && !preview) {
+      preview = {}
+      if (page.ranges) {
+        const range = page.ranges.get(key)!
+        const index = page.mesh.geometry.index!
+        preview.indices = index.array.slice(range.start, range.start + range.count) as
+          | Uint16Array
+          | Uint32Array
+        preview.start = range.start
+        index.array.fill(0, range.start, range.start + range.count)
+        index.addUpdateRange(range.start, range.count)
+        index.needsUpdate = true
+      }
+      this.previewMeshes.set(key, preview)
+      page.splitCount++
+    }
+    page.mesh.visible = page.splitCount < page.entries.size
+    if (preview && visible && mask !== 0) {
+      if (!preview.mesh) {
         const mesh = new InstancedMesh(this.shape(entry).geometry, material, 1)
         mesh.frustumCulled = true
         mesh.raycast = () => {}
@@ -908,22 +991,9 @@ export class RenderCompiler {
           pascalExport: 'strip',
         }
         page.cell.group.add(mesh)
-        preview = { mesh, pageId: page.id }
-        if (page.ranges) {
-          const range = page.ranges.get(key)!
-          const index = page.mesh.geometry.index!
-          preview.indices = index.array.slice(range.start, range.start + range.count) as
-            | Uint16Array
-            | Uint32Array
-          preview.start = range.start
-          index.array.fill(0, range.start, range.start + range.count)
-          index.addUpdateRange(range.start, range.count)
-          index.needsUpdate = true
-        }
-        this.previewMeshes.set(key, preview)
+        preview.mesh = mesh
       }
       preview.mesh.material = material
-      preview.mesh.visible = visible
       preview.mesh.layers.mask = mask
       preview.mesh.castShadow = (entry.part.castShadow ?? false) && materialCastsShadow(material)
       // Slot edits report shadow changes explicitly, including changes between two overrides.
@@ -932,6 +1002,10 @@ export class RenderCompiler {
       preview.mesh.setMatrixAt(0, this.cellMatrix(page.cell, pose))
       preview.mesh.instanceMatrix.needsUpdate = true
       preview.mesh.computeBoundingSphere()
+    } else if (preview?.mesh) {
+      preview.mesh.removeFromParent()
+      preview.mesh.dispose()
+      delete preview.mesh
     }
     if (page.mesh instanceof BatchedMesh) {
       page.mesh.setMatrixAt(slot.instanceId, this.cellMatrix(page.cell, pose))
@@ -939,13 +1013,15 @@ export class RenderCompiler {
     } else if (!page.ranges) {
       page.mesh.matrix.copy(this.cellMatrix(page.cell, pose))
       page.mesh.matrixWorldNeedsUpdate = true
-      page.mesh.visible = !split && visible
     }
-    page.bounds.union(bounds(entry.part, pose))
-    page.cell.bounds.union(page.bounds)
-    if (page.mesh instanceof BatchedMesh) {
-      page.bounds.getBoundingSphere(page.mesh.boundingSphere!)
-      page.mesh.boundingSphere!.center.sub(page.cell.group.position)
+    // A bulk lift recomputes each affected page and cell once.
+    if (!deferBounds) {
+      page.bounds.union(bounds(entry.part, pose))
+      page.cell.bounds.union(page.bounds)
+      if (page.mesh instanceof BatchedMesh) {
+        page.bounds.getBoundingSphere(page.mesh.boundingSphere!)
+        page.mesh.boundingSphere!.center.sub(page.cell.group.position)
+      }
     }
     if (slot.proxy) this.proxy(slot)
   }
@@ -994,9 +1070,9 @@ export class RenderCompiler {
     }
     standIn.userData.storeyId = baseStoreyId
     const frame = slot.primitive.frame ?? slot.primitive.matrix
-    const delta = this.previews.get(slot.primitive.key)
+    const delta = this.displayPose(slot.primitive)
     standIn.matrix.copy(frame)
-    if (delta)
+    if (delta !== slot.primitive.matrix)
       standIn.matrix.premultiply(delta.clone().multiply(slot.primitive.matrix.clone().invert()))
     const storey = this.storeys.get(baseStoreyId)
     if (storey) standIn.matrix.premultiply(storey.matrix)
@@ -1065,7 +1141,7 @@ export class RenderCompiler {
     for (const key of this.identity.nodes.get(nodeId) ?? []) {
       const primitive = this.identity.slots.get(key)?.primitive
       if (!primitive) continue
-      const matrix = (this.previews.get(key) ?? primitive.matrix).clone()
+      const matrix = this.displayPose(primitive).clone()
       const storey = this.storeys.get(primitive.storeyId)
       if (storey) {
         storey.updateWorldMatrix(false, false, true)
@@ -1142,10 +1218,7 @@ export class RenderCompiler {
     const group = this.pages.get(slot.pageId)!.cell.group
     this.root.updateWorldMatrix(true, false, true)
     group.parent!.updateWorldMatrix(false, false, true)
-    proxy.matrixWorld.multiplyMatrices(
-      group.parent!.matrixWorld,
-      this.previews.get(primitive.key) ?? primitive.matrix,
-    )
+    proxy.matrixWorld.multiplyMatrices(group.parent!.matrixWorld, this.displayPose(primitive))
     const standIn = this.standIns.get(primitive.nodeId)
     if (standIn) {
       // Force this frozen frame from the current root, without its materializing override.
@@ -1223,9 +1296,7 @@ export class RenderCompiler {
             this.pickingSuppressions.has(entry.nodeId)
           )
             continue
-          local
-            .copy(this.previews.get(key) ?? entry.matrix)
-            .premultiply(cell.group.parent!.matrixWorld)
+          local.copy(this.displayPose(entry)).premultiply(cell.group.parent!.matrixWorld)
           if (!raycaster.ray.intersectsBox(bounds(entry.part, local))) continue
           const shape = this.shape(entry)
           if (!shape.bvh) {
@@ -1237,14 +1308,14 @@ export class RenderCompiler {
         }
       }
     }
-    return hits.sort((a, b) => a.distance - b.distance)
+    return hits.sort(surfaceHitOrder)
   }
 
   private removePreviewMesh(key: string): void {
     const preview = this.previewMeshes.get(key)
     if (!preview) return
-    preview.mesh.removeFromParent()
-    preview.mesh.dispose()
+    preview.mesh?.removeFromParent()
+    preview.mesh?.dispose()
     this.previewMeshes.delete(key)
   }
 
@@ -1268,6 +1339,7 @@ export class RenderCompiler {
     this.nodeStoreys.clear()
     this.nodeVisibility.clear()
     this.storeyVisibility.clear()
+    this.inspectionMaterials.clear()
     this.overrides.clear()
     this.tints.clear()
     this.shadowMaterials.clear()

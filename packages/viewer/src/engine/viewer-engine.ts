@@ -37,6 +37,7 @@ import {
   suspendShadowPendingWork,
 } from '../lib/shadow-cache'
 import type { SnapshotCaptureResult } from '../lib/snapshot-pipeline'
+import { surfaceHitOrder } from '../lib/surface-depth'
 import {
   registerViewportTelemetryCollector,
   type ViewportCameraPose,
@@ -491,7 +492,7 @@ export class ViewerEngine implements ViewerEngineContract {
     const intersections = [
       ...this.compiler.pick(this.raycaster),
       ...this.raycaster.intersectObject(this.islandRoot, true),
-    ].sort((a, b) => a.distance - b.distance)
+    ].sort(surfaceHitOrder)
     const hits: PickHit[] = []
     for (let i = 0; i < intersections.length; i++) {
       const hit = intersections[i]!

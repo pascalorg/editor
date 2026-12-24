@@ -11,6 +11,7 @@ import {
   useScene,
 } from '@pascal-app/core'
 import {
+  canFilterIsolationBatches,
   getLegacyIntentFollowerPreviewIds,
   getUnhighlightedMaterial,
   heldReasons,
@@ -82,14 +83,16 @@ const hiddenMeshesByNode = new Map<string, Mesh[]>()
  */
 function isMeshOnSceneLayer(mesh: Mesh, ignoreBatchedHold: boolean): boolean {
   if (mesh.layers.isEnabled(SCENE_LAYER)) return true
-  if (!ignoreBatchedHold) return false
   const reasons = heldReasons(mesh)
-  return (
-    reasons !== undefined &&
-    reasons.size === 1 &&
-    reasons.has('batched') &&
-    (modelLayerMask(mesh) & (1 << SCENE_LAYER)) !== 0
-  )
+  if (!reasons?.size || !(modelLayerMask(mesh) & (1 << SCENE_LAYER))) return false
+  // A layer switch can reveal any part of an already packed node. Collect
+  // the entire source even when some instances are currently masked out.
+  for (const reason of reasons) {
+    if (reason === 'batched' && ignoreBatchedHold) continue
+    if (reason === 'isolated' && canFilterIsolationBatches()) continue
+    return false
+  }
+  return true
 }
 
 function collectMeshes(

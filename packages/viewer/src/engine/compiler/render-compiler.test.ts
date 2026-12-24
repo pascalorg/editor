@@ -1224,3 +1224,126 @@ test('solo slices retain hidden storey visibility and picking after stacked prun
   expect(c.pick(ray).length).toBeGreaterThan(0)
   c.clear()
 })
+
+test('assembly lifts follow compiled picks, late publication, edits and restore without a rebuild', () => {
+  const c = compiler()
+  const ray = new Raycaster(new Vector3(0, 5, 5), new Vector3(0, 0, -1))
+  c.setPresentationLifts(new Map([['element_table', 5]]))
+  c.apply({ revision, upsert: [entry(0), entry(1)] })
+  const page = [...c.pages.values()][0]!.mesh
+  expect(c.pick(ray)[0]?.object.userData.subId).toBe(entry(0).address)
+  c.preview(entry(0).key, new Matrix4().makeTranslation(0, 2, 0))
+  expect(c.pick(ray)).toHaveLength(0)
+  ray.ray.origin.y = 7
+  expect(c.pick(ray)[0]?.object.userData.subId).toBe(entry(0).address)
+  c.setPresentationLifts()
+  ray.ray.origin.y = 2
+  expect(c.pick(ray)[0]?.object.userData.subId).toBe(entry(0).address)
+  c.preview(entry(0).key, null)
+  ray.ray.origin.y = 0
+  expect(c.pick(ray)[0]?.object.userData.subId).toBe(entry(0).address)
+  expect([...c.pages.values()][0]!.mesh).toBe(page)
+  c.clear()
+})
+
+test('isolation and X-ray leave compiled geometry lazy and preserve paint through repeated draws', async () => {
+  const { applyIsolation, clearIsolation, refreshIsolation, isInspectionContext } = await import(
+    '../../lib/isolation'
+  )
+  const c = compiler()
+  const scene = new Scene()
+  const paint = new MeshStandardMaterial()
+  try {
+    c.apply({ revision, upsert: [entry(0), entry(1)] })
+    scene.add(c.root)
+    const frame = c.standIns.get('element_table')!
+    c.setOverride('element_table', paint)
+    applyIsolation(['wall_other'], true, ['element_table'])
+    refreshIsolation(scene)()
+    expect(frame.children).toHaveLength(0)
+    const slot = c.identity.slots.get(entry(0).key)!
+    const proxy = c.proxy(slot)
+    expect(isInspectionContext(proxy)).toBe(true)
+    const setter = spyOn(c as any, 'setSlotOverride')
+    for (let i = 0; i < 5; i++) refreshIsolation(scene)()
+    expect(setter).not.toHaveBeenCalled()
+    setter.mockRestore()
+    const shown: unknown[] = []
+    c.root.traverse((o) => {
+      if (o instanceof Mesh && o.visible && o.userData.compilerPage) shown.push(o.material)
+    })
+    expect(shown.some((m) => m instanceof Object && 'opacity' in m && m.opacity === 0.115)).toBe(
+      true,
+    )
+    clearIsolation()
+    expect(isInspectionContext(proxy)).toBe(false)
+    expect(proxy.material).toBe(paint)
+  } finally {
+    clearIsolation()
+    c.clear()
+    paint.dispose()
+  }
+})
+
+test('the scene raycaster reaches the compiled selection under exact layer isolation', async () => {
+  const { applyIsolation, clearIsolation, refreshIsolation } = await import('../../lib/isolation')
+  const c = compiler(),
+    scene = new Scene()
+  try {
+    c.apply({ revision, upsert: [entry(0), { ...entry(1), nodeId: 'element_other' }] })
+    scene.add(c.root)
+    const ray = new Raycaster(new Vector3(0, 0, 5), new Vector3(0, 0, -1))
+    expect(ray.intersectObject(scene)[0]?.object.userData.nodeId).toBe('element_table')
+    applyIsolation(['element_table'], true)
+    refreshIsolation(scene)()
+    expect(ray.intersectObject(scene)[0]?.object.userData.nodeId).toBe('element_table')
+    applyIsolation(['element_other'], true)
+    refreshIsolation(scene)()
+    expect(ray.intersectObject(scene)).toHaveLength(0)
+  } finally {
+    clearIsolation()
+    c.clear()
+  }
+})
+
+for (const mode of ['merged', 'batched', 'separate'] as const) {
+  test(`${mode} isolation drops hidden draw objects and restores geometry and paint`, () => {
+    const c = compiler()
+    const first = { ...entry(0), animated: mode === 'separate' }
+    const second = {
+      ...entry(1),
+      nodeId: 'element_peer',
+      geometryHash: mode === 'merged' ? 'other' : 'box',
+    }
+    const paint = material.clone()
+    try {
+      c.apply({ revision, upsert: [first, second] })
+      const page = c.pages.get(c.identity.slots.get(first.key)!.pageId)!
+      const original = page.mesh.geometry.index?.array.slice()
+      const extra = () => page.cell.group.children.filter((o) => o.userData.compilerPage && !o.name)
+      expect(!!page.ranges).toBe(mode === 'merged')
+      expect(page.mesh instanceof BatchedMesh).toBe(mode === 'batched')
+      c.setVisibility('node', first.nodeId, { mask: 0 })
+      expect(extra()).toHaveLength(0)
+      expect(page.mesh.visible).toBe(mode !== 'separate')
+      c.setVisibility('node', second.nodeId, { visible: false })
+      expect(page.mesh.visible).toBe(false)
+      c.setOverride(first.key, paint)
+      expect(extra()).toHaveLength(0)
+      c.setVisibility('node', first.nodeId, { mask: 1 })
+      expect(extra()).toHaveLength(1)
+      expect((extra()[0] as Mesh).material).toBe(paint)
+      c.setVisibility('node', first.nodeId, { mask: 0 })
+      expect(extra()).toHaveLength(0)
+      c.setOverride(first.key, null)
+      c.setVisibility('node', second.nodeId, { visible: true })
+      c.setVisibility('node', first.nodeId, { mask: 1 })
+      expect(page.mesh.visible).toBe(true)
+      expect(page.mesh.geometry.index?.array).toEqual(original)
+      expect(extra()).toHaveLength(0)
+    } finally {
+      c.clear()
+      paint.dispose()
+    }
+  })
+}

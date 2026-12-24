@@ -71,7 +71,7 @@ export function canCompileNode(node: AnyNode, engine?: ViewerEngine): boolean {
   const parent = node.parentId ? useScene.document.get(node.parentId as AnyNodeId) : undefined
   if (parent && parent.type !== 'level') return false
   // Floor lifts are not yet compiler dependencies. Keep the existing floor owner in charge.
-  if (useScene.document.byKind('slab').length) return false
+  if (useScene.document.hasKind('slab')) return false
   return true
 }
 
@@ -326,17 +326,18 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
                   const { root, release } = loaded
                   assets.get(current.id)?.release()
                   try {
+                    const world = compiledAssetMatrix(current, context(current))
                     assets.set(current.id, {
                       node: current,
                       release,
                       version,
-                      world: compiledAssetMatrix(current, context(current)),
+                      world,
                       materials: document.view().materials,
                       primitives: compileAssetPrimitives(
                         root,
                         current,
                         findLevelAncestorId(current.id, document.view().nodes) ?? '',
-                        compiledAssetMatrix(current, context(current)),
+                        world,
                       ),
                     })
                   } catch (error) {
@@ -582,16 +583,18 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
             assets.delete(id)
           }
         }
-        const scene = useScene.getState()
-        for (const id of scene.dirtyNodes) {
-          const node = document.get(id)
-          if (
-            node &&
-            (ownsCompiledNode(node, engine) || engine.compiler.emptyNodes.has(id)) &&
-            engine.documentCompiler?.pendingCount === 0 &&
-            (!nodeRegistry.get(node.type)?.compiledAsset || assets.has(id))
-          )
-            scene.clearDirty(id)
+        // Intermediate publications cannot clear any dirty nodes.
+        if (engine.documentCompiler?.pendingCount === 0) {
+          const scene = useScene.getState()
+          for (const id of scene.dirtyNodes) {
+            const node = document.get(id)
+            if (
+              node &&
+              (ownsCompiledNode(node, engine) || engine.compiler.emptyNodes.has(id)) &&
+              (!nodeRegistry.get(node.type)?.compiledAsset || assets.has(id))
+            )
+              scene.clearDirty(id)
+          }
         }
         // A publication that moved parts between pages without changing any shadow (a paint)
         // keeps the cached maps.
@@ -705,7 +708,7 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
         syncFrames()
       },
     })
-    let hasFloorLifts = document.byKind('slab').length > 0
+    let hasFloorLifts = document.hasKind('slab')
     const eligibility = document.subscribe((commit) => {
       for (const id of commit.changedIds)
         if (!document.get(id)) {
@@ -719,7 +722,7 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
         commit.patch.nodeDeletes.length ||
         commit.kind === 'load'
       ) {
-        const next = document.byKind('slab').length > 0
+        const next = document.hasKind('slab')
         if (next !== hasFloorLifts) engine.documentCompiler?.invalidateAll()
         hasFloorLifts = next
       }

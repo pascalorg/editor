@@ -87,6 +87,9 @@ export function honestNodePatch(
   for (const [key, value] of Object.entries(data))
     sent[key] = value === null || (isPreset(key) && value === '') ? undefined : value
 
+  // A one-field review annotation must not erase the occurrence's other properties.
+  if (isRecord(sent.distribution))
+    sent.distribution = { ...current.distribution, ...sent.distribution }
   const merged: Record<string, unknown> = { ...current, ...sent }
   for (const [key, value] of Object.entries(sent)) if (value === undefined) delete merged[key]
   const parsed = parseNode(merged)

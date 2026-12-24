@@ -42,7 +42,7 @@ import {
 } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { Copy, Move, Plus, Trash2 } from 'lucide-react'
-import { useCallback, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { RoofGeometryNotice } from '../roof/geometry-notice'
 import { RoofGlazingPanel } from '../roof/glazing-panel'
@@ -225,17 +225,27 @@ export default function RoofPanel() {
     [selectedId],
   )
 
+  // Fitted sheets already include their physical edges. Bulk eave settings
+  // have no effect on those edges and switching to glazing loses the outline.
+  const generated = useMemo(
+    () =>
+      segments.filter(
+        (seg) => !(seg.roofType === 'shed' && seg.fittedSurface && seg.roofSystem !== 'glazed'),
+      ),
+    [segments],
+  )
+
   // The eaves are each segment's: the roof's sliders set them on all of its segments at once.
   const handleSegmentsUpdate = useCallback(
     (patch: (segment: RoofSegmentNode) => Partial<RoofSegmentNode> | null) => {
       if (!selectedId) return
-      const update = segments.flatMap((segment) => {
+      const update = generated.flatMap((segment) => {
         const data = patch(segment)
         return data ? [{ id: segment.id as AnyNodeId, data: data as Partial<AnyNode> }] : []
       })
       if (update.length > 0) commitSeatedRoofEdit(update, selectedId as AnyNodeId)
     },
-    [segments, selectedId],
+    [generated, selectedId],
   )
 
   const handleClose = useCallback(() => {
@@ -312,8 +322,8 @@ export default function RoofPanel() {
   if (!(node && node.type === 'roof' && selectedId)) return null
 
   // Shown as the segment panel shows them: in plan, past the walls' outside faces.
-  const eaveSegment = segments.find((segment) => segment.roofType !== 'barrel')
-  const rakedSegment = segments.find((segment) => roofTypeHasRakes(segment.roofType))
+  const eaveSegment = generated.find((segment) => segment.roofType !== 'barrel')
+  const rakedSegment = generated.find((segment) => roofTypeHasRakes(segment.roofType))
   const overhangPastWall = (segment: RoofSegmentNode, axis: 'x' | 'z') =>
     getRoofSegmentDeckReach(segment)[axis] - segment.wallThickness / 2
 
@@ -325,7 +335,7 @@ export default function RoofPanel() {
       width={300}
     >
       <RoofGeometryNotice ids={[node.id, ...segments.map((segment) => segment.id)]} />
-      <RoofGlazingPanel segments={segments} />
+      {generated.length > 0 && <RoofGlazingPanel segments={generated} />}
       {levelMove && (
         <PanelSection title={i18n._({ id: 'node.roof.panel.level', message: 'Level' })}>
           <div className="flex flex-col gap-2 px-1 pb-1">
@@ -359,6 +369,7 @@ export default function RoofPanel() {
               className="flex items-center justify-between rounded-lg border border-border/50 bg-black/4 dark:bg-[#2C2C2E] px-3 py-2 text-foreground text-sm transition-colors hover:bg-black/8 dark:hover:bg-[#3e3e3e]"
               key={seg.id}
               onClick={() => handleSelectSegment(seg.id)}
+              title={seg.name}
               type="button"
             >
               <span className="truncate">
@@ -370,12 +381,14 @@ export default function RoofPanel() {
                   })}
               </span>
               <span className="text-muted-foreground text-xs">
-                {i18n._({
-                  id: 'node.roof.panel.segmentType',
-                  message:
-                    '{roofType, select, hip {Hip} gable {Gable} shed {Shed} gambrel {Gambrel} dutch {Dutch} mansard {Mansard} flat {Flat} conical {Conical} barrel {Barrel} other {Roof}}',
-                  values: { roofType: seg.roofType },
-                })}
+                {seg.roofType === 'shed' && seg.fittedSurface && seg.roofSystem !== 'glazed'
+                  ? `${seg.pitch.toFixed(1)}°`
+                  : i18n._({
+                      id: 'node.roof.panel.segmentType',
+                      message:
+                        '{roofType, select, hip {Hip} gable {Gable} shed {Shed} gambrel {Gambrel} dutch {Dutch} mansard {Mansard} flat {Flat} conical {Conical} barrel {Barrel} other {Roof}}',
+                      values: { roofType: seg.roofType },
+                    })}
               </span>
             </button>
           ))}

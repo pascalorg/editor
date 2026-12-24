@@ -289,3 +289,23 @@ test('render roof slots expose glazed finishes without a paint contribution', ()
   ).toEqual(['glazing-frame', 'glazing-glass', 'glazing-solid'])
   expect(render.capabilities.paint).toBeUndefined()
 })
+
+test('a fitted small repair keeps its scale through the 3D extent handle and the minimum for generated sheds stays in force', () => {
+  const sheet = segment({
+    width: 0.11,
+    depth: 0.07,
+    fittedSurface: {
+      width: 0.11,
+      depth: 0.07,
+      positions: [-0.055, 0, -0.035, 0.055, 0, -0.035, -0.055, 0, 0.035],
+      indices: [0, 1, 2],
+    },
+  })
+  for (const axis of ['x', 'z'] as const) {
+    const handle = linear(axis, 'min')
+    const min = handle.min
+    if (typeof min !== 'function') throw Error('Missing dynamic bounds')
+    expect(min(sheet, undefined as never)).toBeLessThan(sheet.depth)
+    expect(min(segment(), undefined as never)).toBe(0.5)
+  }
+})

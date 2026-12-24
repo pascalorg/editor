@@ -240,6 +240,7 @@ export {
 } from './lib/intent-follower-preview'
 export {
   applyIsolation,
+  canFilterIsolationBatches,
   clearIsolation,
   collectIsolationSubtree,
   isIsolationActive,
@@ -383,7 +384,9 @@ export {
   type HiddenReason,
   heldReasons,
   hideFromScene,
+  isIsolatedOut,
   modelLayerMask,
+  registerIsolationBatch,
   showInScene,
   temporarilyShowPresentation,
   temporarilyShowShadowOnly,

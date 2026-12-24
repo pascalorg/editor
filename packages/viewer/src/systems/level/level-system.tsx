@@ -7,11 +7,13 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
+import { useRef } from 'react'
 import type { Object3D } from 'three'
 import { lerp } from 'three/src/math/MathUtils.js'
 import { getLayoutRevision, isLayoutObserved } from '../../lib/layer-pass'
 import { applyShadowOnly, clearShadowOnly } from '../../lib/shadow-only'
 import useViewer from '../../store/use-viewer'
+import { easedLift, reducedMotion, stepExplosion } from '../../ui/lib/assembly-motion'
 import { heldLevelY } from './level-hold'
 import { EXPLODED_GAP, resolveLevelVisibility } from './level-utils'
 import { shadowOnlyLevels } from './shadow-only-levels'
@@ -27,7 +29,9 @@ function sceneRoot(object: Object3D): Object3D {
 }
 
 export const LevelSystem = () => {
-  useFrame((_, delta) => {
+  const progress = useRef<number | null>(null)
+  const reduce = useRef(false)
+  useFrame(({ invalidate }, delta) => {
     const nodes = useScene.getState().nodes
     const liveOverrides = useLiveNodeOverrides.getState().overrides
     let effectiveNodes: Record<string, AnyNode> = nodes
@@ -70,13 +74,21 @@ export const LevelSystem = () => {
     // together: sliding them from where they were would run the floor and the levels above through
     // each other.
     const appeared = entries.some(({ obj }) => !placed.has(obj))
+    const exploded = levelMode === 'exploded'
+    const goal = exploded ? 1 : 0
+    const from = progress.current ?? goal
+    const moving = !appeared && levelMode !== 'solo' && from !== goal
+    if (moving && (from === 0 || from === 1)) reduce.current = reducedMotion()
+    const t = moving ? stepExplosion(from, exploded, delta, reduce.current) : goal
+    progress.current = t
+    if (t !== goal) invalidate()
     const selectedIndex = selectedLevel
       ? entries.find((e) => e.levelId === selectedLevel)?.index
       : undefined
     for (const { levelId, index, obj } of entries) {
       const level = nodes[levelId as LevelNode['id']] as LevelNode | undefined
       const baseY = levelElevations.get(levelId)?.baseY ?? 0
-      const explodedExtra = levelMode === 'exploded' ? index * EXPLODED_GAP : 0
+      const explodedExtra = easedLift(t) * index * EXPLODED_GAP
       const targetY = baseY + explodedExtra
 
       // Clamped smoothing. The naive `lerp(y, target, delta*12)` multiplies
@@ -87,7 +99,7 @@ export const LevelSystem = () => {
       // feel at 60 fps, exact snap instead of overshoot on slow frames.
       const held = heldLevelY(levelId)
       if (held !== undefined) obj.position.y = held
-      else if (appeared) obj.position.y = targetY
+      else if (appeared || moving) obj.position.y = targetY
       else obj.position.y = lerp(obj.position.y, targetY, Math.min(1, delta * 12))
       placed.add(obj)
 

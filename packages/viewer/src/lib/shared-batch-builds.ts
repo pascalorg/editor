@@ -190,7 +190,16 @@ const sharedBatch = (Fn as N)(([batchMesh]: [BatchInternals], builder: Builder) 
 
 /** Opaque repeated geometry stays consecutive, so WebGPU emits one instanced draw per shape. */
 export function sortBatchByGeometryThenDepth(list: { start: number; z: number }[]): void {
-  list.sort((a, b) => a.start - b.start || a.z - b.z)
+  // Most repeated batches arrive in geometry order. Skip Array.sort's scratch
+  // storage only when the depth tie-break is already satisfied too.
+  for (let i = 1; i < list.length; i++) {
+    const a = list[i - 1]!,
+      b = list[i]!
+    if (a.start > b.start || (a.start === b.start && a.z > b.z)) {
+      list.sort((x, y) => x.start - y.start || x.z - y.z)
+      return
+    }
+  }
 }
 
 type DrawCamera = ProjectionCameraLike & {
@@ -374,15 +383,35 @@ export function updateDrawParameters(
     m._updateDrawParameters(camera, geometry, material, drawFormat)
   }
   const draws = merged ? m._mergedDrawCount : m._multiDrawCount
-  const next: DrawEntry = {
-    key: key.slice(),
-    multiDrawCount: m._multiDrawCount,
-    mergedDrawCount: m._mergedDrawCount,
-    bytesPerElement: m._multiDrawBytesPerElement,
-    indirect: indirect.slice(0, m._multiDrawCount),
-    first: (merged ? m._mergedDrawStarts : m._multiDrawStarts).slice(0, draws),
-    second: (merged ? m._mergedDrawCounts : m._multiDrawCounts).slice(0, draws),
-    third: merged ? m._mergedDrawInstanceCounts.slice(0, draws) : new Int32Array(0),
+  // A moving camera frequently changes only the sort order. Refill its private
+  // buffers in place. Never reuse another camera's snapshot or a stale tail.
+  const next: DrawEntry = entry ?? {
+    key: new Float64Array(KEY),
+    multiDrawCount: 0,
+    mergedDrawCount: 0,
+    bytesPerElement: 0,
+    indirect: new Uint32Array(m._multiDrawCount),
+    first: new Int32Array(draws),
+    second: new Int32Array(draws),
+    third: new Int32Array(merged ? draws : 0),
+  }
+  next.key.set(key)
+  next.multiDrawCount = m._multiDrawCount
+  next.mergedDrawCount = m._mergedDrawCount
+  next.bytesPerElement = m._multiDrawBytesPerElement
+  if (next.indirect.length !== m._multiDrawCount) next.indirect = new Uint32Array(m._multiDrawCount)
+  if (next.first.length !== draws) {
+    next.first = new Int32Array(draws)
+    next.second = new Int32Array(draws)
+  }
+  if (next.third.length !== (merged ? draws : 0)) next.third = new Int32Array(merged ? draws : 0)
+  for (let i = 0; i < m._multiDrawCount; i++) next.indirect[i] = indirect[i]!
+  const starts = merged ? m._mergedDrawStarts : m._multiDrawStarts
+  const counts = merged ? m._mergedDrawCounts : m._multiDrawCounts
+  for (let i = 0; i < draws; i++) {
+    next.first[i] = starts[i]!
+    next.second[i] = counts[i]!
+    if (merged) next.third[i] = m._mergedDrawInstanceCounts[i]!
   }
   cameras.set(camera, next)
   appliedEntries.set(m, next)

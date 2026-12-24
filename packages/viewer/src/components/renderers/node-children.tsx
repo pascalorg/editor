@@ -86,6 +86,7 @@ function useCompiledFrame(nodeId: AnyNodeId, childId?: AnyNodeId, detached = fal
           const base = createElementTransformResolver({
             get: (id) => (id === synthetic.id ? synthetic : document.get(id)),
             query: () => document.query({}),
+            view: () => document.view(),
           }).resolve({ nodeId: synthetic.id })
           source.updateWorldMatrix(true, false)
           group.current.matrix.premultiply(

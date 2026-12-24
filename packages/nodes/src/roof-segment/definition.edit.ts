@@ -11,7 +11,6 @@ import {
   type SceneApi,
   snapScalar,
 } from '@pascal-app/core'
-
 import {
   getSegmentGridStep,
   isGridSnapActive,
@@ -34,6 +33,7 @@ import {
 import { roofSegmentPaint } from './paint'
 import { roofSegmentPanelModel } from './panel-model'
 import { roofSegmentParametrics } from './parametrics'
+import { roofResizeMinimum } from './resize-limits'
 import type { RoofSegmentNode } from './schema'
 
 const SIDE_HANDLE_OFFSET = 0.3
@@ -69,7 +69,7 @@ function getPeakHeight(n: RoofSegmentNodeType): number {
 function getSideResizeHandleY(n: RoofSegmentNodeType, localZ: number): number {
   if (n.roofType !== 'shed') return Math.max(n.wallHeight, MIN_WALL_DISPLAY) / 2
 
-  const halfDepth = Math.max(n.depth, MIN_ROOF_DIM) / 2
+  const halfDepth = Math.max(n.depth, roofResizeMinimum(n)) / 2
   const roofHeight = getActiveRoofHeight(n)
   const t = halfDepth > 0 ? (localZ + halfDepth) / (2 * halfDepth) : 0.5
   const roofY = n.wallHeight + roofHeight * (1 - Math.max(0, Math.min(1, t)))
@@ -139,7 +139,7 @@ function roofSegmentWidthHandle(side: 'left' | 'right'): HandleDescriptor<RoofSe
     // 'min' = -X edge anchored (right arrow grows the +X edge outward).
     // 'max' = +X edge anchored (left arrow grows the -X edge outward).
     anchor: side === 'right' ? 'min' : 'max',
-    min: MIN_ROOF_DIM,
+    min: roofResizeMinimum,
     connectionSnap: snapSideOntoWalls('x', sign),
     currentValue: (n) => n.width,
     apply: (initial, newWidth, sceneApi) =>
@@ -169,7 +169,7 @@ function roofSegmentDepthHandle(side: 'front' | 'back'): HandleDescriptor<RoofSe
     kind: 'extent',
     axis: 'z',
     anchor: side === 'front' ? 'min' : 'max',
-    min: MIN_ROOF_DIM,
+    min: roofResizeMinimum,
     connectionSnap: snapSideOntoWalls('z', sign),
     currentValue: (n) => n.depth,
     apply: (initial, newDepth, sceneApi) =>

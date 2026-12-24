@@ -883,7 +883,7 @@ export class RoomLighting {
     skyLum = 0,
   ): { sceneE: number; roomsE: number; illuminant: Color | null } {
     _viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
-    _frustum.setFromProjectionMatrix(_viewProj)
+    _frustum.setFromProjectionMatrix(_viewProj, camera.coordinateSystem, camera.reversedDepth)
     const ortho = (camera as OrthographicCamera).isOrthographicCamera
     const view = ortho
       ? (() => {

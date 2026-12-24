@@ -312,10 +312,19 @@ export function bakedLevelObjects(root: Object3D | null): Object3D[] {
  * Restore presentation (including descendant matrices) synchronously, before the hook sends the
  * live level offsets or anything renders.
  */
-export function restRoomLevels(live: boolean, root: Object3D | null): () => void {
+export function restRoomLevels(
+  live: boolean,
+  root: Object3D | null,
+  bakedObjects?: readonly (Object3D | undefined)[],
+): () => void {
   const elevations = live ? getLevelElevations(useScene.getState().nodes) : null
   const ids = live ? liveLevels().ids : []
-  const objects = live ? ids.map((id) => sceneRegistry.nodes.get(id)) : bakedLevelObjects(root)
+  // The observer refreshes this list when the baked tree changes. Walking
+  // and recomposing the entire GLB on every slice can consume the slice
+  // before the daylight solver advances. Only moved floors need refitting.
+  const objects = live
+    ? ids.map((id) => sceneRegistry.nodes.get(id))
+    : (bakedObjects ?? bakedLevelObjects(root))
   const moved: { object: Object3D; y: number }[] = []
   for (const [index, object] of objects.entries()) {
     if (!object) continue

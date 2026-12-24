@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { RoofSegmentNode } from '@pascal-app/core'
+import { fittedSurfaceY } from '../roof-segment/fitted-plan'
 import { getDownSlopeYaw, getRoofSurfaceFaceBoundsAt, getSurfaceY } from './roof-surface'
 
 const fixtureSegment = (overrides?: Partial<RoofSegmentNode>): RoofSegmentNode =>
@@ -108,4 +109,37 @@ test('changing a Dutch rake updates the accessory face extent after a cached que
   const after = getRoofSurfaceFaceBoundsAt({ ...node, dutchGabletRake: 0.8 }, 0, 3)
   expect(after.polygon).not.toEqual(before.polygon)
   expect(getRoofSurfaceFaceBoundsAt(node, 0, 3).maxX).toBe(before.maxX)
+})
+
+test('fitted surface follows the top of the measured sheet and guide intervals stop at a light well', () => {
+  const sheet = fixtureSegment({
+    roofType: 'shed',
+    width: 8,
+    depth: 4,
+    pitch: 45,
+    wallHeight: 0,
+    trim: { left: 0.25 } as RoofSegmentNode['trim'],
+    fittedSurface: {
+      width: 4,
+      depth: 4,
+      positions: [
+        -2, 0, -2, 2, 0, -2, 2, 0, 2, -2, 0, 2, -1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, 1, -2, 0.03,
+        -2, 2, 0.03, -2, 2, 0.03, -1, -2, 0.03, -1,
+      ],
+      indices: [
+        0, 1, 5, 5, 4, 0, 1, 2, 6, 6, 5, 1, 2, 3, 7, 7, 6, 2, 3, 0, 4, 4, 7, 3, 8, 9, 10, 8, 10, 11,
+      ],
+    },
+  })
+  const face = getRoofSurfaceFaceBoundsAt(sheet, -3, 0)
+  expect(fittedSurfaceY(sheet, 0, 0)).toBeNull()
+  expect(fittedSurfaceY(sheet, -3.95, 0)).toBeNull()
+  expect(face.minX).toBeCloseTo(-3.75)
+  expect(face.maxX).toBeCloseTo(4)
+  expect(face.surfaceYAt(-3, -1.5)).toBeCloseTo(3.53)
+  expect(face.surfaceYAt(-3, 0)).toBeCloseTo(2)
+  expect(face.xIntervalAtZ(0)).toEqual([-3.75, -2])
+  expect(face.zIntervalAtX(-3)).toEqual([-2, 2])
+  expect(getRoofSurfaceFaceBoundsAt(sheet, 3, 0).xIntervalAtZ(0)).toEqual([2, 4])
+  expect(getRoofSurfaceFaceBoundsAt(sheet, 0, 0).xIntervalAtZ(0)).toBeNull()
 })

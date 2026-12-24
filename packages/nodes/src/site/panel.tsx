@@ -67,23 +67,34 @@ export function SiteNodePanel() {
     [node],
   )
 
-  // Seed the address box from the node so reopening the panel shows what the
-  // lot was resolved from.
+  // Reopening a registered site is a read. Only a deliberate edit should
+  // submit an address to the provider or replace a fitted lot.
+  const storedAddress = [
+    node?.address?.street,
+    node?.address?.city,
+    node?.address?.state,
+    node?.address?.zip,
+  ]
+    .filter(Boolean)
+    .join(', ')
+  const siteId = node?.id
   useEffect(() => {
-    if (!node?.address) return
-    const parts = [node.address.street, node.address.city, node.address.state, node.address.zip]
-    setQuery((current) => current || parts.filter(Boolean).join(', '))
-  }, [node?.address])
+    if (!siteId) return
+    setQuery(storedAddress)
+    setSuggestions([])
+    setPicked(null)
+    setStatus(null)
+  }, [siteId, storedAddress])
 
   // Debounced autocomplete. `seq` guards against an earlier response landing
   // after a later one.
   useEffect(() => {
     const q = query.trim()
-    if (!parcelProvider || q.length < 4 || picked) {
+    const seq = ++requestSeq.current
+    if (!parcelProvider || q.length < 4 || picked || q === storedAddress) {
       setSuggestions([])
       return
     }
-    const seq = ++requestSeq.current
     const timer = setTimeout(() => {
       parcelProvider('autocomplete', { q })
         .then((data) => {
@@ -96,7 +107,7 @@ export function SiteNodePanel() {
         })
     }, 300)
     return () => clearTimeout(timer)
-  }, [parcelProvider, query, picked])
+  }, [parcelProvider, query, picked, storedAddress])
 
   const edges = useMemo(() => describeSiteEdges(node ?? null), [node])
 
@@ -147,6 +158,7 @@ export function SiteNodePanel() {
 
   if (!node) return null
 
+  const location = (node.metadata?.bim as { location?: string } | undefined)?.location
   const setbacks = node.setbacks
   const setbackField = (
     key: 'front' | 'side' | 'rear' | 'left' | 'right',
@@ -192,6 +204,7 @@ export function SiteNodePanel() {
 
   return (
     <PanelWrapper title={i18n._({ id: 'node.site.panel.site', message: 'Site' })}>
+      {location && <p className="px-3 py-2 text-muted-foreground text-xs">{location}</p>}
       {parcelProvider ? (
         <PanelSection title={i18n._({ id: 'node.site.panel.address', message: 'Address' })}>
           <label className="space-y-1 text-sm">
@@ -233,7 +246,10 @@ export function SiteNodePanel() {
           ) : null}
           <ActionGroup>
             <ActionButton
-              disabled={busy}
+              disabled={
+                busy ||
+                (Boolean(node.metadata?.contextReview) && query.trim() === storedAddress && !picked)
+              }
               icon={<Search className="size-4" />}
               label={
                 busy
@@ -244,6 +260,10 @@ export function SiteNodePanel() {
             />
           </ActionGroup>
           {status ? <p className="text-muted-foreground text-xs">{status}</p> : null}
+        </PanelSection>
+      ) : storedAddress ? (
+        <PanelSection title={i18n._({ id: 'node.site.panel.address', message: 'Address' })}>
+          <p className="text-sm">{storedAddress}</p>
         </PanelSection>
       ) : null}
 
@@ -269,6 +289,26 @@ export function SiteNodePanel() {
             label={i18n._({ id: 'node.site.panel.source', message: 'Source' })}
             value={node.parcel.layer || node.parcel.source || '—'}
           />
+          {node.parcel.originLngLat && (
+            <Row
+              label={i18n._({ id: 'node.site.panel.origin', message: 'Model origin' })}
+              value={node.parcel.originLngLat
+                .slice()
+                .reverse()
+                .map((n) => n.toFixed(6))
+                .join(', ')}
+            />
+          )}
+          {typeof node.dossier?.elevation?.pointMetres === 'number' &&
+            node.dossier.elevation.datum === 'NAVD88' && (
+              <Row
+                label={i18n._({
+                  id: 'node.site.panel.historicGround',
+                  message: 'Historical ground',
+                })}
+                value={node.dossier.elevation.pointMetres.toFixed(3) + ' m NAVD88'}
+              />
+            )}
           {node.parcel.notes?.length ? (
             <p className="text-muted-foreground text-xs leading-snug">
               {node.parcel.notes.join(' ')}

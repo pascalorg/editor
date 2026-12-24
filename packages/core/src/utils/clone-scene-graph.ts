@@ -89,6 +89,33 @@ function remapSurfaceFeature(node: AnyNode, ids: ReadonlyMap<string, string>): v
 /** Remap authored links; external shared types and owner-local keys survive. */
 export function remapElementReferences(node: AnyNode, ids: ReadonlyMap<string, string>): void {
   const remap = <T extends string>(id: T): T => (ids.get(id) ?? id) as T
+  // These are occurrence references, unlike source IDs, IFC GUIDs and
+  // owner-local port names. Preserve provenance even when a label matches an ID.
+  const bim = node.metadata?.bim
+  if (bim && typeof bim === 'object' && !Array.isArray(bim)) {
+    const data = { ...bim } as Record<string, unknown>
+    for (const key of ['host', 'serves', 'deviceRef']) {
+      const value = data[key]
+      if (typeof value === 'string') data[key] = remap(value)
+    }
+    const room = data.importRoom
+    if (room && typeof room === 'object' && 'zoneId' in room && typeof room.zoneId === 'string') {
+      data.importRoom = { ...room, zoneId: remap(room.zoneId) }
+    }
+    if (Array.isArray(data.ports)) {
+      data.ports = data.ports.map((port) =>
+        Array.isArray(port?.connections)
+          ? {
+              ...port,
+              connections: port.connections.map((edge: { nodeId?: string }) =>
+                typeof edge?.nodeId === 'string' ? { ...edge, nodeId: remap(edge.nodeId) } : edge,
+              ),
+            }
+          : port,
+      )
+    }
+    node.metadata = { ...node.metadata, bim: data }
+  }
   for (const { binding } of bindingEntries(node)) binding.target = remap(binding.target)
   remapSurfaceFeature(node, ids)
   if ('showOnLevels' in node && node.showOnLevels) node.showOnLevels = node.showOnLevels.map(remap)

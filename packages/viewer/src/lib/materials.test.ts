@@ -92,6 +92,8 @@ describe('native texture placement', () => {
       expect(map?.repeat.toArray()).toEqual([2, 2])
     }
     expect(material.map?.colorSpace).toBe(SRGBColorSpace)
+    expect(material.map?.anisotropy).toBe(4)
+    expect(material.normalMap?.anisotropy).toBe(1)
     expect(material.normalMap?.colorSpace).toBe(NoColorSpace)
     expect(material.bumpMap?.colorSpace).toBe(NoColorSpace)
     expect(material.normalScale.toArray()).toEqual([0.5, 0.5])
@@ -183,6 +185,12 @@ describe('authored transparency', () => {
     expect(preset.envMapIntensity).toBe(1.4)
     expect(preset).not.toBe(authored)
     expect(resolveSceneMaterialRef('scene:mat_authored', materials)).toBe(authored)
+    expect(resolveSlotDefaultMaterial('scene:mat_authored', 'rendered', 0.9, materials)).toBe(
+      authored,
+    )
+    expect(resolveSlotDefaultMaterial('scene:mat_authored')).toBe(
+      resolveSlotDefaultMaterial('#ffffff'),
+    )
   })
 })
 
@@ -433,4 +441,37 @@ test('late albedoMap assignment on a transparent material still invalidates sett
   } finally {
     TextureLoader.prototype.loadAsync = original
   }
+})
+
+test('fitted roof finish stays outside the room map without darkening or relighting shared indoor paint', async () => {
+  const { materialForGeometrySlot } = await import('./plain-geometry')
+  const { roofMaterialSlots } = await import('../systems/roof/roof-slot-descriptors')
+  const { RoofSegmentNode } = await import('@pascal-app/core')
+  const materials = {
+    mat_finish: {
+      id: 'mat_finish' as const,
+      name: 'Finish',
+      material: {
+        preset: 'custom' as const,
+        properties: MaterialProperties.parse({ color: '#756756' }),
+      },
+    },
+  }
+  const node = RoofSegmentNode.parse({ topMaterialPreset: 'scene:mat_finish' })
+  const slot = roofMaterialSlots({
+    ...node,
+    fittedSurface: {
+      width: 1,
+      depth: 1,
+      positions: [0, 0, 0, 1, 0, 0, 0, 0, 1],
+      indices: [0, 2, 1],
+    },
+  })[3]!
+  const paint = () => materialForGeometrySlot(slot, 'front', { materials })
+  const indoor = resolveMaterialRef('scene:mat_finish', materials)!
+  expect(paint().userData.noRooms).toBe(true)
+  expect(paint()).not.toBe(indoor)
+  expect(paint()).toBe(paint())
+  expect(indoor.userData.noRooms).toBeUndefined()
+  expect(materialForGeometrySlot(roofMaterialSlots(node)[3]!, 'front', { materials })).toBe(indoor)
 })

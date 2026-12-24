@@ -14,6 +14,7 @@ import { pass } from 'three/tsl'
 import { NodeFrame, PassNode } from 'three/webgpu'
 import { LayerPassIndex, LayerPassNode } from './layer-pass'
 import { OVERLAY_LAYER, SCENE_LAYER, ZONE_LAYER } from './layers'
+import { attachOcclusionCuller, createOcclusionCuller } from './occlusion-culler'
 
 function fixture() {
   const scene = new Scene()
@@ -610,4 +611,54 @@ test('private rendering and matrix refresh do not visit unrelated subtrees', () 
   expect(f.renders[0]?.positions).toEqual([0])
   Object.defineProperty(unrelated, 'children', { configurable: true, value: children })
   f.dispose()
+})
+
+test('baked culling alone does not draw empty layers, while new overlays and callbacks still run', () => {
+  const f = renderFixture()
+  const culler = createOcclusionCuller(f.scene)
+  const detach = attachOcclusionCuller({
+    scene: f.scene,
+    pipeline: { isCulled: () => false },
+    culler,
+    getCamera: () => f.camera,
+  })
+  try {
+    f.tick()
+    expect(f.renders.map((x) => x.mask)).toEqual([1])
+    f.mesh.layers.enable(OVERLAY_LAYER)
+    f.tick()
+    expect(f.renders.map((x) => x.mask)).toEqual([1, 1, 2])
+    f.mesh.layers.disable(OVERLAY_LAYER)
+    const previous = f.scene.onAfterRender
+    f.scene.onAfterRender = function (...args) {
+      previous.apply(this, args)
+    }
+    f.tick()
+    expect(f.renders.slice(-3).map((x) => x.mask)).toEqual([1, 2, 4])
+  } finally {
+    detach()
+    culler.dispose()
+    f.dispose()
+  }
+})
+test('baked culling preserves a pre-existing callback that populates an empty layer', () => {
+  const f = renderFixture()
+  f.scene.onBeforeRender = (_renderer, _scene, camera) => {
+    if (camera.layers.mask === 2) f.mesh.layers.enable(OVERLAY_LAYER)
+  }
+  const culler = createOcclusionCuller(f.scene)
+  const detach = attachOcclusionCuller({
+    scene: f.scene,
+    pipeline: { isCulled: () => false },
+    culler,
+    getCamera: () => f.camera,
+  })
+  try {
+    f.tick()
+    expect(f.renders[1]?.positions).toEqual([0])
+  } finally {
+    detach()
+    culler.dispose()
+    f.dispose()
+  }
 })

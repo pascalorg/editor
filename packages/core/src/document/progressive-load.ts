@@ -6,7 +6,7 @@ import type { SceneSnapshot } from '../store/history-control'
 import { prepareSceneSnapshotChunked } from '../store/use-scene'
 import { sceneLoadStages } from './load-stages'
 import type { SceneDocument } from './scene-document'
-import { DOCUMENT_WORKER_HANDSHAKE_MS, type DocumentWorkerPort } from './worker'
+import { DOCUMENT_WORKER_HANDSHAKE_MS, type DocumentWorkerPort, yieldToTask } from './worker'
 
 /**
  * Inputs below these sizes load on the main thread in one stage (JSON characters, or graph
@@ -44,6 +44,7 @@ export async function loadSceneProgressively(
   const previous = document.snapshot()
   let expected = document.revision()
   const epoch = randomId()
+  let complete = false
   const check = () => {
     options.signal?.throwIfAborted()
     if (document.revision() !== expected) throw new Error('Scene load superseded')
@@ -62,7 +63,7 @@ export async function loadSceneProgressively(
         )
         if (performance.now() - started >= 4) {
           options.onTask?.(performance.now() - started)
-          await new Promise<void>((resolve) => setTimeout(resolve, 0))
+          await yieldToTask()
           started = performance.now()
         }
       }
@@ -71,12 +72,22 @@ export async function loadSceneProgressively(
     check()
     await document.loadChunked(snapshot, {
       budgetMs: 4,
+      yieldTask: yieldToTask,
       epoch,
       expectedEpoch: expected.epoch,
       signal: options.signal,
-      onChunk: options.onTask,
+      onChunk: (ms) => {
+        // Capture the published revision (including replay settlers) before a
+        // host callback or queued task can replace it between stages.
+        const current = document.revision()
+        if (current !== expected) {
+          expected = current
+          complete = final
+        }
+        options.onTask?.(ms)
+      },
     })
-    expected = document.revision()
+    check()
     await options.onStage?.(final)
     check()
   }
@@ -181,12 +192,20 @@ export async function loadSceneProgressively(
             const { nodes, ...header } = input
             send({ kind: 'begin', header })
             const values = Object.values(nodes)
+            // Keep messages small, but share the task budget between cheap
+            // messages. A timer per message stalls large imports on busy tabs.
+            let started = performance.now()
             for (let offset = 0; offset < values.length; offset += 64) {
               check()
               if (failure) throw failure
               send({ kind: 'nodes', nodes: values.slice(offset, offset + 64) })
-              await new Promise<void>((resolve) => setTimeout(resolve, 0))
+              if (performance.now() - started >= 4) {
+                await yieldToTask()
+                started = performance.now()
+              }
             }
+            check()
+            if (failure) throw failure
             send({
               kind: 'prepare',
               activeLevel: options.activeLevel,
@@ -221,8 +240,10 @@ export async function loadSceneProgressively(
     const stages = small ? [snapshot] : sceneLoadStages(snapshot, options.activeLevel)
     for (const [index, stage] of stages.entries()) await publish(stage, index === stages.length - 1)
   } catch (error) {
-    // A superseding load owns the document now; only roll back our own publication.
-    if (document.revision() === expected && expected.epoch === epoch) document.load(previous)
+    // An interrupted preview is incomplete even after a host write. Preserve
+    // edits to a complete scene and never roll back another load's epoch.
+    const current = document.revision()
+    if (current.epoch === epoch && (!complete || current === expected)) document.load(previous)
     throw error
   } finally {
     clearTimeout(handshake)

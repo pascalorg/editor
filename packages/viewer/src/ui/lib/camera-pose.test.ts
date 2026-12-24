@@ -235,3 +235,20 @@ describe('camera pose', () => {
     expect(pose.position).toEqual([4, 6, 12])
   })
 })
+
+test('inspection framing centers a small part in the same draw as the orthographic zoom', () => {
+  const input = {
+    position: [1, 4, 9],
+    target: [1, 1, 1],
+    projection: 'orthographic',
+    viewWidth: 1.3,
+    immediate: true,
+  }
+  const { pose } = planCameraPoseApplication(input)!
+  const step = stepCameraPoseInterpolation([21, 15, 19], [14, 3, 13], pose, 1 / 60)
+  expect(step).toEqual({ position: input.position, target: input.target, settled: true })
+  const ordinary = planCameraPoseApplication({ ...input, immediate: false })!
+  expect(
+    stepCameraPoseInterpolation([21, 15, 19], [14, 3, 13], ordinary.pose, 1 / 60).settled,
+  ).toBe(false)
+})

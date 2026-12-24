@@ -34,7 +34,6 @@ import {
   useState,
 } from 'react'
 import * as THREE from 'three'
-import { lerp } from 'three/src/math/MathUtils.js'
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh'
 import { useGLTFKTX2 } from '../../hooks/use-gltf-ktx2'
 import { createDaylightGroundMaterial, DAYLIGHT_PARCEL } from '../../lib/daylight/ground'
@@ -49,6 +48,7 @@ import {
   createOcclusionCuller,
 } from '../../lib/occlusion-culler'
 import { tapAllowsClick } from '../../lib/pointer-gesture'
+import { registerIsolationBatch } from '../../lib/scene-visibility'
 import { filterSectionHits, sectionActive } from '../../lib/section'
 import { applyShadowOnly, clearShadowOnly } from '../../lib/shadow-only'
 import { consumeWalkthroughInteract, consumeWalkthroughShutters } from '../../lib/walkthrough-input'
@@ -60,6 +60,12 @@ import { OPEN_SOUNDS, openingSound } from '../../systems/interactive/callout-act
 import { proceduralSettled } from '../../systems/interactive/opening-settled'
 import { useClipActions } from '../../systems/interactive/scripted-clips'
 import { bakedLevelBaseY, resolveLevelVisibility } from '../../systems/level/level-utils'
+import { easedLift, reducedMotion, stepExplosion } from '../../ui/lib/assembly-motion'
+import {
+  applyBakedSurfaceRoles,
+  attachBakedLevelParts,
+  createBakedLevelShadowSync,
+} from './glb-inspection'
 import { GlbInteractive, type GlbInteractiveItem } from './glb-interactive'
 import { bakedLoopMechanisms } from './glb-mechanisms'
 import { GlbReferenceNodes } from './glb-reference-nodes'
@@ -279,6 +285,10 @@ function pointInZone(x: number, z: number, zone: GlbZoneEntry): boolean {
  */
 export function GlbScene({
   url,
+  inspectionIds,
+  inspectionLifts,
+  inspectionGhosts,
+  onOpenablesChange,
   interactiveItems,
   referenceNodes,
   replaceNodes,
@@ -290,6 +300,17 @@ export function GlbScene({
   sceneNodes,
 }: {
   url: string
+  /** Undefined outside inspection, null when showing all layers. */
+  inspectionIds?: readonly string[] | null
+  inspectionLifts?: ReadonlyMap<AnyNodeId, number>
+  inspectionGhosts?: boolean
+  onOpenablesChange?: (
+    controller: {
+      has: (id: string) => boolean
+      isOpen: (id: string) => boolean
+      toggle: (id: string) => void
+    } | null,
+  ) => void
   /** False leaves both outliner arrays entirely under host ownership. */
   outlineSync?: boolean
   renderCallout?: (props: SelectionCalloutProps) => ReactNode
@@ -312,6 +333,7 @@ export function GlbScene({
    *  parent and siblings. A stable reference. */
   sceneNodes?: Readonly<Record<string, AnyNode>>
 }) {
+  const inspecting = inspectionIds !== undefined
   const gltf = useGLTFKTX2(url) as unknown as {
     scene: THREE.Group
     animations: THREE.AnimationClip[]
@@ -471,7 +493,8 @@ export function GlbScene({
   // Baked meshes take part in the sun's shadows (the bake carries no shadow flags). Transparent
   // surfaces (glazing) don't cast, so sunlight still reaches the rooms behind them. Foliage ships
   // opaque with cut-out textures (square dark leaves): alpha-test it.
-  useEffect(() => {
+  // Set flags before static merging, even on the first presentation.
+  useLayoutEffect(() => {
     gltf.scene.traverse((object) => {
       if (!(object.userData as PascalExtras).kind?.startsWith('trees:')) return
       object.traverse((child) => {
@@ -491,10 +514,19 @@ export function GlbScene({
       const mesh = child as THREE.Mesh
       if (!mesh.isMesh) return
       const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+      if (inspecting) {
+        for (const material of materials) {
+          const map = (material as THREE.MeshStandardMaterial)?.map
+          if (map && map.anisotropy < 4 && map.mipmaps?.length > 1) {
+            map.anisotropy = 4
+            map.needsUpdate = true
+          }
+        }
+      }
       mesh.receiveShadow = true
       mesh.castShadow = !materials.some((material) => material?.transparent)
     })
-  }, [gltf.scene])
+  }, [gltf.scene, inspecting])
 
   // The baked scene isn't wrapped in <SceneBvh> (the community viewer runs with
   // useBvh={false}), so hover/pick raycasts against the baked building were
@@ -508,6 +540,13 @@ export function GlbScene({
     gltf.scene.traverse((child) => {
       const mesh = child as THREE.Mesh
       if (!mesh.isMesh || mesh.raycast !== THREE.Mesh.prototype.raycast) return
+      // For small primitives a direct hit test is cheaper than allocating
+      // thousands of tiny trees. Large surfaces still get accelerated picking.
+      if (
+        inspecting &&
+        (mesh.geometry.index?.count ?? mesh.geometry.getAttribute('position')?.count ?? 0) <= 96
+      )
+        return
       mesh.raycast = acceleratedRaycast
       accelerated.add(mesh)
       const geometry = mesh.geometry
@@ -533,7 +572,7 @@ export function GlbScene({
         if (mesh.raycast === acceleratedRaycast) mesh.raycast = THREE.Mesh.prototype.raycast
       }
     }
-  }, [gltf.scene])
+  }, [gltf.scene, inspecting])
 
   // One pass over the artifact: identity objects (id → Object3D), ordered floors,
   // and zone polygons. Levels stay out of `sceneRegistry` so the parametric
@@ -669,6 +708,30 @@ export function GlbScene({
     return () => onObjectsChange?.(new Map())
   }, [identity, onObjectsChange])
 
+  // Share the identity lookup with exact isolation, cuts, focus and assembly
+  // motion, without adding GLB levels to the parametric byType systems.
+  useLayoutEffect(() => {
+    if (!inspecting) return
+    const added = new Map<string, THREE.Object3D>()
+    for (const [id, object] of identity) {
+      if (sceneRegistry.nodes.has(id)) continue
+      sceneRegistry.nodes.set(id, object)
+      added.set(id, object)
+    }
+    return () => {
+      for (const [id, object] of added)
+        if (sceneRegistry.nodes.get(id) === object) sceneRegistry.nodes.delete(id)
+    }
+  }, [identity, inspecting])
+
+  useLayoutEffect(() => {
+    if (inspecting && sceneNodes) return applyBakedSurfaceRoles(identity, sceneNodes)
+  }, [identity, inspecting, sceneNodes])
+
+  useLayoutEffect(() => {
+    if (inspecting && sceneNodes) return attachBakedLevelParts(gltf.scene, levels, sceneNodes)
+  }, [gltf.scene, levels, inspecting, sceneNodes])
+
   // Static merge: thousands of baked meshes become a few hundred draws per pass (the enhanced
   // viewer's batching). Rebuilt when the interactive items change, or when a merged mesh is
   // shown or hidden on its own (a plugin taking over a baked kind, an isolation), so a batch
@@ -679,8 +742,9 @@ export function GlbScene({
       new URLSearchParams(window.location.search).get('merge') !== '0',
     [],
   )
-  useEffect(() => {
-    if (!mergeEnabled) return
+  useLayoutEffect(() => {
+    // Ghosts receive a per-object material override at draw time.
+    if (!mergeEnabled || inspectionGhosts) return
     const animated = new Set<THREE.Object3D>()
     for (const clip of gltf.animations) {
       for (const track of clip.tracks) {
@@ -690,21 +754,40 @@ export function GlbScene({
       }
     }
     const merge = mergeBakedStatic(gltf.scene, (kind) => ROLE_BY_KIND[kind ?? ''], {
-      keepIds: new Set((interactiveItems ?? []).map((item) => item.pascalId)),
+      includeIds: inspectionIds ? new Set(inspectionIds) : undefined,
+      keepIds: new Set([
+        ...(interactiveItems ?? []).map((item) => item.pascalId),
+        ...(inspectionLifts?.keys() ?? []),
+      ]),
       animated,
     })
     const { textures: texturesNow, sceneTheme: themeNow } = useViewer.getState()
     for (const batch of merge.batches) applyBatchLook(batch, texturesNow, themeNow)
+    // Only prefiltered batches may bypass exact isolation. The immutable
+    // mask is a dependency, so switching layers replaces these synchronously.
+    const release = inspectionIds
+      ? merge.batches.map((b) => registerIsolationBatch(b, () => {}))
+      : []
     mergeRef.current = merge
     merge.setUnmerged(xrayActive(useViewer.getState()))
     mergeSignature.current = merge.visibilitySignature()
     setMergeVersion((version) => version + 1)
     return () => {
-      for (const batch of merge.batches) disposeBatchLook(batch)
+      for (const unregister of release) unregister()
       merge.dispose()
       if (mergeRef.current === merge) mergeRef.current = null
     }
-  }, [gltf.scene, gltf.animations, interactiveItems, mergeEnabled, mergeRebuild])
+  }, [
+    gltf.scene,
+    gltf.animations,
+    interactiveItems,
+    mergeEnabled,
+    mergeRebuild,
+    inspectionIds,
+    inspectionGhosts,
+    inspectionLifts,
+    sceneNodes,
+  ])
 
   const rootScene = useThree((state) => state.scene)
   const familyVisibility = useMemo(createFamilyVisibility, [])
@@ -757,10 +840,11 @@ export function GlbScene({
       new URLSearchParams(window.location.search).get('occlusion') !== '0',
     [],
   )
-  useEffect(() => {
+  useLayoutEffect(() => {
     // three's drawing pipeline (WebGPU renderer) answers which objects a render skips.
     const pipeline = (renderer as { drawingPipeline?: CullingPipeline }).drawingPipeline
-    if (!occlusionEnabled || !pipeline) return
+    // Per-draw ghost overrides can make nominally opaque walls transparent.
+    if (!occlusionEnabled || !pipeline || inspectionGhosts) return
     const culler = createOcclusionCuller(gltf.scene)
     const detach = attachOcclusionCuller({
       scene: rootScene,
@@ -773,7 +857,7 @@ export function GlbScene({
       detach()
       culler.dispose()
     }
-  }, [gltf.scene, rootScene, renderer, getThree, occlusionEnabled, mergeVersion])
+  }, [gltf.scene, rootScene, renderer, getThree, occlusionEnabled, inspectionGhosts, mergeVersion])
   const mergeSignature = useRef(0)
   const mergeCheck = useRef(0)
   useFrame((_, delta) => {
@@ -791,19 +875,24 @@ export function GlbScene({
   // building (you're standing inside it) — and the first-person collider is
   // built from the visible meshes, so a hidden floor would otherwise drop the
   // player through the world.
-  useFrame((_, delta) => {
+  const levelProgress = useRef<number | undefined>(undefined)
+  const levelReduce = useRef(false)
+  const syncLevelShadows = useMemo(createBakedLevelShadowSync, [])
+  useFrame(({ invalidate }, delta) => {
     if (levels.length === 0) return
     const { levelMode, hideLevelsAboveSelection, selection, walkthroughMode } = useViewer.getState()
     const selectedLevel = selection.levelId
     const selectedIdx = selectedLevel ? levels.findIndex((l) => l.id === selectedLevel) : -1
+    const exploded = !walkthroughMode && levelMode === 'exploded'
+    const goal = exploded ? 1 : 0
+    const from = levelProgress.current ?? goal
+    const moving = !walkthroughMode && levelMode !== 'solo' && from !== goal
+    if (moving && (from === 0 || from === 1)) levelReduce.current = reducedMotion()
+    const t = moving ? stepExplosion(from, exploded, delta, levelReduce.current) : goal
+    levelProgress.current = t
+    if (t !== goal) invalidate()
     levels.forEach(({ id, node, baseY }, index) => {
-      const exploded = !walkthroughMode && levelMode === 'exploded'
-      const targetY = baseY + (exploded ? index * EXPLODED_GAP : 0)
-      // Snap (not lerp) in walkthrough so the first-person collider, built from
-      // these world positions, matches the stacked building immediately.
-      node.position.y = walkthroughMode
-        ? targetY
-        : lerp(node.position.y, targetY, Math.min(1, delta * 12))
+      node.position.y = baseY + easedLift(t) * index * EXPLODED_GAP
       const { visible, shadowOnly } = walkthroughMode
         ? { visible: true, shadowOnly: false }
         : resolveLevelVisibility({
@@ -816,8 +905,12 @@ export function GlbScene({
             nodeVisible: true,
             revealing: false,
           })
-      if (shadowOnly) applyShadowOnly(node)
-      else clearShadowOnly(node)
+      syncLevelShadows(
+        node,
+        shadowOnly,
+        inspecting && !selectedLevel && !walkthroughMode,
+        mergeVersion,
+      )
       node.visible = visible
     })
   }, 5)
@@ -940,7 +1033,7 @@ export function GlbScene({
 
   const openIds = useRef(new Set<string>())
   // Bumped on every baked door or window toggle so the selection callout re-reads `openIds`.
-  const [, setOpenVersion] = useState(0)
+  const [openVersion, setOpenVersion] = useState(0)
   const isOpen = useCallback((id: string) => openIds.current.has(id), [])
   const toggleProcedural = useCallback(
     (hit: THREE.Object3D, identityNode: THREE.Object3D) => {
@@ -990,6 +1083,26 @@ export function GlbScene({
     },
     [actions],
   )
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: publish a fresh snapshot after a direct click or callout toggle
+  useEffect(() => {
+    if (!onOpenablesChange) return
+    onOpenablesChange({
+      has: (id) => {
+        const extras = identity.get(id)?.userData as PascalExtras | undefined
+        return (
+          !!extras?.openable &&
+          !!extras.clips?.some((name) => name.endsWith(': open') && actions[name])
+        )
+      },
+      isOpen,
+      toggle: (id) => {
+        const node = identity.get(id)
+        if (node) void toggleOpenable(node)
+      },
+    })
+    return () => onOpenablesChange(null)
+  }, [onOpenablesChange, identity, actions, isOpen, toggleOpenable, openVersion])
 
   // The room whose polygon contains a world point. Resolving by the raycast hit
   // point (rather than a node origin) means any surface inside a room footprint —
@@ -1415,17 +1528,11 @@ function applyBatchLook(
     role?: SurfaceRole
     bakedMaterial: THREE.Material
   }
-  disposeBatchLook(batch)
+  // Both the original paint and the cached role material are borrowed by this batch.
   batch.material =
     textures || !role
       ? bakedMaterial
       : createSurfaceRoleMaterial(role, 'clay', THREE.DoubleSide, sceneTheme)
-}
-
-function disposeBatchLook(batch: THREE.Mesh) {
-  const material = batch.material as THREE.Material
-  if (material !== (batch.userData as { bakedMaterial: THREE.Material }).bakedMaterial)
-    material.dispose()
 }
 
 /**

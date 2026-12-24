@@ -1,8 +1,10 @@
 import {
   geometryShapeHash,
+  isIsolatedOut,
   recordPerfBatchMerge,
   recordPerfBatchRebuild,
   recordPerfBatchRelease,
+  registerIsolationBatch,
   sortBatchByGeometryThenDepth,
 } from '@pascal-app/viewer'
 import { BatchedMesh, type BufferGeometry, type Material, type Matrix4, type Object3D } from 'three'
@@ -46,6 +48,7 @@ type InstanceRecord = {
   packed: PackedGeometry
 }
 type BatchRecord = {
+  unregister: () => void
   levelId: string
   batched: BatchedMesh
   geometryIds: Map<string, PackedGeometry>
@@ -420,7 +423,7 @@ export class NodeBatchStore implements NodeBatchStoreApi {
       data.subIds[instanceId] = entry.subId
     }
     record.batched.setMatrixAt(instanceId, entry.matrixInLevel)
-    if (this.visibility) record.batched.setVisibleAt(instanceId, this.visibility(entry.nodeId))
+    record.batched.setVisibleAt(instanceId, this.shown(entry))
     const instance: InstanceRecord = {
       entry,
       instanceId,
@@ -484,22 +487,32 @@ export class NodeBatchStore implements NodeBatchStoreApi {
     for (let i = 0; i < stored.length; i++) {
       const next = matched[i]!
       if (stored[i]!.instance.entry.mesh !== next.mesh) {
-        stored[i]!.instance.entry = next
+        const { instance, record } = stored[i]!
+        instance.entry = next
+        record.batched.setVisibleAt(instance.instanceId, this.shown(next))
         meshRefsChanged = true
       }
     }
     return meshRefsChanged ? 'mesh-refs-changed' : 'same'
   }
 
+  private shown(entry: BatchEntry): boolean {
+    return !isIsolatedOut(entry.mesh) && (this.visibility?.(entry.nodeId) ?? true)
+  }
+
+  private syncVisibility(record: BatchRecord): void {
+    const pending = this.pending.get(record)
+    for (const { entry, instanceId } of record.instances) {
+      // Released sources already draw themselves before the next flush.
+      if (!pending?.has(instanceId)) record.batched.setVisibleAt(instanceId, this.shown(entry))
+    }
+  }
+
   /** Filter packed draws without changing materials, geometry or membership. */
   setVisibility(visible: ((nodeId: string) => boolean) | null): void {
     if (visible === null && this.visibility === null) return
     this.visibility = visible
-    for (const [nodeId, instances] of this.instancesByNode) {
-      const shown = visible?.(nodeId) ?? true
-      for (const { record, instance } of instances)
-        record.batched.setVisibleAt(instance.instanceId, shown)
-    }
+    for (const record of this.batches.values()) this.syncVisibility(record)
   }
 
   release(nodeId: string): boolean {
@@ -654,7 +667,8 @@ export class NodeBatchStore implements NodeBatchStoreApi {
     batched.raycast = skipRaycast
     root.add(batched)
     recordPerfBatchRebuild()
-    return {
+    const record: BatchRecord = {
+      unregister: registerIsolationBatch(batched, () => this.syncVisibility(record)),
       levelId,
       batched,
       geometryIds: new Map(),
@@ -668,10 +682,12 @@ export class NodeBatchStore implements NodeBatchStoreApi {
       used: { vertices: 0, indices: 0 },
       highWater: { vertices: 0, indices: 0 },
     }
+    return record
   }
 
   private disposeBatch(key: string, record: BatchRecord): void {
     this.pending.delete(record)
+    record.unregister()
     record.batched.removeFromParent()
     record.batched.dispose()
     this.batches.delete(key)

@@ -15,13 +15,14 @@ import {
   wallThroughCuts,
   type ZoneNode,
 } from '@pascal-app/core'
+import { slabFinishVariant } from './finish-depth'
 
 type LevelContext = { slabs: SlabNode[] }
 type CachedLevel = {
   prepared: ReturnType<typeof prepareSlabPolygonContext>
   transform: string
   partitionRevision: number
-  slabs: Map<AnyNodeId, { node: SlabNode; signature: string; lift: number }>
+  slabs: Map<AnyNodeId, { node: SlabNode; signature: string; lift: number; finish?: string }>
   references: {
     level: AnyNode | undefined
     building: AnyNode | undefined
@@ -182,12 +183,14 @@ export function createSlabDependencyTracker(initialNodes: Record<string, AnyNode
       // plate never takes the per-slab shortcut, whatever its own fields say.
       const partitionRevision = (cached?.partitionRevision ?? 0) + 1
       for (const slab of context.slabs) {
+        const finish = slabFinishVariant(slab, context.slabs)
         const previousSlab = cached?.slabs.get(slab.id)
         const lift = isFloorPlate(slab) ? 0 : floorConstructionLift(nodes, slab)
         if (
           previousSlab &&
           cached?.references.throughCuts === throughCuts &&
           previousSlab.lift === lift &&
+          previousSlab.finish === finish &&
           !isFloorPlate(slab) &&
           (previousSlab.node === slab || sign(previousSlab.node) === sign(slab)) &&
           (!slab.fillToTerrain || slab.recessed || cached?.transform === transformSignature) &&
@@ -202,6 +205,7 @@ export function createSlabDependencyTracker(initialNodes: Record<string, AnyNode
         // level context without changing this slab's geometry.
         const signature = JSON.stringify([
           polygon,
+          finish,
           cutsBySlab.get(slab.id),
           slab.elevation + lift,
           slab.thickness,
@@ -209,7 +213,7 @@ export function createSlabDependencyTracker(initialNodes: Record<string, AnyNode
           slab.fillToTerrain && !slab.recessed ? transform : null,
           isFloorPlate(slab) ? partitionRevision : null,
         ])
-        slabs.set(slab.id, { node: slab, signature, lift })
+        slabs.set(slab.id, { node: slab, signature, lift, finish })
         if (previousSlab?.signature !== signature) dirty.push(slab.id)
       }
       current.set(levelId, {

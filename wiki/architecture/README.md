@@ -6,6 +6,7 @@ Canonical rules for code that touches `packages/core`, `packages/viewer`, `packa
 
 | Page | Covers |
 |---|---|
+| [Scene objects](scene-index.md) | Scene search, occurrence properties, measurements and agent queries |
 | [layers](layers.md) | Three.js layer constants, ownership, and rendering separation |
 | [systems](systems.md) | Core and viewer systems architecture |
 | [construction-animation](construction-animation.md) | The construction reveal's events (`subscribeRevealEvents`), the weight of a landing, the roof that lifts out of the way of the furniture, the build in reverse for an undo (`retractNodes`), and Follow Pascal |
