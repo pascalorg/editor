@@ -1415,6 +1415,7 @@ export const METADATA_NON_REFERENCES: readonly { path: string; reason: string }[
     'porch',
     'renderPass',
     'role',
+    'roofLine',
     'storyShell',
     'suppressedDimensionSegmentIndexes',
   ]),

@@ -14,7 +14,7 @@ import {
 import { AgentRefusal, refuse } from '../agent-tools/refusal'
 import type { AssetInput } from '../schema'
 import type { SessionRecord } from './scene-checkpoint'
-import type { AgentContext, AgentOperation } from './types'
+import type { AgentContext, AgentOperation, AgentOperationOutcome, SceneNodes } from './types'
 
 /**
  * Furnishing follows the turn's design brief. A host that gates keeps the brief in force
@@ -59,14 +59,14 @@ function refusedPieces(session: Pick<SessionRecord, 'readings'> | undefined): st
 const SOURCE_NOT_IN_REQUEST =
   "A source is set by the request: the brief's sourceQuote must be the person's own words naming it, a brand, the catalog or what is already there; this request names none, so its source is open."
 
-/** Case, accents and spaces folded away: how a quote is compared with the request and the lists. */
+/** Compare words across case, accents, punctuation and spacing. */
 const fold = (text: string) =>
   text
     .normalize('NFD')
     .replace(/\p{M}/gu, '')
-    .replace(/[\u2019\u2018]/g, "'")
+    .replace(/(\p{L})['’‘](?=\p{L})/gu, '$1')
     .toLowerCase()
-    .replace(/\s+/g, ' ')
+    .replace(/[\p{P}\s]+/gu, ' ')
     .trim()
 
 /**
@@ -107,8 +107,7 @@ const EXISTING_WORDS = [
   "ce qu'il y a",
 ]
 
-const wordsRegex = (words: string[]) =>
-  new RegExp(`\\b(?:${words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`)
+const wordsRegex = (words: string[]) => new RegExp(`\\b(?:${words.map(fold).join('|')})`)
 const CATALOG_WORD = wordsRegex(CATALOG_WORDS)
 const EXISTING_WORD = wordsRegex(EXISTING_WORDS)
 
@@ -116,21 +115,32 @@ const EXISTING_WORD = wordsRegex(EXISTING_WORDS)
 function quoteNamesSource(source: string, brand: string | undefined, quote: string): boolean {
   const folded = fold(quote)
   if (folded.split(' ').length < 2) return false
-  if (source === 'brand') return Boolean(brand) && folded.includes(fold(brand!))
+  if (source === 'brand') {
+    const name = fold(brand ?? '')
+    return name.length > 0 && folded.includes(name)
+  }
   return (source === 'catalog' ? CATALOG_WORD : EXISTING_WORD).test(folded)
 }
 
 /** The building's form and facade are the brief's own record: nothing reads them back yet, so a brief may leave them out. */
 const OPTIONAL_AXES: readonly string[] = ['form', 'facade']
 
+/** With no messages (MCP), only the quote itself can be checked. */
+function quoteInRequest(quote: string, messages: readonly string[] | undefined): boolean {
+  const words = fold(quote)
+  return (
+    words.length > 0 &&
+    (messages === undefined || messages.some((message) => message.includes(words)))
+  )
+}
+
 /**
  * Every axis but form and facade is stated, bounded or open. A bounded axis quotes the person's own words: where
- * the host lends the message (the chat, `requestText`) the quote is in it, folded as the
- * source quote is; over MCP there is no message, so the quote is required by the contract and
+ * the host supplies the turn’s messages, one of them must contain the quote; over MCP there is no message, so the quote is required by the contract and
  * not compared with anything. An open axis carries a design statement of at least
  * AXIS_DESIGN_MIN_WORDS words. The source axis is the `source` fields, checked separately.
  */
-function requireAxes(input: DesignBriefInput, context: AgentContext): BriefAxes {
+function requireAxes(input: DesignBriefInput, messages: readonly string[] | undefined): BriefAxes {
   const axes = input.axes ?? {}
   const missing = BRIEF_AXES.filter((axis) => !(axes[axis] || OPTIONAL_AXES.includes(axis)))
   if (missing.length)
@@ -143,11 +153,7 @@ function requireAxes(input: DesignBriefInput, context: AgentContext): BriefAxes 
     const reading = axes[axis]
     if (!reading) continue
     if (reading.kind === 'bounded') {
-      const quote = fold(reading.quote)
-      if (
-        !quote ||
-        (context.requestText !== undefined && !fold(context.requestText).includes(quote))
-      )
+      if (!quoteInRequest(reading.quote, messages))
         refuse(
           'axis_quote_not_in_request',
           `The ${axis} is bounded by the request's own words: its quote must be words of the person's message.`,
@@ -202,7 +208,7 @@ function requireMassing(form: NonNullable<BriefAxes['form']>): void {
 
 /** The pieces `beyond` names, flattened: the brief's own list of the dressing. */
 export function dressingOf(beyond: DesignBriefInput['beyond']): string[] {
-  return BEYOND_LAYERS.flatMap(([key]) => layerPieces(beyond[key]))
+  return BEYOND_LAYERS.flatMap(([key]) => layerPieces(beyond?.[key]))
 }
 
 /**
@@ -227,7 +233,7 @@ function requireDressing(input: DesignBriefInput, axes: BriefAxes): void {
       )
     return
   }
-  const empty = BEYOND_LAYERS.filter(([key]) => layerPieces(input.beyond[key]).length === 0)
+  const empty = BEYOND_LAYERS.filter(([key]) => layerPieces(input.beyond?.[key]).length === 0)
   if (BEYOND_LAYERS.length - empty.length >= BEYOND_MIN_LAYERS) return
   refuse(
     'beyond_too_thin',
@@ -457,13 +463,24 @@ export function briefUnlocks(brief: DesignBrief): { unlocks: string[]; closed: s
   }
 }
 
+export type DesignBriefContext = AgentContext & {
+  /** The individual user messages of this turn, when supplied by the host. */
+  requestTexts?: readonly string[]
+}
+
 /**
  * `design_brief`: the request read as a brief, recorded as the turn's design record. The operation
  * echoes it with what it opens and hands it back for the host to keep with the session; nothing in
  * the scene changes.
  */
-export const designBrief: AgentOperation<DesignBriefInput> = (_nodes, input, context) => {
-  const axes = requireAxes(input, context)
+export function designBrief(
+  _nodes: SceneNodes,
+  input: DesignBriefInput,
+  { requestText, requestTexts }: DesignBriefContext,
+): AgentOperationOutcome {
+  const messages = requestText === undefined ? requestTexts : [requestText, ...(requestTexts ?? [])]
+  const foldedMessages = messages?.map(fold)
+  const axes = requireAxes(input, foldedMessages)
   const brand = input.brand?.trim()
   if (input.source === 'brand' && !brand)
     refuse('brand_required', 'source brand names a range: give its name as brand ("IKEA").')
@@ -476,7 +493,7 @@ export const designBrief: AgentOperation<DesignBriefInput> = (_nodes, input, con
       )
     if (!quoteNamesSource(input.source, brand, quote))
       refuse('source_not_named', SOURCE_NOT_IN_REQUEST)
-    if (context.requestText !== undefined && !fold(context.requestText).includes(fold(quote)))
+    if (!quoteInRequest(quote, foldedMessages))
       refuse('source_not_in_request', SOURCE_NOT_IN_REQUEST)
   }
   requireDressing(input, axes)
@@ -487,7 +504,7 @@ export const designBrief: AgentOperation<DesignBriefInput> = (_nodes, input, con
     ...(input.source !== 'open' && quote ? { sourceQuote: quote } : {}),
     ...(input.source === 'brand' && brand ? { brand } : {}),
     vision: input.vision,
-    beyond: input.beyond,
+    ...(input.beyond ? { beyond: input.beyond } : {}),
     ...(input.rooms?.length ? { rooms: input.rooms } : {}),
   }
   return {

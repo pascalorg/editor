@@ -144,6 +144,10 @@ const LABEL_FILL = '#111827'
 /** Fixture label size on the paper, points, and its plan-metre size at 1/4" = 1'-0". */
 export const FIXTURE_LABEL_PT = 6.5
 export const FIXTURE_LABEL_SIZE = 0.11
+/** Cap the water-heater tank symbol at 24 in diameter (0.6096 m). */
+const MAX_WATER_HEATER_RADIUS = 0.3048
+/** Extra clearance per side (6 in) before also outlining the item's bounding footprint. */
+const WATER_HEATER_FOOTPRINT_MARGIN = 0.1524
 
 export type PlanSymbolFrame = {
   /** Local (x across, y along the depth; back = -depth / 2) → plan point. */
@@ -452,7 +456,13 @@ function fixtureSymbol(
       return out
     }
     case 'water-heater': {
-      const r = Math.min(w, d) / 2
+      // Cap the tank circle at 24 in diameter (0.6096 m); when the item's
+      // bounding footprint extends more than 6 in past the tank on a side
+      // (e.g. a combined pit/hatch assembly), draw the outer footprint box too.
+      const r = Math.min(Math.min(w, d) / 2, MAX_WATER_HEATER_RADIUS)
+      if (Math.max(w, d) > 2 * r + 2 * WATER_HEATER_FOOTPRINT_MARGIN) {
+        out.push(polygon(frame, rect(-hw, -hd, hw, hd), OUTLINE))
+      }
       out.push(circle(frame, 0, 0, r, OUTLINE))
       out.push(label(frame, text, 0, 0))
       return out

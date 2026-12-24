@@ -182,6 +182,52 @@ describe('item floor plan on a sheet (drafting)', () => {
     expect(flatten(drawn).some((g) => g.kind === 'image')).toBe(true)
     expect(texts(drawn)).toEqual([])
   })
+
+  test('a standard-size water heater draws only its circle and WH label', () => {
+    const { node, nodes } = item('water-heater', 'Water Heater', [0.55, 1.5, 0.55])
+    const drawn = buildItemFloorplan(node, context(nodes, drafting))
+    const all = flatten(drawn)
+    const circles = all.filter(
+      (g): g is Extract<FloorplanGeometry, { kind: 'circle' }> => g.kind === 'circle',
+    )
+    const polygons = all.filter((g) => g.kind === 'polygon')
+    expect(circles).toHaveLength(1)
+    expect(circles[0]?.r).toBeCloseTo(0.275, 6)
+    expect(polygons).toHaveLength(0)
+    expect(texts(drawn)).toEqual(['WH'])
+  })
+
+  test('an oversized water heater caps its circle at 24 in diameter and outlines its footprint', () => {
+    const { node, nodes } = item('water-heater', 'Water Heater', [1.2, 1.5, 1.4])
+    const drawn = buildItemFloorplan(node, context(nodes, drafting))
+    const all = flatten(drawn)
+    const circles = all.filter(
+      (g): g is Extract<FloorplanGeometry, { kind: 'circle' }> => g.kind === 'circle',
+    )
+    const polygons = all.filter(
+      (g): g is Extract<FloorplanGeometry, { kind: 'polygon' }> => g.kind === 'polygon',
+    )
+    expect(circles).toHaveLength(1)
+    expect(circles[0]?.r).toBeCloseTo(0.3048, 6)
+    expect(polygons).toHaveLength(1)
+    // Footprint rectangle is drawn before the circle so its white fill never hides the tank symbol.
+    expect(all.indexOf(polygons[0]!)).toBeLessThan(all.indexOf(circles[0]!))
+    expect(texts(drawn)).toEqual(['WH'])
+  })
+
+  test('an elongated combined water-heater footprint draws both footprint box and centered circle', () => {
+    const { node, nodes } = item('water-heater', 'Water Heater', [0.5, 1.5, 1.2])
+    const drawn = buildItemFloorplan(node, context(nodes, drafting))
+    const all = flatten(drawn)
+    const circles = all.filter(
+      (g): g is Extract<FloorplanGeometry, { kind: 'circle' }> => g.kind === 'circle',
+    )
+    const polygons = all.filter((g) => g.kind === 'polygon')
+    expect(circles).toHaveLength(1)
+    expect(circles[0]?.r).toBeCloseTo(0.25, 6)
+    expect(polygons).toHaveLength(1)
+    expect(texts(drawn)).toEqual(['WH'])
+  })
 })
 
 describe('cabinet module labels on a sheet', () => {
