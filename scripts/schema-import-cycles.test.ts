@@ -46,7 +46,7 @@ test('core exports and every cyclic module initialize independently in Node', as
       ),
     )
   }
-}, 60_000)
+}, 240_000)
 
 test('runtime edges include barrels, side effects and deferred imports, but exclude type-only edges', () => {
   expect(

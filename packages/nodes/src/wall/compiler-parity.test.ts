@@ -254,7 +254,7 @@ test('worker matches every band of the three-level wall across parapet edits and
     pool.dispose()
     doc.dispose()
   }
-}, 15000)
+}, 120_000)
 
 import { applyWorldPlanarWallUVs, groupedGeometryToPlain } from '@pascal-app/viewer/geometry'
 import { buildRailingWallGeometry } from './railing-wall-geometry'

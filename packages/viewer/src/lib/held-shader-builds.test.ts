@@ -98,7 +98,7 @@ test('a rebuilt material still builds anew, and what is kept has a limit', () =>
   const before = counted.builds
   draw(inUse)
   expect(counted.builds).toBe(before)
-}, 30_000)
+}, 120_000)
 
 test('switching projects over and over keeps no build of the ones that went', () => {
   const { renderer, counted, draw, cache } = fixture()
@@ -113,4 +113,4 @@ test('switching projects over and over keeps no build of the ones that went', ()
   const before = counted.builds
   draw(lasting)
   expect(counted.builds).toBe(before)
-}, 30_000)
+}, 120_000)

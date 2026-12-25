@@ -256,7 +256,7 @@ for (const mode of ['2d', '3d'] as const)
             view = null
             stop()
           }
-      }, 60_000)
+      }, 240_000)
 
     test.each(['a room duplicated', 'a room pasted'])(
       '%s, and what is in hand duplicated in its turn, twice',

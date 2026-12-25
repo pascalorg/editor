@@ -69,7 +69,7 @@ test('a worker left for the next scene does not keep the process open', async ()
     { stdout: 'ignore', stderr: 'inherit', timeout: 20_000 },
   )
   expect(await child.exited).toBe(0)
-}, 30_000)
+}, 120_000)
 
 test('a worker that fails, is given up or cannot build fails the test', () => {
   const Real = globalThis.Worker

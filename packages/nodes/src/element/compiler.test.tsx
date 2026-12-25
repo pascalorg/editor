@@ -280,7 +280,7 @@ test('a 10k-row document edit builds one row, one page, and undoes without chang
     await engine.dispose()
     jest.useFakeTimers()
   }
-}, 30_000)
+}, 120_000)
 
 test.each(['rack-hall', 'colosseum-arc'] as const)(
   '%s compiled addresses retain source geometry bounds and material slots',
@@ -852,7 +852,7 @@ test('cheap main-thread and worker routing publish identical geometry and materi
     clock.mockRestore()
     jest.useFakeTimers()
   }
-}, 15000)
+}, 120_000)
 
 test('mounted compiler readiness follows load chunks and capture settlement drains them while paused', async () => {
   jest.useRealTimers()

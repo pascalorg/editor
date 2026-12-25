@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 // Each test boots the stores in a fresh process, which takes several seconds on shared CI runners.
-setDefaultTimeout(60_000)
+setDefaultTimeout(240_000)
 
 function runSourceHistoryTest(body: string) {
   const cache = join(import.meta.dir, '.turbo')

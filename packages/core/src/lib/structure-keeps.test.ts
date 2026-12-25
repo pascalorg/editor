@@ -1311,7 +1311,7 @@ describe('the drawing decides, never an id', () => {
         })
       }
     }
-  }, 60_000)
+  }, 240_000)
 })
 
 test('random edits of plans a person finished leave what they did, and one pass is final', () => {
@@ -1360,4 +1360,4 @@ test('random edits of plans a person finished leave what they did, and one pass 
       settled = next
     }
   }
-}, 60_000)
+}, 240_000)

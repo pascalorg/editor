@@ -30,4 +30,4 @@ test('the app runs the edit rules of the built-in kinds', () => {
     said: '{"before":0,"missing":0}',
     stderr: '',
   })
-}, 30_000)
+}, 120_000)

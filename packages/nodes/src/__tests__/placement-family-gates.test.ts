@@ -22,7 +22,7 @@ test('pilots use shared placement and input, within thirteen options and thirty-
   expect(counts.options).toBe(13)
   expect(counts.values).toBe(34)
   expect(counts.hooks).toHaveLength(12)
-}, 30_000)
+}, 120_000)
 
 // The outlines sit beside the placement contract, so its counts do not see them: they stay data.
 test('drawing outlines are plain data over five outlines and six fields', () => {

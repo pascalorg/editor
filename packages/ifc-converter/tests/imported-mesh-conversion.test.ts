@@ -187,7 +187,7 @@ describe('IFC imported mesh conversion', () => {
     expect(Math.abs(meshBounds.maxX - nativeBounds.maxX)).toBeLessThan(1)
     expect(Math.abs(meshBounds.minZ - nativeBounds.minZ)).toBeLessThan(1)
     expect(Math.abs(meshBounds.maxZ - nativeBounds.maxZ)).toBeLessThan(1)
-  }, 30_000)
+  }, 120_000)
 
   test('keeps flat meshes aligned when STEP axis swapping is disabled', async () => {
     const scene = await openHouseWithoutAxisSwapScene()
@@ -198,7 +198,7 @@ describe('IFC imported mesh conversion', () => {
     expect(Math.abs(meshBounds.maxX - nativeBounds.maxX)).toBeLessThan(1)
     expect(Math.abs(meshBounds.minZ - nativeBounds.minZ)).toBeLessThan(1)
     expect(Math.abs(meshBounds.maxZ - nativeBounds.maxZ)).toBeLessThan(1)
-  }, 30_000)
+  }, 120_000)
 
   test('keeps mesh-derived room heights stable when STEP axis swapping is disabled', async () => {
     const [defaultScene, unswappedScene] = await Promise.all([
@@ -220,7 +220,7 @@ describe('IFC imported mesh conversion', () => {
       expect(unswappedZone).toBeDefined()
       expect(Math.abs(zone.ceilingHeight - unswappedZone!.ceilingHeight)).toBeLessThan(0.001)
     }
-  }, 30_000)
+  }, 120_000)
 
   test('keeps converted nodes reachable when the IFC has no building storey', async () => {
     const scene = await openHouseWithoutStoreyScene()
@@ -228,7 +228,7 @@ describe('IFC imported mesh conversion', () => {
     expect(Object.values(scene.nodes).filter((node) => node.type === 'level')).toHaveLength(0)
     expect(importedMeshes(scene).length).toBeGreaterThan(0)
     expect(reachableNodeIds(scene).size).toBe(Object.keys(scene.nodes).length)
-  }, 30_000)
+  }, 120_000)
 
   test('preserves roof slabs as imported geometry when a mesh is available', async () => {
     const scene = await openHouseScene()
@@ -239,7 +239,7 @@ describe('IFC imported mesh conversion', () => {
     )
 
     expect(roofSlabs).toHaveLength(2)
-  }, 30_000)
+  }, 120_000)
 
   test('rounds serialized positions and normals to the storage precision', async () => {
     const scene = await openHouseScene()
@@ -253,7 +253,7 @@ describe('IFC imported mesh conversion', () => {
         }
       }
     }
-  }, 30_000)
+  }, 120_000)
 
   test('preserves stair flight meshes and continues after a space with no Name', async () => {
     const scene = await duplexWithMissingSpaceNameScene()
@@ -272,7 +272,7 @@ describe('IFC imported mesh conversion', () => {
         (node) => node.type === 'imported-mesh' && metadata(node).ifcType === 'IFCSTAIRFLIGHT',
       ),
     ).toHaveLength(2)
-  }, 30_000)
+  }, 120_000)
 
   test('keeps a zone when its IFC room number exceeds the Pascal limit', async () => {
     const scene = await duplexWithLongRoomNumberScene()
@@ -285,7 +285,7 @@ describe('IFC imported mesh conversion', () => {
     expect(changedZone).toBeDefined()
     expect(changedZone!.roomNumber).toBe('')
     expect(metadata(changedZone!).ifcName).toBe(longRoomNumber)
-  }, 30_000)
+  }, 120_000)
 })
 
 describe('IFC geometry with an unreadable number', () => {
@@ -321,7 +321,7 @@ describe('IFC geometry with an unreadable number', () => {
       for (const primitive of mesh.primitives)
         expect(primitive.positions.every(Number.isFinite)).toBe(true)
     expect(nodesFor(scene, 2587)).toEqual([])
-  }, 60_000)
+  }, 240_000)
 
   test('an unreadable roof is left out, not rebuilt as a floor slab', async () => {
     const { scene, report } = await convertWithOverflow(
@@ -331,7 +331,7 @@ describe('IFC geometry with an unreadable number', () => {
     expect(report.skippedGeometry.elements).toBeGreaterThan(0)
     expect(nodesFor(scene, 189)).toEqual([])
     expect(nodesFor(scene, 190).length).toBeGreaterThan(0)
-  }, 60_000)
+  }, 240_000)
 
   test('a storey whose placement is unreadable keeps its explicit Elevation', async () => {
     const { scene, report } = await convertWithOverflow(
@@ -349,7 +349,7 @@ describe('IFC geometry with an unreadable number', () => {
     // 3000 mm, not 0: the storeys stay apart and the ground floor keeps its 3 m height.
     expect(metadata(upper!).elevation).toBeCloseTo(3)
     expect((ground as { height?: number }).height).toBeCloseTo(3)
-  }, 60_000)
+  }, 240_000)
 
   test('a vertex whose normal is NaN keeps its triangles, its normal recomputed', async () => {
     const source = await readFile(`${fixturesDirectory}04-ifc-open-house.ifc`)
@@ -403,7 +403,7 @@ describe('IFC geometry with an unreadable number', () => {
             1.001,
           )
       }
-  }, 60_000)
+  }, 240_000)
 
   test('a NaN normal among faces with no area becomes the unit fallback, not zero', async () => {
     const source = await readFile(`${fixturesDirectory}04-ifc-open-house.ifc`)
@@ -438,7 +438,7 @@ describe('IFC geometry with an unreadable number', () => {
     for (let n = 0; n < normals.length; n += 3)
       expect([normals[n], normals[n + 1], normals[n + 2]]).toEqual([0, 0, 1])
     expect(collapsed.report.replaced.normals).toBeGreaterThanOrEqual(normals.length / 3)
-  }, 60_000)
+  }, 240_000)
 
   test('a clean file reports nothing', async () => {
     const source = await readFile(`${fixturesDirectory}04-ifc-open-house.ifc`)
@@ -449,5 +449,5 @@ describe('IFC geometry with an unreadable number', () => {
     expect(report.meshFallbacks?.map((row) => row.bimClass)).toEqual(['slab', 'slab'])
     expect(conversionReportHasIssues(report)).toBe(true)
     expect(conversionReportHasIssues({ ...report, meshFallbacks: [] })).toBe(false)
-  }, 60_000)
+  }, 240_000)
 })

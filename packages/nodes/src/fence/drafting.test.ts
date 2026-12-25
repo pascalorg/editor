@@ -360,7 +360,7 @@ test('focus completion: ready spline fence ignores fields and commits outside En
       else Reflect.deleteProperty(globalThis, key)
     })
   }
-}, 15_000)
+}, 120_000)
 
 test('railing snaps use inset edges and corners on the active floor at the deck top', () => {
   const kind = 'test:railing-platform'

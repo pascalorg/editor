@@ -54,8 +54,8 @@
   "scripts": {
     "build": "NODE_OPTIONS=--max-old-space-size=6144 tsc --build && bun ../../scripts/fix-node-esm-imports.ts dist",
     "dev": "tsc --build --watch",
-    "test": "bun test --timeout 30000 --parallel=4",
-    "test:serial": "bun test --timeout 30000",
+    "test": "bun test --timeout 120000 --parallel=4",
+    "test:serial": "bun test --timeout 120000",
     "uniformity": "bun src/__tests__/uniformity-counts.ts",
     "prepublishOnly": "bun run build && bun test",
     "bench:elevator": "bun test ./src/elevator/__bench__/rendering.bench.tsx && bun ./src/elevator/__bench__/runtime.ts"

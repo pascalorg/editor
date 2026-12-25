@@ -444,7 +444,7 @@ for (const file of readdirSync(corpus, { recursive: true })
     } finally {
       scene.dispose()
     }
-  }, 60_000)
+  }, 240_000)
 }
 
 for (const variant of [

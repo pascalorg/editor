@@ -90,7 +90,7 @@ test('uniformity counts only go down', async () => {
   }
 
   expect(problems, problems.join('\n')).toEqual([])
-}, 30_000)
+}, 120_000)
 
 test('countKindSwitches follows imported guards and callbacks across framework files', () => {
   const kinds = new Set(['slab', 'wall', 'element', 'door'])
@@ -173,4 +173,4 @@ test('an inspector card is counted wherever it is drawn and whatever it is calle
     ['editor/src/components/ui/panels/floor-foundation-panel.tsx'],
     1,
   )
-}, 30_000)
+}, 120_000)

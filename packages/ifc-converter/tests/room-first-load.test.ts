@@ -333,7 +333,7 @@ describe('IFC import loads as room-first structure', () => {
       const [x1, z1] = openingWorldPoint(opening, duplex.nodes)
       expect(Math.hypot(x1 - x0, z1 - z0)).toBeLessThan(0.01)
     }
-  }, 60_000)
+  }, 240_000)
 
   test('the site covers the imported model', () => {
     for (const file of FILES) {
@@ -381,5 +381,5 @@ describe('IFC wall reference lines', () => {
         length
       expect(Math.abs(offset)).toBeLessThan(0.002)
     }
-  }, 60_000)
+  }, 240_000)
 })

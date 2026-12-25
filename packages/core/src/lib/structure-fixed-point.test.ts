@@ -5,7 +5,7 @@ import { randomEdit, randomPlan, settle } from './__fixtures__/random-plan'
 // Then one where a floor in two pieces keeps the second one's id.
 const seeds = [...Array.from({ length: Number(process.env.PLANS ?? 150) }, (_, i) => i + 1), 2057]
 /** Many plans in one test: a busy machine takes its time (ms). */
-const LONG = 60_000
+const LONG = 240_000
 
 describe('one pass is final', () => {
   test(

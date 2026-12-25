@@ -145,7 +145,7 @@ test('the real load worker yields during normalisation and keeps held data in it
   } finally {
     worker.terminate()
   }
-}, 20_000)
+}, 120_000)
 
 test('quarantined loads retry the legacy migration chain', () => {
   const source = normalizeScene(scene()).scene

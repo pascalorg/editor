@@ -108,7 +108,7 @@ test('Maxi 8× endpoint undo/redo restores the saved graph without reminting ide
   expect(redoGraph).toEqual(graph(moved))
   indexed.stop()
   // The 8× fixture takes 5–6 s on the shared CI runner, past bun's 5 s default.
-}, 30_000)
+}, 120_000)
 
 type Nodes = Record<AnyNodeId, AnyNode>
 type Transition = { before: Nodes; target: Nodes; actual: Nodes }

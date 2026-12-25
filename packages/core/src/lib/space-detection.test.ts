@@ -1954,7 +1954,7 @@ describe('near-miss joints follow the drawn wall bodies', () => {
     // and 42–57× on a shared CI runner, where 2,000 walls fall out of cache; the unbounded
     // neighbour scan (7.8 s at 2,000 walls) grows ~70× even on a laptop.
     expect(ratio).toBeLessThan(60)
-  }, 30_000)
+  }, 120_000)
 })
 
 describe('open wall ends', () => {

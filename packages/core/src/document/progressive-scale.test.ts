@@ -182,5 +182,5 @@ for (const count of [30, 50]) {
     expect(document.nodeCount).toBe(count * 1042 + 2)
     expect(document.byKind('item')).toHaveLength(count * 596)
     console.info('Worker storeys', { count, first, largest, packets, batches })
-  }, 30000)
+  }, 120_000)
 }

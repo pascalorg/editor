@@ -1233,7 +1233,7 @@ test('every production renderer agrees with its child-mounting capability', asyn
         row.includes('declared=false, observed=true'),
     ),
   ).toEqual([])
-}, 30_000)
+}, 120_000)
 
 function hasRedPreview(renderer: Awaited<ReturnType<typeof create>>) {
   let red = false

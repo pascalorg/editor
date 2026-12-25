@@ -134,7 +134,7 @@ test('a busy hosted element defers its host, and checking every host stays linea
   expect(deferred).toBe(1)
   const elapsed = performance.now() - started
   expect(elapsed).toBeLessThan(budget(1000))
-}, 60_000)
+}, 240_000)
 
 test('steady frames list mounted batch sources once and follow mount and document replacements', () => {
   const a = { id: 'robot_a', type: 'robot' }

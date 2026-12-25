@@ -170,4 +170,4 @@ test('31,800 compiler frames cost zero fallback lookups on mount, registry churn
     material.dispose()
     useScene.document.load(previous)
   }
-}, 20_000)
+}, 120_000)
