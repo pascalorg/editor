@@ -63,9 +63,13 @@ export function resolveProxyUrl(target: URL, environment: NodeJS.ProcessEnv): st
   return configured?.trim() ? configured.trim() : null
 }
 
+function stripIpv6Brackets(hostname: string): string {
+  return hostname.replace(/^\[|\]$/g, '')
+}
+
 export function isProxyBypassed(hostname: string, noProxy: string | undefined): boolean {
   if (!noProxy?.trim()) return false
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  const host = stripIpv6Brackets(hostname.toLowerCase())
   for (const raw of noProxy.split(/[,\s]+/)) {
     const entry = raw.trim().toLowerCase()
     if (!entry) continue
@@ -105,14 +109,15 @@ async function requestOnce(
   timeoutMs: number,
 ): Promise<http.IncomingMessage> {
   const proxy = resolveProxyUrl(target, environment)
+  const targetHostname = stripIpv6Brackets(target.hostname)
   const agent = proxy
     ? new TunnelAgent(
         await openProxyTunnel(parseProxyUrl(proxy), target, timeoutMs),
-        target.hostname,
+        targetHostname,
       )
     : undefined
   const request = https.request({
-    hostname: target.hostname,
+    hostname: targetHostname,
     port: target.port || 443,
     path: `${target.pathname}${target.search}`,
     method: 'GET',
@@ -206,7 +211,7 @@ async function openProxyTunnel(proxy: URL, target: URL, timeoutMs: number): Prom
   }
   const requestFn = proxy.protocol === 'https:' ? https.request : http.request
   const request = requestFn({
-    host: proxy.hostname,
+    host: stripIpv6Brackets(proxy.hostname),
     port: proxy.port || (proxy.protocol === 'https:' ? 443 : 80),
     method: 'CONNECT',
     path: authority,

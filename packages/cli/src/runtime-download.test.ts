@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { copyFile, mkdir, mkdtemp, open, rm, stat, writeFile } from 'node:fs/promises'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { isProxyBypassed, resolveProxyUrl } from './http-download.js'
+import { downloadToFile, isProxyBypassed, resolveProxyUrl } from './http-download.js'
 import { resolvePascalPaths } from './paths.js'
 import { findInstalledRuntime, installBundledRuntime, readActiveRuntime } from './runtime.js'
 import {
@@ -284,6 +285,37 @@ describe('proxy configuration', () => {
         NO_PROXY: '[::1]:443',
       }),
     ).toBeNull()
+  })
+
+  test('connects directly to unbracketed IPv6 host when NO_PROXY bypasses proxy', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'pascal-ipv6-bypass-'))
+    roots.push(root)
+    let connected = false
+    const server = net.createServer((socket) => {
+      connected = true
+      socket.destroy()
+    })
+    await new Promise<void>((resolve) => server.listen(0, '::1', resolve))
+    try {
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('expected IPv6 server port')
+      await expect(
+        downloadToFile(
+          `https://[::1]:${address.port}/runtime.tar.gz`,
+          path.join(root, 'runtime.tar.gz'),
+          {
+            environment: {
+              HTTPS_PROXY: 'http://proxy.invalid:3128',
+              NO_PROXY: '::1',
+            },
+            timeoutMs: 2000,
+          },
+        ),
+      ).rejects.toMatchObject({ code: 'download_failed' })
+      expect(connected).toBe(true)
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
   })
 })
 
