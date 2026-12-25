@@ -39,6 +39,7 @@ import {
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { z } from 'zod'
+import { cutSelectionToEditorClipboard } from '../components/editor/group-actions'
 import useFloorplanMode from '../store/use-floorplan-mode'
 import {
   bringBuildArtifacts,
@@ -1551,7 +1552,7 @@ describe('a group that holds an object of a plugin', () => {
   })
   afterEach(() => restore())
 
-  const open = (nodes: { id: string; parentId?: string | null }[]) => {
+  const open = (nodes: { id: string; parentId?: string | null; children?: string[] }[]) => {
     const source = makeLevel(
       sourceLevelId,
       nodes.map((node) => node.id as AnyNodeId),
@@ -1565,64 +1566,82 @@ describe('a group that holds an object of a plugin', () => {
     } as never)
     useViewer.getState().setSelection({ levelId: sourceLevelId, selectedIds: [] })
   }
-  const group = [column.id, box.id] as AnyNodeId[]
-  const send = (nodes: unknown[], rootIds: string[]) => {
-    clipboardText = JSON.stringify({
-      kind: 'pascal.scene-nodes',
-      version: 1,
-      payload: { copiedAt: 1, rootIds, nodes },
-    })
-    return pasteSystemEditorClipboardToLevel(targetLevelId)
+  const group = [box.id, column.id] as AnyNodeId[]
+  const run = async (how: string, ids: AnyNodeId[], levelId: AnyNodeId) => {
+    if (how === 'duplicate') return duplicateNodesToLevel(ids, levelId)
+    expect(copySelectedNodesToEditorClipboard(ids)).toBe(true)
+    return how === 'system'
+      ? pasteSystemEditorClipboardToLevel(levelId)
+      : pasteEditorClipboardToLevel(levelId)
   }
-
-  test.each([
+  const ways = [
     ['paste', sourceLevelId],
     ['paste', targetLevelId],
     ['duplicate', sourceLevelId],
     ['system', targetLevelId],
-  ] as const)('%s on %s copies all of it', async (how, levelId) => {
-    if (how !== 'duplicate') expect(copySelectedNodesToEditorClipboard(group)).toBe(true)
-    const result =
-      how === 'duplicate'
-        ? duplicateNodesToLevel(group, levelId)
-        : how === 'system'
-          ? await pasteSystemEditorClipboardToLevel(levelId)
-          : pasteEditorClipboardToLevel(levelId)
-    expect(result?.skippedIds).toEqual([])
-    expect(result?.pastedIds).toHaveLength(2)
-    const copy = useScene.getState().nodes[result!.pastedIds[1]!] as unknown
-    expect(copy).toMatchObject({ type: boxKind, parentId: levelId, size: 3 })
-    expect((copy as { id: string }).id).not.toBe(box.id)
-  })
+  ] as const
+  const boxes = () =>
+    Object.values(useScene.getState().nodes).filter((node) => (node.type as string) === boxKind)
 
-  test('a plugin that is not here, or refuses its node, loses that node and what it hosts', async () => {
-    const hosted = ColumnNode.parse({ id: 'column_on-box', parentId: box.id })
-    const nodes = [column, { ...box, children: [hosted.id] }, hosted]
-    // As on a machine that never had it: the envelope comes from another one.
-    for (const unreadable of [
-      nodes.map((node) => (node.id === box.id ? { ...node, type: 'absent:box' } : node)),
-      nodes.map((node) => (node.id === box.id ? { ...node, size: -1 } : node)),
-    ]) {
-      const result = await send(unreadable, group)
-      expect(result?.skippedIds).toEqual([box.id as AnyNodeId])
-      expect(result?.pastedIds).toHaveLength(1)
-      expect(useScene.getState().nodes[result!.pastedIds[0]!]?.type).toBe(column.type)
-    }
-    const columns = Object.values(useScene.getState().nodes).filter(
-      (node) => node.type === column.type,
-    )
-    expect(columns).toHaveLength(3)
-  })
-
-  test('a plugin removed between copy and paste, or on a host that stays, costs only its node', () => {
-    const shelf = ColumnNode.parse({ id: 'column_host', parentId: sourceLevelId })
-    open([{ ...shelf, children: [box.id] } as never, column, { ...box, parentId: shelf.id }])
-    expect(copySelectedNodesToEditorClipboard([shelf.id, column.id])).toBe(true)
-    restore()
-    const result = pasteEditorClipboardToLevel(targetLevelId)
-    expect(result?.pastedIds).toHaveLength(2)
+  test.each(ways)('%s on %s leaves it out and lists it', async (how, levelId) => {
+    const result = await run(how, group, levelId)
     expect(result?.skippedIds).toEqual([box.id as AnyNodeId])
-    const host = useScene.getState().nodes[result!.pastedIds[0]!] as { children?: string[] }
-    expect(host.children ?? []).toEqual([])
+    expect(result?.pastedIds).toHaveLength(1)
+    expect(useScene.getState().nodes[result!.pastedIds[0]!]).toMatchObject({
+      type: column.type,
+      parentId: levelId,
+    })
+    expect(useViewer.getState().selection.selectedIds).toEqual(result!.pastedIds)
+    expect(boxes()).toHaveLength(1)
+  })
+
+  test.each(ways)('%s on %s of nothing else adds nothing', async (how, levelId) => {
+    const { nodes } = useScene.getState()
+    const result = await run(how, [box.id as AnyNodeId], levelId)
+    expect(result).toMatchObject({ pastedIds: [], skippedIds: [box.id] })
+    expect(useScene.getState().nodes).toBe(nodes)
+  })
+
+  test('what it hosts stays out with it, and its host no longer lists it', () => {
+    const host = ColumnNode.parse({ id: 'column_host', parentId: sourceLevelId })
+    const hosted = ColumnNode.parse({ id: 'column_on-box', parentId: box.id })
+    open([
+      { ...host, children: [box.id] } as never,
+      column,
+      { ...box, parentId: host.id, children: [hosted.id] },
+      hosted,
+    ])
+    const result = duplicateNodesToLevel([host.id, column.id], targetLevelId)
+    expect(result?.skippedIds).toEqual([box.id as AnyNodeId])
+    expect(result?.pastedIds).toHaveLength(2)
+    const copy = useScene.getState().nodes[result!.pastedIds[0]!] as { children?: string[] }
+    expect(copy.children ?? []).toEqual([])
+    expect(Object.keys(useScene.getState().nodes)).toHaveLength(8)
+  })
+
+  test('one whose plugin is not here is left out of a paste from another project', async () => {
+    clipboardText = JSON.stringify({
+      kind: 'pascal.scene-nodes',
+      version: 1,
+      payload: { copiedAt: 1, rootIds: group, nodes: [{ ...box, type: 'absent:box' }, column] },
+    })
+    const result = await pasteSystemEditorClipboardToLevel(targetLevelId)
+    expect(result?.skippedIds).toEqual([box.id as AnyNodeId])
+    expect(result?.pastedIds).toHaveLength(1)
+  })
+
+  test('a cut takes only what a paste brings back', () => {
+    const host = ColumnNode.parse({ id: 'column_host', parentId: sourceLevelId })
+    const shelved = { ...box, id: 'clipboard-box_b', parentId: host.id }
+    open([column, box, { ...host, children: [shelved.id] } as never, shelved])
+    const cut = (selectedIds: string[]) => {
+      useViewer.getState().setSelection({ selectedIds: selectedIds as AnyNodeId[] })
+      return cutSelectionToEditorClipboard()
+    }
+    expect(cut([box.id])).toBe(false)
+    expect(cut([...group, host.id])).toBe(true)
+    const { nodes } = useScene.getState()
+    expect(nodes[column.id]).toBeUndefined()
+    for (const id of [box.id, host.id, shelved.id]) expect(nodes[id as AnyNodeId]).toBeDefined()
   })
 })

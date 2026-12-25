@@ -118,22 +118,52 @@ test('each shipped plugin loads and registers its kinds', async () => {
       expect(nodeRegistry.get((kind as { kind: string }).kind)).toBeDefined()
 })
 
-test('trees: a tree is copied with the wall beside it', async () => {
+test('a tree, a pool and a walkway stay out of a copied group, as if they were not in it', async () => {
   await plugins()
   const { TreeNode } = await source('@pascal-app/plugin-trees', 'schema.ts')
+  const { PoolNode } = await source('@pascal-app/plugin-pool', 'core/schema.ts')
+  const attachments = await source('@pascal-app/plugin-pool', 'design/default-pool-attachments.ts')
+  const { PathwayNode } = await source('@pascal-app/plugin-landscape', 'pathways/domain/schema.ts')
   const clipboard = await source('@pascal-app/editor', 'lib/scene-clipboard.ts')
-  const tree = TreeNode.parse({ id: 'tree_a', parentId: level, position: [3, 0, 3], height: 5 })
-  open([tree])
-  expect(clipboard.copySelectedNodesToEditorClipboard([wall.id, tree.id])).toBe(true)
-  for (const copies of [
-    clipboard.pasteEditorClipboardToLevel(level),
-    clipboard.duplicateNodesToLevel([wall.id, tree.id], level),
+  const shared = await source('@pascal-app/editor', 'components/editor/group-transform-shared.ts')
+  const tree = TreeNode.parse({ id: 'tree_a', parentId: level, position: [100, 0, 0] })
+  const shapes = await source('@pascal-app/plugin-pool', 'design/shapes.ts')
+  const size = shapes.DEFAULT_POOL_SHAPE_DIMENSIONS.rectangle
+  const pool = PoolNode.parse({
+    id: 'pool_a',
+    parentId: level,
+    ...size,
+    polygon: shapes.createPoolShapePolygon('rectangle', size.length, size.width),
+  })
+  const fittings: AnyNode[] = attachments.createDefaultPoolAttachments(pool)
+  expect(fittings).toHaveLength(9)
+  const walkway = PathwayNode.parse({
+    id: 'pathway_a',
+    parentId: level,
+    vertices: [
+      { id: 'a', point: [30, 0] },
+      { id: 'b', point: [40, 0] },
+    ],
+    edges: [{ id: 'ab', from: 'a', to: 'b', width: 1.2 }],
+  })
+  const own = [tree, { ...pool, children: fittings.map(({ id }) => id) }, walkway]
+  const house = open([...own, ...fittings], false)
+  const group = [tree.id, wall.id, pool.id, walkway.id]
+  expect(clipboard.copySelectedNodesToEditorClipboard(group)).toBe(true)
+  for (const paste of [
+    () => clipboard.pasteEditorClipboardToLevel(level),
+    () => clipboard.duplicateNodesToLevel(group, level),
   ]) {
-    expect(copies.skippedIds).toEqual([])
-    expect(copies.pastedIds.map((id: AnyNodeId) => useScene.getState().nodes[id])).toMatchObject([
-      { type: 'wall' },
-      { type: 'trees:tree', height: 5, parentId: level },
-    ])
+    const before = Object.keys(useScene.getState().nodes)
+    const { pastedIds, skippedIds } = paste()
+    expect(skippedIds.toSorted()).toEqual([...own, ...fittings].map(({ id }) => id).toSorted())
+    const nodes = useScene.getState().nodes as Nodes
+    expect(Object.keys(nodes).filter((id) => !before.includes(id))).toEqual(pastedIds)
+    expect(nodes[pastedIds[0]]).toMatchObject({ type: 'wall', start: [0, 0], end: [10, 0] })
+    // Carried by the middle of the wall alone, not of a group that reaches to the tree.
+    const { minX, maxX } = shared.computeGroupPlanBox(pastedIds, level)
+    expect((minX + maxX) / 2).toBe(5)
+    for (const node of [...own, ...fittings]) expect(nodes[node.id]).toEqual(house[node.id]!)
   }
 })
 

@@ -298,16 +298,8 @@ function serializeClipboardPayload(payload: ClipboardPayload) {
   })
 }
 
-/**
- * A copied node, checked by core's schema or by the plugin's own. Undefined when its plugin is not
- * here. `parseStoredNode` itself keeps leaving plugin kinds alone: loading and undo hand them on as
- * they are saved, whichever plugins are installed.
- */
-function parseCopiedNode(node: AnyNode, get: (id: string) => unknown): AnyNode | undefined {
-  return (parseStoredNode(node, get) ?? nodeRegistry.forNode(node)?.schema.safeParse(node).data) as
-    | AnyNode
-    | undefined
-}
+/** Copying a plugin's object takes its plugin's help, so a paste leaves it out and lists it. */
+const isPluginNode = (node: AnyNode) => !ANY_NODE_KINDS.has(node.type)
 
 function parseClipboardPayload(text: string): ClipboardPayload | null {
   try {
@@ -353,9 +345,8 @@ function parseClipboardPayload(text: string): ClipboardPayload | null {
     // Resolve legacy keys in the source graph. The paste then validates every
     // newly allocated identity before publishing the first create.
     const byId = new Map(fragment.nodes.map((node) => [node.id, node]))
-    // One whose plugin is not here stays as it is, for the paste to leave out and list.
     const parsedNodes = fragment.nodes.map(
-      (node) => parseCopiedNode(node, (id) => byId.get(id)) ?? node,
+      (node) => (parseStoredNode(node, (id) => byId.get(id)) ?? node) as AnyNode,
     )
 
     const rootIds = candidate.rootIds as AnyNodeId[]
@@ -401,12 +392,18 @@ export function copySelectedNodesToEditorClipboard(selectedIds?: AnyNodeId[]) {
 
 /**
  * What a cut takes out of the scene: the copied roots, or only the copied cabinets where the rest
- * of their run stays.
+ * of their run stays. A root that is or holds a plugin's object stays too: no paste brings it back.
  */
 export function clipboardSourceIds(): AnyNodeId[] {
   const { nodes } = useScene.getState()
   const copied = new Map(clipboardPayload?.nodes.map((node) => [node.id as AnyNodeId, node]))
+  const stays = new Set<AnyNodeId>()
+  for (const node of [...copied.values()].filter(isPluginNode)) {
+    let at: AnyNode | undefined = node
+    for (; at && !stays.has(at.id); at = copied.get(at.parentId as AnyNodeId)) stays.add(at.id)
+  }
   return (clipboardPayload?.rootIds ?? []).flatMap((id) => {
+    if (stays.has(id)) return []
     const [root, node] = [copied.get(id), nodes[id]]
     if (!(root && node && 'children' in root && 'children' in node)) return [id]
     const taken = root.children as AnyNodeId[]
@@ -600,14 +597,8 @@ function applyClipboardPayloadToLevel(
   if (carry) putAway()
   const aimedLevel = getPasteTargetLevel(targetLevelId)
   if (!aimedLevel) return null
-  // A plugin that is not here, or refuses the node, loses only that node and what it hosts.
-  const unknown = copied.nodes.filter(
-    (node) =>
-      !refused.has(node.id as AnyNodeId) &&
-      !ANY_NODE_KINDS.has(node.type) &&
-      !nodeRegistry.forNode(node)?.schema.safeParse(node).success,
-  )
-  const leftOut = new Set([...refused, ...unknown.map((node) => node.id as AnyNodeId)])
+  const skippedIds = copied.nodes.filter(isPluginNode).map((node) => node.id as AnyNodeId)
+  const leftOut = new Set([...refused, ...skippedIds])
   const payload = leftOut.size > 0 ? withoutRefusedSubtrees(copied, leftOut) : copied
 
   const scene = useScene.getState()
@@ -670,7 +661,6 @@ function applyClipboardPayloadToLevel(
     type.id = (typeIds.get(type.id) ?? type.id) as ElementTypeNode['id']
     remapElementReferences(type, typeIds)
   }
-  const skippedIds = unknown.map((node) => node.id as AnyNodeId)
   const members = payload.nodes.filter((node) => {
     if (sceneRoles.elementType.node(node)) return false
     if (!isDerivedNode(node)) return true
@@ -729,12 +719,12 @@ function applyClipboardPayloadToLevel(
     const metadata = { ...(clone.metadata as Record<string, unknown>) }
     delete metadata.isNew
     delete metadata.isTransient
-    const result = parseCopiedNode(
-      { ...clone, metadata } as AnyNode,
+    const result = parseStoredNode(
+      { ...clone, metadata },
       (id) => scene.nodes[id] ?? copiesById.get(id),
     )
     if (!result) throw new Error('Unknown clipboard node')
-    return result
+    return result as AnyNode
   })
   const unfit = fitOpeningsToPastedWalls(pastedNodes, scene.nodes)
   if (unfit.size) {
