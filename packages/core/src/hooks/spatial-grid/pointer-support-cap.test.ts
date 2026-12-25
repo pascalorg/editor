@@ -2,11 +2,11 @@ import { beforeEach, describe, expect, test } from 'bun:test'
 import { z } from 'zod'
 import { nodeRegistry, registerNode } from '../../registry'
 import type { AnyNodeDefinition } from '../../registry/types'
-import type { AnyNode, SlabNode } from '../../schema'
+import { type AnyNode, type SlabNode, WallNode } from '../../schema'
 import useScene from '../../store/use-scene'
 import { GROUND_SUPPORT_ID, getFloorPlacedElevation } from './floor-placed-elevation'
 import { spatialGridManager } from './spatial-grid-manager'
-import { resolveSupportSlabPatch } from './support-host-patch'
+import { resolveSupportSlabPatch, resolveWallConstruction } from './support-host-patch'
 
 const LEVEL_ID = 'level_test'
 
@@ -484,4 +484,24 @@ describe('resolveSupportSlabPatch under a pointer cap (commit determinism)', () 
       supportSlabId: undefined,
     })
   })
+})
+
+test('a single wall drawn on flat ground keeps the pointer cap under an elevated deck', () => {
+  const deck = makeSlab(
+    'slab_deck',
+    [
+      [4.8, 0],
+      [8, 0],
+      [8, 4],
+      [4.8, 4],
+    ],
+    2,
+  )
+  addSlab(deck)
+  const wall = WallNode.parse({ start: [5, 1], end: [5, 3] })
+  const { walls } = resolveWallConstruction(nodesFor(makeLevel(), deck), LEVEL_ID, [wall], {
+    preferredSupportSlabId: GROUND_SUPPORT_ID,
+    supportCap: 0,
+  })
+  expect(walls[0]?.supportSlabId).toBe(GROUND_SUPPORT_ID)
 })

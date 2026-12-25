@@ -16,15 +16,16 @@ import {
   type Material,
   Matrix4,
   Mesh,
-  Object3D,
+  type Object3D,
   type Raycaster,
   Sphere,
   Vector3,
 } from 'three'
 import { acceleratedRaycast, MeshBVH } from 'three-mesh-bvh'
 import { markHighlight, tintEmissive } from '../../lib/editor-highlight'
-import { BATCHED_LAYER, SCENE_LAYER } from '../../lib/layers'
+import { BATCHED_LAYER, SCENE_LAYER, SHADOW_ONLY_LAYER } from '../../lib/layers'
 import { materialCastsShadow, opaqueShadowState } from '../../lib/material-shadow'
+import { sortBatchByGeometryThenDepth } from '../../lib/shared-batch-builds'
 import { bindSurfaceDepth, surfaceHitOrder } from '../../lib/surface-depth'
 import { yieldTask } from '../../lib/yield-task'
 import { CompilerIdentityTable } from './identity'
@@ -36,7 +37,7 @@ import {
   type PageWorkerRequest,
 } from './page-worker'
 import { trackCompiledGeometry } from './scene-geometry'
-import { CompilerStandIn } from './stand-in'
+import { CompilerStandIn, compiledSource } from './stand-in'
 import type { CompilerPatch, CompilerPrimitive, CompilerSceneRegistry, CompilerSlot } from './types'
 
 /**
@@ -51,10 +52,26 @@ const PAGE_VERTICES = 32768
 const PAGE_TASK_MS = 6
 const scratch = new Vector3()
 const local = new Matrix4()
+const rayBounds = new Box3()
+function copyBounds(out: Box3, part: PlainMeshPart, matrix: Matrix4) {
+  const [x, y, z, x1, y1, z1] = part.bounds
+  out.min.set(x, y, z)
+  out.max.set(x1, y1, z1)
+  return out.applyMatrix4(matrix)
+}
+function drawBounds(entry: CompilerPrimitive, matrix: Matrix4) {
+  const box = bounds(entry.part, matrix)
+  if (entry.pickVolume && entry.frame) {
+    const frame = matrix.clone().multiply(entry.matrix.clone().invert()).multiply(entry.frame)
+    box.union(entry.pickVolume.box.clone().applyMatrix4(frame))
+  }
+  return box
+}
 
 type Shape = { geometry: BufferGeometry; users: number; bvh: boolean }
 type Cell = { group: Group; bounds: Box3; pages: Set<number> }
 type Page = {
+  alternate?: BatchedMesh
   splitCount: number
   ranges?: Map<string, MergedRange>
   id: number
@@ -72,22 +89,22 @@ function bounds(part: PlainMeshPart, matrix: Matrix4): Box3 {
   ).applyMatrix4(matrix)
 }
 function separate(entry: CompilerPrimitive): boolean {
-  return !!(
-    entry.animated ||
-    entry.part.mutable ||
-    entry.material.transparent ||
-    (entry.material as { transmission?: number }).transmission
-  )
+  return entry.animated === true
 }
+
+function depthSorted(entry: CompilerPrimitive) {
+  return entry.material.transparent || !!(entry.material as { transmission?: number }).transmission
+}
+
 function cellKey(entry: CompilerPrimitive): string {
-  scratch.setFromMatrixPosition(entry.matrix)
+  scratch.setFromMatrixPosition(entry.cellAnchor ?? entry.matrix)
   return `${entry.storeyId}:${Math.floor(scratch.x / CELL_SIZE)}:${Math.floor(scratch.z / CELL_SIZE)}`
 }
 function cellOrigin(entry: CompilerPrimitive): [number, number, number] {
   return [
-    Math.floor(entry.matrix.elements[12]! / CELL_SIZE) * CELL_SIZE,
+    Math.floor((entry.cellAnchor ?? entry.matrix).elements[12]! / CELL_SIZE) * CELL_SIZE,
     0,
-    Math.floor(entry.matrix.elements[14]! / CELL_SIZE) * CELL_SIZE,
+    Math.floor((entry.cellAnchor ?? entry.matrix).elements[14]! / CELL_SIZE) * CELL_SIZE,
   ]
 }
 /**
@@ -97,10 +114,24 @@ function cellOrigin(entry: CompilerPrimitive): [number, number, number] {
  */
 function bucketKey(entry: CompilerPrimitive): string {
   const p = entry.part
-  return `${cellKey(entry)}:${entry.material.uuid}:${!!p.uvs}:${!!p.uvs2}:${!!p.colors}:${!!p.indices}:${!!p.castShadow}:${!!p.receiveShadow}:${p.renderOrder ?? 0}:${separate(entry) ? entry.key : entry.repeated ? 'repeated' : 'unique'}`
+  return `${cellKey(entry)}:${entry.material.uuid}:${entry.alternateMaterial?.uuid ?? ''}:${!!entry.part.metadata?.shadowOnly}:${!!p.uvs}:${!!p.uvs2}:${!!p.colors}:${!!p.indices}:${!!p.castShadow}:${!!p.receiveShadow}:${p.renderOrder ?? 0}:${separate(entry) ? entry.key : depthSorted(entry) ? 'glass' : entry.repeated ? 'repeated' : 'unique'}`
+}
+
+/**
+ * Three culls a batch by its own sphere but sorts it by its geometry's, which holds the shapes as
+ * authored, around the origin. Unshared, pages are drawn in no order and hidden pixels are lit.
+ */
+function sortByDrawnParts(mesh: BatchedMesh) {
+  mesh.geometry.boundingSphere = mesh.boundingSphere
 }
 
 /** Cell-local pages retain semantic identity without source meshes for opaque geometry. */
+type DrawPreview = {
+  geometry?: BufferGeometry
+  material?: Material | Material[]
+  castShadow?: boolean
+  dispose?(): void
+}
 export class RenderCompiler {
   registry?: CompilerSceneRegistry
 
@@ -112,6 +143,9 @@ export class RenderCompiler {
     }
   }
 
+  private readonly storeyPages = new Map<string, Set<Page>>()
+  private readonly storeyBounds = new Map<string, Box3>()
+  private readonly glassKeys = new Set<string>()
   private readonly storeyNodes = new Map<string, Set<string>>()
   private readonly nodeStoreys = new Map<string, Set<string>>()
   readonly standIns = new Map<string, CompilerStandIn>()
@@ -120,6 +154,7 @@ export class RenderCompiler {
   private readonly shadowMaterials = new Map<string, string | null>()
   private readonly inspectionMaterials = new Map<string, Material>()
   private readonly overrides = new Map<string, Material>()
+  private readonly displayMaterials = new Map<string, Material>()
   private readonly tints = new Map<string, { color: number; amount: number }>()
   private readonly tintMaterials = new WeakMap<Material, Map<string, Material>>()
   readonly islandNodes = new Set<string>()
@@ -140,13 +175,22 @@ export class RenderCompiler {
   }
   notifyOwnership(): void {
     this.ownershipVersion++
+    this.stats.ownershipChanges++
     for (const listener of this.ownershipListeners) listener()
   }
   readonly identity = new CompilerIdentityTable()
   readonly storeys = new Map<string, Group>()
   readonly cells = new Map<string, Cell>()
   readonly pages = new Map<number, Page>()
-  readonly stats = { rebuiltPages: 0, matrixWrites: 0, rejectedResults: 0 }
+  readonly stats = {
+    rebuiltPages: 0,
+    matrixWrites: 0,
+    rejectedResults: 0,
+    sortedParts: 0,
+    visibilityPages: 0,
+    boundsPages: 0,
+    ownershipChanges: 0,
+  }
   /**
    * Called when compiled geometry changes what shadow maps hold outside a publication (poses,
    * materials, visibility and layers). Pages are shadow-neutral to the frame walk, so the compiler reports them.
@@ -161,12 +205,14 @@ export class RenderCompiler {
   }
   private readonly unusedShapes = new Set<string>()
   private readonly shapes = new Map<string, Shape>()
+  private readonly dirtyCells = new Set<string>()
   private readonly buckets = new Map<string, Set<number>>()
   private readonly previewMeshes = new Map<
     string,
     { mesh?: InstancedMesh; indices?: Uint16Array | Uint32Array; start?: number }
   >()
   private readonly previews = new Map<string, Matrix4>()
+  private readonly partMotions = new Map<string, Matrix4>()
   private readonly pickingSuppressions = new Map<string, number>()
   private revision: Revision = { epoch: '', sequence: 0 }
   private nextPage = 0
@@ -176,7 +222,11 @@ export class RenderCompiler {
     run(input: PageWorkerRequest): Promise<PageWorkerOutput>
   }
 
-  constructor(readonly root: Group) {
+  constructor(
+    readonly root: Group,
+    /** The whole scene went: another document took its place, or none does. */
+    private readonly cleared?: () => void,
+  ) {
     // The shared pick target must remain reachable while individual slots
     // change layers. Compiled page meshes do not raycast independently.
     root.userData.compilerRoot = true
@@ -266,6 +316,7 @@ export class RenderCompiler {
     group.updateMatrix()
     storey.add(group)
     cell = { group, pages: new Set(), bounds: new Box3() }
+    this.dirtyCells.add(key)
     this.cells.set(key, cell)
     return cell
   }
@@ -296,7 +347,7 @@ export class RenderCompiler {
     }
     const merged = buffers
       ? { mesh: new Mesh(mergedGeometry(buffers), first.material), ranges: new Map(buffers.ranges) }
-      : !separate(first) && !first.repeated
+      : !separate(first) && !first.repeated && !depthSorted(first)
         ? mergePage(entries, (entry) => this.shape(entry).geometry, cell.group.position)
         : undefined
     const mesh =
@@ -326,7 +377,7 @@ export class RenderCompiler {
     try {
       for (const entry of entries.values()) {
         let instance = merged ? mergedInstance++ : 0
-        const matrix = this.displayPose(entry)
+        const matrix = this.pose(entry)
         if (mesh instanceof BatchedMesh) {
           let geometryId = geometries.get(entry.geometryHash)
           if (geometryId === undefined) {
@@ -343,7 +394,7 @@ export class RenderCompiler {
         }
         mesh.userData.nodeIds[instance] = entry.nodeId
         mesh.userData.subIds[instance] = entry.address
-        pageBounds.union(bounds(entry.part, matrix))
+        pageBounds.union(drawBounds(entry, matrix))
       }
     } catch (error) {
       if (mesh instanceof BatchedMesh) mesh.dispose()
@@ -351,8 +402,17 @@ export class RenderCompiler {
       throw error
     }
     if (mesh instanceof BatchedMesh) {
+      // Transmission can use an opaque material flag. Sort the visible draw ranges, never
+      // the instance table: ray and part addresses must survive a camera reversal.
+      if (depthSorted(first))
+        mesh.setCustomSort((list) => {
+          this.stats.sortedParts += list.length
+          list.sort((a, b) => b.z - a.z)
+        })
+      else mesh.setCustomSort(sortBatchByGeometryThenDepth)
       mesh.boundingSphere = pageBounds.getBoundingSphere(new Sphere())
       mesh.boundingSphere.center.sub(cell.group.position)
+      sortByDrawnParts(mesh)
     }
     // Exact semantic rays run through cells and cached source BVHs, never the merged atlas.
     mesh.raycast = () => {}
@@ -391,14 +451,17 @@ export class RenderCompiler {
     this.stats.rebuiltPages = 0
     const multiplicity = new Map<string, number>()
     for (const entry of patch.upsert)
-      if (!separate(entry))
+      if (!separate(entry) && !depthSorted(entry))
         multiplicity.set(entry.geometryHash, (multiplicity.get(entry.geometryHash) ?? 0) + 1)
     const entries = patch.upsert.map((entry) => {
       const previous = this.identity.slots.get(entry.key)?.primitive
       const users =
         (this.shapes.get(entry.geometryHash)?.users ?? 0) -
         (previous?.geometryHash === entry.geometryHash ? 1 : 0)
-      return { ...entry, repeated: (multiplicity.get(entry.geometryHash) ?? 0) + users > 1 }
+      return {
+        ...entry,
+        repeated: entry.repeated || (multiplicity.get(entry.geometryHash) ?? 0) + users > 1,
+      }
     })
     const changed = new Map<number, Map<string, CompilerPrimitive>>()
     const occupancy = new Map<number, { hashes: Set<string>; vertices: number }>()
@@ -479,6 +542,7 @@ export class RenderCompiler {
         if (entries.size) replacements.set(id, this.buildPage(id, entries))
     } catch (error) {
       for (const page of replacements.values()) {
+        page.alternate?.dispose()
         if (page.mesh instanceof BatchedMesh) page.mesh.dispose()
         else if (page.ranges) page.mesh.geometry.dispose()
       }
@@ -537,7 +601,7 @@ export class RenderCompiler {
       const merged = await Promise.all(
         [...changed].map(async ([id, entries]) => {
           const first = entries.values().next().value
-          if (!offload || !first || separate(first) || first.repeated)
+          if (!offload || !first || separate(first) || first.repeated || depthSorted(first))
             return [id, undefined] as const
           const result = await workers.run({
             kind: 'merge',
@@ -611,6 +675,7 @@ export class RenderCompiler {
         return true
       } finally {
         for (const page of replacements.values()) {
+          page.alternate?.dispose()
           if (page.mesh instanceof BatchedMesh) page.mesh.dispose()
           else if (page.ranges) page.mesh.geometry.dispose()
         }
@@ -635,23 +700,45 @@ export class RenderCompiler {
         if (!shadows.has(material)) shadows.set(material, opaqueShadowState(material))
       }
     if (!this.publicationShadowNeutral(changed, replacements, shadows)) this.shadowChange = true
+    // stagePatch preserves the primitive object for peers of an edited slot. Their
+    // GPU indices may move, but their semantic frames and proxy transforms did not.
+    const repacked = new Set<string>()
     const affectedNodes = new Set<string>()
+    const retired = new Map<string, CompilerPrimitive>()
     const proxies = new Map<string, Mesh>()
     for (const id of changed.keys()) {
       const old = this.pages.get(id)
       if (!old) continue
       for (const key of old.entries.keys()) this.removePreviewMesh(key)
+      const storeyId = old.entries.values().next().value!.storeyId
+      const pages = this.storeyPages.get(storeyId)!
+      pages.delete(old)
+      if (!pages.size) this.storeyPages.delete(storeyId)
+      this.storeyBounds.delete(storeyId)
+      old.alternate?.removeFromParent()
+      old.alternate?.dispose()
       old.mesh.removeFromParent()
+      this.dirtyCells.add(cellKey(old.entries.values().next().value!))
       old.cell.pages.delete(id)
-      this.buckets.get(old.bucket)?.delete(id)
+      const bucket = this.buckets.get(old.bucket)!
+      bucket.delete(id)
+      if (!bucket.size) this.buckets.delete(old.bucket)
+      const replacement = replacements.get(id)
       for (const [key, entry] of old.entries) {
-        affectedNodes.add(entry.nodeId)
+        if (replacement?.entries.get(key) === entry) repacked.add(key)
+        else affectedNodes.add(entry.nodeId)
+        if (entry.pickVolume || this.overrides.has(key) || this.drawPreviews.has(key))
+          retired.set(key, entry)
         const proxy = this.identity.slots.get(key)?.proxy
         if (proxy) {
-          proxy.visible = false
-          proxy.removeFromParent()
+          if (!repacked.has(key)) {
+            this.standIns.get(entry.nodeId)?.sources?.delete(proxy)
+            proxy.visible = false
+            proxy.removeFromParent()
+          }
           proxies.set(key, proxy)
         }
+        this.glassKeys.delete(key)
         this.identity.delete(key)
         this.shadowMaterials.delete(key)
         if (--this.shapes.get(entry.geometryHash)!.users === 0)
@@ -662,6 +749,14 @@ export class RenderCompiler {
       this.pages.delete(id)
     }
     for (const [id, page] of replacements) {
+      const storeyId = page.entries.values().next().value!.storeyId
+      let pages = this.storeyPages.get(storeyId)
+      if (!pages) {
+        pages = new Set()
+        this.storeyPages.set(storeyId, pages)
+      }
+      pages.add(page)
+      this.storeyBounds.delete(storeyId)
       this.pages.set(id, page)
       page.cell.pages.add(id)
       page.cell.group.add(page.mesh)
@@ -674,16 +769,29 @@ export class RenderCompiler {
       bucket.add(id)
       let instanceId = 0
       for (const [key, primitive] of page.entries) {
-        affectedNodes.add(primitive.nodeId)
+        if (!repacked.has(key)) affectedNodes.add(primitive.nodeId)
         this.shapes.get(primitive.geometryHash)!.users++
         this.unusedShapes.delete(primitive.geometryHash)
         const slot = { pageId: id, instanceId: instanceId++, primitive, proxy: proxies.get(key) }
         this.identity.set(key, slot)
+        if ((primitive.part.metadata?.slotId ?? primitive.part.materialSlot) === 'glass')
+          this.glassKeys.add(key)
         this.shadowMaterials.set(key, shadows.get(this.overrides.get(key) ?? primitive.material)!)
-        if (slot.proxy) {
+        if (slot.proxy && !repacked.has(key)) {
           slot.proxy.visible = true
           this.proxy(slot)
         }
+      }
+    }
+    for (const [key, old] of retired) {
+      const next = this.identity.slots.get(key)?.primitive
+      if (old.pickVolume !== next?.pickVolume) old.pickVolume?.dispose()
+      if (
+        old.part.metadata?.paintRole !== next?.part.metadata?.paintRole ||
+        old.geometryHash !== next?.geometryHash
+      ) {
+        if (old.nodeType === 'wall') this.overrides.delete(key)
+        this.drawPreviews.delete(key)
       }
     }
     this.stats.rebuiltPages = replacements.size
@@ -693,13 +801,18 @@ export class RenderCompiler {
       this.syncStandIn(id)
     }
     for (const page of replacements.values()) {
-      page.mesh.layers.mask =
-        this.storeyVisibility.get(page.entries.values().next().value!.storeyId)?.mask ??
-        1 << SCENE_LAYER
-      for (const key of page.entries.keys()) this.refreshSlot(key)
+      page.mesh.layers.mask = page.entries.values().next().value!.part.metadata?.shadowOnly
+        ? 1 << SHADOW_ONLY_LAYER
+        : (this.storeyVisibility.get(page.entries.values().next().value!.storeyId)?.mask ??
+          1 << SCENE_LAYER)
+      for (const key of page.entries.keys()) this.refreshSlot(key, !repacked.has(key))
     }
+    for (const key of this.partMotions.keys())
+      if (!this.identity.slots.has(key)) this.partMotions.delete(key)
     for (const key of this.previews.keys())
       if (!this.identity.slots.has(key)) this.previews.delete(key)
+    for (const key of this.displayMaterials.keys())
+      if (!this.identity.slots.has(key)) this.displayMaterials.delete(key)
     for (const key of this.overrides.keys())
       if (!this.identity.slots.has(key)) this.overrides.delete(key)
     for (const key of this.tints.keys()) if (!this.identity.slots.has(key)) this.tints.delete(key)
@@ -746,13 +859,66 @@ export class RenderCompiler {
     return after === before.size
   }
 
-  private lifts?: ReadonlyMap<string, number>
-  private displayPose(entry: CompilerPrimitive): Matrix4 {
+  private readonly presentation = new Map<string, Matrix4>()
+  /** Presentation is independent of live edits and moving subgroups. */
+  present(nodeId: string, local: Matrix4 | null) {
+    const keys = this.identity.nodes.get(nodeId)
+    if (!keys) return
+    const first = keys.values().next().value
+    const frame = first ? this.identity.slots.get(first)?.primitive.frame : undefined
+    if (local && frame)
+      this.presentation.set(nodeId, frame.clone().multiply(local).multiply(frame.clone().invert()))
+    else this.presentation.delete(nodeId)
+    for (const key of keys) {
+      const slot = this.identity.slots.get(key)!
+      this.storeyBounds.delete(slot.primitive.storeyId)
+      this.refreshPose(slot, !local)
+    }
+    this.onShadowsChanged?.()
+  }
+
+  localBounds(nodeId: string, out: Box3) {
+    out.makeEmpty()
+    for (const key of this.identity.nodes.get(nodeId) ?? []) {
+      const { part, matrix, frame } = this.identity.slots.get(key)!.primitive
+      if (!frame || part.visible === false || part.metadata?.shadowOnly) continue
+      out.union(bounds(part, frame.clone().invert().multiply(matrix)))
+    }
+    return out
+  }
+
+  private pose(entry: CompilerPrimitive) {
     const base = this.previews.get(entry.key) ?? entry.matrix
-    const dy = this.lifts?.get(entry.nodeId)
-    if (!dy) return base
-    const pose = base.clone()
-    pose.elements[13] += dy
+    const motion = this.partMotions.get(entry.key)
+    const oriented = motion ? base.clone().multiply(motion) : base
+    const presentation = this.presentation.get(entry.nodeId)
+    const shown = presentation ? oriented.clone().premultiply(presentation) : oriented
+    return this.lifted(entry.nodeId, shown)
+  }
+
+  /** Move the parts of one preserved hinge or sash in result coordinates. Keep its host fixed. */
+  previewGroup(nodeId: string, groupId: string, delta: Matrix4 | null, open?: boolean): void {
+    for (const key of this.identity.nodes.get(nodeId) ?? []) {
+      const slot = this.identity.slots.get(key)!
+      const { part, storeyId } = slot.primitive
+      if (part.parentId !== groupId) continue
+      if (open !== undefined) slot.primitive.swingOpen = open
+      if (delta) {
+        const local = part.localMatrix ? new Matrix4().fromArray(part.localMatrix) : new Matrix4()
+        this.partMotions.set(key, local.clone().invert().multiply(delta).multiply(local))
+      } else this.partMotions.delete(key)
+      this.storeyBounds.delete(storeyId)
+      if (part.castShadow) this.onShadowsChanged?.()
+      this.refreshPose(slot, !delta)
+    }
+  }
+
+  private lifts?: ReadonlyMap<string, number>
+  private lifted(nodeId: string, matrix: Matrix4): Matrix4 {
+    const dy = this.lifts?.get(nodeId)
+    if (!dy) return matrix
+    const pose = matrix.clone()
+    pose.elements[13]! += dy
     return pose
   }
 
@@ -768,19 +934,18 @@ export class RenderCompiler {
       if (!keys) continue
       this.syncStandIn(id, false)
       for (const key of keys) {
-        this.refreshSlot(key, true)
-        pages.add(this.pages.get(this.identity.slots.get(key)!.pageId)!)
+        this.refreshSlot(key, true, true)
+        const slot = this.identity.slots.get(key)!
+        this.storeyBounds.delete(slot.primitive.storeyId)
+        pages.add(this.pages.get(slot.pageId)!)
       }
     }
     const cells = new Set<Cell>()
     for (const page of pages) {
       page.bounds.makeEmpty()
       for (const entry of page.entries.values())
-        page.bounds.union(bounds(entry.part, this.displayPose(entry)))
-      if (page.mesh instanceof BatchedMesh) {
-        page.bounds.getBoundingSphere(page.mesh.boundingSphere!)
-        page.mesh.boundingSphere!.center.sub(page.cell.group.position)
-      }
+        page.bounds.union(drawBounds(entry, this.pose(entry)))
+      this.syncDrawSphere(page)
       cells.add(page.cell)
     }
     for (const cell of cells) {
@@ -794,6 +959,7 @@ export class RenderCompiler {
   preview(key: string, matrix: Matrix4 | null): void {
     const slot = this.identity.slots.get(key)
     if (!slot) return
+    this.storeyBounds.delete(slot.primitive.storeyId)
     const previous = this.previews.get(key) ?? slot.primitive.matrix
     const next = matrix ?? slot.primitive.matrix
     const material = this.overrides.get(key) ?? slot.primitive.material
@@ -802,16 +968,84 @@ export class RenderCompiler {
     if (matrix) this.previews.set(key, matrix.clone())
     else this.previews.delete(key)
     this.syncStandIn(slot.primitive.nodeId, false)
-    this.refreshSlot(key)
-    if (!matrix) {
+    this.refreshPose(slot, !matrix)
+  }
+
+  private refreshPose(slot: CompilerSlot, reset: boolean) {
+    this.refreshSlot(slot.primitive.key)
+    if (reset) {
       const page = this.pages.get(slot.pageId)!
       page.bounds.makeEmpty()
       for (const entry of page.entries.values())
-        page.bounds.union(bounds(entry.part, this.displayPose(entry)))
+        page.bounds.union(drawBounds(entry, this.pose(entry)))
+      this.syncDrawSphere(page)
       page.cell.bounds.makeEmpty()
       for (const id of page.cell.pages) page.cell.bounds.union(this.pages.get(id)!.bounds)
     }
     this.stats.matrixWrites++
+  }
+
+  private readonly drawPreviews = new Map<string, DrawPreview>()
+  /** Promote only the affected draws. Geometry and materials belong to the caller,
+   * never to the immutable shape cache or an interaction proxy. */
+  previewDraws(
+    id: string,
+    create: (geometry: BufferGeometry, entry: CompilerPrimitive) => DrawPreview | undefined,
+  ) {
+    const active = new Map<string, DrawPreview>()
+    const release = () => {
+      for (const [key, preview] of active) {
+        if (this.drawPreviews.get(key) === preview) {
+          this.drawPreviews.delete(key)
+          this.refreshSlot(key)
+        }
+        preview.dispose?.()
+      }
+      active.clear()
+    }
+    try {
+      for (const key of this.identity.nodes.get(id) ?? []) {
+        const entry = this.identity.slots.get(key)!.primitive
+        if (entry.part.metadata?.shadowOnly || entry.pickOnly) continue
+        const draw = create(this.shape(entry).geometry, entry)
+        if (!draw) continue
+        active.set(key, draw)
+        this.drawPreviews.set(key, draw)
+        this.refreshSlot(key)
+      }
+    } catch (error) {
+      release()
+      throw error
+    }
+    return release
+  }
+
+  /** A scoped material change on matching parts, independent of the lifetime of a page. */
+  previewMaterials(
+    target: string,
+    select: (part: PlainMeshPart, address: string) => Material | null | undefined,
+  ) {
+    const changes: { key: string; before?: Material; shown: Material }[] = []
+    const restore = () => {
+      for (const { key, before, shown } of changes.splice(0).reverse()) {
+        const current = this.overrides.get(key) ?? this.identity.slots.get(key)?.primitive.material
+        if (current === shown) this.setSlotOverride(key, before ?? null)
+      }
+    }
+    try {
+      const keys = this.identity.addresses.get(target) ?? this.identity.nodes.get(target)
+      for (const key of keys ?? []) {
+        const { part, address } = this.identity.slots.get(key)!.primitive
+        const shown = select(part, address)
+        if (!shown) continue
+        changes.push({ key, before: this.overrides.get(key), shown })
+        this.setSlotOverride(key, shown)
+      }
+    } catch (error) {
+      restore()
+      throw error
+    }
+    return changes.length ? Object.assign(restore, { commit: restore }) : null
   }
 
   // Presentation is independent of paint, tint and authoring previews. Keep the
@@ -878,8 +1112,27 @@ export class RenderCompiler {
     return cached
   }
 
+  setDisplayMaterial(key: string, material: Material | null) {
+    const slot = this.identity.slots.get(key)
+    if (!slot) return
+    const next = material === slot.primitive.material ? null : material
+    if ((this.displayMaterials.get(key) ?? null) === next) return
+    const previous = this.resolveSlotMaterial(key, slot.primitive.material)
+    if (next) this.displayMaterials.set(key, next)
+    else this.displayMaterials.delete(key)
+    const shown = this.resolveSlotMaterial(key, slot.primitive.material)
+    if (
+      slot.primitive.part.castShadow &&
+      previous !== shown &&
+      (opaqueShadowState(previous) === null ||
+        opaqueShadowState(previous) !== opaqueShadowState(shown))
+    )
+      this.onShadowsChanged?.()
+    this.refreshSlot(key)
+  }
+
   private resolveSlotMaterial(key: string, baseMaterial: Material): Material {
-    const base = this.overrides.get(key) ?? baseMaterial
+    const base = this.overrides.get(key) ?? this.displayMaterials.get(key) ?? baseMaterial
     const tint = this.tints.get(key)
     return tint ? this.tintedMaterial(base, tint) : base
   }
@@ -910,15 +1163,31 @@ export class RenderCompiler {
     if (scope === 'storey') {
       const group = this.storeys.get(id)
       if (group) group.visible = next.visible !== false
-      if (previous?.visible !== next.visible) this.syncFrames([id])
-      for (const page of this.pages.values()) {
-        if (page.entries.values().next().value!.storeyId !== id) continue
-        page.mesh.layers.mask = next.mask ?? 1 << SCENE_LAYER
-        for (const key of page.entries.keys()) this.refreshSlot(key)
+      if (previous?.mask === next.mask) return
+      for (const page of this.storeyPages.get(id) ?? []) {
+        this.stats.visibilityPages++
+        page.mesh.layers.mask =
+          next.mask && page.entries.values().next().value!.part.metadata?.shadowOnly
+            ? 1 << SHADOW_ONLY_LAYER
+            : (next.mask ?? 1 << SCENE_LAYER)
+        if (page.alternate) page.alternate.layers.mask = page.mesh.layers.mask
       }
+      // Only independent masks or promoted draws need per-part work.
+      for (const nodeId of this.nodeVisibility.keys()) {
+        if (!this.nodeStoreys.get(nodeId)?.has(id)) continue
+        for (const key of this.identity.nodes.get(nodeId) ?? []) this.refreshSlot(key)
+      }
+      for (const key of this.previewMeshes.keys())
+        if (this.identity.slots.get(key)?.primitive.storeyId === id) this.refreshSlot(key)
     } else {
       const standIn = this.standIns.get(id)
-      if (standIn) standIn.visible = next.visible !== false
+      if (standIn) {
+        const key = this.identity.nodes.get(id)?.values().next().value
+        standIn.syncVisibility(
+          next.visible !== false &&
+            (!key || this.identity.slots.get(key)?.primitive.nodeVisible !== false),
+        )
+      }
       for (const key of this.identity.nodes.get(id) ?? []) this.refreshSlot(key)
     }
   }
@@ -926,25 +1195,34 @@ export class RenderCompiler {
   private mask(entry: CompilerPrimitive): number {
     const storey = this.storeyVisibility.get(entry.storeyId)?.mask ?? 1 << SCENE_LAYER
     const node = this.nodeVisibility.get(entry.nodeId)?.mask
+    if (entry.part.metadata?.shadowOnly && storey && (node === undefined || node))
+      return 1 << SHADOW_ONLY_LAYER
     if (node === undefined || node & (1 << SCENE_LAYER)) return storey
     if (storey & (1 << SCENE_LAYER)) return node
     return node & storey
   }
 
-  private refreshSlot(key: string, deferBounds = false): void {
+  private refreshSlot(key: string, refreshProxy = true, deferBounds = false): void {
     const slot = this.identity.slots.get(key)
     if (!slot) return
     const { primitive: entry } = slot
     const page = this.pages.get(slot.pageId)!
-    const pose = this.displayPose(entry)
+    const pose = this.pose(entry)
     const material =
       this.inspectionMaterials.get(entry.nodeId) ?? this.resolveSlotMaterial(key, entry.material)
     const mask = this.mask(entry)
     const visible =
       entry.part.visible !== false && this.nodeVisibility.get(entry.nodeId)?.visible !== false
+    const alternate = entry.alternateMaterial === material && page.mesh instanceof BatchedMesh
+    const draw = this.drawPreviews.get(key)
     const split = !!(
-      (page.ranges && (this.previews.has(key) || this.lifts?.has(entry.nodeId))) ||
-      material !== entry.material ||
+      draw ||
+      this.partMotions.has(key) ||
+      ((page.ranges || entry.part.mutable) &&
+        (this.previews.has(key) ||
+          this.presentation.has(entry.nodeId) ||
+          this.lifts?.has(entry.nodeId))) ||
+      (!alternate && material !== entry.material) ||
       mask !== page.mesh.layers.mask ||
       !visible
     )
@@ -993,9 +1271,14 @@ export class RenderCompiler {
         page.cell.group.add(mesh)
         preview.mesh = mesh
       }
-      preview.mesh.material = material
+      preview.mesh.geometry = draw?.geometry ?? this.shape(entry).geometry
+      preview.mesh.material = draw?.material ?? material
       preview.mesh.layers.mask = mask
-      preview.mesh.castShadow = (entry.part.castShadow ?? false) && materialCastsShadow(material)
+      preview.mesh.castShadow =
+        (entry.part.castShadow ?? false) &&
+        (materialCastsShadow(material) ||
+          (material.userData.wallTranslucent === true && materialCastsShadow(entry.material)))
+      if (draw?.castShadow !== undefined) preview.mesh.castShadow = draw.castShadow
       // Slot edits report shadow changes explicitly, including changes between two overrides.
       preview.mesh.userData.shadowNeutral = true
       preview.mesh.receiveShadow = page.mesh.receiveShadow
@@ -1009,21 +1292,45 @@ export class RenderCompiler {
     }
     if (page.mesh instanceof BatchedMesh) {
       page.mesh.setMatrixAt(slot.instanceId, this.cellMatrix(page.cell, pose))
-      page.mesh.setVisibleAt(slot.instanceId, !split && visible)
+      page.mesh.setVisibleAt(slot.instanceId, !split && visible && !alternate)
+      if (alternate && !page.alternate) {
+        const batch = page.mesh.clone()
+        batch.material = material
+        batch.castShadow = page.mesh.castShadow && materialCastsShadow(material)
+        for (let i = 0; i < page.entries.size; i++) batch.setVisibleAt(i, false)
+        batch.raycast = () => {}
+        page.cell.group.add(batch)
+        page.alternate = batch
+      }
+      if (page.alternate) {
+        page.alternate.layers.mask = page.mesh.layers.mask
+        page.alternate.setVisibleAt(slot.instanceId, !split && visible && alternate)
+        if (alternate) page.alternate.setMatrixAt(slot.instanceId, this.cellMatrix(page.cell, pose))
+      }
     } else if (!page.ranges) {
       page.mesh.matrix.copy(this.cellMatrix(page.cell, pose))
       page.mesh.matrixWorldNeedsUpdate = true
     }
     // A bulk lift recomputes each affected page and cell once.
     if (!deferBounds) {
-      page.bounds.union(bounds(entry.part, pose))
+      page.bounds.union(drawBounds(entry, pose))
       page.cell.bounds.union(page.bounds)
-      if (page.mesh instanceof BatchedMesh) {
-        page.bounds.getBoundingSphere(page.mesh.boundingSphere!)
-        page.mesh.boundingSphere!.center.sub(page.cell.group.position)
+      this.syncDrawSphere(page)
+    }
+    if (refreshProxy && slot.proxy) this.proxy(slot)
+  }
+
+  private syncDrawSphere(page: Page) {
+    if (page.mesh instanceof BatchedMesh) {
+      page.bounds.getBoundingSphere(page.mesh.boundingSphere!)
+      page.mesh.boundingSphere!.center.sub(page.cell.group.position)
+      if (page.alternate) {
+        page.alternate.boundingSphere = (page.alternate.boundingSphere ?? new Sphere()).copy(
+          page.mesh.boundingSphere!,
+        )
+        sortByDrawnParts(page.alternate)
       }
     }
-    if (slot.proxy) this.proxy(slot)
   }
 
   private syncNodeStoreys(id: string): void {
@@ -1050,6 +1357,22 @@ export class RenderCompiler {
     this.nodeStoreys.set(id, storeys)
   }
 
+  private readonly frameListeners = new Map<string, Set<() => void>>()
+
+  /** Mixed children only need work when their compiled host changes. */
+  onFrameChange(id: string, listener: () => void) {
+    let listeners = this.frameListeners.get(id)
+    if (!listeners) {
+      listeners = new Set()
+      this.frameListeners.set(id, listeners)
+    }
+    listeners.add(listener)
+    return () => {
+      listeners.delete(listener)
+      if (!listeners.size) this.frameListeners.delete(id)
+    }
+  }
+
   syncStandIn(id: string, refreshChildren = true): void {
     const keys = this.identity.nodes.get(id)
     let standIn = this.standIns.get(id)
@@ -1066,34 +1389,35 @@ export class RenderCompiler {
     if (!standIn) {
       standIn = new CompilerStandIn(this, id, slot.primitive.nodeType ?? id.split('_')[0]!)
       this.standIns.set(id, standIn)
-      this.root.add(standIn)
     }
     standIn.userData.storeyId = baseStoreyId
     const frame = slot.primitive.frame ?? slot.primitive.matrix
-    const delta = this.displayPose(slot.primitive)
+    const delta = this.lifted(id, this.previews.get(slot.primitive.key) ?? slot.primitive.matrix)
     standIn.matrix.copy(frame)
     if (delta !== slot.primitive.matrix)
       standIn.matrix.premultiply(delta.clone().multiply(slot.primitive.matrix.clone().invert()))
     const storey = this.storeys.get(baseStoreyId)
     if (storey) standIn.matrix.premultiply(storey.matrix)
-    standIn.visible =
-      slot.primitive.nodeVisible !== false && this.nodeVisibility.get(id)?.visible !== false
+    standIn.syncVisibility(
+      slot.primitive.nodeVisible !== false && this.nodeVisibility.get(id)?.visible !== false,
+    )
     standIn.matrixWorldNeedsUpdate = true
-    Object3D.prototype.updateWorldMatrix.call(standIn, true, false)
+    standIn.updateWorldMatrix(true, false)
     standIn.userData.parentId = slot.primitive.parentId
     const parent = slot.primitive.parentId
       ? this.registry?.nodes.get(slot.primitive.parentId)
       : undefined
     if (parent) {
-      Object3D.prototype.updateWorldMatrix.call(parent, true, false)
+      parent.updateWorldMatrix(true, false)
       new Matrix4()
         .copy(parent.matrixWorld)
         .invert()
         .multiply(standIn.matrixWorld)
         .decompose(standIn.position, standIn.quaternion, standIn.scale)
     } else standIn.matrix.decompose(standIn.position, standIn.quaternion, standIn.scale)
-    if (!refreshChildren) return
-    for (const child of standIn.children) {
+    for (const listener of this.frameListeners.get(id) ?? []) listener()
+    if (!refreshChildren || !standIn.sources) return
+    for (const child of standIn.sources) {
       const member = this.identity.slots.get(child.userData.compilerKey)
       if (member) this.proxy(member)
     }
@@ -1107,22 +1431,28 @@ export class RenderCompiler {
   /** Page bounds are in storey space, including live preview poses. */
   expandWorldBounds(target: Box3): void {
     const world = new Box3()
-    for (const page of this.pages.values()) {
-      const storey = page.cell.group.parent
-      if (!storey) continue
-      storey.updateWorldMatrix(true, false)
-      target.union(world.copy(page.bounds).applyMatrix4(storey.matrixWorld))
+    this.root.updateWorldMatrix(true, false, true)
+    for (const [id, pages] of this.storeyPages) {
+      const storey = this.storeys.get(id)!
+      storey.updateWorldMatrix(false, false, true)
+      let cached = this.storeyBounds.get(id)
+      if (!cached) {
+        cached = new Box3()
+        for (const page of pages) {
+          this.stats.boundsPages++
+          cached.union(page.bounds)
+        }
+        this.storeyBounds.set(id, cached)
+      }
+      target.union(world.copy(cached).applyMatrix4(storey.matrixWorld))
     }
   }
 
-  /**
-   * A node's compiled parts without materializing proxies: scene-wide scans (glass flags,
-   * shadow bounds) read these, since materializing every stand-in costs a mesh per part.
-   */
-  /**
-   * Every compiled part's material slot and current material, in one pass over the slots: a
-   * scene-wide material scan visits the compiler once instead of once per stand-in.
-   */
+  forEachGlassMaterial(callback: (material: Material) => void) {
+    for (const key of this.glassKeys)
+      callback(this.overrides.get(key) ?? this.identity.slots.get(key)!.primitive.material)
+  }
+
   forEachSlotMaterial(callback: (slotId: unknown, material: Material) => void): void {
     for (const [key, { primitive }] of this.identity.slots)
       callback(
@@ -1133,6 +1463,34 @@ export class RenderCompiler {
       )
   }
 
+  /** Read immutable shape buffers in world space without creating interaction or export proxies. */
+  forEachGeometry(
+    nodeId: string,
+    visit: (
+      geometry: BufferGeometry,
+      matrix: Matrix4,
+      part: PlainMeshPart,
+      material: Material,
+    ) => void,
+    atRest = false,
+  ) {
+    this.root.updateWorldMatrix(true, false, true)
+    for (const key of this.identity.nodes.get(nodeId) ?? []) {
+      const entry = this.identity.slots.get(key)!.primitive
+      if (entry.part.visible === false || entry.pickOnly || entry.part.metadata?.shadowOnly)
+        continue
+      const storey = this.storeys.get(entry.storeyId)
+      if (!storey?.visible) continue
+      storey.updateWorldMatrix(false, false, true)
+      visit(
+        this.shape(entry).geometry,
+        (atRest ? entry.matrix : this.pose(entry)).clone().premultiply(storey.matrixWorld),
+        entry.part,
+        entry.material,
+      )
+    }
+  }
+
   forEachSource(
     nodeId: string,
     callback: (source: { slotId: unknown; material: Material; bounds: Box3 }) => void,
@@ -1141,19 +1499,24 @@ export class RenderCompiler {
     for (const key of this.identity.nodes.get(nodeId) ?? []) {
       const primitive = this.identity.slots.get(key)?.primitive
       if (!primitive) continue
-      const matrix = this.displayPose(primitive).clone()
+      const matrix = this.pose(primitive).clone()
       const storey = this.storeys.get(primitive.storeyId)
       if (storey) {
         storey.updateWorldMatrix(false, false, true)
         matrix.premultiply(storey.matrixWorld)
       }
-      callback({
-        slotId: Object.hasOwn(primitive.part.metadata ?? {}, 'slotId')
-          ? primitive.part.metadata!.slotId
-          : primitive.part.materialSlot,
-        material: this.overrides.get(key) ?? primitive.material,
-        bounds: bounds(primitive.part, matrix),
-      })
+      const preview = this.drawPreviews.get(key)
+      const material = preview?.material ?? this.overrides.get(key) ?? primitive.material
+      const slotId = Object.hasOwn(primitive.part.metadata ?? {}, 'slotId')
+        ? primitive.part.metadata!.slotId
+        : primitive.part.materialSlot
+      const box = bounds(primitive.part, matrix)
+      if (Array.isArray(material)) {
+        for (const group of preview!.geometry!.groups) {
+          const drawn = material[group.materialIndex ?? 0]
+          if (drawn) callback({ slotId, material: drawn, bounds: box })
+        }
+      } else callback({ slotId, material, bounds: box })
     }
   }
 
@@ -1185,45 +1548,40 @@ export class RenderCompiler {
           primitive.material,
         set: (material: Material) => this.setSlotOverride(primitive.key, material),
       })
-      proxy.layers.set(BATCHED_LAYER)
       proxy.raycast = (raycaster, hits) => {
         const current = this.identity.slots.get(primitive.key)
-        if (!current || this.pickingSuppressions.has(primitive.nodeId)) return
-        const entry = current.primitive
-        if (
-          entry.part.visible === false ||
-          this.nodeVisibility.get(entry.nodeId)?.visible === false ||
-          this.storeyVisibility.get(entry.storeyId)?.visible === false ||
-          !(this.mask(entry) & raycaster.layers.mask)
-        )
-          return
-        const source = this.shape(entry)
-        if (!source.bvh) {
-          source.geometry.boundsTree = new MeshBVH(source.geometry, { indirect: true })
-          source.bvh = true
-        }
-        this.proxy(current)
-        acceleratedRaycast.call(proxy, raycaster, hits)
+        if (current?.proxy !== proxy) return
+        const storey = this.storeys.get(current.primitive.storeyId)!
+        storey.updateWorldMatrix(true, false, true)
+        this.raycastPart(current.primitive, storey, raycaster, hits)
       }
       slot.proxy = proxy
     }
     const proxy = slot.proxy
     proxy.geometry = shape.geometry
+    // Outline masks promote batched sources to the scene layer. Hidden and shadow-only
+    // parts must stay out of the mask even when their semantic frame is selected.
+    proxy.layers.mask = this.mask(primitive) & (1 << SCENE_LAYER) ? 1 << BATCHED_LAYER : 0
+    proxy.name = primitive.part.name ?? primitive.part.partId
     proxy.userData.slotId = Object.hasOwn(primitive.part.metadata ?? {}, 'slotId')
       ? primitive.part.metadata!.slotId
       : primitive.part.materialSlot
+    Object.assign(proxy.userData, primitive.part.metadata)
+    proxy.userData.parentId = primitive.parentId
     proxy.userData.storeyId = primitive.storeyId
     proxy.userData.partId = primitive.part.partId
     proxy.userData.pickRanges = primitive.part.pickRanges
     const group = this.pages.get(slot.pageId)!.cell.group
     this.root.updateWorldMatrix(true, false, true)
     group.parent!.updateWorldMatrix(false, false, true)
-    proxy.matrixWorld.multiplyMatrices(group.parent!.matrixWorld, this.displayPose(primitive))
+    proxy.matrixWorld.multiplyMatrices(group.parent!.matrixWorld, this.pose(primitive))
     const standIn = this.standIns.get(primitive.nodeId)
     if (standIn) {
       // Force this frozen frame from the current root, without its materializing override.
-      Object3D.prototype.updateWorldMatrix.call(standIn, false, false, true)
-      if (proxy.parent !== standIn) standIn.add(proxy)
+      standIn.updateWorldMatrix(false, false, true)
+      standIn.sources ??= new Set()
+      standIn.sources.add(proxy)
+      compiledSource.set(proxy, standIn)
       proxy.matrix.copy(standIn.matrixWorld).invert().multiply(proxy.matrixWorld)
     } else proxy.matrix.copy(proxy.matrixWorld)
     proxy.visible =
@@ -1234,7 +1592,8 @@ export class RenderCompiler {
   }
 
   private pruneCells(): void {
-    for (const [key, cell] of this.cells) {
+    for (const key of this.dirtyCells) {
+      const cell = this.cells.get(key)!
       if (!cell.pages.size) {
         cell.group.removeFromParent()
         this.cells.delete(key)
@@ -1249,7 +1608,7 @@ export class RenderCompiler {
         storey.removeFromParent()
         this.storeys.delete(key)
       }
-    for (const [key, bucket] of this.buckets) if (!bucket.size) this.buckets.delete(key)
+    this.dirtyCells.clear()
   }
 
   outline(id: string): Mesh[] {
@@ -1269,10 +1628,53 @@ export class RenderCompiler {
     }
   }
 
-  pick(raycaster: Raycaster): Intersection[] {
+  private raycastPart(
+    entry: CompilerPrimitive,
+    storey: Object3D,
+    raycaster: Raycaster,
+    hits: Intersection[],
+  ) {
+    if (
+      !storey.visible ||
+      entry.part.pickable === false ||
+      entry.part.visible === false ||
+      this.nodeVisibility.get(entry.nodeId)?.visible === false ||
+      !(this.mask(entry) & raycaster.layers.mask) ||
+      this.pickingSuppressions.has(entry.nodeId)
+    )
+      return
+    if (entry.pickVolume) {
+      const frame = this.standIns.get(entry.nodeId)
+      if (frame) {
+        frame.updateWorldMatrix(true, false)
+        entry.pickVolume.raycast(frame.matrixWorld, raycaster, hits)
+      }
+    }
+    if (entry.pickOnly || entry.swingOpen) return
+    local.copy(this.pose(entry)).premultiply(storey.matrixWorld)
+    if (!raycaster.ray.intersectsBox(copyBounds(rayBounds, entry.part, local))) return
+    const shape = this.shape(entry)
+    if (!shape.bvh) {
+      shape.geometry.boundsTree = new MeshBVH(shape.geometry, { indirect: true })
+      shape.bvh = true
+    }
+    const proxy = this.proxy(this.identity.slots.get(entry.key)!)
+    acceleratedRaycast.call(proxy, raycaster, hits)
+  }
+
+  raycastNode(nodeId: string, raycaster: Raycaster, hits: Intersection[]) {
+    this.root.updateWorldMatrix(true, false, true)
+    for (const id of this.nodeStoreys.get(nodeId) ?? [])
+      this.storeys.get(id)?.updateWorldMatrix(false, false, true)
+    for (const key of this.identity.nodes.get(nodeId) ?? []) {
+      const { primitive } = this.identity.slots.get(key)!
+      this.raycastPart(primitive, this.storeys.get(primitive.storeyId)!, raycaster, hits)
+    }
+  }
+
+  pick(raycaster: Raycaster, kinds?: ReadonlySet<string>): Intersection[] {
     const hits: Intersection[] = []
-    // Only the storey frames: a descendant walk reaches every stand-in, whose matrix update
-    // materializes a proxy per part (a 10k-row scene spent ~120 ms of each click there).
+    // Update only the storey frames needed for the cell tests.
     // Force frozen frames too: updating a parent alone consumes its dirty flag.
     this.root.updateWorldMatrix(true, false, true)
     for (const storey of this.storeys.values()) storey.updateWorldMatrix(false, false, true)
@@ -1281,30 +1683,22 @@ export class RenderCompiler {
         !cell.group.visible ||
         !cell.group.parent?.visible ||
         !raycaster.ray.intersectsBox(
-          cell.bounds.clone().applyMatrix4(cell.group.parent!.matrixWorld),
+          rayBounds.copy(cell.bounds).applyMatrix4(cell.group.parent!.matrixWorld),
         )
       )
         continue
       for (const pageId of cell.pages) {
         const page = this.pages.get(pageId)!
         if (!page.mesh.layers.test(raycaster.layers)) continue
-        for (const [key, entry] of page.entries) {
-          if (
-            entry.part.visible === false ||
-            this.nodeVisibility.get(entry.nodeId)?.visible === false ||
-            !(this.mask(entry) & raycaster.layers.mask) ||
-            this.pickingSuppressions.has(entry.nodeId)
+        if (
+          !raycaster.ray.intersectsBox(
+            rayBounds.copy(page.bounds).applyMatrix4(cell.group.parent!.matrixWorld),
           )
-            continue
-          local.copy(this.displayPose(entry)).premultiply(cell.group.parent!.matrixWorld)
-          if (!raycaster.ray.intersectsBox(bounds(entry.part, local))) continue
-          const shape = this.shape(entry)
-          if (!shape.bvh) {
-            shape.geometry.boundsTree = new MeshBVH(shape.geometry, { indirect: true })
-            shape.bvh = true
-          }
-          const proxy = this.proxy(this.identity.slots.get(key)!)
-          acceleratedRaycast.call(proxy, raycaster, hits)
+        )
+          continue
+        for (const entry of page.entries.values()) {
+          if (kinds && !kinds.has(entry.nodeType ?? '')) continue
+          this.raycastPart(entry, cell.group.parent!, raycaster, hits)
         }
       }
     }
@@ -1335,19 +1729,26 @@ export class RenderCompiler {
     trackCompiledGeometry(this, false)
     for (const standIn of this.standIns.values()) standIn.release()
     this.standIns.clear()
+    this.storeyPages.clear()
+    this.storeyBounds.clear()
+    this.glassKeys.clear()
     this.storeyNodes.clear()
     this.nodeStoreys.clear()
     this.nodeVisibility.clear()
     this.storeyVisibility.clear()
+    this.displayMaterials.clear()
     this.inspectionMaterials.clear()
     this.overrides.clear()
+    this.drawPreviews.clear()
     this.tints.clear()
     this.shadowMaterials.clear()
     this.islandNodes.clear()
     this.emptyNodes.clear()
+    for (const { primitive } of this.identity.slots.values()) primitive.pickVolume?.dispose()
     this.pickingSuppressions.clear()
     for (const key of this.previewMeshes.keys()) this.removePreviewMesh(key)
     for (const page of this.pages.values()) {
+      page.alternate?.dispose()
       if (page.mesh instanceof BatchedMesh) page.mesh.dispose()
       else if (page.ranges) page.mesh.geometry.dispose()
     }
@@ -1357,12 +1758,16 @@ export class RenderCompiler {
     }
     this.root.clear()
     this.pages.clear()
+    this.dirtyCells.clear()
     this.cells.clear()
     this.storeys.clear()
     this.buckets.clear()
     this.shapes.clear()
     this.unusedShapes.clear()
+    this.partMotions.clear()
+    this.presentation.clear()
     this.previews.clear()
     this.identity.clear()
+    this.cleared?.()
   }
 }

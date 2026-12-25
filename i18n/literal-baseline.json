@@ -611,7 +611,6 @@
       "Bevel selected edges",
       "Clear selection",
       "Close last operation panel",
-      "Could not preview loop cut",
       "Delete components",
       "Dissolve selection",
       "Edge select (2)",
@@ -695,10 +694,6 @@
       "Create",
       "Extrusion height",
       "Extrusion height"
-    ],
-    "packages/nodes/src/wall/move-endpoint-tool.tsx": [
-      "Alt to detach",
-      "Detaching corner"
     ],
     "packages/ui/src/button.tsx": [
       "Hello from your {appName} app!"

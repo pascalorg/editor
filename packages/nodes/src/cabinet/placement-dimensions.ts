@@ -1,4 +1,10 @@
-import { type AnyNode, type AnyNodeId, getWallCurveFrameAt, isCurvedWall } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  getWallCurveFrameAt,
+  isCurvedWall,
+  isNativeWall,
+} from '@pascal-app/core'
 import { runLocalToPlan } from './run-layout'
 import {
   collectCabinetWallSnapNeighbors,
@@ -226,12 +232,11 @@ function findPlacementWallHit({
   wallId?: AnyNodeId
 }) {
   const selectedWall = wallId ? nodes[wallId] : undefined
-  const excludedWallIds =
-    selectedWall?.type === 'wall'
-      ? Object.values(nodes)
-          .filter((node) => node.type === 'wall' && node.id !== selectedWall.id)
-          .map((node) => node.id as AnyNodeId)
-      : []
+  const excludedWallIds = isNativeWall(selectedWall)
+    ? Object.values(nodes)
+        .filter((node) => isNativeWall(node) && node.id !== selectedWall.id)
+        .map((node) => node.id as AnyNodeId)
+    : []
   const hit = findClosestCabinetWallInPlan({
     excludeIds: excludedWallIds,
     nodes: nodes as Record<AnyNodeId, AnyNode>,
@@ -239,7 +244,7 @@ function findPlacementWallHit({
     planPoint: [position[0], position[2]],
     yaw: rotation,
   })
-  return selectedWall?.type === 'wall' && hit?.wall.id !== selectedWall.id ? null : hit
+  return isNativeWall(selectedWall) && hit?.wall.id !== selectedWall.id ? null : hit
 }
 
 export function resolveCabinetPlacementDimensions({

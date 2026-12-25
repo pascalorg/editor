@@ -63,6 +63,7 @@ export const MaterialTarget = z.enum([
   'chimney',
   'skylight',
   'dormer',
+  'roof-vent',
   'box-vent',
   'ridge-vent',
   'turbine-vent',

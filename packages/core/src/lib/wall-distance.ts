@@ -1,3 +1,4 @@
+import { isNativeWall } from '../schema/element-base-kinds'
 import type { WallNode } from '../schema/nodes/wall'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import { isCurvedWall } from '../systems/wall/wall-curve'
@@ -13,14 +14,6 @@ import { isCurvedWall } from '../systems/wall/wall-curve'
  * Voronoi diagram. Curved walls are excluded (the opening snap rejects
  * them — mitering + arc + opening tears in 3D).
  */
-
-/**
- * Max cursor-to-wall plan distance (metres) for a 2D opening to snap onto a
- * wall. Tight, because plan walls are thin and often close together — a large
- * radius would let a far wall's region reach across a nearer one. Shared so the
- * snap and the Voronoi debug overlay clip to the exact same range.
- */
-export const WALL_SNAP_DISTANCE_M = 0.4
 
 export type WallSegment = {
   wall: WallNode
@@ -60,10 +53,8 @@ export function collectLevelWallSegments(
 
   const segments: WallSegment[] = []
   for (const childId of childIds) {
-    const node = nodes[childId]
-    if (node?.type !== 'wall') continue
-    const wall = node as WallNode
-    if (isCurvedWall(wall)) continue
+    const wall = nodes[childId]
+    if (!isNativeWall(wall) || isCurvedWall(wall)) continue
     const dx = wall.end[0] - wall.start[0]
     const dy = wall.end[1] - wall.start[1]
     const length = Math.hypot(dx, dy)

@@ -11,6 +11,7 @@ import {
   GROUND_SUPPORT_ID,
   type GridEvent,
   getWallMiterBoundaryPoints,
+  isNativeWall,
   type LevelNode,
   levelBaseElevationAt,
   type Point2D,
@@ -18,9 +19,11 @@ import {
   sampleFenceSpline,
   sceneRegistry,
   spatialGridManager,
+  TUNING,
   useScene,
   type WallMiterData,
   type WallNode,
+  wallDraftFields,
 } from '@pascal-app/core'
 import {
   CursorSphere,
@@ -83,7 +86,6 @@ import {
   getFenceInheritedDefaults,
   snapFenceDraftPoint,
 } from './drafting'
-import FenceFeatureTool from './feature-tool'
 import { createFenceRailHeightSampler, generateFenceGeometry } from './geometry-parts'
 
 const FENCE_PREVIEW_HEIGHT = 1.8
@@ -189,8 +191,6 @@ function pointedSurfaceFor(camera: Camera, event: GridEvent): PointerSupportSurf
     localPoint: [local.x, local.y, local.z],
   }
 }
-/** Figma-style alignment-snap threshold (meters), matching the move tools. */
-const ALIGNMENT_THRESHOLD_M = 0.08
 // HUD label heights are measured from the top of the preview bar, so they
 // track whatever height a seeded preset draws at (`previewHeight`).
 const DRAFT_LABEL_Y_OFFSET = 0.22
@@ -254,6 +254,7 @@ function toMiterWall(segment: SegmentLike): WallNode {
   return {
     object: 'node',
     id: segment.id as WallNode['id'],
+    ...wallDraftFields(),
     type: 'wall',
     name: 'Fence reference',
     parentId: null,
@@ -551,7 +552,7 @@ function getCurrentLevelElements(): { walls: WallNode[]; fences: FenceNode[] } {
   if (levelNode?.type !== 'level') return { walls: [], fences: [] }
   const children = (levelNode as LevelNode).children.map((childId) => nodes[childId])
   return {
-    walls: children.filter((n): n is WallNode => n?.type === 'wall'),
+    walls: children.filter((n): n is WallNode => isNativeWall(n)),
     fences: children.filter((n): n is FenceNode => n?.type === 'fence'),
   }
 }
@@ -582,8 +583,6 @@ export const FenceTool: React.FC = () => {
   }, [hostId, levelId, hostParentId])
   useEffect(() => dropFenceSurfaceHost, [])
   const fenceMode = useEditor((s) => s.continuationByContext.fence)
-  const feature = useEditor((s) => s.toolDefaults.fence?.featurePlacement)
-  if (feature === 'gate' || feature === 'opening') return <FenceFeatureTool kind={feature} />
   if (fenceMode === 'curved') {
     return (
       <>
@@ -649,13 +648,7 @@ const StraightFenceTool: React.FC = () => {
   // Scope seeded defaults to this tool session: clear on deactivation so a
   // later manual fence draw isn't drawn with a stale preset's parameters.
   // Unmount-only (empty deps) — the [unit] effect below must not clear it.
-  useEffect(
-    () => () => {
-      if (!useEditor.getState().toolDefaults.fence?.featurePlacement)
-        useEditor.getState().setToolDefaults('fence', null)
-    },
-    [],
-  )
+  useEffect(() => () => useEditor.getState().setToolDefaults('fence', null), [])
 
   useEffect(() => {
     let previousFenceEnd: FencePlanPoint | null = null
@@ -687,7 +680,7 @@ const StraightFenceTool: React.FC = () => {
       const ar = resolveAlignment({
         moving: [{ nodeId: '__fence-draft__', kind: 'corner', x: point[0], z: point[1] }],
         candidates: alignmentCandidates,
-        threshold: ALIGNMENT_THRESHOLD_M,
+        threshold: TUNING.line.align,
       })
       useAlignmentGuides.getState().set(ar.guides)
       return ar.snap && options?.applySnap !== false && isMagneticSnapActive()
@@ -987,13 +980,11 @@ const StraightFenceTool: React.FC = () => {
 
 const SPLINE_PREVIEW_COLOR = '#8381ed'
 const SPLINE_PREVIEW_SEGMENTS = 40
-const FREEHAND_SAMPLE_DISTANCE = 0.2
-const FREEHAND_SIMPLIFY_TOLERANCE = 0.08
 const FREEHAND_MAX_CONTROL_POINTS = 64
 
 function simplifyFreehandPath(
   points: FencePlanPoint[],
-  tolerance = FREEHAND_SIMPLIFY_TOLERANCE,
+  tolerance = TUNING.fence.freehandSmooth,
 ): FencePlanPoint[] {
   if (points.length <= 2) return points
 
@@ -1086,13 +1077,7 @@ const SplineFenceDraft: React.FC<{ freehand?: boolean }> = ({ freehand = false }
   }, [cursor, draftPoints])
   useEffect(() => () => useFenceCurveDraft.getState().reset(), [])
 
-  useEffect(
-    () => () => {
-      if (!useEditor.getState().toolDefaults.fence?.featurePlacement)
-        useEditor.getState().setToolDefaults('fence', null)
-    },
-    [],
-  )
+  useEffect(() => () => useEditor.getState().setToolDefaults('fence', null), [])
 
   useEffect(() => {
     const snapPoint = (local: FencePlanPoint): FencePlanPoint => {
@@ -1148,7 +1133,7 @@ const SplineFenceDraft: React.FC<{ freehand?: boolean }> = ({ freehand = false }
         const last = freehandSamplesRef.current.at(-1)
         if (
           last &&
-          Math.hypot(point[0] - last[0], point[1] - last[1]) >= FREEHAND_SAMPLE_DISTANCE
+          Math.hypot(point[0] - last[0], point[1] - last[1]) >= TUNING.fence.freehandSample
         ) {
           const samples = [...freehandSamplesRef.current, point]
           freehandSamplesRef.current = samples
@@ -1184,7 +1169,7 @@ const SplineFenceDraft: React.FC<{ freehand?: boolean }> = ({ freehand = false }
       const previous = freehandSamplesRef.current
       const last = previous.at(-1)
       const samples =
-        last && Math.hypot(point[0] - last[0], point[1] - last[1]) < 0.03
+        last && Math.hypot(point[0] - last[0], point[1] - last[1]) < TUNING.fence.freehandMove
           ? previous
           : [...previous, point]
       freehandSamplesRef.current = samples

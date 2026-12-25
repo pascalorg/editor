@@ -5,6 +5,7 @@ import { cutFloorOpening } from '../commands/structure/floor-opening'
 import { adjacentLevelId } from '../lib/floor-opening-intent'
 import { area, intersection } from '../lib/polygon-boolean'
 import { type AnyNode, type AnyNodeId, generateId, LevelNode, StairNode } from '../schema'
+import { hasNativeTrait } from '../schema/element-base-kinds'
 import { DEFAULT_LEVEL_HEIGHT } from '../services/level-height'
 import { getLevelFloorToFloorHeight } from '../services/storey'
 import { planOwnedFloorOpenings } from '../systems/owned-floor-openings'
@@ -129,7 +130,7 @@ export const createStair: AgentOperation<CreateStairInput> = (nodes, input, cont
       'A flight to no level cuts no opening: name the level it arrives on (toLevelId), or leave the opening out.',
       { levelId: from.id },
     )
-  if (input.destinationSlabId && nodes[input.destinationSlabId]?.type !== 'slab')
+  if (input.destinationSlabId && !hasNativeTrait(nodes[input.destinationSlabId], 'polygon'))
     refuse(
       'slab_not_found',
       `No slab ${input.destinationSlabId}: name the slab the flight arrives through, or leave it out.`,
@@ -232,7 +233,12 @@ export const createStair: AgentOperation<CreateStairInput> = (nodes, input, cont
     let most = 1e-6
     let surface: AnyNode | undefined
     for (const node of Object.values(built)) {
-      if (node.type !== type || node.parentId !== levelId) continue
+      if (
+        node.type !== type ||
+        node.parentId !== levelId ||
+        (node.type !== 'ceiling' && !hasNativeTrait(node, 'polygon'))
+      )
+        continue
       const covered = outlines.reduce(
         (sum, outline) => sum + area(intersection(node.polygon, outline)),
         0,

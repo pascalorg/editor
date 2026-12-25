@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeId,
+  elementBaseKind,
   nodeRegistry,
   registerNode,
   sceneRegistry,
@@ -25,10 +26,23 @@ const switchMechanism = {
 }
 
 const mounted: [string, string][] = []
+let saved: ReturnType<typeof useScene.document.snapshot> | undefined
 
 function mount(kind: string, id: string, fields: Record<string, unknown> = {}): AnyNode {
-  const node = { object: 'node', id, type: kind, ...fields } as unknown as AnyNode
-  useScene.setState((state) => ({ nodes: { ...state.nodes, [id]: node } }) as never)
+  const node = {
+    object: 'node',
+    id,
+    type: kind,
+    containedIn: null,
+    ...fields,
+  } as unknown as AnyNode
+  const snapshot = useScene.document.snapshot()
+  saved ??= snapshot
+  useScene.document.load({
+    ...snapshot,
+    nodes: { ...snapshot.nodes, [id]: node },
+    rootNodeIds: [...new Set([...snapshot.rootNodeIds, node.id])],
+  })
   sceneRegistry.nodes.set(id, new Object3D())
   sceneRegistry.byType[kind]!.add(id)
   mounted.push([kind, id])
@@ -39,7 +53,8 @@ function registerKind(capabilities: Record<string, unknown>): string {
   const kind = `test:walk-${crypto.randomUUID()}`
   registerNode({
     kind,
-    schemaVersion: 1,
+    elementBase: !!elementBaseKind(kind),
+    schemaVersion: elementBaseKind(kind)?.version ?? 1,
     category: 'furnish',
     defaults: () => ({}),
     capabilities,
@@ -48,6 +63,8 @@ function registerKind(capabilities: Record<string, unknown>): string {
 }
 
 afterEach(() => {
+  if (saved) useScene.document.load(saved)
+  saved = undefined
   for (const [kind, id] of mounted.splice(0)) {
     sceneRegistry.nodes.delete(id)
     sceneRegistry.byType[kind]!.delete(id)
@@ -117,7 +134,8 @@ describe('walkthrough scripted doors', () => {
     restoreRegistry = nodeRegistry._snapshot()
     registerNode({
       kind: 'door',
-      schemaVersion: 1,
+      elementBase: true,
+      schemaVersion: 3,
       category: 'structure',
       defaults: () => ({}),
       capabilities: { mechanism },
@@ -130,8 +148,9 @@ describe('walkthrough scripted doors', () => {
   })
 
   test('a rebuild is asked for when a scripted door opens or closes, and for nothing else', () => {
-    mount('door', 'door_scripted_watch', { source: { kind: 'script' } })
-    mount('door', 'door_native_watch')
+    const shapeSource = { kind: 'native', recipeId: 'door' }
+    mount('door', 'door_scripted_watch', { shapeSource, source: { kind: 'script' } })
+    mount('door', 'door_native_watch', { shapeSource })
     let rebuilds = 0
     const stop = watchScriptedDoors(() => rebuilds++)
     const setControls = (scripted: boolean, native: boolean) =>

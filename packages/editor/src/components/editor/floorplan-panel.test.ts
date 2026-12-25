@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { GuideScaleReference } from '@pascal-app/core'
+import { elementBaseKind, GuideScaleReference } from '@pascal-app/core'
 import { z } from 'zod'
 import { createGuideScaleReference, formatReferenceScaleLabel } from '../../lib/reference-scale'
 import {
@@ -312,7 +312,8 @@ test.each(['door', 'item'] as const)(
         registerNode({
           kind,
           schema,
-          schemaVersion: 1,
+          elementBase: !!elementBaseKind(kind),
+          schemaVersion: elementBaseKind(kind)?.version ?? 1,
           category: 'furnish',
           capabilities: {},
           defaults: () =>

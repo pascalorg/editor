@@ -1,19 +1,22 @@
 import type { ComponentType, ReactNode } from 'react'
-import type { AnimationClip, BufferGeometry, Object3D, Ray } from 'three'
+import type { AnimationClip, BufferGeometry, Material, Object3D, Ray } from 'three'
 import type { ZodObject, z } from 'zod'
 import type { JsonValue, PlainGeometryInput, PlainGeometryResult } from '../geometry/types'
 import type { MessageDescriptor, PascalI18n } from '../i18n'
 import type { SurfacePose, SurfacePoseContext } from '../intent/surface-pose-adapters'
 import type { Frame } from '../procedural-items/spatial'
+import type { NodeSchema } from '../schema/construction'
 import type { CutIntent } from '../schema/cut'
 import type { MaterialSchema, MaterialTarget } from '../schema/material'
 import type { AssetInput, ItemNode } from '../schema/nodes/item'
 import type { MeasurementFeatureReference, MeasurementPoint } from '../schema/nodes/measurement'
+import type { SurfacePaintRegion } from '../schema/nodes/surface-paint-region'
 import type { SceneMaterial, SceneMaterialId } from '../schema/scene-material'
 import type { AnyNode, AnyNodeId, Discipline, DisplayFamily, PartKey } from '../schema/types'
 import type { SurfaceProvider } from '../services/surface-hosting'
 import type { InteractiveState } from '../store/use-interactive'
-import type { HandleList } from './handles'
+import type { EditRule } from './edit-rules'
+import type { HandleEditPlan, HandleList } from './handles'
 import type { HandleListInput } from './legacy-handles'
 import type { PlacementDefinition } from './placement'
 import type { CloneNodesIntoOptions, Subtree } from './subtree'
@@ -328,7 +331,7 @@ export type NodePort = {
   position: readonly [number, number, number]
   /** Unit vector pointing OUT of the port (away from the node body). */
   direction: readonly [number, number, number]
-  /** Nominal connection diameter in inches. For a rect / oval port this is
+  /** Nominal connection diameter in metres. For a rect / oval port this is
    *  the area-equivalent round size, so a round run still mates sensibly. */
   diameter: number
   /** Which distribution loop the port belongs to, e.g. 'supply' | 'return'. */
@@ -337,7 +340,7 @@ export type NodePort = {
    *  run joining a rect / oval port adopts this shape and rolls its
    *  cross-section to line up with the collar. */
   shape?: 'round' | 'rect' | 'oval'
-  /** Rect / oval cross-section in inches: width is the collar's horizontal
+  /** Rect / oval cross-section in metres: width is the collar's horizontal
    *  face at roll 0, height the vertical one. */
   width?: number
   height?: number
@@ -546,6 +549,8 @@ export type FloorplanGeometry =
       transform?: { translate?: FloorplanPoint; rotate?: number }
       /** A sub-target address (`nodeId#placementId[/partId]`): a click inside selects it. */
       subId?: string
+      /** A part with a node of its own (a flight in its stair): a double-click inside selects it. */
+      partId?: string
       /** Opaque renderer/plugin metadata. Core never interprets these values. */
       metadata?: Readonly<Record<string, unknown>>
     }
@@ -673,12 +678,6 @@ export type FloorplanGeometry =
       payload?: unknown
       /** The arrow this many times its usual size (a big outline's side push); 1 by default. */
       scale?: number
-      /**
-       * `pull`: a wall end's "pull to continue" grip — a screen-sized arrow a
-       * few pixels past `point` (the wall end) along `angle`, in its own colour,
-       * so it reads apart from the end's move grip.
-       */
-      variant?: 'pull'
       /** Tooltip shown while the pointer rests on the arrow. */
       title?: string
     }
@@ -1030,6 +1029,11 @@ export type InspectorExtension = {
   title: string
   /** Lazy section body; receives `{ node }` (the selected node). */
   component: LazyComponent
+  /**
+   * What the person has to know while they look at the kind's own controls, shown above them: it
+   * receives `{ node }` and renders nothing when there is nothing to say.
+   */
+  notice?: LazyComponent
   /** When true for the selected node, this extension owns the inspector body. */
   primaryWhen?: (node: AnyNode) => boolean
 }
@@ -1040,6 +1044,8 @@ export type Plugin = {
   nodes?: AnyNodeDefinition[]
   /** Sections contributed to the floating node inspector card. */
   inspectorExtensions?: InspectorExtension[]
+  /** What an edit of other nodes brings along, written with it. */
+  editRules?: EditRule[]
 }
 
 // ─── NodeDefinition ──────────────────────────────────────────────────
@@ -1054,13 +1060,15 @@ export type Plugin = {
 export type FrameContext = {
   /** Resolve only built-in document semantics, without registered capability overrides. */
   builtinOnly?: boolean
+  /** A document may supply its indexed support election, including a live pointer cap. */
+  floorLift?: (node: AnyNode) => number
   /** The scene being read, as above. Never a store. */
   nodes: Readonly<Record<string, AnyNode>>
   /** The node's parent in `nodes` (`nodes[node.parentId]`), or null at the root. */
   parent: AnyNode | null
 }
 
-export type AnyNodeDefinition = NodeDefinition<ZodObject<any>>
+export type AnyNodeDefinition = NodeDefinition<NodeSchema>
 
 export type RegisteredNodeDefinition = Omit<AnyNodeDefinition, 'handles'> & {
   handles?: HandleList<any>
@@ -1176,10 +1184,13 @@ export type IntentConfig<N = AnyNode> = {
   plan?: true
 }
 
-export type NodeDefinition<S extends ZodObject<any>> = {
+export type NodeDefinition<S extends NodeSchema> = {
+  /** Recipe-specific views of this definition. Only the class is registered or offered for creation. */
+  nativeRecipes?: Readonly<Record<string, AnyNodeDefinition>>
   kind: string
   schemaVersion: number
   schema: S
+  elementBase?: true
   /** One shared schema for class-named views of this definition. */
   classKinds?: { kinds: readonly string[]; schema: ZodObject<any> }
   /**
@@ -1254,11 +1265,24 @@ export type NodeDefinition<S extends ZodObject<any>> = {
     nodes: Readonly<Record<string, AnyNode>>,
   ) => { id: AnyNodeId; data: Partial<AnyNode> }[]
 
+  /**
+   * What an edit of this node does to the children that have a place along it: patches that keep
+   * them on it, or the one it leaves no room for, which refuses the edit. Every control that changes
+   * the node goes through it.
+   */
+  carry?: (
+    was: z.infer<S>,
+    is: z.infer<S>,
+    nodes: Readonly<Record<string, AnyNode>>,
+  ) => { id: AnyNodeId; data: Partial<AnyNode> }[] | { needs: AnyNode }
+
   defaults: () => Omit<z.infer<S>, 'id' | 'type'>
 
   capabilities: Capabilities
   relations?: Relations
   parametrics?: ParametricDescriptor<z.infer<S>>
+  /** The parts a person picks on the node itself once it is selected. */
+  subTarget?: SubTarget<z.infer<S>>
 
   /**
    * Whether scene mutations add this kind to `dirtyNodes` (the per-frame
@@ -1338,6 +1362,9 @@ export type NodeDefinition<S extends ZodObject<any>> = {
   geometryWorker?: () => import('../document/worker').DocumentWorkerPort
   /** Static asset adapter. Null leaves animated or unsupported assets on the renderer island. */
   compiledAsset?: {
+    /** Equal keys share an immutable, unscaled model. Scale belongs to the occurrence. */
+    key?: (node: z.infer<S>, ctx: GeometryContext) => string
+    scale?: (node: z.infer<S>) => readonly [number, number, number]
     eligible: (node: z.infer<S>) => boolean
     load: (
       node: z.infer<S>,
@@ -1346,6 +1373,13 @@ export type NodeDefinition<S extends ZodObject<any>> = {
   }
   /** Engine-owned rendering: pure buffer builder and a host-side dependency resolver. */
   compiledGeometry?: {
+    eligible?: (node: z.infer<S>) => boolean
+    /** Resolve kind-specific finishes on the viewer side, after any worker transfer. */
+    material?: (
+      node: z.infer<S>,
+      slot: PlainGeometryResult['materialSlots'][number],
+      ctx: GeometryContext,
+    ) => Material | undefined
     /** Builds closed slices from PlainGeometryInput.band in result coordinates. */
     supportsBand?: boolean
     createWorker?: () => import('../document/worker').DocumentWorkerPort
@@ -1445,7 +1479,11 @@ export type NodeDefinition<S extends ZodObject<any>> = {
    */
   placementNotice?: (
     node: z.infer<S>,
-    ctx: { nodes: Readonly<Record<string, AnyNode>>; live?: LiveTransformLike },
+    ctx: {
+      nodes: Readonly<Record<string, AnyNode>>
+      live?: LiveTransformLike
+      sceneNodes?: Readonly<Record<string, AnyNode>>
+    },
   ) => PlacementNotice | null
   /** Adapts the resolved surface pose to the kind's authored geometry conventions. Pure. */
   surfacePose?: (node: z.infer<S>, context: SurfacePoseContext) => SurfacePose | undefined
@@ -1877,6 +1915,8 @@ export type AssetRef = {
 export type SystemContribution = {
   module: () => Promise<{ default: ComponentType<{ sceneApi: SceneApi }> }>
   priority?: number
+  /** Presentation-only systems leave dirty marks to the normal placement system. */
+  consumesDirty?: boolean
 }
 
 export type McpOverrides = {
@@ -1908,6 +1948,11 @@ export type DuplicableConfig = {
 
 // ─── Capabilities ────────────────────────────────────────────────────
 
+export type DeletableConfig = {
+  /** What stands in the node without being its child: a person can choose to delete it as well. */
+  contents: (node: AnyNode, nodes: Readonly<Record<AnyNodeId, AnyNode>>) => readonly AnyNodeId[]
+}
+
 export type Capabilities = {
   movable?: MovableConfig
   rotatable?: RotatableConfig
@@ -1930,7 +1975,7 @@ export type Capabilities = {
   surfaces?: SurfacesConfig
   faceHost?: FaceHostCapability<any>
   duplicable?: boolean | DuplicableConfig
-  deletable?: boolean
+  deletable?: boolean | DeletableConfig
   groupable?: boolean
   selectable?: SelectableConfig | false
   /**
@@ -1968,6 +2013,19 @@ export type Capabilities = {
    * that sets neither is placed by its own `position`, `polygon` or `start`/`end`. See `RevealLayout`.
    */
   revealLayout?: RevealLayout
+  /**
+   * The kind divides a floor into rooms, so moving, adding or deleting one can change, join or end
+   * rooms. `'body'` when it is built (a wall), `'line'` when it is only drawn (an invisible wall).
+   */
+  boundsRooms?: 'body' | 'line'
+  /**
+   * What is painted on parts of the node's floor or ceiling, later over earlier; null for a side it
+   * keeps no painted parts of. Written with `paintRegions`.
+   */
+  paintedRegions?: (
+    node: AnyNode,
+    side: 'floor' | 'ceiling',
+  ) => readonly SurfacePaintRegion[] | null
   /**
    * Whether a change to the node is seen from outside the building, for hosts that follow a change
    * with a camera (Follow Pascal). `true` for a kind that always stands outdoors (a roof and what is
@@ -2245,7 +2303,7 @@ export type PaintCapability = {
    * (typically because the registered mesh isn't mounted yet); the
    * editor falls back to the "not-allowed" cursor.
    */
-  applyPreview: (args: PaintPreviewArgs) => (() => void) | null
+  applyPreview: (args: PaintPreviewArgs) => ((() => void) & { commit?: () => void }) | null
   /**
    * Read the currently-effective material for `role` on `node`,
    * after walking any parent-fallback chain (segment → parent roof,
@@ -2344,12 +2402,13 @@ export type NodeQuickActionResult = {
   selectedIds?: AnyNodeId[]
 }
 
-export type NodeQuickActionNodeScope = 'family' | 'level'
+/** `self` = the node alone, for actions that need nothing around it. */
+export type NodeQuickActionNodeScope = 'self' | 'family' | 'level'
 
 export type NodeQuickAction = {
   id: string
-  label: string
-  title?: string
+  label: string | MessageDescriptor
+  title?: string | MessageDescriptor
   /**
    * Builtin glyph token (side-add arrows, convert) or an {@link IconRef}
    * for kind-owned marks — quick actions with bespoke glyphs ship them
@@ -2432,7 +2491,8 @@ export type PaintEffectiveMaterialArgs = {
 }
 
 /**
- * Kinds mounted on a roof segment via `roofSegmentId`. Presence of this
+ * Kinds mounted on a roof segment, their parent: that is what they are cut
+ * in, and what is built again when they change. Presence of this
  * capability tells the viewer's roof-merge loop two things:
  *
  *   1. **Dirty cascade.** When the accessory is dirtied (move / resize /
@@ -3193,10 +3253,47 @@ export type PascalBakeExtras =
       omissions: readonly string[]
     }
 
+/**
+ * Parts of a node that are not nodes of their own but have rows in its inspector (a curtain wall's
+ * panels). A click on the selected node picks one; the viewer keeps its address (`nodeId#part`) as
+ * `selectedSubId`, and the kind's `parametrics.target` shows that part's rows.
+ */
+export type SubTarget<N> = {
+  /** The part at a point of the node, in the node's own space. */
+  at: (
+    node: N,
+    point: readonly [number, number, number],
+    nodes: Readonly<Record<AnyNodeId, AnyNode>>,
+  ) => string | null
+  /** Whether the address still names a part, after an edit. */
+  valid: (node: N, subId: string, nodes: Readonly<Record<AnyNodeId, AnyNode>>) => boolean
+  /** The part next to this one, `right` or `up` by one: the arrow keys. Itself at the last one. */
+  beside: (
+    node: N,
+    subId: string,
+    step: { right: number; up: number },
+    nodes: Readonly<Record<AnyNodeId, AnyNode>>,
+  ) => string
+  /** The part's two long edges, in the node's own space, for the mark drawn over it. */
+  outline: (
+    node: N,
+    subId: string,
+    nodes: Readonly<Record<AnyNodeId, AnyNode>>,
+  ) => readonly [
+    readonly (readonly [number, number, number])[],
+    readonly (readonly [number, number, number])[],
+  ]
+}
+
 // ─── ParametricDescriptor ────────────────────────────────────────────
 
 export type ParametricDescriptor<N> = {
   groups: ParamGroup<N>[]
+  /**
+   * The node is one piece of its parent (a roof's plane): deleting it, or finishing the edit one of
+   * its rows opened, goes back to the parent instead of to nothing.
+   */
+  partOfParent?: true
   /** Display copy for target-computed groups that cannot be evaluated without a scene. */
   extractionGroups?: ParamGroup<ParamValues>[]
   invariants?: ReadonlyArray<(n: N) => Issue[]>
@@ -3293,11 +3390,23 @@ export type ParametricDescriptor<N> = {
    * place of `groups`, reads field values through `value`, previews with live
    * overrides and commits each edit once. Kinds without sub-targets omit it.
    */
-  target?: ParametricTarget<N>
+  target?:
+    | ParametricTarget<N>
+    | {
+        /** Scene-dependent actions can accompany the standard fields and their native derive path. */
+        actions: NonNullable<ParametricTarget<N>['actions']>
+        groups?: never
+      }
 }
 
 /** Values of target fields, keyed by `ParamField.key`. */
 export type ParamValues = Record<string, unknown>
+
+/**
+ * Inspector copy: English text the editor translates by its derived id, or a message with its own
+ * id. A message's `values` may be messages themselves ("2 m² · 4 pts · {source}").
+ */
+export type ParamText = string | MessageDescriptor
 
 export type ParametricTargetContext = {
   sceneApi: SceneApi
@@ -3305,20 +3414,48 @@ export type ParametricTargetContext = {
   subId: string | null
   /** Replace the selection, for actions that create the node the user continues with. */
   select: (nodeId: AnyNodeId) => void
+  /**
+   * What the rows are turned to, for a node that holds more of one thing than rows can list (which
+   * panel of a glazed grid). The inspector's own, never saved; a new selection starts empty.
+   */
+  view?: Readonly<Record<string, unknown>>
+  setView?: (patch: Record<string, unknown>) => void
+  /** How the viewer shows measures, for presets and readouts stated in its units. */
+  display?: {
+    unit: 'metric' | 'imperial'
+    metricNotation: 'meters' | 'millimeters'
+    locale: string
+  }
 }
 
 export type ParametricTarget<N> = {
   groups: (node: N, context: ParametricTargetContext) => ParamGroup<ParamValues>[]
   value: (node: N, key: string, context: ParametricTargetContext) => unknown
+  /** The parts a row edits together hold different values; the row says so, and `value` is the first's. */
+  mixed?: (node: N, key: string, context: ParametricTargetContext) => boolean
   /** Live-only node fields that show `patch` while a slider drags; null when an edit has no preview. */
   preview: (node: N, patch: ParamValues, context: ParametricTargetContext) => Partial<N> | null
+  /**
+   * What other nodes show meanwhile, as an extent handle's `previewOverrides`: the gutter whose
+   * outlet the row slides, the stairs that rise with a floor.
+   */
+  previewOverrides?: (
+    node: N,
+    patch: ParamValues,
+    context: ParametricTargetContext,
+  ) => ReadonlyArray<readonly [AnyNodeId, Partial<AnyNode>]>
+  /**
+   * The whole edit of a row that sets more than fields of its node: shown and asked about as it is
+   * while the row is set, and the one `commit` then writes. Null for every other row.
+   */
+  plan?: (node: N, patch: ParamValues, context: ParametricTargetContext) => HandleEditPlan | null
   /** Writes `patch` as one undoable commit. */
   commit: (node: N, patch: ParamValues, context: ParametricTargetContext) => void
   actions?: (node: N, context: ParametricTargetContext) => ParamAction<N>[]
 }
 
 export type ParamAction<N> = {
-  label: string
+  label: ParamText
   /** Optional asset URL for a leading icon — same shape as palette icons. */
   iconSrc?: string
   enabledIf?: (n: N) => boolean
@@ -3340,19 +3477,37 @@ export type ParamPresetOption<N> = {
   label: string | MessageDescriptor
   /** Optional secondary line (e.g. dimensions) shown under the label. */
   detail?: string | MessageDescriptor | ((i18n: PascalI18n) => string)
+  /** Why the preset cannot be picked now; it stays listed, greyed, with this as its tooltip. */
+  unavailable?: ParamText
   /** Authored fields committed together; a preset cannot replace node identity. */
   patch: Partial<Omit<N, 'id' | 'type' | 'object'>>
-  /** Optional thumbnail renderer owned by this preset. */
+  /** Address of a picture of it. A gallery with pictures shows them as cards, each over its label. */
+  image?: string
+  /** A small drawing beside the label, for a preset with no picture. */
   thumbnail?: (active: boolean) => ReactNode
+}
+
+/** One row of a `list` field: something the node holds many of, such as a hole. */
+export type ParamListItem = {
+  key: string
+  label: ParamText
+  /** The secondary line (area, points, source). */
+  detail?: ParamText
+  /** Goes to the item: opens its editor, or selects the node that owns it. */
+  onSelect?: () => void
+  /** Takes the item out. Absent = the item is owned elsewhere. */
+  onRemove?: () => void
 }
 
 export type ParamField<N> = {
   overridden?: boolean
   resetOverride?: () => void
+  /** A line of help or a live readout under the row. */
+  hint?: ParamText
 } & (
   | {
       key: keyof N
-      label?: string
+      label?: ParamText
       kind: 'number'
       unit?: string
       min?: number
@@ -3360,6 +3515,8 @@ export type ParamField<N> = {
       /** Optional node/host-dependent bounds overriding static `min`/`max` when present. */
       bounds?: (node: N, host: AnyNode | null) => { min?: number; max?: number }
       step?: number
+      /** Decimals shown and typed, where they are finer than the drag `step`. */
+      precision?: number
       /** Shown when the node omits the key (an optional field with a schema-level fallback). */
       default?: number
       /**
@@ -3374,7 +3531,7 @@ export type ParamField<N> = {
     }
   | {
       key: keyof N
-      label?: string
+      label?: ParamText
       kind: 'boolean'
       /** Shown when the node omits the key (an optional field that reads as on). */
       default?: boolean
@@ -3382,9 +3539,11 @@ export type ParamField<N> = {
     }
   | {
       key: keyof N
-      label?: string
+      label?: ParamText
       kind: 'enum'
       options: readonly string[]
+      /** Copy for options whose value does not read as a label. */
+      optionLabels?: Readonly<Record<string, ParamText>>
       /** Defaults to 'select' (dropdown). 'segmented' renders the inline
        *  tabbed switcher — better for short option lists (2-4 items). */
       display?: 'select' | 'segmented'
@@ -3392,22 +3551,53 @@ export type ParamField<N> = {
     }
   | {
       key: keyof N
-      label?: string
+      label?: ParamText
       kind: 'text'
       /** Shows the value without an input. */
       readOnly?: boolean
       visibleIf?: (n: N) => boolean
     }
-  | { key: keyof N; label?: string; kind: 'vec3'; visibleIf?: (n: N) => boolean }
-  | { key: keyof N; label?: string; kind: 'color'; visibleIf?: (n: N) => boolean }
-  | { key: keyof N; label?: string; kind: 'material'; visibleIf?: (n: N) => boolean }
-  | { key: keyof N; label?: string; kind: 'ref'; refKind: string; visibleIf?: (n: N) => boolean }
+  | {
+      key: keyof N
+      label?: ParamText
+      kind: 'vec3'
+      /** What it holds: metres, unless it is a turn in radians, shown in degrees. */
+      unit?: 'm' | 'rad'
+      visibleIf?: (n: N) => boolean
+    }
+  | { key: keyof N; label?: ParamText; kind: 'color'; visibleIf?: (n: N) => boolean }
+  /** The finish of one painted surface; a pick paints it as the paint tool does, not through a patch. */
+  | {
+      key: keyof N
+      label?: ParamText
+      kind: 'material'
+      /** The paint role of the surface (`hardware`, `sill`). */
+      paintRole: string
+      /** The finish shown as "Default" while none is painted. */
+      fallback: string
+      visibleIf?: (n: N) => boolean
+    }
+  | { key: keyof N; label?: ParamText; kind: 'ref'; refKind: string; visibleIf?: (n: N) => boolean }
+  /** Rows of things the node holds, each with its own select and remove. */
+  | {
+      key: string
+      label?: ParamText
+      kind: 'list'
+      items: readonly ParamListItem[]
+      /** Shown when there are none. */
+      empty?: ParamText
+      /** Puts an item at another place; present = the order means something (a stair's flights). */
+      onReorder?: (key: string, to: number) => void
+      /** What can join the end of the list, each with its own button under it. */
+      add?: readonly { label: ParamText; onClick: () => void }[]
+      visibleIf?: (n: N) => boolean
+    }
   /** Named preset gallery: each card applies its `patch` in one commit, and
    *  the active card tracks whichever preset matches the node's current fields
    *  (showing "Custom" when fields differ). */
   | {
       key: string
-      label?: string
+      label?: ParamText
       kind: 'preset'
       match?: 'key' | 'patch'
       presets: readonly ParamPresetOption<N>[]
@@ -3420,7 +3610,7 @@ export type ParamField<N> = {
    *  update logic. `key` here is just a stable React key/label. */
   | {
       key: string
-      label?: string
+      label?: ParamText
       kind: 'custom'
       component: ComponentType<{ node: N; onUpdate: (patch: Partial<N>) => void }>
       visibleIf?: (n: N) => boolean
@@ -3521,6 +3711,6 @@ export interface NodeRegistry {
   get: (kind: string) => RegisteredNodeDefinition | undefined
   entries: () => IterableIterator<[string, RegisteredNodeDefinition]>
   kindEntries: () => IterableIterator<[string, RegisteredNodeDefinition]>
-  schemas: () => ZodObject<any>[]
+  schemas: () => NodeSchema[]
   readonly size: number
 }

@@ -7,25 +7,24 @@ import {
 } from '@pascal-app/core'
 import type { AgentOperation, SceneChanges } from '@pascal-app/core/agent-operations'
 import { refuse } from '@pascal-app/core/agent-tools'
-import { queryNodes } from '@pascal-app/core/runtime'
 import type { ScenePort } from '@pascal-app/editor/distribution'
 import { Euler, Quaternion, Vector3 } from 'three'
 import { pipeFittingLegLength } from '../pipe-fitting/ports'
-import { linkedScenePorts } from '../shared/linked-port'
+import { isPortKind, linkedScenePorts } from '../shared/linked-port'
 import { pipeGradesMatch } from './slope'
 
 type Point = [number, number, number]
 export type PipeResizeInput = { nodeId: string; diameter: number; scope?: 'segment' | 'branch' }
 const portsOf = (node: AnyNode): ScenePort[] =>
   nodeRegistry
-    .get(node.type)
+    .forNode(node)
     ?.ports?.(node)
     .map((port) => ({ ...port, nodeId: node.id })) ?? []
 const vector = (point: readonly [number, number, number]) => new Vector3(...point)
 
 export const resizePipe: AgentOperation<PipeResizeInput> = (nodes, input) => {
   const root = nodes[input.nodeId]
-  if (root?.type !== 'pipe-segment') return refuse('pipe_not_found', 'Select a pipe run.')
+  if (!isPortKind(root, 'pipe-segment')) return refuse('pipe_not_found', 'Select a pipe run.')
   if (!nodeRegistry.get('pipe-segment')?.ports || !nodeRegistry.get('pipe-fitting')?.ports)
     return refuse(
       'node_capability_unavailable',
@@ -33,7 +32,6 @@ export const resizePipe: AgentOperation<PipeResizeInput> = (nodes, input) => {
     )
   if (!PipeSegmentNode.safeParse({ ...root, diameter: input.diameter }).success)
     return refuse('pipe_size_invalid', 'Enter a pipe diameter between 1.25 and 8 inches.')
-  const ports = queryNodes(nodes, { parentId: root.parentId }).flatMap(portsOf)
   const mates = (port: ScenePort) =>
     nodes[port.nodeId] ? linkedScenePorts(nodes[port.nodeId]!, port.id, nodes) : []
   const mateOf = (port: ScenePort) => {
@@ -52,17 +50,17 @@ export const resizePipe: AgentOperation<PipeResizeInput> = (nodes, input) => {
       const mate = mateOf(port)
       if (!mate || selected.has(mate.nodeId)) continue
       const owner = nodes[mate.nodeId]!
-      const cap = owner.type === 'pipe-fitting' && owner.fittingType === 'end-cap'
+      const cap = isPortKind(owner, 'pipe-fitting') && owner.fittingType === 'end-cap'
       const sameSize = 'diameter' in owner && owner.diameter === root.diameter
       const sameMaterial = 'pipeMaterial' in owner && owner.pipeMaterial === root.pipeMaterial
       const throughFitting =
-        owner.type === 'pipe-fitting' &&
+        isPortKind(owner, 'pipe-fitting') &&
         ['elbow', 'coupling', 'cleanout'].includes(owner.fittingType) &&
         portsOf(owner).every((collar) =>
           mates(collar).every((neighbor) => {
             const run = nodes[neighbor.nodeId]
             return (
-              run?.type === 'pipe-segment' &&
+              isPortKind(run, 'pipe-segment') &&
               run.diameter === root.diameter &&
               run.pipeMaterial === root.pipeMaterial
             )
@@ -73,7 +71,7 @@ export const resizePipe: AgentOperation<PipeResizeInput> = (nodes, input) => {
         (cap ||
           (input.scope === 'branch' &&
             sameMaterial &&
-            (owner.type === 'pipe-segment' || throughFitting)))
+            (isPortKind(owner, 'pipe-segment') || throughFitting)))
       ) {
         selected.add(owner.id)
         queue.push(owner)
@@ -84,14 +82,14 @@ export const resizePipe: AgentOperation<PipeResizeInput> = (nodes, input) => {
     return { result: { message: 'The branch already has this diameter.' } }
   const changed = new Map<string, AnyNode>()
   for (const node of queue) {
-    if (node.type === 'pipe-segment')
+    if (isPortKind(node, 'pipe-segment'))
       changed.set(node.id, {
         ...node,
         diameter: input.diameter,
         path: node.path.map((p) => [...p]),
         wallAttachment: undefined,
       })
-    else if (node.type === 'pipe-fitting') {
+    else if (isPortKind(node, 'pipe-fitting')) {
       const next = PipeFittingNode.parse({
         ...node,
         diameter: input.diameter,
@@ -107,7 +105,7 @@ export const resizePipe: AgentOperation<PipeResizeInput> = (nodes, input) => {
   }
   const create: NonNullable<SceneChanges['create']> = []
   for (const node of queue) {
-    if (node.type !== 'pipe-segment') continue
+    if (!isPortKind(node, 'pipe-segment')) continue
     const next = changed.get(node.id) as PipeSegmentNode
     for (const port of portsOf(node)) {
       const mate = mateOf(port)
@@ -117,7 +115,7 @@ export const resizePipe: AgentOperation<PipeResizeInput> = (nodes, input) => {
         const updatedMate = portsOf(changed.get(mate.nodeId)!).find((p) => p.id === mate.id)!
         // Adjacent runs keep their shared point; only fitting collars move.
         if (
-          nodes[mate.nodeId]?.type === 'pipe-fitting' &&
+          isPortKind(nodes[mate.nodeId], 'pipe-fitting') &&
           portsOf(changed.get(mate.nodeId)!).length > 1
         )
           next.path[index] = [...updatedMate.position]
@@ -162,8 +160,8 @@ export const resizePipe: AgentOperation<PipeResizeInput> = (nodes, input) => {
   return {
     result: {
       message: 'Pipe sizes updated; grades and boundary connections preserved.',
-      runs: queue.filter((n) => n.type === 'pipe-segment').length,
-      fittings: queue.filter((n) => n.type === 'pipe-fitting').length,
+      runs: queue.filter((n) => isPortKind(n, 'pipe-segment')).length,
+      fittings: queue.filter((n) => isPortKind(n, 'pipe-fitting')).length,
       reducers: create.length,
     },
     changes: withPortTopologyLinks(nodes, {

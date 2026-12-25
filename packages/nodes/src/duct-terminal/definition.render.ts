@@ -12,6 +12,7 @@ export const ductTerminalRenderDefinition: NodeRenderDefinition<typeof DuctTermi
 } = {
   kind: 'duct-terminal',
   extensions: { 'pascal:viewer': { family: 'hvac' } },
+  elementBase: true,
   schemaVersion: FAMILY_VERSIONS['duct-terminal'],
   schema: DuctTerminalNode,
   frame: storedPlacementFrame,
@@ -20,6 +21,11 @@ export const ductTerminalRenderDefinition: NodeRenderDefinition<typeof DuctTermi
   category: 'utility',
   distributionRole: 'terminal',
   defaults: () => ({
+    shapeSource: { kind: 'native', recipeId: 'duct-terminal' },
+    containedIn: null,
+    params: {},
+    children: [],
+    slots: {},
     links: [],
     object: 'node',
     parentId: null,
@@ -32,9 +38,9 @@ export const ductTerminalRenderDefinition: NodeRenderDefinition<typeof DuctTermi
     width: 0.3,
     depth: 0.15,
     collarShape: 'round',
-    collarDiameter: 6,
-    collarWidth: 10,
-    collarHeight: 6,
+    collarDiameter: 6 * 0.0254,
+    collarWidth: 10 * 0.0254,
+    collarHeight: 6 * 0.0254,
   }),
   capabilities: {
     batchable: staticBatchable,

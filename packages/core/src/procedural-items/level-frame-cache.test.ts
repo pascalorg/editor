@@ -10,11 +10,15 @@ import { resolveLevelId } from '../lib/node-ancestry'
 import { getOpeningWallCut } from '../lib/opening-floor-datum'
 import { nodeRegistry, registerNode } from '../registry/registry'
 import type { FrameContext } from '../registry/types'
+import { matchesNodePredicate } from '../runtime/dependencies'
+import { registerNodeQueries } from '../runtime/node-queries'
+import { editRecord } from '../runtime/record-edits'
 import { BaseNode } from '../schema/base'
 import { BuildingNode } from '../schema/nodes/building'
 import { CeilingNode } from '../schema/nodes/ceiling'
 import { ChimneyNode } from '../schema/nodes/chimney'
 import { DoorNode } from '../schema/nodes/door'
+import { ItemNode } from '../schema/nodes/item'
 import { LevelNode } from '../schema/nodes/level'
 import { RoofSegmentNode } from '../schema/nodes/roof-segment'
 import { SlabNode } from '../schema/nodes/slab'
@@ -47,6 +51,57 @@ test('nodeLevelFrame resolves each host once per shared cache', () => {
   expect(first.position[0]).toBeCloseTo(1)
   // Without a cache every call resolves afresh.
   expect(nodeLevelFrame(windows[1]!.id, nodes).position[0]).toBeCloseTo(2)
+})
+
+test('poses on one unchanged scene read their level floors once, and an edit is read again', () => {
+  const level = LevelNode.parse({ id: 'level_floors' })
+  const slab = SlabNode.parse({
+    id: 'slab_floors',
+    parentId: level.id,
+    elevation: 0.3,
+    polygon: [
+      [0, 0],
+      [20, 0],
+      [20, 4],
+      [0, 4],
+    ],
+  })
+  const wall = WallNode.parse({ parentId: level.id, start: [0, 0], end: [20, 0] })
+  const items = Array.from({ length: 12 }, (_, i) =>
+    ItemNode.parse({
+      parentId: level.id,
+      position: [i + 1, 0, 2],
+      asset: {
+        id: 'box',
+        name: 'Box',
+        category: 'furniture',
+        thumbnail: '',
+        src: '/box.glb',
+        dimensions: [0.5, 0.5, 0.5],
+      },
+    }),
+  )
+  const nodes: Record<string, AnyNode> = Object.fromEntries(
+    [level, slab, wall, ...items].map((node) => [node.id, node]),
+  )
+  let reads = 0
+  registerNodeQueries(
+    nodes,
+    (where) => {
+      if (Array.isArray(where.type)) reads++
+      return Object.values(nodes).filter((node) => matchesNodePredicate(node, where))
+    },
+    undefined,
+    { immutable: true },
+  )
+  for (const item of items) expect(nodeLevelFrame(item.id, nodes).position[1]).toBeCloseTo(0.3)
+  expect(reads).toBe(1)
+
+  const edited = editRecord(nodes)
+  expect(nodeLevelFrame(items[0]!.id, edited).position[1]).toBeCloseTo(0.3)
+  edited[slab.id] = { ...slab, elevation: 0.5 }
+  expect(nodeLevelFrame(items[0]!.id, edited).position[1]).toBeCloseTo(0.5)
+  expect(nodeLevelFrame(items[0]!.id, nodes).position[1]).toBeCloseTo(0.3)
 })
 
 test('a plan-only frame skips heights but keeps plan placement', () => {

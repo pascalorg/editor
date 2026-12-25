@@ -14,7 +14,8 @@ import {
   buildOpeningCutoutGeometry,
   getOpeningCutoutBottomPadding,
 } from './opening-cutout-geometry'
-import { generateExtrudedWall, mergeWallCutoutBrushes } from './wall-system'
+import { generateExtrudedWall, mergeWallCutoutBrushes } from './wall-geometry'
+import { wallAssetCutters } from './wall-inputs'
 
 type Opening = DoorNode | WindowNode
 
@@ -523,10 +524,25 @@ describe('wall cutter union', () => {
     itemMesh.add(proxy)
     sceneRegistry.nodes.set(item.id, itemMesh)
     const generate = () =>
-      generateExtrudedWall(wall, [door, item], calculateLevelMiters([wall]), 0.5, 0, [
-        { start: 0, end: 0.5, elevation: 0.5 },
-        { start: 0.5, end: 1, elevation: 0 },
-      ])
+      generateExtrudedWall(
+        wall,
+        [door, item],
+        calculateLevelMiters([wall]),
+        0.5,
+        0,
+        [
+          { start: 0, end: 0.5, elevation: 0.5 },
+          { start: 0.5, end: 1, elevation: 0 },
+        ],
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        'repaired',
+        undefined,
+        { openings: {}, corners: {}, cutters: { [item.id]: wallAssetCutters(wall, item) } },
+      )
     try {
       const actual = generate()
       const support = new Brush(new THREE.BoxGeometry(4.5, 0.51, 1))

@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { type AnyNode, useScene } from '@pascal-app/core'
+import {
+  type AnyNode,
+  BuildingNode,
+  LevelNode,
+  RoofNode,
+  SiteNode,
+  useScene,
+} from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { beginGesture } from '../lib/gesture-lifecycle'
 import useEditor, { normalizePersistedEditorUiState } from './use-editor'
@@ -26,6 +33,30 @@ describe('ToolMode transition', () => {
         expect(useEditor.getState().phase).toBe(phase)
         expect(useEditor.getState().tool).toBe(tool)
       }
+    }
+  })
+
+  test('a build tool taken up with no level selected gets one to build on', () => {
+    const scene = useScene.getState()
+    const { selection } = useViewer.getState()
+    const site = SiteNode.parse({ id: 'site_arm', children: ['building_arm'] })
+    const building = BuildingNode.parse({
+      id: 'building_arm',
+      parentId: site.id,
+      children: ['level_arm'],
+    })
+    const level = LevelNode.parse({ id: 'level_arm', parentId: building.id, level: 0 })
+    const nodes = Object.fromEntries([site, building, level].map((node) => [node.id, node]))
+    useScene.setState({ nodes, rootNodeIds: [site.id] } as never)
+    try {
+      // Picked in the Scene list, a building leaves no level selected.
+      useViewer.getState().setSelection({ buildingId: building.id })
+      expect(useViewer.getState().selection.levelId).toBeNull()
+      useEditor.getState().armToolMode({ mode: 'build', tool: 'item' })
+      expect(useViewer.getState().selection.levelId).toBe(level.id)
+    } finally {
+      useScene.setState(scene, true)
+      useViewer.getState().setSelection(selection)
     }
   })
 
@@ -70,6 +101,63 @@ describe('ToolMode transition', () => {
     useEditor.getState().setTool(null)
     expect(useEditor.getState().toolMode).toEqual({ mode: 'select' })
     expect(useEditor.getState().tool).toBeNull()
+  })
+})
+
+describe('a tool that works in the site phase', () => {
+  const scene = useScene.getState()
+  const site = SiteNode.parse({ id: 'site_loan', children: ['building_loan'] })
+  const building = BuildingNode.parse({
+    id: 'building_loan',
+    parentId: site.id,
+    children: ['level_0', 'level_1', 'level_2'],
+  })
+  const levels = [0, 1, 2].map((level) =>
+    LevelNode.parse({ id: `level_${level}`, parentId: building.id, level }),
+  )
+  const levelId = () => useViewer.getState().selection.levelId as string | null
+
+  beforeEach(() => {
+    useScene.setState({
+      nodes: Object.fromEntries([site, building, ...levels].map((node) => [node.id, node])),
+      rootNodeIds: [site.id],
+    } as never)
+    useViewer.getState().setSelection({ buildingId: building.id, levelId: levels[1]!.id })
+    useEditor.getState().armToolMode({ mode: 'terrain-sculpt' })
+  })
+  afterEach(() => {
+    useScene.setState(scene, true)
+    useViewer.getState().resetSelection()
+  })
+
+  test('a floor picked while it is in hand stays', () => {
+    expect(levelId()).toBe('level_0')
+    useViewer.getState().setSelection({ levelId: levels[2]!.id })
+    useEditor.getState().armToolMode({ mode: 'select' })
+    expect(useEditor.getState().phase).toBe('building')
+    expect(levelId()).toBe('level_2')
+  })
+
+  test('a floor deleted meanwhile falls back to the ground', () => {
+    const { level_1: _gone, ...nodes } = useScene.getState().nodes as Record<string, AnyNode>
+    useScene.setState({ nodes } as never)
+    useEditor.getState().armToolMode({ mode: 'select' })
+    expect(useEditor.getState().phase).toBe('building')
+    expect(levelId()).toBe('level_0')
+  })
+
+  test('the site asked for by name stays once the tool goes', () => {
+    useEditor.getState().setPhase('site')
+    useEditor.getState().armToolMode({ mode: 'select' })
+    expect(useEditor.getState().phase).toBe('site')
+  })
+
+  test('armed in the site, it leaves to the site', () => {
+    useEditor.getState().armToolMode({ mode: 'select' })
+    useEditor.getState().setPhase('site')
+    useEditor.getState().armToolMode({ mode: 'terrain-sculpt' })
+    useEditor.getState().armToolMode({ mode: 'select' })
+    expect(useEditor.getState().phase).toBe('site')
   })
 })
 
@@ -129,7 +217,7 @@ describe('leaving Select ends the selection', () => {
   test('paint clears it, after taking its target from the selection', () => {
     const previousNodes = useScene.getState().nodes
     useScene.setState({
-      nodes: { roof_1: { id: 'roof_1', type: 'roof' } as unknown as AnyNode } as never,
+      nodes: { roof_1: RoofNode.parse({ id: 'roof_1' }) } as never,
     })
     try {
       useEditor.getState().setActivePaintTarget('wall')

@@ -1,18 +1,18 @@
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
 import { RoofSegmentNode, sceneRegistry, useLiveNodeOverrides, useScene } from '@pascal-app/core'
-import { hideFromScene, showInScene, useViewer } from '@pascal-app/viewer'
-import { _roots, act, createRoot, extend, type Instance, type ThreeEvent } from '@react-three/fiber'
+import * as viewer from '@pascal-app/viewer'
+import { useViewer } from '@pascal-app/viewer'
+import { _roots, act, createRoot, extend } from '@react-three/fiber'
 import { createElement } from 'react'
 import * as THREE from 'three'
-import useInteractionScope from '../../../store/use-interaction-scope'
+import { useHandleGroup } from '../../../store/use-handle-group'
 import { RoofEditSystem } from './roof-edit-system'
 
 extend({ Group: THREE.Group, Mesh: THREE.Mesh, LineSegments: THREE.LineSegments })
 
-test('roof trim drag keeps its plane hit over a surface joining and leaving a batch', async () => {
+test('an open trim group shows what the trim takes off and follows its drag, at a pace, over one shell', async () => {
   const previousViewer = useViewer.getState()
   const previousScene = useScene.getState()
-  const previousScope = useInteractionScope.getState().scope
   const previousOverrides = useLiveNodeOverrides.getState()
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
   const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document')
@@ -40,10 +40,30 @@ test('roof trim drag keeps its plane hit over a surface joining and leaving a ba
     depth: 10,
   })
   const source = new THREE.Group()
-  const surface = new THREE.Mesh(new THREE.BoxGeometry(30, 0.25, 30), new THREE.MeshBasicMaterial())
-  surface.position.y = 2
-  scene.add(surface)
-  scene.updateMatrixWorld(true)
+  const shells = spyOn(viewer, 'generateRoofSegmentGeometry')
+  // The drag's own time: however slow the machine, only `pass` moves it on.
+  let now = 10_000
+  const clock = spyOn(performance, 'now').mockImplementation(() => now)
+  const waiting = new Map<object, { at: number; run: () => void }>()
+  const { setTimeout: later, clearTimeout: never } = globalThis
+  const timers = spyOn(globalThis, 'setTimeout').mockImplementation(((
+    run: () => void,
+    ms = 0,
+    ...rest: []
+  ) => {
+    if (!(ms > 0 && ms <= viewer.LIVE_ROOF_REBUILD_MS)) return later(run, ms, ...rest)
+    const timer = {}
+    waiting.set(timer, { at: now + ms, run })
+    return timer
+  }) as never)
+  const cleared = spyOn(globalThis, 'clearTimeout').mockImplementation(((timer: never) => {
+    if (!waiting.delete(timer)) never(timer)
+  }) as never)
+  const pass = (ms: number) =>
+    act(async () => {
+      now += ms
+      for (const [timer, { at, run }] of [...waiting]) if (at <= now && waiting.delete(timer)) run()
+    })
   try {
     sceneRegistry.nodes.set(segment.id, source)
     useScene.setState({ nodes: { [segment.id]: segment }, readOnly: false })
@@ -51,9 +71,6 @@ test('roof trim drag keeps its plane hit over a surface joining and leaving a ba
       hoveredId: null,
       selection: { buildingId: null, levelId: null, zoneId: null, selectedIds: [segment.id] },
     })
-    useInteractionScope
-      .getState()
-      .begin({ kind: 'reshaping', reshape: 'trim', nodeId: segment.id, driver: 'tool' })
     await root.configure({
       gl: {
         domElement: canvas,
@@ -70,60 +87,79 @@ test('roof trim drag keeps its plane hit over a surface joining and leaving a ba
     await act(async () => {
       root.render(createElement(RoofEditSystem))
     })
-    let pointerDown: ((event: ThreeEvent<PointerEvent>) => void) | undefined
-    scene.traverse((object) => {
-      const instance = (object as THREE.Object3D & { __r3f?: Instance }).__r3f
-      pointerDown ??= instance?.handlers.onPointerDown
-    })
-    expect(pointerDown).toBeDefined()
-    await act(async () => {
-      pointerDown!({
-        button: 0,
-        clientX: 50,
-        clientY: 50,
-        stopPropagation() {},
-      } as ThreeEvent<PointerEvent>)
-    })
-    const move = async () => {
-      await act(async () => {
-        events.dispatchEvent(Object.assign(new Event('pointermove'), { clientX: 60, clientY: 60 }))
+    const section = () => {
+      let fill: THREE.Mesh | undefined
+      scene.traverse((object) => {
+        if (object instanceof THREE.Mesh && object.geometry.getAttribute('position')?.count)
+          fill ??= object
       })
-      return useLiveNodeOverrides.getState().overrides.get(segment.id)?.trim
+      if (!fill) return null
+      const { min, max } = new THREE.Box3().setFromBufferAttribute(
+        fill.geometry.getAttribute('position') as THREE.BufferAttribute,
+      )
+      return { min, max }
     }
-    const before = await move()
-    expect(before).toBeDefined()
-    expect(Object.values(before!).some((value) => (value as number) > 0)).toBe(true)
-    hideFromScene(surface, 'batched')
-    expect(await move()).toEqual(before)
-    showInScene(surface, 'batched')
-    expect(await move()).toEqual(before)
+    await act(async () =>
+      useHandleGroup.setState({ active: { nodeId: segment.id, group: 'trim' } }),
+    )
+    // Nothing is trimmed yet, so nothing is cut.
+    expect(section()).toBeNull()
+    await act(async () =>
+      useLiveNodeOverrides.getState().set(segment.id, { trim: { ...segment.trim, left: 2 } }),
+    )
+    // The left side stands at x -5; the section runs where the drag has brought it.
+    const cut = section()!
+    expect((cut.min.x + cut.max.x) / 2).toBeCloseTo(-3, 1)
+    expect(cut.max.z - cut.min.z).toBeGreaterThan(9)
+
+    // More steps than the pace allows: the roof they are cut from is built once, for all of them.
+    const drag = (left: number) =>
+      act(async () =>
+        useLiveNodeOverrides.getState().set(segment.id, { trim: { ...segment.trim, left } }),
+      )
+    const middle = () => {
+      const { min, max } = section()!
+      return (min.x + max.x) / 2
+    }
+    const built = shells.mock.calls.length
+    await drag(2.5)
+    await drag(3)
+    expect(middle()).toBeCloseTo(-3, 0)
+    await pass(viewer.LIVE_ROOF_REBUILD_MS - 1)
+    expect(middle()).toBeCloseTo(-3, 0)
+    // Held still, the last step is shown.
+    await pass(1)
+    expect(middle()).toBeCloseTo(-2, 0)
+    expect(shells.mock.calls.length).toBe(built)
+    // Let go before the last step was shown: what was released shows at once, and stays.
+    await drag(3.5)
+    expect(middle()).toBeCloseTo(-2, 0)
     await act(async () => {
-      events.dispatchEvent(new Event('pointercancel'))
+      useScene.setState({
+        nodes: { [segment.id]: { ...segment, trim: { ...segment.trim!, left: 4 } } } as never,
+      })
+      useLiveNodeOverrides.getState().clear(segment.id)
     })
-    expect(useLiveNodeOverrides.getState().overrides.has(segment.id)).toBe(false)
-    const fieldEscape = Object.assign(new Event('keydown'), { key: 'Escape' })
-    Object.defineProperty(fieldEscape, 'target', {
-      value: { closest: () => ({ tagName: 'INPUT' }) },
-    })
-    await act(async () => {
-      events.dispatchEvent(fieldEscape)
-    })
-    expect(useInteractionScope.getState().scope.kind).toBe('reshaping')
-    await act(async () => {
-      events.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape' }))
-    })
-    expect(useInteractionScope.getState().scope.kind).toBe('idle')
+    expect(middle()).toBeCloseTo(-1, 0)
+    await pass(viewer.LIVE_ROOF_REBUILD_MS)
+    expect(middle()).toBeCloseTo(-1, 0)
+    expect(shells.mock.calls.length).toBe(built)
+
+    await act(async () => useHandleGroup.setState({ active: null }))
+    expect(section()).toBeNull()
   } finally {
+    shells.mockRestore()
+    clock.mockRestore()
+    timers.mockRestore()
+    cleared.mockRestore()
     await act(async () => {
       root.render(null)
     })
     _roots.delete(canvas)
     sceneRegistry.nodes.delete(segment.id)
-    surface.geometry.dispose()
-    surface.material.dispose()
     useScene.setState(previousScene)
     useViewer.setState(previousViewer)
-    useInteractionScope.setState({ scope: previousScope })
+    useHandleGroup.setState({ active: null })
     useLiveNodeOverrides.setState(previousOverrides)
     actGlobal.IS_REACT_ACT_ENVIRONMENT = previousAct
     if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow)

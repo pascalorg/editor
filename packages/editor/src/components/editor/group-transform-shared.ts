@@ -1,29 +1,36 @@
 import {
   type AnyNode,
   type AnyNodeId,
-  calculateLevelMiters,
+  calculateWallMiters,
+  editRecord,
   getWallPlanFootprint,
+  isDerivedNode,
   isMoveLocked,
+  isNativeWall,
   nodeRegistry,
+  placementSurface,
+  queryNodes,
+  relativeSurfaceFrame,
   resolveBuildingForLevel,
+  resolveNodeSurfacePose,
+  resolveSupportSlabPatch,
   sceneRegistry,
+  surfaceCoordinates,
+  surfacePlanContains,
   useScene,
   type WallNode,
+  worldPoses,
 } from '@pascal-app/core'
-import { Box3, type BufferGeometry, Matrix4, type Object3D, Vector3 } from 'three'
-import { beginWallGroupPush, type WallGroupPush } from '../../lib/room-handle-drag'
+import { frame, transformPoint } from '@pascal-app/core/procedural-items'
+import { visitGeometry, worldBounds } from '@pascal-app/viewer'
+import { Box3, Matrix4, Plane, Vector2, Vector3 } from 'three'
+import { type EditorThreeContext, getEditorThreeContext } from './three-context-bridge'
 
-// Shared plumbing for the group transform gizmos (rotate + move). Both operate
-// on the same multi-selection: classify each participant by how its placement
-// transforms, snapshot pre-drag state, and pull connected wall/fence neighbours
-// along so junctions stay welded.
+// What a group is made of: which of the selected nodes go with it and how each one's placement
+// is stored, and the box around them. What moving it does is `group-edit.ts`.
 
 // Outward clearance from a bbox corner so a gizmo doesn't sit on the geometry.
 export const CORNER_OFFSET = 0.3
-// Two endpoints within this distance count as the same junction — a hair looser
-// than the store's 1e-6 so near-but-not-exact corners still hold together.
-const JUNCTION_EPS = 1e-4
-
 export type Vec2 = [number, number]
 export type Vec3 = [number, number, number]
 
@@ -48,12 +55,12 @@ export type ParticipantKind = 'vec3' | 'scalar' | 'endpoint' | 'polygon'
 function isInGroupTransformScope(
   node: AnyNode | undefined,
   levelId: string | null,
-  sceneNodes: Record<string, AnyNode | undefined>,
+  sceneNodes: Readonly<Record<string, AnyNode | undefined>>,
 ): boolean {
   if (!node || !levelId) return false
   if (node.parentId === levelId) return true
 
-  if (nodeRegistry.get(node.type)?.floorplanScope !== 'building') {
+  if (nodeRegistry.forNode(node)?.floorplanScope !== 'building') {
     return false
   }
 
@@ -98,10 +105,12 @@ function classifyPlacementShape(node: AnyNode): 'vec3' | 'scalar' | null {
 export function classifyParticipant(
   node: AnyNode | undefined,
   levelId: string | null,
-  sceneNodes: Record<string, AnyNode | undefined>,
+  sceneNodes: Readonly<Record<string, AnyNode | undefined>>,
 ): ParticipantKind | null {
   if (!node || !isInGroupTransformScope(node, levelId, sceneNodes) || isMoveLocked(node))
     return null
+  // The floor and the ceiling of a room are where its walls put them.
+  if (isDerivedNode(node)) return null
   const shape = classifyPlacementShape(node)
   if (shape) return shape
   const start = (node as { start?: unknown }).start
@@ -111,6 +120,13 @@ export function classifyParticipant(
   return null
 }
 
+/** The selected nodes a group carries: doors and windows ride their wall. */
+export const groupParticipants = (
+  ids: readonly string[],
+  levelId: string | null,
+  nodes: Readonly<Record<string, AnyNode | undefined>>,
+): string[] => ids.filter((id) => classifyParticipant(nodes[id], levelId, nodes) !== null)
+
 // Pre-drag placement snapshot + how to transform it. `holes` is null when the
 // kind carries no holes field (zone), so patches never write one onto it.
 export type ParticipantStart =
@@ -119,27 +135,12 @@ export type ParticipantStart =
   | { id: AnyNodeId; kind: 'endpoint'; start: Vec2; end: Vec2 }
   | { id: AnyNodeId; kind: 'polygon'; polygon: Vec2[]; holes: Vec2[][] | null }
 
-// An unselected wall/fence sharing a junction with a transforming endpoint. Only
-// the touching endpoint(s) follow, so the neighbour stays attached while its far
-// end stays put (it stretches, mirroring single-wall move).
-export type LinkedNeighbor = {
-  id: AnyNodeId
-  start: Vec2
-  end: Vec2
-  startLinked: boolean
-  endLinked: boolean
-}
-
-const nearPoint = (a: Vec2, b: Vec2) =>
-  Math.abs(a[0] - b[0]) <= JUNCTION_EPS && Math.abs(a[1] - b[1]) <= JUNCTION_EPS
-
-// Snapshot the selected participants and the connected (unselected) wall/fence
-// neighbours whose shared endpoints should follow the transform.
+// The selected participants as they stand, with what rides them in the same frame.
 export function collectParticipants(
-  ids: string[],
-  sceneNodes: Record<string, AnyNode | undefined>,
+  ids: readonly string[],
+  sceneNodes: Readonly<Record<string, AnyNode | undefined>>,
   levelId: string | null,
-): { starts: ParticipantStart[]; links: LinkedNeighbor[] } {
+): ParticipantStart[] {
   const starts: ParticipantStart[] = []
   for (const id of ids) {
     const node = sceneNodes[id]
@@ -226,131 +227,11 @@ export function collectParticipants(
     }
   }
 
-  const endpoints: Vec2[] = []
-  for (const s of starts) {
-    if (s.kind === 'endpoint') endpoints.push(s.start, s.end)
-  }
-  const links: LinkedNeighbor[] = []
-  if (endpoints.length > 0) {
-    const selected = new Set(starts.map((s) => s.id))
-    for (const [nid, node] of Object.entries(sceneNodes)) {
-      if (selected.has(nid as AnyNodeId)) continue
-      if (classifyParticipant(node, levelId, sceneNodes) !== 'endpoint') continue
-      const n = node as AnyNode & { start: Vec2; end: Vec2 }
-      const start: Vec2 = [n.start[0], n.start[1]]
-      const end: Vec2 = [n.end[0], n.end[1]]
-      const startLinked = endpoints.some((p) => nearPoint(start, p))
-      const endLinked = endpoints.some((p) => nearPoint(end, p))
-      if (startLinked || endLinked) {
-        links.push({ id: nid as AnyNodeId, start, end, startLinked, endLinked })
-      }
-    }
-  }
-  return { starts, links }
+  return starts
 }
 
-// Per-node field patch, keyed for `useLiveNodeOverrides.setMany` during a live
-// preview and for the single batched `updateNodes` on commit.
+// Per-node field patch: where the group takes one node.
 export type GroupPatch = readonly [AnyNodeId, Record<string, unknown>]
-
-// Rigid group rotation: orbit each participant's anchor point(s) CCW by
-// `delta` (atan2 x→z sense) around `center` (level-frame XZ) and turn yaws by
-// `-delta` to match three.js Y-rotation handedness (same convention as the
-// single-item rotate handle in item/definition.ts). Endpoint nodes
-// (walls/fences) have no yaw — swinging both endpoints around the pivot
-// rotates them rigidly; their curveOffset sagitta is rotation-invariant, so
-// arcs are preserved. Linked neighbours' shared endpoints land exactly on the
-// selected wall's rotated endpoint (rot is deterministic), keeping junctions
-// welded while the far end stays put.
-export function rotateGroupPatches(
-  starts: ParticipantStart[],
-  links: LinkedNeighbor[],
-  center: { x: number; z: number },
-  delta: number,
-): GroupPatch[] {
-  const cos = Math.cos(delta)
-  const sin = Math.sin(delta)
-  const rot = (x: number, z: number): Vec2 => {
-    const dx = x - center.x
-    const dz = z - center.z
-    return [center.x + dx * cos - dz * sin, center.z + dx * sin + dz * cos]
-  }
-  const patches: GroupPatch[] = []
-  for (const s of starts) {
-    if (s.kind === 'endpoint') {
-      patches.push([s.id, { start: rot(s.start[0], s.start[1]), end: rot(s.end[0], s.end[1]) }])
-    } else if (s.kind === 'polygon') {
-      const patch: Record<string, unknown> = { polygon: s.polygon.map(([x, z]) => rot(x, z)) }
-      if (s.holes) patch.holes = s.holes.map((hole) => hole.map(([x, z]) => rot(x, z)))
-      patches.push([s.id, patch])
-    } else {
-      const [px, pz] = rot(s.position[0], s.position[2])
-      const position: Vec3 = [px, s.position[1], pz]
-      const rotation =
-        s.kind === 'vec3'
-          ? ([s.rotation[0], s.rotation[1] - delta, s.rotation[2]] as Vec3)
-          : s.rotation - delta
-      patches.push([s.id, { position, rotation }])
-    }
-  }
-  for (const l of links) {
-    patches.push([
-      l.id,
-      {
-        start: l.startLinked ? rot(l.start[0], l.start[1]) : l.start,
-        end: l.endLinked ? rot(l.end[0], l.end[1]) : l.end,
-      },
-    ])
-  }
-  return patches
-}
-
-// Rotate the SNAPSHOTS themselves (same math as `rotateGroupPatches`, but
-// producing new snapshot shapes instead of node patches). Lets an in-flight
-// group move re-seed its rest state after a mid-drag R/T: subsequent
-// translate patches then place the rotated layout at the live delta.
-export function rotateGroupSnapshots(
-  starts: ParticipantStart[],
-  links: LinkedNeighbor[],
-  center: { x: number; z: number },
-  delta: number,
-): { starts: ParticipantStart[]; links: LinkedNeighbor[] } {
-  const cos = Math.cos(delta)
-  const sin = Math.sin(delta)
-  const rot = (x: number, z: number): Vec2 => {
-    const dx = x - center.x
-    const dz = z - center.z
-    return [center.x + dx * cos - dz * sin, center.z + dx * sin + dz * cos]
-  }
-  const rotatedStarts = starts.map((s): ParticipantStart => {
-    if (s.kind === 'endpoint') {
-      return { ...s, start: rot(s.start[0], s.start[1]), end: rot(s.end[0], s.end[1]) }
-    }
-    if (s.kind === 'polygon') {
-      return {
-        ...s,
-        polygon: s.polygon.map(([x, z]) => rot(x, z)),
-        holes: s.holes ? s.holes.map((hole) => hole.map(([x, z]) => rot(x, z))) : null,
-      }
-    }
-    const [px, pz] = rot(s.position[0], s.position[2])
-    const position: Vec3 = [px, s.position[1], pz]
-    if (s.kind === 'vec3') {
-      return { ...s, position, rotation: [s.rotation[0], s.rotation[1] - delta, s.rotation[2]] }
-    }
-    return { ...s, position, rotation: s.rotation - delta }
-  })
-  // Only the welded (linked) endpoints follow the rotation; the far ends
-  // stay put, exactly like the per-tick patch path.
-  const rotatedLinks = links.map(
-    (l): LinkedNeighbor => ({
-      ...l,
-      start: l.startLinked ? rot(l.start[0], l.start[1]) : l.start,
-      end: l.endLinked ? rot(l.end[0], l.end[1]) : l.end,
-    }),
-  )
-  return { starts: rotatedStarts, links: rotatedLinks }
-}
 
 export type GroupPlanBounds = { minX: number; minZ: number; maxX: number; maxZ: number }
 
@@ -371,7 +252,7 @@ export function groupPlanBounds(
   starts: ParticipantStart[],
   frameInv: Matrix4,
 ): GroupPlanBounds | null {
-  const nodes = useScene.getState().nodes
+  const nodes = useScene.document.retainedView().nodes
   let minX = Number.POSITIVE_INFINITY
   let minZ = Number.POSITIVE_INFINITY
   let maxX = Number.NEGATIVE_INFINITY
@@ -382,14 +263,14 @@ export function groupPlanBounds(
     maxX = Math.max(maxX, x)
     maxZ = Math.max(maxZ, z)
   }
-  const miters = new Map<string | null, ReturnType<typeof calculateLevelMiters>>()
+  const miters = new Map<string | null, ReturnType<typeof calculateWallMiters>>()
   const wallOutline = (wall: WallNode) => {
     const levelId = wall.parentId ?? null
     let levelMiters = miters.get(levelId)
     if (!levelMiters) {
-      levelMiters = calculateLevelMiters(
-        Object.values(nodes).filter(
-          (node): node is WallNode => node?.type === 'wall' && (node.parentId ?? null) === levelId,
+      levelMiters = calculateWallMiters(
+        queryNodes(nodes, { parentId: levelId }).filter((node): node is WallNode =>
+          isNativeWall(node),
         ),
       )
       miters.set(levelId, levelMiters)
@@ -401,14 +282,13 @@ export function groupPlanBounds(
     if (!obj) return false
     obj.updateWorldMatrix(true, true)
     let found = false
-    obj.traverse((child: Object3D) => {
-      const geometry = (child as Object3D & { geometry?: BufferGeometry }).geometry
-      if (!child.visible || !geometry || geometry.userData.placeholder) return
+    visitGeometry(obj, (geometry, world, visible) => {
+      if (!visible || geometry.userData.placeholder) return
       // Always fresh: geometries rebuilt in place keep a stale cached box.
       geometry.computeBoundingBox()
       const bounds = geometry.boundingBox
       if (!bounds || bounds.isEmpty()) return
-      planMatrix.multiplyMatrices(frameInv, child.matrixWorld)
+      planMatrix.multiplyMatrices(frameInv, world)
       for (let corner = 0; corner < 8; corner++) {
         planCorner
           .set(
@@ -426,7 +306,7 @@ export function groupPlanBounds(
   for (const s of starts) {
     const node = nodes[s.id]
     if (s.kind === 'endpoint') {
-      const outline = node?.type === 'wall' ? wallOutline(node) : []
+      const outline = isNativeWall(node) ? wallOutline(node) : []
       if (outline.length > 0) {
         for (const point of outline) reach(point.x, point.y)
         continue
@@ -446,7 +326,7 @@ export function groupPlanBounds(
 
 /** `groupPlanBounds` for a selection: the dashed boxes and gizmos measure this. */
 export function computeGroupPlanBox(ids: string[], levelId: string | null): GroupPlanBounds | null {
-  const { starts } = collectParticipants(ids, useScene.getState().nodes, levelId)
+  const starts = collectParticipants(ids, useScene.document.retainedView().nodes, levelId)
   return groupPlanBounds(starts, levelFrame(levelId).inverse)
 }
 
@@ -489,64 +369,6 @@ export function rotatePlanBounds(
   return { minX, minZ, maxX, maxZ }
 }
 
-/**
- * A group move of walls alone moves each wall as its push arrow does
- * (`planWallGroupPush`) rather than sliding the selection rigidly: null for
- * any other selection, which keeps the rigid slide. Doors and windows are not
- * participants (they ride their wall), so they never make a selection mixed.
- */
-export function beginGroupWallPush(
-  starts: readonly ParticipantStart[],
-  levelId: string | null,
-): WallGroupPush | null {
-  const nodes = useScene.getState().nodes
-  if (!levelId || starts.length === 0) return null
-  if (!starts.every((s) => s.kind === 'endpoint' && nodes[s.id]?.type === 'wall')) return null
-  return beginWallGroupPush(
-    starts.map((s) => s.id),
-    levelId,
-  )
-}
-
-// Rigid group slide: shift every participant (and each linked neighbour's
-// shared endpoint) by the same level-frame XZ delta. Y is untouched; the
-// snapshot's rotation rides along because a mid-gesture R/T turns the
-// SNAPSHOTS — dropping it here would republish (and commit) the pre-rotation
-// facing, orbiting the layout while every member keeps its old bearing.
-export function translateGroupPatches(
-  starts: ParticipantStart[],
-  links: LinkedNeighbor[],
-  dx: number,
-  dz: number,
-): GroupPatch[] {
-  const patches: GroupPatch[] = []
-  const shift = ([x, z]: Vec2): Vec2 => [x + dx, z + dz]
-  for (const s of starts) {
-    if (s.kind === 'endpoint') {
-      patches.push([s.id, { start: shift(s.start), end: shift(s.end) }])
-    } else if (s.kind === 'polygon') {
-      const patch: Record<string, unknown> = { polygon: s.polygon.map(shift) }
-      if (s.holes) patch.holes = s.holes.map((hole) => hole.map(shift))
-      patches.push([s.id, patch])
-    } else {
-      const position: Vec3 = [s.position[0] + dx, s.position[1], s.position[2] + dz]
-      const rotation =
-        s.kind === 'vec3' ? ([s.rotation[0], s.rotation[1], s.rotation[2]] as Vec3) : s.rotation
-      patches.push([s.id, { position, rotation }])
-    }
-  }
-  for (const l of links) {
-    patches.push([
-      l.id,
-      {
-        start: l.startLinked ? [l.start[0] + dx, l.start[1] + dz] : l.start,
-        end: l.endLinked ? [l.end[0] + dx, l.end[1] + dz] : l.end,
-      },
-    ])
-  }
-  return patches
-}
-
 // Frozen world matrix of the level group + its inverse. A node's placement
 // (`position` / `start` / `end`) is stored in its parent level's frame, but the
 // gizmos raycast the ground plane in WORLD space. When the building is rotated
@@ -575,10 +397,103 @@ export function computeGroupBox(ids: string[]): Box3 | null {
     const obj = sceneRegistry.nodes.get(id)
     if (!obj) continue
     obj.updateWorldMatrix(true, true)
-    tmp.setFromObject(obj)
+    worldBounds(obj, tmp)
     if (tmp.isEmpty()) continue
     box.union(tmp)
     found = true
   }
   return found ? box : null
+}
+
+/**
+ * What carries nodes over the 3D view: the pointer read half way up them, where they are taken
+ * hold of. On the floor it would be read far behind them, and they would jump there first.
+ */
+export function carryPlane(
+  ids: string[],
+  view: () => EditorThreeContext | null = getEditorThreeContext,
+): (clientX: number, clientY: number) => Vector3 | null {
+  const box = computeGroupBox(ids)
+  const plane = new Plane(new Vector3(0, 1, 0), box ? -(box.min.y + box.max.y) / 2 : 0)
+  return (clientX, clientY) => {
+    const three = view()
+    if (!three) return null
+    const rect = three.domElement.getBoundingClientRect()
+    const pointer = new Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    )
+    three.raycaster.setFromCamera(pointer, three.camera)
+    return three.raycaster.ray.intersectPlane(plane, new Vector3())
+  }
+}
+
+const yawOf = (rotation: unknown): number | null =>
+  typeof rotation === 'number' ? rotation : isVec3(rotation) ? rotation[1] : null
+
+/**
+ * The stored edits for a carried group. A member resting on a surface or a grid line takes its
+ * position from that link, so the link moves with it: its place on the surface is rewritten, or
+ * the link is dropped once the group has carried it off.
+ */
+export function groupUpdates(
+  patches: readonly GroupPatch[],
+  nodes: Readonly<Record<string, AnyNode>> = useScene.getState().nodes,
+): { id: AnyNodeId; data: Partial<AnyNode> }[] {
+  const moved = new Set<string>(patches.map(([id]) => id))
+  const after = editRecord(nodes as Record<string, AnyNode>)
+  for (const [id, patch] of patches)
+    if (nodes[id]) after[id] = { ...nodes[id], ...patch } as AnyNode
+  const poses = worldPoses(after, { explicitParents: true })
+  const updates: { id: AnyNodeId; data: Partial<AnyNode> }[] = []
+  for (const [id, patch] of patches) {
+    const node = after[id]
+    if (!node) continue
+    const data: Record<string, unknown> = { ...patch }
+    updates.push({ id, data: data as Partial<AnyNode> })
+    const position = patch.position as Vec3 | undefined
+    if (!position) continue
+
+    const plan = 'planBinding' in node ? node.planBinding : undefined
+    if (plan && ![plan.primary, plan.secondary].every((axis) => !axis || moved.has(axis.target)))
+      data.planBinding = undefined
+
+    const binding = 'surfaceBinding' in node ? node.surfaceBinding : undefined
+    const host = binding ? after[binding.target] : undefined
+    if (!(binding && host)) continue
+    const get = (key: string) => after[key]
+    const parent = node.parentId ? poses.pose(node.parentId) : null
+    const local = relativeSurfaceFrame(
+      frame(parent ? transformPoint(parent, position) : position),
+      poses.pose(host.id) ?? frame([0, 0, 0]),
+    ).position
+    const at = surfaceCoordinates(host, binding.feature, local, get)
+    const surfaceBinding = { ...binding, u: at.u, v: at.v }
+    const pose = (turn: number) =>
+      resolveNodeSurfacePose(node, surfaceBinding, node.parentId, after, turn)
+    const turn = ('surfaceRotation' in node ? node.surfaceRotation : 0) ?? 0
+    const rested = pose(turn)
+    const stays =
+      Math.hypot(rested.position[0] - position[0], rested.position[2] - position[2]) < 1e-3 &&
+      (moved.has(host.id) || surfacePlanContains(host, local, get))
+    if (!stays) {
+      Object.assign(data, { surfaceBinding: undefined, surfaceRotation: undefined })
+      if (placementSurface(host) === 'floor')
+        data.position = [position[0], binding.offset, position[2]]
+      Object.assign(
+        data,
+        resolveSupportSlabPatch({ ...node, ...data } as AnyNode, after as Record<string, AnyNode>),
+      )
+      continue
+    }
+    data.surfaceBinding = surfaceBinding
+    const wanted = yawOf(patch.rotation)
+    const shown = yawOf(rested.rotation)
+    if (binding.pose === 'normal' && wanted !== null && shown !== null) {
+      const surfaceRotation = turn + wanted - shown
+      if (Math.abs(wanted - shown) > 1e-9) data.surfaceRotation = surfaceRotation
+      Object.assign(data, pose(surfaceRotation))
+    } else Object.assign(data, rested)
+  }
+  return updates
 }

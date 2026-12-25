@@ -1,5 +1,10 @@
 import { expect, test } from 'bun:test'
-import { type AnyNode, type AnyNodeDefinition, itemClipRegistry } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeDefinition,
+  itemClipRegistry,
+  TurbineVentNode,
+} from '@pascal-app/core'
 import { builtinPlugin } from '../../index'
 import {
   columnBatchable,
@@ -22,11 +27,11 @@ test('built-in kinds declare the batch behaviour that replaced BATCH_KINDS', () 
     ),
   )
   const kinds = [
-    'beam block box-vent cabinet cabinet-module ceiling chimney column cupola door ',
-    'dormer downspout duct-fitting duct-segment duct-terminal element eyebrow-vent fence ',
+    'beam block cabinet cabinet-module ceiling chimney column cupola ',
+    'dormer downspout duct-fitting duct-segment duct-terminal element fence ',
     'fence-gate fence-opening gutter hvac-equipment imported-mesh item lineset ',
-    'liquid-line pipe-fitting pipe-segment pipe-trap procedural-item ridge-vent robot ',
-    'roof roof-segment shelf slab solar-panel stair stair-segment turbine-vent window ',
+    'liquid-line pipe-fitting pipe-segment pipe-trap procedural-item robot ',
+    'roof roof-segment roof-vent shelf slab solar-panel stair stair-segment ',
   ]
     .join('')
     .trim()
@@ -36,22 +41,25 @@ test('built-in kinds declare the batch behaviour that replaced BATCH_KINDS', () 
   expect(batchable.column).toBe(columnBatchable)
   expect(batchable.ceiling).toBe(surfaceBatchable)
   expect(batchable.slab).toBe(surfaceBatchable)
-  expect(batchable.door).toBe(doorBatchable)
-  expect(batchable.window).toBe(windowBatchable)
+  for (const kind of ['door', 'window']) {
+    const definition = builtinPlugin.nodes!.find((def) => def.kind === kind)
+    expect(definition?.compiledGeometry).toHaveProperty('wall')
+    expect(batchable[kind]).toBeUndefined()
+  }
   expect(batchable.block).toBe(staticBatchable)
   expect(batchable['imported-mesh']).toBe(staticBatchable)
   expect(batchable['procedural-item']?.scope).toBe('level')
   expect(batchable.shelf).toBe(staticBatchable)
   expect(batchable.robot).toBe(robotBatchable)
   expect(batchable.cabinet).toBe(batchable['cabinet-module'])
-  expect(batchable['turbine-vent']).toBe(turbineVentBatchable)
+  expect(batchable['roof-vent']).toBe(turbineVentBatchable)
   expect(batchable['fence-gate']).toBe(fenceGateBatchable)
   for (const kind of ['solar-panel', 'beam', 'fence', 'fence-opening'])
     expect(batchable[kind]).toBe(staticBatchable)
 })
 
 test('spinning turbine vents draw themselves while paused ones join the batch', () => {
-  const vent = (spinSpeed: number) => ({ id: 'tv', type: 'turbine-vent', spinSpeed }) as AnyNode
+  const vent = (spinSpeed: number) => TurbineVentNode.parse({ spinSpeed })
   expect(turbineVentBatchable.excluded?.(vent(0))).toBe(false)
   expect(turbineVentBatchable.excluded?.(vent(1.5))).toBe(true)
 })

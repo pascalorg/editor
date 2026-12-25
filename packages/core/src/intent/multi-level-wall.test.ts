@@ -9,6 +9,7 @@ import {
   markLevelHeightDependents,
 } from '../hooks/spatial-grid/spatial-grid-sync'
 import { normalizeScene, upgradeFamilies } from '../ingress/normalize-scene'
+import { previewLevelWalls } from '../lib/__fixtures__/preview-level-walls'
 import { getOpeningWallPlacement, wallSupportForNodes } from '../lib/opening-floor-datum'
 import { roomWallInputs } from '../lib/room-wall-inputs'
 import {
@@ -16,7 +17,6 @@ import {
   type Space,
   structureLevelsForChange,
 } from '../lib/space-detection'
-import { createLevelStructurePreview } from '../lib/structure-kernel'
 import { reconcileSceneStructure } from '../lib/structure-reconcile'
 import { createTerrainField } from '../lib/terrain-field'
 import { commitTerrainField } from '../lib/terrain-source-persisted'
@@ -35,6 +35,7 @@ import {
 import { getLevelElevations, getWallPlaneTop, getWallTop } from '../services/storey'
 import { createSceneEnvironment } from '../store/scene-environment'
 import useScene, { createSceneStore } from '../store/use-scene'
+import * as levelMiters from '../systems/wall/level-miter-cache'
 import { resolveWallTop, wallFollowsStorey } from '../systems/wall/wall-top'
 import { cloneSceneGraph } from '../utils/clone-scene-graph'
 import { authoredProjection, derivedParts } from './derived'
@@ -137,6 +138,23 @@ test('level 1 to 3 wall follows both lower heights; one-step undo and unchanged 
     expect(doc.history.canUndo()).toBe(false)
     doc.history.clear()
   }
+})
+
+test('a wall base binding follows the target, survives reload and restores on undo', () => {
+  const { doc, levels, walls } = multiLevelWallFixture()
+  const id = walls[0]!.id
+  doc.transact(local, (tx) =>
+    tx.updateNode(id, { base: { target: levels[0]!.id, feature: 'top', offset: 0.25 } }),
+  )
+  const elevation = () =>
+    wallSupportForNodes(doc.get(id) as WallNode, doc.retainedView().nodes).elevation
+  expect(elevation()).toBeCloseTo(3.25)
+  doc.transact(local, (tx) => tx.updateNode(levels[0]!.id, { height: 4 }))
+  expect(elevation()).toBeCloseTo(4.25)
+  const saved = normalizeScene(JSON.parse(JSON.stringify(doc.snapshot())), { strict: true }).scene
+  expect(saved.nodes[id]).toMatchObject({ base: { value: 4.25 } })
+  doc.history.undo()
+  expect(elevation()).toBeCloseTo(3.25)
 })
 
 test('bound wall skips storey-follow even at equal height; elected base and slab clamp stay distinct', () => {
@@ -258,7 +276,7 @@ test('wall v11 upgrade is identity, never infers a binding; target deletion free
   const upgraded = upgradeFamilies(source)
   expect(upgraded.nodes).toEqual(source.nodes)
   expect((upgraded.nodes[walls[0]!.id] as WallNode).top).toBeUndefined()
-  expect(upgraded.familyVersions?.wall).toBe(12)
+  expect(upgraded.familyVersions?.wall).toBe(13)
   doc.transact(local, (tx) => tx.deleteNode(levels[2]!.id))
   const frozen = doc.get(walls[1]!.id) as WallNode
   expect(frozen.top).toBeUndefined()
@@ -481,7 +499,7 @@ test('pre-baseline wall loads run legacy graph repair before the identity upgrad
   expect(scene.nodes[wall.id]).toBeDefined()
   expect((scene.nodes[level.id] as LevelNode).children).toContain(wall.id)
   expect((scene.nodes[wall.id] as WallNode).top).toBeUndefined()
-  expect(scene.familyVersions?.wall).toBe(12)
+  expect(scene.familyVersions?.wall).toBe(13)
 })
 
 test('top-only edits re-detect exactly the levels that gain or lose a boundary', () => {
@@ -500,18 +518,32 @@ test('top-only edits re-detect exactly the levels that gain or lose a boundary',
     }),
   )
   expect(structureLevelsForChange(after, doc.retainedView().nodes)).toEqual([])
-  const preview = createLevelStructurePreview(levels[1]!.id, doc.retainedView().nodes)
+  const preview = previewLevelWalls(levels[1]!.id, doc.retainedView().nodes)
   expect(preview).toBeDefined()
 })
 
 test('sunken covering slabs cut walls above their lifted top and clamp walls inside their solid', () => {
-  const { doc, walls, levels, slabs } = multiLevelWallFixture()
+  const { doc: fixture, walls, levels, slabs } = multiLevelWallFixture()
+  const doc = new SceneDocument()
+  doc.load(fixture.snapshot())
   doc.transact(local, (tx) => {
     for (const wall of walls)
       tx.updateNode(wall.id, { top: { target: levels[1]!.id, feature: 'elevation', offset: -0.1 } })
     tx.updateNode(slabs[1]!.id, { elevation: -0.2 })
   })
-  expect(wallThroughCuts(doc.get(slabs[1]!.id) as never, doc.retainedView().nodes)).toHaveLength(4)
+  const miters = spyOn(levelMiters, 'getCachedLevelMiters')
+  try {
+    const nodes = doc.retainedView().nodes
+    const slab = doc.get(slabs[1]!.id) as never
+    const cuts = wallThroughCuts(slab, nodes)
+    expect(cuts).toHaveLength(4)
+    expect(miters.mock.calls.length).toBeGreaterThan(0)
+    miters.mockClear()
+    expect(wallThroughCuts(slab, nodes)).toEqual(cuts)
+    expect(miters).not.toHaveBeenCalled()
+  } finally {
+    miters.mockRestore()
+  }
   doc.transact(local, (tx) =>
     tx.updateNode(walls[0]!.id, {
       top: { target: levels[1]!.id, feature: 'elevation', offset: -0.3 },
@@ -587,7 +619,7 @@ test('structure previews reshape upper rooms from their bounding walls', () => {
     nodes: doc.snapshot().nodes,
     mintId: (kind) => `${kind}_preview_base${serial++}`,
   }).nodes
-  const preview = createLevelStructurePreview(levels[1]!.id, nodes)
+  const preview = previewLevelWalls(levels[1]!.id, nodes)
   const divider = WallNode.parse({ parentId: levels[1]!.id, start: [3, 0], end: [3, 6] })
   const patches = preview([divider])
   const zone = Object.values(nodes).find((n) => n.type === 'zone' && n.parentId === levels[1]!.id)!
@@ -667,4 +699,30 @@ test('raising the building re-resolves cached bound wall tops in room inputs', (
   const freshTop = topOf({ ...raised })
   expect(freshTop).toEqual([4, 4])
   expect(cachedTop).toEqual(freshTop)
+})
+
+test('an unbound sloped legacy wall crosses by its supported high end and leaves the upper band on resize', () => {
+  const { doc, levels, walls } = multiLevelWallFixture()
+  const wall = walls[0]!
+  doc.transact(local, (tx) =>
+    tx.updateNode(wall.id, {
+      top: undefined,
+      height: 2.8,
+      endHeightOffset: 0.7,
+      supportSlabId: 'ground',
+      supportOffset: 0.1,
+    }),
+  )
+  const before = verticalLevelIndexes(doc.retainedView().nodes)
+  const member = before.members.get(wall.id)!
+  expect(member).toBeDefined()
+  expect(member.baseY).toBeCloseTo(0.1)
+  expect(member.topY).toBeCloseTo(3.6)
+  expect(member.crossed).toEqual([levels[1]!.id])
+  doc.transact(local, (tx) => tx.updateNode(wall.id, { endHeightOffset: 0 }))
+  expect(
+    verticalLevelIndexes(doc.retainedView().nodes).crossedLevels.get(levels[1]!.id)?.has(wall.id) ??
+      false,
+  ).toBe(false)
+  expect(before.crossedLevels.get(levels[1]!.id)?.has(wall.id)).toBe(true)
 })

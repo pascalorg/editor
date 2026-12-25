@@ -122,6 +122,7 @@ export const fenceRenderDefinition: NodeRenderDefinition<typeof FenceNode> & { k
     ],
     hostRefFields: ['supportSurfaceNodeId'],
     surfacePlacement: 'floor-only',
+    movable: { axes: ['x', 'z'], gridSnap: true },
     selectable: { hitVolume: 'bbox' },
     surfaces: { sides: { faces: 'all' }, hosting: false },
     duplicable: true,

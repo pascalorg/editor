@@ -16,6 +16,7 @@ export const MIN_ROOF_FOOTPRINT = 1
 export const roofRenderDefinition: NodeRenderDefinition<typeof RoofNode> & { kind: 'roof' } = {
   kind: 'roof',
   extensions: { 'pascal:viewer': { family: 'roofs' } },
+  elementBase: true,
   schemaVersion: FAMILY_VERSIONS['roof'],
   schema: RoofNode,
   frame: storedPlacementFrame,
@@ -27,6 +28,7 @@ export const roofRenderDefinition: NodeRenderDefinition<typeof RoofNode> & { kin
     return rest
   },
   capabilities: {
+    movable: { axes: ['x', 'z'], gridSnap: true },
     batchable: { scope: 'level' },
     exterior: true,
     reveal: {
@@ -46,8 +48,8 @@ export const roofRenderDefinition: NodeRenderDefinition<typeof RoofNode> & { kin
     // (and any moving sibling) snaps against the roof's outer silhouette.
     // Roof has no centred-box footprint — it's the union of its
     // `roof-segment` children and its faces' outlines — so we hand the bridge
-    // a resolved `aabb` directly. The roof moves by its origin via
-    // `move-roof-tool`, so it only ever contributes static candidates; the
+    // a resolved `aabb` directly. The roof moves by its own
+    // move grip, so it only ever contributes static candidates; the
     // relocatable-box path never needs to apply to roofs.
     alignmentFootprint: (node, nodes) => {
       const roof = node as RoofNodeType

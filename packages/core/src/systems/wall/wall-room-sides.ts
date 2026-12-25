@@ -1,10 +1,11 @@
 import { floorRoomFaces } from '../../lib/floor-room-faces'
 import { WALL_JUNCTION_TOLERANCE } from '../../lib/room-graph'
-import type { BoundaryNode, BoundarySpan } from '../../lib/room-topology-index'
+import type { BoundarySpan } from '../../lib/room-topology-index'
 import type { SceneNodes } from '../../lib/structure-kernel'
-import { queryNodes } from '../../runtime/node-queries'
+import { queryBoundaries } from '../../runtime/node-queries'
 import { nodeRecordVersion } from '../../runtime/record-edits'
 import type { WallNode } from '../../schema'
+import { isNativeWall } from '../../schema/element-base-kinds'
 import { getWallArcData, getWallCurveFrameAt } from './wall-curve'
 
 /**
@@ -70,10 +71,7 @@ function buildLevelSpans(
   nodes: SceneNodes,
   parentId: string | null | undefined,
 ): Map<string, BoundarySpan[]> {
-  const boundaries = queryNodes<BoundaryNode>(nodes, {
-    type: ['wall', 'separator'],
-    parentId: parentId ?? null,
-  })
+  const boundaries = queryBoundaries(nodes, parentId ?? null)
   const byWall = new Map<string, BoundarySpan[]>()
   for (const room of floorRoomFaces(boundaries)) {
     for (const span of room.spans) {
@@ -96,7 +94,7 @@ function buildLevelSpans(
  */
 export function roomFaceCover(nodes: SceneNodes, wallId: string): Record<'a' | 'b', RoomFaceCover> {
   const wall = nodes[wallId]
-  if (wall?.type !== 'wall') throw Error('Select a wall.')
+  if (!isNativeWall(wall)) throw Error('Select a wall.')
   const spans = spansForLevel(nodes, wall.parentId).get(wallId) ?? []
   const along = metresAlong(wall)
   const gap = (from: number, to: number) => along(to) - along(from) > WALL_JUNCTION_TOLERANCE

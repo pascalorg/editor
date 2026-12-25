@@ -38,6 +38,7 @@ import { doorDefinition } from '../door/definition'
 import { fenceGateDefinition, fenceOpeningDefinition } from '../fence-feature/definition'
 import { itemDefinition } from '../item/definition'
 import { ridgeVentDefinition } from '../ridge-vent/definition'
+import { roofVentDefinition } from '../roof-vent'
 import { shelfDefinition } from '../shelf/definition'
 import { skylightDefinition } from '../skylight/definition'
 import { windowDefinition } from '../window/definition'
@@ -79,6 +80,8 @@ const roof = RoofNode.parse({ id: 'roof_sfx', parentId: level.id })
 const roofSegment = RoofSegmentNode.parse({
   id: 'rseg_sfx',
   parentId: roof.id,
+  containedIn: level.id,
+  partOf: { assemblyId: roof.id, partId: 'rseg_sfx' },
   roofType: 'gable',
   width: 8,
   depth: 6,
@@ -123,7 +126,7 @@ beforeEach(() => {
     itemDefinition,
     shelfDefinition,
     skylightDefinition,
-    ridgeVentDefinition,
+    roofVentDefinition,
   ])
     registerNode(definition as AnyNodeDefinition)
   useScene
@@ -530,7 +533,12 @@ test('constrained non-rotatable placement (ridge-vent) stays silent on R and T',
   expect(editR).toEqual([])
 
   useViewer.getState().setSelection({ selectedIds: [] })
-  useEditor.setState({ mode: 'build', tool: 'ridge-vent', movingNode: null })
+  useEditor.setState({
+    mode: 'build',
+    tool: 'roof-vent',
+    toolDefaults: { 'roof-vent': ridgeVentDefinition.defaults() },
+    movingNode: null,
+  })
   const placeRenderer = await create(
     <>
       <Keyboard />

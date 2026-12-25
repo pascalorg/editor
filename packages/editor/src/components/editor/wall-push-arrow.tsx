@@ -6,6 +6,7 @@ import { useState } from 'react'
 import { OrthographicCamera, Plane, type Ray, Vector2, Vector3 } from 'three'
 import { runWallPushDrag, type WallPushHandle } from '../../lib/room-handle-drag'
 import { getSpatialPointerId } from '../../lib/spatial-pointer-input'
+import { VIEW_3D } from '../../store/view-layout'
 import { suppressBoxSelectForPointer } from '../tools/select/box-select-state'
 import { ARROW_SCALE, HandleArrow } from './handles/handle-arrow'
 
@@ -66,6 +67,8 @@ export function WallPushArrow({
     )
     if (from === null) return
     runWallPushDrag({
+      press: event,
+      view: VIEW_3D,
       handle,
       levelId,
       zoneId,

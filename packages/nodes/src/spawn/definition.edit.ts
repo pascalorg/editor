@@ -12,7 +12,7 @@ export const spawnEditContribution: NodeEditContribution<typeof SpawnNode> = {
     options: { surfaces: ['floor'], pose: 'vertical', parent: 'level', snapTo: ['axis'] },
     create: (node, nodes) => {
       const outcome = addSpawn(nodes, node, { activeLevelId: node.parentId })
-      return { node, remove: outcome.changes?.delete }
+      return { node, removals: outcome.changes?.delete }
     },
   },
 }

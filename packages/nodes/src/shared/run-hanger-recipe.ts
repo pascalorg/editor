@@ -9,6 +9,7 @@ import {
   getWallEffectiveHeightForNodes,
   getWallLocalFaceZ,
   getWallThickness,
+  isNativeWall,
   type PipeSegmentNode,
   pointInPolygon,
   resolveCeilingHeight,
@@ -95,7 +96,7 @@ export function planRunHangerSlots(
   let visited = 0
   let processed = 0
   const hosts = Object.values(nodes).filter(
-    (n) => n.parentId === run.parentId && (n.type === 'wall' || n.type === 'ceiling'),
+    (n) => n.parentId === run.parentId && (isNativeWall(n) || n.type === 'ceiling'),
   )
   const result: RunHangerSlot[] = []
   for (let i = 1; i < run.path.length && result.length < MAX_RUN_HANGERS; i++) {
@@ -134,7 +135,7 @@ export function planRunHangerSlots(
           const height = resolveCeilingHeight(host, nodes)
           if (height < center.y) continue
           anchor = new Vector3(center.x, height, center.z)
-        } else if (host.type === 'wall') {
+        } else if (isNativeWall(host)) {
           const thickness = getWallThickness(host)
           const hit = resolveWallAttachmentAtPlanPoint(
             host,
@@ -194,8 +195,8 @@ function hangerProfile(run: SupportedRun) {
       : 0
   const round = run.type === 'pipe-segment' || run.shape === 'round'
   const shape = round ? 'round' : run.shape
-  const w = ((round ? run.diameter : run.width) * 0.0254) / 2 + insulation + BAND_CLEARANCE
-  const h = ((round ? run.diameter : run.height) * 0.0254) / 2 + insulation + BAND_CLEARANCE
+  const w = (round ? run.diameter : run.width) / 2 + insulation + BAND_CLEARANCE
+  const h = (round ? run.diameter : run.height) / 2 + insulation + BAND_CLEARANCE
   return { shape, w, h }
 }
 
@@ -325,9 +326,7 @@ export function runHangerFloorplan(run: SupportedRun, ctx: GeometryContext): Flo
     const side = new Vector3(-direction.z, 0, direction.x)
       .normalize()
       .multiplyScalar(
-        ((run.type === 'duct-segment' && run.shape !== 'round' ? run.width : run.diameter) *
-          0.0254) /
-          2 +
+        (run.type === 'duct-segment' && run.shape !== 'round' ? run.width : run.diameter) / 2 +
           0.04,
       )
     return [

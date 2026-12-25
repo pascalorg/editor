@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import { LevelNode, SlabNode, StairNode } from '@pascal-app/core'
 import { getStairDestinationUpdates } from './destination'
+import { stairInspectorPatch } from './inspector'
 
 function makeStair(overrides: Record<string, unknown> = {}) {
   return StairNode.parse({
@@ -67,4 +68,9 @@ describe('getStairDestinationUpdates', () => {
     expect(updates.slabOpeningMode).toBe('destination')
     expect('totalRise' in updates && updates.totalRise === undefined).toBe(true)
   })
+})
+
+it('clears the departure reference without inventing a storey id or changing the destination', () => {
+  const stair = makeStair({ fromLevelId: 'level_a', toLevelId: 'level_b' })
+  expect(stairInspectorPatch(stair, { fromLevelId: null }, {})).toEqual({ fromLevelId: null })
 })

@@ -5,7 +5,9 @@ import type {
   ReferencePresetPolicy,
   ReferenceRole,
 } from '../registry/types'
-import { FREE_ELEMENT_CLASSES, isElementNode } from '../schema/element-classes'
+import { ELEMENT_BASE_KINDS } from '../schema/element-base-kinds'
+import { FREE_ELEMENT_CLASSES, HELD_ELEMENT_CLASSES } from '../schema/element-classes'
+import { DRAINAGE_PEERS } from '../schema/port-link'
 import { PORT_NODE_KINDS } from '../services/ports'
 import { BIM_NODE_REFERENCES } from './bim-references'
 
@@ -167,6 +169,22 @@ const elementShapeReferences = ELEMENT_SHAPES.flatMap(({ kind, prefix }) => [
 ])
 
 const baseReferences: readonly ExistingReference[] = [
+  row({
+    kind: 'wall',
+    path: 'links[].target',
+    ...policy('node', 'connection', 'drop', 'strip'),
+    targetKinds: ['wall'],
+    remaps: [...CLONES, 'clone-nodes-into', 'delete-nodes', 'scene-clipboard'],
+  }),
+  ...Object.entries(DRAINAGE_PEERS).map(([kind, peer]) =>
+    row({
+      kind,
+      path: 'links[].target',
+      ...policy('node', 'connection', 'drop', 'strip'),
+      targetKinds: [peer],
+      remaps: [...CLONES, 'clone-nodes-into', 'delete-nodes', 'scene-clipboard'],
+    }),
+  ),
   ...PORT_NODE_KINDS.map((kind) =>
     row({
       kind,
@@ -189,13 +207,11 @@ const baseReferences: readonly ExistingReference[] = [
     'hvac-equipment',
     'duct-terminal',
     'pipe-trap',
-    'box-vent',
-    'eyebrow-vent',
-    'turbine-vent',
-    'ridge-vent',
+    'roof-vent',
     'cupola',
     'solar-panel',
     'chimney',
+    'dormer',
     'gutter',
     'skylight',
   ].map((kind) =>
@@ -222,13 +238,11 @@ const baseReferences: readonly ExistingReference[] = [
     'hvac-equipment',
     'duct-terminal',
     'pipe-trap',
-    'box-vent',
-    'eyebrow-vent',
-    'turbine-vent',
-    'ridge-vent',
+    'roof-vent',
     'cupola',
     'solar-panel',
     'chimney',
+    'dormer',
     'gutter',
     'skylight',
   ].map((kind) =>
@@ -435,7 +449,7 @@ const baseReferences: readonly ExistingReference[] = [
     ...policy('node', 'host', 'cascade', 'strip'),
     targetKinds: ['wall'],
     dependents: ['side', 'wallT'],
-    remaps: [...CLONES, 'scene-clipboard', ...WALL_TOPOLOGY],
+    remaps: [...ELEMENT_CLONES, 'scene-clipboard', ...WALL_TOPOLOGY],
     note: 'Items, procedural items, doors and windows hosted as wall children.',
   }),
   row({
@@ -444,7 +458,7 @@ const baseReferences: readonly ExistingReference[] = [
     ...policy('node', 'host', 'cascade', 'strip'),
     targetKinds: ['roof-segment'],
     dependents: ['roofFace', 'side'],
-    remaps: CLONES,
+    remaps: ELEMENT_CLONES,
     note: 'Roof accessories, and doors/windows/items on a segment wall face.',
   }),
   row({
@@ -452,7 +466,7 @@ const baseReferences: readonly ExistingReference[] = [
     path: 'corner.partnerId',
     ...policy('node', 'connection', 'drop', 'strip'),
     targetKinds: ['window'],
-    remaps: [...CLONES, 'scene-clipboard'],
+    remaps: [...ELEMENT_CLONES, 'scene-clipboard'],
     note: "A corner window's other side: copied with it, the copy names the partner's copy; copied alone, or once its partner is deleted, the link is cleared.",
   }),
   row({
@@ -461,8 +475,7 @@ const baseReferences: readonly ExistingReference[] = [
     ...policy('node', 'host', 'cascade', 'strip'),
     targetKinds: ['dormer'],
     dependents: ['dormerFace'],
-    remaps: ['clone-scene-graph'],
-    note: 'Only the whole-graph clone remaps `dormerId`.',
+    remaps: ELEMENT_CLONES,
   }),
   row({
     kind: 'item',
@@ -477,7 +490,7 @@ const baseReferences: readonly ExistingReference[] = [
     ...policy('node', 'host', 'drop', 'strip'),
     targetKinds: ['slab'],
     sentinels: ['ground'],
-    remaps: [...CLONES, 'delete-nodes'],
+    remaps: [...ELEMENT_CLONES, 'delete-nodes'],
     note: "'ground' pins the node to the level base; deleting the slab strips the field.",
   }),
   row({
@@ -485,7 +498,7 @@ const baseReferences: readonly ExistingReference[] = [
     path: 'deckSlabId',
     ...policy('node', 'host', 'drop', 'strip'),
     targetKinds: ['slab'],
-    remaps: [...CLONES, 'delete-nodes'],
+    remaps: [...ELEMENT_CLONES, 'delete-nodes'],
   }),
   row({
     kind: 'fence',
@@ -506,7 +519,7 @@ const baseReferences: readonly ExistingReference[] = [
     path: 'support.roofSegmentId',
     ...policy('node', 'host', 'drop', 'strip'),
     targetKinds: ['roof-segment'],
-    remaps: CLONES,
+    remaps: ELEMENT_CLONES,
     note: "Only on the `support.kind: 'roof'` branch.",
   }),
   row({
@@ -514,7 +527,7 @@ const baseReferences: readonly ExistingReference[] = [
     path: 'hostRoofId',
     ...policy('node', 'host', 'drop', 'strip'),
     targetKinds: ['roof'],
-    remaps: CLONES,
+    remaps: ELEMENT_CLONES,
   }),
   row({
     kind: 'lean-to-extension',
@@ -522,7 +535,7 @@ const baseReferences: readonly ExistingReference[] = [
     ...policy('node', 'host', 'drop', 'strip'),
     targetKinds: ['roof-segment'],
     dependents: ['hostRoofEdge', 'hostRoofEdgeRange', 'hostKind', 'hostHeightOffset'],
-    remaps: CLONES,
+    remaps: ELEMENT_CLONES,
   }),
   row({
     kind: 'building',
@@ -563,18 +576,11 @@ const baseReferences: readonly ExistingReference[] = [
     note: 'Pinned hanger host; absent re-elects the nearest wall or ceiling.',
   }),
   row({
-    kind: 'downspout',
-    path: 'gutterId',
-    ...policy('node', 'host', 'drop', 'strip'),
-    targetKinds: ['gutter'],
-    remaps: ['clone-scene-graph'],
-  }),
-  row({
     kind: 'zone',
     path: 'hostZoneId',
     ...policy('node', 'host', 'drop', 'strip'),
     targetKinds: ['zone'],
-    remaps: CLONES,
+    remaps: ELEMENT_CLONES,
     note: 'A mezzanine room: the room whose volume it stands in.',
   }),
   row({
@@ -582,15 +588,8 @@ const baseReferences: readonly ExistingReference[] = [
     path: 'hostZoneId',
     ...policy('node', 'host', 'drop', 'strip'),
     targetKinds: ['zone'],
-    remaps: CLONES,
+    remaps: ELEMENT_CLONES,
     note: 'A hosted mezzanine opening cuts only that room’s plate.',
-  }),
-  row({
-    kind: 'downspout',
-    path: 'outletId',
-    ...policy('part', 'host', 'drop', 'strip'),
-    owner: 'gutterId',
-    note: "An entry of the gutter's `outlets[]`; owner-scoped, survives clone.",
   }),
 
   // ─── Parts and topology owned by the node ─────────────────────────
@@ -668,7 +667,7 @@ const baseReferences: readonly ExistingReference[] = [
     path: 'zoneIds[]',
     ...policy('node', 'membership', 'drop', 'strip'),
     targetKinds: ['zone'],
-    remaps: ['clone-scene-graph', 'clone-level-subtree'],
+    remaps: ELEMENT_CLONES,
     note: 'Rooms a derived plate carries; rewritten by the structure reconciler.',
   }),
   row({
@@ -684,7 +683,7 @@ const baseReferences: readonly ExistingReference[] = [
     path: 'zoneId',
     ...policy('node', 'membership', 'drop', 'strip'),
     targetKinds: ['zone'],
-    remaps: ['clone-scene-graph', 'clone-level-subtree'],
+    remaps: ELEMENT_CLONES,
     note: 'The room a derived ceiling covers; rewritten by the structure reconciler.',
   }),
   row({
@@ -713,8 +712,8 @@ const baseReferences: readonly ExistingReference[] = [
       path,
       ...policy('node', 'membership', 'drop', 'strip'),
       targetKinds: ['level'],
-      remaps: ['clone-scene-graph', 'scene-clipboard'],
-      note: 'Pasting a stair re-derives both from the target level.',
+      remaps: [...ELEMENT_CLONES, 'scene-clipboard', 'delete-nodes'],
+      note: 'A stair pasted onto another storey climbs from that storey.',
     }),
   ),
   ...(
@@ -732,7 +731,7 @@ const baseReferences: readonly ExistingReference[] = [
       path,
       ...policy('node', 'membership', 'drop', 'strip'),
       targetKinds: ['level'],
-      remaps: ['clone-scene-graph'],
+      remaps: [...ELEMENT_CLONES, 'scene-clipboard', 'delete-nodes'],
     }),
   ),
   row({
@@ -765,7 +764,7 @@ const baseReferences: readonly ExistingReference[] = [
       targetKinds: [
         field === 'stairId' ? 'stair' : field === 'elevatorId' ? 'elevator' : 'floor-opening',
       ],
-      remaps: field === 'openingId' ? CLONES : ['clone-scene-graph'],
+      remaps: field === 'openingId' ? ELEMENT_CLONES : ['clone-scene-graph'],
       note: 'The cutter that owns this auto hole; its sync replaces only its own holes.',
     }),
   ),
@@ -781,7 +780,7 @@ const baseReferences: readonly ExistingReference[] = [
     kind: 'floor-opening',
     path: 'ownerId',
     ...policy('node', 'control', 'cascade', 'strip'),
-    remaps: CLONES,
+    remaps: ELEMENT_CLONES,
     note: 'The stair, elevator or plugin node that owns this opening and moves it with its pose.',
   }),
   row({
@@ -803,7 +802,7 @@ const baseReferences: readonly ExistingReference[] = [
       path,
       ...policy('node', 'internal', 'drop', 'strip'),
       targetKinds: [target],
-      remaps: target === 'slab' ? CLONES : ['clone-scene-graph'],
+      remaps: target === 'slab' ? ELEMENT_CLONES : ['clone-scene-graph'],
       note: 'Record key: the legacy surface whose exact cut rings this opening keeps.',
     }),
   ),
@@ -1095,7 +1094,7 @@ const baseNonReferences: readonly { kind: string; path: string; reason: string }
   {
     kind: 'gutter',
     path: 'outlets[].id',
-    reason: 'Defines an outlet key (see downspout.outletId).',
+    reason: 'Defines an outlet key local to the gutter port.',
   },
   { kind: '*', path: 'stack[].id', reason: 'Defines a cabinet compartment key.' },
   {
@@ -1337,6 +1336,14 @@ const described = (reason: string, paths: readonly string[]) =>
 
 /** Metadata keys found in editor sources that are not references. */
 export const METADATA_NON_REFERENCES: readonly { path: string; reason: string }[] = [
+  {
+    path: 'legacyStairTargets',
+    reason: 'Unresolved historical storey and support ids kept only for recovery.',
+  },
+  ...described(
+    'Unresolved historical drainage fields preserved for recovery. They do not drive a live attachment.',
+    ['legacyDrainage', 'legacyDrainage.gutterId', 'legacyDrainage.outletId'],
+  ),
   ...described('Inspection opt-in, site review flag and 3D picking policy.', [
     'inspection',
     'contextReview',
@@ -1380,6 +1387,7 @@ export const METADATA_NON_REFERENCES: readonly { path: string; reason: string }[
     'annotationRole',
     'autoGutter',
     'autoGutterSide',
+    'autoName',
     'autoRidgeVent',
     'cabinetAdjacencyRevision',
     'cabinetLayoutRevision',
@@ -1394,7 +1402,6 @@ export const METADATA_NON_REFERENCES: readonly { path: string; reason: string }[
     'generatedBy',
     'ifcDerived',
     'ifcSplit',
-    'isFloorplanPreview',
     'isNew',
     'isTransient',
     'leanToDrainageSide',
@@ -1450,6 +1457,9 @@ export const METADATA_NON_REFERENCES: readonly { path: string; reason: string }[
     'material',
     'materialLayers',
     'ifcName',
+    'ifcOriginalOpening',
+    'ifcOriginalOpening.position',
+    'ifcOriginalOpening.width',
     'ifcType',
     'objectType',
     'predefinedType',
@@ -1458,7 +1468,7 @@ export const METADATA_NON_REFERENCES: readonly { path: string; reason: string }[
   ]),
   ...described(
     "The source IFC's property sets and element quantities, carried for the writer to re-emit: set and property names with scalar values, and quantities with their kind; none of it names a node.",
-    ['ifcPsets', 'ifcQuantities'],
+    ['ifcPsets', 'ifcQuantities', 'properties'],
   ),
   ...described('MCP template descriptor metadata, not scene-node metadata.', ['id', 'description']),
   ...described(
@@ -1473,8 +1483,15 @@ export const METADATA_NON_REFERENCES: readonly { path: string; reason: string }[
   ...described(
     'Transient plain-geometry descriptors, not persisted scene-node metadata. Surface ownership is regenerated from the current node ids on every build.',
     [
+      '__fromGeometry',
       'batch',
       'motionGroup',
+      'paintRole',
+      'authoredMaterial',
+      'paletteIndex',
+      'proceduralMotion',
+      'shadowOnly',
+      'wallFinish',
       'ranges',
       'view',
       'slotId',
@@ -1543,12 +1560,29 @@ export function metadataKeyClassified(
   )
 }
 
-function withClassViews<T extends { kind: string }>(entries: readonly T[]): T[] {
-  return entries.flatMap((entry) =>
-    isElementNode({ type: entry.kind })
-      ? [entry, ...FREE_ELEMENT_CLASSES.map((kind) => ({ ...entry, kind }))]
-      : [entry],
-  )
+// Only the generic envelope contributes shared fields. In particular, a
+// distribution node's links must never spread to unrelated class views.
+function withClassViews<T extends { kind: string; path: string }>(entries: readonly T[]): T[] {
+  const seen = new Set(entries.map(({ kind, path }) => `${kind}:${path}`))
+  const views = [...entries]
+  const byKind = new Map<string, T[]>()
+  for (const row of entries) {
+    const group = byKind.get(row.kind) ?? []
+    group.push(row)
+    byKind.set(row.kind, group)
+  }
+  for (const row of byKind.get('element') ?? []) {
+    for (const kind of [...FREE_ELEMENT_CLASSES, ...Object.keys(ELEMENT_BASE_KINDS)]) {
+      if (
+        row.path.startsWith('shapeSource.') &&
+        Object.hasOwn(ELEMENT_BASE_KINDS, kind) &&
+        !HELD_ELEMENT_CLASSES.some((held) => held === kind)
+      )
+        continue
+      if (!seen.has(`${kind}:${row.path}`)) views.push({ ...row, kind })
+    }
+  }
+  return views
 }
 export const EXISTING_REFERENCES = withClassViews(baseReferences)
 export const NON_REFERENCES = withClassViews(baseNonReferences)

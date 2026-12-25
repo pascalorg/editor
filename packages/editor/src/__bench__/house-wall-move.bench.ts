@@ -14,7 +14,7 @@ import { strict as assert } from 'node:assert'
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import {
-  AnyNode,
+  type AnyNode,
   type AnyNodeDefinition,
   type AnyNodeId,
   BuildingNode,
@@ -22,7 +22,7 @@ import {
   buildWallFinishLayout,
   CeilingNode,
   ColumnNode,
-  calculateLevelMiters,
+  calculateWallMiters,
   DoorNode,
   editRecord,
   extractRooms,
@@ -34,8 +34,13 @@ import {
   getWallPlaneTop,
   groundSeat,
   ItemNode,
+  initializeWallLayout,
   initSpaceDetectionSync,
   initSpatialGridSync,
+  isNativeDoor,
+  isNativeSlab,
+  isNativeWall,
+  isNativeWindow,
   isRailingWall,
   LevelNode,
   levelGradeStanding,
@@ -44,11 +49,13 @@ import {
   nodeRegistry,
   openingExteriorFace,
   planWallEndRejoins,
+  planWallJoinEdit,
   planWallMoveJunctions,
   prepareSlabPolygonContext,
   type RevealLayout,
   RoofNode,
   RoofSegmentNode,
+  readWallJoins,
   reconcileLevelStructure,
   reconcileSceneStructure,
   resolveMovedWallSupportSlabPatch,
@@ -67,6 +74,8 @@ import {
   wallSupportForNodes,
   ZoneNode,
 } from '@pascal-app/core'
+import { FAMILY_VERSIONS, normalizeScene } from '@pascal-app/core/scene-migrations'
+import { isElementNode } from '@pascal-app/core/schema'
 import {
   buildWindowPreviewMesh,
   commitEditCandidates,
@@ -188,7 +197,7 @@ async function registerBenchRevealKinds(): Promise<() => void> {
   const restore = nodeRegistry._snapshot()
   nodeRegistry._reset()
   const kind = (
-    type: string,
+    type: keyof typeof FAMILY_VERSIONS,
     schema: unknown,
     category: string,
     capabilities?: {
@@ -199,7 +208,8 @@ async function registerBenchRevealKinds(): Promise<() => void> {
   ) =>
     ({
       kind: type,
-      schemaVersion: 1,
+      schemaVersion: FAMILY_VERSIONS[type] ?? 1,
+      elementBase: isElementNode({ type }),
       schema,
       category,
       defaults: () => ({}),
@@ -219,7 +229,7 @@ async function registerBenchRevealKinds(): Promise<() => void> {
       }),
       kind('wall', WallNode, 'structure', {
         reveal: { phase: 'structure', style: 'rise' },
-        revealLayout: { line: (node) => (node.type === 'wall' ? [node.start, node.end] : null) },
+        revealLayout: { line: (node) => (isNativeWall(node) ? [node.start, node.end] : null) },
         revealOnEdit: ['start', 'end', 'curveOffset', 'height', 'thickness'],
       }),
       kind('slab', SlabNode, 'structure', {
@@ -262,7 +272,7 @@ function buildRepresentativeWindowMeshes(
 ): Map<string, Object3D> {
   const meshes = new Map<string, Object3D>()
   const windows = Object.values(nodes)
-    .filter((n): n is WindowNode => n.type === 'window')
+    .filter((n): n is WindowNode => isNativeWindow(n))
     .sort((a, b) => a.id.localeCompare(b.id))
   for (let i = 0; i < windows.length; i += 1) {
     const win = windows[i]!
@@ -811,6 +821,7 @@ function createSyntheticHouseScene(): SceneFixture {
     }),
   )
 
+  initializeWallLayout(Object.values(nodes))
   // Settle initial room structure cleanly so baseline matches a saved/loaded house.
   let mintSeq = 0
   const reconciled = reconcileSceneStructure({
@@ -854,17 +865,15 @@ function createSyntheticHouseScene(): SceneFixture {
 
 function loadSceneFromJson(path: string): SceneFixture {
   const raw = JSON.parse(readFileSync(path, 'utf8'))
-  const parsedNodes: Record<AnyNodeId, AnyNode> = {}
-  for (const [id, node] of Object.entries(raw.nodes)) {
-    parsedNodes[id as AnyNodeId] = AnyNode.parse(node)
-  }
+  const canonical = normalizeScene(raw, { strict: true }).scene
+  const parsedNodes = canonical.nodes as Record<AnyNodeId, AnyNode>
   const building = Object.values(parsedNodes).find((n) => n.type === 'building')
   assert(building, 'Scene JSON has no building node')
   const levels = Object.values(parsedNodes).filter((n): n is LevelNode => n.type === 'level')
   const groundLevel = levels.sort((a, b) => a.level - b.level)[0]
   assert(groundLevel, 'Scene JSON has no level node')
   const groundWalls = Object.values(parsedNodes).filter(
-    (n): n is WallNode => n.type === 'wall' && n.parentId === groundLevel.id,
+    (n): n is WallNode => isNativeWall(n) && n.parentId === groundLevel.id,
   )
   // Pick a mid-length interior wall with length >= 2m for a realistic wall move.
   const target =
@@ -881,7 +890,7 @@ function loadSceneFromJson(path: string): SceneFixture {
   const moveDelta: [number, number] = [(-dz / len) * 0.3, (dx / len) * 0.3]
   return {
     nodes: parsedNodes,
-    rootNodeIds: raw.rootNodeIds as AnyNodeId[],
+    rootNodeIds: canonical.rootNodeIds as AnyNodeId[],
     buildingId: building.id,
     groundLevelId: groundLevel.id,
     targetWallId: target.id,
@@ -895,24 +904,18 @@ function planMoveForWall(
   delta: [number, number],
 ) {
   const wall = nodes[wallId] as WallNode
-  assert(wall?.type === 'wall', `Missing target wall ${wallId}`)
+  assert(isNativeWall(wall), `Missing target wall ${wallId}`)
   const originalStart: [number, number] = [...wall.start]
   const originalEnd: [number, number] = [...wall.end]
   const nextStart: [number, number] = [originalStart[0] + delta[0], originalStart[1] + delta[1]]
   const nextEnd: [number, number] = [originalEnd[0] + delta[0], originalEnd[1] + delta[1]]
 
-  const levelWalls = Object.values(nodes).filter(
-    (n): n is WallNode => n.type === 'wall' && n.parentId === wall.parentId && n.id !== wallId,
+  const peers = new Set(
+    wall.links
+      .filter((link) => link.port !== 'through' && link.targetPort !== 'through')
+      .map((link) => link.target),
   )
-  const samePt = (a: [number, number], b: [number, number]) =>
-    Math.abs(a[0] - b[0]) <= 1e-6 && Math.abs(a[1] - b[1]) <= 1e-6
-  const linkedWalls = levelWalls.filter(
-    (other) =>
-      samePt(other.start, originalStart) ||
-      samePt(other.start, originalEnd) ||
-      samePt(other.end, originalStart) ||
-      samePt(other.end, originalEnd),
-  )
+  const linkedWalls = [...peers].map((id) => nodes[id as AnyNodeId]).filter(isNativeWall)
 
   const plan = planWallMoveJunctions(linkedWalls, originalStart, originalEnd, nextStart, nextEnd)
   const linkedUpdates = getPlannedLinkedWallUpdates(
@@ -990,7 +993,7 @@ function captureDerivedOutputs(
     }))
 
   const autoSlabs = Object.values(nodes)
-    .filter((n): n is SlabNode => n.type === 'slab' && (n.boundary === 'auto' || n.autoFromWalls))
+    .filter((n): n is SlabNode => isNativeSlab(n) && (n.boundary === 'auto' || n.autoFromWalls))
     .sort((a, b) => a.id.localeCompare(b.id))
     .map((s) => ({
       id: s.id,
@@ -1098,11 +1101,11 @@ function captureDerivedOutputs(
   for (const level of levels) {
     const levelWalls = level.children
       .map((id) => nodes[id])
-      .filter((n): n is WallNode => n?.type === 'wall')
+      .filter((n): n is WallNode => isNativeWall(n))
       .sort((a, b) => a.id.localeCompare(b.id))
     const levelSlabs = level.children
       .map((id) => nodes[id])
-      .filter((n): n is SlabNode => n?.type === 'slab')
+      .filter((n): n is SlabNode => isNativeSlab(n))
       .sort((a, b) => a.id.localeCompare(b.id))
     const levelCeilings = level.children
       .map((id) => nodes[id])
@@ -1110,7 +1113,7 @@ function captureDerivedOutputs(
       .sort((a, b) => a.id.localeCompare(b.id))
     const levelOpenings = levelWalls
       .flatMap((w) => (w.children ?? []).map((id) => nodes[id]))
-      .filter((n): n is DoorNode | WindowNode => n?.type === 'door' || n?.type === 'window')
+      .filter((n): n is DoorNode | WindowNode => isNativeDoor(n) || isNativeWindow(n))
       .sort((a, b) => a.id.localeCompare(b.id))
 
     const slabContext = slabPolygonContextForLevel(
@@ -1141,7 +1144,7 @@ function captureDerivedOutputs(
       })
     }
 
-    const levelMiters = levelWalls.length > 0 ? calculateLevelMiters(levelWalls) : null
+    const levelMiters = levelWalls.length > 0 ? calculateWallMiters(levelWalls) : null
     for (const w of levelWalls) {
       wallSides.push({
         id: w.id,
@@ -1188,7 +1191,7 @@ function captureDerivedOutputs(
       if (levelMiters && w.wallType !== 'curtain' && !isRailingWall(w)) {
         const wallOpenings = (w.children ?? [])
           .map((id) => nodes[id])
-          .filter((n): n is DoorNode | WindowNode => n?.type === 'door' || n?.type === 'window')
+          .filter((n): n is DoorNode | WindowNode => isNativeDoor(n) || isNativeWindow(n))
         const planeTop = getWallPlaneTop(w, level.id, nodes as Record<AnyNodeId, AnyNode>)
         const finishLayout = buildWallFinishLayout(
           w,
@@ -1239,7 +1242,7 @@ function captureDerivedOutputs(
         levelId: level.id,
         exterior: openingExteriorFace(o, nodes),
       })
-      if (o.type === 'door') {
+      if (isNativeDoor(o)) {
         const plain = buildPlainDoorGeometry({
           node: o,
           deps: resolveDoorGeometryDependencies(o, nodes) as never,
@@ -1337,7 +1340,7 @@ function captureDerivedOutputs(
     openEnds: ReturnType<typeof findOpenWallEnds>
     roomIds: string[]
   }> = []
-  if (targetWall?.type === 'wall') {
+  if (isNativeWall(targetWall)) {
     const dx = targetWall.end[0] - targetWall.start[0]
     const dz = targetWall.end[1] - targetWall.start[1]
     const len = Math.hypot(dx, dz)
@@ -1349,9 +1352,19 @@ function captureDerivedOutputs(
           ...targetWall,
           end: [targetWall.start[0] + dx * shrink, targetWall.start[1] + dz * shrink],
         })
-        const groundWalls = Object.values(draft).filter(
-          (n): n is WallNode => n.type === 'wall' && n.parentId === fixture.groundLevelId,
+        const prior = Object.values(nodes).filter(
+          (n): n is WallNode => isNativeWall(n) && n.parentId === fixture.groundLevelId,
         )
+        const index = readWallJoins(prior, new Map(prior.map((w) => [w.id, w.links])))
+        const changed = prior.map((w) => draft[w.id] as WallNode)
+        const { forward } = planWallJoinEdit(index, changed, { release: [[targetWall.id, 'end']] })
+        const groundWalls = changed.map((w) => {
+          const links = forward.links.get(w.id)
+          if (!links) return w
+          const updated = { ...w, links: [...links] }
+          draft[w.id] = updated
+          return updated
+        })
         detachedProbes.push({
           gap,
           openEnds: findOpenWallEnds(draft, fixture.groundLevelId),
@@ -1399,6 +1412,7 @@ function captureDerivedOutputs(
       thickness: 0.4,
     }),
   ]
+  initializeWallLayout(plainBodyReachWalls)
   const openEndProbes = {
     detachedTarget: detachedProbes,
     plainBodyReach: {
@@ -1511,6 +1525,7 @@ function captureDerivedOutputs(
       thickness: 0.1,
     }),
   ]
+  initializeWallLayout(probeWalls)
   const probeAutoZone = ZoneNode.parse({
     id: 'zone_ap_auto',
     parentId: probeLevelId,
@@ -1636,14 +1651,14 @@ function runPostWork(fixture: SceneFixture, windowMeshes: ReadonlyMap<string, Ob
   const groundOpenings: Array<DoorNode | WindowNode> = []
   for (const id of groundLevel.children) {
     const node = nodes[id]
-    if (node?.type === 'wall') {
+    if (isNativeWall(node)) {
       groundWalls.push(node)
       for (const cid of node.children ?? []) {
         const child = nodes[cid]
-        if (child?.type === 'window') {
+        if (isNativeWindow(child)) {
           groundWindows.push(child)
           groundOpenings.push(child)
-        } else if (child?.type === 'door') {
+        } else if (isNativeDoor(child)) {
           groundOpenings.push(child)
         }
       }
@@ -1717,7 +1732,7 @@ async function main() {
   const fixture = scenePath ? loadSceneFromJson(scenePath) : createSyntheticHouseScene()
   const totalNodes = Object.keys(fixture.nodes).length
   const totalLevels = Object.values(fixture.nodes).filter((n) => n.type === 'level').length
-  const totalWalls = Object.values(fixture.nodes).filter((n) => n.type === 'wall').length
+  const totalWalls = Object.values(fixture.nodes).filter((n) => isNativeWall(n)).length
 
   // First measure bare transact + undo (no settlers) for clean attribution.
   const bareTransactSamples: number[] = []

@@ -1372,3 +1372,10 @@ describe('backAnchoredModuleZ', () => {
     expect(nextZ).toBeGreaterThan(currentZ)
   })
 })
+
+test('resizing beside a countertop appliance keeps its stored height reloadable', () => {
+  const stack = cooktopCabinetStack('cooktop-gas')
+  const resized = resizeCabinetCompartmentStack({ width: 0.8, carcassHeight: 0.8, stack }, 0, 0.65)
+  expect(resized[1]).toEqual(stack[1])
+  expect(CabinetModuleNode.parse({ stack: resized }).stack).toEqual(resized)
+})

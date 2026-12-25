@@ -28,7 +28,6 @@ export type ReshapeKind =
   | 'tangent'
   // A kind's own reshape (wall 'split'): mounted from `def.affordanceTools[reshape]`.
   | 'split'
-  | 'trim'
 
 export type InteractionScope =
   | { kind: 'idle' }
@@ -65,8 +64,14 @@ export type InteractionScope =
     }
   // Moving an existing node.
   | { kind: 'moving'; node: AnyNode; nodeId: string; nodeType: string; view: InteractionView }
-  // Dragging a resize/translate/rotate handle of a selected node.
-  | { kind: 'handle-drag'; nodeId: string; handle: string; directional?: boolean }
+  // Dragging a resize/translate/rotate handle of a selected node; `whole` moves all of it.
+  | {
+      kind: 'handle-drag'
+      nodeId: string
+      handle: string
+      directional?: boolean
+      whole?: boolean
+    }
   // Editing the internal topology of one block. This scope remains
   // active for the whole edit-mode session so scene selection and whole-node
   // movement cannot claim the same pointer stream.
@@ -97,6 +102,8 @@ export type InteractionScope =
       // Floorplan affordances own their commit and must not mount a second 3D reshape tool.
       driver: ReshapeDriver
       holeIndex?: number
+      /** How a new hole (`holeIndex` -1) is drawn; corner by corner unless it says so. */
+      outline?: 'rectangle'
       endpoint?: 'start' | 'end'
       index?: number
       side?: 'in' | 'out'
@@ -198,6 +205,7 @@ export function editingHoleInfo(
 export function holeEditScope(target: {
   nodeId: string
   holeIndex: number
+  outline?: 'rectangle'
   driver?: ReshapeDriver
 }): ActiveInteractionScope {
   return {
@@ -205,6 +213,7 @@ export function holeEditScope(target: {
     nodeId: target.nodeId,
     reshape: 'hole',
     holeIndex: target.holeIndex,
+    ...(target.outline && { outline: target.outline }),
     driver: target.driver ?? 'tool',
   }
 }

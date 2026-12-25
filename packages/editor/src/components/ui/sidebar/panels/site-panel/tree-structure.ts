@@ -12,7 +12,7 @@ export function resolveTreeChildIds(
 ): AnyNodeId[] {
   const node = nodes[nodeId]
   if (!node) return []
-  const childIds = nodeRegistry.get(node.type)?.tree?.childIds
+  const childIds = nodeRegistry.forNode(node)?.tree?.childIds
   if (childIds) return childIds(node, nodes)
   const children = (node as { children?: unknown }).children
   return Array.isArray(children) ? (children as AnyNodeId[]) : []

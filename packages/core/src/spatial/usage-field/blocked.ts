@@ -2,6 +2,7 @@ import { isFloorUnderlay } from '../../agent-operations/furniture-kind'
 import { resolveLevelId } from '../../lib/node-ancestry'
 import { area, intersection, type Ring } from '../../lib/polygon-boolean'
 import type { DoorNode, ItemNode, WallNode, WindowNode } from '../../schema'
+import { isNativeWall } from '../../schema/element-base-kinds'
 import { getLevelElevations } from '../../services/storey'
 import { getWallLocalFaceZ } from '../../systems/wall/wall-frame'
 import { TOLERANCE_M, type UsageIssue } from './findings'
@@ -111,7 +112,7 @@ export function blockedOpeningIssues(
       if ((node.type !== 'window' && node.type !== 'door') || node.visible === false) continue
       const opening = node as WindowNode | DoorNode
       const wall = nodes[opening.parentId ?? ''] as WallNode | undefined
-      if (wall?.type !== 'wall' || resolveLevelId(wall, nodes as never) !== level.levelId) continue
+      if (!isNativeWall(wall) || resolveLevelId(wall, nodes as never) !== level.levelId) continue
       const half = (opening.width ?? 0.9) / 2
       const along = opening.position[0]
       const frames = prisms.filter(

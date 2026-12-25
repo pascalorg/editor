@@ -1,9 +1,16 @@
 'use client'
 
-import { type AnyNode, findOpenWallEnds, type OpenWallEnd, useScene } from '@pascal-app/core'
+import {
+  type AnyNode,
+  findOpenWallEnds,
+  isNativeWall,
+  type OpenWallEnd,
+  useScene,
+} from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
+import { useDrawingFamilyPreview } from '../lib/drawing-family-preview'
 import {
   collapseMutualOpenWallEnds,
   joinOpenWallEnd,
@@ -12,7 +19,6 @@ import {
 } from '../lib/floorplan/open-wall-ends'
 import { sfxEmitter } from '../lib/sfx-bus'
 import useEditor from '../store/use-editor'
-import { useFloorplanDraftPreview } from '../store/use-floorplan-draft-preview'
 import useInteractionScope from '../store/use-interaction-scope'
 
 type Boundary = Extract<AnyNode, { type: 'wall' | 'separator' }>
@@ -20,7 +26,7 @@ type Boundary = Extract<AnyNode, { type: 'wall' | 'separator' }>
 const NO_ENDS: OpenWallEnd[] = []
 
 const isBoundary = (node: AnyNode): node is Boundary =>
-  node.type === 'wall' || node.type === 'separator'
+  isNativeWall(node) || node.type === 'separator'
 
 let lastAnalysis: {
   levelId: string
@@ -91,12 +97,7 @@ export function useOpenWallEnds(): OpenWallEndsState {
   const dividingDraft = useInteractionScope(
     (state) => state.scope.kind === 'room-divide' && state.scope.points.length > 0,
   )
-  const wallDrafting = useFloorplanDraftPreview(
-    (state) =>
-      state.wallDraftStart !== null ||
-      state.wallRectangleDraftStart !== null ||
-      state.wallPolygonDraftPoints.length > 0,
-  )
+  const wallDrafting = useDrawingFamilyPreview((state) => !!state.preview?.points.length)
   // Walls and separators first, then every node a wall hosts — one flat list,
   // so a door moving re-runs the analysis but an unrelated item edit does not.
   const analysisNodes = useScene(
@@ -107,7 +108,7 @@ export function useOpenWallEnds(): OpenWallEndsState {
         .map((id) => state.nodes[id])
         .filter((node): node is Boundary => !!node && isBoundary(node))
       const hosted = boundaries.flatMap((node) =>
-        node.type === 'wall'
+        isNativeWall(node)
           ? node.children
               .map((id) => state.nodes[id])
               .filter((child): child is AnyNode => child !== undefined)
@@ -127,11 +128,11 @@ export function useOpenWallEnds(): OpenWallEndsState {
   const roomlessWallIds = useMemo(
     () =>
       boundaries
-        .filter((node) => node.type === 'wall' && !roomWallIds.has(node.id))
+        .filter((node) => isNativeWall(node) && !roomWallIds.has(node.id))
         .map((node) => node.id as string),
     [boundaries, roomWallIds],
   )
-  const hasWalls = boundaries.some((node) => node.type === 'wall')
+  const hasWalls = boundaries.some((node) => isNativeWall(node))
   const shouldAnalyse = !!levelId && hasWalls && (drawing || roomlessWallIds.length > 0)
   const openEnds = useMemo(
     () => (shouldAnalyse && levelId ? analyseOpenWallEnds(levelId, analysisNodes) : NO_ENDS),
@@ -143,7 +144,7 @@ export function useOpenWallEnds(): OpenWallEndsState {
       visibleOpenWallEnds(openEnds, roomWallIds, drawing),
       (wallId) => {
         const wall = walls.get(wallId)
-        return wall?.type === 'wall'
+        return isNativeWall(wall)
           ? [wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]]
           : null
       },
@@ -152,7 +153,7 @@ export function useOpenWallEnds(): OpenWallEndsState {
 
   return {
     drawing,
-    drafting: wallDrafting || dividingDraft,
+    drafting: (drawing && wallDrafting) || dividingDraft,
     ends,
     roomlessWallIds,
     shown: drawing || ends.length > 0,

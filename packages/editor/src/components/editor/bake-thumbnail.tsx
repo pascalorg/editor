@@ -1,6 +1,12 @@
 'use client'
 
-import { type AnyNodeId, sceneRegistry, useInteractive, useScene } from '@pascal-app/core'
+import {
+  type AnyNodeId,
+  isNativeWall,
+  sceneRegistry,
+  useInteractive,
+  useScene,
+} from '@pascal-app/core'
 import { evaluateRecipe } from '@pascal-app/core/procedural-items'
 import {
   computeHeroFraming,
@@ -116,7 +122,7 @@ function wallContactShade(yaw: number, groundY: number): Mesh | null {
   for (const wallId of sceneRegistry.byType.wall ?? []) {
     const object = sceneRegistry.nodes.get(wallId)
     const node = useScene.getState().nodes[wallId as AnyNodeId]
-    if (!(object && node?.type === 'wall' && node.visible !== false)) continue
+    if (!(object && isNativeWall(node) && node.visible !== false)) continue
     const bounds = new Box3().setFromObject(object)
     if (bounds.isEmpty() || bounds.min.y > groundY + 0.5) continue
     segments.push({

@@ -1,5 +1,6 @@
 import { queryNodes } from '../runtime/node-queries'
 import type { AnyNode } from '../schema'
+import { isNativeStair } from '../schema/element-base-kinds'
 import { DEFAULT_SLAB_ELEVATION, SlabNode } from '../schema/nodes/slab'
 import type { SurfaceHoleMetadata } from '../schema/nodes/surface-hole-metadata'
 import type { ZoneNode } from '../schema/nodes/zone'
@@ -15,6 +16,7 @@ import { floorOpeningFootprints } from './floor-opening-footprints'
 import { type FloorOpeningIndex, openingsForSurface } from './floor-opening-intent'
 import { comparePlateComponents, keyedFloorPlateId } from './floor-plate-id'
 import {
+  compareRoomPlaces,
   exposedIntervals,
   plateFootprint,
   roomClearPolygon,
@@ -38,23 +40,26 @@ export type PlateRoom = TopologyRoom & { zone: ZoneNode }
 export type FloorPlatePreviewCache = {
   context?: ReturnType<typeof prepareSlabPolygonContext>
   polygons: Map<SlabNode, SlabNode['polygon']>
-  commitRooms?: Map<
-    string,
-    {
-      zoneId: string
-      ceilingId: string | null
-      ceilingRef: AnyNode | null
-      facePolygon: Polygon['outer']
-      faceHoles: Polygon['holes']
-    }
-  >
+}
+
+// An existing plate can point at a storey whose key predates spatial prefixes.
+// The graph owns that relationship. Rebuilding its polygon keeps it intact.
+export function parseLinkedPlate(source: SlabNode): SlabNode {
+  if (
+    source.containedIn != null &&
+    source.containedIn === source.parentId &&
+    !/^(level|building|site)_/.test(source.containedIn)
+  ) {
+    return { ...SlabNode.parse({ ...source, containedIn: null }), containedIn: source.containedIn }
+  }
+  return SlabNode.parse(source)
 }
 
 // Migration validates construction without interpreting historical material payloads.
 export function parseSlabConstruction(source: SlabNode): SlabNode {
   const { material, slots, ...construction } = source
   return omitUndefined({
-    ...SlabNode.parse(construction),
+    ...parseLinkedPlate(construction),
     ...(material === undefined ? {} : { material }),
     ...(slots === undefined ? {} : { slots }),
   })
@@ -203,6 +208,7 @@ export function buildFloorPlates({
   openingIndex,
   renderedManualCuts = true,
   previewCache,
+  held = new Set(),
 }: {
   rooms: PlateRoom[]
   slabs: SlabNode[]
@@ -214,6 +220,8 @@ export function buildFloorPlates({
   openingIndex?: FloorOpeningIndex
   renderedManualCuts?: boolean
   previewCache?: FloorPlatePreviewCache
+  /** Floors that stay as they are: a room may take after one, but never takes it. */
+  held?: ReadonlySet<string>
 }) {
   const existing = slabs
     .filter((slab) => slab.boundary === 'auto' || slab.autoFromWalls)
@@ -263,7 +271,9 @@ export function buildFloorPlates({
       if (!boundsOverlap(roomFoot, slabFoot)) return true
       return !(area(intersection(roomFoot.polygon, slabFoot.polygon)) > 1e-4)
     })
-    .sort((a, b) => a.zone.id.localeCompare(b.zone.id))
+    // Joined where they stand, not by name: a new room only has a passing name while it is planned,
+    // and rooms joined in another order give an outline that differs in its last digit.
+    .sort(compareRoomPlaces)
   const sources = new Map(
     eligible.map((room) => {
       const face = slabFootprint(room)
@@ -334,6 +344,23 @@ export function buildFloorPlates({
       DEFAULT_SLAB_ELEVATION
     )
   }
+  /** The top of a floor that takes after `source`. */
+  const heightAfter = (source: SlabNode | undefined, members: readonly PlateRoom[]) =>
+    source?.floorHeight ??
+    (source?.plateRole === 'base' && nodes && floorPlateHoldsUnderside(nodes, source)
+      ? source.elevation
+      : undefined) ??
+    source?.referenceFloorElevation ??
+    (members.length
+      ? Math.max(...members.map((room) => derived.get(room.zone.id) ?? DEFAULT_SLAB_ELEVATION))
+      : DEFAULT_SLAB_ELEVATION)
+  const foundationAfter = (source: SlabNode | undefined) =>
+    source?.foundation ?? {
+      type: source?.fillToTerrain ? ('solid' as const) : ('none' as const),
+      ...(source?.fillToTerrain
+        ? { material: source.slots?.edge ?? source.slots?.side ?? '#cccccc' }
+        : {}),
+    }
   const wallOwners = new Map<string, string | undefined>()
   for (const room of [
     ...sharedRooms,
@@ -473,16 +500,7 @@ export function buildFloorPlates({
             }
           : undefined
       }
-      const elevation =
-        (own ? ownHeight(own) : undefined) ??
-        source?.floorHeight ??
-        (source?.plateRole === 'base' && nodes && floorPlateHoldsUnderside(nodes, source)
-          ? source.elevation
-          : undefined) ??
-        source?.referenceFloorElevation ??
-        (members.length
-          ? Math.max(...members.map((room) => derived.get(room.zone.id) ?? DEFAULT_SLAB_ELEVATION))
-          : DEFAULT_SLAB_ELEVATION)
+      const elevation = (own ? ownHeight(own) : undefined) ?? heightAfter(source, members)
       const holdsUnderside =
         !!nodes &&
         floorPlateHoldsUnderside(nodes, {
@@ -609,15 +627,7 @@ export function buildFloorPlates({
                 ...(component.holdsUnderside ? {} : component.source?.foundation),
                 type: 'none' as const,
               }
-            : (component.source?.foundation ?? {
-                type: component.source?.fillToTerrain ? ('solid' as const) : ('none' as const),
-                ...(component.source?.fillToTerrain
-                  ? {
-                      material:
-                        component.source.slots?.edge ?? component.source.slots?.side ?? '#cccccc',
-                    }
-                  : {}),
-              }),
+            : foundationAfter(component.source),
         construction: {
           ...construction(component.source),
           fillToTerrain: undefined,
@@ -797,10 +807,12 @@ export function buildFloorPlates({
               area(intersection(slabFootprint(room), footprint)) > 0 ||
               area(intersection(roomWallFootprints([room]), footprint)) > 0,
           )
-          .map((room) => room.zone.id),
+          .map((room) => room.zone.id)
+          .sort(),
       })),
   )
   const compatible = (slab: SlabNode, group: (typeof planned)[number]) =>
+    !held.has(slab.id) &&
     slab.support === group.support &&
     (group.plateRole !== 'base' ||
       group.members[0]?.zone.floor?.footprint ||
@@ -881,23 +893,63 @@ export function buildFloorPlates({
     matches.set(index, slab)
     used.add(slab.id)
   }
+  // A floor in several pieces can keep the id of its second piece while the first is new: two
+  // pieces never answer to one id.
+  const taken = new Set(used)
+  const newPlateId = (group: (typeof planned)[number]) => {
+    const idOf = (component: number) => mintId(group.zoneIds, component, group.plateRole ?? 'open')
+    let component = group.component
+    let id = idOf(component)
+    for (let last = ''; taken.has(id) && id !== last; ) {
+      last = id
+      component += 1
+      id = idOf(component)
+    }
+    taken.add(id)
+    return id
+  }
+  /**
+   * The piece of floor whose settings a piece keeps: the one that covers most of it, itself as a
+   * rule. Pieces of one floor never take each other's.
+   */
+  const pieceBefore = (group: (typeof planned)[number], index: number) =>
+    group.plateRole === 'base' && !group.members.some((room) => !!room.zone.floor?.footprint)
+      ? existing
+          .filter((slab) => slab.plateRole === 'base' && !keyedPlateIds.has(slab.id))
+          .map((slab) => ({
+            slab,
+            overlap: preparedIntersectionArea(footprintOf(slab), groupFootprints[index]!),
+          }))
+          .filter(({ overlap }) => overlap > 1e-6)
+          .sort((a, b) => b.overlap - a.overlap || a.slab.id.localeCompare(b.slab.id))[0]?.slab
+      : undefined
   const plates = planned.map((group, index) => {
     const matched = matches.get(index)
-    if (!group.zoneIds.length) group.zoneIds = group.members.map((room) => room.zone.id)
+    const before = pieceBefore(group, index)
+    if (before && before !== group.template)
+      Object.assign(group, {
+        elevation: heightAfter(before, group.members),
+        floorHeight: before.floorHeight,
+        referenceFloorElevation: before.referenceFloorElevation,
+        foundation: foundationAfter(before),
+      })
+    if (!group.zoneIds.length) group.zoneIds = group.members.map((room) => room.zone.id).sort()
     const template =
-      matched ?? (group.plateRole === 'base' ? group.template : sources.get(group.zoneIds[0]!))
+      before ??
+      matched ??
+      (group.plateRole === 'base' ? group.template : sources.get(group.zoneIds[0]!))
     const plate = parseSlabConstruction({
       ...template,
       ...group.construction,
       ...(group.plateRole === 'base' &&
       matched?.plateRole === 'base' &&
       !group.members.some((room) => !!room.zone.floor?.footprint && !ownSource(room))
-        ? construction(matched)
+        ? construction(before ?? matched)
         : {}),
       id:
         group.plateRole === 'base' && group.members[0]?.zone.floor?.footprint
           ? keyedFloorPlateId(levelId, group.members[0].zone.floor.footprint, group.component)
-          : (matched?.id ?? mintId(group.zoneIds, group.component, group.plateRole ?? 'open')),
+          : (matched?.id ?? newPlateId(group)),
       parentId: levelId,
       name: template?.name ?? 'Floor plate',
       boundary: 'auto',
@@ -956,17 +1008,30 @@ export function buildFloorPlates({
         // A retained cut-out is authored data; clipping it again changes ensured
         // stair/elevator holes and can duplicate them on every load.
         if (source.id === matched?.id) entry.polygons.push({ outer: hole, holes: [] })
-        else if (
-          !(
-            matched?.plateRole &&
-            metadata.source !== 'manual' &&
-            matched.holeMetadata.some(
-              (own) =>
-                JSON.stringify(Object.entries(own).sort(([a], [b]) => a.localeCompare(b))) === key,
-            )
+        else {
+          // The same cut-out as one it has is not cut twice; the rest of it, across a seam, is.
+          const same =
+            matched?.plateRole && metadata.source !== 'manual'
+              ? matched.holes.filter(
+                  (_, i) =>
+                    JSON.stringify(
+                      Object.entries(matched.holeMetadata[i] ?? {}).sort(([a], [b]) =>
+                        a.localeCompare(b),
+                      ),
+                    ) === key,
+                )
+              : []
+          entry.polygons.push(
+            ...intersection(hole, group.footprint)
+              .flatMap((part) =>
+                same.reduce<Polygon[]>(
+                  (rest, own) => (rest.length ? difference(rest, own) : rest),
+                  [part],
+                ),
+              )
+              .filter((part) => area([part]) > 0.01),
           )
-        )
-          entry.polygons.push(...intersection(hole, group.footprint))
+        }
         authoredHoles.set(key, entry)
       }
     }
@@ -976,11 +1041,31 @@ export function buildFloorPlates({
       plate.holes.map((hole, i) => holeKey(hole, plate.holeMetadata[i]!)),
     )
     for (const { metadata, polygons } of authoredHoles.values()) {
-      for (const part of union(polygons)) {
-        const key = holeKey(part.outer, metadata)
+      for (const { outer } of union(polygons)) {
+        // As the next pass reads it: to a tenth of a millimetre, no point twice.
+        const rounded = (points: SlabNode['polygon']) =>
+          points
+            .map(([x, z]): [number, number] => [
+              Math.round(x * 1e4) / 1e4,
+              Math.round(z * 1e4) / 1e4,
+            ])
+            .filter(([x, z], i, all) => {
+              const [nextX, nextZ] = all[(i + 1) % all.length]!
+              return x !== nextX || z !== nextZ
+            })
+        const size = area([{ outer, holes: [] }])
+        // One that comes out as it was, less a point on its edge, keeps that point.
+        const was = polygons.find(
+          (one) =>
+            one.outer.length > outer.length &&
+            Math.abs(area([one]) - size) < 1e-4 &&
+            area(intersection(one, outer)) > size - 1e-4,
+        )
+        const ring = rounded(was?.outer ?? outer)
+        const key = holeKey(ring, metadata)
         if (retainedHoleKeys.has(key)) continue
         retainedHoleKeys.add(key)
-        plate.holes.push(part.outer)
+        plate.holes.push(ring)
         plate.holeMetadata.push(metadata)
       }
     }
@@ -1001,7 +1086,7 @@ export function buildFloorPlates({
       const context = group.members[0]!.context
       const arrivals = (nodes ? queryNodes(nodes, { type: 'stair' }) : [])
         .flatMap((node) =>
-          node.type === 'stair' && node.deckSlabId === plate.id && node.visible !== false
+          isNativeStair(node) && node.deckSlabId === plate.id && node.visible !== false
             ? [stairArrivalOpening(node, nodes!)]
             : [],
         )

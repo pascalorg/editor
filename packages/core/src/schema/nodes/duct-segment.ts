@@ -1,6 +1,11 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import {
+  projectStructuralParent,
+  structuralConstruction,
+  structuralFields,
+} from '../element-construction'
 import { PortLinks } from '../port-link'
 import { HangerOverrides } from './hanger-overrides'
 
@@ -15,10 +20,10 @@ import { HangerOverrides } from './hanger-overrides'
  * above the level floor. A duct hung at ceiling height through three points
  * is e.g. `[[0, 2.6, 0], [3, 2.6, 0], [3, 2.6, 4]]`.
  *
- * Diameters are nominal US round-duct sizes in inches; the geometry
- * builder converts to meters for the cylinder radius.
+ * Diameters are nominal US round-duct sizes in metres.
  */
 export const DuctSegmentNode = BaseNode.extend({
+  ...structuralFields('duct-segment'),
   links: PortLinks,
   id: objectId('duct-segment'),
   type: nodeType('duct-segment'),
@@ -45,15 +50,27 @@ export const DuctSegmentNode = BaseNode.extend({
   // is the flat-oval profile (two semicircles of the duct height joined
   // by flat sides) used where round won't fit a joist bay.
   shape: z.enum(['round', 'rect', 'oval']).default('round'),
-  // Nominal inner diameter in inches (round shape). Common residential
+  // Nominal inner diameter in metres (round shape). Common residential
   // sizes 4"–14"; we accept any positive number so the inspector slider
   // stays ergonomic and larger commercial sizes load without a schema bump.
-  diameter: z.number().min(2).max(48).default(6),
-  // Rect / oval cross-section in inches: width is the horizontal face,
+  diameter: z
+    .number()
+    .min(2 * 0.0254)
+    .max(48 * 0.0254)
+    .default(6 * 0.0254),
+  // Rect / oval cross-section in metres: width is the horizontal face,
   // height the vertical. Typical residential trunks 12×8 – 24×10. For
   // oval, height is also the end-cap semicircle diameter (width ≥ height).
-  width: z.number().min(4).max(60).default(14),
-  height: z.number().min(3).max(40).default(8),
+  width: z
+    .number()
+    .min(4 * 0.0254)
+    .max(60 * 0.0254)
+    .default(14 * 0.0254),
+  height: z
+    .number()
+    .min(3 * 0.0254)
+    .max(40 * 0.0254)
+    .default(8 * 0.0254),
   // Cross-section roll (radians) about the run direction. 0 = width
   // horizontal / height vertical (the natural orientation the geometry
   // derives from direction). Non-zero only on a rect riser turned out of
@@ -77,17 +94,18 @@ export const DuctSegmentNode = BaseNode.extend({
   // Which side of the air loop this segment belongs to. Drives visual tint
   // and (in later slices) System graph membership.
   system: z.enum(['supply', 'return']).default('supply'),
-  slots: z.record(z.string(), z.string()).optional(),
-}).describe(
-  dedent`
+})
+  .overwrite(projectStructuralParent)
+  .describe(
+    dedent`
   Duct segment - polyline of 3D points connected by duct sections.
   - autoHangers: automatically attach supports to nearby walls or ceilings (off when absent)
   - hangerSpacing: distance between supports in meters (default 1.5)
   - hangerMaxReach: maximum centerline-to-host distance in meters (default 2)
   - path: list of [x, y, z] points in level-local meters (min 2)
   - shape: round (branches) | rect (trunks / plenums) | oval (flat-oval, tight joist bays)
-  - diameter: nominal inner diameter in inches for round (typ. 4-14 residential)
-  - width / height: rect / oval cross-section in inches (typ. 12x8 - 24x10 trunks)
+  - diameter: nominal inner diameter in metres for round (typ. 4–14" residential)
+  - width / height: rect / oval cross-section in metres (typ. 12"×8" – 24"×10" trunks)
   - roll: cross-section roll in radians (0 = upright; set on risers to stay continuous through their elbow)
   - ductMaterial: sheet-metal | spiral (round rigid, helical seam) | flex | duct-board
   - seamDetail: draw the spiral seam / flex corrugation on round runs (default off)
@@ -95,6 +113,7 @@ export const DuctSegmentNode = BaseNode.extend({
   - insulationR: external insulation R-value when insulated (4, 6, 8 typical)
   - system: supply | return (drives visual tint)
   `,
-)
+  )
+export const DuctSegmentConstruction = structuralConstruction('duct-segment', DuctSegmentNode)
 export type DuctSegmentNode = z.infer<typeof DuctSegmentNode>
 export type DuctSegmentNodeId = DuctSegmentNode['id']

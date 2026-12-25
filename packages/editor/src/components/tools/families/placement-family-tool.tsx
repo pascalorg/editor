@@ -10,7 +10,9 @@ import {
   evaluateSurface,
   type GridEvent,
   generateId,
+  groundHeightAt,
   holdHiddenWallPointerEvents,
+  keyTurn,
   type NodeEvent,
   nodeAlignmentAnchors,
   nodeRegistry,
@@ -19,6 +21,7 @@ import {
   openingHostNormalComponent,
   openingHostPlanDistance,
   placementChoiceIndex,
+  type placementEditPreview,
   placementHitHost,
   placementSurface,
   placementSurfaceHosts,
@@ -29,11 +32,13 @@ import {
   surfaceFeatures,
   surfacePlanContains,
   surfacePlanElevation,
+  TUNING,
+  terrainFieldOf,
   useScene,
   worldPoses,
 } from '@pascal-app/core'
 import { transformPoint } from '@pascal-app/core/procedural-items'
-import { isTypingTarget, useViewer, useViewerEngine } from '@pascal-app/viewer'
+import { draftOpeningFace, isTypingTarget, useViewer, useViewerEngine } from '@pascal-app/viewer'
 import {
   type ComponentType,
   lazy,
@@ -48,34 +53,59 @@ import { type Group, Matrix3, Matrix4, type Object3D, Quaternion, Ray, Vector3 }
 import { markToolCancelConsumed } from '../../../hooks/use-keyboard'
 import { clearPlacementSurface } from '../../../lib/active-placement-surface'
 import { cameraFacingYaw } from '../../../lib/camera-facing'
-import { familySurfacePoint } from '../../../lib/family-surface-point'
+import { selectReleasedNode } from '../../../lib/carried-selection'
+import { drawnPoints } from '../../../lib/drawing-translation'
+import { familySurfacePoint, worldRayOf } from '../../../lib/family-surface-point'
+import { changedFields } from '../../../lib/gesture-changes'
+import {
+  type FaceReading,
+  followFace,
+  goesThrough,
+  heldPlace,
+  isHeldFace,
+  isSamePointer,
+  type PlacePointer,
+  pointerOnPlane,
+  readFace,
+  standsFree,
+} from '../../../lib/held-place'
+import { pressTravel, viewOf } from '../../../lib/held-press'
+import { isMemberSurface, memberFeatureOf, nearestMemberSurface } from '../../../lib/member-surface'
 import { isFreeRotatable, playRotationKeySFX } from '../../../lib/node-rotation'
+import { openingInHand } from '../../../lib/opening-in-hand'
+import { moveTo, onPlacementDragEnd } from '../../../lib/placement-drag-release'
 import {
   createPlacementFamilyGesture,
   isFloorStandingSurfacePlacement,
+  lacksPlanHeight,
+  onlyWaitsOnFloor,
   type PlacementInput,
   type PlacementProposal,
   placementUsesRigidPreview,
+  requiredSurface,
+  unopenableWall,
 } from '../../../lib/placement-family'
 import { syncPlacementGridSurface } from '../../../lib/placement-grid-surface'
+import { isUnplaced } from '../../../lib/placement-metadata'
 import {
   authoredPlacementPoint,
   groundRelativePlacementPosition,
   placementPresentationOffset,
   presentedPlacementPoint,
 } from '../../../lib/placement-presentation'
+import { roofThroughCut } from '../../../lib/roof-through-cut'
 import type { RunningGesture } from '../../../lib/run-gesture'
 import { createMovementSfxTick } from '../../../lib/sfx/movement-tick'
 import { triggerSFX } from '../../../lib/sfx-bus'
 import { placesOnSiteGround } from '../../../lib/site-ground-tools'
 import { surfacePlacementGuides } from '../../../lib/surface-placement-guides'
+import { swallowNextClick } from '../../../lib/swallow-click'
 import useAlignmentGuides from '../../../store/use-alignment-guides'
 import useEditor, { isGridSnapActive, isMagneticSnapActive } from '../../../store/use-editor'
 import useInteractionScope, { useMovingNode } from '../../../store/use-interaction-scope'
 import useOpeningGuides from '../../../store/use-opening-guides'
 import usePlacementPreview from '../../../store/use-placement-preview'
-import { visibleScene } from '../../../store/view-layout'
-import { swallowNextClick } from '../../editor/node-arrow-handles'
+import { VIEW_2D, VIEW_3D, visibleScene } from '../../../store/view-layout'
 import { DrawingFamilyMoveTool } from './drawing-family-move-tool'
 import { DrawingFamilyTool } from './drawing-family-tool'
 import { GeometryPreview } from './family-geometry-preview'
@@ -155,7 +185,8 @@ function applyGhostPose(
 export default function PlacementFamilyTool() {
   const tool = useEditor((s) => s.tool)
   const moving = useMovingNode()
-  const family = nodeRegistry.get(moving?.type ?? tool ?? '')?.placement?.family
+  const family = (moving ? nodeRegistry.forNode(moving) : nodeRegistry.get(tool ?? ''))?.placement
+    ?.family
   if (moving && (family === 'draw-area' || family === 'draw-along-path'))
     return <DrawingFamilyMoveTool />
   return family === 'draw-area' || family === 'draw-along-path' ? (
@@ -175,7 +206,12 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
   const kind = moving?.type ?? tool
   const selectedItem = useEditor((s) => s.selectedItem)
   const toolDefaults = useEditor((s) => (kind ? s.toolDefaults[kind] : undefined))
-  const definition = kind ? nodeRegistry.get(kind) : undefined
+  const base = kind ? nodeRegistry.get(kind) : undefined
+  const definition = moving
+    ? nodeRegistry.forNode(moving)
+    : base?.nativeRecipes && kind
+      ? nodeRegistry.forNode({ ...base.defaults(), ...toolDefaults, type: kind })
+      : base
   const levelId =
     selectedLevelId ??
     (definition?.placement?.family === 'place-on-surface' &&
@@ -191,6 +227,11 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
   useLayoutEffect(() =>
     applyGhostPose(ghostPose.current, ghostGroup.current, ghostProjection.current),
   )
+  // What the node was picked up with that the scene does not hold (a caller's own turn, a finish).
+  const heldFields = useMemo(() => {
+    const stored = moving && useScene.document.get(moving.id)
+    return stored ? changedFields(stored, moving) : {}
+  }, [moving])
   const Preview = useMemo(
     () =>
       definition?.preview
@@ -238,6 +279,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     }
     const restoreRaycasts: Array<() => void> = []
     let stopSnapUpdates = () => {}
+    let stopLost = () => {}
     let handledRelease = false
     let inputEpoch = 0
     let disposed = false
@@ -259,7 +301,10 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       const result = definition.schema.shape.id.safeParse(undefined)
       return result.success ? result.data : generateId(kind!)
     }
+    // A stored node is moved as it stands now, not as it was when this effect last ran.
+    const stored = moving && useScene.document.get(moving.id)
     let node =
+      (stored && ({ ...stored, ...heldFields } as AnyNode)) ??
       moving ??
       (definition.schema.parse({
         ...definition.defaults(),
@@ -290,19 +335,237 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       onPreview: preview,
     })
     let running: RunningGesture<PlacementInput> | null = null
+    let chosen: Partial<AnyNode> = heldFields
     let last: PlacementInput | null = null
     const pressDrag = !!moving && useEditor.getState().placementDragMode
+    // What was taken by a grip or by itself goes from where it stands as far as the pointer goes.
+    const taken = useEditor.getState().placementDragPointer
+    const grabbed = !!stored && !isUnplaced(stored.id) && (pressDrag || !!taken)
+    const pulled = pressTravel(taken ?? {})
+    // Picked up by a click no button is held that a hand could shake: the first pixel carries it.
+    // A browser gives a click in whole pixels, and a move in parts of one.
+    const travelled = (native?: Partial<PointerEvent>) =>
+      pulled(native) ||
+      (!pressDrag &&
+        [
+          [native?.clientX, taken?.clientX],
+          [native?.clientY, taken?.clientY],
+        ].some(([to, from]) => Math.abs(to! - from!) >= 1))
+    /** Where the pointer was when it was taken; 'middle' where the view cannot say. */
+    let hold: PlacePointer | 'middle' | null = null
+    /** Where the press was, when that is known: not where the pointer was first heard of. */
+    let startsAt: PlacePointer | null = null
+    /** The node as it was when its place was last shown: someone else can edit it meanwhile. */
+    let shownFrom: AnyNode | undefined
+    /** The pointer as the page last told of it. */
+    let pointerAt: PointerEvent | null = null
+    /** Where the pointer was when its place was no longer true: from there it shows none. */
+    let barred: PointerEvent | null = null
+    let heldGrab: FaceReading | null = null
+    let leftFace = false
+    /** Whether where it was last carried to is still on the face it stands on. */
+    let staysOnFace = false
+    let atRest = false
     let grabOffset: [number, number, number] | null = null
     const initialBounds = definition.capabilities.dragBounds?.(node, useScene.getState().nodes)
     const initialCenter = initialBounds?.center ?? [0, 0, 0]
-    const initialPose = worldPoses(useScene.getState().nodes, { explicitParents: true }).pose(
-      node.id,
-    )
+    /** Where it stands in the scene as that is now, whoever put it there. */
+    const standing = () => {
+      const { nodes } = useScene.getState()
+      const current = grabbed ? nodes[node.id] : undefined
+      const poses = worldPoses(nodes, { explicitParents: true })
+      const placed = poses.pose(node.id)
+      // What keeps an outline and no place stands at the middle of it.
+      const outline = placed && !('position' in node) ? drawnPoints(current ?? node) : null
+      const pose =
+        placed && outline
+          ? {
+              ...placed,
+              position: transformPoint(
+                placed,
+                outline.reduce<[number, number, number]>(
+                  ([x, , z], at) => [
+                    x + at[0]! / outline.length,
+                    0,
+                    z + at[at.length - 1]! / outline.length,
+                  ],
+                  [0, 0, 0],
+                ),
+              ),
+            }
+          : placed
+      const held = current ? heldPlace(current, family, nodes) : null
+      const free =
+        !!current &&
+        !held &&
+        !surfaceParentId &&
+        'position' in current &&
+        standsFree(current, levelId, nodes)
+      const standsIn = held?.hostId ?? (current ?? stored)?.parentId ?? levelId
+      /** Where it touches the ground it stands on, which can be sculpted. */
+      const feet = (() => {
+        if (!pose || held) return null
+        const under = poses.pose(standsIn)
+        const ground = nodes[standsIn]
+        if (!under || !ground || !terrainFieldOf(ground)) return pose.position
+        const [x, y, z] = pointIn(pose.position, under)
+        return transformPoint(under, [x, y + groundHeightAt(ground, x, z), z])
+      })()
+      return { nodes, held, free, standsIn, initialPose: pose, feet }
+    }
+    let { nodes: stoodIn, held, free, standsIn, initialPose, feet } = standing()
+    /** What the pointer went is added to where the node stands now. */
+    const lookAgain = () => {
+      if (!grabbed || stoodIn === useScene.getState().nodes) return
+      ;({ nodes: stoodIn, held, free, standsIn, initialPose, feet } = standing())
+      heldGrab = null
+      grabOffset = null
+    }
     const anchor = initialPose
       ? initialPose.axes[0].map(
-          (n, i) => n * initialCenter[0] + initialPose.axes[2][i]! * initialCenter[2],
+          (n, i) => n * initialCenter[0] + initialPose!.axes[2][i]! * initialCenter[2],
         )
       : initialCenter
+    /** The pointer in the authored world, read on the storey of what the node stands in. */
+    const pointerOf = (event: GridEvent | NodeEvent, plan: boolean): PlacePointer => {
+      const nodes = useScene.getState().nodes
+      const ray = plan ? null : worldRayOf(event, nodes)
+      return ray
+        ? {
+            origin: authoredPlacementPoint([...ray.origin], standsIn, nodes),
+            direction: [...ray.direction],
+          }
+        : { at: familySurfacePoint(event, undefined, nodes) }
+    }
+    /** The same for the press; null where the view cannot say. */
+    const pressPointer = (): PlacePointer | null => {
+      if (taken?.ray)
+        return {
+          origin: authoredPlacementPoint(taken.ray.origin, standsIn, useScene.getState().nodes),
+          direction: taken.ray.direction,
+        }
+      if (taken?.clientX === undefined || taken.clientY === undefined) return null
+      if (viewOf(taken.target) === VIEW_3D) return null
+      const at = planPoint(taken.clientX, taken.clientY)
+      return at && { at: at.world }
+    }
+    /** Where the pointer is on the level plane a floor thing stands at. */
+    const besideFeet = (pointer: PlacePointer) => feet && pointerOnPlane(pointer, feet, [0, 1, 0])
+    /** Remembers the press as a place on what the node stands on. */
+    const takeHold = (pointer: PlacePointer, plan: boolean) => {
+      const pressed = taken && viewOf(taken.target)
+      const other = pressed === (plan ? VIEW_3D : VIEW_2D)
+      if (!hold) {
+        const press = other ? null : pressPointer()
+        startsAt = press
+        hold = other ? 'middle' : (press ?? pointer)
+      }
+      if (grabOffset) return
+      const nodes = useScene.getState().nodes
+      const from = hold === 'middle' ? null : hold
+      grabOffset = [0, 0, 0]
+      if (held) {
+        // Picked up in the other view, it is taken by its middle.
+        heldGrab = (from && readFace(held, from, nodes)) ?? {
+          u: held.u,
+          v: held.v,
+          across: 0,
+          away: 0,
+        }
+        return
+      }
+      const at = from && besideFeet(from)
+      if (at && initialPose)
+        grabOffset = [at[0] - initialPose.position[0], 0, at[2] - initialPose.position[2]]
+    }
+    /** Goes along the face the node stands on; true when that is what the pointer does. */
+    const carry = (event: GridEvent | NodeEvent, plan: boolean): boolean => {
+      if (!grabbed) return false
+      const native = event.nativeEvent?.nativeEvent ?? event.nativeEvent
+      if (navigates(native)) return false
+      lookAgain()
+      const pointer = pointerOf(event, plan)
+      takeHold(pointer, plan)
+      const claimed = () => {
+        if (native) hostEvents.add(native)
+        if ('stopPropagation' in event) event.stopPropagation()
+        return true
+      }
+      if (!travelled(native)) return claimed()
+      // Back where it was taken, whatever it passed on the way, it is as it was.
+      if (
+        startsAt &&
+        isSamePointer(startsAt, pointer) &&
+        !turn &&
+        !flipped &&
+        chosen === heldFields
+      ) {
+        leave()
+        last = null
+        leftFace = false
+        return claimed()
+      }
+      const nodes = useScene.getState().nodes
+      if (free) {
+        const at = besideFeet(pointer)
+        if (!at) return false
+        const poses = worldPoses(nodes, { explicitParents: true })
+        // A kind that keeps its own height above what is under it adds that itself.
+        const own =
+          family.family === 'place-on-surface' ? family.offset?.(nodes[node.id] ?? node, true) : 0
+        const height = initialPose!.position[1] - (own ?? 0)
+        update({
+          point: pointIn(
+            [at[0] - grabOffset![0], height, at[2] - grabOffset![2]],
+            poses.pose(levelId),
+          ),
+          parentId: levelId,
+          gridStep: isGridSnapActive() ? useEditor.getState().gridSnapStep : 0,
+          alt: native?.altKey,
+          view: plan ? '2d' : '3d',
+        })
+        return claimed()
+      }
+      const place = held && heldGrab && nodes[held.hostId] ? held : null
+      const at = place && followFace(place, heldGrab!, pointer, node, family, nodes)
+      if (!place || !at) return false
+      if (leftFace || !at.stays) {
+        const hitId = 'node' in event ? event.node.id : event.surfaceHit?.hostId
+        const hitNode = hitId ? nodes[hitId] : undefined
+        const hitHost =
+          hitNode &&
+          placementHitHost(
+            hitNode,
+            event.position,
+            nodes,
+            family.family === 'hosted-opening' && !roofOpening,
+          ).host
+        if (
+          !hitHost ||
+          !isHeldFace(
+            place,
+            hitHost.id,
+            authoredPlacementPoint(event.position, hitHost.id, nodes),
+            nodes,
+          )
+        )
+          return false
+      }
+      leftFace = false
+      staysOnFace = at.stays
+      update({
+        host: nodes[place.hostId],
+        feature: place.feature,
+        point: at.point,
+        from: at.from,
+        side: at.side,
+        parentId: levelId,
+        gridStep: isGridSnapActive() ? useEditor.getState().gridSnapStep : 0,
+        alt: native?.altKey,
+        view: plan ? '2d' : '3d',
+      })
+      return claimed()
+    }
     const cursorPoint = (
       point: [number, number, number],
       poses: ReturnType<typeof worldPoses>,
@@ -323,13 +586,21 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     let alignmentRecord: Readonly<Record<string, AnyNode>> | null = null
     let alignmentCandidates: AlignmentAnchor[] = []
     let shown: Ghost | null = null
-    function preview(next: PlacementProposal | null) {
+    function preview(
+      next: PlacementProposal | null,
+      drafts?: ReturnType<typeof placementEditPreview>,
+    ) {
       const nodes = useScene.getState().nodes
       // One pose pass per proposal places the ghost, its floor projection and a refusal reason.
       let reasonAt: [number, number, number] | null = null
       if (next) {
         const overlay = editRecord(nodes)
-        overlay[next.node.id] = next.node
+        // The placed frame can depend on a related edit, such as a new outlet.
+        if (drafts) {
+          for (const draft of drafts.draftNodes) overlay[draft.id] = draft
+          for (const [id, patch] of Object.entries(drafts.overrides))
+            if (nodes[id]) overlay[id] = { ...nodes[id], ...patch } as AnyNode
+        } else overlay[next.node.id] = next.node
         const poses = worldPoses(overlay, { explicitParents: true })
         let pose = poses.pose(next.node.id)
         // Cursor refusals already include the pointed surface height; do not add
@@ -422,7 +693,15 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       const parent = next?.node.parentId ? nodes[next.node.parentId] : null
       if (next) {
         usePlacementPreview.getState().setValidity(next.valid, next.reason, reasonAt)
-        usePlacementPreview.getState().set(next.node, parent)
+        usePlacementPreview.getState().set(
+          next.node,
+          // The plan draws what the building owns on the level in view, as its stored entries.
+          definition?.floorplanScope === 'building' && levelId
+            ? (nodes[levelId] ?? parent)
+            : parent,
+          undefined,
+          drafts?.draftNodes.filter((draft) => draft.id !== next.node.id),
+        )
       } else usePlacementPreview.getState().clear()
     }
     const finish = () => {
@@ -431,7 +710,36 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       useEditor.getState().setMode('select')
     }
     const update = (input: PlacementInput) => {
+      if (barred && pointerAt?.clientX === barred.clientX && pointerAt.clientY === barred.clientY)
+        return
+      barred = null
+      shownFrom = useScene.document.get(node.id)
       if (input.host) input = { ...input, host: useScene.document.get(input.host.id) }
+      if (held && input.host)
+        leftFace = input.host.id !== held.hostId || input.feature !== held.feature
+      if (
+        grabbed &&
+        !held &&
+        !input.from &&
+        initialPose &&
+        placementSurface(input.host) === 'floor'
+      )
+        input.from = pointIn(
+          initialPose.position,
+          worldPoses(useScene.getState().nodes, { explicitParents: true }).pose(
+            input.host?.id ?? input.parentId ?? '',
+          ),
+        )
+      // Back where it was taken, there is nothing to write.
+      atRest =
+        !!input.from &&
+        !turn &&
+        !flipped &&
+        chosen === heldFields &&
+        (!held?.side || input.side === held.side) &&
+        (held ? [0, 1, 2] : [0, 2]).every(
+          (axis) => Math.abs(input.from![axis]! - input.point[axis]!) < 1e-6,
+        )
       if (family.family === 'place-on-surface') {
         const nodes = useScene.getState().nodes
         if (alignmentRecord !== nodes) {
@@ -463,7 +771,8 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     let pendingGrid: { event: GridEvent; fromPlan: boolean; native: object; epoch: number } | null =
       null
     let pointerDispatch = false
-    const pointerArrives = () => {
+    const pointerArrives = (event: PointerEvent) => {
+      pointerAt = event
       pointerDispatch = true
       pendingGrid = null
       // A listener that stops the event short of the window still gets its proposal shown.
@@ -511,19 +820,63 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
           : {}),
       })
     }
+    const replay = (event: PointerEvent) => (overPlan(event) ? planMove(event) : moveTo(event))
+    /**
+     * The place shown, for whatever writes it or shows it again. Where the node or its host has been
+     * edited since, it is worked out anew where the pointer is. Without one on the same host there is
+     * none, until the pointer moves.
+     */
+    const shownPlace = (): PlacementInput | null => {
+      const was = last
+      const isTrue =
+        useScene.document.get(node.id) === shownFrom &&
+        (!was?.host || useScene.document.get(was.host.id) === was.host)
+      if (!grabbed || !was || isTrue) return was
+      const at = pointerAt
+      leave()
+      last = null
+      staysOnFace = false
+      if (at) replay(at)
+      const now = last as PlacementInput | null
+      // On the host it stands on, only as far from there as the pointer went.
+      const isTaken = !held || held.hostId !== now?.host?.id || staysOnFace
+      if (now && now.host?.id === was.host?.id && isTaken) return now
+      leave()
+      last = null
+      barred = at
+      return null
+    }
+    const showAgain = (change: Partial<PlacementInput> = {}) => {
+      const place = shownPlace()
+      if (place) update({ ...place, ...change })
+    }
     const commit = () => {
+      shownPlace()
+      if (barred) return
+      if (grabbed && !turn && !flipped && chosen === heldFields && (!last || atRest)) {
+        cancel()
+        return
+      }
       flush()
       if (committed || !controller.proposal()?.valid || useScene.getState().readOnly) return
+      running?.commit()
+      // Someone else's edit since the last preview refuses it: still in hand, with the reason.
+      if (running?.active) return
+      running = null
+      const selectedIds = controller.selection()
+      const built = useScene.document.get(selectedIds[0] ?? '')
+      if (!built || isUnplaced(built.id)) {
+        // Nothing was written: it is still in hand.
+        showAgain()
+        return
+      }
       movement.flush()
       triggerSFX('sfx:item-place')
-      running?.commit()
-      running = null
-      const id = controller.committedId()
       committed = true
       preview(null)
       if (moving || useEditor.getState().continuationByContext.point !== 'repeat') {
         finish()
-        useViewer.getState().setSelection({ selectedIds: [id] })
+        useViewer.getState().setSelection({ selectedIds })
       } else {
         committed = false
         node = definition.schema.parse({ ...node, id: freshId() }) as AnyNode
@@ -552,7 +905,16 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     const applyGrid = (event: GridEvent, fromPlan = false) => {
       const nodes = useScene.getState().nodes
       const poses = worldPoses(nodes, { explicitParents: true })
-      const point = cursorPoint(
+      const under = event.nativeEvent?.nativeEvent?.target ?? event.nativeEvent?.target
+      if (
+        carry(
+          event,
+          fromPlan ||
+            (typeof Element !== 'undefined' && under instanceof Element && !!under.closest('svg')),
+        )
+      )
+        return
+      let point = cursorPoint(
         familySurfacePoint(
           event,
           surfaceParentId && !event.surfaceHit ? nodes[surfaceParentId] : undefined,
@@ -580,11 +942,11 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       const binding = 'surfaceBinding' in node ? node.surfaceBinding : undefined
       const standsOnFloor = isFloorStandingSurfacePlacement(node, family, nodes)
       const currentSurface =
-        moving && plan && (binding || node.parentId)
+        moving && plan && (binding || node.parentId) && !onlyWaitsOnFloor(node, family, nodes)
           ? placementSurface(binding ? nodes[binding.target] : nodes[node.parentId!])
           : null
       const constrainedSurface =
-        family.surface?.(node) ??
+        requiredSurface(node, family) ??
         (standsOnFloor && currentSurface === 'wall' ? 'floor' : currentSurface)
       let host = event.surfaceHit ? nodes[event.surfaceHit.hostId] : undefined
       // A wall-mounted item hangs inside its wall's subtree, so the canvas surface query names
@@ -629,7 +991,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
           event.surfaceNormal ? direction(event.surfaceNormal) : undefined,
         )
         if (claimed) return
-        if (mounted) {
+        if (mounted && !grabbed) {
           update({
             ...input,
             host: mounted,
@@ -642,6 +1004,12 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         // A surface face refused by `claim` (e.g. a wall top edge or ceiling for a floor item)
         // must not fall through and bind to that same host without a normal check.
         host = undefined
+        // What cannot take it is only in the way: it goes on where it stands, behind that.
+        const behind = grabbed && !held ? besideFeet(pointerOf(event, plan)) : null
+        if (behind) {
+          point = cursorPoint(behind, poses)
+          input.point = pointIn(point, poses.pose(levelId))
+        }
       }
       if (surfaceParentId && !host) {
         update(input)
@@ -653,7 +1021,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
             ? wallHost.thickness
             : 0.2) / 2
         const footprint = nodeRegistry
-          .get(node.type)
+          .forNode(node)
           ?.capabilities.floorPlaced?.footprint?.(node, { nodes })
         return halfWall + (footprint?.dimensions[2] ?? 0) / 2 + 0.15
       }
@@ -690,24 +1058,55 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
           if (candidate.id === node.id) continue
           const candidatePoint = pointIn(point, poses.pose(candidate.id))
           const segmentDistance = openingHostPlanDistance(candidate, candidatePoint)
+          // One it is not brought nearer to does not pull it in.
+          if (
+            grabbed &&
+            initialPose &&
+            segmentDistance >
+              openingHostPlanDistance(
+                candidate,
+                pointIn(initialPose.position, poses.pose(candidate.id)),
+              ) -
+                0.05
+          )
+            continue
           if (segmentDistance < Math.min(wallDistance, wallSnapBand(candidate))) {
             host = candidate
             wallDistance = segmentDistance
           }
         }
       }
-      if (
+      const seeksRoof =
         plan &&
         roofPlacement &&
         !standsOnFloor &&
         (!constrainedSurface || constrainedSurface === 'roof')
-      ) {
+      // It is refused in the plan: nothing under the pointer is looked for.
+      const lacksHeight = plan && lacksPlanHeight(node, family, nodes)
+      if (seeksRoof) {
         if (candidateRecord !== nodes) {
           candidateRecord = nodes
           planarCandidates = useScene.document
             .byParent(levelId)
             .flatMap((candidate) => placementSurfaceHosts(candidate, (id) => nodes[id]))
             .filter((candidate) => placementSurface(candidate) === 'roof')
+        }
+        // What the kind goes on can run past the roof under it, or lie on one that has no slope to
+        // point at: in plan it is found by itself.
+        const member = memberFeatureOf(node, family)
+        const found =
+          member &&
+          nearestMemberSurface(
+            planarCandidates.flatMap((candidate) =>
+              'children' in candidate ? candidate.children.flatMap((id) => nodes[id] ?? []) : [],
+            ),
+            member,
+            point,
+            nodes,
+          )
+        if (found) {
+          update({ ...input, host: found.host, feature: found.feature, point: found.point })
+          return
         }
         host = undefined
         let elevation = -Infinity
@@ -730,7 +1129,8 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
               (!binding &&
                 constrainedSurface !== 'item' &&
                 !(standsOnFloor && placementSurface(host) === 'wall'))))) &&
-        !(plan && roofPlacement)
+        !seeksRoof &&
+        !lacksHeight
       ) {
         // Indexed parent candidates, captured from the active level, never a whole-document scan.
         if (candidateRecord !== nodes) {
@@ -741,8 +1141,9 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
               family.family === 'hosted-opening' || constrainedSurface === 'wall'
                 ? openingHostFeatures(candidate).includes('a') ||
                   (family.family === 'hosted-opening' &&
-                    family.options.hosts.includes('fence') &&
-                    openingHostFeatures(candidate).includes('centerline'))
+                    ((family.options.hosts.includes('fence') &&
+                      openingHostFeatures(candidate).includes('centerline')) ||
+                      unopenableWall(candidate)))
                 : constrainedSurface === 'ceiling'
                   ? placementSurface(candidate) === 'ceiling'
                   : placementSurface(candidate) === 'floor' &&
@@ -751,8 +1152,17 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         }
         const candidates = planarCandidates
         let distance = Infinity
+        let unopenableDistance = 0.5
         for (const candidate of candidates) {
           if (candidate.id === node.id) continue
+          if (family.family === 'hosted-opening' && unopenableWall(candidate)) {
+            const away = openingHostPlanDistance(
+              candidate,
+              pointIn(point, poses.pose(candidate.id)),
+            )
+            unopenableDistance = Math.min(unopenableDistance, away)
+            continue
+          }
           const features =
             family.family === 'hosted-opening'
               ? openingHostFeatures(candidate)
@@ -784,6 +1194,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
             }
           }
         }
+        input.unopenable = distance === Infinity && unopenableDistance < 0.5
       }
       if (
         host &&
@@ -847,22 +1258,77 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       }
       update(input)
     }
+    // The opening in hand has cut its wall, and a mesh hit passes through the hole. The pointer is
+    // still on that wall, which the canvas surface query answers for.
+    const throughOwnHole = (event: NodeEvent) => {
+      const draft = openingInHand()
+      const ray = event.nativeEvent?.ray
+      const root = draft?.parentId ? sceneRegistry.nodes.get(draft.parentId) : undefined
+      const face = root && ray && draftOpeningFace(root, draft, ray)
+      return !!face && face.point.distanceTo(ray.origin) < event.nativeEvent.distance
+    }
+    // What is carried over a roof cuts it too: the pointer stays on the roof it was on.
+    const claimThroughCut = (event: NodeEvent): boolean => {
+      const carried = controller.proposal()?.node ?? node
+      const roof = carried.parentId ? useScene.document.get(carried.parentId) : undefined
+      const ray = event.nativeEvent?.ray
+      if (!roofPlacement || !roof || placementSurface(roof) !== 'roof' || !ray) return false
+      const nodes = useScene.getState().nodes
+      const poses = worldPoses(nodes, { explicitParents: true })
+      const frame = poses.pose(roof.id) ?? identity
+      const from = pointIn(authoredPlacementPoint(ray.origin.toArray(), roof.id, nodes), frame)
+      const face = roofThroughCut(roof, carried, {
+        origin: from,
+        direction: frame.axes.map((axis) =>
+          axis.reduce((sum, value, i) => sum + value * ray.direction.getComponent(i), 0),
+        ) as [number, number, number],
+      })
+      if (!face || face.distance > event.nativeEvent.distance) return false
+      const native = event.nativeEvent.nativeEvent ?? event.nativeEvent
+      if (navigates(native)) return false
+      if (native) hostEvents.add(native)
+      event.stopPropagation()
+      const point = pointIn(cursorPoint(transformPoint(frame, face.point), poses), frame)
+      update({
+        host: roof,
+        feature: roofSurfaceFeatureAt(roof, point) ?? face.feature,
+        point,
+        parentId: levelId,
+        gridStep: isGridSnapActive() ? useEditor.getState().gridSnapStep : 0,
+        alt: native?.altKey,
+        view: '3d',
+      })
+      return true
+    }
     const hit = (event: NodeEvent, faceNormal?: number[]): boolean => {
+      const pointerEvent = event.nativeEvent?.nativeEvent ?? event.nativeEvent
+      if (grabbed && pointerEvent && hostEvents.has(pointerEvent)) return true
+      if (carry(event, false)) return true
       for (
         let target: AnyNode | undefined = event.node;
         target;
         target = target.parentId ? useScene.document.get(target.parentId) : undefined
       )
         if (target.id === node.id) {
-          if (moving && !last && !grabOffset && initialPose)
+          // The Move button centers an opening on the pointer; anything else keeps the point taken.
+          if (
+            moving &&
+            !grabbed &&
+            (pressDrag || family.family !== 'hosted-opening') &&
+            !last &&
+            !grabOffset &&
+            initialPose
+          )
             grabOffset = event.position.map(
-              (value, axis) => value - initialPose.position[axis]!,
+              (value, axis) => value - initialPose!.position[axis]!,
             ) as [number, number, number]
           event.stopPropagation()
           return false
         }
       const eventIdentity = event.nativeEvent?.nativeEvent ?? event.nativeEvent
       if (eventIdentity && hostEvents.has(eventIdentity)) return true
+      if (throughOwnHole(event)) return false
+      if (claimThroughCut(event)) return true
       // A face belongs to the nearest node, which sees the hit first. When it refuses, its
       // ancestors take nothing from that pointer event: not the same hit bubbling up (a refused
       // top read as the floor below) nor a farther face of theirs (the wall behind a shelf).
@@ -870,7 +1336,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       const refused = eventIdentity ? refusedHosts.get(eventIdentity) : undefined
       if (refused?.has(event.node.id)) return false
       if (claim(event, faceNormal)) return true
-      if (surfaceParentId) {
+      if (surfaceParentId && !grabbed) {
         const native = event.nativeEvent?.nativeEvent ?? event.nativeEvent
         if (navigates(native)) return false
         const poses = worldPoses(useScene.getState().nodes, { explicitParents: true })
@@ -918,10 +1384,28 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         event.stopPropagation()
         return true
       }
+      const member = memberFeatureOf(node, family)
+      if (member && isMemberSurface(event.node, member, nodes)) {
+        const native = event.nativeEvent?.nativeEvent ?? event.nativeEvent
+        if (navigates(native)) return false
+        const at = cursorPoint(authoredPlacementPoint(event.position, event.node.id, nodes), poses)
+        if (native) hostEvents.add(native)
+        event.stopPropagation()
+        update({
+          host: event.node,
+          feature: member,
+          point: pointIn(at, poses.pose(event.node.id)),
+          parentId: levelId,
+          gridStep: isGridSnapActive() ? useEditor.getState().gridSnapStep : 0,
+          alt: native?.altKey,
+          view: '3d',
+        })
+        return true
+      }
       const openingParent = event.node.parentId ? nodes[event.node.parentId] : undefined
       const hitNode =
         isFloorStandingSurfacePlacement(node, family, nodes) &&
-        nodeRegistry.get(event.node.type)?.placement?.family === 'hosted-opening' &&
+        nodeRegistry.forNode(event.node)?.placement?.family === 'hosted-opening' &&
         placementSurface(openingParent) === 'wall'
           ? openingParent!
           : event.node
@@ -940,6 +1424,16 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
             (!canHostOnTop(host) || !canHostSurfaceChild(host, node.type, node.id))))
       )
         return false
+      // A wall between the eye and the floor is in the way; one it is pushed into takes it.
+      if (grabbed && !held && initialPose && placementSurface(host) === 'wall') {
+        const behind = besideFeet(pointerOf(event, false))
+        if (
+          behind &&
+          isFloorStandingSurfacePlacement(node, family, nodes) &&
+          !goesThrough(host, initialPose.position, cursorPoint(behind, poses), nodes)
+        )
+          return false
+      }
       const point = cursorPoint(authoredPlacementPoint(event.position, event.node.id, nodes), poses)
       const native = event.nativeEvent?.nativeEvent ?? event.nativeEvent
       if (navigates(native)) return false
@@ -989,7 +1483,12 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
               ) >= 0.9,
           )
         ) {
-          update({ ...input, host: undefined, point: pointIn(point, poses.pose(levelId)) })
+          update({
+            ...input,
+            host: undefined,
+            point: pointIn(point, poses.pose(levelId)),
+            unopenable: unopenableWall(host),
+          })
           return false
         }
       }
@@ -1015,8 +1514,8 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         }, undefined)
       if (
         family.family === 'place-on-surface' &&
-        family.surface?.(node) &&
-        family.surface(node) !== placementSurface(host, input.feature, (id) => nodes[id])
+        requiredSurface(node, family) &&
+        requiredSurface(node, family) !== placementSurface(host, input.feature, (id) => nodes[id])
       )
         return false
       if (roofPlacement && placementSurface(host) === 'roof')
@@ -1086,10 +1585,17 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       update(input)
       return true
     }
+    // The pointer is gone: so is everything it was showing, on other nodes too (the outlet a
+    // downspout would drill). The next move starts over; a node being moved keeps where it was last
+    // held, for a release outside the canvas.
     const leave = () => {
       inputEpoch++
       pendingGrid = null
       pending = null
+      if (!moving) last = null
+      movement.cancel()
+      running?.cancel()
+      running = null
       preview(null)
     }
     const gridClick = (e: GridEvent) => {
@@ -1125,12 +1631,14 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       if ((e.node.id === node.id && last) || hit(e)) {
         handledRelease = true
         commit()
+        // This click came with the release: the browser's own must not land on what is behind.
+        if (committed) swallowNextClick(native ?? null)
         e.stopPropagation()
       }
     }
     const key = (event: KeyboardEvent) => {
       if (isTypingTarget(event.target)) return
-      if (event.key === 'Alt' && last) update({ ...last, alt: true })
+      if (event.key === 'Alt') showAgain({ alt: true })
       if (event.code === 'Space') {
         space = true
         return
@@ -1144,7 +1652,11 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       ) {
         const initialIndex = placementChoiceIndex(choice, node)
         const index = (initialIndex + 1) % choice.patches.length
-        node = { ...node, ...choice.patches[index] } as AnyNode
+        chosen = { ...chosen, ...choice.patches[index] }
+        node = {
+          ...((moving && useScene.document.get(moving.id)) ?? node),
+          ...chosen,
+        } as AnyNode
         running?.cancel()
         running = null
         controller = createPlacementFamilyGesture({
@@ -1153,20 +1665,20 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
           moving: !!moving,
           onPreview: preview,
         })
-        if (last) update(last)
+        showAgain()
       }
 
-      const rotKey = event.key.toLowerCase()
-      if ((rotKey === 'r' || rotKey === 't') && !event.metaKey && !event.ctrlKey) {
+      const turned = keyTurn(event.key)
+      if (turned && !event.metaKey && !event.ctrlKey) {
         if (roofOpening && moving) {
-          const action = definition.keyboardActions?.[rotKey]
+          const action = definition.keyboardActions?.[turned === 1 ? 'r' : 't']
           if (action?.appliesTo(node)) {
             event.preventDefault()
             action.run(node)
             playRotationKeySFX()
           }
         }
-        if (rotKey === 'r' && family.family === 'hosted-opening' && !roofOpening) {
+        if (turned === 1 && family.family === 'hosted-opening' && !roofOpening) {
           const current = controller.proposal()?.node ?? node
           if (
             definition.keyboardActions?.r?.verb === 'flip' &&
@@ -1175,28 +1687,29 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
             event.preventDefault()
             flipped = !flipped
             playRotationKeySFX()
-            if (last) update(last)
+            showAgain()
           }
         }
         if (family.family === 'place-on-surface') {
           event.preventDefault()
+          const place = shownPlace()
           const current = controller.proposal()?.node ?? node
           const wallFlip =
-            last?.host &&
-            placementSurface(last.host) === 'wall' &&
-            (family.surface?.(current) === 'wall' ||
+            place?.host &&
+            placementSurface(place.host) === 'wall' &&
+            (requiredSurface(current, family) === 'wall' ||
               (definition.keyboardActions?.r?.verb === 'flip' &&
                 definition.keyboardActions.r.appliesTo(current))) &&
-            ['a', 'b'].includes(last.feature ?? '')
+            ['a', 'b'].includes(place.feature ?? '')
           if (wallFlip) {
-            if (rotKey === 't') return
+            if (turned === -1) return
             flipped = !flipped
           } else {
             if (!isFreeRotatable(current)) return
-            turn += rotKey === 'r' ? 1 : -1
+            turn += turned
           }
           playRotationKeySFX()
-          if (last) update(last)
+          showAgain()
         }
       }
     }
@@ -1217,33 +1730,40 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         event.clientY <= rect.bottom
       )
     }
-    const planMove = (event: PointerEvent) => {
-      if (!moving || !overPlan(event)) return
+    /** What a place on the page is in the plan. */
+    function planPoint(clientX: number, clientY: number) {
       const scene = document.querySelector?.('[data-floorplan-scene]') as SVGGElement | null
       const svg = scene?.ownerSVGElement
-      const ctm = scene?.getScreenCTM()
-      if (!svg || !ctm) return
+      const ctm = scene?.getScreenCTM?.()
+      if (!svg || !ctm) return null
       const point = svg.createSVGPoint()
-      point.x = event.clientX
-      point.y = event.clientY
+      point.x = clientX
+      point.y = clientY
       const at = point.matrixTransform(ctm.inverse())
       const poses = worldPoses(useScene.getState().nodes, { explicitParents: true })
-      const frame = poses.pose(levelId) ?? identity
+      const frame = poses.pose(levelId!) ?? identity
       const world = frame.position.map(
         (v, axis) => v + at.x * frame.axes[0][axis]! + at.y * frame.axes[2][axis]!,
       ) as [number, number, number]
+      return { at, world }
+    }
+    const planMove = (event: PointerEvent) => {
+      if (!moving || !overPlan(event)) return
+      const point = planPoint(event.clientX, event.clientY)
+      if (!point) return
+      const { at, world } = point
       grid({ position: world, localPosition: [at.x, 0, at.y], nativeEvent: event as never }, true)
     }
     const keyUp = (event: KeyboardEvent) => {
       if (event.code === 'Space') space = false
-      if (event.key === 'Alt' && last && !isTypingTarget(event.target))
-        update({ ...last, alt: false })
+      if (event.key === 'Alt' && !isTypingTarget(event.target)) showAgain({ alt: false })
     }
     const blur = () => {
       space = false
       leave()
     }
     const press = (event: PointerEvent) => {
+      pointerAt = event
       if (event.button === 2)
         rightPress = { x: event.clientX, y: event.clientY, time: performance.now() }
     }
@@ -1260,6 +1780,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       turn = 0
       preview(null)
       if (moving || !hadDraft) finish()
+      selectReleasedNode(moving)
     }
     const cancel = () => {
       inputEpoch++
@@ -1268,27 +1789,37 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       running?.cancel()
       preview(null)
       finish()
+      selectReleasedNode(moving)
     }
     const release = (event: PointerEvent) => {
       if (event.button === 2) {
         if (
           rightPress &&
-          performance.now() - rightPress.time < 250 &&
-          Math.hypot(event.clientX - rightPress.x, event.clientY - rightPress.y) < 5
+          performance.now() - rightPress.time < TUNING.press.cancelMs &&
+          Math.hypot(event.clientX - rightPress.x, event.clientY - rightPress.y) <
+            TUNING.press.cancelPx
         )
           cancel()
         rightPress = null
         return
       }
       if (navigates(event) || event.ctrlKey || event.metaKey) return
-      if (event.button !== 0 || (!pressDrag && !(moving && last?.view === '2d' && overPlan(event))))
-        return
-      swallowNextClick()
-      if (!last) {
+      if (event.button !== 0 || useEditor.getState().placementDragMode) return
+      if (!(moving && (last ? last.view === '2d' : grabbed) && overPlan(event))) return
+      swallowNextClick(event)
+      // A tap elsewhere comes without a move before it.
+      if (!last) planMove(event)
+      putDown(event)
+    }
+    const putDown = (event: PointerEvent) => {
+      pointerAt = event
+      // Dragged in one movement, it can have heard of none before this.
+      if (!last && !barred && grabbed && travelled(event)) replay(event)
+      if (!last && !barred) {
         cancel()
         return
       }
-      update({ ...last, alt: event.altKey })
+      showAgain({ alt: event.altKey })
       commit()
     }
     const cleanup = (clearPreview = true) => {
@@ -1309,12 +1840,12 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       window.removeEventListener('keyup', keyUp)
       window.removeEventListener('blur', blur)
       window.removeEventListener('pointerdown', press)
+      stopLost()
       window.removeEventListener('pointermove', planMove)
       window.removeEventListener('pointermove', pointerArrives, true)
       window.removeEventListener('pointermove', pointerLeaves)
       emitter.off('tool:cancel', toolCancel)
       window.removeEventListener('pointerup', release)
-      window.removeEventListener('pointercancel', cancel)
       movement.cancel()
       try {
         running?.cancel()
@@ -1329,7 +1860,13 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
           ? holdHiddenWallPointerEvents()
           : () => {}
       if (moving) {
-        if (engine) restoreRaycasts.push(engine.compiler.suppressPicking(moving.id))
+        // What is carried is seen through, with everything on it: its parts may be drawn apart from it.
+        const carried: string[] = [moving.id]
+        for (const id of carried) {
+          if (engine) restoreRaycasts.push(engine.compiler.suppressPicking(id))
+          const part = useScene.document.get(id)
+          if (part && 'children' in part) carried.push(...(part.children as string[]))
+        }
         const suppressed = new WeakSet<Object3D>()
         const suppressTree = (object: Object3D) => {
           if (object.userData.compilerStandIn || suppressed.has(object)) return
@@ -1344,16 +1881,17 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
           })
           for (const child of object.children) suppressTree(child)
         }
-        const rootObject = sceneRegistry.nodes.get(moving.id)
-        if (rootObject) suppressTree(rootObject)
+        for (const id of carried) {
+          const object = sceneRegistry.nodes.get(id)
+          if (object) suppressTree(object)
+        }
       }
       stopSnapUpdates = useEditor.subscribe((state, previous) => {
         if (
-          last &&
-          (state.snappingModeByContext !== previous.snappingModeByContext ||
-            state.gridSnapStep !== previous.gridSnapStep)
+          state.snappingModeByContext !== previous.snappingModeByContext ||
+          state.gridSnapStep !== previous.gridSnapStep
         )
-          update({ ...last, gridStep: isGridSnapActive() ? state.gridSnapStep : 0 })
+          showAgain({ gridStep: isGridSnapActive() ? state.gridSnapStep : 0 })
       })
       preview(null)
       if (moving) syncPlacementGridSurface(node, useScene.getState().nodes)
@@ -1361,6 +1899,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       window.addEventListener('keyup', keyUp)
       window.addEventListener('blur', blur)
       window.addEventListener('pointerdown', press)
+      stopLost = onPlacementDragEnd(putDown, cancel)
       window.addEventListener('pointermove', pointerArrives, true)
       window.addEventListener('pointermove', planMove)
       window.addEventListener('pointermove', pointerLeaves)
@@ -1371,7 +1910,6 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       emitter.on('node:enter', hit)
       emitter.on('node:click', hitClick)
       window.addEventListener('pointerup', release)
-      window.addEventListener('pointercancel', cancel)
       emitter.on('tool:cancel', toolCancel)
     } catch (error) {
       cleanup(false)
@@ -1379,7 +1917,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       return
     }
     return cleanup
-  }, [definition, kind, levelId, moving, selectedItem, toolDefaults, scene])
+  }, [definition, kind, levelId, moving, selectedItem, toolDefaults, scene, heldFields])
   if (!ghost || !Preview) return null
   return (
     <>

@@ -1,7 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
 import { sceneRegistry, useInteractive, useScene, WindowNode } from '@pascal-app/core'
 import { advanceWindowAnimations, buildWindowPreviewMesh, poseWindowMovingParts } from '../../index'
-import { pendingWindowAnimationRebuilds } from './window-system'
 
 const originalScene = useScene.getState()
 const originalInteractive = useInteractive.getState()
@@ -11,7 +10,6 @@ afterEach(() => {
   useInteractive.setState(originalInteractive)
   for (const id of ids) sceneRegistry.nodes.delete(id)
   ids.length = 0
-  pendingWindowAnimationRebuilds.clear()
 })
 
 function load(fields: Partial<WindowNode>) {
@@ -44,10 +42,9 @@ for (const field of ['shutterOpen', 'rollerShutterOpen'] as const) {
       expect(useInteractive.getState().windows[node.id]?.[field]).toBeCloseTo(0.5)
       if (field === 'shutterOpen') {
         expect(Math.abs(mesh.getObjectByName('shutter-left')!.rotation.y)).toBeCloseTo(Math.PI / 2)
-        expect(pendingWindowAnimationRebuilds.has(node.id)).toBe(false)
         expect(useScene.getState().dirtyNodes.has(node.id)).toBe(false)
       } else {
-        expect(pendingWindowAnimationRebuilds.has(node.id)).toBe(true)
+        expect(useScene.getState().dirtyNodes.has(node.id)).toBe(true)
         const half = buildWindowPreviewMesh(node).getObjectByName('window-roller-curtain')!
         expect(half.children).toHaveLength(1)
       }
@@ -141,11 +138,9 @@ test('deleting an animating window clears its queued fields, displayed values an
     durationMs: 520,
     persist: false,
   })
-  pendingWindowAnimationRebuilds.add(node.id)
   useScene.setState({ nodes: {} })
   advanceWindowAnimations(260)
   expect(useInteractive.getState().windowAnimations[node.id]).toBeUndefined()
   expect(useInteractive.getState().windows[node.id]).toBeUndefined()
   expect(useInteractive.getState().mechanismParts[`${node.id}:shutters`]).toBeUndefined()
-  expect(pendingWindowAnimationRebuilds.has(node.id)).toBe(false)
 })

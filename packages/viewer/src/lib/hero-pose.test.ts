@@ -42,6 +42,7 @@ test('framing a scene measures compiled elements without materializing them, to 
     const framed = unionRegisteredNodeBounds({ excludeTypes: [] })
     expect(standIn.children).toHaveLength(0)
     // Measuring the materialized proxies, as framing did, gives the same box.
+    standIn.materialize()
     const materialized = new Box3().setFromObject(standIn)
     expect(standIn.children.length).toBeGreaterThan(0)
     expect(framed!.min.toArray().map((v) => +v.toFixed(6))).toEqual(

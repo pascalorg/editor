@@ -21,7 +21,8 @@ function stubDef(
 ): void {
   registerNode({
     kind,
-    schemaVersion: 1,
+    elementBase: true,
+    schemaVersion: 5,
     schema: {},
     category: 'utility',
     distributionRole,
@@ -35,12 +36,12 @@ const runPorts = (node: AnyNode): NodePort[] => {
   const path = (node as unknown as { path: Point[] }).path
   const system = (node as unknown as { system: string }).system
   return [
-    { id: 'start', position: path[0]!, direction: [-1, 0, 0], diameter: 6, system },
+    { id: 'start', position: path[0]!, direction: [-1, 0, 0], diameter: 6 * 0.0254, system },
     {
       id: 'end',
       position: path[path.length - 1]!,
       direction: [1, 0, 0],
-      diameter: 6,
+      diameter: 6 * 0.0254,
       system,
     },
   ]
@@ -49,17 +50,26 @@ stubDef('duct-segment', 'run', runPorts)
 stubDef('pipe-segment', 'run', runPorts)
 stubDef('hvac-equipment', 'equipment', (node) => {
   const position = (node as unknown as { position: Point }).position
-  return [{ id: 'supply', position, direction: [0, 1, 0], diameter: 12, system: 'supply' }]
+  return [{ id: 'supply', position, direction: [0, 1, 0], diameter: 12 * 0.0254, system: 'supply' }]
 })
 stubDef('duct-terminal', 'terminal', (node) => {
   const position = (node as unknown as { position: Point }).position
-  return [{ id: 'collar', position, direction: [0, -1, 0], diameter: 6, system: 'supply' }]
+  return [{ id: 'collar', position, direction: [0, -1, 0], diameter: 6 * 0.0254, system: 'supply' }]
 })
 
 let nextId = 0
 function makeNode(type: string, fields: Record<string, unknown>): AnyNode {
   nextId += 1
-  return { id: `${type}_${nextId}`, type, object: 'node', parentId: null, ...fields } as AnyNode
+  return {
+    id: `${type}_${nextId}`,
+    type,
+    object: 'node',
+    parentId: null,
+    ...(type.startsWith('duct-') || type.startsWith('pipe-') || type === 'hvac-equipment'
+      ? { shapeSource: { kind: 'native', recipeId: type } }
+      : {}),
+    ...fields,
+  } as AnyNode
 }
 
 function sceneOf(...nodes: AnyNode[]): Record<AnyNodeId, AnyNode> {
@@ -82,7 +92,7 @@ function sceneOf(...nodes: AnyNode[]): Record<AnyNodeId, AnyNode> {
 }
 
 function run(path: Point[], system = 'supply'): AnyNode {
-  return makeNode('duct-segment', { path, system, diameter: 6 })
+  return makeNode('duct-segment', { path, system, diameter: 6 * 0.0254 })
 }
 
 describe('buildPortComponents', () => {

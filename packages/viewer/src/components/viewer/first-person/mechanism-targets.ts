@@ -40,7 +40,7 @@ export function mechanismTargetIds(covered: ReadonlySet<string>): AnyNodeId[] {
   const nodes = useScene.getState().nodes
   const ids: AnyNodeId[] = []
   for (const [kind, kindIds] of Object.entries(sceneRegistry.byType)) {
-    if (!nodeRegistry.get(kind)?.capabilities.mechanism) continue
+    if (!nodeRegistry.get(kind)?.capabilities?.mechanism) continue
     for (const id of kindIds) {
       if (!covered.has(id) && nodeMechanism(nodes[id as AnyNodeId])) ids.push(id as AnyNodeId)
     }

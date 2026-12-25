@@ -1,4 +1,5 @@
 import type { SlotDeclaration } from '../registry/types'
+import { isGeneralElement } from '../schema/element-class-names'
 import type { AnyNode } from '../schema/types'
 import { blockSlots } from './block'
 import { cabinetSlots } from './cabinet'
@@ -11,14 +12,7 @@ import { fenceSlots } from './fence'
 import { leanToSlots } from './lean-to-extension'
 import { proceduralItemSlots } from './procedural-item'
 import { roofSegmentSlots } from './roof'
-import {
-  boxVentSlots,
-  cupolaSlots,
-  downspoutSlots,
-  eyebrowVentSlots,
-  gutterSlots,
-  turbineVentSlots,
-} from './roof-accessories'
+import { cupolaSlots, downspoutSlots, gutterSlots, nativeAccessorySlots } from './roof-accessories'
 import { shelfSlots } from './shelf'
 import { slabSlots } from './slab'
 import { stairSegmentSlots, stairSlots } from './stair'
@@ -49,6 +43,7 @@ export * from './window'
  * declares none here (an item's slots come from its GLB).
  */
 export function nodeSlotDeclarations(node: AnyNode): SlotDeclaration[] | null {
+  if (isGeneralElement(node)) return null
   const source = (node as { source?: { manifest?: { slots?: { id: string; label?: string }[] } } })
     .source
   if (source?.manifest?.slots) {
@@ -57,8 +52,6 @@ export function nodeSlotDeclarations(node: AnyNode): SlotDeclaration[] | null {
   switch (node.type) {
     case 'block':
       return blockSlots(node)
-    case 'box-vent':
-      return boxVentSlots()
     case 'cabinet':
     case 'cabinet-module':
       return cabinetSlots()
@@ -77,8 +70,6 @@ export function nodeSlotDeclarations(node: AnyNode): SlotDeclaration[] | null {
       return ductBodySlots()
     case 'elevator':
       return elevatorSlots(node)
-    case 'eyebrow-vent':
-      return eyebrowVentSlots()
     case 'fence':
       return fenceSlots(node)
     case 'gutter':
@@ -97,13 +88,11 @@ export function nodeSlotDeclarations(node: AnyNode): SlotDeclaration[] | null {
       return stairSlots(node)
     case 'stair-segment':
       return stairSegmentSlots()
-    case 'turbine-vent':
-      return turbineVentSlots()
     case 'wall':
       return wallSlots(node)
     case 'window':
       return windowSlots()
     default:
-      return null
+      return nativeAccessorySlots(node)
   }
 }

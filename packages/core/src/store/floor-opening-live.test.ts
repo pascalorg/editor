@@ -25,6 +25,7 @@ import { authorStairOpeningPatches } from '../systems/owned-floor-openings'
 import { initializeStairOpeningSync } from '../systems/stair/stair-opening-system'
 import { resolveStairTotalRise } from '../systems/stair/stair-rise'
 import { reconcileStructureOnLoad } from '../utils/reconcile-structure-on-load'
+import { type SceneCommit, subscribeSceneCommits } from './history-control'
 import useLiveNodeOverrides from './use-live-node-overrides'
 import useLiveTransforms from './use-live-transforms'
 import useScene, { clearSceneHistory } from './use-scene'
@@ -238,6 +239,8 @@ test('stair edits own the live floor and ceiling cuts in one undo step', async (
     }
     await settle()
     clearSceneHistory()
+    const commits: SceneCommit[] = []
+    const unsubscribe = subscribeSceneCommits((c) => commits.push(c))
     const stair = StairNode.parse({
       id: 'stair_live_owned',
       parentId: ground.id,
@@ -261,6 +264,20 @@ test('stair edits own the live floor and ceiling cuts in one undo step', async (
       ]),
     )
     await settle()
+    unsubscribe()
+    expect(commits).toHaveLength(1)
+    expect(
+      commits[0]!.patch.nodeCreates.filter(({ node }) => node.type === 'floor-opening'),
+    ).toHaveLength(2)
+    expect(commits[0]!.current.nodes).toEqual(useScene.getState().nodes)
+    expect(
+      commits.flatMap((c) =>
+        c.patch.nodeCreates.filter(
+          ({ node }) =>
+            node.type === 'floor-opening' && c.patch.authored?.get(node.id)?.has('$node'),
+        ),
+      ),
+    ).toHaveLength(0)
     expect(owned()).toHaveLength(2)
     expect(cut(upper.id, 'slab')).toBe(true)
     expect(cut(ground.id, 'ceiling')).toBe(true)

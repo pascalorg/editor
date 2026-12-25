@@ -1,4 +1,5 @@
 import type { AnyNode, WallNode } from '../schema'
+import { isNativeWall } from '../schema/element-base-kinds'
 import { DEFAULT_SLAB_ELEVATION } from '../schema/nodes/slab'
 import type { PlateRoom } from './floor-plates'
 import { levelBaseElevationAt } from './terrain-support-query'
@@ -19,7 +20,7 @@ export function autoRoomVerticalPlacements(
   const bases = new Map<string, number>()
   for (const id of boundaryIds) {
     const wall = nodes[id]
-    if (wall?.type !== 'wall' || wall.parentId !== rooms[0]?.zone.parentId) continue
+    if (!isNativeWall(wall) || wall.parentId !== rooms[0]?.zone.parentId) continue
     bases.set(
       wall.id,
       levelBaseElevationAt(nodes, wall.parentId!, wall.start[0], wall.start[1]) +

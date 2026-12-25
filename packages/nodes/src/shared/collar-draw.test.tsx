@@ -43,7 +43,7 @@ const level = LevelNode.parse({ parentId: building.id })
 const trap = PipeTrapNode.parse({
   parentId: level.id,
   position: [0, 0.5, 0],
-  diameter: 1.5,
+  diameter: 1.5 * 0.0254,
   pipeMaterial: 'abs',
 })
 const diffuser = DuctTerminalNode.parse({
@@ -103,7 +103,7 @@ const expectPoint = (actual: Vec3 | undefined, expected: Vec3) => {
 function Viewport() {
   const gl = useThree((state) => state.gl)
   gl.domElement.getBoundingClientRect = () =>
-    ({ left: 0, top: 0, width: 100, height: 100 }) as DOMRect
+    ({ left: 0, top: 0, width: 100 * 0.0254, height: 100 * 0.0254 }) as DOMRect
   return null
 }
 const mountTool = (tool: ReactElement) =>

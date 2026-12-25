@@ -7,10 +7,14 @@ import type {
   RoofNode,
   RoofSegmentNode,
 } from '@pascal-app/core'
-import { getRoofShapeEaveOverhang } from '@pascal-app/core'
+import {
+  getRoofShapeEaveOverhang,
+  outletDims,
+  outletShapeForProfile,
+  profileFloorMidZ,
+} from '@pascal-app/core'
 import { computeGutterMitres, type GutterWithSegment } from './corner-mitre'
 import { EAVE_TUCK_INWARD } from './eave-snap'
-import { outletDims, outletShapeForProfile, profileFloorMidZ } from './profile-geometry'
 
 /**
  * Floor-plan builder for a gutter. A gutter is a thin rain-water channel

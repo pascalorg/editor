@@ -1,4 +1,4 @@
-import { DEFAULT_ANGLE_STEP } from '@pascal-app/core'
+import { TUNING } from '@pascal-app/core'
 
 /**
  * Shared rotation delta for the 2D corner rotate-arrow affordances (column /
@@ -20,5 +20,5 @@ export function rotateAffordanceDelta(args: {
   let delta = currentAngle - initialAngle
   while (delta > Math.PI) delta -= 2 * Math.PI
   while (delta < -Math.PI) delta += 2 * Math.PI
-  return free ? delta : Math.round(delta / DEFAULT_ANGLE_STEP) * DEFAULT_ANGLE_STEP
+  return free ? delta : Math.round(delta / TUNING.turn.step) * TUNING.turn.step
 }

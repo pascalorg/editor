@@ -121,6 +121,10 @@ describe('photo_to_scene', () => {
     const walls = allNodes.filter((n) => n.type === 'wall')
     const zones = allNodes.filter((n) => n.type === 'zone')
     expect(walls.length).toBe(4)
+    for (const wall of walls) {
+      expect(wall).toMatchObject({ containedIn: wall.parentId })
+      expect('links' in wall && wall.links).toHaveLength(2)
+    }
     expect(zones.length).toBe(1)
 
     // Scene was persisted in the store.

@@ -12,6 +12,12 @@ import { Window } from 'happy-dom'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { z } from 'zod'
+import { create } from 'zustand'
+import {
+  DRAWING_OUTLINE_EXTENSION_KEY,
+  type DrawingOutlineExtension,
+  useDrawingOutline,
+} from '../../../lib/drawing-outline'
 import { defaultSnappingModeFor, SNAP_CONTEXTS } from '../../../lib/snapping-mode'
 import useEditor from '../../../store/use-editor'
 import useInteractionScope from '../../../store/use-interaction-scope'
@@ -253,6 +259,31 @@ describe('PlacementFamilyHelper snapping mode and family hints', () => {
     if (toggle) await clickButton(toggle)
   }
 
+  test('a rectangle offers only its own keys, with the hint its kind gives for R', async () => {
+    registerNode({
+      ...drawAreaDef,
+      kind: 'test-draw-rectangle',
+      extensions: {
+        [DRAWING_OUTLINE_EXTENSION_KEY]: {
+          outlines: [{ source: 'rectangle' }, { source: 'room' }],
+          turns: true,
+        } satisfies DrawingOutlineExtension,
+      },
+      toolHints: [{ key: 'R', label: 'Ridge direction' }],
+    } as never)
+    await act(async () => useEditor.setState({ mode: 'build', tool: 'test-draw-rectangle' as never }))
+    await mountHelper()
+    await expandShortcuts()
+    const text = () => container.textContent ?? ''
+    for (const label of ['Free place', 'Ridge direction', 'Remove last point', 'Clear draft / exit'])
+      expect(text()).toContain(label)
+    for (const label of ['Finish', 'Next 15° ray']) expect(text()).not.toContain(label)
+    // A picked room has no point to take back.
+    await act(async () => useDrawingOutline.getState().choose('test-draw-rectangle', 'room'))
+    expect(text()).not.toContain('Remove last point')
+    useDrawingOutline.setState({ choice: {} })
+  })
+
   test.each([
     {
       name: 'place-on-surface',
@@ -395,4 +426,41 @@ describe('PlacementFamilyHelper snapping mode and family hints', () => {
       }
     },
   )
+
+  test('a draw kind that is not ready (a lawn set to paint) shows its own tool hints, live', async () => {
+    const authoring = create<{ mode: 'area' | 'brush' }>(() => ({ mode: 'brush' }))
+    let subscriptions = 0
+    const subscribe = (callback: () => void) => authoring.subscribe(callback)
+    const subscribeOption = (callback: () => void) => {
+      subscriptions++
+      return authoring.subscribe(callback)
+    }
+    const painting = { subscribe, value: () => authoring.getState().mode === 'brush' }
+    registerNode({
+      ...drawAreaDef,
+      kind: 'test-draw-area',
+      placement: { ...drawAreaDef.placement!, ready: () => authoring.getState().mode === 'area' },
+      toolOptions: [
+        { id: 'mode', label: 'Mode', choices: [], subscribe: subscribeOption, value: () => authoring.getState().mode, set() {} },
+      ],
+      toolHints: [{ key: 'Drag', label: 'Paint one stroke', visible: painting }],
+    } as unknown as AnyNodeDefinition)
+    await act(async () => {
+      useEditor.setState({ viewMode: '2d', mode: 'build', tool: 'test-draw-area' as never })
+    })
+    await mountHelper()
+    await expandShortcuts()
+    expect(container.textContent).toContain('Paint one stroke')
+    expect(container.textContent).not.toContain('Remove last point')
+    await act(async () => authoring.setState({ mode: 'area' }))
+    await expandShortcuts()
+    expect(container.textContent).toContain('Remove last point')
+    expect(container.textContent).not.toContain('Paint one stroke')
+    await act(async () => authoring.setState({ mode: 'brush' }))
+    // The readiness hook subscribes once, not on every render.
+    const readinessSubscriptions = subscriptions
+    await act(async () => authoring.setState({ mode: 'area' }))
+    await act(async () => authoring.setState({ mode: 'brush' }))
+    expect(subscriptions).toBe(readinessSubscriptions)
+  })
 })

@@ -1,8 +1,18 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server'
+import { builtinEditRules, registerEditRule, resolveRoofElevation } from '@pascal-app/core'
 import type { SceneGraph } from '@pascal-app/core/clone-scene-graph'
-import { type AnyNodeId, AnyNode as AnyNodeSchema } from '@pascal-app/core/schema'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  AnyNode as AnyNodeSchema,
+  BuildingNode,
+  LevelNode,
+  RoofNode,
+  RoofSegmentNode,
+  WallNode,
+} from '@pascal-app/core/schema'
 import { SceneBridge } from '../../bridge/scene-bridge'
 import { createSceneOperations } from '../../operations'
 import {
@@ -208,6 +218,41 @@ describe('generate_variants', () => {
     }
   })
 
+  test('forks a legacy service using fresh keys and keeps the upgraded graph envelope', async () => {
+    const graph = {
+      nodes: {
+        'water-1': {
+          type: 'pipe-segment',
+          id: 'water-1',
+          parentId: 'storey-1',
+          diameter: 2,
+          path: [
+            [0, 0, 0],
+            [1, 0, 0],
+          ],
+        },
+        'storey-1': { type: 'level', id: 'storey-1', level: 0, children: ['water-1'] },
+      },
+      rootNodeIds: ['storey-1'],
+      installedPlugins: ['example:fixture'],
+    }
+    const meta = await store.save({ name: 'legacy', graph: graph as never })
+    const result = await client.callTool({
+      name: 'generate_variants',
+      arguments: { baseSceneId: meta.id, count: 1, vary: ['wall-height'] },
+    })
+    expect(result.isError).toBeFalsy()
+    const { variants } = parseToolText(result.content as StoredTextContent[]) as unknown as {
+      variants: Variant[]
+    }
+    const fork = variants[0]!.graph!
+    const pipe = Object.values(fork.nodes).find((node) => node.type === 'pipe-segment')
+    expect(pipe?.id).toStartWith('pipe-segment_')
+    expect(pipe).toMatchObject({ diameter: 0.0508, containedIn: fork.rootNodeIds[0] })
+    expect(fork.familyVersions?.['pipe-segment']).toBeGreaterThan(1)
+    expect(fork.installedPlugins).toEqual(graph.installedPlugins)
+  })
+
   test('no-op: empty scene + wall-thickness still returns count graphs, unchanged', async () => {
     const graph = emptyBase()
     // Save, then reference by id.
@@ -293,4 +338,80 @@ describe('generate_variants', () => {
       }
     }
   })
+})
+
+test('keeps roofs on their walls where nothing else has loaded the built-in edit rules', async () => {
+  const corners: [number, number][] = [
+    [0, 0],
+    [12, 0],
+    [12, 8],
+    [0, 8],
+  ]
+  const walls = corners.map((start, i) =>
+    WallNode.parse({
+      id: `wall_${i}`,
+      parentId: 'level_0',
+      start,
+      end: corners[(i + 1) % 4],
+      height: i === 1 ? 3.5 : 2.7,
+      frontSide: 'exterior',
+      backSide: 'interior',
+    }),
+  )
+  const nodes: AnyNode[] = [
+    BuildingNode.parse({ id: 'building_0', children: ['level_0', 'level_1'] }),
+    LevelNode.parse({
+      id: 'level_0',
+      parentId: 'building_0',
+      level: 0,
+      height: 2.7,
+      children: walls.map(({ id }) => id),
+    }),
+    LevelNode.parse({
+      id: 'level_1',
+      parentId: 'building_0',
+      level: 1,
+      metadata: { role: 'roof' },
+      children: ['roof_1'],
+    }),
+    RoofNode.parse({
+      id: 'roof_1',
+      parentId: 'level_1',
+      position: [0, 0.8, 0],
+      support: { kind: 'walls' },
+      children: ['rseg_1'],
+    }),
+    RoofSegmentNode.parse({
+      id: 'rseg_1',
+      parentId: 'roof_1',
+      position: [6, 0, 4],
+      width: 12,
+      depth: 8,
+    }),
+    ...walls,
+  ]
+  const graph = {
+    nodes: Object.fromEntries(nodes.map((node) => [node.id, node])),
+    rootNodeIds: ['building_0'],
+  } as SceneGraph
+  // As in a process where no bridge was made: scene operations of a host's own.
+  for (const rule of builtinEditRules) registerEditRule(rule)()
+  const server = new McpServer({ name: 'test', version: '0.0.0' })
+  registerGenerateVariants(server, { exportSceneGraph: () => graph } as never)
+  const [srvT, cliT] = InMemoryTransport.createLinkedPair()
+  const client = new Client({ name: 'test-client', version: '0.0.0' })
+  await Promise.all([server.connect(srvT), client.connect(cliT)])
+
+  const result = await client.callTool({
+    name: 'generate_variants',
+    arguments: { count: 4, seed: 42, vary: ['wall-height'] },
+  })
+  const { variants } = parseToolText(result.content as StoredTextContent[]) as {
+    variants: Variant[]
+  }
+  expect(variants).toHaveLength(4)
+  for (const { graph: variant } of variants) {
+    const roof = Object.values(variant!.nodes).find((node) => node.type === 'roof')!
+    expect(roof.position[1]).toBeCloseTo(resolveRoofElevation(roof, variant!.nodes), 5)
+  }
 })

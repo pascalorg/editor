@@ -2,6 +2,8 @@ import {
   type AnyNode,
   type DoorNode,
   getWallThickness,
+  isNativeDoor,
+  isNativeWindow,
   type WallNode,
   type WindowNode,
 } from '@pascal-app/core'
@@ -150,7 +152,7 @@ function collectOpenings(
       continue
     }
     if (options.includedNodeIds && !options.includedNodeIds.has(child.id)) continue
-    if (child.type !== 'door' && child.type !== 'window') continue
+    if (!isNativeDoor(child) && !isNativeWindow(child)) continue
 
     const result = openingInterval(wall, child, length, options.effectiveHeight)
     if (result.diagnostic) diagnostics.push(result.diagnostic)

@@ -7,6 +7,7 @@ import {
   getWallBodyCenterOffset,
   getWallCurveFrameAt,
   getWallCurveLength,
+  isNativeWall,
   measurementCentroid,
   nodeRegistry,
   polygonInteriorPoint,
@@ -67,7 +68,7 @@ function snapshotScope(nodes: Nodes, targetIds: readonly string[], roomContentsO
   }
   const parentId = (node: AnyNode): string | undefined => {
     const wallId = fields(node).wallId
-    if (typeof wallId === 'string' && nodes[wallId]?.type === 'wall') return wallId
+    if (typeof wallId === 'string' && isNativeWall(nodes[wallId])) return wallId
     return node.parentId ?? listedParents.get(node.id)
   }
   const frames = new Map<string, Frame | null>()
@@ -120,7 +121,7 @@ function snapshotScope(nodes: Nodes, targetIds: readonly string[], roomContentsO
         typeof data.rotation === 'number' ? data.rotation : 0,
         0,
       ]
-      if (node.type === 'wall') {
+      if (isNativeWall(node)) {
         const [dx, dz] = [node.end[0] - node.start[0], node.end[1] - node.start[1]]
         position = [node.start[0], 0, node.start[1]]
         rotation = [0, -Math.atan2(dz, dx), 0]
@@ -131,7 +132,7 @@ function snapshotScope(nodes: Nodes, targetIds: readonly string[], roomContentsO
       let basis = attachmentFrame(node, host).matrix
       const hostNode = nodes[host.nodeId]
       let orientation = new Quaternion().setFromEuler(new Euler(...rotation))
-      if (hostNode?.type === 'wall') {
+      if (isNativeWall(hostNode)) {
         const wallParent = parentId(hostNode)
         const wallHost = wallParent ? frame(wallParent) : null
         if (wallHost) {
@@ -160,7 +161,7 @@ function snapshotScope(nodes: Nodes, targetIds: readonly string[], roomContentsO
   }
   const transform = (point: [number, number, number], host: Frame): Point => {
     const hostNode = nodes[host.nodeId]
-    if (hostNode?.type === 'wall') {
+    if (isNativeWall(hostNode)) {
       const wallHost = parentFrame(hostNode)
       if (wallHost) return transform(wallPose(hostNode, point).position, wallHost)
     }
@@ -179,7 +180,7 @@ function snapshotScope(nodes: Nodes, targetIds: readonly string[], roomContentsO
     host = attachmentFrame(node, host)
     const data = fields(node)
     const position = vector(data.position)
-    const floorPlaced = nodeRegistry.get(node.type)?.capabilities?.floorPlaced
+    const floorPlaced = nodeRegistry.forNode(node)?.capabilities?.floorPlaced
     if (
       floorPlaced &&
       (!floorPlaced.applies || floorPlaced.applies(node)) &&
@@ -216,7 +217,7 @@ function snapshotScope(nodes: Nodes, targetIds: readonly string[], roomContentsO
     if (!result) {
       const boundaries = (nodesByLevel.get(levelId) ?? []).flatMap<WallNode | SeparatorNode>(
         (node) => {
-          if (node.type !== 'wall' && node.type !== 'separator') return []
+          if (!isNativeWall(node) && node.type !== 'separator') return []
           const host = parentFrame(node)
           if (!host) return []
           return [
@@ -255,7 +256,7 @@ function snapshotScope(nodes: Nodes, targetIds: readonly string[], roomContentsO
           if (
             boundary &&
             parentFrame(boundary)?.levelId === host.levelId &&
-            ((key === 'boundaryWallIds' && boundary.type === 'wall') ||
+            ((key === 'boundaryWallIds' && isNativeWall(boundary)) ||
               (key === 'boundarySeparatorIds' && boundary.type === 'separator'))
           )
             seeds.add(boundaryId)
@@ -270,7 +271,7 @@ function snapshotScope(nodes: Nodes, targetIds: readonly string[], roomContentsO
     }
     if (roomContentsOnly) {
       for (const node of levelNodes) {
-        if (nodeRegistry.get(node.type)?.category === 'furnish' && inRoom(node)) seeds.add(node.id)
+        if (nodeRegistry.forNode(node)?.category === 'furnish' && inRoom(node)) seeds.add(node.id)
       }
       continue
     }
@@ -280,7 +281,7 @@ function snapshotScope(nodes: Nodes, targetIds: readonly string[], roomContentsO
     if (
       levelNodes.some(
         (node) =>
-          (node.type === 'wall' && needsWalls) || (node.type === 'separator' && needsSeparators),
+          (isNativeWall(node) && needsWalls) || (node.type === 'separator' && needsSeparators),
       )
     ) {
       const interior = polygonInteriorPoint(outline, true)
@@ -294,7 +295,7 @@ function snapshotScope(nodes: Nodes, targetIds: readonly string[], roomContentsO
         for (const span of room.spans) {
           const boundary = nodes[span.boundaryId]
           if (
-            (boundary?.type === 'wall' && needsWalls) ||
+            (isNativeWall(boundary) && needsWalls) ||
             (boundary?.type === 'separator' && needsSeparators)
           )
             seeds.add(span.boundaryId)
@@ -307,7 +308,7 @@ function snapshotScope(nodes: Nodes, targetIds: readonly string[], roomContentsO
       seeds.add(node.id)
       // A member hosted on a wall brings the geometry host, not its level ancestors.
       const geometryHost = nodes[parentId(node) ?? '']
-      if (geometryHost?.type === 'wall') seeds.add(geometryHost.id)
+      if (isNativeWall(geometryHost)) seeds.add(geometryHost.id)
     }
   }
   // Contents are spatial members, not every descendant of a room or shared boundary wall.

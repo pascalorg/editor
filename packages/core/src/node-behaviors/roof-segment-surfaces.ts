@@ -1,13 +1,4 @@
-import { roofLineCoordinates, roofSegmentLines, roofSurfaceLines } from '../intent/roof-lines'
-import {
-  cross,
-  dot,
-  evaluateSurface,
-  subtract,
-  surfaceCoordinates,
-  surfaceFeatures,
-  unit,
-} from '../intent/surfaces'
+import { cross, dot, subtract, unit } from '../intent/surfaces'
 import type { Vec3 } from '../procedural-items/recipe'
 import { frame } from '../procedural-items/spatial'
 import type { SurfaceHost } from '../registry/surface-host'
@@ -25,6 +16,7 @@ import {
   segmentPointToRoofWallFace,
 } from '../schema/nodes/roof-segment-walls'
 import type { AnyNode } from '../schema/types'
+import { roofLineCoordinates, roofSegmentLines } from './roof-segment-lines'
 
 type Plane = { feature: string; origin: Vec3; normal: Vec3; elevation: number; points: Vec3[] }
 const roofPlanesCache = new WeakMap<RoofSegmentNode, Plane[]>()
@@ -96,14 +88,20 @@ function roofPlanes(node: RoofSegmentNode): Plane[] {
 export const roofSegmentSurfaceHost: SurfaceHost<Extract<AnyNode, { type: 'roof-segment' }>> = {
   features: (node, get) => {
     if (node.roofType === 'barrel' || node.roofType === 'conical')
-      return [`slope:${node.roofType}`, ...roofSurfaceLines(node).map((line) => line.feature)]
+      return [
+        `slope:${node.roofType}`,
+        'edge:perimeter',
+        ...roofSegmentLines(node).map((line) => line.feature),
+      ]
     return [
       ...roofPlanes(node).map((p) => p.feature),
-      ...roofSurfaceLines(node).map((line) => line.feature),
+      ...(node.roofSystem === 'glazed' ? ['edge:perimeter'] : []),
+      ...roofSegmentLines(node).map((line) => line.feature),
     ]
   },
   evaluate: (node, feature, u, v, get) => {
-    const line = roofSurfaceLines(node).find((line) => line.feature === feature)
+    if (feature === 'edge:perimeter') return frame([u, node.wallHeight, v], [0, 0, 0])
+    const line = roofSegmentLines(node).find((line) => line.feature === feature)
     if (line) {
       const { dx, dz } = roofLineCoordinates(line, [0, 0, 0])
       const x = line.start[0] + u * dx
@@ -136,8 +134,8 @@ export const roofSegmentSurfaceHost: SurfaceHost<Extract<AnyNode, { type: 'roof-
     )
     return { position: [u, y, v], axes: [tangent, normal, cross(tangent, normal)] }
   },
-  coordinates: (node, feature, point, get) => {
-    const line = roofSurfaceLines(node).find((line) => line.feature === feature)
+  coordinates: (node, feature, point, get, evaluateSurface) => {
+    const line = roofSegmentLines(node).find((line) => line.feature === feature)
     if (line) {
       const { u } = roofLineCoordinates(line, point)
       const f = evaluateSurface(node, feature, u, 0, get)
@@ -146,7 +144,7 @@ export const roofSegmentSurfaceHost: SurfaceHost<Extract<AnyNode, { type: 'roof-
     const f = evaluateSurface(node, feature, point[0], point[2], get)
     return { u: point[0], v: point[2], offset: dot(subtract(point, f.position), f.axes[1]) }
   },
-  boundary: (node, feature, get) => {
+  boundary: (node, feature, get, evaluateSurface) => {
     const plane = roofPlanes(node).find((p) => p.feature === feature)
     if (plane) {
       const bounds = getRoofSegmentVisibleTopBounds(node)
@@ -166,14 +164,14 @@ export const roofSegmentSurfaceHost: SurfaceHost<Extract<AnyNode, { type: 'roof-
         return evaluateSurface(node, feature, x, z, get).position
       })
     }
-    const line = roofSurfaceLines(node).find((l) => l.feature === feature)
+    const line = roofSegmentLines(node).find((l) => l.feature === feature)
     if (line)
       return [
         evaluateSurface(node, feature, 0, 0).position,
         evaluateSurface(node, feature, roofLineCoordinates(line, [0, 0, 0]).length, 0).position,
       ]
   },
-  featureAt: (host, point) => {
+  featureAt: (host, point, { surfaceFeatures, surfaceCoordinates }) => {
     if (host.roofSystem === 'glazed') return
     const bounds = getRoofSegmentVisibleTopBounds(host)
     if (
@@ -198,6 +196,7 @@ export const roofSegmentSurfaceHost: SurfaceHost<Extract<AnyNode, { type: 'roof-
   },
   lines: roofSegmentLines,
   category: 'roof',
+  acceptsCut: (node, feature) => node.roofSystem !== 'glazed' && feature.startsWith('slope:'),
   opening: {
     features: (node) => getRoofSegmentWallFaces(node).map((face) => face.id),
     coordinates: (node, feature, point) => {
@@ -213,7 +212,10 @@ export const roofSegmentSurfaceHost: SurfaceHost<Extract<AnyNode, { type: 'roof-
         axes: [tangent, normal, [0, -1, 0]],
       }
     },
-    fields: (node, feature) => ({ roofSegmentId: node.id, roofFace: feature as RoofWallFaceId }),
+    fields: (node, feature) => ({
+      roofSegmentId: node.id,
+      ...(feature?.startsWith('slope:') ? {} : { roofFace: feature as RoofWallFaceId }),
+    }),
     outside: () => 1,
   },
 }

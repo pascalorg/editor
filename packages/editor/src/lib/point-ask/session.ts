@@ -5,6 +5,8 @@ import {
   emitter,
   findLevelAncestorId,
   hasPointAskHandler,
+  isNativeSlab,
+  isNativeWall,
   type NodeEvent,
   type PointAskStatus,
   type PointCamera,
@@ -692,9 +694,7 @@ function pickAt2DPoint(x: number, y: number): PointHover | null {
 
   if (
     resolvedNode &&
-    (resolvedNode.type === 'wall' ||
-      resolvedNode.type === 'slab' ||
-      resolvedNode.type === 'ceiling') &&
+    (isNativeWall(resolvedNode) || isNativeSlab(resolvedNode) || resolvedNode.type === 'ceiling') &&
     roomZoneId &&
     !state.alt &&
     !selectedTargetIds.includes(roomZoneId)
@@ -705,8 +705,8 @@ function pickAt2DPoint(x: number, y: number): PointHover | null {
   } else if (resolvedNode && resolvedNode.type !== 'zone') {
     pickedId = resolvedNode.id
     if (
-      resolvedNode.type === 'wall' ||
-      resolvedNode.type === 'slab' ||
+      isNativeWall(resolvedNode) ||
+      isNativeSlab(resolvedNode) ||
       resolvedNode.type === 'ceiling'
     ) {
       face = 'top'
@@ -2495,7 +2495,7 @@ export function startPointAskSession(
     }),
   )
   offs.push(
-    useScene.subscribe((state, prev) => {
+    useScene.subscribeChanges((state, prev) => {
       if (state.nodes === prev.nodes) return
       const point = usePointAsk.getState()
       if (point.hover && !state.nodes[point.hover.target.id as AnyNodeId]) point.setHover(null)

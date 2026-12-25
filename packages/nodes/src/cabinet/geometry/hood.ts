@@ -1,4 +1,5 @@
 import type { AnyNode, AnyNodeId, GeometryContext } from '@pascal-app/core'
+import { isNativeWall } from '@pascal-app/core'
 import { BufferGeometry, ExtrudeGeometry, Float32BufferAttribute, type Group, Shape } from 'three'
 import { GeometryMesh as Mesh } from '../../shared/geometry-draft'
 import {
@@ -70,7 +71,7 @@ function resolveHoodDuctTopY(node: CabinetGeometryNode, ctx: GeometryContext | u
   if (Array.isArray(levelChildren)) {
     const wallHeights = levelChildren
       .map((id) => ctx?.resolve<AnyNode>(id as AnyNodeId))
-      .filter((child): child is AnyNode => child?.type === 'wall')
+      .filter((child): child is AnyNode => isNativeWall(child))
       .map((wall) => (wall as { height?: number }).height ?? DEFAULT_CEILING_HEIGHT)
     if (wallHeights.length > 0) ceiling = Math.max(...wallHeights)
   }

@@ -7,6 +7,7 @@ import {
   getWallCurveLength,
   getWallFaceOffsets,
   isCurvedWall,
+  isNativeWall,
   readFloorplanContext,
   readFloorplanMetricNotationOverride,
   type WallNode,
@@ -47,10 +48,7 @@ function contextualWallDimensionNormal(
   if (wall.backSide === 'exterior' && wall.frontSide !== 'exterior') return back
   if (wall.frontSide === 'interior' && wall.backSide === 'interior') return front
 
-  const walls = [
-    wall,
-    ...siblings.filter((sibling): sibling is WallNode => sibling.type === 'wall'),
-  ]
+  const walls = [wall, ...siblings.filter((sibling): sibling is WallNode => isNativeWall(sibling))]
   let centroidX = 0
   let centroidY = 0
   for (const candidate of walls) {
@@ -135,7 +133,7 @@ function wallStudFaceSpan(
   let endProjection = centerlineLength
 
   for (const sibling of siblings) {
-    if (sibling.type !== 'wall' || sibling.id === wall.id) continue
+    if (!isNativeWall(sibling) || sibling.id === wall.id) continue
     const projections = structuralFaceProjections(wall.start, tangent, sibling)
     if (pointSegmentDistance(wall.start, sibling.start, sibling.end) <= WALL_CONNECTION_TOLERANCE) {
       for (const projection of projections) {
@@ -199,7 +197,7 @@ function wallFaceSpan(
     let near: number | null = null
     let far: number | null = null
     for (const sibling of siblings) {
-      if (sibling.type !== 'wall' || sibling.id === wall.id) continue
+      if (!isNativeWall(sibling) || sibling.id === wall.id) continue
       if (pointSegmentDistance(endpoint, sibling.start, sibling.end) > WALL_CONNECTION_TOLERANCE) {
         continue
       }
@@ -310,7 +308,7 @@ export function buildWallHostedOpeningContextualDimensions(
   options: OpeningDimensionOptions,
 ): FloorplanGeometry | null {
   const wall = ctx.parent as WallNode | null
-  if (wall?.type !== 'wall' || node.width <= 1e-6) return null
+  if (!isNativeWall(wall) || node.width <= 1e-6) return null
   const dx = wall.end[0] - wall.start[0]
   const dy = wall.end[1] - wall.start[1]
   const wallLength = Math.hypot(dx, dy)

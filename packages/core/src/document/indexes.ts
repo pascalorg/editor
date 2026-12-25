@@ -1,8 +1,9 @@
 import { IntentIndexes } from '../intent/indexes'
 import { indexedNodeRecord } from '../runtime/node-queries'
 import type { Collection, CollectionId } from '../schema/collections'
-import { isElementNode } from '../schema/element-classes'
-import type { ElementLike, ElementTypeNode } from '../schema/nodes/element'
+import { ELEMENT_BASE_KINDS } from '../schema/element-base-kinds'
+import { isElementIn } from '../schema/element-classes'
+import type { ElementLike, ElementTypeNode, StructuralNode } from '../schema/nodes/element'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 
 export function add<K, V>(index: Map<K, Set<V>>, key: K, value: V): void {
@@ -60,6 +61,7 @@ export class DocumentIndexes {
   constructor(
     private readonly nodes: Map<AnyNodeId, AnyNode>,
     private readonly children?: (id: AnyNodeId) => readonly AnyNodeId[],
+    private readonly kinds = ELEMENT_BASE_KINDS,
   ) {}
 
   private get(id: AnyNodeId): AnyNode | undefined {
@@ -71,11 +73,11 @@ export class DocumentIndexes {
 
   node(before: AnyNode | undefined, after: AnyNode | undefined): void {
     this.intent.node(before, after)
-    if (isElementNode(before)) {
+    if (isElementIn(before, this.kinds)) {
       this.elementCount--
       this.elementReferences(before, remove)
     } else if (before?.type === 'element-type') this.typeReferences(before, remove)
-    if (isElementNode(after)) {
+    if (isElementIn(after, this.kinds)) {
       this.elementCount++
       this.elementReferences(after, add)
     } else if (after?.type === 'element-type') this.typeReferences(after, add)
@@ -90,7 +92,7 @@ export class DocumentIndexes {
     if (!before || !after || before.parentId !== after.parentId || before.type !== after.type)
       this.dirtyLevels.add((after ?? before)!.id)
   }
-  private elementReferences(node: ElementLike, update: typeof add): void {
+  private elementReferences(node: ElementLike | StructuralNode, update: typeof add): void {
     this.elementReferenceWrites++
     const reference = (index: Map<AnyNodeId, Set<AnyNodeId>>, id: unknown) => {
       if (typeof id === 'string' && id !== 'ground') update(index, id as AnyNodeId, node.id)
@@ -126,6 +128,7 @@ export class DocumentIndexes {
       const seen = new Set<AnyNodeId>()
       let level: AnyNodeId | null = null
       while (current && !seen.has(current.id)) {
+        yield
         if (current.type === 'level') {
           level = current.id
           break

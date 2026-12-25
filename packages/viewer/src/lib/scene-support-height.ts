@@ -4,6 +4,7 @@ import {
   findLevelAncestorId,
   levelBaseElevationAt,
   nodeRegistry,
+  queryNodes,
 } from '@pascal-app/core'
 import { createNodeTopSurfaceHeightSampler } from './node-top-surface-height'
 
@@ -13,16 +14,19 @@ export function createSceneSupportHeightSampler(
   levelId: AnyNodeId,
   selectedHostId?: AnyNodeId,
 ): (x: number, z: number) => number {
-  const supports = Object.values(nodes)
+  const kinds = []
+  for (const [kind, def] of nodeRegistry.kindEntries())
+    if (def.capabilities.surfaces?.top) kinds.push(kind)
+  const supports = queryNodes(nodes, { type: kinds })
     .filter(
       (node) =>
         node.visible !== false &&
         (!selectedHostId || node.id === selectedHostId) &&
         findLevelAncestorId(node.id as AnyNodeId, nodes) === levelId &&
-        !!nodeRegistry.get(node.type)?.capabilities.surfaces?.top,
+        !!nodeRegistry.forNode(node)?.capabilities.surfaces?.top,
     )
     .map((node) => {
-      const top = nodeRegistry.get(node.type)?.capabilities.surfaces?.top
+      const top = nodeRegistry.forNode(node)?.capabilities.surfaces?.top
       const resolveSupportHeight = top?.supportHeight
       return {
         node,

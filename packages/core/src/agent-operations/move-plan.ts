@@ -24,6 +24,12 @@ import {
   type WallNode,
   type WindowNode,
 } from '../schema'
+import {
+  hasNativeTrait,
+  isNativeDoor,
+  isNativeWall,
+  isNativeWindow,
+} from '../schema/element-base-kinds'
 import { isDerivedNode } from '../store/derived-node-guard'
 import { isCurvedWall } from '../systems/wall/wall-curve'
 import { getWallLocalFaceZ } from '../systems/wall/wall-frame'
@@ -101,14 +107,11 @@ export function moveHostClass(nodes: SceneNodes, node: AnyNode): MoveHostClass {
       { id: node.id, type: node.type },
     )
   const parent = parentOf(nodes, node)
-  if (
-    parent?.type === 'wall' &&
-    (node.type === 'door' || node.type === 'window' || node.type === 'item')
-  )
+  if (isNativeWall(parent) && (isNativeDoor(node) || isNativeWindow(node) || node.type === 'item'))
     return 'wall'
   if (parent?.type === 'ceiling' && node.type === 'item') return 'ceiling'
   if (
-    (node.type === 'door' || node.type === 'window') &&
+    (isNativeDoor(node) || isNativeWindow(node)) &&
     ((node as DoorNode).roofSegmentId || parent?.type === 'roof-segment')
   )
     refuse(
@@ -117,9 +120,14 @@ export function moveHostClass(nodes: SceneNodes, node: AnyNode): MoveHostClass {
       { id: node.id, type: node.type },
     )
   if (parent?.type === 'roof-segment') return 'roof'
-  if (node.type === 'wall' && parent?.type === 'level') return 'level'
+  if (isNativeWall(node) && parent?.type === 'level') return 'level'
   if (node.type === 'tree' && parent?.type === 'site') return 'free'
-  if (parent?.type === 'level' && FREE_ON_LEVEL.has(node.type) && positionOf(node)) return 'free'
+  if (
+    parent?.type === 'level' &&
+    (FREE_ON_LEVEL.has(node.type) || hasNativeTrait(node, 'wallCut')) &&
+    positionOf(node)
+  )
+    return 'free'
   if (parent?.type === 'item')
     refuse(
       'move_not_supported',
@@ -262,12 +270,11 @@ function planOpeningMove(
   target: MoveTarget,
   checkOverlap: boolean,
 ): MovePlan {
-  if (node.type === 'door' && target.y !== undefined) refuseStrayY(target, node)
+  if (isNativeDoor(node) && target.y !== undefined) refuseStrayY(target, node)
   // A door's cutout is wider and taller than its leaf once it has sidelights or a transom.
-  const cutout =
-    node.type === 'door'
-      ? getDoorOpeningSize(node)
-      : { width: node.width, height: node.height, leafOffsetX: 0, headHeight: 0 }
+  const cutout = isNativeDoor(node)
+    ? getDoorOpeningSize(node)
+    : { width: node.width, height: node.height, leafOffsetX: 0, headHeight: 0 }
   // …and it reaches higher when parts on the wall face (leaves lapping the head, their rail, an
   // operator box) stand over it.
   const headroom = wallOpeningOf(node.type)?.headroom?.(node) ?? cutout.height
@@ -294,25 +301,23 @@ function planOpeningMove(
       )
   }
   const rawX = desiredLocalX(wall, node, target)
-  const rawY =
-    node.type === 'door'
-      ? node.height / 2
-      : target.y === undefined
-        ? node.position[1]
-        : target.y + node.height / 2
+  const rawY = isNativeDoor(node)
+    ? node.height / 2
+    : target.y === undefined
+      ? node.position[1]
+      : target.y + node.height / 2
   // Keep the transom so clampDoorToWall slides the full opening instead of shrinking it.
-  const doorClamp =
-    node.type === 'door'
-      ? clampDoorToWall(
-          wall,
-          rawX,
-          node.width,
-          node.height,
-          node,
-          nodes as Record<AnyNodeId, AnyNode>,
-          true,
-        )
-      : null
+  const doorClamp = isNativeDoor(node)
+    ? clampDoorToWall(
+        wall,
+        rawX,
+        node.width,
+        node.height,
+        node,
+        nodes as Record<AnyNodeId, AnyNode>,
+        true,
+      )
+    : null
   const { clampedX, clampedY, fits } = doorClamp
     ? doorClamp
     : clampWindowToWall(
@@ -327,7 +332,7 @@ function planOpeningMove(
   if (!fits && wallTopSlopes(wall, nodes as Record<AnyNodeId, AnyNode>))
     refuseOpeningAboveSlope(wall, nodes, node.type, cutout.width, headroom)
   // Checked where the clamp put the door: under a sloped top it may have slid to the high end.
-  if (node.type === 'door') {
+  if (isNativeDoor(node)) {
     const top = wallEnvelopeUnderTop(
       wall,
       nodes as Record<AnyNodeId, AnyNode>,
@@ -422,7 +427,7 @@ function planWallHostedMove(
       { id: node.id },
     )
   const wall = parentOf(nodes, node)
-  if (wall?.type !== 'wall')
+  if (!isNativeWall(wall))
     refuse('move_host_missing', `${node.type} ${node.id} has no host wall.`, { id: node.id })
   if (isCurvedWall(wall))
     refuse(

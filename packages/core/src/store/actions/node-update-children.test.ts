@@ -9,6 +9,7 @@ import {
 } from '../../schema/compiled-node-parsers'
 import { ItemNode } from '../../schema/nodes/item'
 import { SlabNode } from '../../schema/nodes/slab'
+import { ZoneNode } from '../../schema/nodes/zone'
 import type { AnyNode } from '../../schema/types'
 import useScene from '../use-scene'
 
@@ -115,10 +116,10 @@ test('explicit children clearing still uses the schema', () => {
 })
 
 test('an explicit children removal on a schema without children does not restore the old array', () => {
-  const slab = { ...SlabNode.parse({ polygon: [] }), children: [child.id] }
-  seed(slab)
-  useScene.getState().updateNode(slab.id, { children: undefined })
-  expect(children(slab)).toBeUndefined()
+  const zone = { ...ZoneNode.parse({ name: 'Zone', polygon: [] }), children: [child.id] }
+  seed(zone)
+  useScene.getState().updateNode(zone.id, { children: undefined })
+  expect(children(zone)).toBeUndefined()
 })
 
 test('strict plugin updates preserve children while still rejecting invalid own fields', () => {

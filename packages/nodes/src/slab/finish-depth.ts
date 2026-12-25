@@ -1,4 +1,10 @@
-import { area, intersection, isFloorPlate, type SlabNode } from '@pascal-app/core'
+import {
+  area,
+  coveredByLaterSlabs,
+  intersection,
+  isFloorPlate,
+  type SlabNode,
+} from '@pascal-app/core'
 
 function footprint(n: SlabNode) {
   const shape = { outer: n.polygon, holes: n.holes ?? [] }
@@ -53,4 +59,33 @@ export function slabFinishVariant(node: SlabNode, siblings: readonly SlabNode[])
     overPlate = true
   }
   return overPlate ? 'surface-finish' : undefined
+}
+
+/**
+ * What later slabs hide of a slab's top, where the order they were drawn in has to tell. A painted
+ * inlay is drawn in front of what surrounds it: it stays on a later surround, and a later inlay
+ * leaves the slab under it whole, as when that one is shown alone. Inlays on one another are all as
+ * far in front, so there the order tells again.
+ */
+export function laterSlabCover(
+  node: SlabNode,
+  slabs: readonly SlabNode[],
+  topOf: (slab: SlabNode) => number,
+) {
+  const cover = coveredByLaterSlabs(node, slabs, topOf)
+  if (!cover.length) return cover
+  const inlay = slabFinishVariant(node, slabs) === 'surface-inlay' ? bounds(node) : undefined
+  return coveredByLaterSlabs(
+    node,
+    slabs.filter((other) => {
+      if (other.id === node.id) return true
+      if (!inlay) return !slabFinishVariant(other, [node])
+      const around = bounds(other)
+      return (
+        around.size <= inlay.size ||
+        area(intersection(inlay.shape, around.shape)) < inlay.size - 1e-6
+      )
+    }),
+    topOf,
+  )
 }

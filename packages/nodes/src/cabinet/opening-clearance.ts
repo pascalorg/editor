@@ -5,6 +5,7 @@ import {
   floorPlacedCollides,
   getFloorPlacedFootprints,
   getWallBodyLine,
+  isNativeWall,
   nodeRegistry,
   resolveLevelId,
 } from '@pascal-app/core'
@@ -112,10 +113,10 @@ export function cabinetOpeningObstacles(
   const cache = new Map<string, Frame>()
   const obstacles: ClearanceObstacle[] = []
   for (const candidate of Object.values(scene)) {
-    const straightWall = candidate.type === 'wall' && !candidate.curveOffset
+    const straightWall = isNativeWall(candidate) && !candidate.curveOffset
     const capability = straightWall
       ? undefined
-      : nodeRegistry.get(candidate.type)?.capabilities?.floorPlaced
+      : nodeRegistry.forNode(candidate)?.capabilities?.floorPlaced
     if (
       !straightWall &&
       !(
@@ -137,7 +138,7 @@ export function cabinetOpeningObstacles(
       current = current.parentId ? scene[current.parentId as AnyNodeId] : undefined
     }
     if (hidden || resolveLevelId(candidate, scene) !== levelId) continue
-    if (candidate.type === 'wall') {
+    if (isNativeWall(candidate)) {
       const body = getWallBodyLine({ ...candidate, thickness: candidate.thickness ?? 0.2 })
       const dx = body.end.x - body.start.x,
         dz = body.end.y - body.start.y

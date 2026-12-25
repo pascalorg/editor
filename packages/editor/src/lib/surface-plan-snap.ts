@@ -6,14 +6,15 @@ import {
   getWallCurveFrameAt,
   getWallCurveLength,
   isCurvedWall,
+  isNativeWall,
   resolveLevelId,
+  TUNING,
   useScene,
   type WallNode,
 } from '@pascal-app/core'
 import {
   getSegmentGridStep,
   snapWallDraftPointDetailed,
-  WALL_CONNECT_SNAP_RADIUS,
   type WallDraftSnapKind,
   type WallPlanPoint,
   type WallSnapRadii,
@@ -24,13 +25,6 @@ import useWallSnapIndicator from '../store/use-wall-snap-indicator'
 import { resolveAlignmentForFloorplanView } from './world-grid-snap'
 
 const SURFACE_SNAP_MOVING_ID = '__surface_snap__'
-export const SURFACE_ALIGNMENT_THRESHOLD_M = 0.08
-const SURFACE_WALL_SNAP_RADII = {
-  endpoint: 0.38,
-  midpoint: 0.28,
-  intersection: 0.28,
-  wall: 0.18,
-} satisfies WallSnapRadii
 const WALL_SOURCE_MATCH_EPSILON = 0.035
 
 export type SurfacePlanSnapInput = {
@@ -63,7 +57,7 @@ export function getLevelWalls(
   walls?: readonly WallNode[],
 ): WallNode[] {
   const source =
-    walls ?? Object.values(nodes).filter((node): node is WallNode => node.type === 'wall')
+    walls ?? Object.values(nodes).filter((node): node is WallNode => isNativeWall(node))
   if (!levelId) return source.filter((wall) => wall.visible !== false)
 
   return source.filter(
@@ -181,7 +175,7 @@ export function resolveSurfacePlanPointSnap(input: SurfacePlanSnapInput): Surfac
     walls,
     step: input.step ?? getSegmentGridStep(),
     magnetic,
-    snapRadii: input.snapRadii ?? SURFACE_WALL_SNAP_RADII,
+    snapRadii: input.snapRadii ?? TUNING.wall.outline,
     gridSnap: fallbackPoint ? () => fallbackPoint : undefined,
   })
 
@@ -227,7 +221,7 @@ export function resolveSurfacePlanPointSnap(input: SurfacePlanSnapInput): Surfac
     ? allCandidates
     : allCandidates.filter(
         (candidate) =>
-          distanceSquared(basePoint, [candidate.x, candidate.z]) <= WALL_CONNECT_SNAP_RADIUS ** 2,
+          distanceSquared(basePoint, [candidate.x, candidate.z]) <= TUNING.wall.touch ** 2,
       )
 
   if (candidates.length === 0) {
@@ -238,7 +232,7 @@ export function resolveSurfacePlanPointSnap(input: SurfacePlanSnapInput): Surfac
   const alignment = resolveAlignmentForFloorplanView({
     moving: [{ nodeId: movingId, kind: 'corner', x: basePoint[0], z: basePoint[1] }],
     candidates,
-    threshold: input.threshold ?? SURFACE_ALIGNMENT_THRESHOLD_M,
+    threshold: input.threshold ?? TUNING.line.align,
   })
 
   useAlignmentGuides.getState().set(alignment.guides)

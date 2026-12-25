@@ -1,7 +1,10 @@
 import { expect, test } from 'bun:test'
+import { builtinPlugin } from '../index'
 import {
+  collectHandleKinds,
   computeUniformity,
   countCustomRows,
+  countInspectorCards,
   countKindSwitches,
   GATED_LISTS,
   GATED_MAPS,
@@ -14,6 +17,10 @@ const GUIDANCE: Record<keyof UniformityCounts, string> = {
     'Place new kinds through the shared tool family instead of shipping a kind-owned `tool`.',
   customInspector:
     'Declare parameters for the generated inspector; a special need is one custom row, not a `customPanel`.',
+  inspectorCards:
+    'Give the generated inspector the fields it lacks; another card, in the kind or in the editor, is a counted exception.',
+  trailingSection: 'Use generated fields and actions for inspector sections.',
+  inputSitesByFile: 'Use the shared tool family and handles for raw input.',
   handleKinds: 'Use point, extent, angle or action.',
   ownInputHandling:
     'Route pointer and keyboard input through the shared tool family and handles instead of subscribing to raw events in the kind folder.',
@@ -28,19 +35,28 @@ const GUIDANCE: Record<keyof UniformityCounts, string> = {
 const LOWER_BASELINE =
   'run `bun run uniformity --write` in packages/nodes to drop the gone entries from uniformity-baseline.json, and commit it'
 
+test('built-ins leave inspector contributions on their counted node definitions', () => {
+  expect(builtinPlugin.inspectorExtensions ?? []).toEqual([])
+})
+
+test('handle kinds are read from the union, however it is laid out', () => {
+  const members = `type A = { kind: 'a' }
+    type B<N> = { value: N } & { kind: 'b' }`
+  for (const union of ['A | B<N>', '\n  | A\n  | B<N>', '\n  A | B<N>'])
+    expect(
+      collectHandleKinds(`${members}\nexport type HandleDescriptor<N = any> = ${union}`),
+    ).toEqual(['a', 'b'])
+})
+
 test('uniformity counts only go down', async () => {
   const current = await computeUniformity()
   const baseline = readBaseline()
   const problems: string[] = []
 
   expect(current.handleKinds).toEqual(['action', 'angle', 'extent', 'point'])
-  // The historical baseline is lowered by deletion only; its retained labels
-  // represent the four budgets, while the contract above pins their new names.
-  expect(current.handleKinds.length).toBe(baseline.handleKinds.length)
   expect(current.numericInputMechanisms).toEqual(['SliderControl'])
   expect(current.bespokeNumericInputFiles).toEqual([])
   for (const key of GATED_LISTS) {
-    if (key === 'handleKinds') continue
     const allowed = new Set(baseline[key])
     const now = new Set(current[key])
     const added = current[key].filter((entry) => !allowed.has(entry))
@@ -76,6 +92,30 @@ test('uniformity counts only go down', async () => {
   expect(problems, problems.join('\n')).toEqual([])
 }, 30_000)
 
+test('countKindSwitches follows imported guards and callbacks across framework files', () => {
+  const kinds = new Set(['slab', 'wall', 'element', 'door'])
+  const declarations = [
+    "export const loadBearing = nativeGuard<WallNode>('wall')",
+    "export function panel(n: AnyNode): n is DoorNode { return n.type === 'door' }",
+    "export const floor = (n:AnyNode) => n?.type === 'slab'",
+    "export const byKind = { swinging(n: AnyNode) {return n.type === 'door'} }",
+    "export function isElementNode(n: AnyNode) {return n.type === 'element'}",
+  ]
+  const count = (text: string) => countKindSwitches(text, 'consumer.tsx', kinds, declarations)
+  expect(count("byKind['swinging'](n)")).toBe(1)
+  expect(count("import {panel as accepts} from './guards'; accepts(n); nodes.some(accepts)")).toBe(
+    2,
+  )
+  expect(
+    count('impl.loadBearing(n); nodes.filter(floor); const guard=isNativeWall; guard(n)'),
+  ).toBe(3)
+  expect(
+    count(
+      "isElementNode(n); isNativeConstruction(n); hasNativeTrait(n,'joins'); provides(n, 'wall')",
+    ),
+  ).toBe(0)
+})
+
 test('countKindSwitches normalizes operand order and bracket access and ignores comments and strings', () => {
   const kinds = new Set(['wall', 'slab', 'roof', 'shelf'])
   const count = (src: string, file = 'sample.tsx') => countKindSwitches(src, file, kinds)
@@ -108,4 +148,29 @@ test('custom rows in dynamic target groups cannot escape the count', () => {
     countCustomRows({ groups: base, target: { groups: () => [{ fields: [{ kind: 'custom' }] }] } }),
   ).toBe(2)
   expect(countCustomRows({ groups: base, target: { groups: base } })).toBe(2)
+  const commit = (_node: unknown, _patch: unknown, context: { setView?: (view: object) => void }) =>
+    context.setView?.({})
+  expect(countCustomRows({ groups: [], target: { groups: [], commit } })).toBe(1)
 })
+
+test('an inspector card is counted wherever it is drawn and whatever it is called', async () => {
+  const card = (tag: string, specifier: string) =>
+    `import { ${specifier} } from './panel-wrapper'\nexport const P = () => <${tag} title="x" />`
+  expect(countInspectorCards(card('PanelWrapper', 'PanelWrapper'))).toBe(1)
+  expect(countInspectorCards(card('Card', 'PanelWrapper as Card'))).toBe(1)
+  expect(countInspectorCards('// <PanelWrapper> draws every card')).toBe(0)
+  for (const drawn of [
+    "import * as panels from './panel-wrapper'\nexport const P = () => <panels.PanelWrapper />",
+    "import { PanelWrapper } from './panel-wrapper'\nconst Card = PanelWrapper\nexport const P = () => <Card />",
+    "import { PanelWrapper as W } from './panel-wrapper'\nexport const P = () => createElement(W, {})",
+  ])
+    expect(countInspectorCards(drawn), drawn).toBe(1)
+
+  // The base plate's card replaces the slab's generated inspector without a `customPanel`.
+  const current = await computeUniformity()
+  expect(current.customInspector).not.toContain('slab')
+  expect(current.inspectorCards).toHaveProperty(
+    ['editor/src/components/ui/panels/floor-foundation-panel.tsx'],
+    1,
+  )
+}, 30_000)

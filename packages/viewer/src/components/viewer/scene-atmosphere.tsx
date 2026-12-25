@@ -86,6 +86,17 @@ function applyActiveOwner(scene: Scene, registry: SceneAtmosphereRegistry): void
   registry.store.setState({ source: null })
 }
 
+/**
+ * Sets how strong the scene's own environment light is, and returns what it was. While an
+ * atmosphere owns the scene the value waits for the atmosphere to leave.
+ */
+export function setOwnEnvironmentIntensity(scene: Scene, intensity: number): number {
+  const target = registryFor(scene).base ?? scene
+  const previous = target.environmentIntensity
+  target.environmentIntensity = intensity
+  return previous
+}
+
 /** Returns the atmosphere currently owning this React Three Fiber scene. */
 export function useSceneAtmosphere(): SceneAtmosphereSource | null {
   const scene = useThree((state) => state.scene)

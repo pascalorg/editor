@@ -1,14 +1,19 @@
+import { finishSteps } from '../ingress/steps'
 import { comparePlateComponents, floorPlateId } from '../lib/floor-plate-id'
 import { remapPorchOwner } from '../lib/porch-framing-sync'
-import type { SceneNodes } from '../lib/structure-kernel'
+import type { NodePatch, SceneNodes } from '../lib/structure-kernel'
 import {
-  reconcileSceneStructure,
+  reconcileSceneStructureSteps,
   type SceneStructureInput,
   type SceneStructureResult,
   type StructureIdFactory,
 } from '../lib/structure-reconcile'
 import { zoneColorForSeed } from '../lib/zone-colors'
+import { isImmutableNodeRecord } from '../runtime/node-queries'
+import { changedNodeKeys, hasImmutableNodeBase } from '../runtime/record-edits'
 import type { AnyNode, SlabNode } from '../schema'
+import { isNativeSlab } from '../schema/element-base-kinds'
+import { areSemanticValuesEqual } from './semantic-equal'
 
 export function createStructureIdFactory(nodes: Record<string, unknown>) {
   const minted = new Set<string>()
@@ -29,12 +34,11 @@ export function createStructureIdFactory(nodes: Record<string, unknown>) {
 
 function boundaries(node: AnyNode, nodes: SceneNodes): string[] {
   if (node.type === 'zone') return [...node.boundaryWallIds, ...node.boundarySeparatorIds]
-  const zoneIds =
-    node.type === 'slab'
-      ? (node.zoneIds ?? [])
-      : node.type === 'ceiling' && node.zoneId
-        ? [node.zoneId]
-        : []
+  const zoneIds = isNativeSlab(node)
+    ? (node.zoneIds ?? [])
+    : node.type === 'ceiling' && node.zoneId
+      ? [node.zoneId]
+      : []
   return [
     ...new Set(
       zoneIds.flatMap((id) => (nodes[id]?.type === 'zone' ? boundaries(nodes[id]!, nodes) : [])),
@@ -45,10 +49,26 @@ function boundaries(node: AnyNode, nodes: SceneNodes): string[] {
 function remapReferences<T extends object>(value: T, ids: Map<string, string>): T {
   const fields = value as Record<string, unknown>
   const changes: Record<string, unknown> = {}
-  for (const key of ['id', 'parentId', 'zoneId', 'supportSlabId', 'deckSlabId', 'survivorId']) {
+  for (const key of [
+    'id',
+    'parentId',
+    'zoneId',
+    'supportSlabId',
+    'deckSlabId',
+    'surfaceId',
+    'survivorId',
+  ]) {
     const id = fields[key]
     if (typeof id === 'string' && ids.has(id)) changes[key] = ids.get(id)
   }
+  // A materialized support and its authored reference must move together
+  // when the kernel's provisional plate receives its final identity.
+  const support = fields.supportedBy as { nodeId?: string } | undefined
+  if (support?.nodeId && ids.has(support.nodeId))
+    changes.supportedBy = { ...support, nodeId: ids.get(support.nodeId) }
+  const surface = fields.surfaceBinding as { target?: string } | undefined
+  if (surface?.target && ids.has(surface.target))
+    changes.surfaceBinding = { ...surface, target: ids.get(surface.target) }
   // Only newly minted rooms are remapped; pick their colour from the final id before persistence.
   if (fields.type === 'zone' && typeof fields.id === 'string' && ids.has(fields.id))
     changes.color = zoneColorForSeed(ids.get(fields.id)!)
@@ -70,10 +90,105 @@ function remapReferences<T extends object>(value: T, ids: Map<string, string>): 
 export function reconcileStructureWithStableIds(
   input: Omit<SceneStructureInput, 'mintId'>,
 ): SceneStructureResult {
+  return finishSteps(reconcileStructureWithStableIdSteps(input))
+}
+export function* reconcileStructureWithStableIdSteps(
+  input: Omit<SceneStructureInput, 'mintId'>,
+): Generator<void, SceneStructureResult> {
+  const { result, ids } = yield* planStableStructure(input)
+  // Keyed plates already have their final ids. A graph with new records
+  // still needs a fresh materialized dictionary and support indexes.
+  if (!result.patches.some((patch) => patch.op === 'create')) return result
+  return {
+    ...result,
+    nodes: Object.fromEntries(
+      Object.entries(result.nodes).map(([id, node]) => [
+        ids.get(id) ?? id,
+        remapReferences(node, ids),
+      ]),
+    ),
+    patches: stablePatches(result, ids),
+    events: result.events.map((event) => remapReferences(event, ids)),
+  }
+}
+
+type StructureWrites = { patches: NodePatch[]; levelMetrics: SceneStructureResult['levelMetrics'] }
+
+/**
+ * The last structure worked out. An edit is planned to be shown and asked about before it is
+ * written, and its commit asks for the very same: it is worked out once. It is known by a copy of
+ * what the edit makes, whose lists its caller can go on writing into, and handed out as a copy: the
+ * kernel keeps the outlines of the rooms and floors that are in it.
+ */
+let planned: {
+  previousNodes: SceneNodes
+  levelIds: string[]
+  /** What the edit made of each node it changed. */
+  changed: ReadonlyMap<string, AnyNode | undefined>
+  writes: StructureWrites
+} | null = null
+
+/** Store writers need the same generated identities as a detached graph,
+ * without enumerating every unrelated record to return a materialized map. */
+export function planStableStructureWrites(
+  input: Omit<SceneStructureInput, 'mintId'>,
+): StructureWrites {
+  const { nodes, previousNodes } = input
+  const levelIds = input.levelIds && [...new Set(input.levelIds)]
+  // Only of a scene nobody can write into is it known later what was planned.
+  const changed =
+    previousNodes && levelIds && isImmutableNodeRecord(previousNodes) && hasImmutableNodeBase(nodes)
+      ? new Map([...changedNodeKeys(previousNodes, nodes)].map((id) => [id, nodes[id]]))
+      : null
+  if (planned && changed && isPlanned(planned, previousNodes!, levelIds!, changed))
+    return structuredClone(planned.writes)
+  const { result, ids } = finishSteps(planStableStructure(input))
+  const writes = { patches: stablePatches(result, ids), levelMetrics: result.levelMetrics }
+  planned = changed && {
+    previousNodes: previousNodes!,
+    levelIds: levelIds!,
+    changed: structuredClone(changed),
+    writes,
+  }
+  return structuredClone(writes)
+}
+
+/** Whether the last structure was planned from the same scene, for the same storeys and edit. */
+function isPlanned(
+  last: NonNullable<typeof planned>,
+  previousNodes: SceneNodes,
+  levelIds: string[],
+  changed: ReadonlyMap<string, AnyNode | undefined>,
+) {
+  if (levelIds.length !== last.levelIds.length) return false
+  if (!levelIds.every((id) => last.levelIds.includes(id))) return false
+  for (const id of changedNodeKeys(last.previousNodes, previousNodes))
+    if (!areSemanticValuesEqual(last.previousNodes[id], previousNodes[id])) return false
+  const after = (of: typeof changed, id: string) => (of.has(id) ? of.get(id) : previousNodes[id])
+  for (const id of new Set([...last.changed.keys(), ...changed.keys()]))
+    if (!areSemanticValuesEqual(after(last.changed, id), after(changed, id))) return false
+  return true
+}
+
+function stablePatches(result: SceneStructureResult, ids: Map<string, string>) {
+  if (!ids.size) return result.patches
+  return result.patches.map((patch) =>
+    patch.op === 'create'
+      ? { ...patch, node: remapReferences(patch.node, ids) }
+      : patch.op === 'update'
+        ? { ...patch, data: remapReferences(patch.data, ids) }
+        : patch,
+  )
+}
+
+function* planStableStructure(input: Omit<SceneStructureInput, 'mintId'>) {
   const provisional = createStructureIdFactory(input.nodes)
-  const result = reconcileSceneStructure({ ...input, mintId: (kind) => provisional(kind, []) })
+  const result = yield* reconcileSceneStructureSteps({
+    ...input,
+    mintId: (kind) => provisional(kind, []),
+  })
   const created = result.patches.flatMap((patch) => (patch.op === 'create' ? [patch.node] : []))
-  if (!created.length) return result
+  if (!created.length) return { result, ids: new Map<string, string>() }
   // The kernel's mint callback receives only a kind. Resolve the owning room
   // boundaries from its completed plan, without deriving construction a second time.
   const mint = createStructureIdFactory(input.nodes)
@@ -85,19 +200,15 @@ export function reconcileStructureWithStableIds(
       right = key(b)
     return left < right ? -1 : left > right ? 1 : 0
   })) {
-    if (
-      node.type === 'zone' ||
-      (node.type === 'slab' && !node.plateRole) ||
-      node.type === 'ceiling'
-    )
+    if (node.type === 'zone' || (isNativeSlab(node) && !node.plateRole) || node.type === 'ceiling')
       ids.set(node.id, mint(node.type, boundaries(node, result.nodes)))
   }
   const components = new Map<string, number>()
-  const occupied = new Set([...Object.keys(input.nodes), ...ids.values()])
+  const occupied = new Set(ids.values())
   const plates = created
     .filter(
       (node): node is SlabNode =>
-        node.type === 'slab' &&
+        isNativeSlab(node) &&
         !!node.plateRole &&
         !(
           node.plateRole === 'base' &&
@@ -114,6 +225,7 @@ export function reconcileStructureWithStableIds(
       ),
     )
   for (const plate of plates) {
+    yield
     const zoneIds = (plate.zoneIds ?? []).map((id) => ids.get(id) ?? id).sort()
     const key = JSON.stringify([
       plate.parentId,
@@ -124,25 +236,10 @@ export function reconcileStructureWithStableIds(
     let id: string
     do {
       id = floorPlateId(plate.parentId!, plate.plateRole!, zoneIds, component++)
-    } while (occupied.has(id))
+    } while (occupied.has(id) || Object.hasOwn(input.nodes, id))
     occupied.add(id)
     components.set(key, component)
     ids.set(plate.id, id)
   }
-  return {
-    nodes: Object.fromEntries(
-      Object.entries(result.nodes).map(([id, node]) => [
-        ids.get(id) ?? id,
-        remapReferences(node, ids),
-      ]),
-    ),
-    patches: result.patches.map((patch) =>
-      patch.op === 'create'
-        ? { ...patch, node: remapReferences(patch.node, ids) }
-        : patch.op === 'update'
-          ? { ...patch, data: remapReferences(patch.data, ids) }
-          : patch,
-    ),
-    events: result.events.map((event) => remapReferences(event, ids)),
-  }
+  return { result, ids }
 }

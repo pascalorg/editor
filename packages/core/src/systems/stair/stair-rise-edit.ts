@@ -1,4 +1,5 @@
 import type { AnyNode, AnyNodeId, StairNode, StairSegmentNode } from '../../schema'
+import { isNativeStair } from '../../schema/element-base-kinds'
 
 type StairUpdate = { id: AnyNodeId; data: Partial<AnyNode> }
 
@@ -46,7 +47,7 @@ export function planStairFlightHeightEdit(
     throw new RangeError('Flight height must be positive')
   const updates: StairUpdate[] = [{ id: segment.id, data: { height } }]
   const stair = nodes[segment.parentId ?? '']
-  if (stair?.type !== 'stair' || stair.stairType !== 'straight') return updates
+  if (!isNativeStair(stair) || stair.stairType !== 'straight') return updates
   const totalRise = stair.children.reduce((sum, id) => {
     const child = nodes[id]
     return child?.type === 'stair-segment' ? sum + (id === segment.id ? height : child.height) : sum

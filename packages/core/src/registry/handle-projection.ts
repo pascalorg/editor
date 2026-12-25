@@ -10,7 +10,7 @@ import type { SceneApi } from './types'
 
 export type PlanHandleProjection = {
   position: readonly [number, number]
-  /** A scalar's direction in plan. Point/action/angle handles have no linear axis. */
+  /** The direction in plan of an extent, a point that moves along one line, or an action's arrow. */
   axis: readonly [number, number] | null
   enabled: boolean
 }
@@ -27,29 +27,32 @@ export function projectHandleToPlan<N>(
     descriptor.planProjection !== 'omit' &&
     (!('visible' in descriptor) || descriptor.visible?.(node, scene) !== false)
   let axis: readonly [number, number] | null = null
-  if (descriptor.kind === 'extent') {
+  const along = descriptor.kind === 'point' && descriptor.axis && !descriptor.mover
+  // An action's arrow lies along its local +X; upright, it has no direction to show in plan.
+  const arrow =
+    descriptor.kind === 'action' && (descriptor.shape ?? 'arrow') === 'arrow' && !descriptor.plane
+  if (descriptor.kind === 'extent' || along || arrow) {
+    const dragAxis = descriptor.kind === 'extent' ? descriptor.dragAxis?.(node, scene) : undefined
     const local =
-      descriptor.dragAxis?.(node, scene) ??
-      (descriptor.axis === 'x' ? [1, 0, 0] : descriptor.axis === 'y' ? [0, 1, 0] : [0, 0, 1])
-    const rotated = descriptor.dragAxis
+      dragAxis ??
+      (descriptor.kind === 'action' || descriptor.axis === 'x'
+        ? [1, 0, 0]
+        : descriptor.axis === 'y'
+          ? [0, 1, 0]
+          : [0, 0, 1])
+    const { placement } = descriptor
+    const turn = 'rotation' in placement ? placement.rotation?.(node, scene) : undefined
+    const rotated = dragAxis
       ? ([...local] as [number, number, number])
       : direction(
-          frame(
-            [0, 0, 0],
-            [
-              ...(descriptor.placement.rotation?.(node, scene) ?? [
-                0,
-                descriptor.placement.rotationY?.(node, scene) ?? 0,
-                0,
-              ]),
-            ],
-          ),
+          frame([0, 0, 0], turn ? [...turn] : [0, placement.rotationY?.(node, scene) ?? 0, 0]),
           [...local] as [number, number, number],
         )
     const projected = direction(placementFrame, rotated)
     const length = Math.hypot(projected[0], projected[2])
     // `faceNormal` only stands the blade up; the axis itself still projects.
-    enabled &&= length > 1e-8 && descriptor.shape !== 'radius'
+    enabled &&=
+      arrow || (length > 1e-8 && !('shape' in descriptor && descriptor.shape === 'radius'))
     axis = length > 1e-8 ? [projected[0] / length, projected[2] / length] : null
   } else if (
     (descriptor.kind === 'angle' && descriptor.rotationPlane === 'node-normal') ||

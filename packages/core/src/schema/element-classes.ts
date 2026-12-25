@@ -1,19 +1,28 @@
 import { z } from 'zod'
 import {
+  ELEMENT_BASE_KINDS,
+  type ElementBaseKinds,
+  elementBaseKind,
+  nativeKindFor,
+} from './element-base-kinds'
+import {
   ELEMENT_CLASS_NAMES,
   type ElementClassName,
   FREE_ELEMENT_CLASS_SET,
   FREE_ELEMENT_CLASSES,
   type FreeElementClass,
   HELD_OR_PROXY_CLASSES,
+  isElementIn,
 } from './element-class-names'
-import type { ElementLike, ElementTypeNode } from './nodes/element'
+import type { ElementTypeNode } from './nodes/element'
 
 export {
   FREE_ELEMENT_CLASSES,
   type FreeElementClass,
   HELD_ELEMENT_CLASSES,
+  isElementIn,
   isElementNode,
+  isGeneralElement,
 } from './element-class-names'
 
 /** Closed IFC4 element vocabulary, including commonly used IFC4.3 additions. */
@@ -197,17 +206,58 @@ export type BimClass = z.infer<typeof BimClass>
 export const HeldOrProxyClass = z.enum(HELD_OR_PROXY_CLASSES)
 export type HeldOrProxyClass = z.infer<typeof HeldOrProxyClass>
 
-export function elementTypeFor(bimClass: BimClass): FreeElementClass | 'element' {
+export function elementTypeFor(bimClass: BimClass): import('./nodes/element').ElementLike['type']
+export function elementTypeFor(
+  bimClass: BimClass,
+  recipeId: string | undefined,
+  kinds: ElementBaseKinds,
+): string
+export function elementTypeFor(
+  bimClass: BimClass,
+  recipeId?: string,
+  kinds = ELEMENT_BASE_KINDS,
+): string {
+  if (recipeId !== undefined) return nativeKindFor(bimClass, recipeId, kinds)
+  if (elementBaseKind(bimClass, kinds)) return bimClass
   return FREE_ELEMENT_CLASS_SET.has(bimClass) ? (bimClass as FreeElementClass) : 'element'
 }
 
-export function bimClassOf(node: ElementLike | ElementTypeNode): BimClass {
+export function bimClassOf(
+  node: { type: string; bimClass?: BimClass },
+  kinds: ElementBaseKinds = ELEMENT_BASE_KINDS,
+): BimClass {
+  const entry = elementBaseKind(node.type, kinds)
+  if (entry) {
+    const variant = entry.classVariant
+    return variant && (node as Record<string, unknown>)[variant.field] === variant.value
+      ? variant.bimClass
+      : entry.bimClass
+  }
   return FREE_ELEMENT_CLASS_SET.has(node.type) ? (node.type as FreeElementClass) : node.bimClass!
+}
+
+const ELEMENT_TYPE_KIND = 'element-type'
+
+/** Stored type definitions and occurrences share the versioned element boundary. */
+export function elementRole(node: { type?: unknown }, kinds = ELEMENT_BASE_KINDS) {
+  if (node.type === ELEMENT_TYPE_KIND) return 'definition'
+  if (isElementIn(node, kinds)) return 'occurrence'
+  return undefined
+}
+
+export function isElementType(
+  node: { type?: unknown } | null | undefined,
+): node is ElementTypeNode {
+  return node?.type === ELEMENT_TYPE_KIND
 }
 
 /** Element roots are independent of plugin registration. */
 export const ELEMENT_ROOT_KINDS: ReadonlySet<string> = new Set([
   'element',
-  'element-type',
+  ELEMENT_TYPE_KIND,
   ...FREE_ELEMENT_CLASSES,
+])
+export const ELEMENT_RELATION_KINDS = new Set([
+  ...ELEMENT_ROOT_KINDS,
+  ...Object.keys(ELEMENT_BASE_KINDS),
 ])

@@ -17,6 +17,7 @@ type SvgLine = {
 
 type FloorplanDraftLayerProps = {
   draftPolygonPoints: string | null
+  /** A draft with no fill to read it by: its weight and dashes are screen pixels. */
   linearDraftSegment: SvgLine | null
   polygonDraftPolygonPoints: string | null
   polygonDraftPolylinePoints: string | null
@@ -65,10 +66,10 @@ export const FloorplanDraftLayer = memo(function FloorplanDraftLayer({
       {linearDraftSegment && (
         <line
           stroke={draftStroke}
-          strokeDasharray="0.2 0.12"
+          strokeDasharray="6 4"
           strokeLinecap="round"
           strokeOpacity={0.95}
-          strokeWidth="0.08"
+          strokeWidth="2"
           vectorEffect="non-scaling-stroke"
           x1={linearDraftSegment.x1}
           x2={linearDraftSegment.x2}

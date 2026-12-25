@@ -1,4 +1,5 @@
 import type { AnyNode, WallNode } from '@pascal-app/core'
+import { isNativeDoor, isNativeWall, isNativeWindow } from '@pascal-app/core'
 import { isPascalAuthored } from './cleanup'
 import { nextId } from './ids'
 
@@ -155,7 +156,7 @@ export function joinWallEnds(
   linings: ReadonlyMap<number, number> = new Map(),
 ): number {
   const segments = Object.values(nodes)
-    .filter((node): node is WallNode => node.type === 'wall')
+    .filter((node): node is WallNode => isNativeWall(node))
     .map(toSegment)
     .filter((segment): segment is Segment => segment !== null)
   const wallByExpressId = new Map<number, string>()
@@ -233,7 +234,7 @@ export function joinWallEnds(
     // Openings are placed by their distance from the wall start.
     for (const childId of wall.children) {
       const child = nodes[childId]
-      if (child?.type !== 'door' && child?.type !== 'window') continue
+      if (!isNativeDoor(child) && !isNativeWindow(child)) continue
       child.position = [child.position[0] + move, child.position[1], child.position[2]]
     }
   }
@@ -312,7 +313,7 @@ function joinInLineEnds(nodes: SceneNodes, original: readonly Segment[]): number
       // Doors and windows keep their place: re-expressed in the turned wall.
       for (const id of wall.children) {
         const child = nodes[id]
-        if (child?.type !== 'door' && child?.type !== 'window') continue
+        if (!isNativeDoor(child) && !isNativeWindow(child)) continue
         const world = before.toWorld(child.position[0], child.position[2])
         const [along, across] = after.toLocal(world)
         child.position = [along, child.position[1], across]
@@ -335,7 +336,7 @@ export function splitCrossingWalls(nodes: SceneNodes): number {
   for (let changed = true; changed; ) {
     changed = false
     const segments = Object.values(nodes)
-      .filter((node): node is WallNode => node.type === 'wall')
+      .filter((node): node is WallNode => isNativeWall(node))
       .map(toSegment)
       .filter((segment): segment is Segment => segment !== null)
     outer: for (const a of segments)
@@ -377,7 +378,7 @@ function splitWallAt(nodes: SceneNodes, segment: Segment, along: number) {
   wall.end = point
   for (const childId of [...wall.children]) {
     const child = nodes[childId]
-    if (child?.type !== 'door' && child?.type !== 'window') continue
+    if (!isNativeDoor(child) && !isNativeWindow(child)) continue
     if (child.position[0] <= along) continue
     child.position = [child.position[0] - along, child.position[1], child.position[2]]
     child.parentId = second.id

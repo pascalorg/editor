@@ -22,6 +22,11 @@ export type CommitMeta = {
  * Fields in removeFields are removed; a value of null remains a value.
  */
 export type DocumentPatch = SceneOperationPatch & {
+  /** A follow-up to the last edit, with no new history step. */
+  automatic?: boolean
+  /** Direct writes, before any settlement. $node denotes creation or deletion. */
+  authored?: ReadonlyMap<string, ReadonlySet<string>>
+  versions?: import('../ingress/normalize-scene').SceneVersionFields
   orderChanges?: readonly {
     parentId: AnyNodeId | null
     id: AnyNodeId
@@ -41,6 +46,8 @@ export type DocumentCommit = CommitMeta & {
   changedIds: ReadonlySet<AnyNodeId>
 }
 export type Preview = {
+  /** Read dependencies beyond the nodes drawn by this gesture. */
+  inputIds?: readonly string[]
   terrain?: Readonly<Record<string, LiveTerrainStroke>>
   remoteTerrain?: Readonly<Record<string, RemoteLiveTerrainStroke>>
   transforms?: Readonly<Record<string, LiveTransform>>
@@ -64,6 +71,7 @@ export interface DocumentReader {
   installedPlugins(): readonly string[]
 }
 export interface DocumentTx extends DocumentReader {
+  readonly elementBaseActive: boolean
   createNode(node: AnyNode, parentId?: AnyNodeId, position?: number): void
   createNodes(ops: { node: AnyNode; parentId?: AnyNodeId; collectionIds?: CollectionId[] }[]): void
   updateNode(id: AnyNodeId, data: Partial<AnyNode>, removeFields?: readonly string[]): void
@@ -87,5 +95,6 @@ export interface DocumentTx extends DocumentReader {
   addSceneMaterial(material: SceneMaterial): void
   updateSceneMaterial(id: SceneMaterialId, data: Partial<Omit<SceneMaterial, 'id'>>): void
   removeSceneMaterial(id: SceneMaterialId): void
+  setVersionFields(fields: import('../ingress/normalize-scene').SceneVersionFields): void
   setInstalledPlugins(ids: string[], options?: { explicit?: boolean }): void
 }

@@ -66,7 +66,7 @@ export function resolveIntentPlanMoveSnap({
   levelId?: string | null
   enabled: boolean
 }): PlanBindingSnapResult | null {
-  if (!nodeRegistry.get(node.type)?.intent?.plan) return null
+  if (!nodeRegistry.forNode(node)?.intent?.plan) return null
   if (!enabled) {
     const existing = 'planBinding' in node ? node.planBinding : undefined
     if (!existing) return null
@@ -109,7 +109,7 @@ export function buildIntentPlanCommitPatch(
   node: AnyNode,
   snap: PlanBindingSnapResult | null,
 ): Partial<AnyNode> {
-  if (!nodeRegistry.get(node.type)?.intent?.plan) return {}
+  if (!nodeRegistry.forNode(node)?.intent?.plan) return {}
   if (snap?.planBinding) {
     return { planBinding: snap.planBinding } as Partial<AnyNode>
   }

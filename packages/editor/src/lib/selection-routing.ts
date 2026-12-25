@@ -3,6 +3,7 @@ import {
   type AnyNodeId,
   type BuildingNode,
   emitter,
+  isNativeRoof,
   isRegistrySelectable,
   nodeRegistry,
   resolveSelectionProxyId,
@@ -11,13 +12,14 @@ import {
 import { useViewer } from '@pascal-app/viewer'
 import type { SelectionModifierKeys } from '@pascal-app/viewer/ui'
 import useEditor from '../store/use-editor'
+import { deleteByHand } from './edit-consent'
 import { emitDeleteSFX } from './sfx-bus'
 
 export function isSelectableSiteNode(
   node: AnyNode,
   nodes: Readonly<Record<string, AnyNode | undefined>>,
 ): boolean {
-  return isRegistrySelectable(node.type) && !!node.parentId && nodes[node.parentId]?.type === 'site'
+  return isRegistrySelectable(node) && !!node.parentId && nodes[node.parentId]?.type === 'site'
 }
 
 export function resolveCanvasBuildingId(
@@ -71,7 +73,7 @@ export function deleteNodeFromCanvas(node: AnyNode): void {
   if (scene.readOnly) return
 
   emitDeleteSFX(node.type)
-  scene.deleteNode(node.id as AnyNodeId)
+  deleteByHand([node.id as AnyNodeId])
   if (node.parentId) scene.dirtyNodes.add(node.parentId as AnyNodeId)
   useViewer.getState().setSelection({ selectedIds: [] })
   if (useViewer.getState().hoveredId === node.id) {
@@ -84,7 +86,7 @@ function shouldBypassSelectionProxy(node: AnyNode, target: AnyNode): boolean {
   // Kind-declared bypass (`def.selectionProxy.bypassDirectPick`): the kind
   // keeps a proxy for grouped affordances but wants a direct body click to
   // select the clicked node itself.
-  return nodeRegistry.get(node.type)?.selectionProxy?.bypassDirectPick?.(node, target) ?? false
+  return nodeRegistry.forNode(node)?.selectionProxy?.bypassDirectPick?.(node, target) ?? false
 }
 
 export function resolveCanvasSelectionNode({
@@ -98,7 +100,7 @@ export function resolveCanvasSelectionNode({
 }): AnyNode {
   const proxiedTarget = nodes[resolveSelectionProxyId(node, nodes)] ?? node
   let target = shouldBypassSelectionProxy(node, proxiedTarget) ? node : proxiedTarget
-  const parentFrame = nodeRegistry.get(target.type)?.capabilities?.movable?.parentFrame
+  const parentFrame = nodeRegistry.forNode(target)?.capabilities?.movable?.parentFrame
   if (parentFrame && !parentFrame.independent) {
     const parent = parentFrame.resolveParent(target, nodes as Readonly<Record<string, AnyNode>>)
     if (parent && selectedIds.length === 1 && selectedIds[0] === parent.id) {
@@ -153,7 +155,7 @@ export function shouldPreserveSelectedRoofHostTarget({
   armedRoofId: string | null
 }): boolean {
   return (
-    node.type === 'roof' &&
+    isNativeRoof(node) &&
     armedRoofId === node.id &&
     selectedIds.length === 1 &&
     selectedIds[0] === node.id

@@ -2,12 +2,20 @@ import { wallSupportForNodes } from '../lib/opening-floor-datum'
 import { itemFrame } from '../procedural-items/node-frames'
 import { surfaceHostOf } from '../registry/surface-host'
 import { indexedNodeRecord } from '../runtime/node-queries'
-import { isElementNode } from '../schema/element-classes'
+import { ELEMENT_ACTIVATIONS, elementBaseKind, isNativeWall } from '../schema/element-base-kinds'
+import { isElementNode, isGeneralElement } from '../schema/element-classes'
 import { Binding, PlanBinding, SurfaceBinding } from '../schema/intent'
 import type { AnyNode } from '../schema/types'
-import { getLevelElevations, getStoredLevelHeight } from '../services/storey'
+import { getLevelElevations, getStoredLevelHeight, isLevelNode } from '../services/storey'
+import { circulationExtent, circulationFlights, ownsVerticalExtent } from '../systems/circulation'
 import { areSemanticValuesEqual } from '../utils/semantic-equal'
-import { bindingEntries, type IntentFields, supportsIntent, targetKey } from './bindings'
+import {
+  bindingEntries,
+  hasElementDatums,
+  type IntentFields,
+  supportsIntent,
+  targetKey,
+} from './bindings'
 import {
   axisAlong,
   axisDatum,
@@ -17,7 +25,8 @@ import {
   MIN_AXIS_SINE,
 } from './datums'
 import { heightParameter, type IntentGet } from './derived'
-import { resolveNodeSurfacePose, surfaceFeatures } from './surfaces'
+import { surfaceFeatures } from './surface-charts'
+import { resolveNodeSurfacePose } from './surface-placement'
 
 export type IntentReader = {
   get: IntentGet
@@ -62,13 +71,27 @@ export function ancestorOfKind(
   return undefined
 }
 
+export function hasBuildingBase(node: AnyNode, get: IntentGet) {
+  return (
+    isElementNode(node) &&
+    elementBaseKind(node.type, ELEMENT_ACTIVATIONS)?.bimClass === 'transport-element' &&
+    get(node.containedIn ?? '')?.type === 'building'
+  )
+}
+
 export function validateBindings(reader: IntentReader, node: AnyNode, resolved = false): void {
   if (!supportsIntent(node)) return
   const fields = node as typeof node & IntentFields
-  const base = isElementNode(node) ? node.base : undefined
-  const top = isElementNode(node) || node.type === 'wall' ? node.top : undefined
+  const base = hasElementDatums(node) ? node.base : undefined
+  const top = hasElementDatums(node) ? node.top : undefined
   if (base !== undefined) Binding.parse(base)
-  if (base && isElementNode(node) && base.target !== node.containedIn)
+  if (
+    base &&
+    isElementNode(node) &&
+    !hasBuildingBase(node, reader.get) &&
+    !ownsVerticalExtent(node) &&
+    base.target !== node.containedIn
+  )
     throw new Error('Base binding must target containedIn')
   if (top !== undefined) Binding.parse(top)
   if (fields.planBinding !== undefined) PlanBinding.parse(fields.planBinding)
@@ -93,6 +116,8 @@ export function validateBindings(reader: IntentReader, node: AnyNode, resolved =
     )
       throw new Error('Binding target belongs to another building')
     if (path === 'surfaceBinding') continue
+    if (feature === 'surface' && !ownsVerticalExtent(node))
+      throw new Error('Incompatible surface datum')
     if (path.startsWith('planBinding') !== (feature === 'axis'))
       throw new Error('Incompatible datum feature')
     if (resolved && !Number.isFinite(binding.value)) throw new Error('Unresolved binding')
@@ -110,16 +135,27 @@ export function freezeBindings(
   const data: Record<string, unknown> = {},
     removeFields: string[] = []
   for (const field of ['base', 'top'] as const)
-    if (
-      (isElementNode(node) || (node.type === 'wall' && field === 'top')) &&
-      fields[field] &&
-      lost.has(fields[field].target)
-    ) {
+    if (isElementNode(node) && fields[field] && lost.has(fields[field].target)) {
       removeFields.push(field)
       if (field === 'base' && 'position' in node) data.position = node.position
+      if (field === 'base' && isNativeWall(node) && node.base?.value != null) {
+        const parent = node.parentId ? get(node.parentId) : undefined
+        const ids = parent && 'children' in parent ? (parent.children ?? []) : []
+        const nodes = indexedNodeRecord(
+          get,
+          (kind) =>
+            ids.flatMap((id) => {
+              const sibling = get(id)
+              return sibling?.type === kind ? [sibling] : []
+            }),
+          () => ids,
+        )
+        const unbound = { ...node, base: undefined, supportOffset: undefined }
+        data.supportOffset = node.base.value - wallSupportForNodes(unbound, nodes).elevation
+      }
       if (field === 'top') {
-        if (isElementNode(node)) data.params = node.params
-        if (node.type === 'wall') data.height = node.height
+        if (isGeneralElement(node)) data.params = node.params
+        if (isNativeWall(node)) data.height = node.height
       }
     }
   if (fields.surfaceBinding && lost.has(fields.surfaceBinding.target)) {
@@ -269,7 +305,7 @@ function collectPreviewFollowers(
     // A level height-only drag moves this level's `top` and levels strictly above it,
     // without moving this level's own floor (`elevation`/`frame`).
     const isLevelHeightOnly =
-      node?.type === 'level' &&
+      isLevelNode(node) &&
       patch !== undefined &&
       Object.keys(patch).every((key) => key === 'height')
     if (isLevelHeightOnly) {
@@ -278,7 +314,7 @@ function collectPreviewFollowers(
       const building = ancestorOfKind(reader.get, node, 'building')
       for (const level of levels) {
         if (
-          level.type === 'level' &&
+          isLevelNode(level) &&
           level.id !== id &&
           level.level > node.level &&
           ancestorOfKind(reader.get, level, 'building') === building
@@ -304,6 +340,65 @@ function collectPreviewFollowers(
   }
   for (const id of seeds) affected.delete(id)
   return affected
+}
+
+/** What sets how high a storey or a floor lies. */
+const PLANE_FIELDS = ['height', 'baseElevation', 'level', 'elevation', 'thickness'] as const
+
+/** Resolve deforming members over a sparse proposed view. Never publish follower
+ * patches back into the input channel, where they could outlive their source. */
+export function previewIntentOverrides(
+  reader: IntentReader,
+  overrides: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
+  liveBaseElevation?: Parameters<typeof circulationExtent>[2],
+) {
+  const overrideEntries = Object.entries(overrides)
+  const patches = new Map(overrideEntries)
+  const related: Record<string, Record<string, unknown>> = {}
+  const get = (id: string) => {
+    const node = reader.get(id)
+    return node && patches.has(id) ? ({ ...node, ...patches.get(id) } as AnyNode) : node
+  }
+  const nodes = indexedNodeRecord(get, reader.byKind, reader.ids, true)
+  // A storey or a floor that goes up or down passes another part of what climbs through it, as
+  // tall as that still is.
+  const planesMove = overrideEntries.some(([id, patch]) => {
+    const before = reader.get(id) as Record<string, unknown> | undefined
+    return (
+      (before?.type === 'level' || before?.type === 'slab') &&
+      PLANE_FIELDS.some((key) => key in patch && !areSemanticValuesEqual(before[key], patch[key]))
+    )
+  })
+  // One that moves itself stands on another floor where it is taken to.
+  const carried = overrideEntries.flatMap(([id, patch]) =>
+    'position' in patch && !('base' in patch || 'top' in patch) ? [id] : [],
+  )
+  for (const id of [...collectPreviewFollowers(reader, patches.keys(), patches), ...carried]) {
+    const node = get(id)
+    if (!ownsVerticalExtent(node)) continue
+    const extent = circulationExtent(node, nodes, liveBaseElevation)
+    // One whose height comes out as it stands follows nothing: shown again, it would have every
+    // floor it passes cut again on each pointer move.
+    const same = (value: number | undefined, next: number) =>
+      value !== undefined && Math.abs(value - next) < 1e-9
+    if (
+      planesMove ||
+      (node.base && !same(node.base.value, extent.base)) ||
+      (node.top && !same(node.top.value, extent.top))
+    )
+      related[id] = {
+        ...(node.base && { base: { ...node.base, value: extent.base } }),
+        ...(node.top && { top: { ...node.top, value: extent.top } }),
+      }
+    for (const part of circulationFlights(node, nodes, liveBaseElevation)) {
+      const flight = get(part.id) as Record<string, unknown> | undefined
+      const moved = Object.entries(part.data).some(
+        ([key, value]) => !areSemanticValuesEqual(flight?.[key], value),
+      )
+      if (moved && !patches.has(part.id)) related[part.id] = part.data
+    }
+  }
+  return related
 }
 
 export function previewIntentFollowers(
@@ -361,13 +456,14 @@ export function previewIntentFollowers(
     const original = reader.get(id)
     if (!original || !supportsIntent(original) || !('position' in original)) continue
 
+    if (ownsVerticalExtent(original)) continue
     let nextX = original.position[0]
     let nextY = original.position[1]
     let nextZ = original.position[2]
 
     // If vertical height changes, the follower deforms (tint only, rebuild on commit).
-    const baseBinding = isElementNode(original) ? original.base : undefined
-    const topBinding = isElementNode(original) ? original.top : undefined
+    const baseBinding = hasElementDatums(original) ? original.base : undefined
+    const topBinding = hasElementDatums(original) ? original.top : undefined
     if (baseBinding) {
       const nextBase = verticalTarget(original, baseBinding, 'elevation', previewGet, 'preview')
       if (nextBase !== null && Number.isFinite(nextBase)) nextY = nextBase
@@ -466,7 +562,7 @@ export function* resolveIntentSteps(
     active.add(id)
     if (original.parentId) visit(original.parentId)
     for (const { binding } of entries) visit(binding.target)
-    if (!entries.length) {
+    if (!entries.length && !ownsVerticalExtent(original)) {
       active.delete(id)
       return
     }
@@ -487,12 +583,17 @@ export function* resolveIntentSteps(
         elevation(original)
       )
     }
-    if (isElementNode(original) && original.base) {
+    if (ownsVerticalExtent(original)) {
+      const extent = circulationExtent(original, supportNodes)
+      if (original.base) data.base = { ...original.base, value: extent.base }
+      if (original.top) data.top = { ...original.top, value: extent.top }
+      if (reader.previous) patches.push(...circulationFlights(original, supportNodes))
+    } else if (hasElementDatums(original) && original.base) {
       const value = vertical(original.base, 'elevation')
       data.base = { ...original.base, value }
       position[1] = value
     }
-    if (isElementNode(original) && original.top) {
+    if (isGeneralElement(original) && original.top) {
       const value = vertical(original.top, 'top'),
         key = heightParameter(original, get)
       if (!key) throw new Error('Top binding requires a numeric axis: y parameter')
@@ -500,9 +601,11 @@ export function* resolveIntentSteps(
       data.top = { ...original.top, value }
       data.params = { ...original.params, [key]: value - position[1] }
     }
-    if (original.type === 'wall' && original.top) {
+    if (isNativeWall(original) && original.top) {
       const value = vertical(original.top, 'top')
-      const base = wallSupportForNodes(original, supportNodes).elevation
+      const base = original.base
+        ? position[1]
+        : wallSupportForNodes(original, supportNodes).elevation
       if (value < base) throw new Error('Top binding is below the base')
       data.top = { ...original.top, value }
       data.height = value - base

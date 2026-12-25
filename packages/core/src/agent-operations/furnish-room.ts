@@ -1,7 +1,7 @@
 import type { FURNISHED_ROOM_TYPES } from '../agent-tools/furnish-room'
 import { refuse } from '../agent-tools/refusal'
 import { OTHER_SOURCES } from '../agent-tools/sources'
-import { type AssetInput, ItemNode, type WallNode } from '../schema'
+import { type AssetInput, ItemNode } from '../schema'
 import { catalogItemFields } from './catalog-asset'
 import { edgeProjection } from './create-room'
 import {
@@ -23,7 +23,7 @@ import {
 } from './layout-clearance'
 import { type LevelTargetInput, targetLevel } from './level-target'
 import { polygonArea, polygonBounds, type Vec2 } from './plan-geometry'
-import { levelIdOf, levelRole, queryNodes } from './scene-queries'
+import { levelIdOf, levelRole, queryWalls } from './scene-queries'
 import type { AgentContext, AgentOperation, SceneNodes } from './types'
 
 type RoomType = (typeof FURNISHED_ROOM_TYPES)[number]
@@ -91,7 +91,7 @@ export function roomToFurnish(
 /** The doors of the level that stand on an edge of the room, by where they stand. */
 function doorsOfRoom(nodes: SceneNodes, levelId: string, polygon: Vec2[]) {
   const found: { doorId: string; edge: number }[] = []
-  for (const wall of queryNodes<WallNode>(nodes, { type: 'wall', parentId: levelId })) {
+  for (const wall of queryWalls(nodes, levelId)) {
     const length = Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1])
     if (length < 1e-9) continue
     for (const childId of wall.children) {

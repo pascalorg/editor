@@ -19,6 +19,7 @@ export const separatorRenderDefinition: NodeRenderDefinition<typeof SeparatorNod
     return rest
   },
   capabilities: {
+    boundsRooms: 'line',
     selectable: { hitVolume: 'bbox' },
     duplicable: false,
     deletable: true,

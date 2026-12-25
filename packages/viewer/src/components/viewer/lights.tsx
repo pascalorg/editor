@@ -16,6 +16,7 @@ import type {
 } from 'three/webgpu'
 import * as THREE from 'three/webgpu'
 import type { RenderCompiler } from '../../engine/compiler/render-compiler'
+import { sceneCompilers } from '../../engine/compiler/scene-geometry'
 import { traverseCompiled } from '../../engine/compiler/stand-in'
 import { advanceGeometryWait, GEOMETRY_WAIT_TIMEOUT } from '../../lib/daylight/geometry-wait'
 import { isDaylightAtmosphere } from '../../lib/daylight/look'
@@ -28,7 +29,7 @@ import { registerSkyLights } from '../../lib/underground-ambiance'
 import { viewerShadowSignature } from '../../lib/xray'
 import useViewer, { groundVeiled } from '../../store/use-viewer'
 import { hasPendingRoofMerges } from '../../systems/roof/roof-system'
-import { getPendingWallRebuildCount } from '../../systems/wall/wall-system'
+import { getPendingWallRebuildCount } from '../../systems/wall/wall-inputs'
 import { useSceneAtmosphere } from './scene-atmosphere'
 import { UndergroundAmbiance } from './underground-ambiance'
 
@@ -200,8 +201,8 @@ export function Lights({ inspectionQuality = false }: { inspectionQuality?: bool
       )
     }
     const stops = [
-      useScene.subscribe((next, previous) => {
-        if (next.nodes !== previous.nodes && casterEdit(next.nodes, previous.nodes)) {
+      useScene.subscribeChanges((next, previous, ids) => {
+        if (next.nodes !== previous.nodes && casterEdit(next.nodes, previous.nodes, ids)) {
           refitAfterEdit.current = true
           invalidate()
         }
@@ -269,13 +270,13 @@ export function Lights({ inspectionQuality = false }: { inspectionQuality?: bool
         pendingRefit.set(false)
         const box = boundsBox.current.makeEmpty()
         const counted = new Set<THREE.Object3D>()
-        for (const [id, obj] of sceneRegistry.nodes) {
+        for (const [id, obj] of sceneRegistry.mounted) {
           if (SHADOW_EXCLUDED_TYPES.some((type) => sceneRegistry.byType[type]!.has(id))) continue
           counted.add(obj)
         }
         // A counted node's subtree already holds the nodes below it: walk each mesh once, not
         // once per counted ancestor (building, level, wall, item…).
-        const compilers = new Set<RenderCompiler>()
+        const compilers = new Set<RenderCompiler>(sceneCompilers(state.scene, sceneRegistry))
         for (const obj of counted) {
           let nested = false
           for (let p = obj.parent; p && !nested; p = p.parent) nested = counted.has(p)
@@ -285,8 +286,7 @@ export function Lights({ inspectionQuality = false }: { inspectionQuality?: bool
             expandByWorldBounds(box, obj, compilers)
           }
         }
-        // Every compiled node has a registered stand-in, so the pages' world bounds are the
-        // union of their parts: one box per page instead of one per part.
+        // Storey bounds are cached until a page on that storey changes.
         for (const compiler of compilers) compiler.expandWorldBounds(box)
         // Baked artifacts stay out of the registry: frame their shadow casters instead.
         if (box.isEmpty() && daylightShadow) expandByShadowCasters(state.scene, box)
@@ -693,8 +693,12 @@ function expandByShadowCasters(scene: THREE.Object3D, box: THREE.Box3) {
 }
 
 /** An edit can need an immediate fit; paint keeps the regular bounds interval. */
-function casterEdit(next: Record<string, unknown>, previous: Record<string, unknown>): boolean {
-  for (const id of new Set([...Object.keys(next), ...Object.keys(previous)]))
+function casterEdit(
+  next: Record<string, unknown>,
+  previous: Record<string, unknown>,
+  ids: Iterable<string>,
+): boolean {
+  for (const id of ids)
     if (nodeGeometryChanged(next[id] as never, previous[id] as never, 'shadow')) return true
   return false
 }

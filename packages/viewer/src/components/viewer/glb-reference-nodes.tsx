@@ -32,7 +32,7 @@ export function buildGlbReferenceNodes(
   for (const raw of Object.values(nodes)) {
     const node = raw as AnyNode
     if (!isNodeKindEnabled(node.type, sceneGraph?.installedPlugins)) continue
-    if (bakePolicyOf(node.type) !== 'strip') continue
+    if (bakePolicyOf(node) !== 'strip') continue
     if (node.type === 'scan' && !allow.scans) continue
     if (node.type === 'guide' && !allow.guides) continue
     out.push(node)
@@ -55,7 +55,7 @@ export function buildGlbReplaceNodes(sceneGraph: SceneGraph | null | undefined):
   for (const raw of Object.values(nodes)) {
     const node = raw as AnyNode
     if (!isNodeKindEnabled(node.type, sceneGraph?.installedPlugins)) continue
-    if (bakePolicyOf(node.type) === 'replace') out.push(node)
+    if (bakePolicyOf(node) === 'replace') out.push(node)
   }
   return out
 }
@@ -95,7 +95,7 @@ const GlbReferenceNode = memo(function GlbReferenceNode({
   node: AnyNode
   anchor: Object3D
 }) {
-  const source = nodeRegistry.get(node.type)?.renderer
+  const source = nodeRegistry.forNode(node)?.renderer
   const Renderer = source ? getRegistryRenderer(source as RendererSource<AnyNode>) : null
   if (!Renderer) return null
   return createPortal(

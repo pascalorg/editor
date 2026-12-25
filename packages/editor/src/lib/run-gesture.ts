@@ -4,7 +4,13 @@ import {
   type SnapResult,
   useScene,
 } from '@pascal-app/core'
-import { beginGesture, type GestureHandle, type GestureSpec } from './gesture-lifecycle'
+import { newFields } from './gesture-changes'
+import {
+  beginGesture,
+  type GestureCancelReason,
+  type GestureHandle,
+  type GestureSpec,
+} from './gesture-lifecycle'
 
 export type RunningGesture<I> = Omit<GestureHandle, 'finish'> & {
   preview(input: I, snap?: SnapResult | null): void
@@ -14,7 +20,8 @@ export type RunningGesture<I> = Omit<GestureHandle, 'finish'> & {
 export type RunGestureOptions = Omit<GestureSpec, 'onCancel'> & {
   /** Split views of the same edit share the existing history boundary. */
   gesture?: string
-  onEnd?: () => void
+  /** With the reason when it was called off. */
+  onEnd?: (cancelled?: GestureCancelReason) => void
 }
 
 let nextOwner = 0
@@ -23,17 +30,17 @@ let nextOwner = 0
 export function runGesture<I>(edit: EditGesture<I>, options: RunGestureOptions): RunningGesture<I> {
   const document = useScene.document
   const owner = `edit-gesture:${++nextOwner}`
-  const release = () => {
+  const release = (cancelled?: GestureCancelReason) => {
     document.transient.clear(owner)
-    options.onEnd?.()
+    options.onEnd?.(cancelled)
   }
   const handle = beginGesture({
     ...options,
-    onCancel: () => {
+    onCancel: (reason) => {
       try {
         edit.cancel()
       } finally {
-        release()
+        release(reason)
       }
     },
   })
@@ -59,20 +66,31 @@ export function runGesture<I>(edit: EditGesture<I>, options: RunGestureOptions):
     },
     commit() {
       handle.finish(() => {
-        // Previewing never pauses unrelated authored edits. Acquire the shared
-        // boundary only for the synchronous commit, lifting any co-owner.
-        const history = beginSceneHistoryPauseSession(useScene, { gesture: options.gesture })
+        let history: ReturnType<typeof beginSceneHistoryPauseSession> | null = null
         try {
+          // Previewing never pauses unrelated authored edits. Acquire the shared
+          // boundary only for the synchronous commit, lifting any co-owner.
+          history = beginSceneHistoryPauseSession(useScene, { gesture: options.gesture })
           history.commitStep(() =>
             useScene.transaction(() =>
               document.transact({ origin: 'local', history: 'record', label: options.kind }, (tx) =>
-                edit.commit(tx),
+                edit.commit({
+                  ...tx,
+                  // What comes back to where it was is no edit, so it takes no undo step.
+                  updateNode(id, data, removeFields) {
+                    const node = tx.get(id)
+                    tx.updateNode(id, node ? newFields(node, data) : data, removeFields)
+                  },
+                }),
               ),
             ),
           )
         } finally {
-          history.end()
-          release()
+          try {
+            history?.end()
+          } finally {
+            release()
+          }
         }
       })
     },

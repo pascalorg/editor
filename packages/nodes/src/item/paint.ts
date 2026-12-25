@@ -13,6 +13,7 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { createMaterial, createMaterialFromPresetRef, useViewer } from '@pascal-app/viewer'
+import type { CompilerStandIn } from '@pascal-app/viewer/engine'
 import type { Material, Mesh } from 'three'
 import { swapPreviewMaterial } from '../shared/swap-preview-material'
 
@@ -192,6 +193,12 @@ function applyItemPreview(
   const previewMaterial = buildPreviewMaterial(material, materialPreset)
   if (!previewMaterial) return () => {}
 
+  if (root.userData.compilerStandIn) {
+    const frame = root as CompilerStandIn
+    return frame.compiler.previewMaterials(frame.nodeId, (part) =>
+      part.metadata?.slotId === role ? previewMaterial : null,
+    )
+  }
   const restores: Array<() => void> = []
   root.traverse((object) => {
     const mesh = object as Mesh

@@ -8,6 +8,8 @@ import {
   getWallEffectiveHeightForNodes,
   getWallThickness,
   type ItemNode,
+  isNativeSlab,
+  isNativeWall,
   type LinearUnit,
   type MetricNotation,
   resolveLevelId,
@@ -18,6 +20,7 @@ import {
   type WindowNode,
   type ZoneNode,
 } from '@pascal-app/core'
+import { isNativeStair } from '@pascal-app/core/schema'
 import type { PointKind, PointTarget } from './types'
 
 // Point and ask names what the finger is on (the owner, 8 October): the label chip and the
@@ -146,7 +149,7 @@ export function describeTarget(node: AnyNode, nodes: Nodes, unit: PointUnit): De
     }
   }
 
-  if (node.type === 'wall') {
+  if (isNativeWall(node)) {
     const wall = node as WallNode
     const room = roomOfWall(nodes, levelId, wall.id)
     const length = getWallCurveLength(wall)
@@ -205,14 +208,14 @@ export function describeTarget(node: AnyNode, nodes: Nodes, unit: PointUnit): De
     }
   }
 
-  if (node.type === 'stair' || node.type === 'stair-segment') {
+  if (isNativeStair(node) || node.type === 'stair-segment') {
     const stair = node as StairNode
     const sizes: Record<string, number> = { width: stair.width ?? 1 }
     if (stair.totalRise !== undefined) sizes.rise = stair.totalRise
     return { ...base, name: named('Stair'), size: wide(sizes.width!, unit), sizes }
   }
 
-  if (node.type === 'slab' || node.type === 'ceiling') {
+  if (isNativeSlab(node) || node.type === 'ceiling') {
     const plate = node as SlabNode
     const squareMetres = area([{ outer: plate.polygon, holes: [] }])
     return {

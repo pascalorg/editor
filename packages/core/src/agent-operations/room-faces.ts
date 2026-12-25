@@ -1,4 +1,5 @@
 import type { WallFace, WallNode, ZoneNode } from '../schema'
+import { isNativeWall } from '../schema/element-base-kinds'
 import { isCurvedWall } from '../systems/wall/wall-curve'
 import { getWallZoneSpans } from '../systems/wall/wall-finish'
 import type { SceneNodes } from './types'
@@ -29,7 +30,7 @@ const WHOLE = 1e-3
 export function roomBoundaryWalls(nodes: SceneNodes, zone: ZoneNode): WallNode[] {
   return (zone.boundaryWallIds ?? [])
     .map((id) => nodes[id])
-    .filter((wall): wall is WallNode => wall?.type === 'wall' && wall.wallType !== 'curtain')
+    .filter((wall): wall is WallNode => isNativeWall(wall) && wall.wallType !== 'curtain')
 }
 
 /**

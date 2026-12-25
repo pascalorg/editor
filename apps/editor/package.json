@@ -9,7 +9,7 @@
     "start": "next start",
     "smoke": "bun scripts/smoke-production-server.ts",
     "lint": "biome lint",
-    "check-types": "next typegen && tsc --noEmit",
+    "check-types": "next typegen && bun scripts/check-types.ts",
     "test": "bun test lib && bun test proxy.test.ts"
   },
   "dependencies": {

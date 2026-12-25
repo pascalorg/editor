@@ -1,5 +1,6 @@
 import type { AnyNode, AnyNodeId } from '../schema'
 import type { Distribution } from '../schema/base'
+import { isNativeConstruction } from '../schema/element-base-kinds'
 import { bimClassOf, ELEMENT_CLASSES, isElementNode } from '../schema/element-classes'
 import { sceneRoles } from '../schema/types'
 
@@ -216,11 +217,16 @@ function length(n: AnyNode, nodes: Nodes, bim: Record<string, unknown>) {
   return { issue: 'No measurable centerline' }
 }
 
+/** The row name of a node: a native construction keeps its kind, a general occurrence its class. */
+export function entryKind(n: AnyNode): string {
+  return isElementNode(n) && !isNativeConstruction(n) ? bimClassOf(n) : n.type
+}
+
 export function indexEntry(n: AnyNode, nodes: Nodes): SceneEntry {
   const bim = (n.metadata?.bim ?? {}) as Record<string, unknown>
   const mounting = n.metadata?.wallMount as { basis?: string; review?: string } | undefined
   const d = n.distribution
-  const kind = isElementNode(n) ? bimClassOf(n) : n.type
+  const kind = entryKind(n)
   const asset = sceneRoles.item.node(n) ? text(n.asset?.category) : undefined
   const name = n.name || (sceneRoles.item.node(n) && n.asset?.name) || kind.replaceAll('-', ' ')
   // Some imported families put end caps in the same category as their pipe.

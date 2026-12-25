@@ -1,34 +1,25 @@
 import { enclosedWallIds } from '../../lib/exterior-wall-loops'
 import type { AnyNode, AnyNodeId, WallNode } from '../../schema'
+import { hasNativeTrait, isNativeWall } from '../../schema/element-base-kinds'
+import { planDrawnJoins, survivingJoins } from '../../systems/wall/wall-authoring'
+import {
+  curvesShareLength,
+  FACE_REACH,
+  PARALLEL_SINE,
+  wallsNear,
+} from '../../systems/wall/wall-bodies'
+import { asConnector } from '../../systems/wall/wall-connector'
 import { isCurvedWall } from '../../systems/wall/wall-curve'
 import { getWallFaceOffsets } from '../../systems/wall/wall-frame'
-import {
-  WALL_MIN_LENGTH,
-  type WallTopologyChanges,
-  wallAttachmentSpan,
-} from '../../systems/wall/wall-topology'
-import type { StructureConflict } from './shared'
-import { rehostWallChild, remapWallReferences, wallSlice } from './zone-wall-merge'
+import { WALL_MIN_LENGTH, type WallTopologyChanges } from '../../systems/wall/wall-topology'
+import type { StructureNodes } from './shared'
 
 /**
- * A wall placed, moved or stretched over part of a parallel wall takes that
- * stretch over: the other wall keeps only what lies past the placed wall's
- * ends (cut back, split in two round it, or deleted when covered), so no
- * length of wall is doubled. Doors, windows and wall items on the stretch
- * taken over move onto the placed wall; rooms that named the cut wall name its
- * pieces and the placed wall.
- *
  * Two walls run along each other when they are parallel and the body centre of
  * the thinner lies inside the thicker's body: the same line, or a wall
  * face-aligned inside a thicker one. Walls side by side, face to face, are
- * left alone. The wall moves, the wall tool and the push arrows all finish
- * through here.
+ * left alone. No edit may leave a wall in another one, and none removes it.
  */
-
-// Walls within about 1° of each other count as parallel.
-const PARALLEL_TOLERANCE = Math.sin(Math.PI / 180)
-const ON_LINE = 1e-6
-const SPAN_TOLERANCE = 1e-4
 
 type Nodes = Record<string, AnyNode>
 type Vec = [number, number]
@@ -58,7 +49,7 @@ function runsAlong(wall: WallNode, other: WallNode) {
   const own = straightFrame(wall)
   const theirs = straightFrame(other)
   if (!(own && theirs)) return false
-  if (Math.abs(own.dir[0] * theirs.dir[1] - own.dir[1] * theirs.dir[0]) > PARALLEL_TOLERANCE) {
+  if (Math.abs(own.dir[0] * theirs.dir[1] - own.dir[1] * theirs.dir[0]) > PARALLEL_SINE) {
     return false
   }
   const ownBody = bodyAcross(wall, own.normal, theirs.normal, other.start)
@@ -68,163 +59,58 @@ function runsAlong(wall: WallNode, other: WallNode) {
       ? [ownBody, theirBody]
       : [theirBody, ownBody]
   const middle = (thin[0] + thin[1]) / 2
-  return middle > thick[0] + SPAN_TOLERANCE && middle < thick[1] - SPAN_TOLERANCE
+  return middle > thick[0] + FACE_REACH && middle < thick[1] - FACE_REACH
 }
 
-/** Where `winner` covers `other`, as `[lo, hi]` of `other`; null under a wall's length. */
-function coveredSpan(winner: WallNode, other: WallNode) {
+/** Whether `wall` runs beside `other`'s straight line for more than a sliver. */
+function coversSome(wall: WallNode, other: WallNode) {
   const frame = straightFrame(other)
-  if (!frame) return null
-  const station = (point: Vec) => dot(sub(point, other.start), frame.dir) / frame.length
-  const s0 = station(winner.start)
-  const s1 = station(winner.end)
-  const lo = Math.max(0, Math.min(s0, s1))
-  const hi = Math.min(1, Math.max(s0, s1))
-  return (hi - lo) * frame.length < WALL_MIN_LENGTH ? null : { frame, s0, s1, lo, hi }
-}
-
-/** The walls on `wall`'s level it runs along for more than a sliver: what it would take over. */
-export function wallsRunAlong(nodes: Readonly<Nodes>, wall: WallNode): WallNode[] {
-  return Object.values(nodes).filter(
-    (node): node is WallNode =>
-      node.type === 'wall' &&
-      node.id !== wall.id &&
-      node.parentId === wall.parentId &&
-      runsAlong(wall, node) &&
-      coveredSpan(wall, node) !== null,
+  if (!frame) return false
+  const station = (point: Vec) => dot(sub(point, other.start), frame.dir)
+  const ends = [station(wall.start), station(wall.end)]
+  return (
+    Math.min(frame.length, Math.max(...ends)) - Math.max(0, Math.min(...ends)) >= WALL_MIN_LENGTH
   )
 }
 
-function wallAttachments(nodes: Nodes, wall: WallNode) {
-  return Object.values(nodes).filter(
-    (node) => node.parentId === wall.id || ('wallId' in node && node.wallId === wall.id),
-  )
-}
-
-/** A kept piece of a cut wall: `[t0, t1]` of it, the first keeping its id. */
-type Piece = { id: string; t0: number; t1: number }
+/** Whether two walls run along each other for more than a sliver: one length of wall, twice. */
+export const wallsDoubled = (wall: WallNode, other: WallNode): boolean =>
+  wallsNear(wall, other) &&
+  (isCurvedWall(wall) || isCurvedWall(other)
+    ? curvesShareLength(wall, other, WALL_MIN_LENGTH)
+    : runsAlong(wall, other) && coversSome(wall, other))
 
 /**
- * Cut `winner`'s stretch out of `other` in `nodes` (mutated). Null when done,
- * a conflict when an opening straddles a cut.
+ * Keep only the reciprocal incidences that survive an edit at their original ports. A jog is a new
+ * segment, so its two ends are joined to those surviving rows.
  */
-function cutAlong(
+function finishWallJoins(
+  before: StructureNodes,
   nodes: Nodes,
-  winner: WallNode,
-  other: WallNode,
-  mintId: () => string,
-): StructureConflict | null {
-  const covered = coveredSpan(winner, other)
-  if (!covered) return null
-  const { frame, s0, s1, lo, hi } = covered
-
-  // Where the cut wall now ends: on the winner's own end when the two share a
-  // line, so they meet exactly; else straight across from it on its own line.
-  const sameLine =
-    Math.abs(dot(sub(winner.start, other.start), frame.normal)) < ON_LINE &&
-    Math.abs(dot(sub(winner.end, other.start), frame.normal)) < ON_LINE
-  const pointAt = (t: number): Vec => {
-    if (t <= 0) return [other.start[0], other.start[1]]
-    if (t >= 1) return [other.end[0], other.end[1]]
-    if (sameLine) {
-      if (Math.abs(s0 - t) * frame.length < ON_LINE) return [winner.start[0], winner.start[1]]
-      if (Math.abs(s1 - t) * frame.length < ON_LINE) return [winner.end[0], winner.end[1]]
-    }
-    return [
-      other.start[0] + (other.end[0] - other.start[0]) * t,
-      other.start[1] + (other.end[1] - other.start[1]) * t,
-    ]
-  }
-
-  const spans = [
-    [0, lo],
-    [hi, 1],
-  ].filter(([t0, t1]) => (t1! - t0!) * frame.length >= WALL_MIN_LENGTH)
-  const pieces: Piece[] = spans.map(([t0, t1], index) => ({
-    id: index === 0 ? other.id : mintId(),
-    t0: t0!,
-    t1: t1!,
-  }))
-
-  // Every attachment goes to the kept piece it sits on, or onto the winner
-  // when it sits on the stretch taken over; one across a cut stops the edit.
-  const placed = new Map<string, Piece | 'winner'>()
-  for (const child of wallAttachments(nodes, other)) {
-    const span = wallAttachmentSpan(child)
-    if (!span) {
-      placed.set(child.id, pieces[0] ?? 'winner')
-      continue
-    }
-    const t0 = span.min / frame.length
-    const t1 = span.max / frame.length
-    const tolerance = SPAN_TOLERANCE / frame.length
-    const piece = pieces.find((p) => t0 >= p.t0 - tolerance && t1 <= p.t1 + tolerance)
-    if (piece) placed.set(child.id, piece)
-    else if (t0 >= lo - tolerance && t1 <= hi + tolerance) placed.set(child.id, 'winner')
-    else
-      return {
-        code: 'hosted-openings',
-        nodeIds: [child.id],
-        message: 'A door or window would sit across where the walls meet.',
-      }
-  }
-
-  const slices = pieces.map((piece) =>
-    wallSlice(other, pointAt(piece.t0), pointAt(piece.t1), piece.id, [piece.t0, piece.t1]),
+  level: string | null,
+  bridges: readonly string[],
+  participants: readonly (AnyNode | undefined)[],
+) {
+  const walls = participants.filter(
+    (node): node is WallNode => hasNativeTrait(node, 'joins') && node.parentId === level,
   )
-  const winnerChildren = new Set<string>(winner.children ?? [])
-  for (const child of wallAttachments(nodes, other)) {
-    const target = placed.get(child.id)
-    if (target === 'winner') {
-      rehostWallChild(nodes, child, other, winner)
-      winnerChildren.add(child.id)
-      continue
+  const moved = new Set(walls.filter((w) => w !== before[w.id]).map((w) => w.id))
+  const neighbours = survivingJoins(nodes, walls, moved)
+  if (!level || !bridges.length) return
+  const existing = neighbours
+    .filter((wall) => !bridges.includes(wall.id))
+    .map((wall) => nodes[wall.id] as WallNode)
+  for (const id of bridges) {
+    const wall = nodes[id]
+    if (!hasNativeTrait(wall, 'joins')) continue
+    const bridge = { ...wall, links: [] }
+    for (const { id, data } of planDrawnJoins(existing, level, [], [bridge])) {
+      nodes[id] = { ...nodes[id], ...data } as AnyNode
     }
-    if (!target) continue
-    const slice = slices[pieces.indexOf(target)]!
-    slice.children = [...(slice.children ?? []), child.id] as WallNode['children']
-    if (!('position' in child && Array.isArray(child.position))) {
-      nodes[child.id] = { ...child, parentId: slice.id } as AnyNode
-      continue
-    }
-    const x = child.position[0] - target.t0 * frame.length
-    const length = (target.t1 - target.t0) * frame.length
-    nodes[child.id] = {
-      ...child,
-      parentId: slice.id,
-      ...('wallId' in child ? { wallId: slice.id } : {}),
-      position: [x, child.position[1], child.position[2]],
-      ...('wallT' in child ? { wallT: length > 1e-6 ? x / length : 0 } : {}),
-    } as AnyNode
+    nodes[id] = bridge
+    existing.push(bridge)
+    for (const [i, w] of existing.entries()) existing[i] = nodes[w.id] as WallNode
   }
-  nodes[winner.id] = { ...winner, children: [...winnerChildren] } as AnyNode
-  remapWallReferences(nodes, other, [...slices, nodes[winner.id] as WallNode])
-  delete nodes[other.id]
-  for (const slice of slices) nodes[slice.id] = slice
-  return null
-}
-
-/**
- * Let each wall of `winnerIds` take over the stretches of parallel walls it
- * runs along (`nodes` is mutated). Walls among the winners don't cut each
- * other. A conflict when an opening would straddle a cut; `nodes` may then
- * be half done, so callers work on a copy.
- */
-export function trimWallOverlaps(
-  nodes: Nodes,
-  winnerIds: readonly string[],
-  mintId: () => string,
-): StructureConflict | null {
-  const winners = new Set(winnerIds)
-  for (const id of winnerIds) {
-    const winner = nodes[id]
-    if (winner?.type !== 'wall' || !straightFrame(winner)) continue
-    for (const other of wallsRunAlong(nodes, winner).filter((node) => !winners.has(node.id))) {
-      const conflict = cutAlong(nodes, nodes[id] as WallNode, other, mintId)
-      if (conflict) return conflict
-    }
-  }
-  return null
 }
 
 /**
@@ -278,50 +164,49 @@ export function retypeOutlineBridges(
   bridgeIds: readonly string[],
 ): void {
   const moved = nodes[movedWallId]
-  if (moved?.type !== 'wall' || bridgeIds.length === 0) return
+  if (!isNativeWall(moved) || bridgeIds.length === 0) return
   const walls = Object.values(nodes).filter(
     (node): node is WallNode =>
-      node.type === 'wall' && node.parentId === moved.parentId && node.visible !== false,
+      isNativeWall(node) && node.parentId === moved.parentId && node.visible !== false,
   )
   const enclosed = enclosedWallIds(walls)
   if (enclosed.has(moved.id)) return
   const patch = wallConstructionPatch(moved)
   for (const id of bridgeIds) {
     const bridge = nodes[id]
-    if (bridge?.type !== 'wall' || enclosed.has(bridge.id)) continue
+    if (!isNativeWall(bridge) || enclosed.has(bridge.id)) continue
     nodes[id] = { ...bridge, ...patch } as AnyNode
   }
 }
 
 /**
- * `changes` (a planned wall edit against `nodes`) with the overlaps its
- * `winnerIds` now run along trimmed, and its outline jogs (`bridgeIds`, beside
- * `movedWallId`) retyped. The plan unchanged when an opening would straddle a
- * cut.
+ * `changes`, a planned edit of the walls of `levelId`, with every join it broke let go, each new jog
+ * joined at both ends, and those on the outline built as the wall they go with (`jogs`, by moved
+ * wall).
  */
 export function finishWallEdit(
   nodes: Record<AnyNodeId, AnyNode>,
   changes: WallTopologyChanges,
-  options: {
-    winnerIds: readonly string[]
-    movedWallId?: string
-    bridgeIds?: readonly string[]
-    mintId: () => string
-  },
+  { levelId, jogs }: { levelId: string | null; jogs: ReadonlyMap<string, string> },
 ): WallTopologyChanges {
-  const scratch: Nodes = { ...nodes }
-  for (const id of changes.delete) delete scratch[id]
-  for (const { node, parentId } of changes.create)
-    scratch[node.id] = { ...node, parentId: parentId ?? node.parentId } as AnyNode
-  for (const { id, data } of changes.update)
-    if (scratch[id]) scratch[id] = { ...scratch[id], ...data } as AnyNode
-  if (options.movedWallId) {
-    retypeOutlineBridges(scratch, options.movedWallId, options.bridgeIds ?? [])
-  }
-  const trimmed = { ...scratch }
-  const conflict = trimWallOverlaps(trimmed, options.winnerIds, options.mintId)
-  const after = conflict ? scratch : trimmed
   const before = nodes as Nodes
+  const after: Nodes = { ...before }
+  for (const id of changes.delete) delete after[id]
+  for (const { node, parentId } of changes.create)
+    after[node.id] = { ...node, parentId: parentId ?? node.parentId } as AnyNode
+  for (const { id, data } of changes.update)
+    if (after[id]) after[id] = { ...after[id], ...data } as AnyNode
+  for (const wall of new Set(jogs.values()))
+    retypeOutlineBridges(
+      after,
+      wall,
+      [...jogs].flatMap(([jog, of]) => (of === wall ? [jog] : [])),
+    )
+  finishWallJoins(before, after, levelId, [...jogs.keys()], Object.values(after))
+  for (const id of jogs.keys()) {
+    const jog = after[id]
+    if (isNativeWall(jog)) after[id] = asConnector(jog)
+  }
   return {
     create: Object.values(after)
       .filter((node) => !before[node.id])
@@ -329,6 +214,6 @@ export function finishWallEdit(
     update: Object.values(after)
       .filter((node) => before[node.id] && node !== before[node.id])
       .map((node) => ({ id: node.id as AnyNodeId, data: node as Partial<AnyNode> })),
-    delete: Object.keys(before).filter((id) => !after[id]) as AnyNodeId[],
+    delete: changes.delete,
   }
 }

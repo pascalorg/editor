@@ -6,7 +6,7 @@ import type {
   ElementContracts,
   ElementLike,
 } from '@pascal-app/core'
-import { isElementNode } from '@pascal-app/core'
+import { isGeneralElement } from '@pascal-app/core'
 import { createElementTransformResolver } from '@pascal-app/core/element-transform'
 import { rowParams } from './params'
 import { type PlanarSurface, type Point2, surfaceAxes, validRing } from './planar'
@@ -60,7 +60,7 @@ export function resolveElementCuts(
   const resolver = createElementTransformResolver(reader)
   for (const child of Object.values(nodes)) {
     if (
-      !isElementNode(child) ||
+      !isGeneralElement(child) ||
       child.hostedBy?.hostId !== host.id ||
       child.hostedBy.cutMode === 'none'
     )

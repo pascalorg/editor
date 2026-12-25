@@ -1,3 +1,4 @@
+import { isNativeSlab } from '../../schema/element-base-kinds'
 import { BuildingNode, LevelNode, SiteNode, SlabNode } from '../../schema'
 import type { AgentToolCase, SceneGraph } from './cases'
 
@@ -32,7 +33,7 @@ export const LAWN_CASES: AgentToolCase[] = [
         if (JSON.stringify(lawn.strokes) !== JSON.stringify(strokes)) problems.push('brush intent changed')
         if ('slabId' in result) problems.push('lawn result pretends to be a slab')
         if (!Number.isFinite(result.bladeCount)) problems.push('missing factual blade count')
-        if (Object.values(nodes).some(node => node.type === 'slab')) problems.push('created a cosmetic slab')
+        if (Object.values(nodes).some(node => isNativeSlab(node))) problems.push('created a cosmetic slab')
         return problems
       },
     },

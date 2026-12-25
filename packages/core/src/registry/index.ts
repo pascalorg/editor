@@ -1,4 +1,11 @@
 export type { EditGesture, GestureContext, GesturePreview, SnapResult } from './edit-gesture'
+export {
+  type EditRule,
+  type EditRuleChanges,
+  editRules,
+  registerEditRule,
+  type SettledEdit,
+} from './edit-rules'
 export { type PlanHandleProjection, projectHandleToPlan } from './handle-projection'
 export type {
   ActionHandle,
@@ -10,12 +17,15 @@ export type {
   HandleAxis,
   HandleDescriptor as CanonicalHandleDescriptor,
   HandleDragModifiers,
+  HandleEditPlan,
   HandleList as CanonicalHandleList,
   HandlePlacement,
   HandlePortal,
   HandlePreviewSession,
+  HandleReadout,
   HandleTarget,
   PointHandle,
+  PointRole,
 } from './handles'
 export type {
   ArcResizeHandle,
@@ -41,6 +51,7 @@ export {
 export { type ParamBoundsField, resolveParamBounds, resolveParamHost } from './param-bounds'
 export { matchActivePreset } from './param-presets'
 export * from './placement'
+export * from './placement-edit-plan'
 export {
   bakePolicyOf,
   discoverPlugins,
@@ -189,7 +200,9 @@ export type {
   ParametricTargetContext,
   ParamField,
   ParamGroup,
+  ParamListItem,
   ParamPresetOption,
+  ParamText,
   ParamValues,
   ParentFrameSnapMatch,
   PascalBakeExtras,
@@ -228,6 +241,7 @@ export type {
   SnapProfile,
   SnappableConfig,
   SnapServicesLike,
+  SubTarget,
   SurfacePoint,
   SurfaceQuery,
   SurfaceRole,

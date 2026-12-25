@@ -25,6 +25,7 @@ import { bakeCabinetAnimationClip } from './animation'
 import { cabinetBatchable } from './batchable'
 import { buildCabinetFloorplan, buildCabinetModuleFloorplan } from './floorplan'
 import { buildCabinetGeometry } from './geometry'
+import { CABINET_CLASS_LABELS, cabinetClassOf } from './kitchen-catalog'
 import { cabinetModuleParentFrame } from './move-frame'
 import { resolveCabinetGridPosition } from './placement-snap'
 import {
@@ -937,6 +938,10 @@ export const cabinetModuleRenderDefinition: NodeRenderDefinition<typeof CabinetM
   floorplan: buildCabinetModuleFloorplan,
   presentation: {
     label: 'Cabinet Module',
+    classes: {
+      labels: CABINET_CLASS_LABELS,
+      of: (node, _, get) => cabinetClassOf(node as CabinetModuleNodeType, get),
+    },
     description: 'An editable module inside a modular cabinet run.',
     icon: { kind: 'url', src: '/icons/item.webp' },
     paletteSection: 'furnish',

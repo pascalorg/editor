@@ -5,12 +5,14 @@ import {
   findLevelAncestorId,
   getWallBaseElevationForNodes,
   getWallEffectiveHeightForNodes,
+  isNativeSlab,
+  isNativeWall,
   levelBaseElevationAt,
   resolveCeilingHeight,
+  TUNING,
 } from '@pascal-app/core'
 import useElevationGuides from '../store/use-elevation-guides'
 
-export const ELEVATION_ALIGNMENT_THRESHOLD_M = 0.08
 const GUIDE_MATCH_EPSILON_M = 1e-4
 
 export type ElevationGuideSource = {
@@ -59,7 +61,7 @@ export function getFenceBaseElevationForNodes(
   nodes: Record<string, AnyNode>,
 ): number {
   const host = node.supportSlabId ? nodes[node.supportSlabId as AnyNodeId] : undefined
-  const hosted = host?.type === 'slab' && (host.parentId ?? null) === (node.parentId ?? null)
+  const hosted = isNativeSlab(host) && (host.parentId ?? null) === (node.parentId ?? null)
   const levelId = findLevelAncestorId(node.id as AnyNodeId, nodes)
   const support = hosted
     ? (host.elevation ?? 0)
@@ -115,7 +117,7 @@ export function collectElevationSnapTargets(
     const node = nodes[childId as AnyNodeId]
     if (!node) continue
 
-    if (node.type === 'slab') {
+    if (isNativeSlab(node)) {
       const center = polygonCenter(node.polygon)
       const top = node.elevation ?? 0.05
       targets.push({
@@ -145,7 +147,7 @@ export function collectElevationSnapTargets(
       continue
     }
 
-    if (node.type === 'wall') {
+    if (isNativeWall(node)) {
       const base = getWallBaseElevationForNodes(node, nodes)
       const center = segmentCenter(node.start, node.end)
       targets.push({
@@ -203,7 +205,7 @@ export function resolveElevationSnapMatch(
   proposedElevation: number,
   sourceAnchor: readonly [number, number],
   targets: readonly ElevationSnapTarget[],
-  threshold = ELEVATION_ALIGNMENT_THRESHOLD_M,
+  threshold = TUNING.line.align,
 ): ElevationSnapMatch | null {
   let best: ElevationSnapTarget | null = null
   let bestDelta = Number.POSITIVE_INFINITY

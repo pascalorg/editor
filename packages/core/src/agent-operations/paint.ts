@@ -17,6 +17,7 @@ import {
   type WallNode,
   type WallTrimKind,
 } from '../schema'
+import { isNativeWall } from '../schema/element-base-kinds'
 import { buildWallFinishLayout, getWallLevelZones } from '../systems/wall/wall-finish'
 import { planWallPaint } from '../systems/wall/wall-paint-plan'
 import { roomFaceCover } from '../systems/wall/wall-room-sides'
@@ -324,7 +325,7 @@ export const paint: AgentOperation<PaintInput> = (nodes, input, context) => {
     const ids = declared.map((slot) => slot.slotId)
     let roles: string[]
     // On a wall, exterior and interior are its faces' sides; elsewhere they are slots by name.
-    if (node.type === 'wall' && (input.role === 'exterior' || input.role === 'interior')) {
+    if (isNativeWall(node) && (input.role === 'exterior' || input.role === 'interior')) {
       // A curtain wall has frame, glass and panels where a wall has faces.
       if (!ids.includes('a'))
         refuse(
@@ -339,7 +340,7 @@ export const paint: AgentOperation<PaintInput> = (nodes, input, context) => {
           `Wall ${id} has no ${input.role} face by its rooms or its stored sides: name its face, a or b.`,
           { target: id },
         )
-    } else if (node.type === 'wall' && WALL_TRIMS.includes(input.role as WallTrimKind)) {
+    } else if (isNativeWall(node) && WALL_TRIMS.includes(input.role as WallTrimKind)) {
       // A trim named without a face is the trim on both faces, as a wall without a role is.
       roles = (['a', 'b'] as const).map((face) =>
         getWallTrimSlotId(face, input.role as WallTrimKind),
@@ -365,7 +366,7 @@ export const paint: AgentOperation<PaintInput> = (nodes, input, context) => {
 
     for (const role of roles) {
       const target = current(id)!
-      if (target.type === 'wall') {
+      if (isNativeWall(target)) {
         const face = role === 'a' || role === 'b' ? role : null
         const scripted = face ? wallFaceScriptPaintRefusal(target, face) : undefined
         if (scripted)

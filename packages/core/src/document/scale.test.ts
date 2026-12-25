@@ -259,9 +259,9 @@ test('load reports only changed nodes and snapshots each listener set during not
     nodeCalls++
     doc.subscribeNode(id, () => lateCalls++)
   })
-  doc.subscribeKind('element', () => {
+  doc.subscribeKind('column', () => {
     kindCalls++
-    doc.subscribeKind('element', () => lateCalls++)
+    doc.subscribeKind('column', () => lateCalls++)
   })
   const unchanged = doc.load(structuredClone(before))
   expect([...unchanged.changedIds]).toEqual([])

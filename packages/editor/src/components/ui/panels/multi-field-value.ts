@@ -1,10 +1,12 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  type HandleEditPlan,
   type ParametricDescriptor,
   useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
+import { acceptPreview, editByHand } from '../../../lib/edit-consent'
 
 export type ReducedFieldValue<T = unknown> =
   | { kind: 'same'; value: T }
@@ -155,13 +157,21 @@ export function buildMultiNodePatches(
   return [...updates, ...followUps]
 }
 
+/**
+ * Shows fields on nodes without writing them; false when they may not be (`acceptPreview`). `plan`
+ * is the edit they are of, where one is planned.
+ */
 export function previewMultiNodeFields(
   entries: ReadonlyArray<readonly [AnyNodeId, Partial<AnyNode>]>,
-): void {
-  if (entries.length === 0) return
+  plan?: HandleEditPlan | null,
+): boolean {
+  if (entries.length === 0) return true
+  const update = entries.map(([id, data]) => ({ id, data }))
+  if (!acceptPreview(update, plan)) return false
   useLiveNodeOverrides.getState().setMany(entries)
   const scene = useScene.getState()
   for (const [id] of entries) scene.markDirty(id)
+  return true
 }
 
 export function commitMultiNodeFields(
@@ -181,5 +191,5 @@ export function commitMultiNodeFields(
     if (keyList.length > 0) live.clearFields(id, keyList)
     scene.markDirty(id)
   }
-  if (patches.length > 0) scene.updateNodes(patches)
+  editByHand(patches)
 }

@@ -1,3 +1,4 @@
+import { queryNodes } from '../runtime/node-queries'
 import type { AnyNode, AnyNodeId, RockNode, SlabNode } from '../schema'
 import { getLevelElevations } from '../services/storey'
 import { liftedManualSlab } from './floor-construction-lift'
@@ -45,7 +46,7 @@ function toLevelFrame(
 }
 
 export function rocksOf(siteId: string, nodes: Nodes): RockNode[] {
-  return Object.values(nodes).filter(
+  return queryNodes<RockNode>(nodes, { type: 'rock', parentId: siteId }).filter(
     (node): node is RockNode =>
       node.type === 'rock' && node.parentId === siteId && node.visible !== false,
   )

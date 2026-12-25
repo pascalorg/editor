@@ -4,6 +4,7 @@ import {
   nodeRegistry,
   type PlacementDefinition,
   queryNodes,
+  TUNING,
 } from '@pascal-app/core'
 
 /** Indexed siblings supply member axes and ports to both placement and movement. */
@@ -19,14 +20,14 @@ export function snapSurfacePlacement(
   )
   let position: [number, number, number] = [...node.position]
   if (definition.options.snapTo?.includes('axis')) {
-    let distance = 0.15
+    let distance = TUNING.host.axis
     for (const sibling of siblings) {
       const shape = sibling as unknown as {
         start?: [number, number]
         end?: [number, number]
         position?: [number, number, number]
       }
-      const snap = nodeRegistry.get(sibling.type)?.drawingSnap
+      const snap = nodeRegistry.forNode(sibling)?.drawingSnap
       const start =
         snap === 'point' && shape.position ? [shape.position[0], shape.position[2]] : shape.start
       const end = snap === 'point' ? start : shape.end
@@ -48,7 +49,7 @@ export function snapSurfacePlacement(
   }
   let result = { ...node, position } as AnyNode
   if (definition.options.snapTo?.includes('port')) {
-    let distance = 0.25
+    let distance = TUNING.host.connection
     for (const sibling of siblings)
       for (const target of linkPorts(sibling) ?? []) {
         let oriented = { ...node, position } as AnyNode
@@ -114,14 +115,14 @@ export function surfacePlacementBlocked(
   nodes: Readonly<Record<string, AnyNode>>,
 ): boolean {
   if (!('position' in node)) return false
-  const capability = nodeRegistry.get(node.type)?.capabilities.floorPlaced
+  const capability = nodeRegistry.forNode(node)?.capabilities.floorPlaced
   if (!capability || (capability.applies && !capability.applies(node))) return false
   const collides =
     typeof capability.collides === 'function' ? capability.collides(node) : capability.collides
   if (!collides) return false
   const bounds = (value: AnyNode) => {
     if (!('position' in value)) return null
-    const capabilities = nodeRegistry.get(value.type)?.capabilities
+    const capabilities = nodeRegistry.forNode(value)?.capabilities
     const footprint = capabilities?.floorPlaced?.footprint?.(value, { nodes })
     if (!footprint) return null
     const point = footprint.position ?? value.position
@@ -150,7 +151,7 @@ export function surfacePlacementBlocked(
   if (!box) return false
   for (const other of queryNodes(nodes, { parentId: node.parentId })) {
     if (other.id === node.id || other.visible === false) continue
-    const config = nodeRegistry.get(other.type)?.capabilities.floorPlaced
+    const config = nodeRegistry.forNode(other)?.capabilities.floorPlaced
     if (!config || (config.applies && !config.applies(other))) continue
     if (!(typeof config.collides === 'function' ? config.collides(other) : config.collides))
       continue

@@ -20,6 +20,7 @@ import {
   WindowNode,
   type ZoneNode,
 } from '../schema'
+import { elementBaseKind } from '../schema/element-base-kinds'
 import { beginSceneHistoryPauseSession } from '../store/history-control'
 import { createSceneEnvironment } from '../store/scene-environment'
 import useScene, { clearSceneHistory } from '../store/use-scene'
@@ -61,7 +62,13 @@ beforeAll(() => {
   restoreRegistry = nodeRegistry._snapshot()
   for (const [kind, floorPlaced] of Object.entries(BUILT_IN_FLOOR_PLACED)) {
     if (!nodeRegistry.get(kind)) {
-      registerNode({ kind, schemaVersion: 1, schema: {}, capabilities: { floorPlaced } } as never)
+      registerNode({
+        kind,
+        schemaVersion: elementBaseKind(kind)?.version ?? 1,
+        elementBase: !!elementBaseKind(kind),
+        schema: {},
+        capabilities: { floorPlaced },
+      } as never)
     }
   }
 })

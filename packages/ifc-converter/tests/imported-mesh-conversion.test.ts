@@ -2,7 +2,13 @@ import { describe, expect, spyOn, test } from 'bun:test'
 import { readFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { AnyNode, ImportedMeshNode, WallNode, ZoneNode } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type ImportedMeshNode,
+  isGeneralElement,
+  type WallNode,
+  type ZoneNode,
+} from '@pascal-app/core'
 import * as WebIFC from 'web-ifc'
 import {
   type ConversionOptions,
@@ -34,9 +40,23 @@ function metadata(node: AnyNode): Record<string, unknown> {
 }
 
 function importedMeshes(scene: PascalSceneGraph): ImportedMeshNode[] {
-  return Object.values(scene.nodes).filter(
-    (node): node is ImportedMeshNode => node.type === 'imported-mesh',
-  )
+  return Object.values(scene.nodes).flatMap((node): ImportedMeshNode[] => {
+    if (node.type === 'imported-mesh') return [node]
+    if (!isGeneralElement(node) || node.shapeSource?.kind !== 'mesh') return []
+    const { parts, materialSlots } = node.shapeSource.plainGeometry
+    return [
+      {
+        ...node,
+        primitives: parts.map(({ positions, indices, normals }, i) => ({
+          positions,
+          indices: indices!,
+          normals,
+          color: materialSlots[i]!.default!.color,
+          opacity: materialSlots[i]!.default!.opacity!,
+        })),
+      } as unknown as ImportedMeshNode,
+    ]
+  })
 }
 
 type PlanBounds = { minX: number; maxX: number; minZ: number; maxZ: number }
@@ -360,7 +380,9 @@ describe('IFC geometry with an unreadable number', () => {
     }
 
     expect(broken.report.skippedGeometry.vertices).toBe(0)
-    expect(conversionReportHasIssues(broken.report)).toBe(false)
+    expect(broken.report.meshFallbacks?.map((row) => row.bimClass)).toEqual(['slab', 'slab'])
+    expect(conversionReportHasIssues(broken.report)).toBe(true)
+    expect(conversionReportHasIssues({ ...broken.report, meshFallbacks: [] })).toBe(false)
     expect(clean.report.replaced.normals).toBe(0)
     const kept = importedMeshes(broken.scene).reduce(
       (sum, mesh) => sum + mesh.primitives.reduce((n, p) => n + p.positions.length / 3, 0),
@@ -424,6 +446,8 @@ describe('IFC geometry with an unreadable number', () => {
       simplify: false,
       wasmPath,
     })
-    expect(conversionReportHasIssues(report)).toBe(false)
+    expect(report.meshFallbacks?.map((row) => row.bimClass)).toEqual(['slab', 'slab'])
+    expect(conversionReportHasIssues(report)).toBe(true)
+    expect(conversionReportHasIssues({ ...report, meshFallbacks: [] })).toBe(false)
   }, 60_000)
 })

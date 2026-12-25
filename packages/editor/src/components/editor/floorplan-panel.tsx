@@ -5,16 +5,13 @@ import {
   type AnyNode,
   type AnyNodeId,
   type BuildingNode,
-  buildFloorplanContext,
   buildSvgPolylinePath,
   type CameraControlFrameEvent,
   type CameraPose,
   type CeilingNode,
   type ColumnNode,
   calculateLevelMiters,
-  createSizedStairFlight,
-  DEFAULT_ANGLE_STEP,
-  DEFAULT_WALL_THICKNESS,
+  calculateWallMiters,
   type DoorNode,
   type ElevatorNode,
   emitter,
@@ -22,38 +19,38 @@ import {
   FLOORPLAN_VIEW_ROTATION_DEG,
   type FloorplanGeometry,
   floorplanLocalToWorldPoint,
-  formatAngleRadians,
   formatLinearMeasurement,
   formatNumber as formatLocalizedNumber,
   formatPolygonPath,
   type GeometryContext,
   type GuideNode,
   getRenderableSlabPolygon,
-  getWallChordFrame,
   getWallCurveLength,
   getWallPlanFootprint,
   type ItemNode,
   isCurvedWall,
+  isNativeColumn,
+  isNativeDoor,
+  isNativeSlab,
+  isNativeWall,
+  isNativeWindow,
   type LevelNode,
   linearUnitToMeters,
   loadAssetUrl,
   newZone,
   nodeRegistry,
-  normalizeWallCurveOffset,
   type Point2D,
   type RoofNode,
   type RoofSegmentNode,
-  resolveTerrainWallConstructionOptions,
   rotatePlanVector as rotateSharedPlanVector,
   runAsSingleSceneHistoryStep,
-  type SeparatorNode,
   type SiteNode,
   type SlabNode,
   type StairNode,
-  StairNode as StairNodeSchema,
   sampleWallCenterline,
   sceneRegistry,
   snapPointAlongAngleRay,
+  TUNING,
   useInteractive,
   useLiveNodeOverrides,
   useLiveTransforms,
@@ -61,12 +58,9 @@ import {
   useScene,
   type WallNode,
   type WindowNode,
-  wallClosesRoom,
-  wallRectangleCorners,
-  wallSegmentsCoverSegment,
   worldToFloorplanLocalPoint,
 } from '@pascal-app/core'
-import { useSegmentDraftChain, useWallSnapIndicator } from '@pascal-app/editor'
+import { useWallSnapIndicator } from '@pascal-app/editor'
 import { getSceneTheme, useViewer } from '@pascal-app/viewer'
 import {
   createFloorplanNavigationSyncScheduler,
@@ -110,7 +104,6 @@ import {
   alignFloorplanDraftPoint,
   buildFloorplanItemEntry,
   collectLevelDescendants,
-  getFloorplanWall as getSharedFloorplanWall,
   type FloorplanNodeTransform as SharedFloorplanNodeTransform,
 } from '../../lib/floorplan'
 // Site-plan view. Owned under `lib/floorplan/site-plan/**`; this panel
@@ -124,6 +117,7 @@ import { resolveGenericFloorplanGridEventPoint } from '../../lib/floorplan-grid-
 import type { EditorGridEvent } from '../../lib/grid-event-presentation'
 import { groundHeightAt } from '../../lib/ground-surface'
 import { guideEmitter } from '../../lib/guide-events'
+import { type HeldPress, holdPress } from '../../lib/held-press'
 import {
   acceptsKeyboardPan,
   advanceKeyboardPanMotion,
@@ -137,7 +131,9 @@ import {
   syncKeyboardPanMotion,
 } from '../../lib/keyboard-pan'
 import { measurementHint, parseMeasurement } from '../../lib/measurement-parser'
+import { outlineRefusal, sameOutline } from '../../lib/outline-refusal'
 import { POINT_ASK_CURSOR } from '../../lib/point-ask/types'
+import { HANDLE_COLOR, HANDLE_HOVER_COLOR, POINT_LOOK } from '../../lib/point-look'
 import {
   createGuideScaleReference,
   formatReferenceScaleLabel,
@@ -147,6 +143,7 @@ import {
 } from '../../lib/reference-scale'
 import { snapRegisteredDraftPoint } from '../../lib/registered-draft-snap'
 import { selectRoomFromHit } from '../../lib/room-selection-commands'
+import { sayChanged } from '../../lib/say-changed'
 import { enterBuildingFromPlanHit } from '../../lib/selection-routing'
 import { sfxEmitter } from '../../lib/sfx-bus'
 import { SITE_BOUNDARY_DRAG_LABEL, siteBoundaryHandlesEnabled } from '../../lib/site-boundary'
@@ -160,32 +157,7 @@ import {
   zoneAtLevelPoint,
 } from '../../lib/units'
 import { cn } from '../../lib/utils'
-import {
-  getWallDrawVariant,
-  getWallLineKind,
-  invisibleWallDraftSnapLines,
-  useWallDraftThickness,
-} from '../../lib/wall-draw-variant'
 import { wallSideOfPlanPoint } from '../../lib/wall-placement-pointer'
-import {
-  addWallPolygonDraftCorner,
-  commitWallPolygonDraft,
-  discardWallPolygonDraft,
-  startWallPolygonDraft,
-  wallPolygonDraftWalls,
-} from '../../lib/wall-polygon-draft'
-import {
-  endWallPullRun,
-  releaseWallPullDrag,
-  useWallPullRun,
-  wallDraftIsRun,
-} from '../../lib/wall-pull'
-import {
-  isWallRunFree,
-  publishWallRunFeedback,
-  snapWallRunDraftPoint,
-  wallRunDirection,
-} from '../../lib/wall-run-snap'
 import { snapBuildingLocalToWorldGrid } from '../../lib/world-grid-snap'
 import { nextZoneName } from '../../lib/zone-name'
 import useAlignmentGuides from '../../store/use-alignment-guides'
@@ -206,10 +178,8 @@ import useInteractionScope, {
   useReshapingNode,
 } from '../../store/use-interaction-scope'
 import usePlacementPreview from '../../store/use-placement-preview'
-import { placementTypingLengthOptions, usePlacementTyping } from '../../store/use-placement-typing'
 import { usePointAsk } from '../../store/use-point-ask'
 import { expandSessionSelectionForNode } from '../../store/use-session-groups'
-import { useStairBuildPreview } from '../../store/use-stair-build-preview'
 import {
   activeViewLayout,
   isViewVisible,
@@ -233,20 +203,19 @@ import {
   FloorplanRenderProvider,
 } from '../editor-2d/floorplan-render-context'
 import { FloorplanSnapBeaconLayer } from '../editor-2d/floorplan-snap-beacon-layer'
-import { FloorplanWallMoveGhostLayer } from '../editor-2d/floorplan-wall-move-ghost-layer'
 import {
   FLOORPLAN_DRAFT_OUTLINE_WIDTH,
   FloorplanDraftLayer,
 } from '../editor-2d/renderers/floorplan-draft-layer'
-import { FloorplanDraftMeasurement } from '../editor-2d/renderers/floorplan-draft-measurement'
+import { PLAN_POINT_SCALE } from '../editor-2d/renderers/floorplan-handle-glyphs'
 import { FloorplanMarqueeLayer } from '../editor-2d/renderers/floorplan-marquee-layer'
 import { FloorplanPlacementPreviewLayer } from '../editor-2d/renderers/floorplan-placement-preview-layer'
-import { FloorplanPlacementTypingHud } from '../editor-2d/renderers/floorplan-placement-typing-hud'
 import {
   FloorplanRegistryLayer,
   RotationAngleOverlay,
 } from '../editor-2d/renderers/floorplan-registry-layer'
 import { FloorplanVoronoiLayer } from '../editor-2d/renderers/floorplan-voronoi-layer'
+import { PlanPoint, RefusedOutline } from '../editor-2d/renderers/plan-point'
 import { snapToHalf } from '../tools/item/placement-math'
 import {
   isBoxSelectPointerSuppressed,
@@ -263,7 +232,6 @@ import {
   hideScreenRectangleSelectionElement,
   intersectScreenRects,
   normalizeScreenRect,
-  SCREEN_RECTANGLE_SELECTION_DRAG_THRESHOLD_PX,
   type ScreenRect,
   screenRectFromDomRect,
   screenRectsIntersect,
@@ -271,24 +239,9 @@ import {
 } from '../tools/select/screen-rectangle-selection'
 import { collectSelectableCandidateIds } from '../tools/select/select-candidates'
 import {
-  getAngleArcToSegmentReference,
-  getAngleToSegmentReference,
-  getSegmentAngleReferenceAtPoint,
-} from '../tools/shared/segment-angle'
-import {
-  chainEndJoinsExistingWall,
-  createInvisibleWallOnCurrentLevel,
-  createWallOnCurrentLevel,
-  getSegmentGridStep,
-  isSegmentLongEnough,
-  snapWallDraftPoint,
-  snapWallDraftPointDetailed,
   snapPointToGrid as snapWallPointToGrid,
-  WALL_GRID_STEP,
-  WALL_JOIN_SNAP_RADIUS,
   type WallPlanPoint,
 } from '../tools/wall/wall-drafting'
-import { formatWallDraftHeading, resolveTypedWallEnd } from '../tools/wall/wall-typed-entry'
 import { resolveFloorplanBackgroundSelection } from './floorplan-background-selection'
 import {
   captureFloorplanSvgCrop,
@@ -305,11 +258,7 @@ import {
   queueFloorplanRotationPresentationRestore,
   resolveFloorplanPresentationViewBox,
 } from './floorplan-navigation-presentation'
-import {
-  endFloorplanWallTypingOnCancel,
-  installFloorplanWallTypingKeys,
-} from './floorplan-wall-typing-keys'
-import { swallowNextClick } from './handles/use-handle-drag'
+import { HandleDraftsPlan } from './handles/handle-readout'
 import { useFloorplanBackgroundPlacement } from './use-floorplan-background-placement'
 import { useFloorplanHitTesting } from './use-floorplan-hit-testing'
 import { useFloorplanSceneData, useStoreWhileShown } from './use-floorplan-scene-data'
@@ -330,7 +279,7 @@ const PANEL_MARGIN = 16
 const PANEL_DEFAULT_BOTTOM_OFFSET = 96
 const MIN_GRID_SCREEN_SPACING = 12
 const GRID_COORDINATE_PRECISION = 6
-const MAJOR_GRID_STEP = WALL_GRID_STEP * 2
+const MAJOR_GRID_STEP = TUNING.grid.plan * 2
 const FLOORPLAN_MINOR_GRID_STROKE_WIDTH = 0.14
 const FLOORPLAN_MAJOR_GRID_STROKE_WIDTH = 0.26
 const FLOORPLAN_WALL_THICKNESS_SCALE = 1.18
@@ -351,13 +300,7 @@ const FLOORPLAN_ENDPOINT_HANDLE_ACTIVE_RADIUS_PX = 9
 const FLOORPLAN_ENDPOINT_HANDLE_DOT_RADIUS_PX = 3
 const FLOORPLAN_ENDPOINT_HANDLE_ACTIVE_DOT_RADIUS_PX = 4
 const FLOORPLAN_CURVE_HANDLE_DOT_RADIUS_PX = 3
-const FLOORPLAN_POLYGON_VERTEX_RADIUS_PX = 6.5
-const FLOORPLAN_POLYGON_VERTEX_ACTIVE_RADIUS_PX = 7.5
-const FLOORPLAN_POLYGON_VERTEX_DOT_RADIUS_PX = 2.5
-const FLOORPLAN_POLYGON_VERTEX_ACTIVE_DOT_RADIUS_PX = 3
-const FLOORPLAN_POLYGON_MIDPOINT_RADIUS_PX = 4
-const FLOORPLAN_POLYGON_MIDPOINT_HOVER_RADIUS_PX = 4.6
-const FLOORPLAN_POLYGON_MIDPOINT_DOT_RADIUS_PX = 1.8
+const FLOORPLAN_POLYGON_POINT_HIT_RADIUS_PX = 6.5
 const FLOORPLAN_POLYGON_EDGE_HIT_STROKE_WIDTH_PX = 30
 const FLOORPLAN_POLYGON_EDGE_HOVER_GLOW_STROKE_WIDTH_PX = 12
 const FLOORPLAN_POLYGON_EDGE_VISIBLE_STROKE_WIDTH_PX = 4
@@ -370,7 +313,6 @@ const FLOORPLAN_OPENING_STROKE_WIDTH = 0.05
 const FLOORPLAN_ENDPOINT_HIT_STROKE_WIDTH = 18
 const FLOORPLAN_ENDPOINT_HOVER_GLOW_STROKE_WIDTH = 16
 const FLOORPLAN_ENDPOINT_HOVER_RING_STROKE_WIDTH = 7
-const FLOORPLAN_MARQUEE_DRAG_THRESHOLD_PX = 4
 const FLOORPLAN_ACTION_MENU_HORIZONTAL_PADDING = 60
 const FLOORPLAN_ACTION_MENU_MIN_ANCHOR_Y = 56
 
@@ -512,8 +454,6 @@ type ViewportBounds = {
 
 type OpeningNode = WindowNode | DoorNode
 
-type WallEndpoint = 'start' | 'end'
-
 type FloorplanCursorIndicator =
   | {
       kind: 'asset'
@@ -534,36 +474,6 @@ type FloorplanSelectionBounds = {
   maxX: number
   minY: number
   maxY: number
-}
-
-type LinkedWallSnapshot = {
-  id: WallNode['id']
-  start: WallPlanPoint
-  end: WallPlanPoint
-}
-
-type WallEndpointDragState = {
-  pointerId: number
-  wallId: WallNode['id']
-  endpoint: WallEndpoint
-  fixedPoint: WallPlanPoint
-  currentPoint: WallPlanPoint
-  originalStart: WallPlanPoint
-  originalEnd: WallPlanPoint
-  linkedWalls: LinkedWallSnapshot[]
-}
-
-type WallCurveDragState = {
-  pointerId: number
-  wallId: WallNode['id']
-  currentCurveOffset: number
-}
-
-type PendingFenceDragState = {
-  pointerId: number
-  fenceId: FenceNode['id']
-  startClientX: number
-  startClientY: number
 }
 
 const GUIDE_CORNERS = ['nw', 'ne', 'se', 'sw'] as const
@@ -616,22 +526,11 @@ type GuideInteractionState = {
   scale: number
 }
 
-type WallEndpointDraft = {
-  wallId: WallNode['id']
-  endpoint: WallEndpoint
-  start: WallPlanPoint
-  end: WallPlanPoint
-  linkedWalls: LinkedWallSnapshot[]
-}
-
-type WallCurveDraft = {
-  wallId: WallNode['id']
-  curveOffset: number
-}
-
 type SiteBoundaryDraft = {
   siteId: SiteNode['id']
   polygon: WallPlanPoint[]
+  /** The boundary as it was stored when it was taken. */
+  from: SiteNode['polygon'] | undefined
 }
 
 type SiteVertexDragState = {
@@ -2214,7 +2113,7 @@ function isPointInsidePolygonWithHoles(
   )
 }
 
-function isPointNearPlanPoint(a: WallPlanPoint, b: WallPlanPoint, threshold = 0.25) {
+function isPointNearPlanPoint(a: WallPlanPoint, b: WallPlanPoint, threshold = TUNING.close.zone) {
   return Math.abs(a[0] - b[0]) < threshold && Math.abs(a[1] - b[1]) < threshold
 }
 
@@ -2238,7 +2137,7 @@ function snapPolygonDraftPoint({
   // ray to the grid step — grid-snapping the point itself would pull the
   // vertex off non-axis rays (and matches the 3D slab / ceiling tools).
   return [
-    ...snapPointAlongAngleRay(start, point, DEFAULT_ANGLE_STEP, useEditor.getState().gridSnapStep),
+    ...snapPointAlongAngleRay(start, point, TUNING.turn.step, useEditor.getState().gridSnapStep),
   ]
 }
 
@@ -2332,38 +2231,8 @@ function getWallHoverSidePaths(polygon: Point2D[], wall: WallNode): [string, str
   return [rightSidePath, leftSidePath]
 }
 
-function buildDraftWall(
-  levelId: string,
-  start: WallPlanPoint,
-  end: WallPlanPoint,
-  thickness?: number,
-): WallNode {
-  return {
-    object: 'node',
-    id: 'wall_draft' as WallNode['id'],
-    type: 'wall',
-    name: 'Draft wall',
-    parentId: levelId,
-    visible: true,
-    metadata: {},
-    children: [],
-    start,
-    end,
-    thickness,
-    frontSide: 'unknown',
-    backSide: 'unknown',
-  }
-}
-
 function pointsEqual(a: WallPlanPoint, b: WallPlanPoint): boolean {
   return a[0] === b[0] && a[1] === b[1]
-}
-
-function isWithinWallJoinSnapRadius(point: WallPlanPoint, firstVertex: WallPlanPoint): boolean {
-  const dx = point[0] - firstVertex[0]
-  const dz = point[1] - firstVertex[1]
-
-  return dx * dx + dz * dz <= WALL_JOIN_SNAP_RADIUS * WALL_JOIN_SNAP_RADIUS
 }
 
 function haveSameIds(currentIds: string[], nextIds: string[]): boolean {
@@ -2385,86 +2254,6 @@ function polygonsEqual(a: WallPlanPoint[], b: Array<[number, number]>): boolean 
       return Math.abs(point[0] - otherPoint[0]) < 1e-6 && Math.abs(point[1] - otherPoint[1]) < 1e-6
     })
   )
-}
-
-function buildWallEndpointDraft(
-  wallId: WallNode['id'],
-  endpoint: WallEndpoint,
-  fixedPoint: WallPlanPoint,
-  movingPoint: WallPlanPoint,
-  linkedWalls: LinkedWallSnapshot[] = [],
-): WallEndpointDraft {
-  return {
-    wallId,
-    endpoint,
-    start: endpoint === 'start' ? movingPoint : fixedPoint,
-    end: endpoint === 'end' ? movingPoint : fixedPoint,
-    linkedWalls,
-  }
-}
-
-function buildWallWithUpdatedEndpoints(
-  wall: WallNode,
-  start: WallPlanPoint,
-  end: WallPlanPoint,
-): WallNode {
-  return {
-    ...wall,
-    start,
-    end,
-  }
-}
-
-function getLinkedWallSnapshots(
-  walls: WallNode[],
-  wallId: WallNode['id'],
-  originalStart: WallPlanPoint,
-  originalEnd: WallPlanPoint,
-): LinkedWallSnapshot[] {
-  return walls
-    .filter((wall) => {
-      if (wall.id === wallId) {
-        return false
-      }
-
-      return (
-        pointsEqual(wall.start, originalStart) ||
-        pointsEqual(wall.start, originalEnd) ||
-        pointsEqual(wall.end, originalStart) ||
-        pointsEqual(wall.end, originalEnd)
-      )
-    })
-    .map((wall) => ({
-      id: wall.id,
-      start: [...wall.start] as WallPlanPoint,
-      end: [...wall.end] as WallPlanPoint,
-    }))
-}
-
-function getLinkedWallUpdates(
-  linkedWalls: LinkedWallSnapshot[],
-  originalStart: WallPlanPoint,
-  originalEnd: WallPlanPoint,
-  nextStart: WallPlanPoint,
-  nextEnd: WallPlanPoint,
-): LinkedWallSnapshot[] {
-  return linkedWalls.map((wall) => ({
-    id: wall.id,
-    start: pointsEqual(wall.start, originalStart)
-      ? nextStart
-      : pointsEqual(wall.start, originalEnd)
-        ? nextEnd
-        : wall.start,
-    end: pointsEqual(wall.end, originalStart)
-      ? nextStart
-      : pointsEqual(wall.end, originalEnd)
-        ? nextEnd
-        : wall.end,
-  }))
-}
-
-function getWallEndpointDraftUpdates(draft: WallEndpointDraft): LinkedWallSnapshot[] {
-  return [{ id: draft.wallId, start: draft.start, end: draft.end }, ...draft.linkedWalls]
 }
 
 function getFloorplanWallThickness(wall: WallNode): number {
@@ -2745,7 +2534,7 @@ function getVisibleGridSteps(
   majorStep: number
 } {
   const pixelsPerUnit = surfaceWidth / Math.max(viewportWidth, Number.EPSILON)
-  let minorStep = WALL_GRID_STEP
+  let minorStep = TUNING.grid.plan
 
   while (minorStep * pixelsPerUnit < MIN_GRID_SCREEN_SPACING) {
     minorStep *= 2
@@ -2848,7 +2637,7 @@ function findClosestWallPoint(
   t: number
   normal: [number, number, number]
 } | null {
-  const maxDistance = options?.maxDistance ?? 0.5
+  const maxDistance = options?.maxDistance ?? TUNING.wall.openingPick
   const canUseWall = options?.canUseWall
 
   let best: {
@@ -3907,7 +3696,6 @@ const FloorplanSiteEdgeLabelLayer = memo(function FloorplanSiteEdgeLabelLayer({
 const FloorplanPolygonHandleLayer = memo(function FloorplanPolygonHandleLayer({
   edgeHandles = [],
   hoveredHandleId,
-  midpointStyle = 'default',
   midpointHandles,
   onEdgePointerDown,
   onHandleHoverChange,
@@ -3931,7 +3719,6 @@ const FloorplanPolygonHandleLayer = memo(function FloorplanPolygonHandleLayer({
     point: WallPlanPoint
     isActive: boolean
   }>
-  midpointStyle?: 'default' | 'add'
   midpointHandles: Array<{
     nodeId: string
     edgeIndex: number
@@ -3963,6 +3750,9 @@ const FloorplanPolygonHandleLayer = memo(function FloorplanPolygonHandleLayer({
   unitsPerPixel: number
 }) {
   const vertexPointerDoubleClickRef = useRef<string | null>(null)
+  // A plot is seen from far away: its dots are never smaller on screen than their look says.
+  const dotScale = Math.max(1, unitsPerPixel / PLAN_POINT_SCALE)
+  const dotAt = ({ x, y }: SvgPoint) => `translate(${x} ${y}) scale(${dotScale})`
 
   return (
     <>
@@ -4050,17 +3840,7 @@ const FloorplanPolygonHandleLayer = memo(function FloorplanPolygonHandleLayer({
           hoveredEdgeIndex !== null &&
           (vertexIndex === hoveredEdgeIndex ||
             vertexIndex === (hoveredEdgeIndex + 1) % vertexHandles.length)
-        const stroke =
-          isActive || isHovered || isNearHoveredEdge ? palette.cursor : palette.measurementStroke
-        const handleOpacity = isActive || isHovered || isNearHoveredEdge ? 1 : 0
-        const outerRadius =
-          (isActive
-            ? FLOORPLAN_POLYGON_VERTEX_ACTIVE_RADIUS_PX
-            : FLOORPLAN_POLYGON_VERTEX_RADIUS_PX) * unitsPerPixel
-        const dotRadius =
-          (isActive
-            ? FLOORPLAN_POLYGON_VERTEX_ACTIVE_DOT_RADIUS_PX
-            : FLOORPLAN_POLYGON_VERTEX_DOT_RADIUS_PX) * unitsPerPixel
+        const shown = isActive || isHovered || isNearHoveredEdge
         const svgPoint = toSvgPlanPoint(point)
 
         return (
@@ -4072,44 +3852,11 @@ const FloorplanPolygonHandleLayer = memo(function FloorplanPolygonHandleLayer({
             onPointerEnter={() => onHandleHoverChange(handleId)}
             onPointerLeave={() => onHandleHoverChange(null)}
           >
-            <circle
-              cx={svgPoint.x}
-              cy={svgPoint.y}
-              fill="none"
-              pointerEvents="none"
-              r={outerRadius}
-              stroke={stroke}
-              strokeOpacity={0.18}
-              strokeWidth={FLOORPLAN_ENDPOINT_HOVER_GLOW_STROKE_WIDTH}
-              style={{
-                opacity: handleOpacity,
-                transition: FLOORPLAN_HOVER_TRANSITION,
-              }}
-              vectorEffect="non-scaling-stroke"
-            />
-            <circle
-              cx={svgPoint.x}
-              cy={svgPoint.y}
-              fill={isActive ? palette.endpointHandleActiveFill : palette.endpointHandleFill}
-              fillOpacity={0.96 * handleOpacity}
-              pointerEvents="none"
-              r={outerRadius}
-              stroke={stroke}
-              strokeOpacity={handleOpacity}
-              strokeWidth="0.045"
-              style={{ transition: FLOORPLAN_HOVER_TRANSITION }}
-              vectorEffect="non-scaling-stroke"
-            />
-            <circle
-              cx={svgPoint.x}
-              cy={svgPoint.y}
-              fill={stroke}
-              fillOpacity={handleOpacity}
-              pointerEvents="none"
-              r={dotRadius}
-              style={{ transition: FLOORPLAN_HOVER_TRANSITION }}
-              vectorEffect="non-scaling-stroke"
-            />
+            {shown && (
+              <g transform={dotAt(svgPoint)}>
+                <PlanPoint held={isActive} highlight={isActive || isHovered} x={0} y={0} />
+              </g>
+            )}
             <circle
               cx={svgPoint.x}
               cy={svgPoint.y}
@@ -4139,7 +3886,7 @@ const FloorplanPolygonHandleLayer = memo(function FloorplanPolygonHandleLayer({
                 onVertexPointerDown(nodeId, vertexIndex, event)
               }}
               pointerEvents="all"
-              r={outerRadius}
+              r={FLOORPLAN_POLYGON_POINT_HIT_RADIUS_PX * unitsPerPixel}
               stroke="transparent"
               strokeWidth={FLOORPLAN_ENDPOINT_HIT_STROKE_WIDTH}
               style={{ cursor: EDITOR_CURSOR }}
@@ -4154,22 +3901,6 @@ const FloorplanPolygonHandleLayer = memo(function FloorplanPolygonHandleLayer({
         const isHovered = hoveredHandleId === handleId
         const isEdgeHovered = hoveredHandleId === `${nodeId}:edge:${edgeIndex}`
         const isVisible = isHovered || isEdgeHovered
-        const isAddHandle = midpointStyle === 'add'
-        const stroke = isAddHandle
-          ? '#111827'
-          : isVisible
-            ? palette.cursor
-            : palette.measurementStroke
-        const radius =
-          (isAddHandle
-            ? isHovered
-              ? FLOORPLAN_POLYGON_VERTEX_ACTIVE_RADIUS_PX
-              : FLOORPLAN_POLYGON_VERTEX_RADIUS_PX
-            : isHovered
-              ? FLOORPLAN_POLYGON_MIDPOINT_HOVER_RADIUS_PX
-              : FLOORPLAN_POLYGON_MIDPOINT_RADIUS_PX) * unitsPerPixel
-        const dotRadius = isAddHandle ? 0 : FLOORPLAN_POLYGON_MIDPOINT_DOT_RADIUS_PX * unitsPerPixel
-        const plusHalfLength = 3 * unitsPerPixel
         const svgPoint = toSvgPlanPoint(point)
 
         return (
@@ -4181,74 +3912,10 @@ const FloorplanPolygonHandleLayer = memo(function FloorplanPolygonHandleLayer({
             onPointerEnter={() => onHandleHoverChange(handleId)}
             onPointerLeave={() => onHandleHoverChange(null)}
           >
-            <circle
-              cx={svgPoint.x}
-              cy={svgPoint.y}
-              fill="none"
-              pointerEvents="none"
-              r={radius + 2 * unitsPerPixel}
-              stroke={stroke}
-              strokeOpacity={0.16}
-              strokeWidth={FLOORPLAN_ENDPOINT_HOVER_RING_STROKE_WIDTH}
-              style={{
-                opacity: isVisible ? 1 : 0,
-                transition: FLOORPLAN_HOVER_TRANSITION,
-              }}
-              vectorEffect="non-scaling-stroke"
-            />
-            <circle
-              cx={svgPoint.x}
-              cy={svgPoint.y}
-              fill={isAddHandle ? '#ffffff' : palette.surface}
-              fillOpacity={isVisible ? (isAddHandle ? 1 : 0.94) : 0}
-              pointerEvents="none"
-              r={radius}
-              stroke={stroke}
-              strokeOpacity={isVisible ? 0.9 : 0}
-              strokeWidth={isAddHandle ? '1.4' : '0.035'}
-              style={{ transition: FLOORPLAN_HOVER_TRANSITION }}
-              vectorEffect="non-scaling-stroke"
-            />
-            {isAddHandle ? (
-              <>
-                <line
-                  pointerEvents="none"
-                  stroke="#111827"
-                  strokeOpacity={isVisible ? 1 : 0}
-                  strokeLinecap="round"
-                  strokeWidth="1.6"
-                  style={{ transition: FLOORPLAN_HOVER_TRANSITION }}
-                  vectorEffect="non-scaling-stroke"
-                  x1={svgPoint.x - plusHalfLength}
-                  x2={svgPoint.x + plusHalfLength}
-                  y1={svgPoint.y}
-                  y2={svgPoint.y}
-                />
-                <line
-                  pointerEvents="none"
-                  stroke="#111827"
-                  strokeOpacity={isVisible ? 1 : 0}
-                  strokeLinecap="round"
-                  strokeWidth="1.6"
-                  style={{ transition: FLOORPLAN_HOVER_TRANSITION }}
-                  vectorEffect="non-scaling-stroke"
-                  x1={svgPoint.x}
-                  x2={svgPoint.x}
-                  y1={svgPoint.y - plusHalfLength}
-                  y2={svgPoint.y + plusHalfLength}
-                />
-              </>
-            ) : (
-              <circle
-                cx={svgPoint.x}
-                cy={svgPoint.y}
-                fill={stroke}
-                fillOpacity={isVisible ? 0.82 : 0}
-                pointerEvents="none"
-                r={dotRadius}
-                style={{ transition: FLOORPLAN_HOVER_TRANSITION }}
-                vectorEffect="non-scaling-stroke"
-              />
+            {isVisible && (
+              <g transform={dotAt(svgPoint)}>
+                <PlanPoint adds highlight={isHovered} x={0} y={0} />
+              </g>
             )}
             <circle
               cx={svgPoint.x}
@@ -4256,7 +3923,7 @@ const FloorplanPolygonHandleLayer = memo(function FloorplanPolygonHandleLayer({
               fill="transparent"
               onPointerDown={(event) => onMidpointPointerDown(nodeId, edgeIndex, event)}
               pointerEvents="all"
-              r={radius}
+              r={FLOORPLAN_POLYGON_POINT_HIT_RADIUS_PX * unitsPerPixel}
               stroke="transparent"
               strokeWidth={FLOORPLAN_ENDPOINT_HIT_STROKE_WIDTH}
               style={{ cursor: EDITOR_CURSOR }}
@@ -4268,59 +3935,6 @@ const FloorplanPolygonHandleLayer = memo(function FloorplanPolygonHandleLayer({
     </>
   )
 })
-
-function FloorplanStairBuildPreviewLayer({
-  palette,
-}: {
-  palette: FloorplanRenderContextValue['palette']
-}) {
-  const mode = useEditor((s) => s.mode)
-  const tool = useEditor((s) => s.tool)
-  const point = useStairBuildPreview((s) => s.point)
-  const rotation = useStairBuildPreview((s) => s.rotation)
-  const rise = useStairBuildPreview((s) => s.rise)
-  const length = useStairBuildPreview((s) => s.length)
-  const stepCount = useStairBuildPreview((s) => s.stepCount)
-  const isActive = mode === 'build' && tool === 'stair'
-
-  const previewGeometry = useMemo(() => {
-    if (!(isActive && point && rise && rise > 0)) {
-      return null
-    }
-    const previewSegment = {
-      ...createSizedStairFlight(rise),
-      ...(length !== null ? { length } : {}),
-      ...(stepCount !== null ? { stepCount } : {}),
-      id: 'sseg_floorplan_preview' as const,
-      parentId: 'stair_floorplan_preview' as const,
-    }
-    const previewStair = StairNodeSchema.parse({
-      id: 'stair_floorplan_preview',
-      name: 'Staircase preview',
-      position: [point[0], 0, point[1]],
-      rotation,
-      children: [previewSegment.id],
-      metadata: { isTransient: true, isFloorplanPreview: true },
-    })
-    const nodes = { [previewStair.id]: previewStair, [previewSegment.id]: previewSegment }
-    return (
-      nodeRegistry.get(previewStair.type)?.floorplan?.(
-        previewStair,
-        buildFloorplanContext(previewStair, nodes, {
-          selected: false,
-          highlighted: false,
-          hovered: false,
-          moving: true,
-          unit: 'metric',
-          palette,
-        }),
-      ) ?? null
-    )
-  }, [isActive, point, rotation, rise, length, stepCount, palette])
-
-  if (!previewGeometry) return null
-  return <FloorplanGeometryRenderer geometry={previewGeometry} pointerEventsOverride="none" />
-}
 
 // Leaf overlay for the cursor-following draft preview: the cursor crosshair plus
 // the live polygon-draft edge (slab / zone / ceiling). Subscribes to
@@ -4478,264 +4092,34 @@ function FloorplanCursorIndicator(
   return <Editor2dFloorplanCursorIndicatorOverlay {...props} cursorPosition={cursorPosition} />
 }
 
-// Leaf overlay for the live wall / fence / roof draft segment (the directional
-// draws). It subscribes to the per-move END points in the draft store so a
+// Leaf overlay for the live draft segment of a fence, a duct or a pipe. It subscribes to the per-move END points in the draft store so a
 // `grid:move` re-renders ONLY this layer, not FloorplanPanel; the per-click
-// START points + render config arrive as props. Owns the draft polygon (wall +
-// roof rect), the fence segment line, and the wall length/angle measurement —
-// the cursor-following pieces the shared `FloorplanDraftLayer` no longer carries.
+// START point + render config arrive as props.
 function FloorplanLinearDraftLayer({
-  levelId,
-  wallDraftStart,
   fenceDraftStart,
-  roofDraftStart,
-  isWallBuildActive,
   isFenceBuildActive,
-  isRoofBuildActive,
-  walls,
-  unit,
   draftFill,
   draftStroke,
-  measurementStroke,
-  isDark,
   unitsPerPixel,
-  sceneRotationDeg,
 }: {
-  levelId: string | null
-  wallDraftStart: WallPlanPoint | null
   fenceDraftStart: WallPlanPoint | null
-  roofDraftStart: WallPlanPoint | null
-  isWallBuildActive: boolean
   isFenceBuildActive: boolean
-  isRoofBuildActive: boolean
-  walls: WallNode[]
-  unit: 'metric' | 'imperial'
   draftFill: string
   draftStroke: string
-  measurementStroke: string
-  isDark: boolean
   unitsPerPixel: number
-  sceneRotationDeg: number
 }) {
-  const metricNotation = useViewer((state) => state.metricNotation)
-  // The thickness the wall commits at, as the 3D draft shows it.
-  const wallDraftThickness = useWallDraftThickness(DEFAULT_WALL_THICKNESS)
-  const wallDraftEnd = useFloorplanDraftPreview((s) => s.wallDraftEnd)
-  const wallTypingActive = usePlacementTyping((s) => s.isActive)
   const fenceDraftEnd = useFloorplanDraftPreview((s) => s.fenceDraftEnd)
-  const roofDraftEnd = useFloorplanDraftPreview((s) => s.roofDraftEnd)
-  const roofDraftQuarterTurn = useFloorplanDraftPreview((s) => s.roofDraftQuarterTurn)
-  const wallRectangleDraftStart = useFloorplanDraftPreview((s) => s.wallRectangleDraftStart)
-  const wallPolygonDraftPoints = useFloorplanDraftPreview((s) => s.wallPolygonDraftPoints)
-  // The live cursor is the rectangle's opposite corner; select it only while a
-  // rectangle draft is open so idle moves don't re-render this layer.
-  const wallRectangleDraftEnd = useFloorplanDraftPreview((s) =>
-    s.wallRectangleDraftStart ? s.cursorPoint : null,
-  )
+  const runDraft = useFloorplanDraftPreview((s) => s.runDraft)
 
-  const draftPolygon = useMemo(() => {
-    if (
-      !(
-        levelId &&
-        wallDraftStart &&
-        wallDraftEnd &&
-        isSegmentLongEnough(wallDraftStart, wallDraftEnd)
-      )
-    ) {
+  const draftSegment = useMemo(() => {
+    const [start, end] = isFenceBuildActive ? [fenceDraftStart, fenceDraftEnd] : (runDraft ?? [])
+    if (!(start && end) || getPlanPointDistance(toPoint2D(start), toPoint2D(end)) < 1e-6) {
       return null
     }
-    const draftWall = getSharedFloorplanWall(
-      buildDraftWall(levelId, wallDraftStart, wallDraftEnd, wallDraftThickness),
-    )
-    // Keep the live draft preview cheap; full level-wide mitering here runs on every mouse move.
-    return getWallPlanFootprint(draftWall, EMPTY_WALL_MITER_DATA)
-  }, [levelId, wallDraftStart, wallDraftEnd, wallDraftThickness])
+    return { x1: toSvgX(start[0]), y1: toSvgY(start[1]), x2: toSvgX(end[0]), y2: toSvgY(end[1]) }
+  }, [fenceDraftEnd, fenceDraftStart, isFenceBuildActive, runDraft])
 
-  // Rectangle mode drafts four walls at once; they read exactly like a line
-  // draft — same mitered footprints, measurement plates and axis guides.
-  const rectangleDraft = useMemo(() => {
-    if (!(levelId && isWallBuildActive && wallRectangleDraftStart && wallRectangleDraftEnd)) {
-      return null
-    }
-    const corners = wallRectangleCorners(wallRectangleDraftStart, wallRectangleDraftEnd)
-    if (corners.length !== 4) return null
-    const draftWalls = corners.map((start, index) =>
-      getSharedFloorplanWall({
-        ...buildDraftWall(levelId, start, corners[(index + 1) % 4]!),
-        id: `wall_draft_${index}` as WallNode['id'],
-      }),
-    )
-    const miterData = calculateLevelMiters(draftWalls)
-    const polygons = draftWalls.map((wall) =>
-      formatPolygonPoints(getWallPlanFootprint(wall, miterData)),
-    )
-    // Measure the two sides meeting at the cursor corner. Corners wind
-    // counter-clockwise, so each side is measured end → start to push its
-    // plate outside the rectangle.
-    const cursorIndex = corners.findIndex(
-      ([x, z]) => x === wallRectangleDraftEnd[0] && z === wallRectangleDraftEnd[1],
-    )
-    const measurements = [cursorIndex - 1, cursorIndex].map((side) => {
-      const from = corners[(side + 5) % 4]!
-      const to = corners[(side + 4) % 4]!
-      const dx = to[0] - from[0]
-      const dy = to[1] - from[1]
-      const length = Math.hypot(dx, dy)
-      return {
-        lengthLabel: formatMeasurement(length, unit, null, metricNotation),
-        midpoint: [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2] as WallPlanPoint,
-        direction: [dx / length, dy / length] as WallPlanPoint,
-        angleLabels: [],
-      }
-    })
-    return { polygons, measurements }
-  }, [
-    isWallBuildActive,
-    levelId,
-    metricNotation,
-    unit,
-    wallRectangleDraftEnd,
-    wallRectangleDraftStart,
-  ])
-
-  // An open Polygon room's placed sides — draft state, drawn like the
-  // rectangle draft (mitered together) until the polygon is written.
-  const polygonRoomDraft = useMemo(() => {
-    if (!(levelId && isWallBuildActive && wallPolygonDraftPoints.length >= 2)) return null
-    const draftWalls = wallPolygonDraftPoints.slice(1).map((end, index) =>
-      getSharedFloorplanWall({
-        ...buildDraftWall(levelId, wallPolygonDraftPoints[index]!, end),
-        id: `wall_polygon_draft_${index}` as WallNode['id'],
-      }),
-    )
-    const miterData = calculateLevelMiters(draftWalls)
-    return draftWalls.map((wall) => formatPolygonPoints(getWallPlanFootprint(wall, miterData)))
-  }, [isWallBuildActive, levelId, wallPolygonDraftPoints])
-
-  const draftPolygonPoints = useMemo(() => {
-    if (isRoofBuildActive && roofDraftStart && roofDraftEnd) {
-      const minX = Math.min(roofDraftStart[0], roofDraftEnd[0])
-      const maxX = Math.max(roofDraftStart[0], roofDraftEnd[0])
-      const minY = Math.min(roofDraftStart[1], roofDraftEnd[1])
-      const maxY = Math.max(roofDraftStart[1], roofDraftEnd[1])
-
-      if (Math.abs(maxX - minX) >= 1e-6 || Math.abs(maxY - minY) >= 1e-6) {
-        return formatPolygonPoints([
-          { x: minX, y: minY },
-          { x: maxX, y: minY },
-          { x: maxX, y: maxY },
-          { x: minX, y: maxY },
-        ])
-      }
-    }
-    return draftPolygon ? formatPolygonPoints(draftPolygon) : null
-  }, [draftPolygon, isRoofBuildActive, roofDraftEnd, roofDraftStart])
-
-  const roofDraftDirectionLine = useMemo(() => {
-    if (!(isRoofBuildActive && roofDraftStart && roofDraftEnd)) return null
-    const minX = Math.min(roofDraftStart[0], roofDraftEnd[0])
-    const maxX = Math.max(roofDraftStart[0], roofDraftEnd[0])
-    const minY = Math.min(roofDraftStart[1], roofDraftEnd[1])
-    const maxY = Math.max(roofDraftStart[1], roofDraftEnd[1])
-    if (maxX - minX < 1e-6 || maxY - minY < 1e-6) return null
-
-    const centerX = (minX + maxX) / 2
-    const centerY = (minY + maxY) / 2
-    return roofDraftQuarterTurn
-      ? { x1: centerX, y1: minY, x2: centerX, y2: maxY }
-      : { x1: minX, y1: centerY, x2: maxX, y2: centerY }
-  }, [isRoofBuildActive, roofDraftEnd, roofDraftQuarterTurn, roofDraftStart])
-
-  const fenceDraftSegment = useMemo(() => {
-    if (!(isFenceBuildActive && fenceDraftStart && fenceDraftEnd)) {
-      return null
-    }
-    if (getPlanPointDistance(toPoint2D(fenceDraftStart), toPoint2D(fenceDraftEnd)) < 1e-6) {
-      return null
-    }
-    return {
-      x1: toSvgX(fenceDraftStart[0]),
-      y1: toSvgY(fenceDraftStart[1]),
-      x2: toSvgX(fenceDraftEnd[0]),
-      y2: toSvgY(fenceDraftEnd[1]),
-    }
-  }, [fenceDraftEnd, fenceDraftStart, isFenceBuildActive])
-
-  // Live length + angle feedback for the wall draft — parity with the 3D
-  // `WallTool`, ported to 2D plan space.
-  const draftWallMeasurement = useMemo(() => {
-    if (
-      !(
-        isWallBuildActive &&
-        wallDraftStart &&
-        wallDraftEnd &&
-        isSegmentLongEnough(wallDraftStart, wallDraftEnd)
-      )
-    ) {
-      return null
-    }
-
-    const dx = wallDraftEnd[0] - wallDraftStart[0]
-    const dy = wallDraftEnd[1] - wallDraftStart[1]
-    const length = Math.hypot(dx, dy)
-
-    const draftFromStart: WallPlanPoint = [dx, dy]
-    const draftFromEnd: WallPlanPoint = [-dx, -dy]
-    const endpoints = [
-      { id: 'start', point: wallDraftStart, draftVector: draftFromStart },
-      { id: 'end', point: wallDraftEnd, draftVector: draftFromEnd },
-    ] as const
-
-    type AngleLabel = {
-      id: string
-      label: string
-      center: WallPlanPoint
-      radius: number
-      startAngle: number
-      endAngle: number
-      midAngle: number
-    }
-
-    const angleLabels: AngleLabel[] = []
-    for (const endpoint of endpoints) {
-      const connectedWall = walls.find((wall) =>
-        Boolean(getSegmentAngleReferenceAtPoint(endpoint.point, wall)),
-      )
-      if (!connectedWall) continue
-      const ref = getSegmentAngleReferenceAtPoint(endpoint.point, connectedWall)
-      if (!ref) continue
-
-      const angle = getAngleToSegmentReference(endpoint.draftVector, ref)
-      if (angle === null) continue
-      const arc = getAngleArcToSegmentReference(endpoint.draftVector, ref)
-      if (!arc || arc.angle < 0.01) continue
-
-      const refLen = Math.hypot(ref.vector[0], ref.vector[1])
-      const radius = Math.max(0.32, Math.min(0.72, Math.min(length, refLen) * 0.28))
-
-      angleLabels.push({
-        id: endpoint.id,
-        label: formatAngleRadians(angle),
-        center: endpoint.point,
-        radius,
-        startAngle: arc.startAngle,
-        endAngle: arc.endAngle,
-        midAngle: arc.midAngle,
-      })
-    }
-
-    return {
-      lengthLabel: formatMeasurement(length, unit, null, metricNotation),
-      midpoint: [
-        (wallDraftStart[0] + wallDraftEnd[0]) / 2,
-        (wallDraftStart[1] + wallDraftEnd[1]) / 2,
-      ] as WallPlanPoint,
-      direction: [dx / length, dy / length] as WallPlanPoint,
-      angleLabels,
-    }
-  }, [isWallBuildActive, metricNotation, unit, wallDraftEnd, wallDraftStart, walls])
-
-  // Axis guides for wall and fence drafts — parity with the 3D tools'
+  // Axis guides for a fence draft — parity with the 3D tool's
   // `DraftAxisGuides`: an X/Z cross through the draft start, and a single
   // long line PERPENDICULAR to the segment through the moving endpoint (a
   // second cross would collide with the start cross on axis-aligned
@@ -4776,27 +4160,11 @@ function FloorplanLinearDraftLayer({
         y2: end[1] + ny * DRAFT_AXIS_GUIDE_EXTENT,
       })
     }
-    if (isWallBuildActive && wallDraftStart && wallDraftEnd) {
-      pushDraft(wallDraftStart, wallDraftEnd)
-    }
-    if (isWallBuildActive && wallRectangleDraftStart && wallRectangleDraftEnd) {
-      pushCross(wallRectangleDraftStart)
-      pushCross(wallRectangleDraftEnd)
-    }
     if (isFenceBuildActive && fenceDraftStart && fenceDraftEnd) {
       pushDraft(fenceDraftStart, fenceDraftEnd)
     }
     return lines.length > 0 ? lines : null
-  }, [
-    isFenceBuildActive,
-    isWallBuildActive,
-    fenceDraftEnd,
-    fenceDraftStart,
-    wallDraftEnd,
-    wallDraftStart,
-    wallRectangleDraftEnd,
-    wallRectangleDraftStart,
-  ])
+  }, [isFenceBuildActive, fenceDraftEnd, fenceDraftStart])
 
   return (
     <>
@@ -4821,96 +4189,14 @@ function FloorplanLinearDraftLayer({
         anchorFill={draftStroke}
         draftAnchorPoints={EMPTY_DRAFT_ANCHOR_POINTS}
         draftFill={draftFill}
-        draftPolygonPoints={draftPolygonPoints}
+        draftPolygonPoints={null}
         draftStroke={draftStroke}
-        linearDraftSegment={fenceDraftSegment}
+        linearDraftSegment={draftSegment}
         polygonDraftClosingSegment={null}
         polygonDraftPolygonPoints={null}
         polygonDraftPolylinePoints={null}
         unitsPerPixel={unitsPerPixel}
       />
-
-      {roofDraftDirectionLine && (
-        <line
-          pointerEvents="none"
-          stroke={draftStroke}
-          strokeLinecap="round"
-          strokeWidth={unitsPerPixel * 1.5}
-          x1={toSvgX(roofDraftDirectionLine.x1)}
-          x2={toSvgX(roofDraftDirectionLine.x2)}
-          y1={toSvgY(roofDraftDirectionLine.y1)}
-          y2={toSvgY(roofDraftDirectionLine.y2)}
-        />
-      )}
-
-      {draftWallMeasurement && (
-        <FloorplanDraftMeasurement
-          labelBackground={isDark ? '#0f172a' : '#ffffff'}
-          labelText={isDark ? '#e2e8f0' : '#171717'}
-          lengthHidden={wallTypingActive}
-          measurement={draftWallMeasurement}
-          measurementStroke={measurementStroke}
-          sceneRotationDeg={sceneRotationDeg}
-          unitsPerPixel={unitsPerPixel}
-        />
-      )}
-
-      {wallTypingActive && isWallBuildActive && wallDraftStart ? (
-        <FloorplanPlacementTypingHud
-          placeholders={[
-            draftWallMeasurement?.lengthLabel ?? '',
-            wallDraftEnd ? formatWallDraftHeading(wallDraftStart, wallDraftEnd) : '',
-          ]}
-          sceneRotationDeg={sceneRotationDeg}
-          unitsPerPixel={unitsPerPixel}
-          x={(draftWallMeasurement?.midpoint ?? wallDraftStart)[0]}
-          y={(draftWallMeasurement?.midpoint ?? wallDraftStart)[1]}
-        />
-      ) : null}
-
-      {polygonRoomDraft?.map((points, index) => (
-        <FloorplanDraftLayer
-          anchorFill={draftStroke}
-          draftAnchorPoints={EMPTY_DRAFT_ANCHOR_POINTS}
-          draftFill={draftFill}
-          draftPolygonPoints={points}
-          draftStroke={draftStroke}
-          key={`polygon-room-${index}`}
-          linearDraftSegment={null}
-          polygonDraftClosingSegment={null}
-          polygonDraftPolygonPoints={null}
-          polygonDraftPolylinePoints={null}
-          unitsPerPixel={unitsPerPixel}
-        />
-      ))}
-
-      {rectangleDraft?.polygons.map((points, index) => (
-        <FloorplanDraftLayer
-          anchorFill={draftStroke}
-          draftAnchorPoints={EMPTY_DRAFT_ANCHOR_POINTS}
-          draftFill={draftFill}
-          draftPolygonPoints={points}
-          draftStroke={draftStroke}
-          key={index}
-          linearDraftSegment={null}
-          polygonDraftClosingSegment={null}
-          polygonDraftPolygonPoints={null}
-          polygonDraftPolylinePoints={null}
-          unitsPerPixel={unitsPerPixel}
-        />
-      ))}
-
-      {rectangleDraft?.measurements.map((measurement, index) => (
-        <FloorplanDraftMeasurement
-          key={index}
-          labelBackground={isDark ? '#0f172a' : '#ffffff'}
-          labelText={isDark ? '#e2e8f0' : '#171717'}
-          measurement={measurement}
-          measurementStroke={measurementStroke}
-          sceneRotationDeg={sceneRotationDeg}
-          unitsPerPixel={unitsPerPixel}
-        />
-      ))}
     </>
   )
 }
@@ -4945,14 +4231,10 @@ export function FloorplanPanel({
   const floorplanSpacePanPressedRef = useRef(false)
   const floorplanNavigationClickSuppressedRef = useRef(false)
   const guideInteractionRef = useRef<GuideInteractionState | null>(null)
-  // Late-bound so the window keydown effect can commit the wall draft at the
-  // typed length without an ordering dependency on `handleWallPlacementPoint`.
-  const wallPlacementPointRef = useRef<((point: WallPlanPoint) => void) | null>(null)
+  const guidePressRef = useRef<HeldPress | null>(null)
   const guideTransformDraftRef = useRef<GuideTransformDraft | null>(null)
-  const pendingFenceDragRef = useRef<PendingFenceDragState | null>(null)
-  const wallEndpointDragRef = useRef<WallEndpointDragState | null>(null)
-  const wallCurveDragRef = useRef<WallCurveDragState | null>(null)
   const siteBoundaryDraftRef = useRef<SiteBoundaryDraft | null>(null)
+  const sitePressRef = useRef<HeldPress | null>(null)
   const gestureScaleRef = useRef(1)
   const panelInteractionRef = useRef<PanelInteractionState | null>(null)
   const panelBoundsRef = useRef<ViewportBounds | null>(null)
@@ -5090,7 +4372,7 @@ export function FloorplanPanel({
   // `movingNode` carries the building's id even if the explicit
   // selection has been cleared as part of the move handoff.
   const movingBuildingId =
-    movingNode && nodeRegistry.get(movingNode.type)?.capabilities?.floorplanLevelContainer
+    movingNode && nodeRegistry.forNode(movingNode)?.capabilities?.floorplanLevelContainer
       ? movingNode.id
       : null
   const ambientBuildingId = currentBuildingId ?? movingBuildingId
@@ -5138,47 +4420,6 @@ export function FloorplanPanel({
   // are the per-move hot values — they live in `useFloorplanDraftPreview` so a
   // `grid:move` re-renders only `FloorplanLinearDraftLayer`, not this panel.
   // Shims keep the `setXDraftEnd(value | prev => …)` call sites unchanged.
-  const [draftStart, setDraftStart] = useState<WallPlanPoint | null>(null)
-  const [wallChainFirstVertex, setWallChainFirstVertex] = useState<WallPlanPoint | null>(null)
-  const wallConstructionOptionsRef =
-    useRef<ReturnType<typeof resolveTerrainWallConstructionOptions>>(undefined)
-  // Walls committed by the current 2D-only chain — exclusion set for the
-  // T-junction chain-termination test (mirrors the 3D tool's `chainWallIds`).
-  const wallChainWallIdsRef = useRef<string[]>([])
-  // Split view: the 3D wall tool owns the commit and publishes each segment's
-  // resolved end as the chain start. Re-base this panel's draft onto it so a
-  // typed Enter in the plan projects from the segment the 3D chain is
-  // actually drafting — without this, `draftStart` stays on the last point
-  // the panel itself placed and the typed commit uses a stale origin. In
-  // 2D-only the panel is the committer and never publishes, so this
-  // subscription stays dormant there.
-  useEffect(() => {
-    if (!(mode === 'build' && tool === 'wall')) return
-    const adopt = (next: WallPlanPoint | null) => {
-      if (!next) return
-      setDraftStart((current) =>
-        current && current[0] === next[0] && current[1] === next[1] ? current : next,
-      )
-      setWallChainFirstVertex((current) => current ?? next)
-    }
-    adopt(useSegmentDraftChain.getState().wall)
-    return useSegmentDraftChain.subscribe((state, previousState) => {
-      if (state.wall === previousState.wall) return
-      adopt(state.wall)
-    })
-  }, [mode, tool])
-  // Direction of the run's last wall (a pulled run's source first): the next
-  // holds square to it. Null before the run has a wall.
-  const wallRunReferenceRef = useRef<WallPlanPoint | null>(null)
-  const setDraftEnd = useCallback(
-    (next: WallPlanPoint | null | ((prev: WallPlanPoint | null) => WallPlanPoint | null)) => {
-      const store = useFloorplanDraftPreview.getState()
-      store.setWallDraftEnd(typeof next === 'function' ? next(store.wallDraftEnd) : next)
-    },
-    [],
-  )
-  // The pointer's own (snapped) wall draft end; a typed session re-projects it.
-  const wallDraftPointerRef = useRef<WallPlanPoint | null>(null)
   const [fenceDraftStart, setFenceDraftStart] = useState<WallPlanPoint | null>(null)
   const setFenceDraftEnd = useCallback(
     (next: WallPlanPoint | null | ((prev: WallPlanPoint | null) => WallPlanPoint | null)) => {
@@ -5187,16 +4428,9 @@ export function FloorplanPanel({
     },
     [],
   )
-  // The roof tool that owns the input (the 3D tool, or the plan's own in 2D-only view) writes the
-  // roof draft from the corners it snaps and commits; the plan only draws it, so its rectangle is
-  // the roof the next click makes.
-  const roofDraftStart = useFloorplanDraftPreview((s) => s.roofDraftStart)
   // Mirror the per-click draft START anchors into the shared draft store so
   // out-of-tree consumers (such as host-owned preview publishers) see the whole open
   // segment without subscribing to this panel's state.
-  useEffect(() => {
-    useFloorplanDraftPreview.getState().setWallDraftStart(draftStart)
-  }, [draftStart])
   useEffect(() => {
     useFloorplanDraftPreview.getState().setFenceDraftStart(fenceDraftStart)
   }, [fenceDraftStart])
@@ -5251,8 +4485,6 @@ export function FloorplanPanel({
     },
     [],
   )
-  const [wallEndpointDraft, setWallEndpointDraft] = useState<WallEndpointDraft | null>(null)
-  const [wallCurveDraft, setWallCurveDraft] = useState<WallCurveDraft | null>(null)
   const [hoveredSiteHandleId, setHoveredSiteHandleId] = useState<string | null>(null)
   const [hoveredGuideCorner, setHoveredGuideCorner] = useState<GuideCorner | null>(null)
   const floorplanSelectionTool = useEditor((s) => s.floorplanSelectionTool)
@@ -5442,7 +4674,7 @@ export function FloorplanPanel({
     useLiveNodeOverrides.getState().clearFields(siteId, ['polygon'])
   }, [])
   const movingOpeningType =
-    movingNode?.type === 'door' || movingNode?.type === 'window' ? movingNode.type : null
+    isNativeDoor(movingNode) || isNativeWindow(movingNode) ? movingNode.type : null
 
   const visibleGuides = useMemo<GuideNode[]>(() => {
     if (!showGuides) {
@@ -5519,72 +4751,8 @@ export function FloorplanPanel({
     guideTransformDraft,
   )
   const floorplanWalls = useMemo(() => walls.map(getFloorplanWall), [walls])
-  const wallMiterData = useMemo(() => calculateLevelMiters(floorplanWalls), [floorplanWalls])
+  const wallMiterData = useMemo(() => calculateWallMiters(floorplanWalls), [floorplanWalls])
   const wallById = useMemo(() => new Map(walls.map((wall) => [wall.id, wall] as const)), [walls])
-  const floorplanWallById = useMemo(
-    () => new Map(floorplanWalls.map((wall) => [wall.id, wall] as const)),
-    [floorplanWalls],
-  )
-  const displayWallById = useMemo(() => {
-    if (!(wallEndpointDraft || wallCurveDraft)) {
-      return wallById
-    }
-
-    const nextWallById = new Map(wallById)
-
-    if (wallEndpointDraft) {
-      for (const draftUpdate of getWallEndpointDraftUpdates(wallEndpointDraft)) {
-        const wall = nextWallById.get(draftUpdate.id)
-        if (!wall) {
-          continue
-        }
-
-        nextWallById.set(
-          wall.id,
-          buildWallWithUpdatedEndpoints(wall, draftUpdate.start, draftUpdate.end),
-        )
-      }
-    }
-
-    if (wallCurveDraft) {
-      const wall = nextWallById.get(wallCurveDraft.wallId)
-      if (wall) {
-        nextWallById.set(wall.id, { ...wall, curveOffset: wallCurveDraft.curveOffset })
-      }
-    }
-
-    return nextWallById
-  }, [wallById, wallCurveDraft, wallEndpointDraft])
-  const displayFloorplanWallById = useMemo(() => {
-    if (!(wallEndpointDraft || wallCurveDraft)) {
-      return floorplanWallById
-    }
-
-    const nextFloorplanWallById = new Map(floorplanWallById)
-    let hasPreviewWalls = false
-
-    if (wallEndpointDraft) {
-      for (const draftUpdate of getWallEndpointDraftUpdates(wallEndpointDraft)) {
-        const previewWall = displayWallById.get(draftUpdate.id)
-        if (!previewWall) {
-          continue
-        }
-
-        nextFloorplanWallById.set(previewWall.id, getFloorplanWall(previewWall))
-        hasPreviewWalls = true
-      }
-    }
-
-    if (wallCurveDraft) {
-      const previewWall = displayWallById.get(wallCurveDraft.wallId)
-      if (previewWall) {
-        nextFloorplanWallById.set(previewWall.id, getFloorplanWall(previewWall))
-        hasPreviewWalls = true
-      }
-    }
-
-    return hasPreviewWalls ? nextFloorplanWallById : floorplanWallById
-  }, [displayWallById, floorplanWallById, wallCurveDraft, wallEndpointDraft])
   // Ceilings on the active level, projected to 2D polygons for hit-testing
   // ceiling-item placement clicks/moves. Committed ceilings render through
   // the registry; this memo is placement data, not a rendering fallback.
@@ -5655,10 +4823,10 @@ export function FloorplanPanel({
     const children = referenceFloorDescendants.filter(
       (node) => node.parentId === referenceFloorLevel.id,
     )
-    const referenceWalls = children.filter((node): node is WallNode => node.type === 'wall')
+    const referenceWalls = children.filter((node): node is WallNode => isNativeWall(node))
     const referenceFences = children.filter((node): node is FenceNode => node.type === 'fence')
-    const referenceColumns = children.filter((node): node is ColumnNode => node.type === 'column')
-    const referenceSlabs = children.filter((node): node is SlabNode => node.type === 'slab')
+    const referenceColumns = children.filter((node): node is ColumnNode => isNativeColumn(node))
+    const referenceSlabs = children.filter((node): node is SlabNode => isNativeSlab(node))
     const referenceCeilings = children.filter(
       (node): node is CeilingNode => node.type === 'ceiling',
     )
@@ -5666,7 +4834,7 @@ export function FloorplanPanel({
     const referenceDescendantById = new Map(referenceDescendants.map((node) => [node.id, node]))
 
     const referenceFloorplanWalls = referenceWalls.map(getFloorplanWall)
-    const referenceWallMiterData = calculateLevelMiters(referenceFloorplanWalls)
+    const referenceWallMiterData = calculateWallMiters(referenceFloorplanWalls)
     const referenceFloorplanWallById = new Map(
       referenceFloorplanWalls.map((wall) => [wall.id, wall] as const),
     )
@@ -5683,7 +4851,7 @@ export function FloorplanPanel({
     })
 
     const openingPolygons = referenceDescendants.flatMap((node) => {
-      if (!(node.type === 'door' || node.type === 'window')) {
+      if (!(isNativeDoor(node) || isNativeWindow(node))) {
         return []
       }
 
@@ -5795,7 +4963,7 @@ export function FloorplanPanel({
         return []
       }
 
-      const builder = nodeRegistry.get(node.type)?.floorplan
+      const builder = nodeRegistry.forNode(node)?.floorplan
       if (!builder) {
         return []
       }
@@ -5875,49 +5043,34 @@ export function FloorplanPanel({
   )
 
   const isSiteEditActive = phase === 'site'
-  const isWallBuildActive = mode === 'build' && tool === 'wall'
   const isZoneBuildActive = mode === 'build' && tool === 'zone'
   const isPolygonBuildActive = isZoneBuildActive
   const isPolygonDraftBuildActive = isPolygonBuildActive
   const isFenceBuildActive = mode === 'build' && tool === 'fence'
   const fenceContinuation = useEditor((state) => state.continuationByContext.fence)
-  const isRoofBuildActive = mode === 'build' && tool === 'roof'
-  const isStairBuildActive = mode === 'build' && tool === 'stair'
-  const isStairMoveActive = movingNode?.type === 'stair'
-  const isRoofMoveActive = movingNode?.type === 'roof' || movingNode?.type === 'roof-segment'
   const isFenceMoveActive = movingNode?.type === 'fence'
-  const isWallMoveActive = movingNode?.type === 'wall'
-  const isWallCurveActive = isCurveReshape && reshapingNode?.type === 'wall'
+  const isWallMoveActive = isNativeWall(movingNode)
+  const isWallCurveActive = isCurveReshape && isNativeWall(reshapingNode)
   const isFenceCurveActive = isCurveReshape && reshapingNode?.type === 'fence'
   const isFenceEndpointMoveActive = endpointReshape !== null && reshapingNode?.type === 'fence'
   const isItemPlacementPreviewActive =
     (mode === 'build' && tool === 'item') || movingNode?.type === 'item'
-  // Any registry-driven kind whose tool is currently active. Lets the floor
-  // plan emit `grid:click` / `grid:move` events to that kind's placement tool
-  // (shelf today; future Phase 5 kinds the moment they register a `tool`).
-  // Independent of whether the kind has a `def.floorplan` builder — placement
-  // works as long as the kind's tool subscribes to the emitter.
-  const isRegistryToolBuildActive =
-    mode === 'build' &&
-    tool != null &&
-    nodeRegistry.has(tool) &&
-    !(movingNode && nodeRegistry.get(movingNode.type)?.placement)
+  // The armed build tool, a registered kind's or one the host app brings (a saved
+  // room), reads the plan's `grid:click` / `grid:move` as it does the 3D grid's.
+  const isGridToolBuildActive =
+    mode === 'build' && tool != null && !(movingNode && nodeRegistry.forNode(movingNode)?.placement)
   const isDrawingFamilyHole = useInteractionScope(
     (s) => s.scope.kind === 'reshaping' && s.scope.reshape === 'hole' && s.scope.holeIndex === -1,
   )
   const isFloorplanGridInteractionActive =
     isDrawingFamilyHole ||
     isFenceBuildActive ||
-    isRoofBuildActive ||
-    isStairBuildActive ||
-    isStairMoveActive ||
-    isRoofMoveActive ||
     isFenceMoveActive ||
     isWallMoveActive ||
     isWallCurveActive ||
     isFenceCurveActive ||
     isFenceEndpointMoveActive ||
-    isRegistryToolBuildActive
+    isGridToolBuildActive
   // biome-ignore lint/correctness/useExhaustiveDependencies: `levelId` is an intentional re-run trigger; the effect drops the placement ghost when the active level changes.
   useEffect(() => {
     usePlacementPreview.getState().clear()
@@ -6013,7 +5166,7 @@ export function FloorplanPanel({
     })
   }, [canUseSiteBoundaryVertexHandles, siteVertexDragState, visibleSitePolygon])
 
-  // The live wall / fence / roof draft preview (polygon + fence segment + wall
+  // The live wall / fence draft preview (polygon + fence segment + wall
   // measurement) moved into `FloorplanLinearDraftLayer`, which reads the per-
   // move END points from the draft store so it re-renders per move without
   // re-rendering this panel.
@@ -6956,11 +6109,11 @@ export function FloorplanPanel({
             stairAccent: '#f8fafc',
             stairTread: 'rgba(226, 232, 240, 0.68)',
             stairSelectedTread: 'rgba(147, 197, 253, 0.86)',
-            endpointHandleFill: '#fff7ed',
-            endpointHandleStroke: '#c2410c',
-            endpointHandleHoverStroke: '#fb923c',
-            endpointHandleActiveFill: '#fff7ed',
-            endpointHandleActiveStroke: '#f97316',
+            endpointHandleFill: POINT_LOOK.light,
+            endpointHandleStroke: HANDLE_COLOR,
+            endpointHandleHoverStroke: HANDLE_HOVER_COLOR,
+            endpointHandleActiveFill: POINT_LOOK.light,
+            endpointHandleActiveStroke: HANDLE_COLOR,
             curveHandleFill: '#ccfbf1',
             curveHandleStroke: '#0f766e',
             curveHandleHoverStroke: '#14b8a6',
@@ -7012,11 +6165,11 @@ export function FloorplanPanel({
             stairAccent: 'rgba(23, 23, 23, 0.96)',
             stairTread: 'rgba(38, 38, 38, 0.62)',
             stairSelectedTread: 'rgba(37, 99, 235, 0.78)',
-            endpointHandleFill: '#fff7ed',
-            endpointHandleStroke: '#c2410c',
-            endpointHandleHoverStroke: '#fb923c',
-            endpointHandleActiveFill: '#fff7ed',
-            endpointHandleActiveStroke: '#f97316',
+            endpointHandleFill: POINT_LOOK.light,
+            endpointHandleStroke: HANDLE_COLOR,
+            endpointHandleHoverStroke: HANDLE_HOVER_COLOR,
+            endpointHandleActiveFill: POINT_LOOK.light,
+            endpointHandleActiveStroke: HANDLE_COLOR,
             curveHandleFill: '#ccfbf1',
             curveHandleStroke: '#0f766e',
             curveHandleHoverStroke: '#14b8a6',
@@ -7444,6 +6597,7 @@ export function FloorplanPanel({
   }, [buildingRotationDeg, publishFloorplanNavigationPose, smoothFloorplanNavigationView])
 
   const clearGuideInteraction = useCallback(() => {
+    guidePressRef.current?.end()
     guideInteractionRef.current = null
     guideTransformDraftRef.current = null
     setGuideTransformDraft(null)
@@ -7998,77 +7152,20 @@ export function FloorplanPanel({
     }
   }, [isFloorplanOpen, stopFloorplanViewAnimation])
 
-  // Typing reshapes the plan's own draft without a pointer move.
-  useEffect(() => {
-    if (!draftStart) return
-    return usePlacementTyping.subscribe((state, previous) => {
-      if (state.fields === previous.fields && state.isActive === previous.isActive) return
-      const pointer = wallDraftPointerRef.current
-      if (!pointer) return
-      setDraftEnd(
-        (state.isActive &&
-          resolveTypedWallEnd(
-            draftStart,
-            pointer,
-            state.fields,
-            placementTypingLengthOptions(unit, metricNotation),
-            getSegmentGridStep(),
-          )) ||
-          pointer,
-      )
-    })
-  }, [draftStart, metricNotation, setDraftEnd, unit])
-  // Clearing an open wall draft drops a Polygon room in progress (nothing of
-  // it was written); paths that keep it commit first.
-  const clearWallPlacementDraft = useCallback(() => {
-    discardWallPolygonDraft()
-    setDraftStart(null)
-    setWallChainFirstVertex(null)
-    wallConstructionOptionsRef.current = undefined
-    wallChainWallIdsRef.current = []
-    wallRunReferenceRef.current = null
-    setDraftEnd(null)
-    wallDraftPointerRef.current = null
-    usePlacementTyping.getState().clear()
-    useSegmentDraftChain.getState().clear('wall')
-    // A run pulled from a wall end ends with the plan's draft: back to Select.
-    endWallPullRun()
-  }, [setDraftEnd])
   const clearFencePlacementDraft = useCallback(() => {
     setFenceDraftStart(null)
     setFenceDraftEnd(null)
   }, [setFenceDraftEnd])
-  const clearRoofPlacementDraft = useCallback(() => {
-    const draft = useFloorplanDraftPreview.getState()
-    draft.setRoofDraftStart(null)
-    draft.setRoofDraftEnd(null)
-  }, [])
   const clearZonePlacementDraft = useCallback(() => {
     setZoneDraftPoints([])
   }, [])
 
-  const clearWallEndpointDrag = useCallback(() => {
-    wallEndpointDragRef.current = null
-    setWallEndpointDraft(null)
-    useWallSnapIndicator.getState().clear()
-  }, [])
-  const clearWallCurveDrag = useCallback(() => {
-    wallCurveDragRef.current = null
-    setWallCurveDraft(null)
-  }, [])
   const clearSiteBoundaryInteraction = useCallback(() => {
+    sitePressRef.current?.end()
     const draft = siteBoundaryDraftRef.current
     if (draft) {
       clearSiteBoundaryLivePreview(draft.siteId)
-      const scope = useInteractionScope.getState().scope
-      const activeHandleDrag =
-        scope.kind === 'handle-drag' ? { nodeId: scope.nodeId, label: scope.handle } : null
-      if (
-        activeHandleDrag?.nodeId === draft.siteId &&
-        activeHandleDrag.label === SITE_BOUNDARY_DRAG_LABEL
-      ) {
-        useInteractionScope.getState().endIf((sc) => sc.kind === 'handle-drag')
-      }
+      usePlacementPreview.getState().setValidity(true)
     }
 
     siteBoundaryDraftRef.current = null
@@ -8082,12 +7179,8 @@ export function FloorplanPanel({
   }, [setMode, setPhase])
 
   const clearDraft = useCallback(() => {
-    clearWallPlacementDraft()
     clearFencePlacementDraft()
-    clearRoofPlacementDraft()
     clearZonePlacementDraft()
-    clearWallEndpointDrag()
-    clearWallCurveDrag()
     clearSiteBoundaryInteraction()
     setCursorPoint(null)
     // Drop any Figma-style alignment guide a draft branch left behind so it
@@ -8096,78 +7189,25 @@ export function FloorplanPanel({
     useWallSnapIndicator.getState().clear()
   }, [
     clearFencePlacementDraft,
-    clearRoofPlacementDraft,
-    clearWallCurveDrag,
     clearSiteBoundaryInteraction,
-    clearWallEndpointDrag,
-    clearWallPlacementDraft,
     clearZonePlacementDraft,
     setCursorPoint,
   ])
 
   useEffect(() => {
-    if (isWallBuildActive || isFenceBuildActive || isRoofBuildActive || isPolygonDraftBuildActive) {
+    if (isFenceBuildActive || isPolygonDraftBuildActive) {
       return
     }
 
     clearDraft()
-  }, [
-    clearDraft,
-    isFenceBuildActive,
-    isPolygonDraftBuildActive,
-    isRoofBuildActive,
-    isWallBuildActive,
-  ])
+  }, [clearDraft, isFenceBuildActive, isPolygonDraftBuildActive])
 
   useEffect(() => {
-    const handleCancel = () => {
-      if (endFloorplanWallTypingOnCancel()) return
-      clearDraft()
-    }
-
-    emitter.on('tool:cancel', handleCancel)
+    emitter.on('tool:cancel', clearDraft)
     return () => {
-      emitter.off('tool:cancel', handleCancel)
+      emitter.off('tool:cancel', clearDraft)
     }
   }, [clearDraft])
-
-  // Split view: when the 3D wall tool stops drafting (auto-close,
-  // T-junction, single-segment, cancel) it clears the published chain start.
-  // That null clear must tear this panel's draft down too, or the 2D side
-  // keeps a live draft that swallows typing keys against a chain the 3D
-  // view already ended. Lives here (below `clearDraft`)
-  // rather than beside the re-base subscription so the teardown stays
-  // reachable.
-  useEffect(() => {
-    if (!(mode === 'build' && tool === 'wall')) return
-    return useSegmentDraftChain.subscribe((state, previousState) => {
-      if (state.wall === null && previousState.wall !== null) clearDraft()
-    })
-  }, [mode, tool, clearDraft])
-
-  // A wall end's pull grip pressed in the plan opens the Walls run at that
-  // end: start the plan's draft there, as if the end had been clicked. A pull
-  // from the 3D view drafts there (the plan beside it follows its moves).
-  const wallPullRun = useWallPullRun((state) => state.run)
-  const seededWallPullSeqRef = useRef<number | null>(null)
-  useEffect(() => {
-    if (!(wallPullRun && wallPullRun.origin === '2d' && isWallBuildActive && levelId)) return
-    if (seededWallPullSeqRef.current === wallPullRun.seq) return
-    seededWallPullSeqRef.current = wallPullRun.seq
-    const start = wallPullRun.start
-    wallConstructionOptionsRef.current = resolveTerrainWallConstructionOptions(
-      useScene.getState().nodes,
-      levelId,
-      start,
-      useEditor.getState().toolDefaults.wall,
-    )
-    wallChainWallIdsRef.current = []
-    wallRunReferenceRef.current = wallPullRun.reference
-    setDraftStart(start)
-    setWallChainFirstVertex(start)
-    setDraftEnd(start)
-    setCursorPoint(start)
-  }, [isWallBuildActive, levelId, setCursorPoint, setDraftEnd, wallPullRun])
 
   const createZoneOnCurrentLevel = useCallback(
     (points: WallPlanPoint[]) => {
@@ -8194,13 +7234,6 @@ export function FloorplanPanel({
     },
     [levelId, setSelection],
   )
-
-  useEffect(() => {
-    if (!isStairBuildActive) {
-      useStairBuildPreview.getState().reset()
-      return
-    }
-  }, [isStairBuildActive])
 
   useEffect(() => {
     if (!isItemPlacementPreviewActive) {
@@ -8252,7 +7285,7 @@ export function FloorplanPanel({
   }, [isItemPlacementPreviewActive, scheduleMovingFloorplanNodeRefresh])
 
   useEffect(() => {
-    if (!(movingNode?.type === 'door' || movingNode?.type === 'window')) {
+    if (!(isNativeDoor(movingNode) || isNativeWindow(movingNode))) {
       return
     }
 
@@ -8366,31 +7399,6 @@ export function FloorplanPanel({
     return unsubscribe
   }, [movingNode, scheduleMovingFloorplanNodeRefresh])
 
-  // Read by the typed-entry listener, registered once so it stays ahead of
-  // the global shortcuts.
-  const wallTypingSourceRef = useRef({
-    draftStart: null as WallPlanPoint | null,
-    lengthOptions: placementTypingLengthOptions(unit, metricNotation),
-  })
-  wallTypingSourceRef.current = {
-    draftStart: isWallBuildActive ? draftStart : null,
-    lengthOptions: placementTypingLengthOptions(unit, metricNotation),
-  }
-  useEffect(
-    () =>
-      installFloorplanWallTypingKeys({
-        getDraft: () => {
-          const { draftStart: start, lengthOptions } = wallTypingSourceRef.current
-          if (!start) return null
-          const pointer =
-            wallDraftPointerRef.current ?? useFloorplanDraftPreview.getState().wallDraftEnd ?? start
-          return { start, pointer, lengthOptions }
-        },
-        commit: (pointer) => wallPlacementPointRef.current?.(pointer),
-      }),
-    [],
-  )
-
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
@@ -8415,23 +7423,7 @@ export function FloorplanPanel({
       }
 
       if (
-        isStairBuildActive &&
-        visibleScene(useEditor.getState()) === '2d' &&
-        (event.key === 'r' || event.key === 'R')
-      ) {
-        useStairBuildPreview.getState().rotateBy(Math.PI / 4)
-      } else if (
-        isStairBuildActive &&
-        visibleScene(useEditor.getState()) === '2d' &&
-        (event.key === 't' || event.key === 'T')
-      ) {
-        useStairBuildPreview.getState().rotateBy(-Math.PI / 4)
-      }
-
-      if (
-        (movingNode?.type === 'stair' ||
-          movingNode?.type === 'item' ||
-          movingNode?.type === 'spawn') &&
+        (movingNode?.type === 'item' || movingNode?.type === 'spawn') &&
         (event.key === 'r' || event.key === 'R' || event.key === 't' || event.key === 'T')
       ) {
         setMovingFloorplanNodeRevision((current) => current + 1)
@@ -8469,371 +7461,129 @@ export function FloorplanPanel({
       window.removeEventListener('keyup', handleKeyUp)
       window.removeEventListener('blur', handleBlur)
     }
-  }, [isFloorplanOpen, isStairBuildActive, movingNode])
+  }, [isFloorplanOpen, movingNode])
 
-  useEffect(() => {
-    const handleWindowPointerMove = (event: PointerEvent) => {
-      const guideInteraction = guideInteractionRef.current
-      if (guideInteraction && event.pointerId === guideInteraction.pointerId) {
-        event.preventDefault()
-
-        const svgPoint = getSvgPointFromClientPoint(event.clientX, event.clientY)
-        if (!svgPoint) {
-          return
-        }
-
-        const bypassSnap = shiftPressed || event.shiftKey
-        const nextDraft =
-          guideInteraction.mode === 'rotate'
-            ? buildGuideRotationDraft(guideInteraction, svgPoint, bypassSnap)
-            : guideInteraction.mode === 'translate'
-              ? buildGuideTranslateDraft(guideInteraction, svgPoint)
-              : buildGuideResizeDraft(guideInteraction, svgPoint)
-
-        if (areGuideTransformDraftsEqual(guideTransformDraftRef.current, nextDraft)) {
-          return
-        }
-
-        guideTransformDraftRef.current = nextDraft
-        setGuideTransformDraft(nextDraft)
-        return
-      }
-
-      const pendingFenceDrag = pendingFenceDragRef.current
-      if (pendingFenceDrag && event.pointerId === pendingFenceDrag.pointerId) {
-        const dragDistance = Math.hypot(
-          event.clientX - pendingFenceDrag.startClientX,
-          event.clientY - pendingFenceDrag.startClientY,
-        )
-
-        if (dragDistance < FLOORPLAN_MARQUEE_DRAG_THRESHOLD_PX) {
-          return
-        }
-
-        pendingFenceDragRef.current = null
-
-        const fenceNode = useScene.getState().nodes[pendingFenceDrag.fenceId as AnyNodeId]
-        if (!(fenceNode && fenceNode.type === 'fence')) {
-          return
-        }
-
-        const suppressClick = (clickEvent: MouseEvent) => {
-          clickEvent.stopImmediatePropagation()
-          clickEvent.preventDefault()
-          window.removeEventListener('click', suppressClick, true)
-        }
-        window.addEventListener('click', suppressClick, true)
-        requestAnimationFrame(() => {
-          window.removeEventListener('click', suppressClick, true)
-        })
-
-        sfxEmitter.emit('sfx:item-pick')
-        setMovingNode(fenceNode)
-        setSelection({ selectedIds: [] })
-        return
-      }
-
-      const dragState = wallEndpointDragRef.current
-      if (dragState && event.pointerId === dragState.pointerId) {
-        event.preventDefault()
-
-        const planPoint = getPlanPointFromClientPoint(event.clientX, event.clientY)
-        if (!planPoint) {
-          return
-        }
-
-        // Wall endpoint move: snapping follows the active mode; there is no
-        // held-key bypass.
-        const snapResult = snapWallDraftPointDetailed({
-          point: planPoint,
-          walls,
-          ignoreWallIds: [dragState.wallId],
-          magnetic: isMagneticSnapActive(),
-        })
-        const snappedPoint = snapResult.point
-        // Magnetic beacon at the endpoint when it locked onto existing geometry.
-        useWallSnapIndicator
-          .getState()
-          .set(
-            snapResult.snap
-              ? { x: snappedPoint[0], z: snappedPoint[1], kind: snapResult.snap }
-              : null,
-          )
-
-        if (pointsEqual(dragState.currentPoint, snappedPoint)) {
-          return
-        }
-
-        dragState.currentPoint = snappedPoint
-        setCursorPoint(snappedPoint)
-        setWallEndpointDraft((previousDraft) => {
-          const primaryDraft = buildWallEndpointDraft(
-            dragState.wallId,
-            dragState.endpoint,
-            dragState.fixedPoint,
-            snappedPoint,
-          )
-          const linkedWallUpdates = getLinkedWallUpdates(
-            dragState.linkedWalls,
-            dragState.originalStart,
-            dragState.originalEnd,
-            primaryDraft.start,
-            primaryDraft.end,
-          )
-          const nextDraft = buildWallEndpointDraft(
-            dragState.wallId,
-            dragState.endpoint,
-            dragState.fixedPoint,
-            snappedPoint,
-            linkedWallUpdates,
-          )
-
-          if (
-            !(
-              previousDraft &&
-              pointsEqual(previousDraft.start, nextDraft.start) &&
-              pointsEqual(previousDraft.end, nextDraft.end)
-            )
-          ) {
-            sfxEmitter.emit('sfx:grid-snap')
-          }
-
-          return nextDraft
-        })
-        return
-      }
-
-      const curveDragState = wallCurveDragRef.current
-      if (!curveDragState || event.pointerId !== curveDragState.pointerId) {
-        return
-      }
-
+  const guideDraftAt = (event: PointerEvent): GuideTransformDraft | null => {
+    const interaction = guideInteractionRef.current
+    const svgPoint = getSvgPointFromClientPoint(event.clientX, event.clientY)
+    if (!(interaction && svgPoint)) return null
+    if (interaction.mode === 'rotate')
+      return buildGuideRotationDraft(interaction, svgPoint, event.shiftKey)
+    return interaction.mode === 'translate'
+      ? buildGuideTranslateDraft(interaction, svgPoint)
+      : buildGuideResizeDraft(interaction, svgPoint)
+  }
+  const guideDrag = {
+    move: (event: PointerEvent) => {
       event.preventDefault()
-
-      const planPoint = getPlanPointFromClientPoint(event.clientX, event.clientY)
-      const wall = wallById.get(curveDragState.wallId)
-      if (!(planPoint && wall)) {
-        return
-      }
-
-      const chord = getWallChordFrame(wall)
-      const snappedPoint: WallPlanPoint = [snapToHalf(planPoint[0]), snapToHalf(planPoint[1])]
-      const rawCurveOffset = -(
-        (snappedPoint[0] - chord.midpoint.x) * chord.normal.x +
-        (snappedPoint[1] - chord.midpoint.y) * chord.normal.y
-      )
-      const nextCurveOffset = normalizeWallCurveOffset(wall, snapToHalf(rawCurveOffset))
-
-      if (curveDragState.currentCurveOffset === nextCurveOffset) {
-        return
-      }
-
-      curveDragState.currentCurveOffset = nextCurveOffset
-      setWallCurveDraft({ wallId: wall.id, curveOffset: nextCurveOffset })
-      setCursorPoint(snappedPoint)
-      sfxEmitter.emit('sfx:grid-snap')
-    }
-
-    const commitGuideInteraction = (event: PointerEvent) => {
+      const draft = guideDraftAt(event)
+      if (!draft || areGuideTransformDraftsEqual(guideTransformDraftRef.current, draft)) return
+      guideTransformDraftRef.current = draft
+      setGuideTransformDraft(draft)
+    },
+    commit: () => {
       const interaction = guideInteractionRef.current
-      if (!interaction || event.pointerId !== interaction.pointerId) {
-        return
-      }
-
-      event.preventDefault()
-
-      const guide = guideById.get(interaction.guideId)
-      if (!guide) {
-        clearGuideInteraction()
-        return
-      }
-
-      const svgPoint = getSvgPointFromClientPoint(event.clientX, event.clientY)
-      const bypassSnap = shiftPressed || event.shiftKey
-      const nextDraft = svgPoint
-        ? interaction.mode === 'rotate'
-          ? buildGuideRotationDraft(interaction, svgPoint, bypassSnap)
-          : interaction.mode === 'translate'
-            ? buildGuideTranslateDraft(interaction, svgPoint)
-            : buildGuideResizeDraft(interaction, svgPoint)
-        : guideTransformDraftRef.current
-
-      if (nextDraft && !doesGuideMatchDraft(guide, nextDraft)) {
+      const draft = guideTransformDraftRef.current
+      const guide = interaction && guideById.get(interaction.guideId)
+      if (guide && draft && !doesGuideMatchDraft(guide, draft))
         updateNode(guide.id, {
-          position: [nextDraft.position[0], guide.position[1], nextDraft.position[1]] as [
-            number,
-            number,
-            number,
-          ],
-          rotation: [guide.rotation[0], nextDraft.rotation, guide.rotation[2]] as [
-            number,
-            number,
-            number,
-          ],
-          scale: nextDraft.scale,
-          scaleReference: transformGuideScaleReference(guide, nextDraft),
+          position: [draft.position[0], guide.position[1], draft.position[1]],
+          rotation: [guide.rotation[0], draft.rotation, guide.rotation[2]],
+          scale: draft.scale,
+          scaleReference: transformGuideScaleReference(guide, draft),
         })
-      }
-
       clearGuideInteraction()
-    }
-
-    const cancelGuideInteraction = (event: PointerEvent) => {
-      const interaction = guideInteractionRef.current
-      if (!interaction || event.pointerId !== interaction.pointerId) {
-        return
-      }
-
-      clearGuideInteraction()
-    }
-
-    const commitWallEndpointDrag = (event: PointerEvent) => {
-      const dragState = wallEndpointDragRef.current
-      if (!dragState || event.pointerId !== dragState.pointerId) {
-        return
-      }
-
-      const wall = wallById.get(dragState.wallId)
-      if (wall) {
-        const primaryDraft = buildWallEndpointDraft(
-          dragState.wallId,
-          dragState.endpoint,
-          dragState.fixedPoint,
-          dragState.currentPoint,
-        )
-        const nextDraft = buildWallEndpointDraft(
-          dragState.wallId,
-          dragState.endpoint,
-          dragState.fixedPoint,
-          dragState.currentPoint,
-          getLinkedWallUpdates(
-            dragState.linkedWalls,
-            dragState.originalStart,
-            dragState.originalEnd,
-            primaryDraft.start,
-            primaryDraft.end,
-          ),
-        )
-        const commitUpdates = getWallEndpointDraftUpdates(nextDraft).filter((update) => {
-          const currentWall = wallById.get(update.id)
-          return (
-            currentWall &&
-            !(
-              pointsEqual(update.start, currentWall.start) &&
-              pointsEqual(update.end, currentWall.end)
-            )
-          )
-        })
-
-        if (commitUpdates.length > 0 && isSegmentLongEnough(nextDraft.start, nextDraft.end)) {
-          useScene.getState().updateNodes(
-            commitUpdates.map((update) => ({
-              id: update.id as AnyNodeId,
-              data: {
-                start: update.start,
-                end: update.end,
-              },
-            })),
-          )
-          sfxEmitter.emit('sfx:structure-build')
-        }
-      }
-
-      clearWallEndpointDrag()
-      setCursorPoint(null)
-    }
-
-    const commitWallCurveDrag = (event: PointerEvent) => {
-      const dragState = wallCurveDragRef.current
-      if (!dragState || event.pointerId !== dragState.pointerId) {
-        return
-      }
-
-      const wall = wallById.get(dragState.wallId)
-      if (wall) {
-        const nextCurveOffset = normalizeWallCurveOffset(wall, dragState.currentCurveOffset)
-        const currentCurveOffset = normalizeWallCurveOffset(wall, wall.curveOffset ?? 0)
-        if (nextCurveOffset !== currentCurveOffset) {
-          updateNode(wall.id, { curveOffset: nextCurveOffset })
-          sfxEmitter.emit('sfx:structure-build')
-        }
-      }
-
-      clearWallCurveDrag()
-      setCursorPoint(null)
-    }
-
-    const cancelWallEndpointDrag = (event: PointerEvent) => {
-      const dragState = wallEndpointDragRef.current
-      if (!dragState || event.pointerId !== dragState.pointerId) {
-        return
-      }
-
-      clearWallEndpointDrag()
-      setCursorPoint(null)
-    }
-
-    const cancelWallCurveDrag = (event: PointerEvent) => {
-      const dragState = wallCurveDragRef.current
-      if (!dragState || event.pointerId !== dragState.pointerId) {
-        return
-      }
-
-      clearWallCurveDrag()
-      setCursorPoint(null)
-    }
-
-    const clearPendingFenceDrag = (event: PointerEvent) => {
-      const pendingFenceDrag = pendingFenceDragRef.current
-      if (!pendingFenceDrag || event.pointerId !== pendingFenceDrag.pointerId) {
-        return
-      }
-
-      pendingFenceDragRef.current = null
-    }
-
-    window.addEventListener('pointermove', handleWindowPointerMove)
-    window.addEventListener('pointerup', clearPendingFenceDrag)
-    window.addEventListener('pointercancel', clearPendingFenceDrag)
-    window.addEventListener('pointerup', commitGuideInteraction)
-    window.addEventListener('pointercancel', cancelGuideInteraction)
-    window.addEventListener('pointerup', commitWallEndpointDrag)
-    window.addEventListener('pointercancel', cancelWallEndpointDrag)
-    window.addEventListener('pointerup', commitWallCurveDrag)
-    window.addEventListener('pointercancel', cancelWallCurveDrag)
-
-    return () => {
-      window.removeEventListener('pointermove', handleWindowPointerMove)
-      window.removeEventListener('pointerup', clearPendingFenceDrag)
-      window.removeEventListener('pointercancel', clearPendingFenceDrag)
-      window.removeEventListener('pointerup', commitGuideInteraction)
-      window.removeEventListener('pointercancel', cancelGuideInteraction)
-      window.removeEventListener('pointerup', commitWallEndpointDrag)
-      window.removeEventListener('pointercancel', cancelWallEndpointDrag)
-      window.removeEventListener('pointerup', commitWallCurveDrag)
-      window.removeEventListener('pointercancel', cancelWallCurveDrag)
-    }
-  }, [
-    clearWallCurveDrag,
-    clearGuideInteraction,
-    clearWallEndpointDrag,
-    getSvgPointFromClientPoint,
-    guideById,
-    getPlanPointFromClientPoint,
-    setMovingNode,
-    setSelection,
-    shiftPressed,
-    updateNode,
-    wallById,
-    walls,
-    setCursorPoint,
-  ])
-
+    },
+  }
+  const guideDragRef = useRef(guideDrag)
   useEffect(() => {
-    pendingFenceDragRef.current = null
-    clearWallEndpointDrag()
-    clearWallCurveDrag()
-  }, [clearWallCurveDrag, clearWallEndpointDrag])
+    guideDragRef.current = guideDrag
+  })
+  const startGuideDrag = useCallback(
+    (
+      guide: GuideNode,
+      interaction: Omit<GuideInteractionState, 'guideId' | 'pointerId' | 'scale'>,
+      cursor: string,
+      press: ReactPointerEvent<SVGElement>,
+    ) => {
+      guideInteractionRef.current = {
+        ...interaction,
+        guideId: guide.id,
+        pointerId: press.pointerId,
+        scale: guide.scale,
+      }
+      document.body.style.userSelect = 'none'
+      document.body.style.cursor = cursor
+      const draft: GuideTransformDraft = {
+        guideId: guide.id,
+        position: [guide.position[0], guide.position[2]],
+        scale: guide.scale,
+        rotation: guide.rotation[1],
+      }
+      guideTransformDraftRef.current = draft
+      setGuideTransformDraft(draft)
+      guidePressRef.current = holdPress({
+        kind: 'guide-drag',
+        press,
+        view: VIEW_2D,
+        stale: () => !useScene.getState().nodes[guide.id],
+        onMove: (event) => guideDragRef.current.move(event),
+        onRelease: () => guideDragRef.current.commit(),
+        onCancel: clearGuideInteraction,
+      })
+    },
+    [clearGuideInteraction],
+  )
+
+  const siteStoredOutline = () => sitePolygonEntry?.polygon.map(toWallPlanPoint)
+  const moveSiteVertex = (vertexIndex: number, event: PointerEvent) => {
+    event.preventDefault()
+    const planPoint = getPlanPointFromClientPoint(event.clientX, event.clientY)
+    if (!planPoint) return
+    const snappedPoint: WallPlanPoint = [snapToHalf(planPoint[0]), snapToHalf(planPoint[1])]
+    // The corner in hand shows where it is: no pointer mark on top of it.
+    setCursorPoint(null)
+    const draft = siteBoundaryDraftRef.current
+    const point = draft?.polygon[vertexIndex]
+    if (!draft || (point && pointsEqual(point, snappedPoint))) return
+    sfxEmitter.emit('sfx:grid-snap')
+    const polygon = draft.polygon.map((at, index) => (index === vertexIndex ? snappedPoint : at))
+    siteBoundaryDraftRef.current = { ...draft, polygon }
+    setSiteBoundaryDraft(siteBoundaryDraftRef.current)
+    // One that crosses itself is drawn red, and only here.
+    const reason = outlineRefusal(polygon, siteStoredOutline())
+    usePlacementPreview
+      .getState()
+      .setValidity(!reason, reason, reason ? [snappedPoint[0], 0, snappedPoint[1]] : null)
+    if (reason) clearSiteBoundaryLivePreview(draft.siteId)
+    else setSiteBoundaryLivePreview(draft.siteId, polygon)
+  }
+  const finishSiteVertexDrag = (keep: boolean) => {
+    const draft = siteBoundaryDraftRef.current
+    const points = keep && draft ? siteBoundaryWorldPolygon(draft.polygon) : null
+    if (
+      points &&
+      !outlineRefusal(draft?.polygon, siteStoredOutline()) &&
+      site &&
+      draft?.siteId === site.id &&
+      !polygonsEqual(points, site.polygon?.points ?? [])
+    ) {
+      const now = (useScene.getState().nodes[site.id] as SiteNode | undefined)?.polygon
+      if (sameOutline(draft.from?.points, now?.points)) {
+        updateNode(site.id, { polygon: { type: 'polygon', points } })
+        sfxEmitter.emit('sfx:structure-build')
+      } else sayChanged()
+    }
+    clearSiteBoundaryInteraction()
+    exitSiteEditingToSelect()
+    setCursorPoint(null)
+  }
+  const siteVertexDrag = { move: moveSiteVertex, finish: finishSiteVertexDrag }
+  const siteVertexDragRef = useRef(siteVertexDrag)
+  useEffect(() => {
+    siteVertexDragRef.current = siteVertexDrag
+  })
+  useEffect(() => () => sitePressRef.current?.end(), [])
 
   useEffect(() => {
     if (canUseSiteBoundaryVertexHandles) {
@@ -8842,119 +7592,6 @@ export function FloorplanPanel({
 
     clearSiteBoundaryInteraction()
   }, [canUseSiteBoundaryVertexHandles, clearSiteBoundaryInteraction])
-
-  useEffect(() => {
-    const dragState = siteVertexDragState
-    if (!dragState) {
-      return
-    }
-
-    const handleWindowPointerMove = (event: PointerEvent) => {
-      if (event.pointerId !== dragState.pointerId) {
-        return
-      }
-
-      event.preventDefault()
-
-      const planPoint = getPlanPointFromClientPoint(event.clientX, event.clientY)
-      if (!planPoint) {
-        return
-      }
-
-      const snappedPoint: WallPlanPoint = [snapToHalf(planPoint[0]), snapToHalf(planPoint[1])]
-      setCursorPoint(snappedPoint)
-
-      const currentDraft = siteBoundaryDraftRef.current
-      if (!currentDraft || currentDraft.siteId !== dragState.siteId) {
-        return
-      }
-
-      const currentPoint = currentDraft.polygon[dragState.vertexIndex]
-      if (currentPoint && pointsEqual(currentPoint, snappedPoint)) {
-        return
-      }
-
-      sfxEmitter.emit('sfx:grid-snap')
-
-      const nextPolygon = [...currentDraft.polygon]
-      nextPolygon[dragState.vertexIndex] = snappedPoint
-      const nextDraft = {
-        ...currentDraft,
-        polygon: nextPolygon,
-      }
-      siteBoundaryDraftRef.current = nextDraft
-      setSiteBoundaryDraft(nextDraft)
-      setSiteBoundaryLivePreview(dragState.siteId, nextPolygon)
-    }
-
-    const commitSiteVertexDrag = (event: PointerEvent) => {
-      if (event.pointerId !== dragState.pointerId) {
-        return
-      }
-
-      const draft = siteBoundaryDraftRef.current
-      const worldPolygon = draft ? siteBoundaryWorldPolygon(draft.polygon) : null
-      if (
-        draft &&
-        worldPolygon &&
-        site &&
-        draft.siteId === site.id &&
-        !polygonsEqual(worldPolygon, site.polygon?.points ?? [])
-      ) {
-        const suppressClick = (clickEvent: MouseEvent) => {
-          clickEvent.stopImmediatePropagation()
-          clickEvent.preventDefault()
-          window.removeEventListener('click', suppressClick, true)
-        }
-        window.addEventListener('click', suppressClick, true)
-        requestAnimationFrame(() => {
-          window.removeEventListener('click', suppressClick, true)
-        })
-
-        updateNode(draft.siteId, {
-          polygon: {
-            type: 'polygon',
-            points: worldPolygon,
-          },
-        })
-        sfxEmitter.emit('sfx:structure-build')
-      }
-
-      clearSiteBoundaryInteraction()
-      exitSiteEditingToSelect()
-      setCursorPoint(null)
-    }
-
-    const cancelSiteVertexDrag = (event: PointerEvent) => {
-      if (event.pointerId !== dragState.pointerId) {
-        return
-      }
-
-      clearSiteBoundaryInteraction()
-      exitSiteEditingToSelect()
-      setCursorPoint(null)
-    }
-
-    window.addEventListener('pointermove', handleWindowPointerMove)
-    window.addEventListener('pointerup', commitSiteVertexDrag)
-    window.addEventListener('pointercancel', cancelSiteVertexDrag)
-
-    return () => {
-      window.removeEventListener('pointermove', handleWindowPointerMove)
-      window.removeEventListener('pointerup', commitSiteVertexDrag)
-      window.removeEventListener('pointercancel', cancelSiteVertexDrag)
-    }
-  }, [
-    clearSiteBoundaryInteraction,
-    exitSiteEditingToSelect,
-    getPlanPointFromClientPoint,
-    setSiteBoundaryLivePreview,
-    site,
-    siteBoundaryWorldPolygon,
-    siteVertexDragState,
-    updateNode,
-    setCursorPoint,
-  ])
 
   useEffect(() => {
     return () => {
@@ -9235,10 +7872,6 @@ export function FloorplanPanel({
         return
       }
 
-      if (wallEndpointDragRef.current?.pointerId === event.pointerId) {
-        return
-      }
-
       if (siteVertexDragState?.pointerId === event.pointerId) {
         return
       }
@@ -9255,21 +7888,6 @@ export function FloorplanPanel({
         // leaf reads it from the store, so no per-move panel-state write.
         setCursorPoint((previousPoint) =>
           previousPoint && pointsEqual(previousPoint, planPoint) ? previousPoint : planPoint,
-        )
-        return
-      }
-
-      if (isRoofBuildActive) {
-        // Roof is placed as a footprint (no directional draw → polygon context:
-        // grid / lines / off, no angle lock). Mode-driven, matching the chip:
-        // `grid` quantizes via `getSnappedFloorplanPoint` (step 0 in non-grid
-        // modes), `lines` pulls onto alignment, `off` is free.
-        const snappedPoint = alignFloorplanDraftPoint(getSnappedFloorplanPoint(planPoint), {
-          applySnap: isMagneticSnapActive(),
-        })
-        emitFloorplanGridEvent('move', snappedPoint, event)
-        setCursorPoint((previousPoint) =>
-          previousPoint && pointsEqual(previousPoint, snappedPoint) ? previousPoint : snappedPoint,
         )
         return
       }
@@ -9368,10 +7986,10 @@ export function FloorplanPanel({
         return
       }
 
-      if (!isWallBuildActive && isFloorplanGridInteractionActive) {
+      if (isFloorplanGridInteractionActive) {
         const eventPoint = resolveGenericFloorplanGridEventPoint({
           point: planPoint,
-          registryToolOwnsSnapping: isRegistryToolBuildActive || isDrawingFamilyHole,
+          registryToolOwnsSnapping: isGridToolBuildActive || isDrawingFamilyHole,
           snap: getSnappedFloorplanPoint,
         })
         emitFloorplanGridEvent('move', eventPoint, event)
@@ -9391,109 +8009,12 @@ export function FloorplanPanel({
         return
       }
 
-      if (!isWallBuildActive) {
-        setCursorPoint(null)
-        return
-      }
-
-      // Wall draft: grid + magnetic snap, then Figma-style alignment. A Walls
-      // segment locks to 15° rays from its start; a run's segment (a Polygon
-      // side, a pulled run) holds square to the last wall and the house's axes,
-      // with projection guides and a labelled snap marker
-      // (`snapWallRunDraftPoint`). Snapping is governed by the snapping mode
-      // (`'off'` is the bypass); Alt frees a run's segment. An invisible wall
-      // draft catches the invisible walls already drawn as well.
-      let snappedPoint: WallPlanPoint
-      const draftSnapWalls = [
-        ...walls,
-        ...wallPolygonDraftWalls(),
-        ...invisibleWallDraftSnapLines(),
-      ]
-      if (draftStart && wallDraftIsRun()) {
-        const runSnap = snapWallRunDraftPoint({
-          point: planPoint,
-          start: draftStart,
-          runStart: wallChainFirstVertex ?? draftStart,
-          reference: wallRunReferenceRef.current,
-          walls: draftSnapWalls,
-          free: isWallRunFree(event),
-        })
-        snappedPoint = runSnap.point
-        publishWallRunFeedback(runSnap)
-      } else {
-        const wallAngleSnap = draftStart !== null && isAngleSnapActive()
-        const wallSnap = snapWallDraftPointDetailed({
-          point: planPoint,
-          walls: draftSnapWalls,
-          start: draftStart ?? undefined,
-          angleSnap: wallAngleSnap,
-          magnetic: isMagneticSnapActive(),
-          // Same as the click: an end aimed into a wall's body joins it.
-          captureWallBodies: true,
-        })
-        const wallSnapped = wallSnap.point
-        // Locked onto existing geometry (corner / midpoint / crossing / edge) →
-        // that snap wins, so skip Figma alignment and stand the beacon there.
-        const lockedToWall = wallSnap.snap !== null
-        snappedPoint = wallSnapped
-        if (lockedToWall) {
-          useAlignmentGuides.getState().clear()
-        } else {
-          // Alignment lines show in every mode; the pull applies only when
-          // magnetic ('lines') and the segment isn't angle-locked.
-          snappedPoint = alignFloorplanDraftPoint(wallSnapped, {
-            applySnap: isMagneticSnapActive() && !wallAngleSnap,
-          })
-        }
-        useWallSnapIndicator
-          .getState()
-          .set(
-            wallSnap.snap ? { x: snappedPoint[0], z: snappedPoint[1], kind: wallSnap.snap } : null,
-          )
-      }
-
-      // Emit `grid:move` so the registry-driven wall tool's 3D preview
-      // tracks the cursor. The local draftEnd update below is what
-      // drives the 2D draft polygon — both views update in parallel.
-      // An open typed session re-projects the pointer onto what was typed;
-      // the 3D tool gets the pointer itself and projects it the same way.
-      wallDraftPointerRef.current = draftStart ? snappedPoint : null
-      const wallTyping = usePlacementTyping.getState()
-      const draftEndPoint =
-        (draftStart &&
-          wallTyping.isActive &&
-          resolveTypedWallEnd(
-            draftStart,
-            snappedPoint,
-            wallTyping.fields,
-            placementTypingLengthOptions(unit, metricNotation),
-            getSegmentGridStep(),
-          )) ||
-        snappedPoint
-      emitFloorplanGridEvent('move', snappedPoint, event)
-      setCursorPoint(draftEndPoint)
-
-      if (!draftStart) {
-        return
-      }
-
-      setDraftEnd((previousEnd) => {
-        if (
-          !previousEnd ||
-          previousEnd[0] !== draftEndPoint[0] ||
-          previousEnd[1] !== draftEndPoint[1]
-        ) {
-          sfxEmitter.emit('sfx:grid-snap')
-        }
-
-        return draftEndPoint
-      })
+      setCursorPoint(null)
     },
     [
       buildingRotationDeg,
       applyFloorplanViewportImperatively,
       applyFloorplanRotationImperatively,
-      draftStart,
       emitFloorplanGridEvent,
       fences,
       fenceDraftStart,
@@ -9503,16 +8024,9 @@ export function FloorplanPanel({
       isFloorplanGridInteractionActive,
       isMarqueeSelectionToolActive,
       isPolygonBuildActive,
-      isRegistryToolBuildActive,
+      isGridToolBuildActive,
       isDrawingFamilyHole,
-      isRoofBuildActive,
-      isWallBuildActive,
       levelId,
-      // `unit` / `metricNotation` feed the typed-length projection helpers
-      // shared with the commit path; listed so a unit change re-binds the
-      // move preview to the new bare-unit parse.
-      metricNotation,
-      unit,
       publishFloorplanNavigationPose,
       referenceScaleDraft,
       siteVertexDragState,
@@ -9520,9 +8034,7 @@ export function FloorplanPanel({
       surfaceSize.width,
       svgAspectRatio,
       walls,
-      wallChainFirstVertex,
       setCursorPoint,
-      setDraftEnd,
       setFenceDraftEnd,
     ],
   )
@@ -9576,214 +8088,19 @@ export function FloorplanPanel({
     [clearDraft, createZoneOnCurrentLevel, zoneDraftPoints],
   )
 
-  const handleWallPlacementPoint = useCallback(
-    (rawPoint: WallPlanPoint) => {
-      // An open typed session commits what its preview shows: the pointer
-      // re-projected onto what was typed, never re-snapped.
-      const typing = usePlacementTyping.getState()
-      const typedEnd =
-        draftStart && typing.isActive
-          ? resolveTypedWallEnd(
-              draftStart,
-              rawPoint,
-              typing.fields,
-              placementTypingLengthOptions(unit, metricNotation),
-              getSegmentGridStep(),
-            )
-          : null
-      const point: WallPlanPoint = typedEnd ?? rawPoint
-      if (!draftStart) {
-        wallConstructionOptionsRef.current = levelId
-          ? resolveTerrainWallConstructionOptions(
-              useScene.getState().nodes,
-              levelId,
-              point,
-              useEditor.getState().toolDefaults.wall,
-            )
-          : undefined
-        // 2D-only owns a Polygon room's draft; split view leaves it to the 3D tool.
-        if (
-          levelId &&
-          visibleScene(useEditor.getState()) === '2d' &&
-          getWallDrawVariant() === 'polygon'
-        ) {
-          startWallPolygonDraft(levelId as AnyNodeId, point, wallConstructionOptionsRef.current)
-        }
-        wallRunReferenceRef.current = null
-        setDraftStart(point)
-        setWallChainFirstVertex(point)
-        setDraftEnd(point)
-        setCursorPoint(point)
-        return
-      }
-
-      if (!isSegmentLongEnough(draftStart, point)) {
-        return
-      }
-      // The run's next segment holds square to this one.
-      const placedDirection = wallRunDirection(draftStart, point)
-
-      // The 3D wall tool's `grid:click` listener
-      // (`packages/nodes/src/wall/tool.tsx`) owns the wall-create
-      // call. `emitFloorplanGridEvent('click', …)` in
-      // `useFloorplanBackgroundPlacement` fires it synchronously
-      // just before this callback runs, so by the time we get here
-      // the wall already exists in the scene. Committing here as
-      // well used to double-create walls whenever the two snap
-      // pipelines resolved endpoints ≥1e-6 apart (the duplicate
-      // check compares exact endpoints).
-      //
-      // That 3D path is dead in 2D-only view — the canvas is
-      // `display:none`, so the tool never commits. Mirror the slab /
-      // ceiling 2D-only committers: create locally here, gated on the
-      // view, so split / 3D keep their single-owner tool commit.
-      const viewIs2DOnly = visibleScene(useEditor.getState()) === '2d'
-      let createdWall: WallNode | SeparatorNode | null = null
-      // 2D-only Polygon room: the corner joins the draft; nothing is written
-      // until it closes, seals or tees (then every wall at once).
-      if (viewIs2DOnly && getWallDrawVariant() === 'polygon') {
-        if (addWallPolygonDraftCorner(point) !== 'open') {
-          commitWallPolygonDraft()
-          clearWallPlacementDraft()
-          setCursorPoint(null)
-          return
-        }
-        wallRunReferenceRef.current = placedDirection
-        setDraftStart(point)
-        setDraftEnd(point)
-        setCursorPoint(point)
-        usePlacementTyping.getState().clear()
-        return
-      }
-      if (viewIs2DOnly) {
-        // The Walls variant's Invisible draws room separators, not walls.
-        createdWall =
-          getWallLineKind() === 'invisible'
-            ? createInvisibleWallOnCurrentLevel(draftStart, point)
-            : createWallOnCurrentLevel(draftStart, point, wallConstructionOptionsRef.current)
-      }
-      if (createdWall) {
-        if (!wallDraftIsRun()) {
-          clearWallPlacementDraft()
-          setCursorPoint(null)
-          return
-        }
-        wallChainWallIdsRef.current.push(createdWall.id)
-      }
-
-      // Split view: the 3D tool owns both the commit and the continuation
-      // decision (including collinear transit), and clears the published
-      // chain start whenever it stops drafting (room close, T-junction,
-      // loop close). Mirror that here instead of chaining from a dead point.
-      const { wall: publishedNextStart, refused } = useSegmentDraftChain.getState()
-      let nextStart: WallPlanPoint
-
-      if (viewIs2DOnly) {
-        const levelWalls = Object.values(useScene.getState().nodes).filter(
-          (node): node is WallNode => node?.type === 'wall' && node.parentId === levelId,
-        )
-        if (createdWall) {
-          nextStart = createdWall.end as WallPlanPoint
-          // 2D-only committer: mirror the 3D tool's auto-close. Stop when the
-          // segment closes back to the chain start, seals a room against the
-          // wall network, or tees into wall geometry outside the chain —
-          // continuing from a T-junction only drafts on top of existing walls.
-          if (
-            (wallChainFirstVertex && isWithinWallJoinSnapRadius(nextStart, wallChainFirstVertex)) ||
-            chainEndJoinsExistingWall(
-              createdWall.end as WallPlanPoint,
-              levelWalls,
-              wallChainWallIdsRef.current,
-            ) ||
-            (createdWall.type === 'wall' && wallClosesRoom(levelWalls, createdWall))
-          ) {
-            clearWallPlacementDraft()
-            setCursorPoint(null)
-            return
-          }
-        } else if (
-          getWallLineKind() !== 'invisible' &&
-          wallSegmentsCoverSegment(draftStart, point, levelWalls)
-        ) {
-          // Collinear tracking: advance the draft origin along the host wall's
-          // centerline without creating a duplicate wall so the next branch T-joins cleanly.
-          sfxEmitter.emit('sfx:grid-snap')
-          nextStart = point
-        } else {
-          return
-        }
-      } else if (!publishedNextStart) {
-        clearWallPlacementDraft()
-        setCursorPoint(null)
-        return
-      } else if (refused.wall) {
-        // Split view: 3D refused this click without stopping the chain, so keep
-        // the current 2D draft, run reference, and typed fields intact.
-        return
-      } else {
-        nextStart = publishedNextStart
-      }
-
-      wallRunReferenceRef.current = placedDirection
-      setDraftStart(nextStart)
-      setDraftEnd(nextStart)
-      setCursorPoint(nextStart)
-      // What was typed belongs to this segment; the next starts afresh.
-      usePlacementTyping.getState().clear()
-    },
-    [
-      clearWallPlacementDraft,
-      draftStart,
-      levelId,
-      metricNotation,
-      unit,
-      wallChainFirstVertex,
-      setDraftEnd,
-      setCursorPoint,
-    ],
-  )
-  // Latest-ref for the Enter-commit path: assigning the ref inside the
-  // callback itself froze the first-render closure (draftStart === null), so
-  // a typed Enter re-started the draft instead of committing the wall.
-  useEffect(() => {
-    wallPlacementPointRef.current = handleWallPlacementPoint
-  }, [handleWallPlacementPoint])
   const { getFloorplanHitIdAtPoint, getFloorplanSelectionIdsInBounds } = useFloorplanHitTesting({
     sceneRef: floorplanSceneRef,
   })
-  // Wall-commit snap for the placement hook. Mirrors the move-preview branch:
-  // it honours the Magnetic snap toggle so a click never snaps to geometry the
-  // preview didn't (keeps 2D commit consistent with the preview and with 3D).
-  const snapWallDraftPointMagnetic = useCallback(
-    (args: {
-      point: WallPlanPoint
-      walls: WallNode[]
-      start?: WallPlanPoint
-      angleSnap?: boolean
-      bypassSnap?: boolean
-      step?: number
-    }) => snapWallDraftPoint({ ...args, magnetic: isMagneticSnapActive() }),
-    [],
-  )
-  // What the click needs to snap an open run's segment as the move did.
-  const getWallRunContext = useCallback(
-    () => ({ runStart: wallChainFirstVertex, reference: wallRunReferenceRef.current }),
-    [wallChainFirstVertex],
-  )
   const { handleBackgroundPlacementClick } = useFloorplanBackgroundPlacement({
     activePolygonDraftPoints,
     clearFencePlacementDraft,
-    clearRoofPlacementDraft,
-    clearWallPlacementDraft,
     emitFloorplanGridEvent,
     fenceDraftStart,
     fences,
     getSnappedFloorplanPoint,
-    getWallRunContext,
-    handleWallPlacementPoint,
     handleZonePlacementPoint,
     isFenceBuildActive,
-    // Exclude the door/window MOVE case: `isRegistryToolBuildActive` makes the
+    // Exclude the door/window MOVE case: `isGridToolBuildActive` makes the
     // grid catch-all true for it, but the overlay owns its commit (its own
     // pointerup). Letting the catch-all emit `grid:click` here would consume
     // the commit click and fight the overlay.
@@ -9792,16 +8109,13 @@ export function FloorplanPanel({
     // the synthesized `wall:click`; the move case (community preset) is owned
     // by FloorplanRegistryMoveOverlay, which commits on its own pointerup.
     isPolygonBuildActive,
-    isRoofBuildActive,
-    registryToolOwnsSnapping: isRegistryToolBuildActive || isDrawingFamilyHole,
-    isWallBuildActive,
+    registryToolOwnsSnapping: isGridToolBuildActive || isDrawingFamilyHole,
     isZoneBuildActive,
     levelId,
     setCursorPoint,
     setFenceDraftEnd,
     setFenceDraftStart,
     snapPolygonDraftPoint,
-    snapWallDraftPoint: snapWallDraftPointMagnetic,
     toPoint2D,
     walls,
     // Building-grid snap: the lattice this plan draws inside its rotated
@@ -9869,7 +8183,7 @@ export function FloorplanPanel({
         return
       }
 
-      if (handleBackgroundPlacementClick(planPoint, event, draftStart)) {
+      if (handleBackgroundPlacementClick(planPoint, event)) {
         return
       }
 
@@ -9889,7 +8203,6 @@ export function FloorplanPanel({
         getFloorplanHitIdAtPoint: useViewer.getState().focusedUnitId
           ? (point) => zoneAtLevelPoint(point[0], point[1])?.id ?? null
           : getFloorplanHitIdAtPoint,
-        isWallBuildActive,
         modifierKeys,
         planPoint,
       })
@@ -9952,13 +8265,11 @@ export function FloorplanPanel({
       }
     },
     [
-      draftStart,
       getPlanPointFromClientPoint,
       handleBackgroundPlacementClick,
       canSelectElementFloorplanGeometry,
       canSelectFloorplanZones,
       isPolygonBuildActive,
-      isWallBuildActive,
       levelId,
       levelNode,
       referenceScaleDraft,
@@ -10016,16 +8327,6 @@ export function FloorplanPanel({
   )
   const handleSvgPointerUp = useCallback(
     (event: ReactPointerEvent<SVGSVGElement>) => {
-      // Letting go of a wall end's pull grip places the pulled wall, as a click
-      // there would; the click the browser fires next is eaten.
-      const pull = useWallPullRun.getState().run
-      if (event.button === 0 && pull?.dragging && pull.origin === '2d') {
-        releaseWallPullDrag()
-        if (isWallBuildActive && draftStart) {
-          swallowNextClick()
-          handleBackgroundClick(event)
-        }
-      }
       if (
         isFenceBuildActive &&
         useEditor.getState().getContinuation('fence') === 'freehand' &&
@@ -10037,13 +8338,10 @@ export function FloorplanPanel({
       endFloorplanNavigation(event)
     },
     [
-      draftStart,
       emitFloorplanGridEvent,
       endFloorplanNavigation,
       getPlanPointFromClientPoint,
-      handleBackgroundClick,
       isFenceBuildActive,
-      isWallBuildActive,
     ],
   )
   const handleBackgroundDoubleClick = useCallback(
@@ -10057,20 +8355,7 @@ export function FloorplanPanel({
         if (point) emitFloorplanGridEvent('double-click', point, event)
         return
       }
-      // A double-click ends a wall run as the 3D tool's detail-2 click does:
-      // the walls already drawn stay, an open Polygon room is kept, and the
-      // draft goes. The click path does this on its second click; this also
-      // covers one the plan never routed there (the walls the run drew sit
-      // under the pointer by then).
-      if (isWallBuildActive) {
-        if (draftStart) {
-          commitWallPolygonDraft()
-          clearWallPlacementDraft()
-          setCursorPoint(null)
-        }
-        return
-      }
-      if (!(isPolygonDraftBuildActive && !isRoofBuildActive)) {
+      if (!isPolygonDraftBuildActive) {
         return
       }
 
@@ -10099,17 +8384,12 @@ export function FloorplanPanel({
     [
       isDrawingFamilyHole,
       activePolygonDraftPoints,
-      clearWallPlacementDraft,
-      draftStart,
       emitFloorplanGridEvent,
       getPlanPointFromClientPoint,
       handleZonePlacementConfirm,
       isPolygonDraftBuildActive,
-      isRoofBuildActive,
-      isWallBuildActive,
       isZoneBuildActive,
       levelId,
-      setCursorPoint,
     ],
   )
 
@@ -10261,7 +8541,7 @@ export function FloorplanPanel({
         state.currentClientY - state.startClientY,
       )
 
-      if (!state.isDragging && dragDistance >= SCREEN_RECTANGLE_SELECTION_DRAG_THRESHOLD_PX) {
+      if (!state.isDragging && dragDistance >= TUNING.press.dragPx) {
         state.isDragging = true
         floorplanScreenSelectionOwnsInputDraggingRef.current = true
         useInteractionScope.getState().begin({ kind: 'box-select' })
@@ -10413,53 +8693,49 @@ export function FloorplanPanel({
       const [cornerOffsetX, cornerOffsetY] = getGuideCornerLocalOffset(width, height, corner)
       const shouldRotate = event.ctrlKey || event.metaKey
 
-      guideInteractionRef.current = {
-        pointerId: event.pointerId,
-        guideId: guide.id,
-        corner,
-        mode: shouldRotate ? 'rotate' : 'resize',
-        aspectRatio,
-        centerSvg,
-        oppositeCornerSvg: shouldRotate
-          ? null
-          : getGuideCornerSvgPoint(
-              centerSvg,
-              width,
-              height,
-              rotationSvg,
-              oppositeGuideCorner[corner],
+      startGuideDrag(
+        guide,
+        {
+          corner,
+          mode: shouldRotate ? 'rotate' : 'resize',
+          aspectRatio,
+          centerSvg,
+          oppositeCornerSvg: shouldRotate
+            ? null
+            : getGuideCornerSvgPoint(
+                centerSvg,
+                width,
+                height,
+                rotationSvg,
+                oppositeGuideCorner[corner],
+              ),
+          pointerOffsetSvg: [0, 0],
+          rotationSvg,
+          cornerBaseAngle: Math.atan2(cornerOffsetY, cornerOffsetX),
+        },
+        shouldRotate
+          ? getGuideRotateCursor(isDark)
+          : getGuideResizeCursor(
+              getGuideResizeCursorAngle(
+                corner,
+                aspectRatio,
+                // Screen space includes the scene <g>'s view rotation on top of
+                // the guide's own rotation.
+                rotationSvg + (floorplanSceneRotationDeg * Math.PI) / 180,
+              ),
+              isDark,
             ),
-        pointerOffsetSvg: [0, 0],
-        rotationSvg,
-        cornerBaseAngle: Math.atan2(cornerOffsetY, cornerOffsetX),
-        scale: guide.scale,
-      }
-
-      document.body.style.userSelect = 'none'
-      document.body.style.cursor = shouldRotate
-        ? getGuideRotateCursor(isDark)
-        : getGuideResizeCursor(
-            getGuideResizeCursorAngle(
-              corner,
-              aspectRatio,
-              // Screen space includes the scene <g>'s view rotation on top of
-              // the guide's own rotation.
-              rotationSvg + (floorplanSceneRotationDeg * Math.PI) / 180,
-            ),
-            isDark,
-          )
-
-      const nextDraft: GuideTransformDraft = {
-        guideId: guide.id,
-        position: [guide.position[0], guide.position[2]],
-        scale: guide.scale,
-        rotation: guide.rotation[1],
-      }
-
-      guideTransformDraftRef.current = nextDraft
-      setGuideTransformDraft(nextDraft)
+        event,
+      )
     },
-    [canInteractWithGuides, floorplanSceneRotationDeg, guideUi, handleGuideSelect, isDark],
+    [
+      canInteractWithGuides,
+      floorplanSceneRotationDeg,
+      guideUi,
+      handleGuideSelect,
+      isDark,
+      startGuideDrag,
+    ],
   )
   const handleGuideTranslateStart = useCallback(
     (guide: GuideNode, event: ReactPointerEvent<SVGRectElement>) => {
@@ -10482,36 +8758,63 @@ export function FloorplanPanel({
 
       const centerSvg = getGuideCenterSvgPoint(guide)
 
-      guideInteractionRef.current = {
-        pointerId: event.pointerId,
-        guideId: guide.id,
-        corner: 'nw',
-        mode: 'translate',
-        aspectRatio: 1,
-        centerSvg,
-        oppositeCornerSvg: null,
-        pointerOffsetSvg: subtractSvgPoints(svgPoint, centerSvg),
-        rotationSvg: getGuideSvgRotation(guide.rotation[1]),
-        cornerBaseAngle: 0,
-        scale: guide.scale,
-      }
-
-      document.body.style.userSelect = 'none'
-      document.body.style.cursor = 'grabbing'
-
-      const nextDraft: GuideTransformDraft = {
-        guideId: guide.id,
-        position: [guide.position[0], guide.position[2]],
-        scale: guide.scale,
-        rotation: guide.rotation[1],
-      }
-
-      guideTransformDraftRef.current = nextDraft
-      setGuideTransformDraft(nextDraft)
+      startGuideDrag(
+        guide,
+        {
+          corner: 'nw',
+          mode: 'translate',
+          aspectRatio: 1,
+          centerSvg,
+          oppositeCornerSvg: null,
+          pointerOffsetSvg: subtractSvgPoints(svgPoint, centerSvg),
+          rotationSvg: getGuideSvgRotation(guide.rotation[1]),
+          cornerBaseAngle: 0,
+        },
+        'grabbing',
+        event,
+      )
     },
-    [canInteractWithGuides, getSvgPointFromClientPoint, guideUi, selectedGuideId],
+    [canInteractWithGuides, getSvgPointFromClientPoint, guideUi, selectedGuideId, startGuideDrag],
   )
 
+  const startSiteVertexDrag = useCallback(
+    (
+      siteId: SiteNode['id'],
+      polygon: WallPlanPoint[],
+      vertexIndex: number,
+      press: ReactPointerEvent<SVGCircleElement>,
+    ) => {
+      if (useEditor.getState().phase !== 'site') {
+        useEditor.getState().setPhase('site')
+        useEditor.getState().armToolMode({ mode: 'select' })
+      } else {
+        selectSiteFloorplanContext()
+      }
+
+      const from = (useScene.getState().nodes[siteId] as SiteNode | undefined)?.polygon
+      const draft = { siteId, polygon, from }
+      siteBoundaryDraftRef.current = draft
+      setSiteBoundaryDraft(draft)
+      setSiteBoundaryLivePreview(siteId, polygon)
+      const scope = {
+        kind: 'handle-drag',
+        nodeId: siteId,
+        handle: SITE_BOUNDARY_DRAG_LABEL,
+      } as const
+      sitePressRef.current = holdPress({
+        kind: 'outline-drag',
+        scope,
+        press,
+        view: VIEW_2D,
+        onMove: (event) => siteVertexDragRef.current.move(vertexIndex, event),
+        onRelease: () => siteVertexDragRef.current.finish(true),
+        onCancel: () => siteVertexDragRef.current.finish(false),
+      })
+      setSiteVertexDragState({ pointerId: press.pointerId, siteId, vertexIndex })
+      setCursorPoint(null)
+    },
+    [setSiteBoundaryLivePreview, setCursorPoint],
+  )
   const handleSiteVertexPointerDown = useCallback(
     (siteId: SiteNode['id'], vertexIndex: number, event: ReactPointerEvent<SVGCircleElement>) => {
       if (event.button !== 0) {
@@ -10531,31 +8834,14 @@ export function FloorplanPanel({
         return
       }
 
-      if (useEditor.getState().phase !== 'site') {
-        useEditor.getState().setPhase('site')
-        useEditor.getState().armToolMode({ mode: 'select' })
-      } else {
-        selectSiteFloorplanContext()
-      }
-
-      const nextDraft = {
+      startSiteVertexDrag(
         siteId,
-        polygon: displaySitePolygon.polygon.map(toWallPlanPoint),
-      }
-      siteBoundaryDraftRef.current = nextDraft
-      setSiteBoundaryDraft(nextDraft)
-      setSiteBoundaryLivePreview(siteId, nextDraft.polygon)
-      useInteractionScope
-        .getState()
-        .begin({ kind: 'handle-drag', nodeId: siteId, handle: SITE_BOUNDARY_DRAG_LABEL })
-      setSiteVertexDragState({
-        pointerId: event.pointerId,
-        siteId,
+        displaySitePolygon.polygon.map(toWallPlanPoint),
         vertexIndex,
-      })
-      setCursorPoint(toWallPlanPoint(vertexPoint))
+        event,
+      )
     },
-    [displaySitePolygon, setSiteBoundaryLivePreview, setCursorPoint],
+    [displaySitePolygon, startSiteVertexDrag],
   )
   const handleSiteVertexDoubleClick = useCallback(
     (
@@ -10576,12 +8862,9 @@ export function FloorplanPanel({
 
       clearSiteBoundaryInteraction()
 
-      updateNode(siteId, {
-        polygon: {
-          type: 'polygon',
-          points: site.polygon.points.filter((_, index) => index !== vertexIndex),
-        },
-      })
+      const points = site.polygon.points.filter((_, index) => index !== vertexIndex)
+      if (outlineRefusal(points, site.polygon.points)) return
+      updateNode(siteId, { polygon: { type: 'polygon', points } })
     },
     [clearSiteBoundaryInteraction, site, updateNode],
   )
@@ -10617,42 +8900,13 @@ export function FloorplanPanel({
         ...basePolygon.slice(insertIndex),
       ]
 
-      if (useEditor.getState().phase !== 'site') {
-        useEditor.getState().setPhase('site')
-        useEditor.getState().armToolMode({ mode: 'select' })
-      } else {
-        selectSiteFloorplanContext()
-      }
-
-      const nextDraft = {
-        siteId,
-        polygon: nextPolygon,
-      }
-      siteBoundaryDraftRef.current = nextDraft
-      setSiteBoundaryDraft(nextDraft)
-      setSiteBoundaryLivePreview(siteId, nextPolygon)
-      useInteractionScope
-        .getState()
-        .begin({ kind: 'handle-drag', nodeId: siteId, handle: SITE_BOUNDARY_DRAG_LABEL })
-      setSiteVertexDragState({
-        pointerId: event.pointerId,
-        siteId,
-        vertexIndex: insertIndex,
-      })
-      setCursorPoint(insertedPoint)
+      startSiteVertexDrag(siteId, nextPolygon, insertIndex, event)
     },
-    [displaySitePolygon, setSiteBoundaryLivePreview, setCursorPoint],
+    [displaySitePolygon, startSiteVertexDrag],
   )
 
   const handlePointerLeave = useCallback(() => {
-    if (
-      !(
-        panStateRef.current ||
-        floorplanRotationStateRef.current ||
-        wallEndpointDragRef.current ||
-        siteVertexDragState
-      )
-    ) {
+    if (!(panStateRef.current || floorplanRotationStateRef.current || siteVertexDragState)) {
       setCursorPoint(null)
     }
     setHoveredSiteHandleId(null)
@@ -10687,7 +8941,6 @@ export function FloorplanPanel({
         !panStateRef.current &&
         !floorplanRotationStateRef.current &&
         !guideInteractionRef.current &&
-        !wallEndpointDragRef.current &&
         !siteVertexDragState
       ) {
         const rect = event.currentTarget.getBoundingClientRect()
@@ -10800,7 +9053,7 @@ export function FloorplanPanel({
       )
 
       if (
-        dragDistance >= FLOORPLAN_MARQUEE_DRAG_THRESHOLD_PX &&
+        dragDistance >= TUNING.press.dragPx &&
         floorplanMarqueeSnapPointRef.current &&
         !pointsEqual(floorplanMarqueeSnapPointRef.current, snappedPoint)
       ) {
@@ -10808,7 +9061,7 @@ export function FloorplanPanel({
       }
       floorplanMarqueeSnapPointRef.current = snappedPoint
 
-      if (dragDistance >= FLOORPLAN_MARQUEE_DRAG_THRESHOLD_PX) {
+      if (dragDistance >= TUNING.press.dragPx) {
         const bounds = getFloorplanSelectionBounds(marquee.startPlanPoint, snappedPoint)
         syncPreviewSelectedIds(getFloorplanSelectionIdsInBounds(bounds))
       } else {
@@ -10851,7 +9104,7 @@ export function FloorplanPanel({
         event.currentTarget.releasePointerCapture(event.pointerId)
       }
 
-      if (dragDistance >= FLOORPLAN_MARQUEE_DRAG_THRESHOLD_PX) {
+      if (dragDistance >= TUNING.press.dragPx) {
         const bounds = getFloorplanSelectionBounds(marqueeState.startPlanPoint, endPlanPoint)
         const nextSelectedIds = getFloorplanSelectionIdsInBounds(bounds)
         addFloorplanSelection(nextSelectedIds, modifierKeys)
@@ -11051,20 +9304,13 @@ export function FloorplanPanel({
     setSelection(nextSelection)
   }, [currentBuildingId, floorplanLevels, levelNode, setMode, setPhase, setSelection, site])
   const activeDraftAnchorPoint =
-    referenceScaleDraft?.start ??
-    draftStart ??
-    fenceDraftStart ??
-    roofDraftStart ??
-    activePolygonDraftPoints[0] ??
-    null
+    referenceScaleDraft?.start ?? fenceDraftStart ?? activePolygonDraftPoints[0] ?? null
   const floorplanCursorColor =
     mode === 'delete'
       ? palette.deleteStroke
-      : wallEndpointDraft
-        ? palette.editCursor
-        : activeDraftAnchorPoint
-          ? palette.draftStroke
-          : palette.cursor
+      : activeDraftAnchorPoint
+        ? palette.draftStroke
+        : palette.cursor
   const floorplanNavigationCursor =
     isPanning || isRotatingFloorplan ? 'grabbing' : isSpacePanPressed ? 'grab' : null
   const isFloorplanNavigationOverlayVisible = isSpacePanPressed || isPanning || isRotatingFloorplan
@@ -11568,16 +9814,6 @@ export function FloorplanPanel({
                 selectedGuideId={selectedGuideId}
               />
 
-              {/* Stair is fully registry-driven for committed nodes
-                  (`def.floorplan` on the stair kind). The only thing left for
-                  this view is the in-flight build preview, which lives outside
-                  the scene graph (so `FloorplanRegistryLayer` can't see it).
-                  `FloorplanStairBuildPreviewLayer` owns it as a leaf that
-                  subscribes to the `useStairBuildPreview` store directly, so a
-                  per-`grid:move` cursor update re-renders only that tiny layer
-                  rather than this whole panel. */}
-              <FloorplanStairBuildPreviewLayer palette={floorplanRegistryPalette} />
-
               <FloorplanReferenceScaleLayer
                 draft={referenceScaleDraft}
                 guides={displayGuides}
@@ -11640,12 +9876,7 @@ export function FloorplanPanel({
                       the only placement visual in the floor plan. See
                       `floorplan-placement-preview-layer.tsx`. */}
                   <FloorplanPlacementPreviewLayer />
-                  {/* Bridge-wall ghost previews painted on top of the
-                      registry layer (drag-time only); cleared by the
-                      wall move's `commit()` so real bridges replace
-                      them without a frame of overlap. See
-                      `floorplan-wall-move-ghost-layer.tsx`. */}
-                  <FloorplanWallMoveGhostLayer />
+                  <HandleDraftsPlan />
                 </g>
                 {/* Dashed walls of the level below / above, over the plan but
                     outside the measured group so they never change the fit. */}
@@ -11686,24 +9917,30 @@ export function FloorplanPanel({
               )}
 
               {activeDrawingType !== 'site-plan' && (
-                <FloorplanPolygonHandleLayer
-                  edgeHandles={siteEdgeHandles}
-                  hoveredHandleId={hoveredSiteHandleId}
-                  midpointHandles={siteMidpointHandles}
-                  onHandleHoverChange={setHoveredSiteHandleId}
-                  onMidpointPointerDown={(nodeId, edgeIndex, event) =>
-                    handleSiteMidpointPointerDown(nodeId as SiteNode['id'], edgeIndex, event)
-                  }
-                  onVertexDoubleClick={(nodeId, vertexIndex, event) =>
-                    handleSiteVertexDoubleClick(nodeId as SiteNode['id'], vertexIndex, event)
-                  }
-                  onVertexPointerDown={(nodeId, vertexIndex, event) =>
-                    handleSiteVertexPointerDown(nodeId as SiteNode['id'], vertexIndex, event)
-                  }
-                  palette={palette}
-                  unitsPerPixel={floorplanUnitsPerPixel}
-                  vertexHandles={siteVertexHandles}
-                />
+                <>
+                  {siteBoundaryDraft &&
+                    outlineRefusal(siteBoundaryDraft.polygon, siteStoredOutline()) && (
+                      <RefusedOutline points={siteBoundaryDraft.polygon} />
+                    )}
+                  <FloorplanPolygonHandleLayer
+                    edgeHandles={siteEdgeHandles}
+                    hoveredHandleId={hoveredSiteHandleId}
+                    midpointHandles={siteMidpointHandles}
+                    onHandleHoverChange={setHoveredSiteHandleId}
+                    onMidpointPointerDown={(nodeId, edgeIndex, event) =>
+                      handleSiteMidpointPointerDown(nodeId as SiteNode['id'], edgeIndex, event)
+                    }
+                    onVertexDoubleClick={(nodeId, vertexIndex, event) =>
+                      handleSiteVertexDoubleClick(nodeId as SiteNode['id'], vertexIndex, event)
+                    }
+                    onVertexPointerDown={(nodeId, vertexIndex, event) =>
+                      handleSiteVertexPointerDown(nodeId as SiteNode['id'], vertexIndex, event)
+                    }
+                    palette={palette}
+                    unitsPerPixel={floorplanUnitsPerPixel}
+                    vertexHandles={siteVertexHandles}
+                  />
+                </>
               )}
 
               {activeDrawingType !== 'site-plan' && (
@@ -11729,7 +9966,7 @@ export function FloorplanPanel({
               {/* This shared layer now carries only the per-CLICK draft anchors
                   (reference-scale start + committed polygon vertices). The
                   cursor-following draft geometry moved to the leaves below
-                  (`FloorplanLinearDraftLayer` for wall/fence/roof,
+                  (`FloorplanLinearDraftLayer` for wall/fence,
                   `FloorplanDraftCursorLayer` for polygon previews), which read
                   the live END points from the draft store so a per-move update
                   never re-renders this panel. */}
@@ -11765,18 +10002,8 @@ export function FloorplanPanel({
                 draftFill={palette.draftFill}
                 draftStroke={palette.draftStroke}
                 fenceDraftStart={fenceDraftStart}
-                isDark={isDark}
                 isFenceBuildActive={isFenceBuildActive}
-                isRoofBuildActive={isRoofBuildActive}
-                isWallBuildActive={isWallBuildActive}
-                levelId={levelId}
-                measurementStroke={palette.measurementStroke}
-                roofDraftStart={roofDraftStart}
-                sceneRotationDeg={floorplanSceneRotationDeg}
-                unit={unit}
                 unitsPerPixel={floorplanUnitsPerPixel}
-                wallDraftStart={draftStart}
-                walls={walls}
               />
 
               {selectedGuide && showGuides && (

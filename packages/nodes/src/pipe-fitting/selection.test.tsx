@@ -2,9 +2,11 @@ import { beforeEach, expect, test } from 'bun:test'
 import {
   type AnyNodeId,
   BuildingNode,
+  getPipeTrapPorts,
   LevelNode,
   PipeFittingNode,
   PipeSegmentNode,
+  PipeTrapNode,
   SiteNode,
   useScene,
 } from '@pascal-app/core'
@@ -17,6 +19,7 @@ import {
   type SnappingMode,
   useEditor,
   useInteractionScope,
+  usePlacementPreview,
 } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { useThree } from '@react-three/fiber'
@@ -25,6 +28,8 @@ import { useMemo } from 'react'
 import { type Camera, Vector3 } from 'three'
 import { installMountedScene, LevelScene, mount, settle } from '../__tests__/harness'
 import { linkedPortFixture } from '../__tests__/linked-ports'
+import { pipeTrapDefinition } from '../pipe-trap/definition'
+import { pipeFittingDefinition } from './definition'
 import { getPipeFittingPorts } from './ports'
 import PipeFittingSelectionAffordance from './selection'
 
@@ -42,7 +47,7 @@ type Renderer = Awaited<ReturnType<typeof mount>>
 const site = SiteNode.parse({})
 const building = BuildingNode.parse({ parentId: site.id })
 const level = LevelNode.parse({ parentId: building.id })
-const RECT = { left: 0, top: 0, width: 1000, height: 1000 }
+const RECT = { left: 0, top: 0, width: 1000 * 0.0254, height: 1000 * 0.0254 }
 const CENTER: Point = [0, 1, 0]
 let camera: Camera
 
@@ -231,6 +236,51 @@ test('a joined run goes back to its start when the fitting slide returns to the 
   expect(runPath()).toEqual(run.path)
 })
 
+test('where a trap holds what the fitting is joined to, a slide says so and release writes nothing', async () => {
+  const id = seed()
+  // Turned across, on a run whose other end is on an elbow that sits on a trap.
+  const fitting = { ...fittingOf(id), rotation: [0, Math.PI / 2, 0] as Point }
+  const mouth = getPipeFittingPorts(fitting).find((port) => port.direction[2] < -0.9)!
+  const elbow = PipeFittingNode.parse({
+    ...pipeFittingDefinition.defaults(),
+    parentId: level.id,
+    position: [0, 1, -4],
+  })
+  const [side, front] = [0, 2].map(
+    (axis) =>
+      getPipeFittingPorts(elbow).find((port) => Math.abs(port.direction[axis]!) > 0.9)!.position,
+  )
+  const run = PipeSegmentNode.parse({
+    parentId: level.id,
+    diameter: fitting.diameter,
+    path: [front, mouth.position],
+  })
+  const at = (position: Point) =>
+    PipeTrapNode.parse({ ...pipeTrapDefinition.defaults(), parentId: level.id, position })
+  const outlet = getPipeTrapPorts(at([0, 0, 0])).find((port) => port.id === 'outlet')!.position
+  const trap = at(side!.map((value, axis) => value - outlet[axis]!) as Point)
+  const added = [fitting, elbow, run, trap]
+  useScene.setState({
+    nodes: linkedPortFixture({
+      ...useScene.getState().nodes,
+      [level.id]: { ...level, children: added.map((node) => node.id) },
+      ...Object.fromEntries(added.map((node) => [node.id, node])),
+    }),
+    dirtyNodes: new Set([level.id, ...added.map((node) => node.id)]),
+  })
+  useScene.temporal.getState().clear()
+  const renderer = await mount(<Scene />)
+  await openCluster(renderer)
+  await press(renderer, plusXArrow(renderer), CENTER)
+  await pointer('pointermove', [0.37, 1, 0])
+  expect(usePlacementPreview.getState().valid).toBe(false)
+  expect((useScene.getState().nodes[run.id] as PipeSegmentNode).path).toEqual(run.path)
+  await pointer('pointerup', [0.37, 1, 0])
+  expect(fittingOf(id).position).toEqual(CENTER)
+  expect(usePlacementPreview.getState().valid).toBe(true)
+  expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+})
+
 test('the fitting arrow slide follows the item mode: lines and off slide freely', async () => {
   for (const item of ['lines', 'off'] as const) {
     const id = seed({ item })
@@ -318,9 +368,9 @@ test('a fitting resize steps the diameter in either snapping mode and sizes free
     await pointer('pointerup', pulled)
     const result = fittingOf(id).diameter
     if (diameter === null) {
-      expect(result).toBeGreaterThan(3)
-      expect(result).toBeLessThan(3.1)
-    } else expect(result).toBe(diameter)
+      expect(result).toBeGreaterThan(3 * 0.0254)
+      expect(result).toBeLessThan(3.1 * 0.0254)
+    } else expect(result).toBe(diameter * 0.0254)
     await renderer.unmount()
   }
 })

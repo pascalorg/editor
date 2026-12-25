@@ -1,5 +1,4 @@
 import { BoxGeometry, type BufferGeometry, CylinderGeometry, Group, Vector3 } from 'three'
-import { INCHES_TO_METERS } from '../duct-segment/profile'
 import { createOvalSectionGeometry } from '../duct-segment/recipe'
 import { GeometryMesh as Mesh, standardMaterial } from '../shared/geometry-draft'
 import { COLLAR_LENGTH, mountQuaternion, terminalSystem } from './ports'
@@ -73,19 +72,15 @@ export function buildDuctTerminalGeometry(node: DuctTerminalNode): Group {
   const grow = 2 * COLLAR_CLEARANCE_M
   let collarGeom: BufferGeometry
   if (node.collarShape === 'rect') {
-    collarGeom = new BoxGeometry(
-      node.collarWidth * INCHES_TO_METERS + grow,
-      COLLAR_LENGTH,
-      node.collarHeight * INCHES_TO_METERS + grow,
-    )
+    collarGeom = new BoxGeometry(node.collarWidth + grow, COLLAR_LENGTH, node.collarHeight + grow)
   } else if (node.collarShape === 'oval') {
     collarGeom = createOvalSectionGeometry(
-      node.collarWidth * INCHES_TO_METERS + grow,
-      node.collarHeight * INCHES_TO_METERS + grow,
+      node.collarWidth + grow,
+      node.collarHeight + grow,
       COLLAR_LENGTH,
     )
   } else {
-    const radius = (node.collarDiameter * INCHES_TO_METERS + grow) / 2
+    const radius = (node.collarDiameter + grow) / 2
     collarGeom = new CylinderGeometry(radius, radius, COLLAR_LENGTH, RADIAL_SEGMENTS, 1, false)
   }
   const collar = new Mesh(

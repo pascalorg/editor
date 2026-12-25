@@ -3,6 +3,7 @@ import {
   type AnyNodeId,
   intersection,
   isFloorPlate,
+  isNativeSlab,
   type MultiPolygon,
   pointInPolygon2D,
   roomFloorElevation,
@@ -162,7 +163,7 @@ function isolatedRoomPlate(
   if (room.ceilingId !== undefined) return null
   const target = nodes[targetId]
   if (
-    target?.type !== 'slab' ||
+    !isNativeSlab(target) ||
     target.parentId !== room.levelId ||
     !isFloorPlate(target) ||
     target.recessed ||

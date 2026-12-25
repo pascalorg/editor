@@ -183,7 +183,7 @@ function houseScene(): SceneGraph {
     position: [2, 0, 2],
     asset: asset('sofa'),
   })
-  const flight = StairSegmentNode.parse({ id: 'sseg_main', parentId: 'stair_main' })
+  const flight = StairSegmentNode.parse({ id: 'sseg_main', parentId: 'stair_main',containedIn:'level_ground' })
   const stair = StairNode.parse({
     id: 'stair_main',
     parentId: 'level_ground',

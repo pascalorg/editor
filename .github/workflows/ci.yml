@@ -155,11 +155,20 @@ jobs:
         run: bun run check-types
 
   test:
-    name: Test
+    # Nodes uses every core for itself; a new package is tested in the other part.
+    name: Test (${{ matrix.part }})
     needs: changes
     if: needs.changes.outputs.tests != 'false'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: nodes
+            run: bunx turbo run test --filter=@pascal-app/nodes
+          - part: rest
+            run: bun run test:rest
     permissions:
       contents: read
     steps:
@@ -180,7 +189,37 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Test
-        run: bun run test
+        run: ${{ matrix.run }}
+
+  # The job above gives every nodes and core test file its own globals. One process in file order
+  # shows what a file leaves behind for the next.
+  test-serial:
+    name: Test in one process
+    needs: changes
+    if: github.event_name == 'push' && needs.changes.outputs.tests != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.23.4'
+
+      - name: Turbo cache
+        uses: rharkor/caching-for-turbo@74fd4fd6e8e7771af315fea79708a924fa9107f5 # v2.5.4
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Test
+        run: bunx turbo run test:serial
 
   build:
     name: Build and smoke

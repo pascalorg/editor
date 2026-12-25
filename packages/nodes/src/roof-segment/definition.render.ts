@@ -1,4 +1,5 @@
 import {
+  isNativeRoof,
   RoofSegmentNode as RoofSegmentNodeSchema,
   type RoofSegmentNode as RoofSegmentNodeType,
   storedPlacementFrame,
@@ -15,6 +16,7 @@ export const roofSegmentRenderDefinition: NodeRenderDefinition<typeof RoofSegmen
 } = {
   kind: 'roof-segment',
   extensions: { 'pascal:viewer': { family: 'roofs' } },
+  elementBase: true,
   schemaVersion: FAMILY_VERSIONS['roof-segment'],
   schema: RoofSegmentNode,
   frame: storedPlacementFrame,
@@ -22,13 +24,14 @@ export const roofSegmentRenderDefinition: NodeRenderDefinition<typeof RoofSegmen
   surfaceRole: 'roof',
   defaults: () => {
     const stub = RoofSegmentNodeSchema.parse({
-      id: 'roof-segment_default' as never,
+      id: 'rseg_default' as never,
       type: 'roof-segment',
     })
     const { id: _id, type: _type, ...rest } = stub
     return rest
   },
   capabilities: {
+    movable: { axes: ['x', 'z'], gridSnap: true },
     batchable: { scope: 'level' },
     exterior: true,
     revealOnEdit: [
@@ -57,11 +60,11 @@ export const roofSegmentRenderDefinition: NodeRenderDefinition<typeof RoofSegmen
   },
   measurement: {
     features: (node, ctx) =>
-      roofSegmentMeasurementFeatures(node, ctx.parent?.type === 'roof' ? ctx.parent : null),
+      roofSegmentMeasurementFeatures(node, isNativeRoof(ctx.parent) ? ctx.parent : null),
     match: (node, ctx, point, maxDistance) =>
       matchRoofSegmentMeasurementFeature(
         node,
-        ctx.parent?.type === 'roof' ? ctx.parent : null,
+        isNativeRoof(ctx.parent) ? ctx.parent : null,
         point,
         maxDistance,
       ),

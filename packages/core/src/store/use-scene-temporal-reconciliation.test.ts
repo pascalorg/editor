@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { normalizeScene } from '../ingress/normalize-scene'
 import { initSpaceDetectionSync, type SpaceTopologyReconcileEvent } from '../lib/space-detection'
 import {
-  AnyNode,
+  type AnyNode,
   type AnyNodeId,
   BuildingNode,
   CeilingNode,
@@ -9,6 +10,7 @@ import {
   SlabNode,
   WallNode,
 } from '../schema'
+import { resolveCeilingHeight } from '../services/level-height'
 import { migrateCeilingRoomLinks, migrateRoomZones } from '../utils/room-zone-migration'
 import fixture from './fixtures/maxi-8x-endpoint.json'
 import { runAsSingleSceneHistoryStep } from './history-control'
@@ -75,12 +77,10 @@ function graph(nodes: Record<AnyNodeId, AnyNode>) {
 }
 
 const baseline = () =>
-  Object.fromEntries(
-    fixture.nodes.map((node) => {
-      const parsed = AnyNode.parse(node)
-      return [parsed.id, parsed]
-    }),
-  ) as Record<AnyNodeId, AnyNode>
+  normalizeScene({
+    nodes: Object.fromEntries(fixture.nodes.map((node) => [node.id, node])),
+    rootNodeIds: fixture.nodes.filter((node) => !node.parentId).map((node) => node.id),
+  }).scene.nodes as Record<AnyNodeId, AnyNode>
 
 function forward() {
   runAsSingleSceneHistoryStep(useScene, () =>
@@ -249,6 +249,36 @@ test('split, move and merge history preserves surfaces through the complete cycl
   assertRestoredSnapshots(transitions)
 })
 
+test('a named room takes in a larger one nobody named, and undo and redo give back both exactly', () => {
+  const { nodes, level } = rooms()
+  const sync = watch(nodes)
+  const divider = WallNode.parse({
+    id: 'wall_divider',
+    parentId: level.id,
+    start: [1, 0],
+    end: [1, 3],
+  })
+  useScene.getState().createNode(divider, level.id)
+  const beside = () =>
+    Object.values(useScene.getState().nodes).flatMap((node) =>
+      node.type === 'zone' && node.polygon.every(([x]) => x < 4.5) ? [node] : [],
+    )
+  const [small, large] = beside().sort(
+    (a, b) => Math.max(...a.polygon.map(([x]) => x)) - Math.max(...b.polygon.map(([x]) => x)),
+  )
+  expect(large).toBeDefined()
+  useScene.getState().updateNode(small!.id, { name: 'Nursery' })
+  const apart = useScene.getState().nodes
+  useScene.getState().deleteNode(divider.id)
+  const together = useScene.getState().nodes
+  expect(beside()).toMatchObject([{ id: small!.id, name: 'Nursery' }])
+  useScene.temporal.getState().undo()
+  expect(useScene.getState().nodes).toEqual(apart)
+  useScene.temporal.getState().redo()
+  expect(useScene.getState().nodes).toEqual(together)
+  sync.stop()
+})
+
 test('two-step temporal jumps reconcile two distinct components against the full-level oracle', () => {
   const { nodes } = rooms()
   const sync = watch(nodes)
@@ -281,7 +311,7 @@ test('two-step temporal jumps reconcile two distinct components against the full
   assertRestoredSnapshots(transitions)
 })
 
-test('level hierarchy changes clamp explicit ceilings; undo and redo restore their saved heights', () => {
+test('level hierarchy changes keep the height of a ceiling and build it within the storey', () => {
   const building = BuildingNode.parse({ id: 'building_heights', children: ['level_heights'] })
   const level = LevelNode.parse({
     id: 'level_heights',
@@ -315,13 +345,17 @@ test('level hierarchy changes clamp explicit ceilings; undo and redo restore the
   const sync = watch(nodes)
   const transitions: Transition[] = []
   useScene.setState({ nodes: { ...nodes, [level.id]: { ...level, height: 4 } } })
-  expect((useScene.getState().nodes[ceiling.id] as CeilingNode).height).toBe(3.99)
+  const heights = (from: Nodes) => {
+    const own = from[ceiling.id] as CeilingNode
+    return [own.height, resolveCeilingHeight(own, from)]
+  }
+  expect(heights(useScene.getState().nodes)).toEqual([9, 3.99])
   expect(useScene.getState().nodes[wall.id]).toEqual(wall)
   const undone = jump(transitions, 'undo')
-  expect((undone[ceiling.id] as CeilingNode).height).toBe(9)
+  expect(heights(undone)).toEqual([9, 2.49])
   expect((undone[level.id] as LevelNode).children).toEqual([ceiling.id, wall.id])
   const redone = jump(transitions, 'redo')
-  expect((redone[ceiling.id] as CeilingNode).height).toBe(3.99)
+  expect(heights(redone)).toEqual([9, 3.99])
   sync.stop()
   assertRestoredSnapshots(transitions)
 })

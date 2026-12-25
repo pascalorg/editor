@@ -11,9 +11,10 @@ import { queryNodes } from '@pascal-app/core/runtime'
 import type { ScenePort } from '@pascal-app/editor/distribution'
 import { Euler, Quaternion, Vector3 } from 'three'
 import { localFittingPorts } from '../duct-fitting/ports'
-import { ductPortDiameterIn } from '../duct-segment/profile'
+import { ductPortDiameterM } from '../duct-segment/profile'
 import { localPipeFittingPorts } from '../pipe-fitting/ports'
 import { accessoryMateQuaternion } from './accessory-placement'
+import { isPortKind } from './linked-port'
 
 const END_CAP_OWNER_ID_KEY = 'automaticRunEndCapOwnerId'
 const END_CAP_ENDPOINT_KEY = 'automaticRunEndCapEndpoint'
@@ -64,7 +65,7 @@ export function createDuctRunEndCap(
     ...end,
     id: endpoint,
     nodeId: duct.id,
-    diameter: ductPortDiameterIn(duct),
+    diameter: ductPortDiameterM(duct),
     shape: duct.shape,
     width: duct.width,
     height: duct.height,
@@ -142,7 +143,7 @@ export function isRunEndCapPort(
 ): boolean {
   const owner = nodes[port.nodeId]
   return (
-    (owner?.type === 'duct-fitting' || owner?.type === 'pipe-fitting') &&
+    (isPortKind(owner, 'duct-fitting') || isPortKind(owner, 'pipe-fitting')) &&
     owner.fittingType === 'end-cap'
   )
 }
@@ -193,17 +194,16 @@ export function planRunEndCapFollowUpdates(
     (link) => {
       const cap = nodes[link.target]
       return link.port === endpoint &&
-        (cap?.type === 'duct-fitting' || cap?.type === 'pipe-fitting') &&
+        (isPortKind(cap, 'duct-fitting') || isPortKind(cap, 'pipe-fitting')) &&
         cap.fittingType === 'end-cap'
         ? [cap.id]
         : []
     },
   )
   if (capIds.length === 0) return []
-  const placed =
-    nextRun.type === 'duct-segment'
-      ? createDuctRunEndCap(nextRun, endpoint)
-      : createPipeRunEndCap(nextRun, endpoint)
+  const placed = isPortKind(nextRun, 'duct-segment')
+    ? createDuctRunEndCap(nextRun, endpoint)
+    : createPipeRunEndCap(nextRun, endpoint)
   if (!placed) return []
   return capIds.map((id) => ({
     id,

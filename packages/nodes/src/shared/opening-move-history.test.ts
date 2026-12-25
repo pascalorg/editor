@@ -7,6 +7,7 @@ import {
   DoorNode,
   emitter,
   getSceneHistoryPauseDepth,
+  initializeWallLayout,
   LevelNode,
   pauseSceneHistory,
   registerNode,
@@ -101,6 +102,7 @@ function resetScene(): void {
     parentId: null,
     children: [LEVEL_ID],
   })
+  initializeWallLayout([wallA, wallB, door])
   useScene.setState({
     nodes: {
       [BUILDING_ID]: building,
@@ -225,6 +227,7 @@ describe('opening move history session', () => {
           ? node(DOOR_ID)
           : WindowNode.parse({
               id: 'window_history',
+              containedIn: LEVEL_ID,
               parentId: WALL_A_ID,
               wallId: WALL_A_ID,
               position: [1.5, 1.05, 0],

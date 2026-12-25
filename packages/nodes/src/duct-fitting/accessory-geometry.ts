@@ -47,8 +47,8 @@ export function buildDuctAccessory(node: DuctFittingNode, material: Material): G
     }
     return group
   }
-  const width = (node.shape === 'round' ? node.diameter : node.width) * 0.0254
-  const height = (node.shape === 'round' ? node.diameter : node.height) * 0.0254
+  const width = node.shape === 'round' ? node.diameter : node.width
+  const height = node.shape === 'round' ? node.diameter : node.height
   const cap = node.fittingType === 'end-cap'
   const half = cap ? 0.025 : 0.1
   addProfile(group, 'accessory-sleeve', node.shape, width, height, -half, half, material, 0.0015)

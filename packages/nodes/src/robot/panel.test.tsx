@@ -88,10 +88,11 @@ test('a revolute joint unbounded both ways reads like a continuous one; one boun
 })
 
 test('a stored position or yaw that is not numbers reads as 0 instead of failing', () => {
-  select({})
+  const robot = AnyNode.parse({ type: 'robot', id: 'robot_panel' })
+  useViewer.getState().setSelection({ selectedIds: [robot.id as AnyNodeId] })
   useScene.setState({
     nodes: {
-      robot_panel: { ...stored(), position: null, rotation: 'north' },
+      robot_panel: { ...robot, position: null, rotation: 'north' },
     } as unknown as Record<AnyNodeId, AnyNode>,
   })
   const controls = renderPanelControls(<RobotPanel />)

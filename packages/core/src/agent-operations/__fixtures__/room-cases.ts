@@ -1,3 +1,4 @@
+import { isNativeColumn, isNativeSlab } from '../../schema/element-base-kinds'
 import { createZone, cutFloorOpening, divideZone, setZoneIntent, structureChangeBatch } from '../../commands/structure'
 import { reconcileSceneStructure } from '../../lib/structure-reconcile'
 import {
@@ -121,7 +122,7 @@ export function paintedKitchenScene(): SceneGraph {
 
 /** The kitchen's floor plate: the reconciler names it from its footprint. */
 const plateId = Object.values(kitchenScene().nodes as Nodes).find(
-  (node) => node.type === 'slab' && node.plateRole === 'base',
+  (node) => isNativeSlab(node) && node.plateRole === 'base',
 )!.id
 
 /** The scene holds this many nodes of each type: rooms and separators the call minted. */
@@ -546,7 +547,7 @@ export const OUTDOOR_ROOM_READ_CASES: AgentToolCase[] = [
     name: 'hand-edited porch framing reports auto false and counts only its own remaining generated parts',
     tool: 'get_zones', scene: () => {
       const scene = outdoorRoomsScene({ floor: { drop: 0.05 }, porchFraming: { auto: false, postSize: '4x4', postSpacing: 1.5, beamSize: '6x10' } })
-      const part = Object.values(scene.nodes as Record<string, AnyNode>).find((node) => node.type === 'column' && node.metadata?.porchOf === 'zone_outdoor')!
+      const part = Object.values(scene.nodes as Record<string, AnyNode>).find((node) => isNativeColumn(node) && node.metadata?.porchOf === 'zone_outdoor')!
       delete scene.nodes[part.id]
       ;(scene.nodes.level_rooms as LevelNode).children = (scene.nodes.level_rooms as LevelNode).children.filter((id) => id !== part.id)
       return scene

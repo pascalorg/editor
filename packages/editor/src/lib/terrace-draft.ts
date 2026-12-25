@@ -5,6 +5,7 @@ import {
   createZone,
   generateId,
   type MultiPolygon,
+  outlineCrosses,
   type StructurePlan,
   type ToolHint,
   useScene,
@@ -12,7 +13,7 @@ import {
 import { useViewer } from '@pascal-app/viewer'
 import { create } from 'zustand'
 import useEditor from '../store/use-editor'
-import { CROSSING_MESSAGE, floorRegionSelfIntersects } from './floor-region-geometry'
+import { CROSSING_MESSAGE } from './floor-region-geometry'
 import {
   cancelFloorRegion,
   type FloorDraftCommit,
@@ -62,7 +63,7 @@ export function planTerrace(
   polygon: readonly FloorRegionPoint[],
 ): { plan: StructurePlan & { zoneId: string } } | { message: string } {
   const outline = polygon.map(([x, z]): [number, number] => [x, z])
-  if (floorRegionSelfIntersects(outline)) return { message: CROSSING_MESSAGE }
+  if (outlineCrosses(outline)) return { message: CROSSING_MESSAGE }
   if (area([{ outer: outline, holes: [] }]) < 1) return { message: TERRACE_TOO_SMALL_MESSAGE }
   try {
     const plan = createZone(nodes, {

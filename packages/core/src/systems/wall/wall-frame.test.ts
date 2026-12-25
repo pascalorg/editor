@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 import { getRenderableSlabPolygon } from '../../lib/slab-polygon'
 import { ItemNode, RoofSegmentNode, SlabNode, WallNode } from '../../schema'
+import { LegacyWallNode } from '../../schema/nodes/wall'
 import { computeWallSlabSupport } from '../slab/slab-support'
 import golden from './__fixtures__/wall-frame-golden.json'
-import { getWallCurveFrameAt } from './wall-curve'
+import { getWallCurveFrameAt, getWallCurveLength } from './wall-curve'
 import { getWallPlanFootprint } from './wall-footprint'
 import {
   getWallBodyCenterOffset,
@@ -174,7 +175,7 @@ test('centered walls match the pre-kernel golden byte for byte', () => {
   const serialize = (value: unknown) =>
     JSON.stringify(value, (_, entry) => (entry instanceof Map ? [...entry.entries()] : entry))
   for (const fixture of golden) {
-    const walls = fixture.walls.map((wall) => WallNode.parse(wall))
+    const walls = fixture.walls.map((wall) => LegacyWallNode.parse(wall) as WallNode)
     const slabs = fixture.slabs.map((slab) => SlabNode.parse(slab))
     const miters = calculateLevelMiters(walls)
     expect(
@@ -200,4 +201,19 @@ test('centered walls match the pre-kernel golden byte for byte', () => {
       }),
     ).toBe(serialize(fixture.output))
   }
+})
+
+test('straight wall length reads the chord independently of the sampling resolution', () => {
+  let reads = 0
+  const wall = {
+    get start(): [number, number] {
+      reads++
+      return [1, 1]
+    },
+    end: [4, 5] as [number, number],
+    curveOffset: 0,
+  }
+  expect(getWallCurveLength(wall, 512)).toBe(5)
+  expect(reads).toBeLessThan(16)
+  expect(getWallCurveLength({ ...wall, curveOffset: 1 }, 512)).toBeGreaterThan(5)
 })

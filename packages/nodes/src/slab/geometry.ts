@@ -1,4 +1,4 @@
-import { type GeometryContext, type SlabNode } from '@pascal-app/core'
+import type { GeometryContext, SlabNode } from '@pascal-app/core'
 import type { JsonValue } from '@pascal-app/core/geometry'
 import {
   type ColorPreset,

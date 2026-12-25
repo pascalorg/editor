@@ -39,6 +39,7 @@ export const itemEditContribution: NodeEditContribution<typeof ItemNode> = {
       pose: 'normal',
       parent: 'host',
       snapTo: ['axis'],
+      hungIn3d: 'wall',
     },
     ready: () => !!useEditor.getState().selectedItem,
     feature: (node) => (node.blockFaceId ? `face:${node.blockFaceId}` : undefined),
@@ -50,10 +51,12 @@ export const itemEditContribution: NodeEditContribution<typeof ItemNode> = {
           : undefined,
     validate: (node, nodes) =>
       itemPlacementNotice(node, { nodes })
-        ? defaultI18n._({
-            id: 'node.item.placement.blocked',
-            message: 'This item blocks a doorway or does not fit its room.',
-          })
+        ? defaultI18n._(
+            /* i18n */ {
+              id: 'node.item.placement.blocked',
+              message: 'This item blocks a doorway or does not fit its room.',
+            },
+          )
         : null,
     placedFields: (node, context) => {
       if (!context)

@@ -42,6 +42,16 @@ export {
   updateElementType,
   varsFromSlotKey,
 } from './document/element-ops'
+export {
+  isLinkedWall,
+  openingFitsWall,
+  orderedLinkedWalls,
+  planSceneOperationGraph,
+  settleSceneEdit,
+  settleWallIncidences,
+  validateWallOpeningSpans,
+  wallJoinsFor,
+} from './document/operation-graph'
 export { RevisionConflictError, SceneDocument } from './document/scene-document'
 export type {
   CommitMeta,
@@ -129,13 +139,16 @@ export {
   getFloorStackedPosition,
 } from './hooks/spatial-grid/floor-placed-elevation'
 export {
+  activeSpatialGrid,
   getWallBaseElevationForNodes,
   getWallEffectiveHeightForNodes,
   type PointedSupportSurface,
   pointInPolygon,
+  SpatialGridManager,
   SUPPORT_ELEVATION_EPSILON,
   spatialGridManager,
   type WallSlabSupportSegment,
+  withSpatialGrid,
 } from './hooks/spatial-grid/spatial-grid-manager'
 export {
   findLevelAncestorId,
@@ -200,6 +213,7 @@ export {
   beamCeilingPlane,
   beamOutline,
   beamPlan,
+  beamSection,
   beamSizeLabel,
   beamSizePreset,
   beamSizePresetPatch,
@@ -269,7 +283,7 @@ export {
   parseCeilingRegionRole,
 } from './lib/ceiling-surface'
 export { linearColor, type Rgb } from './lib/color-rgb'
-export { cornerPair, fusesAtCorner } from './lib/corner-pair'
+export { cornerPair, fusesAtCorner, windowNearCornerEnd } from './lib/corner-pair'
 export { criticallyDamped } from './lib/critically-damped'
 export { isCutterName, resolveCutterHost } from './lib/cutter-host'
 export {
@@ -429,6 +443,7 @@ export {
   withoutFloorStepOverrideKeys,
 } from './lib/floor-step-finish'
 export * from './lib/floorplan'
+export { followEdits, sceneIsOpen } from './lib/follow-edits'
 export {
   FOUNDATION_CONSTRUCTIONS,
   type FoundationConstruction,
@@ -630,6 +645,16 @@ export {
   resolveHostedOpeningFrameDepth,
   resolveOpeningFrameDepth,
 } from './lib/opening-frame-depth'
+export {
+  MIN_OUTLINE_AREA,
+  type OpeningOutlineProblem,
+  openingOutlineProblem,
+  openingShape,
+  outlineCrosses,
+  polygonProblem,
+  segmentFoldsBack,
+  segmentsTouch,
+} from './lib/opening-outline'
 export * from './lib/opening-placement'
 export {
   DECK_FLOOR_DROP,
@@ -642,9 +667,20 @@ export {
   OUTDOOR_ROOM_TYPES,
   type OutdoorRoomDefaults,
   type OutdoorRoomType,
+  openAirRoomIds,
   openPlanRoomGroups,
   PORCH_FLOOR_DROP,
 } from './lib/outdoor-room'
+export {
+  cornerWithItsCurves,
+  moveOutlineCorners,
+  type OutlineSide,
+  type OutlineSides,
+  outlineSides,
+  outlineSidesInHand,
+  sideMiddle,
+} from './lib/outline-sides'
+export { PlanBoundsIndex, polygonBounds } from './lib/plan-bounds-index'
 export {
   type BodyCount,
   estimatePlanting,
@@ -694,6 +730,7 @@ export {
   classifyPlateSideAt,
   clearPlateSurfaceCaches,
   computePlateSurfacePartition,
+  coveredByLaterSlabs,
   floorStepKeysOf,
   isFloorPlate,
   levelWallCover,
@@ -847,6 +884,7 @@ export {
 } from './lib/room-topology-index'
 export {
   type RoomWallInput,
+  roomWallInputSteps,
   roomWallInputs,
   roomWallStation,
   usesDocumentRoomGeometry,
@@ -930,12 +968,12 @@ export {
   resumeSpaceDetection,
   type Space,
   type SpaceBoundaryFace,
+  structureLevelsForChange,
   wallClosesRoom,
   wallTouchesOthers,
 } from './lib/space-detection'
 export { applyStructureReconciliation } from './lib/structure-commit'
 export {
-  createLevelStructurePreview,
   type LevelStructureSnapshot,
   type NodePatch,
   reconcileLevelStructure,
@@ -947,6 +985,8 @@ export {
   type SceneStructureResult,
   type StructureIdFactory,
 } from './lib/structure-reconcile'
+export { objectsOnSurfaces } from './lib/surface-owners'
+export { paintRegions } from './lib/surface-paint'
 export {
   advanceStroke,
   type BrushSettings,
@@ -1047,7 +1087,6 @@ export {
   closestOnSegment,
   collectLevelWallSegments,
   nearestWallSegment,
-  WALL_SNAP_DISTANCE_M,
   type WallSegment,
   type WallSegmentClosest,
 } from './lib/wall-distance'
@@ -1110,7 +1149,12 @@ export { proceduralItemSurfacePose } from './node-behaviors/procedural-item-surf
 export * from './node-slots'
 export { matchPascalMaterial, type PascalMaterialHints } from './procedural-items/library-colors'
 export { storedPlacementFrame } from './procedural-items/node-frames'
-export { type WorldPoses, worldPose, worldPoses } from './procedural-items/world-pose'
+export {
+  nodeParentFrame,
+  type WorldPoses,
+  worldPose,
+  worldPoses,
+} from './procedural-items/world-pose'
 export type {
   FloorPlacedFootprint,
   FloorPlacedFootprintContext,
@@ -1118,11 +1162,18 @@ export type {
   FloorPlacedFootprintsResolver,
 } from './registry'
 export * from './registry'
+export { builtinEditRules, registerBuiltinEditRules } from './registry/builtin-edit-rules'
 // Exported here rather than from the registry barrel: that barrel is
 // reachable from server-safe graphs (schema → spatial grid → registry)
 // and must stay free of React imports.
 export { useRegistryVersion } from './registry/use-registry-version'
-export { nodeQueryOrder, queryNodes } from './runtime/node-queries'
+export {
+  hasNodeQueries,
+  nodeQueryOrder,
+  queryNodes,
+  queryWalls,
+  readOnlyNodeRecord,
+} from './runtime/node-queries'
 export { changedNodeKeys, editRecord } from './runtime/record-edits'
 export * from './schema'
 export { Distribution } from './schema/base'
@@ -1186,7 +1237,11 @@ export {
   type SceneSnapshot,
   subscribeSceneCommits,
 } from './store/history-control'
-export { hasSceneHistoryDrafts, withSceneHistoryDraftSuspended } from './store/history-drafts'
+export {
+  acquireSceneInteraction,
+  hasSceneHistoryDrafts,
+  withSceneHistoryDraftSuspended,
+} from './store/history-drafts'
 export { getHistoryDirtyNodeIds } from './store/history-invalidation'
 export {
   type ItemInteraction,
@@ -1209,6 +1264,7 @@ export {
   type ScenePreview,
   subscribeScenePreview,
 } from './store/scene-preview'
+export { leaveInspectedField, useInspectedField } from './store/use-inspected-field'
 export {
   type ControlValue,
   type DoorAnimationState,
@@ -1241,9 +1297,13 @@ export {
   applyScenePatch,
   applySceneSnapshot,
   beginSceneHistoryDraft,
+  type CarriedSceneDraft,
+  carrySceneDraft,
   clearSceneHistory,
   default as useScene,
+  dirtyNodeIdsForKind,
   getSceneDocument,
+  onSceneDirty,
   runSceneHistoryDraftWrite,
   type SceneMaterialPatch,
   type SceneNodePatch,
@@ -1330,15 +1390,31 @@ export {
   isSplineFence,
   sampleFenceSpline,
 } from './systems/fence/fence-spline'
-export { authorStairOpeningPatches, planOwnedFloorOpenings } from './systems/owned-floor-openings'
+export {
+  authorStairOpeningPatches,
+  openingShapeCuts,
+  openingShapeSides,
+  openingStands,
+  planOwnedFloorOpenings,
+  surfaceHoleOwner,
+} from './systems/owned-floor-openings'
 export {
   type AutoDownspoutPlacement,
   type AutomaticDownspoutInput,
   planAutomaticDownspouts,
   resolveAutomaticDownspoutLength,
 } from './systems/roof/automatic-downspout'
-export { resolveRoofElevation, resolveRoofWallTopElevation } from './systems/roof/roof-elevation'
-export { RoofElevationSystem } from './systems/roof/roof-elevation-system'
+export * from './systems/roof/outlet-lookup'
+export * from './systems/roof/profile-geometry'
+export {
+  drainageFeature,
+  isDrain,
+  roofFamily,
+  roofRelations,
+  settleRoofRelations,
+} from './systems/roof/relationships'
+export { resolveRoofElevation } from './systems/roof/roof-elevation'
+export { roofElevationRule } from './systems/roof/roof-elevation-rule'
 export {
   fitRoofFootprint,
   outdoorRoomRoofOutline,
@@ -1348,7 +1424,11 @@ export {
   resolveRoomRoofFootprint,
   resolveRoomRoofFootprintOnLevel,
 } from './systems/roof/roof-footprint'
-export { resolveSlabPlacementElevation } from './systems/slab/slab-placement'
+export {
+  resolveRoofWallTopElevation,
+  roofBearingTop,
+  roofPlateOver,
+} from './systems/roof/roof-plate'
 export {
   clampSlabElevationForWalls,
   computeWallSlabSupport,
@@ -1430,6 +1510,7 @@ export {
 export {
   createSizedStairFlight,
   DEFAULT_STAIR_DESIGN_TARGETS,
+  fitStairToRise,
   measureStair,
   planStairCreation,
   planStairSizing,
@@ -1485,6 +1566,7 @@ export {
   type StairWinderLayout,
   type StairWinderPoint,
 } from './systems/stair/stair-winder'
+export { settleStructuralRelations, structuralRelations } from './systems/structural-relations'
 export {
   clearLevelMiterCache,
   getCachedLevelMiters,
@@ -1548,6 +1630,8 @@ export {
   wallTypeAssembly,
   wallTypeCoreOf,
 } from './systems/wall/wall-assembly'
+export { initializeWallLayout } from './systems/wall/wall-authoring'
+export { isConnectorAsMade } from './systems/wall/wall-connector'
 export {
   constrainWallCurveOffsetToAvoidIntersections,
   getClampedWallCurveOffset,
@@ -1585,6 +1669,7 @@ export {
   wallRoomFinishRole,
   zoneHasWallFinish,
 } from './systems/wall/wall-finish'
+export { followWallEdits, tapOnMovedWall } from './systems/wall/wall-follow'
 export {
   DEFAULT_WALL_HEIGHT,
   DEFAULT_WALL_THICKNESS,
@@ -1609,19 +1694,38 @@ export {
   type WallJustification,
 } from './systems/wall/wall-frame'
 export {
+  applyWallJoinPatch,
+  planWallJoinEdit,
+  type WallJoinEdit,
+  type WallJoinPatch,
+} from './systems/wall/wall-join-edit'
+export {
+  calculateWallMiters,
+  deriveWallLinks,
+  encodeWallJunctions,
+  readWallJoins,
+  type WallJoinIndex,
+  type WallJoinMiters,
+  type WallLinks,
+} from './systems/wall/wall-joins'
+export {
   getWallLayerBands,
   type WallLayerBand,
   type WallLayerBands,
 } from './systems/wall/wall-layer-bands'
-export { planWallMerge } from './systems/wall/wall-merge'
+export { planWallMerge, reversedWallChildPatch } from './systems/wall/wall-merge'
 export {
   calculateLevelMiters,
   getAdjacentWallIds,
   getWallMiterBoundaryPoints,
+  junctionAtEnd,
+  miterAtEnd,
   type Point2D,
   pointToKey,
+  type WallIntersection,
   type WallMiterBoundaryPoints,
   type WallMiterData,
+  wallEndKey,
 } from './systems/wall/wall-mitering'
 export {
   constrainWallMoveDeltaToAxis,
@@ -1660,17 +1764,28 @@ export {
   planWallEndRejoins,
   planWallInsertion,
   planWallSplitAtPoint,
+  uncoveredWallSegments,
   type WallInsertionPlan,
   type WallJoinResult,
   type WallTopologyChanges,
+  wallAttachmentSpan,
   wallSegmentsCoverSegment,
 } from './systems/wall/wall-topology'
 export { wallTrimPatch } from './systems/wall/wall-trim'
+export {
+  isToolKey,
+  keyLabel,
+  keyTurn,
+  TUNING,
+  type TuningKey,
+  WALL_SNAP_DISTANCE_M,
+} from './tuning'
 export type { SceneGraph } from './utils/clone-scene-graph'
 export {
   cloneLevelSubtree,
   cloneSceneGraph,
   forkSceneGraph,
+  freshCopyId,
   remapElementReferences,
 } from './utils/clone-scene-graph'
 export * from './utils/measurement-format'

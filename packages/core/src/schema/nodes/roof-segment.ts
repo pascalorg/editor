@@ -2,6 +2,11 @@ import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
 import { RoofBuildUp } from '../build-up'
+import {
+  projectStructuralParent,
+  structuralConstruction,
+  structuralFields,
+} from '../element-construction'
 import type { MaterialSchema as MaterialSchemaType } from '../material'
 import { MaterialSchema } from '../material'
 import { getBarrelRoofProfile } from './barrel-roof'
@@ -89,7 +94,7 @@ export const FittedRoofSurface = z
     'Invalid fitted roof triangle or texture coordinates',
   )
 
-export const RoofSegmentNode = BaseNode.extend({
+export const LegacyRoofSegmentNode = BaseNode.extend({
   id: objectId('rseg'),
   type: nodeType('roof-segment'),
   // Catch-all material — splatted across all 4 slots in the renderer
@@ -299,6 +304,18 @@ export const RoofSegmentNode = BaseNode.extend({
   `,
 )
 
+export const RoofSegmentNode = BaseNode.extend({
+  ...structuralFields('roof-segment'),
+  ...LegacyRoofSegmentNode.shape,
+})
+  .overwrite((node) => {
+    if (node.parentId?.startsWith('roof_') && !node.partOf)
+      node.partOf = { assemblyId: node.parentId as `roof_${string}`, partId: node.id }
+    return projectStructuralParent(node)
+  })
+  .describe(LegacyRoofSegmentNode.description!)
+export const RoofSegmentConstruction = structuralConstruction('roof-segment', RoofSegmentNode)
+  .branches.native
 export type RoofSegmentNode = z.infer<typeof RoofSegmentNode>
 
 export function getConicalRoofCoverage(

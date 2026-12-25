@@ -29,6 +29,11 @@ export const dormerRenderDefinition: NodeRenderDefinition<typeof DormerNode> & {
       return rest
     },
     capabilities: {
+      movable: { axes: ['x', 'z'], gridSnap: true },
+      alignmentFootprint: (node) => {
+        const n = node as DormerNodeType
+        return { shape: 'box', dimensions: [n.width, 1, n.depth], rotation: [0, n.rotation, 0] }
+      },
       exterior: true,
       selectable: { hitVolume: 'bbox' },
       // Dormers own their WindowNode children. Duplicate the complete subtree

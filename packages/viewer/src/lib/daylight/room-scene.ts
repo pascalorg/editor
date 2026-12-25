@@ -2,17 +2,20 @@ import {
   type AnyNode,
   type AnyNodeId,
   getLevelElevations,
-  isOpenAirRoom,
+  isNativeDoor,
+  isNativeWall,
+  isNativeWindow,
+  openAirRoomIds,
   openPlanRoomGroups,
   queryNodes,
   sceneRegistry,
   useInteractive,
   useScene,
-  type ZoneNode,
 } from '@pascal-app/core'
-import { Box3, Color, type Material, MathUtils, type Mesh, type Object3D, Vector3 } from 'three'
+import { Box3, Color, type Material, MathUtils, Mesh, Object3D, Vector3 } from 'three'
 import { materialEmissive, smoothstep, uniform, vec3 } from 'three/tsl'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
+import type { CompilerStandIn } from '../../engine/compiler/stand-in'
 import { poseDoorMovingParts } from '../../systems/door/door-recipe'
 import { bakedLevelBaseY } from '../../systems/level/level-utils'
 import { poseWindowMovingParts } from '../../systems/window/window-pose'
@@ -141,6 +144,32 @@ export function feedLampOn(key: string): boolean | undefined {
   return undefined
 }
 
+/** Read immutable compiled buffers directly for the irregular-wall daylight fallback.
+ * A sampler may traverse these detached wrappers without turning the registry frame into meshes. */
+function compiledRoomObject(frame: CompilerStandIn) {
+  const root = new Object3D()
+  // This detached view represents the same source on each collection. Snapshot
+  // comparison still checks its transforms, buffers and materials for changes.
+  root.uuid = frame.uuid
+  root.matrixAutoUpdate = false
+  root.matrix.copy(frame.matrixWorld)
+  const inverse = root.matrix.clone().invert()
+  frame.compiler.forEachGeometry(
+    frame.nodeId,
+    (geometry, matrix, part, material) => {
+      const mesh = new Mesh(geometry, material)
+      mesh.matrixAutoUpdate = false
+      mesh.matrix.multiplyMatrices(inverse, matrix)
+      mesh.name = part.name ?? ''
+      mesh.userData.slotId = part.metadata?.slotId ?? part.materialSlot
+      root.add(mesh)
+    },
+    true,
+  )
+  root.updateMatrixWorld(true)
+  return root
+}
+
 /** Meshes under a root, minus skipped subtrees and invisible helpers (hole-less collision proxies). */
 function meshesOf(root: Object3D, skip: (object: Object3D) => boolean): Object3D[] {
   const out: Object3D[] = []
@@ -149,13 +178,13 @@ function meshesOf(root: Object3D, skip: (object: Object3D) => boolean): Object3D
     if ((object as { isMesh?: boolean }).isMesh) out.push(object)
     for (const child of object.children) visit(child, false)
   }
-  visit(root, true)
+  visit(root.userData.compilerStandIn ? compiledRoomObject(root as CompilerStandIn) : root, true)
   return out
 }
 
 /** Every live level, in one stable order: its building and assembled world floor height. */
 function liveLevels(): { ids: string[]; levels: MapLevel[] } {
-  const { nodes } = useScene.getState()
+  const { nodes } = useScene.document.retainedView()
   const elevations = getLevelElevations(nodes as Record<AnyNodeId, AnyNode>)
   const buildings = new Map<string | null, number>()
   const ids: string[] = []
@@ -174,19 +203,30 @@ function liveLevels(): { ids: string[]; levels: MapLevel[] } {
 
 /** The live parametric scene (registry + node data), or null while it has no zones. */
 export function liveRoomScene(virtualLampsOn: boolean): RoomSceneInput | null {
+  const steps = liveRoomSceneSteps(virtualLampsOn)
+  let result = steps.next()
+  while (!result.done) result = steps.next()
+  return result.value
+}
+
+export function* liveRoomSceneSteps(
+  virtualLampsOn: boolean,
+): Generator<void, RoomSceneInput | null> {
   const zoneIds = sceneRegistry.byType.zone
   if (!zoneIds || zoneIds.size === 0) return null
-  const { nodes } = useScene.getState()
+  const { nodes } = useScene.document.retainedView()
   const { ids, levels } = liveLevels()
   const levelIndex = new Map<string, number>(ids.map((id, index) => [id, index]))
 
   const zoneNodes = Object.fromEntries(
     queryNodes(nodes, { type: 'zone' }).map((node) => [node.id, node]),
   )
-  const groups = openPlanRoomGroups(zoneNodes)
+  const openRooms = openAirRoomIds(zoneNodes)
+  const groups = openPlanRoomGroups(zoneNodes, openRooms)
   const zones: RoomZone[] = []
   const point = new Vector3()
   for (const id of zoneIds) {
+    yield
     const node = nodes[id as AnyNodeId] as
       | (AnyNode & {
           polygon?: [number, number][]
@@ -208,7 +248,7 @@ export function liveRoomScene(virtualLampsOn: boolean): RoomSceneInput | null {
       polygon: toWorld(node.polygon),
       holes: (node.holes ?? []).filter((hole) => hole.length >= 3).map(toWorld),
       levelIndex: levelIndex.get(node.parentId ?? '') ?? 0,
-      open: isOpenAirRoom(zoneNodes, node as unknown as ZoneNode),
+      open: openRooms.has(id),
       group: groups.get(id),
     })
   }
@@ -217,14 +257,22 @@ export function liveRoomScene(virtualLampsOn: boolean): RoomSceneInput | null {
   const covers: RoomSceneInput['covers'] = []
   for (const [type, kind] of Object.entries(COVER_TYPES)) {
     for (const id of sceneRegistry.byType[type] ?? []) {
+      yield
       const object = sceneRegistry.nodes.get(id)
-      if (object) covers.push({ object, kind })
+      if (object)
+        covers.push({
+          object: object.userData.compilerStandIn
+            ? compiledRoomObject(object as CompilerStandIn)
+            : object,
+          kind,
+        })
     }
   }
-  const documentWalls = documentWallCache.read(nodes, ids)
+  const documentWalls = yield* documentWallCache.readSteps(nodes, ids)
   const documentWallIds = new Set(documentWalls.map((wall) => wall.id))
   const walls: RoomSceneInput['walls'] = []
   for (const id of sceneRegistry.byType.wall ?? []) {
+    yield
     if (documentWallIds.has(id)) continue
     const object = sceneRegistry.nodes.get(id)
     if (!object) continue
@@ -238,12 +286,11 @@ export function liveRoomScene(virtualLampsOn: boolean): RoomSceneInput | null {
   }
   const openings: RoomOpeningRoot[] = []
   for (const node of queryNodes(nodes, { type: ['door', 'window'] })) {
-    if (node.type !== 'door' && node.type !== 'window') continue
+    yield
+    if (!isNativeDoor(node) && !isNativeWindow(node)) continue
     const parent = nodes[node.parentId as AnyNodeId]
     if (
-      parent?.type === 'wall'
-        ? documentWallIds.has(parent.id)
-        : usesDocumentRoomGeometry(node, nodes)
+      isNativeWall(parent) ? documentWallIds.has(parent.id) : usesDocumentRoomGeometry(node, nodes)
     ) {
       let object: Object3D | undefined
       // The sliced snapshot evaluates one builder per opening, never the whole scene in prepare.
@@ -257,7 +304,23 @@ export function liveRoomScene(virtualLampsOn: boolean): RoomSceneInput | null {
       })
     } else {
       const object = sceneRegistry.nodes.get(node.id)
-      if (object) openings.push({ id: node.id, kind: node.type, object })
+      if (object?.userData.compilerStandIn && node.source) {
+        const frame = object as CompilerStandIn
+        const first = frame.compiler.identity.nodes.get(node.id)?.values().next().value
+        if (
+          !first ||
+          !frame.compiler.identity.slots.get(first)?.primitive.part.metadata?.authoredMaterial
+        )
+          continue
+      }
+      if (object)
+        openings.push({
+          id: node.id,
+          kind: node.type,
+          object: object.userData.compilerStandIn
+            ? compiledRoomObject(object as CompilerStandIn)
+            : object,
+        })
     }
   }
 
@@ -317,7 +380,7 @@ export function restRoomLevels(
   root: Object3D | null,
   bakedObjects?: readonly (Object3D | undefined)[],
 ): () => void {
-  const elevations = live ? getLevelElevations(useScene.getState().nodes) : null
+  const elevations = live ? getLevelElevations(useScene.document.retainedView().nodes) : null
   const ids = live ? liveLevels().ids : []
   // The observer refreshes this list when the baked tree changes. Walking
   // and recomposing the entire GLB on every slice can consume the slice
@@ -355,8 +418,8 @@ export function restRoomOpenings(): () => void {
 
 /** Pose just the opening being copied, and restore it before the task yields. */
 export function restRoomOpening(object: Object3D, id?: string): () => void {
-  const node = id ? useScene.getState().nodes[id as AnyNodeId] : undefined
-  if (!node) return () => {}
+  const node = id ? useScene.document.retainedView().nodes[id as AnyNodeId] : undefined
+  if (!node || object.userData.compilerStandIn) return () => {}
   const saved: (() => void)[] = []
   object.traverse((part) => {
     const position = part.position.clone(),
@@ -368,8 +431,8 @@ export function restRoomOpening(object: Object3D, id?: string): () => void {
       part.scale.copy(scale)
     })
   })
-  if (node.type === 'window') poseWindowMovingParts(node, object, 0)
-  if (node.type === 'door') {
+  if (isNativeWindow(node)) poseWindowMovingParts(node, object, 0)
+  if (isNativeDoor(node)) {
     poseDoorMovingParts(node, object, 0)
     object.traverse((part) => {
       if (part.userData.pascalSwingLeaf) part.rotation.set(0, 0, 0)
@@ -384,7 +447,7 @@ export function restRoomOpening(object: Object3D, id?: string): () => void {
 
 /** How open a live door is (0 closed … 1 fully open), the transient state first. */
 export function liveDoorOpenness(id: string): number {
-  const node = useScene.getState().nodes[id as AnyNodeId] as
+  const node = useScene.document.retainedView().nodes[id as AnyNodeId] as
     | { doorType?: string; operationState?: number; swingAngle?: number }
     | undefined
   const transient = (
@@ -554,6 +617,19 @@ type LampEmitter = {
   on: ReturnType<typeof uniform>
 }
 const lampEmitters = new Map<Mesh, LampEmitter>()
+const compiledLamps = new Map<
+  CompilerStandIn,
+  { parts?: object; on: ReturnType<typeof uniform>; release: () => void }
+>()
+
+/** What a lamp can be a part of. A storey or a wall only carries it, beside other lamps. */
+const LAMP_HOSTS = ['item', 'door', 'window'] as const
+function isLampHost(object: Object3D): boolean {
+  const id = object.userData.compilerStandIn
+    ? (object as CompilerStandIn).nodeId
+    : sceneRegistry.mountedId(object)
+  return !!id && LAMP_HOSTS.some((kind) => sceneRegistry.byType[kind]?.has(id))
+}
 
 /**
  * Lamp shades and bulbs follow their own lamp (the enhanced viewer's isolated emitters): each
@@ -562,21 +638,35 @@ const lampEmitters = new Map<Mesh, LampEmitter>()
  * its nearest item ancestor. Re-installed if the item swaps its materials.
  */
 export function syncLampEmitters(): void {
-  const registered = new Set<Object3D>()
-  for (const type of ['door', 'window', 'item'])
-    for (const id of sceneRegistry.byType[type] ?? []) {
-      const object = sceneRegistry.nodes.get(id)
-      if (object) registered.add(object)
-    }
+  const active = new Set<CompilerStandIn>()
   for (const feed of lampFeeds) {
     for (const light of feed.lights()) {
       const root =
         light.object ?? (light.nodeId ? sceneRegistry.nodes.get(light.nodeId) : undefined)
       if (!root) continue
+      if (root.userData.compilerStandIn) {
+        const frame = root as CompilerStandIn
+        const parts = frame.compiler.identity.nodes.get(frame.nodeId)
+        active.add(frame)
+        let lamp = compiledLamps.get(frame)
+        if (!lamp || lamp.parts !== parts) {
+          lamp?.release()
+          const on = uniform(0)
+          const release = frame.compiler.previewDraws(frame.nodeId, (_, entry) => {
+            if (!isEmitter(entry.material as EmitterMaterial)) return
+            const material = lampEmitterMaterial(entry.material as EmitterMaterial, on)
+            return { material, dispose: () => material.dispose() }
+          })
+          lamp = { parts, release, on }
+          compiledLamps.set(frame, lamp)
+        }
+        lamp.on.value = feed.intensity(light) > 0 ? 1 : 0
+        continue
+      }
       let meshes = emissiveMeshes(root)
       for (let parent = root.parent; !meshes.length && parent; parent = parent.parent) {
         const extras = parent.userData as { pascalId?: string; kind?: string }
-        if (extras.pascalId || registered.has(parent)) {
+        if (extras.pascalId || isLampHost(parent)) {
           if (extras.kind === undefined || extras.kind === 'item') meshes = emissiveMeshes(parent)
           break
         }
@@ -609,10 +699,17 @@ export function syncLampEmitters(): void {
       }
     }
   }
+  for (const [frame, lamp] of compiledLamps)
+    if (!active.has(frame)) {
+      lamp.release()
+      compiledLamps.delete(frame)
+    }
 }
 
 /** The lamps' own materials back (the daylight look left). */
 export function restoreLampEmitters(): void {
+  for (const lamp of compiledLamps.values()) lamp.release()
+  compiledLamps.clear()
   for (const [mesh, emitter] of lampEmitters) {
     if (mesh.material === emitter.installed) mesh.material = emitter.original
     for (const clone of emitter.clones) clone.dispose()

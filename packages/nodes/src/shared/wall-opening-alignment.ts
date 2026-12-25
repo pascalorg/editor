@@ -2,13 +2,12 @@ import {
   type AlignmentAnchor,
   type AnyNode,
   collectAlignmentAnchors,
+  isNativeWall,
   resolveAlignment,
+  TUNING,
   type WallNode,
 } from '@pascal-app/core'
 import { snapToHalf, useAlignmentGuides } from '@pascal-app/editor'
-
-/** Figma-style alignment-snap threshold (meters), matching the move tools. */
-export const WALL_OPENING_ALIGNMENT_THRESHOLD_M = 0.08
 
 /**
  * Alignment candidates for a wall opening (door / window): only OTHER things
@@ -22,7 +21,7 @@ export function collectWallOpeningAlignmentCandidates(
 ): AlignmentAnchor[] {
   return collectAlignmentAnchors(nodes, excludeId).filter((anchor) => {
     const parentId = (nodes[anchor.nodeId] as { parentId?: string } | undefined)?.parentId
-    return !!parentId && nodes[parentId]?.type === 'wall'
+    return !!parentId && isNativeWall(nodes[parentId])
   })
 }
 /**
@@ -86,7 +85,7 @@ export function resolveWallSlideAlignment(args: {
       },
     ],
     candidates,
-    threshold: WALL_OPENING_ALIGNMENT_THRESHOLD_M,
+    threshold: TUNING.line.align,
   })
 
   // Keep only a guide on an axis the wall runs along, mapped to the along-wall
@@ -122,7 +121,7 @@ export function resolveWallSlideAlignment(args: {
       },
     ],
     candidates,
-    threshold: WALL_OPENING_ALIGNMENT_THRESHOLD_M,
+    threshold: TUNING.line.align,
   })
   if (published.guides.length === 0) {
     useAlignmentGuides.getState().clear()

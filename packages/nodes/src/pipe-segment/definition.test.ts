@@ -13,7 +13,7 @@ describe('pipe segment defaults', () => {
 
   test('rests a level pipe on top of the support grid', () => {
     const pipe = pipeSegmentDefinition.defaults()
-    const radius = (pipe.diameter * 0.0254) / 2
+    const radius = pipe.diameter / 2
 
     expect(pipe.path[0]?.[1]).toBeCloseTo(radius)
     expect(pipe.path[1]?.[1]).toBeCloseTo(radius)

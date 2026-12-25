@@ -5,9 +5,11 @@ import {
   floorStepOverrideFor,
   floorStepRole,
   floorStepRoleCovers,
+  hasNativeTrait,
   parseCeilingRegionRole,
   parseFloorStepRole,
   parseRoomFinishRole,
+  queryNodes,
   roomFinishRole,
   type SlabNode,
   type ZoneNode,
@@ -18,7 +20,7 @@ import { roomFootprint } from './floor-footprints'
 export type PaintSurface = { nodeId: AnyNodeId; role: string }
 
 const isFloorPlate = (node: AnyNode | undefined): node is SlabNode =>
-  node?.type === 'slab' && node.boundary === 'auto'
+  hasNativeTrait(node, 'polygon') && node.boundary === 'auto'
 
 /**
  * Every floor-plate surface one paint click changes: the painted surface and
@@ -41,9 +43,9 @@ export function plateAffectedSurfaces(
   options: { erasing?: boolean } = {},
 ): PaintSurface[] | null {
   if (!isFloorPlate(node)) return null
-  const plates = Object.values(nodes).filter(
-    (other): other is SlabNode => isFloorPlate(other) && other.parentId === node.parentId,
-  )
+  const plates = queryNodes(nodes, { type: 'slab', parentId: node.parentId })
+    .filter((node) => hasNativeTrait(node, 'polygon'))
+    .filter(isFloorPlate)
   const onEveryPlate = (paintRole: string) =>
     plates.map((plate) => ({ nodeId: plate.id as AnyNodeId, role: paintRole }))
   const zoneOf = (zoneId: string) => {
@@ -52,9 +54,7 @@ export function plateAffectedSurfaces(
   }
   // The room's steps that no doorway paint holds: the ones its floor carries.
   const followingSteps = (zone: ZoneNode) => {
-    const zones = Object.values(nodes).filter(
-      (other): other is ZoneNode => other.type === 'zone' && other.parentId === zone.parentId,
-    )
+    const zones = queryNodes<ZoneNode>(nodes, { type: 'zone', parentId: zone.parentId })
     return floorStepKeysOf(nodes, zone.parentId ?? '', zone.id)
       .filter((key) => !floorStepOverrideFor(zone, key, null, zones))
       .flatMap((key) => onEveryPlate(floorStepRole(zone.id, key)))
@@ -83,8 +83,8 @@ export function plateAffectedSurfaces(
 
   if (role === 'edge' && node.plateRole === 'base') {
     const surfaces: PaintSurface[] = [{ nodeId: node.id as AnyNodeId, role }]
-    for (const zone of Object.values(nodes)) {
-      if (zone.type !== 'zone' || zone.parentId !== node.parentId || zone.floorEdgeFinish) continue
+    for (const zone of queryNodes<ZoneNode>(nodes, { type: 'zone', parentId: node.parentId })) {
+      if (zone.floorEdgeFinish) continue
       if (roomFootprint(nodes as Record<string, AnyNode>, zone.id)?.id !== node.id) continue
       surfaces.push(...onEveryPlate(`edge:${zone.id}`))
     }
@@ -109,8 +109,9 @@ export function platePreviewSurfaces(
 ): PaintSurface[] | null {
   if (!isFloorPlate(node)) return null
   if (parseFloorStepRole(role) || parseRoomFinishRole(role))
-    return Object.values(nodes)
-      .filter((other) => isFloorPlate(other) && other.parentId === node.parentId)
+    return queryNodes(nodes, { type: 'slab', parentId: node.parentId })
+      .filter((node) => hasNativeTrait(node, 'polygon'))
+      .filter(isFloorPlate)
       .map((plate) => ({ nodeId: plate.id as AnyNodeId, role }))
   if (role === 'edge' && node.plateRole === 'base')
     return mergePaintSurfaces(
@@ -156,7 +157,9 @@ export function paintSurfaceMeshes<
   }
   const meshes: T[] = []
   for (const [nodeId, roles] of byNode) {
-    rootOf(nodeId)?.traverse((object) => {
+    const root = rootOf(nodeId)
+    if (!root) continue
+    const visit = (object: T) => {
       const { paintRole, slotId, __fromGeometry } = object.userData as {
         paintRole?: string
         slotId?: string | null
@@ -166,7 +169,11 @@ export function paintSurfaceMeshes<
       const role = paintRole ?? slotId
       if (role && (roles.has(role) || [...roles].some((wide) => floorStepRoleCovers(wide, role))))
         meshes.push(object)
-    })
+    }
+    if (root.userData.compilerStandIn) {
+      const frame = root as unknown as import('@pascal-app/viewer/engine').CompilerStandIn
+      for (const mesh of frame.compiler.outline(nodeId)) visit(mesh as unknown as T)
+    } else root.traverse(visit)
   }
   return meshes
 }

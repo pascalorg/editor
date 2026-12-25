@@ -5,6 +5,7 @@ import {
   isRegistrySelectable,
   type LevelNode,
   nodeRegistry,
+  queryNodes,
   resolveBuildingForLevel,
   resolveLevelId,
   useScene,
@@ -14,7 +15,7 @@ import useEditor from '../../../store/use-editor'
 
 function isVisibleSelectableNode(node: AnyNode): boolean {
   if ((node as { visible?: boolean }).visible === false) return false
-  return isRegistrySelectable(node.type)
+  return isRegistrySelectable(node)
 }
 
 /**
@@ -27,7 +28,7 @@ const boxSelectable = (node: AnyNode) => !isDerivedNode(node)
 
 export function collectSelectableCandidateIds(): string[] {
   const { levelId } = useViewer.getState().selection
-  const { nodes } = useScene.getState()
+  const { nodes } = useScene.document.retainedView()
   const { phase } = useEditor.getState()
   const result: string[] = []
   const seen = new Set<string>()
@@ -53,7 +54,7 @@ export function collectSelectableCandidateIds(): string[] {
       return
 
     // A ceiling's hung lights and fans are still the box's; the ceiling is not.
-    if (isRegistrySelectable(node.type) && boxSelectable(node)) {
+    if (isRegistrySelectable(node) && boxSelectable(node)) {
       addNode(node)
     }
 
@@ -64,7 +65,7 @@ export function collectSelectableCandidateIds(): string[] {
   }
 
   if (phase === 'site') {
-    for (const node of Object.values(nodes)) {
+    for (const node of queryNodes(nodes, { type: 'building' })) {
       if (node.type === 'building') addNode(node)
     }
     return result
@@ -79,11 +80,14 @@ export function collectSelectableCandidateIds(): string[] {
   }
 
   const buildingId = resolveBuildingForLevel(levelId as AnyNodeId, nodes)
-  for (const node of Object.values(nodes)) {
+  for (const node of [
+    ...useScene.document.byLevel(levelId as AnyNodeId),
+    ...(buildingId ? useScene.document.byParent(buildingId as AnyNodeId) : []),
+  ]) {
     if (!node || node.type === 'level' || !isVisibleSelectableNode(node) || !boxSelectable(node))
       continue
 
-    const def = nodeRegistry.get(node.type)
+    const def = nodeRegistry.forNode(node)
     const isBuildingScoped = def?.floorplanScope === 'building'
     const parentId = (node as { parentId?: AnyNodeId | null }).parentId
     if (isBuildingScoped && buildingId && parentId === buildingId) {

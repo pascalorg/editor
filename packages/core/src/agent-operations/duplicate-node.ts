@@ -2,12 +2,12 @@ import { refuse } from '../agent-tools/refusal'
 import { positionCopiedNode } from '../intent/copy'
 import { cloneNodesInto, collectSubtree } from '../registry/subtree'
 import type { AnyNode, AnyNodeId } from '../schema'
-import { generateId } from '../schema/base'
-import { isElementNode } from '../schema/element-classes'
+import { isGeneralElement } from '../schema/element-classes'
 import { isDerivedNode } from '../store/derived-node-guard'
+import { freshCopyId } from '../utils/clone-scene-graph'
 import { achievedChanges } from './achieved'
 import { planNodeMove } from './move-plan'
-import { levelIdOf, levelsOf } from './scene-queries'
+import { levelIdOf } from './scene-queries'
 import type { AgentOperation, SceneChanges, SceneNodes } from './types'
 
 type DuplicateNodeInput = {
@@ -44,7 +44,7 @@ const REFUSED_TYPES = new Set([
 
 /** The parent classes the editor copies a root from, as its clipboard roots are decided. */
 function requireCopyableRoot(nodes: SceneNodes, node: AnyNode) {
-  if (isDerivedNode(node) || REFUSED_TYPES.has(node.type)) {
+  if (isDerivedNode(node) || (!isGeneralElement(node) && REFUSED_TYPES.has(node.type))) {
     const dedicated = DEDICATED_TOOL[node.type]
     refuse(
       'duplicate_not_supported',
@@ -106,22 +106,6 @@ function remapHostRefs(cloned: AnyNode[], idMap: ReadonlyMap<AnyNodeId, AnyNodeI
   }
 }
 
-/** A stair copied to another floor climbs from that floor, as the editor's paste re-aims it. */
-function reaimStairs(nodes: SceneNodes, cloned: AnyNode[], targetLevelId: string | undefined) {
-  if (!targetLevelId) return
-  const target = nodes[targetLevelId]
-  if (target?.type !== 'level') return
-  const next = levelsOf(nodes).find(
-    (level) => level.parentId === target.parentId && level.level > target.level,
-  )
-  for (const node of cloned) {
-    if (node.type !== 'stair') continue
-    const stair = node as unknown as Record<string, unknown>
-    stair.fromLevelId = targetLevelId
-    stair.toLevelId = next?.id ?? null
-  }
-}
-
 /**
  * `duplicate_node`: the editor's Duplicate — the same clone its duplicate-without-move path
  * makes (`collectSubtree` + `cloneNodesInto`), its clipboard's root rules, and its paste's
@@ -163,7 +147,7 @@ export const duplicateNode: AgentOperation<DuplicateNodeInput> = (nodes, input) 
     return { root, members: withoutDerived([subtree.root, ...subtree.descendants]) }
   })
   for (const { members } of subtrees)
-    for (const node of members) idMap.set(node.id, generateId(node.id.split('_')[0]!))
+    for (const node of members) idMap.set(node.id, freshCopyId(node))
   const copies: { sourceId: string; copyId: string; type: string; descendantCount: number }[] = []
   for (const { root, members } of subtrees) {
     const parentId = (
@@ -184,7 +168,6 @@ export const duplicateNode: AgentOperation<DuplicateNodeInput> = (nodes, input) 
     })
   }
   remapHostRefs(clonedAll, idMap)
-  reaimStairs(nodes, clonedAll, input.targetLevelId)
 
   const offset = input.offset ?? [0, 0]
   if (offset[0] || offset[1]) {
@@ -193,7 +176,7 @@ export const duplicateNode: AgentOperation<DuplicateNodeInput> = (nodes, input) 
     const placements: { node: AnyNode; position: [number, number, number] }[] = []
     for (const copy of copies) {
       const clone = withClones[copy.copyId] as AnyNode
-      if (isElementNode(clone)) {
+      if (isGeneralElement(clone)) {
         placements.push({
           node: clone,
           position: [

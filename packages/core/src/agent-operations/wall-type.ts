@@ -1,4 +1,5 @@
 import { refuse } from '../agent-tools/refusal'
+import { isNativeWall } from '../schema/element-base-kinds'
 import {
   projectWallTypes,
   WALL_ASSEMBLY_PRESETS,
@@ -33,7 +34,7 @@ export const setWallType: AgentOperation<{ wallIds: string[]; type: string | nul
   const ids = [...new Set(input.wallIds)]
   for (const id of ids) {
     const wall = nodes[id]
-    if (wall?.type !== 'wall')
+    if (!isNativeWall(wall))
       refuse('target_not_found', `${id} is not a wall: nothing was changed.`, { target: id })
     if (wall.wallType === 'curtain' || wall.wallType === 'railing')
       refuse(

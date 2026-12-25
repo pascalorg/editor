@@ -4,7 +4,9 @@ import {
   type AnyNode,
   type DuctFittingNode,
   DuctSegmentNode,
-  nodeRegistry,
+  isToolKey,
+  placementEditChanges,
+  TUNING,
   withPortPlacementLinks,
 } from '@pascal-app/core'
 import {
@@ -45,11 +47,13 @@ import { ConnectionFeedback } from '../shared/connection-feedback'
 import { ductProfilesMatch, planDuctAdapter } from '../shared/duct-adapter'
 import { FITTING_CLEARANCE_MESSAGE, hasFittingClearance } from '../shared/fitting-clearance'
 import { LevelOffsetGroup } from '../shared/level-offset-group'
+import { isPortKind, linkedScenePorts } from '../shared/linked-port'
 import { DuctSegmentGhost, FittingGhost } from '../shared/mep-ghost'
 import { DUCT_PORT_SYSTEMS, runSectionHalfSizeM } from '../shared/port-systems'
 import { RunHangerPreview } from '../shared/run-hanger-controls'
 import { useRunHangerMode } from '../shared/run-hanger-mode'
-import { clearRunContinuation, updateRunDefaults } from '../shared/run-tool-options'
+import { clearRunContinuation } from '../shared/run-tool-options'
+import { updateToolDefaults } from '../shared/tool-options'
 import { currentDuctContinuationSeed } from './continuation'
 import { ductEndpointPort } from './continuation-handle'
 import { ductSegmentDefinition } from './definition'
@@ -76,23 +80,22 @@ import { rectSectionAxes, rollToContinueAcrossElbow } from './profile'
  *     cross at the crossing, and the drawn run continues out the far
  *     branch — both fittings inherit the trunk's / branch's profile.
  *   - The in-flight end follows the active snapping mode: `angles` locks
- *     it to the nearest 45° step in XZ from the start (Y stays at the
+ *     it to the nearest 15° step in XZ from the start (Y stays at the
  *     start's height); `grid`/`lines`/`off` leave it free. Shift cycles
  *     the snapping mode.
- *   - Hold **Alt** → vertical mode. Cursor XZ locks to the start;
+ *   - Press **V** for one vertical leg. Cursor XZ locks to the start;
  *     vertical mouse motion drives Y. Click commits the riser segment.
  *   - **[ / ]** step the duct diameter through nominal US sizes; the
  *     ghost preview and the committed node both use it.
  *   - Esc exits drawing.
  */
 /**
- * Nominal US round-duct sizes (inches): 4"–10" in 1" steps, 12"+ in 2"
+ * Nominal US round-duct sizes (metres): 4"–10" in 1" steps, 12"+ in 2"
  * steps — matches what flex and rigid round actually ship in.
  */
-const DUCT_DIAMETERS_IN = [4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 18, 20] as const
-const BODY_SNAP_RADIUS_M = 0.35
+const DUCT_DIAMETERS_M = [4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 18, 20].map((size) => size * 0.0254)
 const DUCT_WALL_STANDOFF_M = 0.01
-/** Angle step (radians) for the XZ angle lock — 45°. */
+/** Angle step (radians) for the XZ angle lock — 15°. */
 
 /**
  * Cross-section roll for a new rect run leaving `port` along `newDir`,
@@ -111,7 +114,7 @@ function continuityRollFrom(
 ): number | null {
   if (!port) return null
   const owner = nodes[port.nodeId]
-  if (owner?.type === 'duct-fitting' && ['reducer', 'transition'].includes(owner.fittingType)) {
+  if (isPortKind(owner, 'duct-fitting') && ['reducer', 'transition'].includes(owner.fittingType)) {
     const width = new Vector3(0, 0, 1).applyEuler(new Euler(...owner.rotation))
     const basis = rectSectionAxes(newDir)
     return Math.atan2(width.dot(basis.height), width.dot(basis.width))
@@ -128,11 +131,11 @@ function continuityRollFrom(
     // roll 0 — the new leg rolls to continue that across its turn.
     srcDir = new Vector3(...port.direction)
     srcRoll = 0
-  } else if (owner?.type === 'duct-segment' && owner.shape !== 'round') {
+  } else if (isPortKind(owner, 'duct-segment') && owner.shape !== 'round') {
     srcDir = new Vector3(...port.direction)
     srcRoll = owner.roll
   } else if (
-    owner?.type === 'duct-fitting' &&
+    isPortKind(owner, 'duct-fitting') &&
     owner.shape !== 'round' &&
     owner.fittingType !== 'reducer' &&
     owner.fittingType !== 'transition'
@@ -142,21 +145,18 @@ function continuityRollFrom(
     )
     if (source) {
       srcDir = new Vector3(...source.direction)
-      const tol2 = 0.03 * 0.03
-      for (const n of Object.values(nodes)) {
-        if (n.type !== 'duct-segment' || n.shape === 'round' || n.path.length < 2) continue
-        const ends = [n.path[0]!, n.path[n.path.length - 1]!]
-        if (ends.some((e) => dist2(e, source.position) <= tol2)) {
-          srcRoll = n.roll
-          break
-        }
+      for (const mate of linkedScenePorts(owner, source.id, nodes)) {
+        const n = nodes[mate.nodeId]
+        if (!isPortKind(n, 'duct-segment') || n.shape === 'round') continue
+        srcRoll = n.roll
+        break
       }
     }
   }
   if (!srcDir) return null
   const cross = new Vector3().crossVectors(srcDir, newDir)
   if (cross.lengthSq() < 1e-8) {
-    if (owner?.type === 'duct-segment') {
+    if (isPortKind(owner, 'duct-segment')) {
       const i = port.id === 'start' ? 0 : owner.path.length - 2
       const direction = new Vector3(...owner.path[i + 1]!).sub(new Vector3(...owner.path[i]!))
       const width = rectSectionAxes(direction, owner.roll).width
@@ -219,12 +219,12 @@ function inheritProfile(
 ): DraftProfile | null {
   const owner = nodes[port.nodeId]
   if (!owner) return null
-  if (owner.type === 'duct-segment' || owner.type === 'duct-fitting') {
+  if (isPortKind(owner, 'duct-segment') || isPortKind(owner, 'duct-fitting')) {
     return {
       shape: port.shape ?? owner.shape,
       diameter: Math.min(
-        48,
-        Math.max(2, owner.type === 'duct-segment' ? owner.diameter : port.diameter),
+        48 * 0.0254,
+        Math.max(2 * 0.0254, isPortKind(owner, 'duct-segment') ? owner.diameter : port.diameter),
       ),
       width: port.width ?? owner.width,
       height: port.height ?? owner.height,
@@ -238,14 +238,14 @@ function inheritProfile(
     if (port.shape && port.shape !== 'round') {
       return {
         shape: port.shape,
-        diameter: Math.min(48, Math.max(2, port.diameter)),
+        diameter: Math.min(48 * 0.0254, Math.max(2 * 0.0254, port.diameter)),
         width: port.width ?? defaults.width,
         height: port.height ?? defaults.height,
       }
     }
     return {
       shape: 'round',
-      diameter: Math.min(48, Math.max(2, port.diameter)),
+      diameter: Math.min(48 * 0.0254, Math.max(2 * 0.0254, port.diameter)),
       width: defaults.width,
       height: defaults.height,
     }
@@ -276,7 +276,7 @@ const elbowPlanFor = (
 ) => {
   if (!port) return null
   const owner = nodes[port.nodeId]
-  if (owner?.type !== 'duct-segment') return null
+  if (!isPortKind(owner, 'duct-segment')) return null
   const source = inheritProfile(port, nodes) ?? profile
   const plan = planElbowAtPort(port, awayDir, source)
   if (!plan) return null
@@ -306,7 +306,7 @@ const realignPlanFor = (
 ) => {
   if (!port) return null
   const owner = nodes[port.nodeId]
-  if (owner?.type !== 'duct-fitting') return null
+  if (!isPortKind(owner, 'duct-fitting')) return null
   return planElbowRealign(owner, port.id, awayDir)
 }
 
@@ -358,17 +358,8 @@ export function planDuctDraw(
   ] as const) {
     if (!port) continue
     const owner = nodes[port.nodeId]
-    if (!owner || owner.type === 'duct-segment' || owner.type === 'duct-fitting') continue
-    const occupied = Object.values(nodes).some(
-      (node) =>
-        node.id !== owner.id &&
-        node.parentId === owner.parentId &&
-        (nodeRegistry.get(node.type)?.ports?.(node) ?? []).some(
-          (other) =>
-            other.system === port.system &&
-            dist2([...other.position], [...port.position]) < 0.005 ** 2,
-        ),
-    )
+    if (!owner || isPortKind(owner, 'duct-segment') || isPortKind(owner, 'duct-fitting')) continue
+    const occupied = linkedScenePorts(owner, port.id, nodes).length > 0
     const message =
       port.system !== system
         ? 'Use the same supply or return system as the collar.'
@@ -385,13 +376,13 @@ export function planDuctDraw(
   const trunkBody = startPlan ? null : startBody
   const trunkOwner = trunkBody ? nodes[trunkBody.nodeId] : null
   const teePlan =
-    trunkBody && trunkOwner?.type === 'duct-segment'
+    trunkBody && isPortKind(trunkOwner, 'duct-segment')
       ? planTeeAtRunBody(trunkOwner, trunkBody, dir, profile)
       : null
   const endTrunkBody = endPlan || endRealign ? null : endBody
   const endTrunkOwner = endTrunkBody ? nodes[endTrunkBody.nodeId] : null
   const endTeePlan =
-    endTrunkBody && endTrunkOwner?.type === 'duct-segment'
+    endTrunkBody && isPortKind(endTrunkOwner, 'duct-segment')
       ? planTeeAtRunBody(endTrunkOwner, endTrunkBody, [-dir[0], -dir[1], -dir[2]], profile)
       : null
   const adapterFor = (
@@ -407,7 +398,7 @@ export function planDuctDraw(
     const owner = nodes[port.nodeId]
     const roll = continuityRollFrom(port, axis, nodes) ?? 0
     const width = rectSectionAxes(axis, roll).width
-    if (owner?.type === 'duct-fitting' && !corner) {
+    if (isPortKind(owner, 'duct-fitting') && !corner) {
       width.set(0, 0, 1).applyEuler(new Euler(...owner.rotation))
     }
     return planDuctAdapter(
@@ -451,7 +442,7 @@ export function planDuctDraw(
 
   const crossHit =
     surface && (toolDefaults as Record<string, unknown>).crossingMode !== 'cross'
-      ? findRunBodyCrossingSurface(start, end, BODY_SNAP_RADIUS_M, surface, {
+      ? findRunBodyCrossingSurface(start, end, TUNING.run.ductSide, surface, {
           kinds: ['duct-segment'],
         })
       : null
@@ -459,7 +450,7 @@ export function planDuctDraw(
   const crossTappedElsewhere =
     crossHit?.nodeId === trunkBody?.nodeId || crossHit?.nodeId === endTrunkBody?.nodeId
   const cross =
-    crossHit && !crossTappedElsewhere && crossOwner?.type === 'duct-segment'
+    crossHit && !crossTappedElsewhere && isPortKind(crossOwner, 'duct-segment')
       ? planCrossAtRunBody(crossOwner, crossHit, dir, profile)
       : null
 
@@ -594,14 +585,14 @@ const DuctSegmentTool = () => {
     [toolDefaults?.shape, toolDefaults?.diameter, toolDefaults?.width, toolDefaults?.height],
   )
   const setProfile = (value: DraftProfile | ((current: DraftProfile) => DraftProfile)) =>
-    updateRunDefaults('duct-segment', typeof value === 'function' ? value(profile) : value)
+    updateToolDefaults('duct-segment', typeof value === 'function' ? value(profile) : value)
   const profileRef = useRef(profile)
   profileRef.current = profile
   useEffect(() => {
     const mode = useRunHangerMode.getState()
     mode.setEnabled('duct-segment', initialAutoHangersRef.current)
     return () => {
-      updateRunDefaults('duct-segment', {
+      updateToolDefaults('duct-segment', {
         autoHangers: useRunHangerMode.getState().enabled['duct-segment'],
       })
       mode.setEnabled('duct-segment', false)
@@ -631,7 +622,7 @@ const DuctSegmentTool = () => {
       : null,
     getPorts: () => getConnectionPorts(activeLevelId, sceneApi.nodes()),
     findBody: (point) =>
-      findNearestRunBody3D(point, BODY_SNAP_RADIUS_M, {
+      findNearestRunBody3D(point, TUNING.run.ductSide, {
         kinds: ['duct-segment'],
         levelId: activeLevelId ?? undefined,
       }),
@@ -641,7 +632,7 @@ const DuctSegmentTool = () => {
     resolveFreeEnd: (start, end, connection) => {
       const port = connection.port
       const owner = port ? sceneApi.get(port.nodeId) : null
-      if (!port || !owner || owner.type === 'duct-segment' || owner.type === 'duct-fitting')
+      if (!port || !owner || isPortKind(owner, 'duct-segment') || isPortKind(owner, 'duct-fitting'))
         return end
       const axis = new Vector3(...port.direction).normalize()
       const distance = Math.max(0, new Vector3(...end).sub(new Vector3(...start)).dot(axis))
@@ -687,35 +678,41 @@ const DuctSegmentTool = () => {
       const ducts = plan.ducts.map(attachDuct)
       const tails = plan.tails
       if (!sceneApi.applyChanges) throw new Error('Registry SceneApi must support atomic changes')
+      const [primary, ...creates] = [
+        ...plan.fittings.map((node) => ({ node, parentId: activeLevelId })),
+        ...tails.map((node) => ({ node, parentId: activeLevelId })),
+        ...ducts.map((node) => ({ node, parentId: activeLevelId })),
+      ]
+      if (!primary) return null
       sceneApi.applyChanges(
-        withPortPlacementLinks(sceneApi.nodes(), {
-          create: [
-            ...plan.fittings.map((node) => ({ node, parentId: activeLevelId })),
-            ...tails.map((node) => ({ node, parentId: activeLevelId })),
-            ...ducts.map((node) => ({ node, parentId: activeLevelId })),
-          ],
-          update: [
-            ...(promotedFitting
-              ? [
-                  {
-                    id: promotedFitting.id,
-                    data: {
-                      name: promotedFitting.name,
-                      fittingType: promotedFitting.fittingType,
-                      rotation: promotedFitting.rotation,
-                      branchAngle: promotedFitting.branchAngle,
-                      shape2: promotedFitting.shape2,
-                      width2: promotedFitting.width2,
-                      height2: promotedFitting.height2,
-                      diameter2: promotedFitting.diameter2,
-                    } as Partial<AnyNode>,
-                  },
-                ]
-              : []),
-            ...plan.updates,
-          ],
-          delete: plan.delete,
-        }),
+        withPortPlacementLinks(
+          sceneApi.nodes(),
+          placementEditChanges({
+            node: { ...primary.node, parentId: primary.parentId },
+            creates,
+            changes: [
+              ...(promotedFitting
+                ? [
+                    {
+                      id: promotedFitting.id,
+                      data: {
+                        name: promotedFitting.name,
+                        fittingType: promotedFitting.fittingType,
+                        rotation: promotedFitting.rotation,
+                        branchAngle: promotedFitting.branchAngle,
+                        shape2: promotedFitting.shape2,
+                        width2: promotedFitting.width2,
+                        height2: promotedFitting.height2,
+                        diameter2: promotedFitting.diameter2,
+                      } as Partial<AnyNode>,
+                    },
+                  ]
+                : []),
+              ...plan.updates,
+            ],
+            removals: plan.delete,
+          }),
+        ),
       )
       pendingPromotionRef.current = null
       const startOwner =
@@ -725,10 +722,10 @@ const DuctSegmentTool = () => {
       if (
         hangerDefaults?.routingMode === 'vertical' &&
         startOwner &&
-        startOwner.type !== 'duct-segment' &&
-        startOwner.type !== 'duct-fitting'
+        !isPortKind(startOwner, 'duct-segment') &&
+        !isPortKind(startOwner, 'duct-fitting')
       )
-        updateRunDefaults('duct-segment', { routingMode: 'horizontal' })
+        updateToolDefaults('duct-segment', { routingMode: 'horizontal' })
       const nextDuct = plan.ducts.at(-1)
       const nextStart = nextDuct ? nextDuct.path[nextDuct.path.length - 1]! : end
       const nextPort = nextDuct ? ductEndpointPort(nextDuct, 'end') : endConnection.port
@@ -741,25 +738,25 @@ const DuctSegmentTool = () => {
       }
     },
     onShortcut: (event) => {
-      if (event.key === '[' || event.key === ']') {
+      if (isToolKey(event.key, 'smaller') || isToolKey(event.key, 'larger')) {
         event.preventDefault()
         const next = stepNominalRunSize(
-          DUCT_DIAMETERS_IN,
+          DUCT_DIAMETERS_M,
           profileRef.current.diameter,
-          event.key === ']' ? 1 : -1,
+          isToolKey(event.key, 'larger') ? 1 : -1,
         )
         if (next !== profileRef.current.diameter) {
           setProfile((current) => ({ ...current, diameter: next }))
           triggerSFX('sfx:grid-snap')
         }
-      } else if (event.key === 'q' || event.key === 'Q') {
+      } else if (isToolKey(event.key, 'system')) {
         event.preventDefault()
         setProfile((current) => ({
           ...current,
           shape: current.shape === 'round' ? 'rect' : current.shape === 'rect' ? 'oval' : 'round',
         }))
         triggerSFX('sfx:grid-snap')
-      } else if (event.key === 'h' || event.key === 'H') {
+      } else if (isToolKey(event.key, 'hangers')) {
         event.preventDefault()
         useRunHangerMode.getState().toggle('duct-segment')
         triggerSFX('sfx:grid-snap')
@@ -768,7 +765,7 @@ const DuctSegmentTool = () => {
   })
 
   useEffect(() => {
-    updateRunDefaults('duct-segment', initialProfile.current!)
+    updateToolDefaults('duct-segment', initialProfile.current!)
   }, [])
 
   const previewPlan = useMemo(() => {
@@ -824,10 +821,10 @@ const DuctSegmentTool = () => {
   if (!activeLevelId) return null
   const extraParts =
     profile.shape === 'round'
-      ? [{ key: 'diameter', prefix: 'Ø', value: profile.diameter * 0.0254 }]
+      ? [{ key: 'diameter', prefix: 'Ø', value: profile.diameter }]
       : [
-          { key: 'trunk-w', prefix: 'W', value: profile.width * 0.0254 },
-          { key: 'trunk-h', prefix: 'H', value: profile.height * 0.0254 },
+          { key: 'trunk-w', prefix: 'W', value: profile.width },
+          { key: 'trunk-h', prefix: 'H', value: profile.height },
         ]
 
   return (
@@ -842,8 +839,8 @@ const DuctSegmentTool = () => {
                   ? (fitting.outletShape ?? fitting.shape2)
                   : (fitting.inletShape ?? fitting.shape)
                 return shape === 'round'
-                  ? `Ø${outlet ? fitting.diameter2 : fitting.diameter} in`
-                  : `${outlet ? fitting.width2 : fitting.width} × ${outlet ? fitting.height2 : fitting.height} in ${shape}`
+                  ? `Ø${Number(((outlet ? fitting.diameter2 : fitting.diameter) / 0.0254).toPrecision(12))} in`
+                  : `${Number(((outlet ? fitting.width2 : fitting.width) / 0.0254).toPrecision(12))} × ${Number(((outlet ? fitting.height2 : fitting.height) / 0.0254).toPrecision(12))} in ${shape}`
               }
               const ports = getDuctFittingPorts(fitting)
               const length = new Vector3(...ports[0]!.position).distanceTo(
@@ -866,7 +863,7 @@ const DuctSegmentTool = () => {
         }}
       />
       <DistributionRunCursor
-        altActive={run.altActive}
+        verticalActive={run.verticalActive}
         cursor={run.cursor}
         cursorRef={cursorRef}
         directionMode={run.directionMode}

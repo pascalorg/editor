@@ -1,9 +1,11 @@
 import { proceduralFootprint } from '../procedural-items/node-frames'
 import type { AnyNode, SlabNode } from '../schema'
+import { isNativeStair, isNativeWall } from '../schema/element-base-kinds'
 import { getFenceCenterlineFrameAt } from '../systems/fence/fence-centerline'
 import { getStairFloorPlacedFootprints } from '../systems/stair/stair-floor-footprints'
 import { stairArrivalOpening } from '../systems/stair/stair-footprint'
-import { calculateLevelMiters, getWallPlanFootprint } from '../systems/wall/wall-footprint'
+import { calculateWallMiters, getWallPlanFootprint } from '../systems/wall/wall-footprint'
+import { comparePlaces } from './level-footprints'
 import { planFootprintCorners } from './plan-footprint'
 import {
   area,
@@ -22,7 +24,7 @@ export function replacementPlateFor(
 ): string | undefined {
   let footprint: Ring | MultiPolygon = []
   let point: [number, number] | undefined
-  if (field === 'deckSlabId' && node.type === 'stair') {
+  if (field === 'deckSlabId' && isNativeStair(node)) {
     if (!node.position || !node.children) return undefined
     const arrival = stairArrivalOpening(node, nodes)
     if (arrival.length)
@@ -39,7 +41,7 @@ export function replacementPlateFor(
   } else if (node.type === 'procedural-item') {
     const box = proceduralFootprint(node)
     footprint = planFootprintCorners(box.position, box.dimensions, box.rotation[1])
-  } else if (node.type === 'stair') {
+  } else if (isNativeStair(node)) {
     footprint = union(
       getStairFloorPlacedFootprints(node, nodes).map((box) =>
         planFootprintCorners(box.position ?? node.position, box.dimensions, box.rotation[1]),
@@ -75,12 +77,12 @@ export function replacementPlateFor(
       }),
     )
     footprint = [...sides[0]!, ...sides[1]!.reverse()]
-  } else if (node.type === 'wall') {
+  } else if (isNativeWall(node)) {
     const walls = Object.values(nodes).filter(
       (candidate): candidate is typeof node =>
-        candidate.type === 'wall' && candidate.parentId === node.parentId,
+        isNativeWall(candidate) && candidate.parentId === node.parentId,
     )
-    footprint = getWallPlanFootprint(node, calculateLevelMiters(walls)).map(
+    footprint = getWallPlanFootprint(node, calculateWallMiters(walls)).map(
       (point): [number, number] => [point.x, point.y],
     )
   } else if ('polygon' in node && Array.isArray(node.polygon)) footprint = node.polygon as Ring
@@ -107,7 +109,7 @@ export function replacementPlateFor(
           (field === 'deckSlabId' && 'deckSlabId' in node
             ? (nodes[node.deckSlabId ?? '']?.parentId ?? node.parentId)
             : node.parentId) &&
-        (node.type !== 'wall' ||
+        (!isNativeWall(node) ||
           (plate.support !== 'open' &&
             plate.plateRole !== 'platform' &&
             plate.plateRole !== 'sunken')),
@@ -125,6 +127,6 @@ export function replacementPlateFor(
       (a, b) =>
         b.plate.elevation - a.plate.elevation ||
         b.overlap - a.overlap ||
-        a.plate.id.localeCompare(b.plate.id),
+        comparePlaces(a.plate.polygon, b.plate.polygon),
     )[0]?.plate.id
 }

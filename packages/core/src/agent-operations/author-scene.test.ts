@@ -314,6 +314,16 @@ describe('author_scene', () => {
         {
           ...node,
           id: `other_${id}`,
+          ...('containedIn' in node && node.containedIn
+            ? { containedIn: `other_${node.containedIn}` }
+            : {}),
+          ...('wallId' in node && node.wallId ? { wallId: `other_${node.wallId}` } : {}),
+          ...('hostedBy' in node && node.hostedBy
+            ? { hostedBy: { ...node.hostedBy, hostId: `other_${node.hostedBy.hostId}` } }
+            : {}),
+          ...('links' in node && Array.isArray(node.links)
+            ? { links: node.links.map((link) => ({ ...link, target: `other_${link.target}` })) }
+            : {}),
           parentId: node.parentId ? `other_${node.parentId}` : null,
           ...('children' in node ? { children: node.children.map((id) => `other_${id}`) } : {}),
         },

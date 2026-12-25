@@ -1,0 +1,286 @@
+import { expect, spyOn, test } from 'bun:test'
+import {
+  DoorNode,
+  initializeWallLayout,
+  LevelNode,
+  registerNode,
+  sceneRegistry,
+  useLiveNodeOverrides,
+  useScene,
+  WallNode,
+  WindowNode,
+} from '@pascal-app/core'
+import { act, create } from '@react-three/test-renderer'
+import { Raycaster, Vector3 } from 'three'
+import {
+  CompiledNodeChildren,
+  createTestEngine,
+  FloorElevationSystem,
+  GeometrySystem,
+  installMountedScene,
+  syncCompiledFrames,
+  systemViewer,
+  ViewerIsland,
+} from '../__tests__/harness'
+import { doorRenderDefinition } from '../door/definition.render'
+import { windowRenderDefinition } from '../window/definition.render'
+import { wallRenderDefinition } from './definition.render'
+
+installMountedScene()
+test('compiler owns a wall and its openings through a live move, cancel, cutaway and publication', async () => {
+  registerNode(wallRenderDefinition)
+  registerNode(doorRenderDefinition)
+  registerNode(windowRenderDefinition)
+  const level = LevelNode.parse({ id: 'level_base', children: ['wall_main'] })
+  const wall = WallNode.parse({
+    id: 'wall_main',
+    start: [1, 0],
+    end: [7, 0],
+    height: 3,
+    thickness: 0.2,
+    frontSide: 'exterior',
+    parentId: level.id,
+    children: ['door_main', 'window_main'],
+  })
+  const door = DoorNode.parse({
+    id: 'door_main',
+    parentId: wall.id,
+    wallId: wall.id,
+    position: [1.5, 1, 0],
+    height: 2,
+  })
+  const window = WindowNode.parse({
+    id: 'window_main',
+    parentId: wall.id,
+    wallId: wall.id,
+    position: [4, 1.5, 0],
+  })
+  const all = [level, wall, door, window]
+  useScene.setState({
+    nodes: Object.fromEntries(all.map((node) => [node.id, node])),
+    rootNodeIds: [level.id],
+  })
+  const { engine } = await createTestEngine({ paused: true, externalLoop: true })
+  const view = await create(
+    <ViewerIsland engine={engine} drivesFrames={false} paused>
+      <CompiledNodeChildren ids={[wall.id]} />
+      <FloorElevationSystem />
+      <GeometrySystem />
+    </ViewerIsland>,
+  )
+  const settle = async (action?: () => void) =>
+    act(async () => {
+      action?.()
+      await engine.documentCompiler!.settle(() => Promise.resolve())
+      await view.advanceFrames(1, 1 / 60)
+      syncCompiledFrames()
+    })
+  const compiler = engine.compiler
+  const wallHit = (x: number) =>
+    compiler
+      .pick(new Raycaster(new Vector3(x, 1.5, 4), new Vector3(0, 0, -1)))
+      .some((hit) => hit.object.userData.nodeId === wall.id)
+  try {
+    await settle(() => systemViewer.setState({ wallMode: 'up' }))
+    for (const node of [wall, door, window]) {
+      const frame = compiler.standIns.get(node.id)
+      expect(frame).toBeDefined()
+      expect(sceneRegistry.nodes.get(node.id)).toBe(frame!)
+      expect(frame!.parent).toBeNull()
+      expect(frame!.children).toHaveLength(0)
+      expect(compiler.islandNodes.has(node.id)).toBe(false)
+    }
+    const frame = compiler.standIns.get(wall.id)!
+    expect(frame.matrixWorld.elements[12]).toBeCloseTo(1)
+    expect(compiler.standIns.get(door.id)!.matrixWorld.elements[12]).toBeCloseTo(2.5)
+    expect(wallHit(3.6)).toBe(true)
+    expect(wallHit(2.5)).toBe(false)
+    const traverse = spyOn(frame, 'traverse')
+    const revision = useScene.document.revision()
+    await settle(() => {
+      useLiveNodeOverrides.getState().set(door.id, { position: [2.6, 1, 0] })
+    })
+    expect(useScene.document.revision()).toBe(revision)
+    expect(wallHit(2.5)).toBe(true)
+    expect(wallHit(3.6)).toBe(false)
+    await settle(() => useLiveNodeOverrides.getState().clear(door.id))
+    expect(wallHit(2.5)).toBe(false)
+    // Parts can move between shared pages. Compare each semantic key with its own geometry.
+    const shape = () =>
+      Object.fromEntries(
+        [...compiler.identity.nodes.get(wall.id)!].map((key) => [
+          key,
+          compiler.identity.slots.get(key)!.primitive.geometryHash,
+        ]),
+      )
+    const initial = shape()
+    const neighbour = WallNode.parse({
+      id: 'wall_neighbour',
+      parentId: level.id,
+      start: [7, 0],
+      end: [7, 3],
+      thickness: 0.2,
+    })
+    const joinedHost = { ...wall }
+    initializeWallLayout([joinedHost, neighbour])
+    await settle(() =>
+      useScene.getState().applyNodeChanges({
+        create: [{ node: neighbour, parentId: level.id }],
+        update: [{ id: wall.id, data: { links: joinedHost.links } }],
+      }),
+    )
+    const wallPages = (id: string) =>
+      new Set(
+        [...compiler.identity.nodes.get(id)!].map(
+          (key) => compiler.identity.slots.get(key)!.pageId,
+        ),
+      )
+    const shared = [...wallPages(wall.id)].filter((id) => wallPages(neighbour.id).has(id))
+    expect(shared.length).toBeGreaterThan(0)
+    const joined = shape()
+    expect(joined).not.toEqual(initial)
+    await settle(() =>
+      useLiveNodeOverrides.getState().set(neighbour.id, { start: [8, 0], end: [8, 3] }),
+    )
+    expect(shape()).toEqual(initial)
+    await settle(() => useLiveNodeOverrides.getState().clear(neighbour.id))
+    expect(shape()).toEqual(joined)
+    await settle(() => useScene.getState().deleteNode(neighbour.id))
+    expect(shape()).toEqual(initial)
+    await settle(() => useScene.temporal.getState().undo())
+    expect(shape()).toEqual(joined)
+    const keys = [...compiler.identity.nodes.get(wall.id)!]
+    await settle(() => systemViewer.setState({ wallMode: 'down' }))
+    expect(frame.userData.wallHidden).toBe(true)
+    await settle(() => systemViewer.setState({ wallMode: 'up' }))
+    expect(frame.userData.wallHidden).toBe(false)
+    expect([...compiler.identity.nodes.get(wall.id)!]).toEqual(keys)
+    expect(traverse).not.toHaveBeenCalled()
+    expect(frame.children).toHaveLength(0)
+    traverse.mockRestore()
+  } finally {
+    useLiveNodeOverrides.getState().clearAll()
+    await view.unmount()
+    await engine.dispose()
+  }
+})
+
+import { multiLevelWallFixture } from '../../../../fixtures/multi-level-wall'
+
+test('exploded bands keep the base identity and assign a straddling door by centre height once', async () => {
+  for (const definition of [wallRenderDefinition, doorRenderDefinition, windowRenderDefinition])
+    registerNode(definition)
+  const { doc, building, levels, walls, openings } = multiLevelWallFixture()
+  const wall = walls[0]!,
+    door = openings[0]!
+  doc.transact({ origin: 'local', history: 'record' }, (tx) =>
+    tx.updateNode(door.id, { position: [2, 3.2, 0] }),
+  )
+  const original = systemViewer.getState()
+  systemViewer.setState({ levelMode: 'exploded', hideLevelsAboveSelection: false, wallMode: 'up' })
+  useScene.setState({ nodes: doc.snapshot().nodes, rootNodeIds: [building.id] })
+  const { engine } = await createTestEngine({ paused: true, externalLoop: true })
+  const view = await create(
+    <ViewerIsland engine={engine} drivesFrames={false} paused>
+      <CompiledNodeChildren ids={[wall.id]} />
+      <FloorElevationSystem />
+      <GeometrySystem />
+    </ViewerIsland>,
+  )
+  const settle = async () =>
+    act(async () => {
+      await engine.documentCompiler!.settle(() => Promise.resolve())
+      await view.advanceFrames(1, 1 / 60)
+      syncCompiledFrames()
+    })
+  const compiler = engine.compiler
+  const parts = (id: string) =>
+    [...(compiler.identity.nodes.get(id) ?? [])].map(
+      (key) => compiler.identity.slots.get(key)!.primitive,
+    )
+  const storeys = (id: string) => new Set(parts(id).map((p) => p.storeyId))
+  try {
+    await settle()
+    expect(storeys(wall.id)).toEqual(new Set(levels.map((l) => l.id)))
+    expect(new Set(parts(wall.id).map((p) => p.address))).toEqual(new Set([wall.id]))
+    expect(storeys(door.id)).toEqual(new Set([levels[1]!.id]))
+    const count = parts(door.id).length
+    expect(count).toBeGreaterThan(0)
+    for (const [index, level] of levels.entries()) {
+      const band = parts(wall.id).filter((p) => p.storeyId === level.id)
+      expect(Math.min(...band.map((p) => p.part.bounds[1]))).toBeCloseTo(index * 3, 4)
+      expect(Math.max(...band.map((p) => p.part.bounds[4]))).toBeCloseTo((index + 1) * 3, 4)
+    }
+    systemViewer.setState({ levelMode: 'stacked' })
+    await settle()
+    expect(storeys(wall.id)).toEqual(new Set([levels[0]!.id]))
+    expect(storeys(door.id)).toEqual(new Set([levels[0]!.id]))
+    expect(parts(door.id)).toHaveLength(count)
+    expect(Math.max(...parts(wall.id).map((p) => p.part.bounds[4]))).toBeCloseTo(9, 4)
+    expect(compiler.standIns.get(wall.id)!.children).toHaveLength(0)
+  } finally {
+    await view.unmount()
+    await engine.dispose()
+    doc.dispose()
+    systemViewer.setState({
+      levelMode: original.levelMode,
+      hideLevelsAboveSelection: original.hideLevelsAboveSelection,
+      wallMode: original.wallMode,
+    })
+  }
+})
+
+import { mountWalls } from '../__tests__/compiled-scene'
+
+test('corner window geometry follows the partner opening even when the host and its joints are unchanged', async () => {
+  const level = LevelNode.parse({ children: ['wall_a', 'wall_b'] })
+  const a = WallNode.parse({
+    id: 'wall_a',
+    parentId: level.id,
+    start: [4, 0],
+    end: [0, 0],
+    children: ['window_a'],
+  })
+  const b = WallNode.parse({
+    id: 'wall_b',
+    parentId: level.id,
+    start: [0, 0],
+    end: [0, 3],
+    children: ['window_b'],
+  })
+  const left = WindowNode.parse({
+    id: 'window_a',
+    parentId: a.id,
+    wallId: a.id,
+    position: [3.5, 1.5, 0],
+    width: 1,
+    corner: { end: 'end', partnerId: 'window_b', post: 'none' },
+  })
+  const right = WindowNode.parse({
+    id: 'window_b',
+    parentId: b.id,
+    wallId: b.id,
+    position: [0.5, 1.5, 0],
+    width: 1,
+    corner: { end: 'start', partnerId: 'window_a', post: 'none' },
+  })
+  initializeWallLayout([a, b, left, right])
+  useScene.setState({
+    nodes: Object.fromEntries([level, a, b, left, right].map((node) => [node.id, node])),
+    rootNodeIds: [level.id],
+  })
+  const view = await mountWalls([a.id, b.id])
+  try {
+    await view.settle()
+    const shape = () => view.parts(left.id).map((part) => [part.partId, part.bufferHash])
+    const before = shape()
+    expect(before.length).toBeGreaterThan(0)
+    useScene.document.transact({ origin: 'local', history: 'record' }, (tx) =>
+      tx.updateNode(right.id, { corner: undefined }),
+    )
+    await view.settle()
+    expect(shape()).not.toEqual(before)
+  } finally {
+    await view.dispose()
+  }
+})

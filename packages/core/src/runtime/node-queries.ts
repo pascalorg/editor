@@ -1,5 +1,7 @@
 import type { SceneNodes } from '../agent-operations/types'
-import type { AnyNode, Collection } from '../schema'
+import { finishSteps } from '../ingress/steps'
+import type { AnyNode, Collection, SeparatorNode, WallNode } from '../schema'
+import { nativeRecord } from '../schema/element-base-kinds'
 import {
   type CollectionPredicate,
   matchesCollectionPredicate,
@@ -34,6 +36,7 @@ export function registerNodeQueries(
   options?: { immutable?: boolean },
 ) {
   indexedQueries.set(nodes, { query, orderOf, immutable: options?.immutable })
+  return () => indexedQueries.delete(nodes)
 }
 
 export function registerNodeDiff(
@@ -79,6 +82,29 @@ export function queryNodes(
   return Object.values(nodes).filter(
     (node) => node !== undefined && matchesNodePredicate(node, where, kinds),
   ) as AnyNode[]
+}
+
+/** The walls drawn on a level, or in the whole scene, in scene order. A wall whose shape comes from
+ * a file, a script or a mesh has no line to read and is left out. */
+export function queryWalls(
+  nodes: Readonly<Record<string, AnyNode | undefined>>,
+  parentId?: string | null,
+): WallNode[] {
+  return queryNodes<WallNode>(nodes, {
+    type: 'wall',
+    ...(parentId === undefined ? {} : { parentId }),
+  }).filter(nativeRecord)
+}
+
+/** The walls and room separators drawn on a level, in scene order: what bounds its rooms. */
+export function queryBoundaries(
+  nodes: Readonly<Record<string, AnyNode | undefined>>,
+  parentId: string | null,
+): (WallNode | SeparatorNode)[] {
+  return queryNodes<WallNode | SeparatorNode>(nodes, {
+    type: ['wall', 'separator'],
+    parentId,
+  }).filter(nativeRecord)
 }
 
 /** A node's children in order, recorded as an ordered read: for results that depend on order. */
@@ -140,4 +166,90 @@ export function indexedNodeRecord(
     return candidates.filter((node) => matchesNodePredicate(node, where))
   })
   return nodes
+}
+
+const reverseElements = new WeakMap<object, (id: string) => Iterable<string>>()
+
+export function registerElementDependents(nodes: object, read: (id: string) => Iterable<string>) {
+  reverseElements.set(nodes, read)
+}
+export function elementDependents(nodes: object, id: string) {
+  return reverseElements.get(nodes)?.(id)
+}
+
+/** A private read boundary for planners that start with an unindexed, stored graph. */
+export function* indexNodeRecordSteps(
+  nodes: Readonly<Record<string, AnyNode>>,
+  immutableNode?: (node: AnyNode) => boolean,
+): Generator<void, Readonly<Record<string, AnyNode>>> {
+  if (hasNodeQueries(nodes)) return nodes
+  const indexed: Record<string, AnyNode> = {}
+  const all: AnyNode[] = []
+  const byType = new Map<string, AnyNode[]>()
+  const byParent = new Map<string | null, AnyNode[]>()
+  const byParentType = new Map<string, AnyNode[]>()
+  const order = new Map<string, number>()
+  let idx = 0
+  let allFrozen = !!immutableNode
+  for (const id in nodes) {
+    yield
+    const node = nodes[id]
+    if (!node) continue
+    indexed[id] = node
+    all.push(node)
+    if (allFrozen && !immutableNode!(node)) allFrozen = false
+    order.set(node.id, idx++)
+    const tList = byType.get(node.type)
+    if (tList) tList.push(node)
+    else byType.set(node.type, [node])
+    const parent = node.parentId ?? null
+    const pList = byParent.get(parent)
+    if (pList) pList.push(node)
+    else byParent.set(parent, [node])
+    const ptKey = `${parent ?? ''}\0${node.type}`
+    const ptList = byParentType.get(ptKey)
+    if (ptList) ptList.push(node)
+    else byParentType.set(ptKey, [node])
+  }
+  const selections = new Map<string, AnyNode[]>()
+  registerNodeQueries(
+    indexed,
+    (where: NodePredicate) => {
+      const { type, parentId } = where
+      if (parentId !== undefined && typeof type === 'string') {
+        return [...(byParentType.get(`${parentId ?? ''}\0${type}`) ?? [])]
+      }
+      if (parentId !== undefined && type === undefined) {
+        return [...(byParent.get(parentId) ?? [])]
+      }
+      if (parentId === undefined && typeof type === 'string') {
+        return [...(byType.get(type) ?? [])]
+      }
+      if (parentId === undefined && type && typeof type !== 'string') {
+        const key = JSON.stringify(type)
+        let selected = selections.get(key)
+        if (!selected) {
+          const kinds = new Set(type)
+          selected = all.filter((node) => kinds.has(node.type))
+          selections.set(key, selected)
+        }
+        return [...selected]
+      }
+      const kinds = Array.isArray(type) ? new Set<string>(type) : undefined
+      const source = parentId !== undefined ? (byParent.get(parentId) ?? []) : all
+      return source.filter((node) => matchesNodePredicate(node, where, kinds))
+    },
+    (id) => order.get(id),
+    allFrozen ? { immutable: true } : undefined,
+  )
+  return indexed
+}
+
+/**
+ * A scene that stays as it is while it is read, such as during an export: what is derived from it
+ * (levels, footprints, ceilings) is worked out once. Change none of its nodes while it is in use.
+ */
+export function readOnlyNodeRecord<T extends Readonly<Record<string, AnyNode>>>(nodes: T): T {
+  if (hasNodeQueries(nodes)) return nodes
+  return finishSteps(indexNodeRecordSteps(nodes, () => true)) as T
 }

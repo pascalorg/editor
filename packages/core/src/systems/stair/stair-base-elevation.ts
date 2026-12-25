@@ -1,11 +1,11 @@
 import { GROUND_SUPPORT_ID } from '../../hooks/spatial-grid/support-host-id'
-import { itemOverlapsPolygon } from '../../lib/item-polygon-overlap'
+import { slabSupportsItemFootprint } from '../../lib/item-slab-support'
 import { resolveLevelId } from '../../lib/node-ancestry'
 import { getRenderableSlabPolygon } from '../../lib/slab-polygon'
 import { levelBaseElevationAt } from '../../lib/terrain-support-query'
 import { queryNodes } from '../../runtime/node-queries'
 import type { AnyNode, SlabNode, StairNode, WallNode } from '../../schema'
-import { pointInPolygon } from '../slab/slab-support'
+import { isNativeSlab, isNativeWall } from '../../schema/element-base-kinds'
 import { getStairFloorPlacedFootprints } from './stair-floor-footprints'
 
 export function stairBaseElevation(
@@ -22,9 +22,9 @@ export function stairBaseElevation(
   const slabs: SlabNode[] = []
   const walls: WallNode[] = []
   for (const node of queryNodes(nodes, { type: ['slab', 'wall'] })) {
-    if ((node.type !== 'slab' && node.type !== 'wall') || resolveLevelId(node, nodes) !== level)
+    if ((!isNativeSlab(node) && !isNativeWall(node)) || resolveLevelId(node, nodes) !== level)
       continue
-    if (node.type === 'slab') slabs.push(node)
+    if (isNativeSlab(node)) slabs.push(node)
     else walls.push(node)
   }
   const polygons = new Map(
@@ -39,15 +39,7 @@ export function stairBaseElevation(
   const footprints = getStairFloorPlacedFootprints(stair, nodes)
   const supports = (slab: SlabNode, footprint: (typeof footprints)[number]) => {
     const position = footprint.position ?? stair.position
-    return (
-      itemOverlapsPolygon(
-        position,
-        footprint.dimensions,
-        footprint.rotation,
-        polygons.get(slab.id)!,
-        0.01,
-      ) && !(slab.holes ?? []).some((hole) => pointInPolygon(position[0], position[2], hole))
-    )
+    return slabSupportsItemFootprint(slab, { ...footprint, position }, polygons.get(slab.id)!)
   }
   const elevation = (slab: SlabNode) =>
     Number.isFinite(slab.elevation ?? 0.05) ? (slab.elevation ?? 0.05) : 0

@@ -1,3 +1,4 @@
+import { isNativeWall } from '../../schema/element-base-kinds'
 import { expect } from 'bun:test'
 import { BuildingNode, DoorNode, LevelNode, SiteNode, WallNode, WindowNode } from '../../schema'
 import type { AnyNode, SceneMaterial } from '../../schema'
@@ -35,8 +36,8 @@ export function nativeMaterialScene() {
   const east = WallNode.parse({ id: 'wall_material_east', parentId: level.id, start: [6, 0], end: [6, 4], height: 3 })
   const north = WallNode.parse({ id: 'wall_material_north', parentId: level.id, start: [6, 4], end: [0, 4], height: 3 })
   const west = WallNode.parse({ id: 'wall_material_west', parentId: level.id, start: [0, 4], end: [0, 0], height: 3 })
-  const window = WindowNode.parse({ id: 'window_materials', parentId: south.id, position: [4, 1.5, 0], width: 1, height: 1 })
-  const door = DoorNode.parse({ id: 'door_materials', parentId: south.id, position: [1, 1, 0], width: 0.9, height: 2 })
+  const window = WindowNode.parse({ id: 'window_materials', parentId: south.id, wallId: south.id, containedIn: level.id, position: [4, 1.5, 0], width: 1, height: 1 })
+  const door = DoorNode.parse({ id: 'door_materials', parentId: south.id, wallId: south.id, containedIn: level.id, position: [1, 1, 0], width: 0.9, height: 2 })
   site.children = [building.id]
   building.children = [level.id]
   level.children = [south.id, east.id, north.id, west.id]
@@ -54,7 +55,7 @@ export function mountainPaint(targets = ['wall_material_south']) {
 
 export function nativePaintReadback(nodes: Readonly<Record<string, AnyNode>>, materials: Readonly<Record<string, SceneMaterial>>, wallId = 'wall_material_south') {
   const wall = nodes[wallId]
-  if (wall?.type !== 'wall') throw new Error(`Missing wall ${wallId}`)
+  if (!isNativeWall(wall)) throw new Error(`Missing wall ${wallId}`)
   const ref = wall.slots?.b
   expect(ref).toMatch(/^scene:/)
   const id = ref!.slice('scene:'.length)
@@ -74,7 +75,7 @@ export function expectPreserved(before: Readonly<Record<string, AnyNode>>, after
   for (const id of ['window_materials', 'door_materials']) expect(after[id]).toEqual(before[id])
   const original = before.wall_material_south
   const painted = after.wall_material_south
-  if (original?.type !== 'wall' || painted?.type !== 'wall') throw new Error('Fixture wall missing')
+  if (!isNativeWall(original) || !isNativeWall(painted)) throw new Error('Fixture wall missing')
   expect(painted.id).toBe(original.id)
   expect(painted.parentId).toBe(original.parentId)
   expect(painted.children).toEqual(original.children)

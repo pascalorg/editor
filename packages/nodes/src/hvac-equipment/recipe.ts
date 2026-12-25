@@ -376,13 +376,13 @@ function collarSection(port: LocalPort): CollarSection {
   const shape = port.shape ?? 'round'
   const grow = 2 * COLLAR_CLEARANCE_M
   if (shape === 'round') {
-    const d = port.diameter * INCHES_TO_METERS + grow
+    const d = port.diameter + grow
     return { shape, widthM: d, heightM: d }
   }
   return {
     shape,
-    widthM: (port.width ?? port.diameter) * INCHES_TO_METERS + grow,
-    heightM: (port.height ?? port.diameter) * INCHES_TO_METERS + grow,
+    widthM: (port.width ?? port.diameter) + grow,
+    heightM: (port.height ?? port.diameter) + grow,
   }
 }
 

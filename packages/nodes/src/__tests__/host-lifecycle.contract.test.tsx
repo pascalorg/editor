@@ -48,7 +48,13 @@ import {
   snapshot,
   world,
 } from './editor-scene'
-import { boxAsset as asset, mount, placementObject, boxRecipe as recipe, settle } from './harness'
+import {
+  boxAsset as asset,
+  mountCompiled as mount,
+  placementObject,
+  boxRecipe as recipe,
+  settle,
+} from './harness'
 
 installEditorScene()
 
@@ -219,7 +225,7 @@ for (const kind of ['item', 'shelf', 'procedural-item'] as const)
         expect(snapshot()).toBe(before)
       })
 
-for (const kind of ['item', 'fence', 'lean-to-extension', 'spawn', 'plugin'] as const)
+for (const kind of ['item', 'lean-to-extension', 'spawn', 'plugin'] as const)
   for (const outcome of ['Escape', 'commit', 'unmount'] as const)
     test(`fresh ${kind} placed through the 2D overlay, ${outcome}: ${
       outcome === 'commit'

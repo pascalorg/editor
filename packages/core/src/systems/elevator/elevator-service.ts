@@ -81,6 +81,20 @@ export function resolveElevatorServiceLevels(
   return levels.slice(minIndex, maxIndex + 1)
 }
 
+export function defaultElevatorStop<T extends { id: string }>(
+  elevator: ElevatorNode,
+  stops: readonly T[],
+): T | null {
+  const disabled = new Set(elevator.disabledLevelIds)
+  const available = stops.filter((stop) => !disabled.has(stop.id))
+  return (
+    available.find((entry) => entry.id === elevator.defaultLevelId) ??
+    available.find((entry) => entry.id === elevator.fromLevelId) ??
+    available[0] ??
+    null
+  )
+}
+
 function computeElevatorLevels(
   elevator: ElevatorNode,
   nodes: Record<string, AnyNode>,
@@ -105,14 +119,13 @@ function computeElevatorLevels(
     baseY: levelElevations.get(level.id)?.baseY ?? 0,
   }))
 
-  const defaultEntry =
-    entries.find((entry) => entry.id === elevator.defaultLevelId) ??
-    entries.find((entry) => entry.id === elevator.fromLevelId) ??
-    entries[0] ??
-    null
+  const defaultEntry = defaultElevatorStop(elevator, entries)
   const firstServedLevel = serviceLevels[0] ?? null
   const lastServedLevel = serviceLevels[serviceLevels.length - 1] ?? null
-  const shaftBaseY = firstServedLevel ? (levelElevations.get(firstServedLevel.id)?.baseY ?? 0) : 0
+  const shaftBaseY =
+    elevator.shaftBaseY ??
+    (firstServedLevel ? (levelElevations.get(firstServedLevel.id)?.baseY ?? 0) : 0) +
+      (elevator.base?.offset ?? 0)
   const lastServedIndex = lastServedLevel
     ? allLevels.findIndex((level) => level.id === lastServedLevel.id)
     : -1
@@ -132,11 +145,13 @@ function computeElevatorLevels(
       ? stackTopY
       : cabHeight + topClearance
 
-  const shaftTopY = Math.max(
-    configuredTopY,
-    shaftBaseY + cabHeight + topClearance,
-    ...entries.map((entry) => entry.baseY + cabHeight + topClearance),
-  )
+  const shaftTopY =
+    elevator.shaftTopY ??
+    Math.max(
+      configuredTopY + (elevator.top?.offset ?? 0),
+      shaftBaseY + cabHeight + topClearance,
+      ...entries.map((entry) => entry.baseY + cabHeight + topClearance),
+    )
 
   return {
     entries,

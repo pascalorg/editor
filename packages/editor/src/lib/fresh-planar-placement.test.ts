@@ -13,6 +13,7 @@ import {
   ElementTypeNode,
   findLevelAncestorId,
   getSceneHistoryPauseDepth,
+  initializeWallLayout,
   LevelNode,
   nodeRegistry,
   pauseSceneHistory,
@@ -266,7 +267,11 @@ describe('commitFreshPlacementSubtree', () => {
         },
         ...Object.fromEntries(walls.map((wall) => [wall.id, wall])),
         [draft.id]: draft,
-        [segment.id]: { ...segment, parentId: draft.id },
+        [segment.id]: RoofSegmentNode.parse({
+          ...segment,
+          parentId: draft.id,
+          containedIn: draft.containedIn,
+        }),
       },
       rootNodeIds: [building.id],
       collections: {},
@@ -311,6 +316,7 @@ describe('commitFreshPlacementSubtree', () => {
       width: 1,
       corner: { end: 'start', partnerId: draft.id, post: 'none' },
     })
+    initializeWallLayout([wall, other, draft, partner])
     useScene.setState({
       nodes: {
         [LEVEL_ID]: level([wall.id as AnyNodeId, other.id as AnyNodeId]),
@@ -834,3 +840,32 @@ for (const caller of ['copy', 'paste', 'duplicate'] as const)
     expect(copied.planBinding?.primary.target).toBe(axis.id)
     expect(copied.position).toEqual([2, 1, 3])
   })
+
+test('a root copy renews a roof part key and disconnects service peers', () => {
+  const segment = prepareFreshPlacementRootDuplicate({
+    id: 'rseg_old',
+    type: 'roof-segment',
+    shapeSource: { kind: 'native', recipeId: 'roof-segment' },
+    partOf: { assemblyId: 'roof_main', partId: 'rseg_old' },
+    parentId: 'roof_main',
+    containedIn: 'level_main',
+    children: ['gutter_one'],
+  } as unknown as AnyNode)
+  expect(segment.id).not.toBe('rseg_old')
+  expect(segment).toMatchObject({
+    partOf: { assemblyId: 'roof_main', partId: segment.id },
+    children: [],
+  })
+  for (const type of ['gutter', 'downspout', 'pipe-fitting', 'duct-terminal']) {
+    const original = {
+      id: `${type}_one`,
+      type,
+      shapeSource: { kind: 'native', recipeId: type },
+      links: [{ target: 'other', mode: 'linked' }],
+    }
+    expect(prepareFreshPlacementRootDuplicate(original as unknown as AnyNode)).toMatchObject({
+      links: [],
+    })
+    expect(original.links).toHaveLength(1)
+  }
+})

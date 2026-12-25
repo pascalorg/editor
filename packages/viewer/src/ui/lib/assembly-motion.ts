@@ -1,4 +1,4 @@
-import type { AnyNode, LevelNode } from '@pascal-app/core'
+import { type AnyNode, type LevelNode, sceneRoles } from '@pascal-app/core'
 
 // The inspection importer can place a roof on its own level. It is not
 // another occupied storey. An open IFC floor plate exposes its services in situ.
@@ -10,7 +10,7 @@ export function assemblyLayout(nodes: readonly AnyNode[]) {
   const singleLevel = floors.length === 1
   const fittedStorey =
     singleLevel &&
-    !nodes.some((n) => n.type === 'roof') &&
+    !nodes.some(sceneRoles.roof.node) &&
     nodes.some(
       (n) =>
         n.visible !== false &&

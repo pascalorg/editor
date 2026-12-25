@@ -4,7 +4,7 @@ import {
   type GeometryContext,
   getConicalRoofCoverage,
   getDutchRoofMetrics,
-  getRoofSegmentVisibleTopBounds,
+  isNativeRoof,
   type RoofNode,
   type RoofSegmentNode,
 } from '@pascal-app/core'
@@ -27,7 +27,7 @@ export function buildRoofSegmentFloorplan(
   ctx: GeometryContext,
 ): FloorplanGeometry | null {
   const roof = ctx.parent as RoofNode | null
-  if (roof?.type !== 'roof') return null
+  if (!isNativeRoof(roof)) return null
 
   // Segment center in world coords. Floor-plan plots at `-rotation` so
   // SVG's CW-with-y-down `rotate` direction ends up matching Three.js
@@ -166,91 +166,32 @@ export function buildRoofSegmentFloorplan(
     )
   }
 
+  // Being drawn onto a roof that does not hold it yet: its ridge is no part of that roof's plan.
+  if (!roof.children.includes(node.id)) {
+    for (const [from, to] of getRoofSegmentPlanLinework(node).ridges) {
+      const [x1, y1] = toPlan(from[0], from[1])
+      const [x2, y2] = toPlan(to[0], to[1])
+      children.push({
+        kind: 'line',
+        x1,
+        y1,
+        x2,
+        y2,
+        stroke,
+        strokeWidth: 0.038,
+        strokeLinecap: 'round',
+        pointerEvents: 'none',
+      })
+    }
+  }
+
   // NOTE: the ridge / hip / break / slope linework is NOT drawn here — the
   // parent roof's builder (`buildRoofFloorplan`) draws it for every segment,
   // while this builder owns only the per-segment interaction chrome below.
   // The shape math lives in `getRoofSegmentPlanLinework` (exported for the
   // roof builder to consume).
 
-  // Selection chrome — orange move-handle dot at the centre, footprint
-  // resize arrows, and a rotate-arrow at the +X/+Z corner. Sister to the 3D handles in
-  // `definition.ts`. Resize/rotate route through the matching
-  // `floorplanAffordances`; the dot drives body-move via
-  // `def.floorplanMoveTarget`.
-  if (isSelected) {
-    children.push({
-      kind: 'move-handle',
-      point: [cx, cz],
-    })
-
-    const sideArrowOffset = 0.12
-    const rotateCornerOffset = 0.3
-    const halfW = node.width / 2
-    // Effective rotation = parent roof rotation + segment-local rotation.
-    // Reuse `cos` / `sin` from the corner computation above (they were
-    // computed for the same `rotation` value).
-    const rotateLocal = (lx: number, ly: number): [number, number] => [
-      lx * cos - ly * sin,
-      lx * sin + ly * cos,
-    ]
-    if (node.roofType === 'conical') {
-      const [ox, oz] = rotateLocal(halfW + sideArrowOffset, 0)
-      const [tx, tz] = rotateLocal(1, 0)
-      children.push({
-        kind: 'move-arrow',
-        point: [cx + ox, cz + oz],
-        angle: Math.atan2(tz, tx),
-        affordance: 'roof-segment-resize',
-        payload: { mode: 'radial' },
-      })
-    } else {
-      // Past the eaves and rakes the plan outlines, so the arrows sit clear of the roof's edge.
-      const eave = getRoofSegmentVisibleTopBounds(node)
-      const sides: Array<{
-        local: [number, number]
-        localAngle: number
-        axis: 'x' | 'z'
-        side: 1 | -1
-      }> = [
-        { local: [eave.maxX + sideArrowOffset, 0], localAngle: 0, axis: 'x', side: 1 },
-        { local: [eave.minX - sideArrowOffset, 0], localAngle: Math.PI, axis: 'x', side: -1 },
-        { local: [0, eave.maxZ + sideArrowOffset], localAngle: Math.PI / 2, axis: 'z', side: 1 },
-        { local: [0, eave.minZ - sideArrowOffset], localAngle: -Math.PI / 2, axis: 'z', side: -1 },
-      ]
-      for (const side of sides) {
-        const [ox, oz] = rotateLocal(side.local[0], side.local[1])
-        const [tx, tz] = rotateLocal(Math.cos(side.localAngle), Math.sin(side.localAngle))
-        children.push({
-          kind: 'move-arrow',
-          point: [cx + ox, cz + oz],
-          angle: Math.atan2(tz, tx),
-          affordance: 'roof-segment-resize',
-          payload: { axis: side.axis, side: side.side },
-        })
-      }
-    }
-
-    // Rotate-arrow off the +X / +Z corner of the eaves, clear of the plan's
-    // outline, sized to a roof. Local angle π/4 puts the curved arrow's bow
-    // on the diagonal so it reads as a rotation gizmo around the centre.
-    if (node.roofType !== 'conical') {
-      const eave = getRoofSegmentVisibleTopBounds(node)
-      const [cornerX, cornerZ] = rotateLocal(
-        eave.maxX + rotateCornerOffset,
-        eave.maxZ + rotateCornerOffset,
-      )
-      const [radialX, radialZ] = rotateLocal(1, 1)
-      children.push({
-        kind: 'rotate-arrow',
-        point: [cx + cornerX, cz + cornerZ],
-        angle: Math.atan2(radialZ, radialX),
-        affordance: 'roof-segment-rotate',
-        pivot: [cx, cz],
-        scale: 2,
-      })
-    }
-  }
-
+  // Its handles come from its descriptors, drawn over the plan by the shared handle layer.
   return { kind: 'group', children }
 }
 

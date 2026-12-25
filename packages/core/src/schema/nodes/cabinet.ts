@@ -91,7 +91,8 @@ const cabinetBoxFields = {
   rotation: z.number().default(0),
   // Persisted slab-support host — see ItemNode.supportSlabId for the rules.
   supportSlabId: z.string().optional(),
-  width: z.number().min(0.05).max(3).default(0.5),
+  // Insertion records the span of the entire run, including gaps.
+  width: z.number().min(0.05).default(0.5),
   depth: z.number().min(0.3).max(1.2).default(CABINET_METRIC_DEFAULTS.depth),
   carcassHeight: z.number().min(0.4).max(2.4).default(CABINET_METRIC_DEFAULTS.carcassHeight),
   operationState: z.number().min(0).max(1).default(0),
@@ -167,6 +168,7 @@ export const CabinetModuleNode = BaseNode.extend({
   topFinishHeight: z.number().min(0).max(1.2).default(0.33),
   topFinishDepth: z.number().min(0.15).max(1.2).default(0.32),
   ...cabinetBoxFields,
+  width: z.number().min(0.05).max(3).default(0.5),
 }).describe('Parametric module inside a modular cabinet run')
 
 export type CabinetNode = z.infer<typeof CabinetNode>

@@ -1,3 +1,4 @@
+import { hasNativeTrait } from '../schema/element-base-kinds'
 import { isElementNode } from '../schema/element-classes'
 import type { Binding, PlanBinding, SurfaceBinding } from '../schema/intent'
 import type { ColumnNode } from '../schema/nodes/column'
@@ -5,23 +6,27 @@ import type { ElementLike } from '../schema/nodes/element'
 import type { ShelfNode } from '../schema/nodes/shelf'
 import type { WallNode } from '../schema/nodes/wall'
 import type { AnyNode } from '../schema/types'
+import { circulationTargets, ownsVerticalExtent } from '../systems/circulation'
 
 // Unbound legacy walls keep their existing dirty-mark path.
 export function supportsIntent(
   node: unknown,
 ): node is
   | ElementLike
+  | import('../schema/nodes/element').StructuralNode
   | ColumnNode
   | WallNode
   | ShelfNode
   | (AnyNode & { surfaceBinding: SurfaceBinding; surfaceRotation?: number }) {
   return (
     (!!node && typeof node === 'object' && 'surfaceBinding' in node) ||
-    isElementNode(node as { type?: unknown } | undefined) ||
+    (isElementNode(node as { type?: unknown } | undefined) &&
+      (!hasNativeTrait(node as AnyNode, 'explicitIntent') ||
+        !!(node as IntentFields).base ||
+        !!(node as IntentFields).top ||
+        !!(node as IntentFields).planBinding)) ||
     (node as { type?: unknown } | null | undefined)?.type === 'column' ||
-    (node as { type?: unknown } | null | undefined)?.type === 'shelf' ||
-    ((node as { type?: unknown } | null | undefined)?.type === 'wall' &&
-      (node as WallNode).top !== undefined)
+    (node as { type?: unknown } | null | undefined)?.type === 'shelf'
   )
 }
 
@@ -32,11 +37,23 @@ export type IntentFields = {
   surfaceBinding?: SurfaceBinding
 }
 export type BindingEntry = { path: string; binding: Binding; feature: string }
+// Structural recipes own vertical placement (slab surface, elected post
+// support and beam top rule). Their general constructions use element datums.
+export function hasElementDatums(
+  node: AnyNode,
+): node is
+  | ElementLike
+  | Exclude<
+      import('../schema/nodes/element').StructuralNode,
+      ColumnNode | import('../schema/nodes/slab').SlabNode | import('../schema/nodes/beam').BeamNode
+    > {
+  return isElementNode(node) && !hasNativeTrait(node, 'ownDatum')
+}
 export function bindingEntries(node: unknown): BindingEntry[] {
   if (!supportsIntent(node)) return []
   const planBinding = 'planBinding' in node ? node.planBinding : undefined
-  const base = isElementNode(node) ? node.base : undefined
-  const top = isElementNode(node) || node.type === 'wall' ? node.top : undefined
+  const base = hasElementDatums(node) ? node.base : undefined
+  const top = hasElementDatums(node) ? node.top : undefined
   const surface = 'surfaceBinding' in node ? node.surfaceBinding : undefined
   return [
     ...(surface ? [{ path: 'surfaceBinding', binding: surface, feature: surface.feature }] : []),
@@ -74,6 +91,10 @@ export function intentDependencies(node: AnyNode): string[] {
   const keys = entries.map(({ binding, feature, path }) =>
     targetKey(binding.target, path === 'surfaceBinding' ? '*' : feature),
   )
+  if (ownsVerticalExtent(node)) {
+    for (const id of circulationTargets(node)) keys.push(targetKey(id, '*'))
+    if (node.parentId) keys.push(targetKey(node.parentId, 'frame'))
+  }
   // Display membership follows the level's lifetime through the same deletion index.
   if ('showOnLevels' in node)
     for (const id of node.showOnLevels ?? []) keys.push(targetKey(id, 'elevation'))

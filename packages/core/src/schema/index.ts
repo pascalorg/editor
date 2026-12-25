@@ -58,8 +58,10 @@ export {
   enableCompiledNodeParsers,
   parseNode,
 } from './compiled-node-parsers'
+export { constructionBranch, constructionPipe, type NodeSchema } from './construction'
 // Cut intents (F5b)
 export { CutIntent, CutShape } from './cut'
+export * from './element-base-kinds'
 export {
   BimClass,
   bimClassOf,
@@ -70,8 +72,11 @@ export {
   type FreeElementClass,
   HELD_ELEMENT_CLASSES,
   HeldOrProxyClass,
+  isElementIn,
   isElementNode,
+  isGeneralElement,
 } from './element-classes'
+export * from './element-construction'
 export {
   GeometryArtifactMetadata,
   GeometryReuseFields,
@@ -116,6 +121,7 @@ export {
 } from './material'
 export {
   BEAM_SIZE_PRESETS,
+  BeamConstruction,
   BeamMaterial,
   BeamNode,
   BeamPlacement,
@@ -154,6 +160,7 @@ export {
   ColumnBaseStyle,
   ColumnCapitalStyle,
   ColumnCarvingPlacement,
+  ColumnConstruction,
   ColumnCrossSection,
   ColumnNode,
   ColumnPanelShape,
@@ -234,7 +241,10 @@ export {
 export {
   DownspoutNode,
   defaultDownspoutMetadata,
+  downspoutLink,
+  downspoutMount,
   isDefaultDownspoutNode,
+  outletLink,
   usesAutomaticDownspoutLength,
 } from './nodes/downspout'
 export { DuctFittingNode } from './nodes/duct-fitting'
@@ -390,6 +400,7 @@ export { getEffectiveRoofSurfaceMaterial, RoofNode } from './nodes/roof'
 export {
   clipGlazedRoofPolygon,
   DEFAULT_ROOF_GLAZING,
+  drawsApartFromRoof,
   type GlazedRoofFace,
   type GlazedRoofLayout,
   type GlazedRoofPiece,
@@ -477,6 +488,14 @@ export {
   segmentPointToRoofWallFace,
 } from './nodes/roof-segment-walls'
 export {
+  isRidgeVent,
+  RoofVentNode,
+  type RoofVentRecipe,
+  roofVentConstructors,
+  roofVentRecipes,
+  roofVentType,
+} from './nodes/roof-vent'
+export {
   CaptureSessionReference,
   type CaptureSessionReferenceInput,
   ScanNode,
@@ -501,7 +520,13 @@ export {
   SkylightType,
   type SkylightTypePreset,
 } from './nodes/skylight'
-export { MIN_GROUND_FLOOR_THICKNESS, MIN_SLAB_THICKNESS, SlabNode } from './nodes/slab'
+export {
+  LegacySlabNode,
+  MIN_GROUND_FLOOR_THICKNESS,
+  MIN_SLAB_THICKNESS,
+  SlabConstruction,
+  SlabNode,
+} from './nodes/slab'
 export {
   SolarPanelMaterialRole,
   SolarPanelNode,
@@ -572,6 +597,7 @@ export {
   WallNode,
   WallTreatmentSide,
   WallTrimProfile,
+  wallDraftFields,
 } from './nodes/wall'
 export {
   WindowConstructionType,

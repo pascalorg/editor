@@ -5,6 +5,8 @@ import {
   createMezzanine,
   createZoneDivisionContext,
   generateId,
+  isNativeSlab,
+  isNativeWall,
   nodeRegistry,
   roomFloorElevation,
   type SlabNode,
@@ -63,10 +65,10 @@ let zoneId = ''
 const nodes = () => useScene.getState().nodes
 const eastWall = () =>
   Object.values(nodes()).find(
-    (n): n is WallNode => n.type === 'wall' && n.start[0] === 6 && n.end[0] === 6,
+    (n): n is WallNode => isNativeWall(n) && n.start[0] === 6 && n.end[0] === 6,
   )!
 const basePlate = () =>
-  Object.values(nodes()).find((n): n is SlabNode => n.type === 'slab' && n.plateRole === 'base')!
+  Object.values(nodes()).find((n): n is SlabNode => isNativeSlab(n) && n.plateRole === 'base')!
 
 function pointer(type: 'pointermove' | 'pointerup', clientX: number, clientY = 0) {
   window.dispatchEvent(Object.assign(new Event(type), { clientX, clientY }))
@@ -127,7 +129,14 @@ const gestures: Record<string, () => LiveGesture> = {
   'wall push arrow (3D)': () => ({
     start: () => {
       const handle = wallPushHandles(eastWall(), nodes()).find((h) => h.outward[0] > 0.5)!
-      runWallPushDrag({ handle, levelId: LEVEL, from: 0, along: (clientX) => clientX })
+      runWallPushDrag({
+        press: {},
+        view: '3d',
+        handle,
+        levelId: LEVEL,
+        from: 0,
+        along: (clientX) => clientX,
+      })
       pointer('pointermove', 1.2)
     },
     previewed: hasOverrides,
@@ -137,7 +146,11 @@ const gestures: Record<string, () => LiveGesture> = {
   'wall push arrow (floor plan)': () => ({
     start: () => {
       const toPlan = (x: number, y: number) => [x, y] as const
-      runFloorplanWallPush({ wallId: eastWall().id, side: 'b' }, 6.4, 2, toPlan)
+      runFloorplanWallPush(
+        { wallId: eastWall().id, side: 'b' },
+        { clientX: 6.4, clientY: 2 },
+        toPlan,
+      )
       pointer('pointermove', 7.6, 2)
     },
     previewed: hasOverrides,
@@ -149,7 +162,13 @@ const gestures: Record<string, () => LiveGesture> = {
       const spans = createZoneDivisionContext(nodes(), zoneId).face!.spans
       const handle = roomPushHandles(nodes(), spans).find((h) => h.outward[0] > 0.5)!
       const [x, z] = handle.position
-      runFloorplanRoomPush({ handle, levelId: LEVEL, zoneId, clientX: x, clientY: z, toPlan })
+      runFloorplanRoomPush({
+        handle,
+        levelId: LEVEL,
+        zoneId,
+        press: { clientX: x, clientY: z },
+        toPlan,
+      })
       pointer('pointermove', x + 1.2, z + 0.3)
     },
     previewed: hasOverrides,
@@ -164,6 +183,8 @@ const gestures: Record<string, () => LiveGesture> = {
     start: () => {
       let value = 0
       runRoomHandleDrag({
+        press: {},
+        view: '3d',
         label: 'room-elevation',
         nodeId: zoneId,
         zoneId,
@@ -247,7 +268,14 @@ test('the push drag’s room floor preview is drawn from overrides and rebuilt o
   await expectCancelRestores({
     start: () => {
       const handle = wallPushHandles(eastWall(), nodes()).find((h) => h.outward[0] > 0.5)!
-      runWallPushDrag({ handle, levelId: LEVEL, from: 0, along: (clientX) => clientX })
+      runWallPushDrag({
+        press: {},
+        view: '3d',
+        handle,
+        levelId: LEVEL,
+        from: 0,
+        along: (clientX) => clientX,
+      })
       pointer('pointermove', 1.2)
       if (!useLiveNodeOverrides.getState().overrides.has(zoneId))
         throw new Error('the push did not preview the room')
@@ -285,8 +313,7 @@ describe('the plan’s mezzanine edge arrows', () => {
         handle,
         levelId: LEVEL,
         zoneId: mezzanineId,
-        clientX: x,
-        clientY: z,
+        press: { clientX: x, clientY: z },
         toPlan,
       })
       pointer('pointermove', x + 1.2, z)

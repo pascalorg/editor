@@ -15,11 +15,11 @@ import {
   getWallTrimFaces,
   type ItemNode,
   type SceneMaterial,
-  type SlabNode,
   type WallFace,
   type WallNode,
   type ZoneNode,
 } from '../schema'
+import { hasNativeTrait } from '../schema/element-base-kinds'
 import { getWallZoneSpans } from '../systems/wall/wall-finish'
 import { itemLevelPose } from './item-space'
 import { pointInPolygon } from './plan-geometry'
@@ -127,9 +127,9 @@ const footprintOf = (node: {
 /** Whether anything is under a room: its own plate, the drawn slab its floor was taken from, or slabs under most of its footprint. */
 function floorHeld(nodes: SceneNodes, zone: ZoneNode): boolean {
   if (zone.floor?.support === 'open') return true
-  const slabs = queryNodes<SlabNode>(nodes, { type: 'slab', parentId: zone.parentId }).filter(
-    (node) => node.visible !== false && node.support !== 'open',
-  )
+  const slabs = queryNodes(nodes, { type: 'slab', parentId: zone.parentId })
+    .filter((node) => hasNativeTrait(node, 'polygon'))
+    .filter((node) => node.visible !== false && node.support !== 'open')
   if (roomFloorPlate(slabs, zone.id) || roomDrawnFloor(nodes, zone.id)) return true
   const room = footprintOf(zone)
   const roomArea = area([room])
@@ -149,10 +149,9 @@ function floorOf(
   const floor = readFloor(zone, shown, materials)
   const drawn = floor.atDefault ? roomDrawnFloor(nodes, zone.id) : null
   const slab = drawn ? nodes[drawn.slabId] : undefined
-  const underSlab =
-    slab?.type === 'slab'
-      ? describeFinish(slab.slots?.surface ?? slab.material ?? slab.materialPreset, materials)
-      : undefined
+  const underSlab = hasNativeTrait(slab, 'polygon')
+    ? describeFinish(slab.slots?.surface ?? slab.material ?? slab.materialPreset, materials)
+    : undefined
   return {
     ...floor,
     atDefault: floor.atDefault && (!underSlab || isDefaultFinish(underSlab)),
@@ -256,8 +255,9 @@ function placeItem(
   if (!root) return null
   if (root.type === 'ceiling' && root.zoneId && roomsOnLevel.some((z) => z.id === root.zoneId))
     return { zoneId: root.zoneId }
-  if (root.type === 'wall') return placeOnWall(attached, root as WallNode, roomsOnLevel)
-  if (root.type !== 'level' && root.type !== 'slab' && root.type !== 'ceiling') return null
+  if (hasNativeTrait(root, 'joins')) return placeOnWall(attached, root as WallNode, roomsOnLevel)
+  if (root.type !== 'level' && !hasNativeTrait(root, 'polygon') && root.type !== 'ceiling')
+    return null
   const pose = itemLevelPose(item, byId)
   return pose ? { point: [pose.position[0], pose.position[2]] } : null
 }
@@ -388,12 +388,13 @@ function readPieces(nodes: SceneNodes, rooms: readonly ZoneNode[]): Map<string, 
       // A design placed with place_design: on the floor, a slab or a ceiling, or hung on a wall.
       const parent = node.parentId ? nodes[node.parentId] : undefined
       const here = byLevel.get(levelOfNode(nodes, node) ?? '') ?? []
-      const where =
-        parent?.type === 'wall'
-          ? placeOnWall(node, parent as WallNode, here)
-          : parent?.type === 'level' || parent?.type === 'slab' || parent?.type === 'ceiling'
-            ? { point: [node.position[0], node.position[2]] as [number, number] }
-            : null
+      const where = hasNativeTrait(parent, 'joins')
+        ? placeOnWall(node, parent as WallNode, here)
+        : parent?.type === 'level' ||
+            hasNativeTrait(parent, 'polygon') ||
+            parent?.type === 'ceiling'
+          ? { point: [node.position[0], node.position[2]] as [number, number] }
+          : null
       if (where)
         placed = {
           piece: {
@@ -455,7 +456,7 @@ export function roomIssueScope(nodes: SceneNodes, requested: string) {
       type: ['door', 'window'],
     })) {
       const wall = nodes[opening.parentId ?? '']
-      if (wall?.type !== 'wall' || levelOfNode(nodes, wall) !== zone.parentId) continue
+      if (!hasNativeTrait(wall, 'joins') || levelOfNode(nodes, wall) !== zone.parentId) continue
       const length = Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1])
       if (!(length > 0)) continue
       const station = opening.position[0] / length

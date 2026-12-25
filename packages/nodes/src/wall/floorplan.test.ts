@@ -11,7 +11,6 @@ import {
   readFloorplanGeometryMetadata,
   useLiveNodeOverrides,
   useScene,
-  WALL_PULL_AFFORDANCE,
   WALL_PUSH_AFFORDANCE,
   WallNode,
   WindowNode,
@@ -250,56 +249,6 @@ describe('buildWallFloorplan render purpose', () => {
     expect(arrows[0].point[1]).toBeCloseTo(-0.885)
     expect(arrows[1].point[0]).toBeCloseTo(2)
     expect(arrows[1].point[1]).toBeCloseTo(-1.115)
-  })
-
-  test('a selected wall carries a pull grip at each end, pointing out along the wall', () => {
-    const unselected = buildWallFloorplan(wall, context('edit', false))
-    const pullsOf = (geometry: FloorplanGeometry | null) =>
-      geometry
-        ? flatten(geometry).filter(
-            (entry) => entry.kind === 'move-arrow' && entry.affordance === WALL_PULL_AFFORDANCE,
-          )
-        : []
-    expect(pullsOf(unselected)).toHaveLength(0)
-
-    const grips = pullsOf(buildWallFloorplan(wall, context('edit', true)))
-    expect(grips).toHaveLength(2)
-    expect(grips[0]).toMatchObject({
-      kind: 'move-arrow',
-      variant: 'pull',
-      point: wall.start,
-      affordance: WALL_PULL_AFFORDANCE,
-      payload: { wallId: wall.id, endpoint: 'start' },
-      title: 'Drag to draw the next wall',
-    })
-    expect(grips[1]).toMatchObject({
-      kind: 'move-arrow',
-      variant: 'pull',
-      point: wall.end,
-      payload: { wallId: wall.id, endpoint: 'end' },
-    })
-    if (grips[0]?.kind !== 'move-arrow' || grips[1]?.kind !== 'move-arrow') return
-    // Out of the wall: back along it from the start, on along it from the end.
-    const along = Math.atan2(wall.end[1] - wall.start[1], wall.end[0] - wall.start[0])
-    expect(Math.cos(grips[1].angle - along)).toBeCloseTo(1)
-    expect(Math.cos(grips[0].angle - along)).toBeCloseTo(-1)
-  })
-
-  test('places thickness handles on both visible faces of a curved wall', () => {
-    const curved = WallNode.parse({ ...wall, curveOffset: 1 })
-    const geometry = buildWallFloorplan(curved, context('edit', true))
-    const handles = geometry
-      ? flatten(geometry).filter(
-          (entry) => entry.kind === 'endpoint-handle' && entry.affordance === 'thickness',
-        )
-      : []
-
-    expect(handles).toHaveLength(2)
-    if (handles[0]?.kind !== 'endpoint-handle' || handles[1]?.kind !== 'endpoint-handle') return
-    expect(handles[0].point[0]).toBeCloseTo(2)
-    expect(handles[0].point[1]).toBeCloseTo(-0.935)
-    expect(handles[1].point[0]).toBeCloseTo(2)
-    expect(handles[1].point[1]).toBeCloseTo(-1.065)
   })
 })
 

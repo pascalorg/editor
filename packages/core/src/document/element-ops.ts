@@ -5,9 +5,16 @@ import {
   validateElementSurfaceFrame,
 } from '../lib/element-transform'
 import { placementIndex } from '../lib/placement-table'
+import { hostContainer, resolveElementHost } from '../registry/element-host'
 import { generateId } from '../schema/base'
+import { isNativeConstruction } from '../schema/element-base-kinds'
 import type { BimClass } from '../schema/element-classes'
-import { bimClassOf, elementTypeFor, isElementNode } from '../schema/element-classes'
+import {
+  bimClassOf,
+  elementTypeFor,
+  isElementNode,
+  isGeneralElement,
+} from '../schema/element-classes'
 import type { ElementLike } from '../schema/nodes/element'
 import {
   type AssemblyPartSpec,
@@ -982,7 +989,7 @@ function resolveTypeNode(tx: DocumentTx, typeId: ElementTypeId): ElementTypeNode
 
 function resolveElementNode(tx: DocumentTx, nodeId: ElementNodeId): ElementLike {
   const node = tx.get(nodeId)
-  if (!isElementNode(node)) throw new Error(`Missing element: ${nodeId}`)
+  if (!isGeneralElement(node)) throw new Error(`Missing element: ${nodeId}`)
   return node
 }
 
@@ -991,7 +998,10 @@ function resolveContainedIn(
   input: Pick<PlaceElementInput, 'containedIn' | 'hostedBy' | 'partOf'>,
 ): AnyNodeId | null {
   if (input.containedIn !== undefined) return input.containedIn
-  if (input.hostedBy) return resolveElementNode(tx, input.hostedBy.hostId).containedIn
+  if (input.hostedBy) {
+    const get = (id: string) => tx.get(id)
+    return hostContainer(resolveElementHost(get, input.hostedBy).host, get)
+  }
   if (input.partOf) return resolveElementNode(tx, input.partOf.assemblyId).containedIn
   return null
 }
@@ -1078,6 +1088,8 @@ function buildElementNode(
   const type = input.typeId ? resolveTypeNode(tx, input.typeId) : undefined
   const bimClass = input.bimClass ?? type?.bimClass
   if (!bimClass) throw new Error('Element requires bimClass or typeId')
+  if (type && (isNativeConstruction(type) || (tx.elementBaseActive && type.bimClass !== bimClass)))
+    throw new Error('Element type class or construction mismatch')
   const containedIn = resolveContainedIn(tx, input)
   const parentId = input.hostedBy?.hostId ?? input.partOf?.assemblyId ?? containedIn
   const candidate = stripUndefined({
@@ -1113,7 +1125,7 @@ function hostedChildrenForPlacements(
   const matches: ElementLike[] = []
   for (const child of tx.byParent(hostId)) {
     if (
-      isElementNode(child) &&
+      isGeneralElement(child) &&
       child.hostedBy?.hostId === hostId &&
       child.hostedBy.hostPlacementId !== undefined &&
       placementIds.has(child.hostedBy.hostPlacementId)
@@ -1525,7 +1537,7 @@ export type DetachEligibility = { ok: true } | { ok: false; reason: string }
 export function canDetachPart(reader: DocumentReader, address: ElementAddress): DetachEligibility {
   const refuse = (reason: string): DetachEligibility => ({ ok: false, reason })
   const source = reader.get(address.nodeId)
-  if (!isElementNode(source)) return refuse(`Missing element: ${address.nodeId}`)
+  if (!isGeneralElement(source)) return refuse(`Missing element: ${address.nodeId}`)
 
   if (address.placementId === undefined) {
     if (address.partId === undefined) {
@@ -1537,7 +1549,7 @@ export function canDetachPart(reader: DocumentReader, address: ElementAddress): 
       .byAssembly(source.id)
       .filter(
         (child) =>
-          isElementNode(child) &&
+          isGeneralElement(child) &&
           child.partOf?.assemblyId === source.id &&
           child.partOf.partId === address.partId,
       )
@@ -1597,7 +1609,7 @@ export function detachPart(
         .byAssembly(source.id)
         .filter(
           (child): child is ElementLike =>
-            isElementNode(child) &&
+            isGeneralElement(child) &&
             child.partOf?.assemblyId === source.id &&
             child.partOf.partId === address.partId,
         )
@@ -1801,17 +1813,22 @@ export function cutOpening(
 ): ElementOpResult<ElementLike> {
   const { result, commit } = doc.transact(commitMeta('Cut opening', meta), (tx) => {
     assertNoForbiddenFields(input as Record<string, unknown>, false)
-    const host = resolveElementNode(tx, input.hostId)
+    const cutMode = input.cutMode ?? 'through'
+    const get = (id: string) => tx.get(id)
+    const surface = resolveElementHost(get, {
+      hostId: input.hostId,
+      hostPlacementId: input.hostPlacementId,
+      surfaceId: input.surfaceId,
+      cutMode,
+    })
+    validateElementSurfaceFrame(surface.frame)
+    const host = surface.host
+    const hostType =
+      isElementNode(host) && host.typeId ? resolveTypeNode(tx, host.typeId) : undefined
     const hostRow =
-      input.hostPlacementId !== undefined
-        ? host.placements?.rows.find(
-            (row) => row.placementId === input.hostPlacementId && !row.suppressed,
-          )
+      isElementNode(host) && input.hostPlacementId !== undefined
+        ? host.placements?.rows.find((row) => row.placementId === input.hostPlacementId)
         : undefined
-    if (input.hostPlacementId !== undefined && !hostRow) {
-      throw new Error(`Missing host placement: ${input.hostPlacementId}`)
-    }
-    const hostType = host.typeId ? resolveTypeNode(tx, host.typeId) : undefined
     if (input.partKey !== undefined && hostType?.parts?.length) {
       const partId = assemblyPartIdFromPartKey(input.partKey)
       if (!partId || !hostType.parts.some((part) => part.partId === partId)) {
@@ -1820,16 +1837,6 @@ export function cutOpening(
       if (hostRow?.detachedParts?.includes(partId)) {
         throw new Error(`Element part is detached: ${partId}`)
       }
-    }
-    const surface = elementContracts(tx, host)?.hostsOpening?.find(
-      (s) => s.surfaceId === input.surfaceId,
-    )
-    if (!surface) throw new Error(`Unknown element surface: ${input.surfaceId}`)
-    validateElementSurfaceFrame(surface.frame)
-
-    const cutMode: HostedByRef['cutMode'] = input.cutMode ?? 'through'
-    if (cutMode !== 'none' && surface.cutMode === 'none') {
-      throw new Error(`Surface ${input.surfaceId} does not accept opening cuts`)
     }
     if (
       cutMode === 'pocket' &&
@@ -1840,6 +1847,11 @@ export function cutOpening(
 
     const type = input.typeId ? resolveTypeNode(tx, input.typeId) : undefined
     const bimClass: BimClass = input.bimClass ?? type?.bimClass ?? 'opening-element'
+    if (
+      type &&
+      (isNativeConstruction(type) || (tx.elementBaseActive && type.bimClass !== bimClass))
+    )
+      throw new Error('Element type class or construction mismatch')
     const hostedBy: HostedByRef = stripUndefined({
       hostId: host.id,
       hostPlacementId: input.hostPlacementId,
@@ -1856,7 +1868,7 @@ export function cutOpening(
         id: input.id,
         name: input.name,
         parentId: host.id,
-        containedIn: host.containedIn,
+        containedIn: hostContainer(host, get),
         predefinedType: input.predefinedType,
         hostedBy,
         partOf: input.partOf,

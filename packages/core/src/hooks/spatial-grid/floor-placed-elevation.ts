@@ -8,6 +8,7 @@ import type {
   FloorPlacedFootprintsResolver,
 } from '../../registry/types'
 import type { AnyNode, AnyNodeId, SlabNode } from '../../schema'
+import { isNativeSlab } from '../../schema/element-base-kinds'
 import { getFloorPlacedFootprints } from './floor-placed-footprints'
 
 export { getFloorPlacedFootprints } from './floor-placed-footprints'
@@ -65,7 +66,7 @@ export function getFloorPlacedElevation({
   levelId,
   maxElevation,
 }: FloorPlacedElevationArgs): number {
-  const floorPlaced = nodeRegistry.get(node.type)?.capabilities?.floorPlaced
+  const floorPlaced = nodeRegistry.forNode(node)?.capabilities?.floorPlaced
   if (!floorPlaced) return 0
 
   const effectiveNode = withPositionAndRotation({ node, position, rotation })
@@ -123,7 +124,7 @@ export function getFloorPlacedElevation({
     if (supportSlabId === GROUND_SUPPORT_ID) return groundLift()
     const host = nodes[supportSlabId]
     for (const footprint of footprints) {
-      if (host?.type === 'slab' && host.plateRole === 'base') {
+      if (isNativeSlab(host) && host.plateRole === 'base') {
         const coverings = activeSpatialGrid()
           .getSupportCandidatesForFootprint(
             resolvedLevelId,
@@ -134,7 +135,7 @@ export function getFloorPlacedElevation({
           .map((candidate) => nodes[candidate.slabId])
           .filter(
             (candidate): candidate is SlabNode =>
-              candidate?.type === 'slab' && candidate.plateRole === 'platform',
+              isNativeSlab(candidate) && candidate.plateRole === 'platform',
           )
           .sort((a, b) => b.elevation - a.elevation)
         const covering = coverings[0]

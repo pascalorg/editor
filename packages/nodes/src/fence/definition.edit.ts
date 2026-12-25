@@ -15,6 +15,7 @@ import {
   resolveStructuralElevationSnap,
 } from '@pascal-app/editor'
 import type { NodeEditContribution } from '../definition-contributions'
+import { carryFenceFeatures } from './carry'
 import { fenceBaseElevation } from './definition.render'
 import { snapFenceDraftPoint } from './drafting'
 import {
@@ -24,7 +25,7 @@ import {
   fenceTangentAffordance,
   fenceThicknessAffordance,
 } from './floorplan-affordances'
-import { fenceFloorplanMoveTarget } from './floorplan-move'
+import { fenceMoveHandle } from './move'
 import { fencePaint } from './paint'
 import { fencePanelModel } from './panel-model'
 import { fenceParametrics } from './parametrics'
@@ -95,8 +96,7 @@ function fenceSideMoveHandle(side: 'front' | 'back'): HandleDescriptor<FenceNode
         return Math.atan2(-sign * normalZ, sign * normalX)
       },
     },
-    // The move itself is constrained by `MoveFenceTool`; keep the visual as a
-    // one-direction chevron instead of the generic four-way move cross.
+    // It slides square to itself: a one-direction chevron, not the four-way cross.
     cursor: 'ew-resize',
   }
 }
@@ -176,16 +176,12 @@ function fenceElevationHandle(currentBase: number): HandleDescriptor<FenceNodeTy
   }
 }
 
-// Corner picker — dashed vertical leader + billboarded hex disc at the
-// endpoint. Tap engages the endpoint-move flow (sister to the wall
-// pickers). nodeHeight controls the leader's vertical reach so the
-// dashes span the full fence height.
+// A fence's end: a point that the endpoint move takes up.
 function fenceCornerPicker(endpoint: 'start' | 'end'): HandleDescriptor<FenceNodeType> {
   return {
     kind: 'action',
     shape: 'corner-picker',
     cursor: 'move',
-    nodeHeight: (n) => n.height ?? 1.8,
     onActivate: (node, _scene, editor) => editor.engageEndpointMove(node, endpoint),
     placement: {
       position: (n, sceneApi) => {
@@ -203,7 +199,6 @@ function fenceControlPointPicker(index: number): HandleDescriptor<FenceNodeType>
     kind: 'action',
     shape: 'corner-picker',
     cursor: 'move',
-    nodeHeight: (n) => n.height ?? 1.8,
     onActivate: (node, _scene, editor) => editor.engageControlPointMove(node, index),
     placement: {
       position: (n, sceneApi) => {
@@ -219,9 +214,8 @@ function fenceTangentPicker(index: number, side: 'in' | 'out'): HandleDescriptor
   return {
     kind: 'action',
     shape: 'corner-picker',
-    round: true,
+    role: 'quiet',
     cursor: 'move',
-    nodeHeight: (n) => (n.height ?? 1.8) * 0.6,
     onActivate: (node, _scene, editor) => editor.engageTangentMove(node, index, side),
     placement: {
       position: (n, sceneApi) => {
@@ -247,6 +241,7 @@ const fenceHandles = (
   const elevationHandle = fenceElevationHandle(fenceBaseElevation(node, sceneApi, [midX, midZ]))
   if (isSplineFence(node) && node.path) {
     return [
+      fenceMoveHandle(node),
       elevationHandle,
       fenceHeightHandle(),
       ...node.path.flatMap((_, index) => {
@@ -267,6 +262,7 @@ const fenceHandles = (
   }
 
   return [
+    fenceMoveHandle(node),
     fenceSideMoveHandle('front'),
     fenceSideMoveHandle('back'),
     elevationHandle,
@@ -286,6 +282,7 @@ export const fenceEditContribution: NodeEditContribution<typeof FenceNode> = {
     paint: fencePaint,
   },
   parametrics: fenceParametrics,
+  carry: carryFenceFeatures,
   handles: fenceHandles,
   // Stage D: kind-owned placement tool. Two-click flow (start → end)
   // with live preview, length / angle HUD, snap to walls / fences /
@@ -294,6 +291,8 @@ export const fenceEditContribution: NodeEditContribution<typeof FenceNode> = {
   // tools[phase][tool] map when missing.
   tool: () => import('./tool'),
   floorplanDependencies: (node) => (node.children ?? []) as AnyNodeId[],
+  // Its gates and openings are drawn along it.
+  floorplanAffectedIds: ({ node }) => (node as FenceNodeType).children as AnyNodeId[],
   // 2D drag affordances — sister to `actions/move-endpoint.ts`. The 3D
   // DragAction drives R3F grid events through `createDragSession`; these
   // drive SVG pointer events through the floor-plan registry
@@ -308,14 +307,8 @@ export const fenceEditContribution: NodeEditContribution<typeof FenceNode> = {
     curve: fenceCurveAffordance,
     thickness: fenceThicknessAffordance,
   },
-  // Body move on the fence is driven by the two `move-arrow` chevrons
-  // the floor-plan builder emits at the midpoint. Pointer-down enters
-  // movingNode mode; the registry overlay routes through this target
-  // for the live preview + commit. Translates the dragged fence and
-  // cascades the shared endpoints of any linked fences, ALT detaches.
-  floorplanMoveTarget: fenceFloorplanMoveTarget,
-  // Stage D — all four fence drag-affordances live in this folder.
-  // curve / move-endpoint / move are 1:1 ports of the legacy tools
+  // Stage D — the fence drag-affordances live in this folder.
+  // curve / move-endpoint are 1:1 ports of the legacy tools
   // (same snap pipeline, same history dance, same cursor render),
   // relocated under `@pascal-app/nodes` and dispatched via
   // `def.affordanceTools`. Placement lives in `def.tool` (see below).
@@ -324,7 +317,6 @@ export const fenceEditContribution: NodeEditContribution<typeof FenceNode> = {
     'move-endpoint': () => import('./move-endpoint-tool'),
     'move-control-point': () => import('./move-control-point-tool'),
     'move-tangent': () => import('./move-tangent-tool'),
-    move: () => import('./move-tool'),
   },
   toolHints: [
     { key: 'Left click', label: 'Set fence start / end' },

@@ -91,7 +91,7 @@ export {
 } from './components/viewer/selection-callout'
 export { SiteSurfaceScope } from './components/viewer/site-surface-scope'
 export { applyWalkthroughCameraClipping } from './components/viewer/viewer-camera'
-export { useViewerEngine } from './components/viewer/viewer-island'
+export { useViewerEngine, ViewerIsland } from './components/viewer/viewer-island'
 export {
   isViewerPresentationTextureBorrowed,
   markViewerPresentationTextureBorrowed,
@@ -104,7 +104,12 @@ export {
   viewerPresentationRegistry,
 } from './components/viewer/viewer-presentations'
 export { type WalkerStatus, walkerStatus } from './components/viewer/walker-status'
-export { worldBounds } from './engine/compiler/stand-in'
+export {
+  useVisibleZones,
+  useZoneOverlay,
+  ZoneOverlayProvider,
+} from './components/viewer/zone-overlays'
+export { traverseCompiled, visitGeometry, worldBounds } from './engine/compiler/stand-in'
 export { useAssetUrl } from './hooks/use-asset-url'
 export { useGLTFKTX2 } from './hooks/use-gltf-ktx2'
 export { useLibraryMaterialsVersion } from './hooks/use-library-materials-version'
@@ -114,7 +119,11 @@ export { backdropColors, backdropGradient, deepSkyColor, horizonHazeColor } from
 export { warmRenderPipelines } from './lib/background-pipelines'
 export { applyWorldScaleBoxUVs } from './lib/box-uv'
 export { createBatchSettleWindow, notifyUserEditCommitted } from './lib/committed-edit'
-export { pendingCompiledFrameCount, settleCompiledFrames } from './lib/compiled-frame-sync'
+export {
+  pendingCompiledFrameCount,
+  settleCompiledFrames,
+  syncCompiledFrames,
+} from './lib/compiled-frame-sync'
 // CSG primitives — used by chimney's roof-trim and other kinds whose
 // geometry subtracts pieces against their host. Lives in viewer
 // because three-bvh-csg / three-mesh-bvh are viewer-only deps.
@@ -549,7 +558,7 @@ export {
   useRevealWaiting,
 } from './systems/construction-reveal/construction-reveal'
 export { DoorAnimationSystem } from './systems/door/door-animation-system'
-export { buildDoorPreviewMesh, DoorSystem, poseDoorMovingParts } from './systems/door/door-system'
+export { buildDoorPreviewMesh, poseDoorMovingParts } from './systems/door/door-system'
 export { ElevatorInteractionSystem } from './systems/elevator/elevator-interaction-system'
 // Generic floor-elevation system. Lifts the rendered mesh of any kind
 // whose definition declares `capabilities.floorPlaced` by the slab
@@ -613,6 +622,7 @@ export {
   getPendingRoofMergeCount,
   getRoofOuterSurfaceFrameAtPoint,
   getRoofSegmentBrushes,
+  LIVE_ROOF_REBUILD_MS,
   mapRoofGroupMaterialIndex,
   ROOF_MATERIAL_SLOT_COUNT,
   type RoofGeometryAdapter,
@@ -633,6 +643,7 @@ export {
   type StairBodyMaterials,
 } from './systems/stair/stair-materials'
 export { StairSystem } from './systems/stair/stair-system'
+export type { WallCompilerHooks } from './systems/wall/compiler-hooks'
 // Pure opening-cutout profile math shared by the wall CSG pipeline and
 // roof-wall opening cuts in `@pascal-app/nodes` — keeps shaped holes
 // (arch / rounded / frameless opening) identical across both hosts.
@@ -642,12 +653,6 @@ export {
   getOpeningCutoutBottomPadding,
   hasFlatOpeningCutoutBottom,
 } from './systems/wall/opening-cutout-geometry'
-export { getWallHideState, WallCutout } from './systems/wall/wall-cutout'
-export {
-  WallCutoutCache,
-  type WallCutoutViewerState,
-  type WallCutoutViewerStore,
-} from './systems/wall/wall-cutout-cache'
 export {
   getWallFaceBaseAt,
   getWallFinishData,
@@ -657,35 +662,26 @@ export {
   type WallUnderpinningPalette,
 } from './systems/wall/wall-finish-data'
 export {
+  generateExtrudedWall,
+  repairDeferredWallTJunctions,
+  type WallTJunctionMode,
+} from './systems/wall/wall-geometry'
+export { draftOpeningFace, getPendingWallRebuildCount } from './systems/wall/wall-inputs'
+export {
   getMaterialsForWall,
   getVisibleWallMaterials,
   type WallMaterialOverride,
   type WallMaterials,
   type WallMaterialsResolver,
 } from './systems/wall/wall-materials'
-// Wall internals re-exported so `@pascal-app/nodes`' registry-driven wall
-// definition can compose them into `def.system` without duplicating the
-// 800+ lines of CSG / mitering logic during Phase 3. These exports are
-// removed in Phase 6 when the legacy mount points are deleted.
-export {
-  drainRebuiltWalls,
-  generateExtrudedWall,
-  getPendingWallRebuildCount,
-  isWallInitialBuildActive,
-  repairDeferredWallTJunctions,
-  runWallBuildFrame,
-  type WallGeometryAdapter,
-  type WallGeometryAdapterContext,
-  WallSystem,
-  type WallTJunctionMode,
-} from './systems/wall/wall-system'
+export { getWallHideState, resolveWallPalette } from './systems/wall/wall-presentation'
 export {
   advanceWindowAnimations,
   poseWindowMovingParts,
   WindowAnimationSystem,
 } from './systems/window/window-animation-system'
 export { restoreWindowRollerShutter } from './systems/window/window-roller-shutter'
-export { buildWindowPreviewMesh, WindowSystem } from './systems/window/window-system'
+export { buildWindowPreviewMesh } from './systems/window/window-system'
 export { ZoneSystem } from './systems/zone/zone-system'
 export * from './telemetry'
 export { useImmersiveXRPresentation } from './xr/presentation-context'

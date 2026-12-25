@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 import { z } from 'zod'
+import { elementBaseKind } from '../schema/element-base-kinds'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import { nodeRegistry, registerNode } from './registry'
 import { cascadeDirty, collectDescendants, type SpatialQuery } from './relations-resolver'
@@ -14,7 +15,8 @@ function makeDef(
 ): AnyNodeDefinition {
   return {
     kind,
-    schemaVersion: 1,
+    schemaVersion: elementBaseKind(kind)?.version ?? 1,
+    ...(elementBaseKind(kind) ? { elementBase: true as const } : {}),
     schema: z.object({ type: z.literal(kind) }) as any,
     category: 'utility',
     defaults: () => ({}) as any,

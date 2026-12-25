@@ -1,7 +1,7 @@
 import type { NodePort } from '../../registry/types'
 import type { HvacEquipmentNode } from '../../schema/nodes/hvac-equipment'
 import { type Point, transformPorts } from './math'
-import { equivalentDiameterIn, ovalEquivalentDiameterIn } from './profile'
+import { equivalentDiameterM, ovalEquivalentDiameterM } from './profile'
 
 type CollarShape = 'round' | 'rect' | 'oval'
 
@@ -20,17 +20,17 @@ type LocalPort = {
   height?: number
 }
 
-/** Area-equivalent round diameter (inches) a shaped collar advertises. */
-function collarDiameterIn(shape: CollarShape, diameter: number, width: number, height: number) {
-  if (shape === 'rect') return equivalentDiameterIn(width, height)
-  if (shape === 'oval') return ovalEquivalentDiameterIn(width, height)
+/** Area-equivalent round diameter (metres) a shaped collar advertises. */
+function collarDiameterM(shape: CollarShape, diameter: number, width: number, height: number) {
+  if (shape === 'rect') return equivalentDiameterM(width, height)
+  if (shape === 'oval') return ovalEquivalentDiameterM(width, height)
   return diameter
 }
 
-/** Nominal suction-line OD (inches) the refrigerant service connection
+/** Nominal suction-line OD (metres) the refrigerant service connection
  * advertises — matches the lineset kind's default suction diameter so a
  * lineset run mates cleanly onto the valve. */
-const REFRIGERANT_PORT_DIAMETER_IN = 0.875
+const REFRIGERANT_PORT_DIAMETER_M = 0.875 * 0.0254
 
 /**
  * Duct ports in the cabinet's LOCAL frame (origin at the base center,
@@ -46,7 +46,7 @@ export function localEquipmentPorts(node: HvacEquipmentNode): LocalPort[] {
       id: 'supply',
       position: [0, node.height, 0] as Point,
       direction: [0, 1, 0] as Point,
-      diameter: collarDiameterIn(
+      diameter: collarDiameterM(
         node.supplyShape,
         node.supplyDiameter,
         node.supplyWidth,
@@ -61,7 +61,7 @@ export function localEquipmentPorts(node: HvacEquipmentNode): LocalPort[] {
       id: 'return',
       position: [-node.width / 2, node.height * 0.35, 0] as Point,
       direction: [-1, 0, 0] as Point,
-      diameter: collarDiameterIn(
+      diameter: collarDiameterM(
         node.returnShape,
         node.returnDiameter,
         node.returnWidth,
@@ -90,7 +90,7 @@ export function localRefrigerantPorts(node: HvacEquipmentNode): LocalPort[] {
       id: 'lineset',
       position: [node.width / 2, y, 0] as Point,
       direction: [1, 0, 0] as Point,
-      diameter: REFRIGERANT_PORT_DIAMETER_IN,
+      diameter: REFRIGERANT_PORT_DIAMETER_M,
       system: 'refrigerant',
     },
   ]

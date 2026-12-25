@@ -1,5 +1,6 @@
 import { liftedManualSlab } from '../../lib/floor-construction-lift'
 import { selectSlabSupportForItem, slabSupportsItemFootprint } from '../../lib/item-slab-support'
+import { PlanBoundsIndex, polygonBounds } from '../../lib/plan-bounds-index'
 import { type PlanAabb, planFootprintAABB, planFootprintCorners } from '../../lib/plan-footprint'
 import {
   getRenderableSlabPolygon,
@@ -10,10 +11,12 @@ import {
 } from '../../lib/slab-polygon'
 import { levelBaseElevationAt } from '../../lib/terrain-support'
 import { floorPlacedCollides, nodeRegistry } from '../../registry'
-import { queryNodes } from '../../runtime/node-queries'
+import { getRegistryVersion } from '../../registry/registry'
+import { queryNodes, queryWalls } from '../../runtime/node-queries'
 import { changedNodeKeys, editRecord } from '../../runtime/record-edits'
 import type { AnyNode, AnyNodeId, CeilingNode, ItemNode, SlabNode, WallNode } from '../../schema'
 import { getScaledDimensions, isLowProfileItemSurface } from '../../schema'
+import { isNativeSlab, isNativeWall } from '../../schema/element-base-kinds'
 import { getWallTop } from '../../services/storey'
 import useLiveNodeOverrides, { getEffectiveNode } from '../../store/use-live-node-overrides'
 import useLiveTerrain from '../../store/use-live-terrain'
@@ -274,8 +277,8 @@ export class SpatialGridManager {
     if (this.itemsIndexed || !this.levelIdOf) return
     this.itemsIndexed = true
     const nodes = this.source.nodes()
-    for (const node of Object.values(nodes))
-      if (node.type === 'item') this.handleNodeCreated(node, this.levelIdOf(node, nodes))
+    for (const node of queryNodes(nodes, { type: 'item' }))
+      this.handleNodeCreated(node, this.levelIdOf(node, nodes))
   }
 
   private dropItemIndex() {
@@ -291,12 +294,11 @@ export class SpatialGridManager {
   bulkLoad(nodes: Record<string, AnyNode>) {
     const levelIdOf = this.levelIdOf
     if (!levelIdOf) throw new Error('bulkLoad is for snapshot managers')
-    for (const node of Object.values(nodes)) {
-      if (node.type === 'slab')
-        this.getSlabMap(levelIdOf(node, nodes)).set(node.id, node as SlabNode)
-      else if (node.type === 'wall') this.walls.set(node.id, node as WallNode)
-      else if (node.type === 'ceiling') this.ceilings.set(node.id, node as CeilingNode)
-    }
+    for (const slab of queryNodes<SlabNode>(nodes, { type: 'slab' }).filter(isNativeSlab))
+      this.getSlabMap(levelIdOf(slab, nodes)).set(slab.id, slab)
+    for (const wall of queryWalls(nodes)) this.walls.set(wall.id, wall)
+    for (const ceiling of queryNodes<CeilingNode>(nodes, { type: 'ceiling' }))
+      this.ceilings.set(ceiling.id, ceiling)
     this.renderedSlabPolygons.clear()
     this.preparedSlabContexts.clear()
     this.supportInputsRevision += 1
@@ -329,9 +331,9 @@ export class SpatialGridManager {
     for (const id of changed) {
       const previous = before[id]
       const next = after[id]
-      if (previous?.type === 'wall' || previous?.type === 'item' || previous?.type === 'ceiling')
+      if (isNativeWall(previous) || previous?.type === 'item' || previous?.type === 'ceiling')
         this.dropItemIndex()
-      if (next?.type === 'wall' || next?.type === 'item' || next?.type === 'ceiling')
+      if (isNativeWall(next) || next?.type === 'item' || next?.type === 'ceiling')
         this.dropItemIndex()
       if (previous && !next) this.handleNodeDeleted(id, previous.type, levelIdOf(previous, before))
       else if (!previous && next) this.handleNodeCreated(next, levelIdOf(next, after))
@@ -356,7 +358,7 @@ export class SpatialGridManager {
 
   private getWall(wallId: string): WallNode | undefined {
     const fromScene = this.source.nodes()[wallId as AnyNodeId]
-    if (fromScene && fromScene.type === 'wall') {
+    if (fromScene && isNativeWall(fromScene)) {
       this.walls.set(wallId, fromScene as WallNode)
       return fromScene as WallNode
     }
@@ -376,17 +378,20 @@ export class SpatialGridManager {
     if (!wall) return 0
     const nodes = this.source.nodes()
     const levelId = resolveNodeLevelId(wall, nodes)
-    const support = this.getSlabSupportForWall(
-      levelId,
-      wall.start,
-      wall.end,
-      wall.curveOffset ?? 0,
-      wall.thickness,
-      wall.supportSlabId ?? null,
-      undefined,
-      wall.supportOffset,
-      wall.justification,
-    )
+    const support =
+      wall.base?.value != null
+        ? { elevation: wall.base.value }
+        : this.getSlabSupportForWall(
+            levelId,
+            wall.start,
+            wall.end,
+            wall.curveOffset ?? 0,
+            wall.thickness,
+            wall.supportSlabId ?? null,
+            undefined,
+            wall.supportOffset,
+            wall.justification,
+          )
     return getWallTop(wall, levelId, nodes, support.elevation, t) - support.elevation
   }
 
@@ -414,7 +419,23 @@ export class SpatialGridManager {
   private readonly renderedSlabPolygons = new Map<string, Array<[number, number]>>()
   private readonly preparedSlabContexts = new Map<string, PreparedSlabPolygonContext>()
 
+  private readonly slabCells = new Map<string, PlanBoundsIndex<SlabNode>>()
+
+  private slabCandidates(levelId: string, slabs: Map<string, SlabNode>, bounds: PlanAabb) {
+    // Live translations can cross cells without changing the committed index.
+    if (this.levelHasLivePreview(levelId)) return slabs.values()
+    let cells = this.slabCells.get(levelId)
+    if (!cells) {
+      cells = new PlanBoundsIndex()
+      for (const slab of slabs.values())
+        cells.set(slab.id, slab, polygonBounds(this.getRenderedSlabPolygon(levelId, slab)))
+      this.slabCells.set(levelId, cells)
+    }
+    return cells.query(bounds)
+  }
+
   private invalidateRenderedSlabPolygons(levelId: string) {
+    this.slabCells.delete(levelId)
     this.supportInputsRevision += 1
     this.preparedSlabContexts.delete(levelId)
     const slabMap = this.slabsByLevel.get(levelId)
@@ -436,7 +457,7 @@ export class SpatialGridManager {
     const nodes = this.source.nodes()
     const structuralOnLevel = (id: string) => {
       const node = nodes[id as AnyNodeId]
-      if (!node || (node.type !== 'slab' && node.type !== 'wall')) return false
+      if (!node || (!isNativeSlab(node) && !isNativeWall(node))) return false
       return resolveNodeLevelId(node, nodes) === levelId
     }
     const overrides = this.source.overrides()
@@ -478,7 +499,7 @@ export class SpatialGridManager {
     return liftedManualSlab(this.source.nodes(), effective)
   }
 
-  private getRenderedSlabPolygon(levelId: string, slab: SlabNode): Array<[number, number]> {
+  getRenderedSlabPolygon(levelId: string, slab: SlabNode): Array<[number, number]> {
     if (!slabUsesRenderedPolygon(slab)) return slab.polygon
     const live = this.levelHasLivePreview(levelId)
     if (!live) {
@@ -529,12 +550,12 @@ export class SpatialGridManager {
 
   // Called when nodes change
   handleNodeCreated(node: AnyNode, levelId: string) {
-    if (node.type === 'slab') {
+    if (isNativeSlab(node)) {
       this.getSlabMap(levelId).set(node.id, node as SlabNode)
       this.invalidateRenderedSlabPolygons(levelId)
     } else if (node.type === 'ceiling') {
       this.ceilings.set(node.id, node as CeilingNode)
-    } else if (node.type === 'wall') {
+    } else if (isNativeWall(node)) {
       const wall = node as WallNode
       this.walls.set(wall.id, wall)
       // Rendered slab polygons adopt wall bands — a new wall can extend them.
@@ -591,12 +612,12 @@ export class SpatialGridManager {
   }
 
   handleNodeUpdated(node: AnyNode, levelId: string) {
-    if (node.type === 'slab') {
+    if (isNativeSlab(node)) {
       this.getSlabMap(levelId).set(node.id, node as SlabNode)
       this.invalidateRenderedSlabPolygons(levelId)
     } else if (node.type === 'ceiling') {
       this.ceilings.set(node.id, node as CeilingNode)
-    } else if (node.type === 'wall') {
+    } else if (isNativeWall(node)) {
       const wall = node as WallNode
       this.walls.set(wall.id, wall)
       this.invalidateRenderedSlabPolygons(levelId)
@@ -687,6 +708,111 @@ export class SpatialGridManager {
     return []
   }
 
+  private readonly obstacles = new Map<
+    string,
+    PlanBoundsIndex<{ id: string; bounds: PlanAabb[] }>
+  >()
+  private obstacleNodes?: Record<string, AnyNode>
+  private obstacleVersion = -1
+
+  private updateObstacle(levelId: string, node: AnyNode, nodes: Record<string, AnyNode>) {
+    const index = this.obstacles.get(levelId)
+    if (!index) return
+    const placement = nodeRegistry.forNode(node)?.capabilities?.floorPlaced
+    if (
+      !placement ||
+      !floorPlacedCollides(placement, node) ||
+      (placement.applies && !placement.applies(node)) ||
+      (node.type === 'item' && isLowProfileItemSurface(node))
+    ) {
+      index.delete(node.id)
+      return
+    }
+    const bounds = getFloorPlacedFootprints(placement, node, { nodes }).map((footprint) =>
+      footprintBoundsXZ(
+        footprint.position ?? (node as { position: [number, number, number] }).position,
+        footprint.dimensions,
+        Array.isArray(footprint.rotation) ? (footprint.rotation[1] ?? 0) : 0,
+      ),
+    )
+    if (!bounds.length) {
+      index.delete(node.id)
+      return
+    }
+    index.set(
+      node.id,
+      { id: node.id, bounds },
+      polygonBounds(
+        bounds.flatMap((b) => [
+          [b.minX, b.minZ],
+          [b.maxX, b.maxZ],
+        ]),
+      ),
+    )
+  }
+
+  syncObstacles(nodes: Record<string, AnyNode>, ids: Iterable<string>) {
+    const before = this.obstacleNodes
+    this.obstacleNodes = nodes
+    if (!before || !this.obstacles.size) return
+    const affected = new Set<string>()
+    const descendants = new Set<string>()
+    for (const id of ids) {
+      affected.add(id)
+      // Footprint providers can read assembly parts. Refresh both owners on a transfer.
+      for (const source of [before, nodes]) {
+        let parent = source[id]?.parentId
+        while (parent && source[parent]?.type !== 'level' && !affected.has(parent)) {
+          affected.add(parent)
+          parent = source[parent]?.parentId
+        }
+      }
+      if (before[id]?.parentId !== nodes[id]?.parentId && before[id] && nodes[id])
+        descendants.add(id)
+    }
+    for (const id of descendants) {
+      for (const source of [before, nodes]) {
+        for (const child of queryNodes(source, { parentId: id })) {
+          affected.add(child.id)
+          descendants.add(child.id)
+        }
+      }
+    }
+    for (const id of affected) {
+      const old = before[id],
+        node = nodes[id]
+      if (old) this.obstacles.get(resolveNodeLevelId(old, before))?.delete(id)
+      if (node) this.updateObstacle(resolveNodeLevelId(node, nodes), node, nodes)
+    }
+  }
+
+  private floorObstacles(levelId: string, nodes: Record<string, AnyNode>) {
+    if (this.obstacleVersion !== getRegistryVersion()) {
+      this.obstacleVersion = getRegistryVersion()
+      this.obstacles.clear()
+    }
+    if (this.obstacleNodes !== nodes) {
+      this.syncObstacles(
+        nodes,
+        this.obstacleNodes && this.obstacles.size ? changedNodeKeys(this.obstacleNodes, nodes) : [],
+      )
+    }
+    const cached = this.obstacles.get(levelId)
+    if (cached) return cached
+    const index = new PlanBoundsIndex<{ id: string; bounds: PlanAabb[] }>()
+    this.obstacles.set(levelId, index)
+    const seen = new Set<string>()
+    const queue = queryNodes(nodes, { parentId: levelId === 'default' ? null : levelId })
+    for (const node of queue) {
+      if (seen.has(node.id) || node.type === 'level') continue
+      seen.add(node.id)
+      this.updateObstacle(levelId, node, nodes)
+      if ('children' in node && node.children?.length)
+        for (const id of node.children) if (nodes[id]) queue.push(nodes[id]!)
+    }
+    return index
+  }
+
   // Query methods
   canPlaceOnFloor(
     levelId: string,
@@ -731,36 +857,23 @@ export class SpatialGridManager {
     // obstacle. Each candidate's XZ extent is read from the same declarative
     // footprint the elevation + sync paths use, so adding a colliding kind
     // needs no change here.
+    const index = this.floorObstacles(levelId, nodes)
     const conflicts: string[] = []
-    for (const node of Object.values(nodes)) {
-      if (ignoreSet.has(node.id)) continue
-      const floorPlaced = nodeRegistry.get(node.type)?.capabilities?.floorPlaced
-      if (!floorPlaced || !floorPlacedCollides(floorPlaced, node)) continue
-      if (floorPlaced.applies && !floorPlaced.applies(node)) continue
-      // Low-profile item surfaces (rugs, mats) are stack-on targets, not
-      // obstacles — keep the long-standing item-only exemption.
-      if (node.type === 'item' && isLowProfileItemSurface(node as ItemNode)) continue
-      if (resolveNodeLevelId(node, nodes) !== levelId) continue
-
-      for (const footprint of getFloorPlacedFootprints(floorPlaced, node, { nodes })) {
-        const fpRotation = Array.isArray(footprint.rotation) ? (footprint.rotation[1] ?? 0) : 0
-        const bounds = footprintBoundsXZ(
-          footprint.position ?? (node as { position: [number, number, number] }).position,
-          footprint.dimensions,
-          fpRotation,
-        )
+    const seen = new Set<string>()
+    for (const draft of draftBounds)
+      for (const { id, bounds } of index.query(draft)) {
+        if (ignoreSet.has(id) || seen.has(id)) continue
         if (
-          draftBounds.some(
-            (draft) =>
-              intervalsOverlap(draft.minX, draft.maxX, bounds.minX, bounds.maxX) &&
-              intervalsOverlap(draft.minZ, draft.maxZ, bounds.minZ, bounds.maxZ),
+          bounds.some(
+            (b) =>
+              intervalsOverlap(draft.minX, draft.maxX, b.minX, b.maxX) &&
+              intervalsOverlap(draft.minZ, draft.maxZ, b.minZ, b.maxZ),
           )
         ) {
-          conflicts.push(node.id)
-          break
+          seen.add(id)
+          conflicts.push(id)
         }
       }
-    }
 
     return { valid: conflicts.length === 0, conflictIds: conflicts }
   }
@@ -827,7 +940,7 @@ export class SpatialGridManager {
     }
 
     const conflicts: string[] = []
-    for (const node of Object.values(nodes)) {
+    for (const node of queryNodes(nodes, { type: 'item', parentId: wallId })) {
       if (node.type !== 'item') continue
       const item = node as ItemNode
       if (!(item.asset.attachTo === 'wall' || item.asset.attachTo === 'wall-side')) continue
@@ -930,7 +1043,10 @@ export class SpatialGridManager {
     if (!slabMap) return { elevation: 0, slabId: null }
 
     const winner = selectSlabSupportForItem(
-      Array.from(slabMap.values(), (slab) => this.effectiveSlabRecord(slab)),
+      Array.from(
+        this.slabCandidates(levelId, slabMap, footprintBoundsXZ(position, dimensions, rotation[1])),
+        (slab) => this.effectiveSlabRecord(slab),
+      ),
       { position, dimensions, rotation },
       (slab) => this.getRenderedSlabPolygon(levelId, slab),
       { maxElevation },
@@ -1016,7 +1132,11 @@ export class SpatialGridManager {
     if (!slabMap) return []
 
     const candidates: SlabSupportCandidate[] = []
-    for (const stored of slabMap.values()) {
+    for (const stored of this.slabCandidates(
+      levelId,
+      slabMap,
+      footprintBoundsXZ(position, dimensions, rotation[1]),
+    )) {
       const slab = this.effectiveSlabRecord(stored)
       if (!this.slabSupportsFootprint(levelId, slab, position, dimensions, rotation)) continue
       candidates.push({ slabId: slab.id, elevation: slab.elevation ?? 0.05 })
@@ -1288,8 +1408,7 @@ export class SpatialGridManager {
     if (cached) return cached
 
     const walls: WallNode[] = []
-    for (const node of queryNodes(nodes, { type: 'wall' })) {
-      if (node.type !== 'wall') continue
+    for (const node of queryWalls(nodes, levelId)) {
       // Walk the parent chain to the owning level (guarded against cycles).
       let current: AnyNode | undefined = node
       let guard = 0
@@ -1355,7 +1474,7 @@ export class SpatialGridManager {
     }
 
     const conflicts: string[] = []
-    for (const node of Object.values(nodes)) {
+    for (const node of queryNodes(nodes, { type: 'item', parentId: ceilingId })) {
       if (node.type !== 'item') continue
       const item = node as ItemNode
       if (item.asset.attachTo !== 'ceiling') continue
@@ -1375,6 +1494,7 @@ export class SpatialGridManager {
   }
 
   clearLevel(levelId: string) {
+    this.obstacles.delete(levelId)
     this.invalidateRenderedSlabPolygons(levelId)
     this.floorGrids.delete(levelId)
     this.wallGrids.delete(levelId)
@@ -1382,6 +1502,9 @@ export class SpatialGridManager {
   }
 
   clear() {
+    this.obstacles.clear()
+    this.obstacleNodes = undefined
+    this.slabCells.clear()
     this.floorGrids.clear()
     this.wallGrids.clear()
     this.walls.clear()
@@ -1461,6 +1584,7 @@ export function getWallBaseElevationForNodes(
   wall: WallNode,
   nodes: Record<string, AnyNode>,
 ): number {
+  if (wall.base?.value != null) return wall.base.value
   const levelId = resolveNodeLevelId(wall, nodes)
   return activeSpatialGrid().getSlabSupportForWall(
     levelId,
@@ -1492,17 +1616,20 @@ export function getWallEffectiveHeightForNodes(
   t?: number,
 ): number {
   const levelId = resolveNodeLevelId(wall, nodes)
-  const support = activeSpatialGrid().getSlabSupportForWall(
-    levelId,
-    wall.start,
-    wall.end,
-    wall.curveOffset ?? 0,
-    wall.thickness,
-    wall.supportSlabId ?? null,
-    undefined,
-    wall.supportOffset,
-    wall.justification,
-  )
+  const support =
+    wall.base?.value != null
+      ? { elevation: wall.base.value }
+      : activeSpatialGrid().getSlabSupportForWall(
+          levelId,
+          wall.start,
+          wall.end,
+          wall.curveOffset ?? 0,
+          wall.thickness,
+          wall.supportSlabId ?? null,
+          undefined,
+          wall.supportOffset,
+          wall.justification,
+        )
   const top =
     t === undefined
       ? Math.min(

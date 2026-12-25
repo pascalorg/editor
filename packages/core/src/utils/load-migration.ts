@@ -1,3 +1,4 @@
+import { copyRecord, finishSteps } from '../ingress/steps'
 import { containerDefaultFields } from './node-defaults'
 
 type Nodes = Record<string, unknown>
@@ -10,22 +11,27 @@ type Filled = Map<string, readonly { key: string; json: string; value: unknown }
  * their absence (see `materializeNodeDefaults`).
  */
 export function loadNodeView(source: Nodes): { view: Nodes; filled: Filled } {
+  return finishSteps(loadNodeViewSteps(source))
+}
+export function* loadNodeViewSteps(source: Nodes) {
   let view: Nodes | null = null
   const filled: Filled = new Map()
-  for (const [id, value] of Object.entries(source)) {
+  for (const id in source) {
+    yield
+    const value = source[id]
     if (!value || typeof value !== 'object' || Array.isArray(value)) continue
     const node = value as Record<string, unknown>
     if (typeof node.type !== 'string') continue
     let next: Record<string, unknown> | null = null
     const keys: { key: string; json: string; value: unknown }[] = []
-    for (const { key, json, value } of containerDefaultFields(node.type)) {
+    for (const { key, json, value } of containerDefaultFields(node.type, node)) {
       if (node[key] !== undefined) continue
       next ??= { ...node }
       next[key] = structuredClone(value)
       keys.push({ key, json, value: next[key] })
     }
     if (!next) continue
-    view ??= { ...source }
+    view ??= yield* copyRecord(source)
     view[id] = next
     filled.set(id, keys)
   }
@@ -37,10 +43,12 @@ export function loadNodeView(source: Nodes): { view: Nodes; filled: Filled } {
  * instance, same content), so no stored node is rewritten by them. A value the
  * migration wrote itself, even an equal one, is its output and stays.
  */
-function restoreStoredShape(source: Nodes, view: Nodes, filled: Filled, migrated: Nodes): Nodes {
-  const out: Nodes = { ...migrated }
+function* restoreStoredShape(source: Nodes, view: Nodes, filled: Filled, migrated: Nodes) {
+  const out: Nodes = yield* copyRecord(migrated)
   let same = Object.keys(out).length === Object.keys(source).length
-  for (const [id, node] of Object.entries(out)) {
+  for (const id in out) {
+    yield
+    const node = out[id]
     const fields = filled.get(id)
     if (fields && node && typeof node === 'object') {
       const record = node as Record<string, unknown>
@@ -73,18 +81,36 @@ export function loadMigration<A extends unknown[], R extends { nodes: Nodes }>(
   migrate: (nodes: Nodes, ...args: A) => R,
   unchanged: (nodes: Nodes) => R,
 ): (nodes: Nodes, ...args: A) => R {
-  return (source, ...args) => {
-    const { view, filled } = loadNodeView(source)
+  return loadStepMigration<A, R>(
+    name,
+    function* (nodes, ...args) {
+      yield
+      return migrate(nodes, ...args)
+    },
+    unchanged,
+  )
+}
+
+export function loadStepMigration<A extends unknown[], R extends { nodes: Nodes }>(
+  name: string,
+  migrate: (nodes: Nodes, ...args: A) => Generator<void, R>,
+  unchanged: (nodes: Nodes) => R,
+) {
+  function* steps(source: Nodes, ...args: A): Generator<void, R> {
+    const { view, filled } = yield* loadNodeViewSteps(source)
     let result: R
     try {
-      result = migrate(view, ...args)
+      result = yield* migrate(view, ...args)
     } catch (error) {
       reportFailure(name, error)
       return unchanged(source)
     }
     if (!filled.size) return result
-    return { ...result, nodes: restoreStoredShape(source, view, filled, result.nodes) } as R
+    return { ...result, nodes: yield* restoreStoredShape(source, view, filled, result.nodes) } as R
   }
+  return Object.assign((source: Nodes, ...args: A) => finishSteps(steps(source, ...args)), {
+    steps,
+  })
 }
 
 /** {@link loadMigration} for a migration that returns the node map itself. */

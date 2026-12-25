@@ -1,6 +1,7 @@
-import { queryNodes } from '../runtime/node-queries'
+import { queryNodes, queryWalls } from '../runtime/node-queries'
 import { nodeRecordVersion } from '../runtime/record-edits'
 import type { AnyNode, DoorNode, SlabNode, WallNode, WindowNode } from '../schema'
+import { hasNativeTrait } from '../schema/element-base-kinds'
 import { getLevelElevations, getWallTopOver } from '../services/storey'
 import {
   computeWallSlabSupport,
@@ -9,7 +10,7 @@ import {
 } from '../systems/slab/slab-support'
 import { getCachedLevelMiters } from '../systems/wall/level-miter-cache'
 import { getWallCurveFrameAt, getWallCurveLength } from '../systems/wall/wall-curve'
-import { calculateLevelMiters, getWallPlanFootprint } from '../systems/wall/wall-footprint'
+import { calculateWallMiters, getWallPlanFootprint } from '../systems/wall/wall-footprint'
 import { getWallBodyCenterOffset } from '../systems/wall/wall-frame'
 import type { WallMiterData } from '../systems/wall/wall-mitering'
 import { getDoorOpeningSize } from './door-opening'
@@ -30,6 +31,13 @@ const childrenCache = new WeakMap<
   Readonly<Record<string, AnyNode>>,
   { version: number | undefined; map: Map<string, { walls: WallNode[]; slabs: SlabNode[] }> }
 >()
+
+function isSupportWall(n: AnyNode): n is WallNode {
+  return hasNativeTrait(n, 'joins') && Array.isArray(n.start)
+}
+function isSupportSlab(n: AnyNode): n is SlabNode {
+  return hasNativeTrait(n, 'polygon') && Array.isArray(n.polygon)
+}
 
 export function wallSupportForNodes(
   wall: WallNode,
@@ -56,8 +64,8 @@ export function wallSupportForNodes(
       (a, b) => a.id.localeCompare(b.id),
     )
     level = {
-      walls: children.filter((n): n is WallNode => n.type === 'wall'),
-      slabs: children.filter((n): n is SlabNode => n.type === 'slab'),
+      walls: children.filter(isSupportWall),
+      slabs: children.filter(isSupportSlab),
     }
     levels.set(wall.parentId!, level)
   }
@@ -325,10 +333,10 @@ function buildWallBounds(walls: WallNode[]): BoundedWall[] {
     const ez = w.end[1]
     bounds[i] = {
       wall: w,
-      minX: (sx < ex ? sx : ex) - pad,
-      maxX: (sx < ex ? ex : sx) + pad,
-      minZ: (sz < ez ? sz : ez) - pad,
-      maxZ: (sz < ez ? ez : sz) + pad,
+      minX: Math.min(sx, ex) - pad,
+      maxX: Math.max(sx, ex) + pad,
+      minZ: Math.min(sz, ez) - pad,
+      maxZ: Math.max(sz, ez) + pad,
     }
   }
   return bounds
@@ -350,7 +358,7 @@ export function getOpeningWallCut(
   const levelId = wall.parentId!
   let plan = recordEntry.levels.get(levelId)
   if (!plan) {
-    const walls = queryNodes(nodes, { type: 'wall', parentId: levelId }) as WallNode[]
+    const walls = queryWalls(nodes, levelId).filter(isSupportWall)
     const wallById = new Map<string, WallNode>()
     for (let i = 0; i < walls.length; i++) {
       const w = walls[i]!
@@ -375,7 +383,7 @@ export function getOpeningWallCut(
       const wallsWithHost = plan.wallById.has(wall.id)
         ? plan.walls.map((w) => (w.id === wall.id ? wall : w))
         : [...plan.walls, wall]
-      activeMiters = calculateLevelMiters(wallsWithHost)
+      activeMiters = calculateWallMiters(wallsWithHost)
     }
   }
 
@@ -403,7 +411,9 @@ export function getOpeningWallCut(
   let covered = false
   if (apertureArea > 0) {
     if (plan.slabEntries === null) {
-      const slabs = queryNodes(nodes, { type: 'slab', parentId: levelId }) as SlabNode[]
+      const slabs = queryNodes(nodes, { type: 'slab', parentId: levelId })
+        .filter((node) => hasNativeTrait(node, 'polygon'))
+        .filter(isSupportSlab)
       const entries: BoundedSlab[] = []
       for (let i = 0; i < slabs.length; i++) {
         const n = slabs[i]!

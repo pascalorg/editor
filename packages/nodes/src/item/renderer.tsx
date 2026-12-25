@@ -328,6 +328,8 @@ const useItemGltf = (url: string): LoadedItemGltf => {
   ) as LoadedItemGltf
   useEffect(() => {
     const release = retainItemModel(url)
+    // Held from here on by this renderer.
+    handedOver.get(url)?.()
     return () => release(gltf)
   }, [gltf, url])
   return useMemo(() => {
@@ -1010,6 +1012,22 @@ function retainItemModel(url: string): (source?: GLTF) => void {
   }
 }
 
+/** Models the compiler could not use, kept loaded until the renderer that draws them has mounted. */
+const handedOver = new Map<string, () => void>()
+/** Only for a renderer that never comes, as when the item was deleted meanwhile. */
+const HAND_OVER_MS = 30_000
+
+function handOver(url: string, release: () => void): void {
+  handedOver.get(url)?.()
+  const done = () => {
+    clearTimeout(timer)
+    if (handedOver.get(url) === done) handedOver.delete(url)
+    release()
+  }
+  const timer = setTimeout(done, HAND_OVER_MS)
+  handedOver.set(url, done)
+}
+
 // R3F's loader is a Suspense cache read (no React dispatcher). Await the same
 // thrown promise outside React so fallback and compiler loads share one source.
 async function readItemModel(url: string, renderer: unknown): Promise<GLTF> {
@@ -1045,8 +1063,9 @@ export async function loadCompiledItem(
     release()
     throw error
   }
+  // Let go at once, it was loaded a second time for the renderer, with every retry of a failing one.
   const reject = () => {
-    release(gltf)
+    handOver(url, () => release(gltf))
     return null
   }
   try {
@@ -1079,7 +1098,6 @@ export async function loadCompiledItem(
     if (unsupported) return reject()
     stampItemTextureReferences(gltf as LoadedItemGltf, url)
     const root = new ThreeGroup()
-    root.scale.fromArray(node.scale)
     const asset = new ThreeGroup()
     asset.position.fromArray(node.asset.offset ?? [0, 0, 0])
     asset.rotation.fromArray([...(node.asset.rotation ?? [0, 0, 0]), 'XYZ'])

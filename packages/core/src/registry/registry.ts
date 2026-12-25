@@ -1,6 +1,13 @@
-import { type ZodObject, z } from 'zod'
+import { z } from 'zod'
 import type { AnyNode } from '../schema'
-import { FREE_ELEMENT_CLASSES } from '../schema/element-classes'
+import type { NodeSchema } from '../schema/construction'
+import {
+  ELEMENT_BASE_KINDS,
+  elementBaseKind,
+  isNativeConstruction,
+} from '../schema/element-base-kinds'
+import { FREE_ELEMENT_CLASSES, isGeneralElement } from '../schema/element-classes'
+import { registerEditRule } from './edit-rules'
 import { normalizeHandleList } from './normalize-handles'
 import type {
   AnyNodeDefinition,
@@ -80,7 +87,10 @@ function isDevMode(): boolean {
 
 const freeClasses: ReadonlySet<string> = new Set(FREE_ELEMENT_CLASSES)
 
-function assertValidDefinition(def: AnyNodeDefinition): void {
+export function assertValidDefinition(def: AnyNodeDefinition, kinds = ELEMENT_BASE_KINDS): void {
+  const entry = elementBaseKind(def.kind, kinds)
+  if (Boolean(entry) !== (def.elementBase === true) || (entry && def.schemaVersion < entry.version))
+    throw new Error(`[registry] elementBase mismatch: ${def.kind}`)
   if (freeClasses.has(def.kind)) {
     throw new Error(`[registry] reserved element class: "${def.kind}"`)
   }
@@ -101,12 +111,32 @@ function duplicateKindError(kind: string): Error {
 class NodeRegistryImpl implements NodeRegistry {
   private readonly defs = new Map<string, RegisteredNodeDefinition>()
 
+  private readonly recipeViews = new WeakMap<AnyNodeDefinition, RegisteredNodeDefinition>()
   private readonly classViews = new Map<string, RegisteredNodeDefinition>()
 
   private classKinds: ReadonlySet<string> = new Set()
 
   has(kind: string): boolean {
     return this.get(kind) !== undefined
+  }
+
+  /** Kind lookups describe creation. An existing occurrence selects its construction first. */
+  forNode(node: { type: string }): RegisteredNodeDefinition | undefined {
+    const definition = this.get(
+      elementBaseKind(node.type) && isGeneralElement(node) ? 'element' : node.type,
+    )
+    if (!definition?.nativeRecipes || !isNativeConstruction(node)) return definition
+    const recipe = definition.nativeRecipes[node.shapeSource.recipeId]
+    if (!recipe || !Object.hasOwn(definition.nativeRecipes, node.shapeSource.recipeId))
+      return definition
+    let view = this.recipeViews.get(recipe)
+    if (!view) {
+      view = recipe.handles
+        ? { ...recipe, handles: normalizeHandleList(recipe.handles) }
+        : (recipe as RegisteredNodeDefinition)
+      this.recipeViews.set(recipe, view)
+    }
+    return view
   }
 
   get(kind: string): RegisteredNodeDefinition | undefined {
@@ -140,7 +170,7 @@ class NodeRegistryImpl implements NodeRegistry {
     }
   }
 
-  schemas(): ZodObject<any>[] {
+  schemas(): NodeSchema[] {
     return Array.from(this.defs.values()).flatMap((d) =>
       d.classKinds ? [d.schema, d.classKinds.schema] : [d.schema],
     )
@@ -242,6 +272,7 @@ class NodeRegistryImpl implements NodeRegistry {
 const registryImpl = new NodeRegistryImpl()
 
 export const nodeRegistry: NodeRegistry & {
+  forNode: NodeRegistryImpl['forNode']
   _register: (def: AnyNodeDefinition) => void
   _reset: () => void
   _snapshot: () => () => void
@@ -305,12 +336,19 @@ export function getSelectableKinds(): string[] {
   return result
 }
 
+/** A kind string describes creation; a node resolves the definition its own recipe selects. */
+function definitionOf(kindOrNode: string | { type: string }): RegisteredNodeDefinition | undefined {
+  return typeof kindOrNode === 'string'
+    ? nodeRegistry.get(kindOrNode)
+    : nodeRegistry.forNode(kindOrNode)
+}
+
 /**
  * Returns true when the kind is declared selectable in the registry. Use
- * in expression chains like `if (node.type === 'wall' || isRegistrySelectable(node.type))`.
+ * in expression chains like `if (node.type === 'wall' || isRegistrySelectable(node))`.
  */
-export function isRegistrySelectable(kind: string): boolean {
-  return Boolean(nodeRegistry.get(kind)?.capabilities.selectable)
+export function isRegistrySelectable(kind: string | { type: string }): boolean {
+  return Boolean(definitionOf(kind)?.capabilities.selectable)
 }
 
 /** Whether `node` takes part in floor-placement collision (`FloorPlacedConfig.collides`). */
@@ -327,8 +365,8 @@ export function floorPlacedCollides(
  * kind. Selection highlighting is enabled by default, including for legacy or
  * unregistered kinds; definitions may explicitly opt out.
  */
-export function isSelectionHighlightEnabled(kind: string): boolean {
-  return nodeRegistry.get(kind)?.capabilities.selectionHighlight !== false
+export function isSelectionHighlightEnabled(kind: string | { type: string }): boolean {
+  return definitionOf(kind)?.capabilities.selectionHighlight !== false
 }
 
 /**
@@ -353,8 +391,8 @@ export function kindsWithFloorplanScope(scope: FloorplanScope): string[] {
  * `/viewer` consult this instead of hardcoding kind names — see "Bake policy" in
  * wiki/architecture/node-definitions.md.
  */
-export function bakePolicyOf(kind: string): BakePolicy {
-  return nodeRegistry.get(kind)?.bake ?? 'static'
+export function bakePolicyOf(kind: string | { type: string }): BakePolicy {
+  return definitionOf(kind)?.bake ?? 'static'
 }
 
 /** Registered kinds whose {@link BakePolicy} matches `policy`. `'static'` is the
@@ -374,8 +412,8 @@ export function kindsWithBakePolicy(policy: BakePolicy): string[] {
  * the floating action menu can engage. Replaces the kind-name ternary
  * chain in `floating-action-menu.tsx`.
  */
-export function isRegistryMovable(kind: string): boolean {
-  const def = nodeRegistry.get(kind)
+export function isRegistryMovable(kind: string | { type: string }): boolean {
+  const def = definitionOf(kind)
   if (!def) return false
   if (def.capabilities.movable !== undefined) return true
   if (def.floorplanMoveTarget !== undefined) return true
@@ -388,7 +426,7 @@ export function isRegistryMovable(kind: string): boolean {
  * `duplicable: false` and its `duplicable.allow` (if any) accepts it.
  */
 export function isNodeDuplicable(node: AnyNode): boolean {
-  const duplicable = nodeRegistry.get(node.type)?.capabilities.duplicable
+  const duplicable = nodeRegistry.forNode(node)?.capabilities.duplicable
   if (duplicable === false) return false
   return typeof duplicable === 'object' && duplicable.allow ? duplicable.allow({ node }) : true
 }
@@ -401,8 +439,8 @@ export function isNodeDuplicable(node: AnyNode): boolean {
  * and the move-cross grip. Kept beside `isRegistryMovable` so the 2D and 3D
  * movability predicates can't drift apart.
  */
-export function hasRegistry3DMoveTool(kind: string): boolean {
-  const def = nodeRegistry.get(kind)
+export function hasRegistry3DMoveTool(kind: string | { type: string }): boolean {
+  const def = definitionOf(kind)
   if (!def) return false
   return def.capabilities.movable !== undefined || def.affordanceTools?.move !== undefined
 }
@@ -431,8 +469,10 @@ export function isPresettableKind(kind: string): boolean {
  * (its front) instead of +Z. One reader (the editor-side `<FacingPoseIndicator>`
  * publishers) so placement and move stay consistent.
  */
-export function resolveFacingIndicator(kind: string): { reversed: boolean } | null {
-  const facing = nodeRegistry.get(kind)?.facingIndicator
+export function resolveFacingIndicator(
+  kind: string | { type: string },
+): { reversed: boolean } | null {
+  const facing = definitionOf(kind)?.facingIndicator
   if (!facing) return null
   return { reversed: facing === true ? false : (facing.reversed ?? false) }
 }
@@ -494,6 +534,7 @@ export async function loadPlugin(plugin: Plugin): Promise<void> {
     }
   }
 
+  for (const rule of plugin.editRules ?? []) registerEditRule(rule)
   registryImpl._commit(nodes)
   for (const def of nodes) pluginIdsByKind.set(def.kind, plugin.id)
   for (const extension of extensions) {

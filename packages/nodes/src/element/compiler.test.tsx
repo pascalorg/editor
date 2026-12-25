@@ -1,6 +1,7 @@
 import { expect, jest, spyOn, test } from 'bun:test'
 import {
   BuildingNode,
+  ClassElementNode,
   ElementNode,
   ElementTypeNode,
   emitter,
@@ -619,10 +620,10 @@ test.each(['placement', 'part'] as const)(
         localRotation: [0, 0, 0],
       })),
     })
-    const node = ElementNode.parse({
+    const node = (scope === 'part' ? ClassElementNode : ElementNode).parse({
       id: 'element_paint',
       containedIn: null,
-      bimClass: 'building-element-proxy',
+      ...(scope === 'part' ? { type: 'assembly' } : { bimClass: 'building-element-proxy' }),
       shapeSource: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
       typeId: scope === 'part' ? type.id : undefined,
       placements: {

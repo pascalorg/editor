@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
 import { z } from 'zod'
 import { nodeRegistry, registerNode } from '../registry/registry'
 import type { AnyNodeDefinition, DragAction, Relations, SceneApi } from '../registry/types'
+import { elementBaseKind } from '../schema/element-base-kinds'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import { createDragSession } from './drag-session'
 
@@ -61,7 +62,8 @@ function makeSpyScene(initial: Record<string, AnyNode> = {}): SceneApi & {
 function makeDef(kind: string, relations?: Relations): AnyNodeDefinition {
   return {
     kind,
-    schemaVersion: 1,
+    elementBase: !!elementBaseKind(kind),
+    schemaVersion: elementBaseKind(kind)?.version ?? 1,
     schema: z.object({ type: z.literal(kind) }) as any,
     category: 'utility',
     defaults: () => ({}) as any,

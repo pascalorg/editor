@@ -2,19 +2,19 @@ import {
   type AngleHandle,
   type AnyNode,
   createSceneApi,
-  DEFAULT_ANGLE_STEP,
   type CanonicalHandleDescriptor as HandleDescriptor,
   hasRegistry3DMoveTool,
   isMovable,
   nodeRegistry,
   resolveSelectionProxyId,
   type SceneApi,
+  TUNING,
   useScene,
 } from '@pascal-app/core'
 import { ownsRotationKey } from './node-rotation'
 
 function resolveHandles(node: AnyNode): HandleDescriptor<AnyNode>[] {
-  const handles = nodeRegistry.get(node.type)?.handles
+  const handles = nodeRegistry.forNode(node)?.handles
   if (!handles) return []
   return (
     typeof handles === 'function' ? handles(node as never) : handles
@@ -40,7 +40,7 @@ export function canDirectRotateNode(node: AnyNode): boolean {
   return (
     !ownsRotationKey(node) &&
     (getDirectRotateHandle(node) !== null ||
-      nodeRegistry.get(node.type)?.capabilities?.rotatable !== undefined)
+      nodeRegistry.forNode(node)?.capabilities?.rotatable !== undefined)
   )
 }
 
@@ -52,6 +52,8 @@ const BESPOKE_SELECTION_MOVE_KINDS = new Set([
 ])
 
 export const EDITOR_HANDLE_HIT_AREA_USER_DATA_KEY = 'editorHandleHitArea'
+/** On the hit area of a point: a ball about its middle, which is taken before any arrow. */
+export const EDITOR_POINT_HIT_AREA_USER_DATA_KEY = 'editorPointHitArea'
 
 export function pointerEventHitsEditorHandle(event: unknown): boolean {
   if (!event || typeof event !== 'object') return false
@@ -80,12 +82,12 @@ export function canDirectMoveNode(node: AnyNode): boolean {
   // 3D direct move (Ctrl/Meta-drag, the move-cross grip) needs a move tool that
   // mounts in 3D — distinct from `isRegistryMovable`, which also accepts
   // floorplan-only movers (zone) for the 2D plan.
-  if (!hasRegistry3DMoveTool(node.type)) return false
+  if (!hasRegistry3DMoveTool(node)) return false
   // Bespoke movers (`affordanceTools.move`) own their constraints and often
   // deliberately omit `capabilities.movable` — only gate registry-movable
   // kinds on `isMovable`, so a per-node `movable.override` (e.g. a cabinet
   // run locked behind its selection proxy) can opt out of direct move.
-  if (nodeRegistry.get(node.type)?.affordanceTools?.move) return true
+  if (nodeRegistry.forNode(node)?.affordanceTools?.move) return true
   return isMovable(node)
 }
 
@@ -107,12 +109,27 @@ export function shouldStartDirectMoveDrag({
   return allowPlainDrag && selectedIds.length < 2
 }
 
+/**
+ * The node a part follows: a piece its whole puts in place (a flight of a stair) has no move or
+ * turn of its own, so both go to the whole.
+ */
+function placedWhole(
+  node: AnyNode,
+  nodes: Readonly<Record<string, AnyNode | undefined>>,
+): AnyNode | null {
+  const definition = nodeRegistry.forNode(node)
+  if (!definition?.parametrics?.partOfParent || hasRegistry3DMoveTool(node)) return null
+  return (node.parentId && nodes[node.parentId]) || null
+}
+
 export function resolveDirectManipulationNode(
   node: AnyNode,
   nodes: Readonly<Record<string, AnyNode | undefined>>,
 ): AnyNode {
   const target = nodes[resolveSelectionProxyId(node, nodes)] ?? node
-  const parentFrame = nodeRegistry.get(target.type)?.capabilities?.movable?.parentFrame
+  const whole = placedWhole(target, nodes)
+  if (whole) return whole
+  const parentFrame = nodeRegistry.forNode(target)?.capabilities?.movable?.parentFrame
   if (parentFrame?.independent) return target
   const parent = parentFrame?.resolveParent(target, nodes as Readonly<Record<string, AnyNode>>)
   return parent && canDirectRotateNode(parent) ? parent : target
@@ -122,14 +139,16 @@ export function resolveMoveActionNode(
   node: AnyNode,
   nodes: Readonly<Record<string, AnyNode | undefined>>,
 ): AnyNode {
-  const parentFrame = nodeRegistry.get(node.type)?.capabilities?.movable?.parentFrame
+  const whole = placedWhole(node, nodes)
+  if (whole) return whole
+  const parentFrame = nodeRegistry.forNode(node)?.capabilities?.movable?.parentFrame
   if (parentFrame?.independent) return node
   const parent = parentFrame?.resolveParent(node, nodes as Readonly<Record<string, AnyNode>>)
   return parent && (parent.type === node.type || canDirectRotateNode(parent)) ? parent : node
 }
 
 export function snapDirectRotationDelta(delta: number, free: boolean): number {
-  return free ? delta : Math.round(delta / DEFAULT_ANGLE_STEP) * DEFAULT_ANGLE_STEP
+  return free ? delta : Math.round(delta / TUNING.turn.step) * TUNING.turn.step
 }
 
 export function resolveDirectRotationDragDelta(

@@ -12,7 +12,7 @@ function port(position: Point, direction: Point): ScenePort {
     nodeId: 'pipe-segment_test' as ScenePort['nodeId'],
     position,
     direction,
-    diameter: 2,
+    diameter: 2 * 0.0254,
     system: 'waste',
   }
 }
@@ -25,7 +25,7 @@ function drain(path: Point[], system: 'waste' | 'vent' = 'waste'): PipeSegmentNo
     metadata: {},
     name: 'Drain',
     path,
-    diameter: 3,
+    diameter: 3 * 0.0254,
     pipeMaterial: 'pvc',
     system,
   })
@@ -41,7 +41,7 @@ function dot(a: readonly number[], b: readonly number[]): number {
 
 describe('planPipeElbowAtPort', () => {
   test('90° bend mates both collars through the fitting port math', () => {
-    const plan = planPipeElbowAtPort(port([3, -0.05, 0], [1, 0, 0]), [0, 0, 1], 2)
+    const plan = planPipeElbowAtPort(port([3, -0.05, 0], [1, 0, 0]), [0, 0, 1], 2 * 0.0254)
     expect(plan).not.toBeNull()
     const ports = getPipeFittingPorts(plan!.fitting)
     const inlet = ports.find((p) => p.id === 'inlet')!
@@ -55,7 +55,7 @@ describe('planPipeElbowAtPort', () => {
   })
 
   test('straight continuation → no fitting', () => {
-    expect(planPipeElbowAtPort(port([3, 0, 0], [1, 0, 0]), [1, 0, 0], 2)).toBeNull()
+    expect(planPipeElbowAtPort(port([3, 0, 0], [1, 0, 0]), [1, 0, 0], 2 * 0.0254)).toBeNull()
   })
 })
 
@@ -69,7 +69,7 @@ describe('planPipeBranchTap', () => {
       [0, 0, 0],
       [6, -0.125, 0],
     ])
-    const plan = planPipeBranchTap(run, hit(run, 0, [3, -0.0625, 0]), [0, 0, 1], 2)
+    const plan = planPipeBranchTap(run, hit(run, 0, [3, -0.0625, 0]), [0, 0, 1], 2 * 0.0254)
     expect(plan).not.toBeNull()
     // DWV side taps mint a SQUARE sanitary tee (see planPipeBranchTap /
     // PipeFittingNode schema): the branch enters perpendicular to the run
@@ -97,7 +97,7 @@ describe('planPipeBranchTap', () => {
       [0, 0, 0],
       [0, 3, 0],
     ])
-    const plan = planPipeBranchTap(stack, hit(stack, 0, [0, 1.5, 0]), [1, 0, 0], 2)
+    const plan = planPipeBranchTap(stack, hit(stack, 0, [0, 1.5, 0]), [1, 0, 0], 2 * 0.0254)
     expect(plan).not.toBeNull()
     expect(plan!.fitting.fittingType).toBe('sanitary-tee')
     const branch = getPipeFittingPorts(plan!.fitting).find((p) => p.id === 'branch')!
@@ -110,7 +110,7 @@ describe('planPipeBranchTap', () => {
       [0, 0, 0],
       [6, 0, 0],
     ])
-    expect(planPipeBranchTap(run, hit(run, 0, [0.05, 0, 0]), [0, 0, 1], 2)).toBeNull()
+    expect(planPipeBranchTap(run, hit(run, 0, [0.05, 0, 0]), [0, 0, 1], 2 * 0.0254)).toBeNull()
   })
 
   test('branch parallel to the run → null', () => {
@@ -118,6 +118,6 @@ describe('planPipeBranchTap', () => {
       [0, 0, 0],
       [6, 0, 0],
     ])
-    expect(planPipeBranchTap(run, hit(run, 0, [3, 0, 0]), [1, 0, 0], 2)).toBeNull()
+    expect(planPipeBranchTap(run, hit(run, 0, [3, 0, 0]), [1, 0, 0], 2 * 0.0254)).toBeNull()
   })
 })

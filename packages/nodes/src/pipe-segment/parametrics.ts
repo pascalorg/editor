@@ -1,6 +1,7 @@
 import type { ParametricDescriptor } from '@pascal-app/core'
 import { findAutomaticRunEndCapIds } from '../shared/automatic-run-end-cap'
 import { fittingDeletionPlansForRun } from '../shared/fitting-deletion-cleanup'
+import { PIPE_MATERIAL_LABELS, PIPE_MATERIALS } from '../shared/pipe-materials'
 import type { PipeSegmentNode } from './schema'
 
 export const pipeSegmentParametrics: ParametricDescriptor<PipeSegmentNode> = {
@@ -79,7 +80,8 @@ export const pipeSegmentParametrics: ParametricDescriptor<PipeSegmentNode> = {
         {
           key: 'pipeMaterial',
           kind: 'enum',
-          options: ['pvc', 'abs', 'cast-iron'],
+          options: PIPE_MATERIALS,
+          optionLabels: PIPE_MATERIAL_LABELS,
         },
       ],
     },

@@ -1,5 +1,11 @@
 import { boundaries, diffStructure, roomFace } from '../commands/structure/shared'
 import type { AnyNode, AnyNodeId, SlabNode, ZoneNode } from '../schema'
+import {
+  isNativeDoor,
+  isNativeSlab,
+  isNativeWall,
+  isNativeWindow,
+} from '../schema/element-base-kinds'
 import { resolveCeilingHeight } from '../services/level-height'
 import { getLevelElevations, getWallTop } from '../services/storey'
 import { MIN_WALL_HEIGHT } from '../systems/wall/wall-top'
@@ -26,14 +32,27 @@ export function ownFloorIntentChanges(
       { code: 'room-floor-footprint', nodeIds: [id], message: `Level the floors first. ${detail}` },
     ],
   })
-  for (const update of updates) {
+  for (let update of updates) {
     const zone = nodes[update.id]
+    if (zone?.type !== 'zone') {
+      result.push(update)
+      continue
+    }
+    // Restoring an automatic floor or ceiling clears the stored opt-out.
+    const intent = update.data as { hasFloor?: boolean; hasCeiling?: boolean }
+    if (intent.hasCeiling === true || intent.hasFloor === true) {
+      update = {
+        ...update,
+        data: {
+          ...update.data,
+          ...(intent.hasCeiling === true && { hasCeiling: undefined }),
+          ...(intent.hasFloor === true && { hasFloor: undefined }),
+        },
+      }
+      changed = true
+    }
     const data = update.data as Partial<ZoneNode>
-    if (
-      zone?.type !== 'zone' ||
-      !Object.hasOwn(data, 'floor') ||
-      (!zone.floor?.footprint && !data.floor?.footprint)
-    ) {
+    if (!Object.hasOwn(data, 'floor') || (!zone.floor?.footprint && !data.floor?.footprint)) {
       result.push(update)
       continue
     }
@@ -80,7 +99,7 @@ export function ownFloorIntentChanges(
     )
     const base = Object.values(nodes).find(
       (node): node is SlabNode =>
-        node.type === 'slab' && node.plateRole === 'base' && !!node.zoneIds?.includes(zone.id),
+        isNativeSlab(node) && node.plateRole === 'base' && !!node.zoneIds?.includes(zone.id),
     )
     if (!base) return refuse(zone.id, 'This room has no single base plate to convert.')
     const top = roundFloorElevation(zone.floor?.elevation ?? getRoomBaseElevation(nodes, zone.id))
@@ -105,7 +124,7 @@ export function ownFloorIntentChanges(
       const target = Object.values(nodes)
         .filter(
           (node): node is SlabNode =>
-            node.type === 'slab' &&
+            isNativeSlab(node) &&
             node.plateRole === 'base' &&
             node.id !== base.id &&
             !!node.zoneIds?.some((id) =>
@@ -140,7 +159,7 @@ export function ownFloorIntentChanges(
   const wallUpdates: Update[] = []
   for (const old of Object.values(nodes)) {
     const current = next[old.id]
-    if (old.type !== 'wall' || current?.type !== 'wall' || !old.parentId) continue
+    if (!isNativeWall(old) || !isNativeWall(current) || !old.parentId) continue
     const oldTop = getWallTop(
       old,
       old.parentId,
@@ -194,13 +213,13 @@ export function ownFloorIntentChanges(
   for (const old of Object.values(nodes)) {
     const current = next[old.id]
     if (
-      (old.type !== 'door' && old.type !== 'window') ||
-      (current?.type !== 'door' && current?.type !== 'window')
+      (!isNativeDoor(old) && !isNativeWindow(old)) ||
+      (!isNativeDoor(current) && !isNativeWindow(current))
     )
       continue
     const oldWall = nodes[old.parentId!],
       newWall = next[current.parentId!]
-    if (oldWall?.type !== 'wall' || newWall?.type !== 'wall') continue
+    if (!isNativeWall(oldWall) || !isNativeWall(newWall)) continue
     const delta =
       getOpeningFloorDatum(oldWall, old, nodes) +
       old.position[1] -
@@ -224,13 +243,13 @@ export function ownFloorIntentChanges(
   for (const old of Object.values(nodes)) {
     const current = next[old.id]
     if (
-      (old.type !== 'door' && old.type !== 'window') ||
-      (current?.type !== 'door' && current?.type !== 'window')
+      (!isNativeDoor(old) && !isNativeWindow(old)) ||
+      (!isNativeDoor(current) && !isNativeWindow(current))
     )
       continue
     const oldWall = nodes[old.parentId!],
       newWall = next[current.parentId!]
-    if (oldWall?.type !== 'wall' || newWall?.type !== 'wall') continue
+    if (!isNativeWall(oldWall) || !isNativeWall(newWall)) continue
     if (
       Math.abs(
         getOpeningFloorDatum(oldWall, old, nodes) +

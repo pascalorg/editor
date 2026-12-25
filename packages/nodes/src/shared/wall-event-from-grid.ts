@@ -3,6 +3,7 @@ import {
   type AnyNodeId,
   type GridEvent,
   isCurvedWall,
+  isNativeWall,
   type WallEvent,
 } from '@pascal-app/core'
 import { Matrix3, type Object3D, Vector3 } from 'three'
@@ -17,7 +18,7 @@ export function wallEventFromGrid(
   if (event.surfaceHit?.kind !== 'wall' || !event.surfaceNormal) return null
   const wall = nodes[event.surfaceHit.hostId]
   if (
-    wall?.type !== 'wall' ||
+    !isNativeWall(wall) ||
     wall.visible === false ||
     wall.metadata.isTransient ||
     wall.parentId !== activeLevelId ||

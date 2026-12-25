@@ -3,26 +3,30 @@
 import {
   type AnyNode,
   type AnyNodeId,
-  createElementTransformResolver,
+  findLevelAncestorId,
   getEffectiveNode,
   isElementNode,
+  nodeRegistry,
   sceneRegistry,
+  useLiveNodeOverrides,
+  useLiveTransforms,
   useRegistry,
   useRegistryVersion,
   useScene,
   verticalLevelIndexes,
 } from '@pascal-app/core'
-import { createPortal, useFrame } from '@react-three/fiber'
-import { type ReactNode, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
-import { Box3, type Group, Matrix4 } from 'three'
+import { createPortal } from '@react-three/fiber'
+import { type ReactNode, useContext, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
+import { Box3, type Group } from 'three'
+import { worldBounds } from '../../engine/compiler/stand-in'
 import { useNodeEvents } from '../../hooks/use-node-events'
 import { hostedSliceStorey } from '../../lib/compiled-level-slices'
-import { applyElementGroupTransform } from '../../lib/element-group-transform'
+import { applyElementGroupTransform, documentMatrix } from '../../lib/element-group-transform'
 import { sceneMaskIgnoring } from '../../lib/scene-visibility'
 import { applyShadowOnly, clearShadowOnly } from '../../lib/shadow-only'
 import useViewer from '../../store/use-viewer'
 import { rendersCompiled } from '../viewer/compiler-bridge'
-import { useViewerEngine } from '../viewer/viewer-island'
+import { DocumentSupportContext, useViewerEngine } from '../viewer/viewer-island'
 import { NodeRenderer } from './node-renderer'
 
 const subscribeNone = () => () => {}
@@ -31,84 +35,124 @@ const subscribeScene = (notify: () => void) => useScene.document.subscribe(notif
 
 function useCompiledFrame(nodeId: AnyNodeId, childId?: AnyNodeId, detached = false) {
   const group = useRef<Group>(null!)
+  const support = useContext(DocumentSupportContext)
   const engine = useViewerEngine()
-  const update = () => {
-    if (group.current) {
-      if (detached && childId) {
-        const document = useScene.document
-        const node = document.get(nodeId)
-        const childNode = document.get(childId)
-        if (!node || !childNode) {
-          group.current.visible = false
+  useLayoutEffect(() => {
+    const update = () => {
+      if (group.current) {
+        if (detached && childId) {
+          const document = useScene.document
+          const node = document.get(nodeId)
+          const childNode = document.get(childId)
+          if (!node || !childNode) {
+            group.current.visible = false
+            return
+          }
+          const world = documentMatrix(nodeId, true, false, true, support)
+          group.current.matrixAutoUpdate = false
+          group.current.matrix.copy(world)
+          group.current.updateWorldMatrix(true, true)
+          const bounds = new Box3()
+          const child = sceneRegistry.nodes.get(childId)
+          if (child) worldBounds(child, bounds)
+          const centre = bounds.isEmpty() ? world.elements[13]! : (bounds.min.y + bounds.max.y) / 2
+          const storeyId =
+            hostedSliceStorey(
+              childNode,
+              document.retainedView().nodes,
+              useViewer.getState(),
+              centre,
+            ) ??
+            (isElementNode(node)
+              ? node.containedIn
+              : findLevelAncestorId(node.id, document.retainedView().nodes))
+          const source = storeyId ? sceneRegistry.nodes.get(storeyId) : undefined
+          if (source) {
+            const base = documentMatrix(storeyId as AnyNodeId)
+            source.updateWorldMatrix(true, false)
+            group.current.matrix.premultiply(source.matrixWorld.clone().multiply(base.invert()))
+            let visible = true
+            for (let ancestor: typeof source | null = source; ancestor; ancestor = ancestor.parent)
+              if (!ancestor.visible) visible = false
+            group.current.visible = visible && getEffectiveNode(node).visible !== false
+            if (sceneMaskIgnoring(source, ['isolated', 'xray']) & 1) clearShadowOnly(group.current)
+            else applyShadowOnly(group.current)
+          }
+          group.current.matrixWorldNeedsUpdate = true
           return
         }
-        const world = new Matrix4().fromArray(
-          createElementTransformResolver(document).resolve({ nodeId }),
-        )
-        group.current.matrixAutoUpdate = false
-        group.current.matrix.copy(world)
-        group.current.updateWorldMatrix(true, true)
-        const bounds = new Box3()
-        const slots = engine?.compiler.identity.nodes.get(childId)
-        if (slots?.size) {
-          for (const key of slots) {
-            const primitive = engine!.compiler.identity.slots.get(key)!.primitive
-            const [x0, y0, z0, x1, y1, z1] = primitive.part.bounds
-            const partBounds = new Box3()
-            partBounds.min.set(x0, y0, z0)
-            partBounds.max.set(x1, y1, z1)
-            bounds.union(partBounds.applyMatrix4(primitive.matrix))
-          }
-        } else {
-          const child = sceneRegistry.nodes.get(childId)
-          if (child) bounds.setFromObject(child)
-        }
-        const centre = bounds.isEmpty() ? world.elements[13]! : (bounds.min.y + bounds.max.y) / 2
-        const storeyId =
-          hostedSliceStorey(
-            childNode,
-            document.retainedView().nodes,
-            useViewer.getState(),
-            centre,
-          ) ?? (isElementNode(node) ? node.containedIn : undefined)
-        const source = storeyId ? sceneRegistry.nodes.get(storeyId) : undefined
-        if (source) {
-          const synthetic = {
-            ...node,
-            id: '__child_frame__',
-            parentId: storeyId,
-            containedIn: storeyId,
-            hostedBy: undefined,
-            partOf: undefined,
-            position: [0, 0, 0],
-            rotation: [0, 0, 0],
-          } as AnyNode
-          const base = createElementTransformResolver({
-            get: (id) => (id === synthetic.id ? synthetic : document.get(id)),
-            query: () => document.query({}),
-            view: () => document.view(),
-          }).resolve({ nodeId: synthetic.id })
-          source.updateWorldMatrix(true, false)
-          group.current.matrix.premultiply(
-            source.matrixWorld.clone().multiply(new Matrix4().fromArray(base).invert()),
-          )
-          let visible = true
-          for (let ancestor: typeof source | null = source; ancestor; ancestor = ancestor.parent)
-            if (!ancestor.visible) visible = false
-          group.current.visible = visible && getEffectiveNode(node).visible !== false
-          if (sceneMaskIgnoring(source, ['isolated', 'xray']) & 1) clearShadowOnly(group.current)
-          else applyShadowOnly(group.current)
-        }
-        group.current.matrixWorldNeedsUpdate = true
-        return
+        applyElementGroupTransform(group.current, nodeId, support)
+        const node = useScene.document.get(nodeId)
+        group.current.visible = !!node && getEffectiveNode(node).visible !== false
       }
-      applyElementGroupTransform(group.current, nodeId)
-      const node = useScene.document.get(nodeId)
-      group.current.visible = !!node && getEffectiveNode(node).visible !== false
     }
-  }
-  useLayoutEffect(update)
-  useFrame(update, detached ? 6 : 0)
+    const watched = new Set<AnyNodeId>()
+    const watch = () => {
+      watched.clear()
+      for (const start of [nodeId, childId]) {
+        let id = start
+        while (id && !watched.has(id)) {
+          watched.add(id)
+          if (!detached) break
+          id = useScene.document.get(id)?.parentId as AnyNodeId | undefined
+        }
+      }
+      if (detached)
+        for (const level of verticalLevelIndexes(
+          useScene.document.retainedView().nodes,
+        ).members.get(nodeId)?.crossed ?? [])
+          watched.add(level as AnyNodeId)
+    }
+    watch()
+    update()
+    const stopDocument = useScene.document.subscribe(({ changedIds }) => {
+      for (const id of watched)
+        if (changedIds.has(id)) {
+          watch()
+          update()
+          break
+        }
+    })
+    const check = (next: ReadonlyMap<string, unknown>, before: ReadonlyMap<string, unknown>) => {
+      for (const id of watched)
+        if (next.get(id) !== before.get(id)) {
+          update()
+          break
+        }
+    }
+    const stopPose = useLiveTransforms.subscribe((next, before) =>
+      check(next.transforms, before.transforms),
+    )
+    const stopOverrides = useLiveNodeOverrides.subscribe((next, before) =>
+      check(next.overrides, before.overrides),
+    )
+    const stopFrames = engine?.compiler.onFrameChange(nodeId, update)
+    const stopChild = childId ? engine?.compiler.onFrameChange(childId, update) : undefined
+    const stopMount = detached
+      ? sceneRegistry.onMountChange((id) => {
+          if (watched.has(id as AnyNodeId)) update()
+        })
+      : undefined
+    const stopLevel = detached
+      ? useViewer.subscribe((next, before) => {
+          if (
+            next.levelMode !== before.levelMode ||
+            next.selection.levelId !== before.selection.levelId ||
+            next.hideLevelsAboveSelection !== before.hideLevelsAboveSelection
+          )
+            update()
+        })
+      : undefined
+    return () => {
+      stopDocument()
+      stopPose()
+      stopOverrides()
+      stopFrames?.()
+      stopChild?.()
+      stopMount?.()
+      stopLevel?.()
+    }
+  }, [nodeId, childId, detached, engine, support])
   return group
 }
 
@@ -132,7 +176,11 @@ export function CompiledChildFrame({
   )
   const detached = !!childId && !!engine && crossing
   const group = useCompiledFrame(nodeId, childId, detached)
-  const content = <group ref={group}>{children}</group>
+  const content = (
+    <group ref={group} userData={{ compiledParentId: nodeId }}>
+      {children}
+    </group>
+  )
   return detached ? createPortal(content, engine.compiledRoot) : content
 }
 
@@ -143,7 +191,11 @@ export function EmptyCompiledNode({ node }: { node: AnyNode }) {
   const handlers = useNodeEvents(node, node.type)
   return (
     <group ref={group} {...handlers}>
-      {'children' in node && node.children?.length ? <NodeChildren ids={node.children} /> : null}
+      {nodeRegistry.forNode(node)?.rendersChildren !== false &&
+      'children' in node &&
+      node.children?.length ? (
+        <NodeChildren ids={node.children} />
+      ) : null}
     </group>
   )
 }
@@ -161,7 +213,7 @@ export function NodeChildren({ ids }: { ids: readonly string[] }) {
     const node = useScene.document.get(id as AnyNodeId)
     if (engine && node && rendersCompiled(node, engine)) {
       const children =
-        'children' in node
+        nodeRegistry.forNode(node)?.rendersChildren !== false && 'children' in node
           ? (node.children ?? [])
               .map((childId) => {
                 const child = visit(childId)

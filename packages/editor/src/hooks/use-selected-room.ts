@@ -1,6 +1,13 @@
 'use client'
-
-import { type AnyNode, type AnyNodeId, nodeRegistry, useScene } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  isNativeSlab,
+  isNativeWall,
+  nodeRegistry,
+  useScene,
+  useSceneNodeSelector,
+} from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import type { SelectionModifierKeys } from '@pascal-app/viewer/ui'
 import {
@@ -26,7 +33,7 @@ export function getRoomSelectionIndex(levelId: string) {
     index = new RoomSelectionIndex(levelId)
     indexes.set(levelId, index)
   }
-  index.update(useScene.getState().nodes)
+  index.update(useScene.document.retainedView().nodes)
   return index
 }
 
@@ -35,7 +42,7 @@ function subscribeLevel(levelId: string | null, listener: () => void) {
   let subscription = subscriptions.get(levelId)
   if (!subscription) {
     const listeners = new Set<() => void>()
-    const dispose = useScene.subscribe((state, previous) => {
+    const dispose = useScene.subscribeChanges((state, previous) => {
       if (state.nodes === previous.nodes) return
       const rooms = getRoomSelectionIndex(levelId).update(state.nodes)
       const editor = useEditor.getState()
@@ -63,7 +70,10 @@ function subscribeLevel(levelId: string | null, listener: () => void) {
 export function useRoomRecords(levelId: string | null) {
   const subscribe = useCallback((notify: () => void) => subscribeLevel(levelId, notify), [levelId])
   const snapshot = useCallback(
-    () => (levelId ? getRoomSelectionIndex(levelId).update(useScene.getState().nodes) : EMPTY),
+    () =>
+      levelId
+        ? getRoomSelectionIndex(levelId).update(useScene.document.retainedView().nodes)
+        : EMPTY,
     [levelId],
   )
   return useSyncExternalStore(subscribe, snapshot, snapshot)
@@ -81,8 +91,8 @@ export function useSelectedRoom() {
  * for anything that is not a room.
  */
 export function useZoneRoom(zoneId: string | null): { record: RoomSelectionRecord | null } | null {
-  const levelId = useScene((state) => {
-    const zone = zoneId ? state.nodes[zoneId as AnyNodeId] : undefined
+  const levelId = useSceneNodeSelector((nodes) => {
+    const zone = zoneId ? nodes[zoneId as AnyNodeId] : undefined
     return zone?.type === 'zone' && zone.spaceRole === 'room' ? (zone.parentId ?? null) : null
   })
   const rooms = useRoomRecords(levelId)
@@ -104,7 +114,7 @@ export function resolveEditorRoomHit(
   point: readonly [number, number],
   view: '2d' | '3d',
 ) {
-  if (node && node.type !== 'wall' && node.type !== 'slab' && node.type !== 'ceiling') return null
+  if (node && !isNativeWall(node) && !isNativeSlab(node) && node.type !== 'ceiling') return null
   const index = getRoomSelectionIndex(levelId)
   hitPoint[0] = point[0]
   hitPoint[1] = point[1]
@@ -144,9 +154,8 @@ export function hoverRoomFromHit(
  * behind its walls.
  */
 export function resolvePlanRoomHit(nodeId: string | null, point: readonly [number, number]) {
-  const node = nodeId ? useScene.getState().nodes[nodeId as AnyNodeId] : null
-  if (node && getFloorplanNodeExtension(nodeRegistry.get(node.type))?.planHitSelectsNode)
-    return null
+  const node = nodeId ? useScene.document.retainedView().nodes[nodeId as AnyNodeId] : null
+  if (node && getFloorplanNodeExtension(nodeRegistry.forNode(node))?.planHitSelectsNode) return null
   const levelId = node?.parentId ?? useViewer.getState().selection.levelId
   return levelId ? resolveEditorRoomHit(node ?? null, levelId, point, '2d') : null
 }

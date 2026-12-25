@@ -11,6 +11,7 @@ import {
   pauseSpaceDetection,
   planNodeDeletion,
   planWallDeletion,
+  registerBuiltinEditRules,
   resumeSceneHistory,
   resumeSpaceDetection,
   structureChangeBatch,
@@ -72,6 +73,7 @@ export class SceneBridge {
   private readonly runtime: SceneRuntime
 
   constructor(options: { runtime?: SceneRuntime } = {}) {
+    registerBuiltinEditRules()
     this.runtime = options.runtime ?? liveSceneRuntime
   }
 
@@ -125,7 +127,9 @@ export class SceneBridge {
     this.agentSession.replace()
     // The store takes its own copy: a detached scene freezes what it holds.
     const owned = structuredClone(materialize({ nodes, rootNodeIds, extra }))
-    this.write(() => this.store.getState().setScene(owned.nodes, owned.rootNodeIds, owned.extra))
+    this.write(() =>
+      this.store.getState().setScene(owned.nodes, owned.rootNodeIds, owned.extra, 'inspect'),
+    )
   }
 
   /** Full snapshot for export, including collections and the material palette. */
@@ -376,7 +380,10 @@ export class SceneBridge {
   createNode(input: AnyNode, parentId?: AnyNodeId): AnyNodeId {
     // The store takes its own copy: a detached scene freezes what it holds.
     const copy = structuredClone(materialize(input))
-    const parsed = parseRegisteredNode(parentId ? { ...copy, parentId } : copy)
+    const parsed = parseRegisteredNode(
+      parentId ? { ...copy, parentId } : copy,
+      (id) => this.getNode(id as AnyNodeId) ?? undefined,
+    )
     if (!parsed.success) throw new Error(`invalid create node: ${parsed.error.message}`)
     const node = parsed.data
     this.write(() => {
@@ -473,7 +480,7 @@ export class SceneBridge {
     // Track synthesized state as we dry-run so later ops can reference
     // earlier-created ids and reflect earlier-deleted ids. Existence is read
     // id by id: enumerating the scene would read every node of a detached one.
-    const simCreated = new Set<string>()
+    const simCreated = new Map<string, AnyNode>()
     const simDeleted = new Set<AnyNodeId>()
     const simAvailable = (id: string) =>
       simCreated.has(id) ||
@@ -495,7 +502,10 @@ export class SceneBridge {
           )
         materialUpserts.set(parsed.data.id, parsed.data)
       } else if (p.op === 'create') {
-        const res = parseRegisteredNode(p.parentId ? { ...p.node, parentId: p.parentId } : p.node)
+        const res = parseRegisteredNode(
+          p.parentId ? { ...p.node, parentId: p.parentId } : p.node,
+          (id) => simCreated.get(id) ?? nodes[id as AnyNodeId],
+        )
         if (!res.success) {
           throw new Error(
             `invalid patch: patches[${i}] create node failed schema: ${res.error.message}`,
@@ -505,7 +515,7 @@ export class SceneBridge {
           throw new Error(`invalid patch: patches[${i}] create parentId "${p.parentId}" not found`)
         }
         parsedCreateNodes.set(i, res.data)
-        simCreated.add(res.data.id)
+        simCreated.set(res.data.id, res.data)
       } else if (p.op === 'update') {
         if (!simAvailable(p.id) || simDeleted.has(p.id)) {
           throw new Error(`invalid patch: patches[${i}] update id "${p.id}" not found`)
@@ -605,14 +615,20 @@ export class SceneBridge {
       try {
         for (const material of materialUpserts.values())
           this.store.getState().addSceneMaterial(material)
-        this.store.getState().createNodes([...createOps.values(), ...planned.create])
-        this.store.getState().updateNodes(
-          [...updateOps].map(([id, data]) => ({ id, data })),
-          {
-            pendingFloorDeletions: planned.delete,
-          },
-        )
-        this.store.getState().deleteNodes(planned.delete)
+        const create = [...createOps.values(), ...planned.create]
+        const update = [...updateOps].map(([id, data]) => ({ id, data }))
+        // A replacement may transfer a child or link an arrival to an existing
+        // peer. No intermediate create-only graph owns both sides.
+        if (
+          (create.length && (update.length || planned.delete.length)) ||
+          (update.length && planned.delete.length)
+        ) {
+          this.store.getState().applyNodeChanges({ create, update, delete: planned.delete })
+        } else {
+          this.store.getState().createNodes(create)
+          this.store.getState().updateNodes(update)
+          this.store.getState().deleteNodes(planned.delete)
+        }
       } finally {
         resumeSpaceDetection()
       }
@@ -714,7 +730,7 @@ export class SceneBridge {
       if (node.type === 'site' && node.visible === false) {
         warnings.push({ nodeId: id, path: 'visible', message: HIDDEN_SITE_NOTE })
       }
-      const res = parseRegisteredNode(node)
+      const res = parseRegisteredNode(node, (id) => nodes[id as AnyNodeId])
       if (res.success) continue
       for (const issue of res.error.issues) {
         errors.push({

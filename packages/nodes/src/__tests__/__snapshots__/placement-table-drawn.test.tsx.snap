@@ -1,0 +1,564 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`wall: drawn, moved and duplicated 1`] = `
+"
+rectangle from ground (3d plain): no ghost +wall{containedIn:level,end:[-6,-6],links:[end>new1.start,start>new3.end],name:Wall 14,parentId:level,start:[-6,-4]} +wall{end:[-3,-6],links:[end>new2.start,start>new.end],name:Wall 11,start:[-6,-6]} +wall{end:[-3,-4],links:[end>new3.start,start>new1.end],name:Wall 12,start:[-3,-6]} +wall{end:[-6,-4],links:[end>new.start,start>new2.end],name:Wall 13,start:[-3,-4]}
+rectangle from ground (3d Alt lines, 2d Alt lines): no ghost +wall{end:[-6.13,-6.21],start:[-6.13,-3.81]} +wall{end:[-2.93,-6.21],links:[end>new2.start,start>new.end],name:Wall 11,start:[-6.13,-6.21]} +wall{end:[-2.93,-3.81],links:[end>new3.start,start>new1.end],name:Wall 12,start:[-2.93,-6.21]} +wall{end:[-6.13,-3.81],links:[end>new.start,start>new2.end],name:Wall 13,start:[-2.93,-3.81]}
+rectangle from ground (3d R, 2d plain R): no ghost +wall +wall{end:[-3,-6],links:[end>new2.start,start>new.end],name:Wall 11,start:[-6,-6]} +wall{end:[-3,-4],links:[end>new3.start,start>new1.end],name:Wall 12,start:[-3,-6]} +wall{end:[-6,-4],links:[end>new.start,start>new2.end],name:Wall 13,start:[-3,-4]}
+rectangle from ground (3d typed 1.7, 2d typed 1.7): no ghost
+rectangle from ground (3d on one point, 2d on one point): no: Both rectangle dimensions must be at least 5 cm.
+rectangle from slab (3d plain R, 2d plain R): no ghost +wall{end:[22,2],start:[22,4.5]} +wall{end:[25.5,2],links:[end>new2.start,start>new.end],name:Wall 11,start:[22,2]} +wall{end:[25.5,4.5],links:[end>new3.start,start>new1.end],name:Wall 12,start:[25.5,2]} +wall{end:[22,4.5],links:[end>new.start,start>new2.end],name:Wall 13,start:[25.5,4.5]}
+rectangle from slab (3d Alt, 2d Alt): no ghost +wall{end:[22.13,2.21],start:[22.13,4.61]} +wall{end:[25.33,2.21],links:[end>new2.start,start>new.end],name:Wall 11,start:[22.13,2.21]} +wall{end:[25.33,4.61],links:[end>new3.start,start>new1.end],name:Wall 12,start:[25.33,2.21]} +wall{end:[22.13,4.61],links:[end>new.start,start>new2.end],name:Wall 13,start:[25.33,4.61]}
+rectangle from slab (3d lines, 2d lines): no ghost +wall{end:[22.13,2.275],start:[22.13,4.61]} +wall{end:[25.33,2.275],links:[end>new2.start,start>new.end],name:Wall 11,start:[22.13,2.275]} +wall{end:[25.33,4.61],links:[end>new3.start,start>new1.end],name:Wall 12,start:[25.33,2.275]} +wall{end:[22.13,4.61],links:[end>new.start,start>new2.end],name:Wall 13,start:[25.33,4.61]}
+rectangle from slab (3d typed 1.7, 2d typed 1.7): no ghost
+rectangle from slab (3d on one point, 2d on one point): no: Both rectangle dimensions must be at least 5 cm.
+rectangle from by the wall (3d plain R, 2d plain R): no ghost +wall{end:[3,10],links:[end>new4.start,end>wall.end,start>new3.end],start:[3,12.5]} +wall{end:[6.5,10],links:[end>new2.start,start>new4.end],name:Wall 11,start:[6,10]} +wall{end:[6.5,12.5],links:[end>new3.start,start>new1.end],name:Wall 12,start:[6.5,10]} +wall{end:[3,12.5],links:[end>new.start,start>new2.end],name:Wall 13,start:[6.5,12.5]} +wall{end:[6,10],height:2.7,links:[end>new1.start,start>new.end,start>wall.end],name:unset,start:[3,10]} wall{end:[3,10],links:[end>new.end,end>new4.start]}
+rectangle from by the wall (3d Alt, 2d Alt): no ghost +wall{end:[3.13,10.24],start:[3.13,12.64]} +wall{end:[6.33,10.24],links:[end>new2.start,start>new.end],name:Wall 11,start:[3.13,10.24]} +wall{end:[6.33,12.64],links:[end>new3.start,start>new1.end],name:Wall 12,start:[6.33,10.24]} +wall{end:[3.13,12.64],links:[end>new.start,start>new2.end],name:Wall 13,start:[6.33,12.64]}
+rectangle from by the wall (3d lines, 2d lines): no ghost +wall{end:[3,10],links:[end>new4.start,end>wall.end,start>new3.end],start:[3,12.64]} +wall{end:[6.33,10],links:[end>new2.start,start>new4.end],name:Wall 11,start:[6,10]} +wall{end:[6.33,12.64],links:[end>new3.start,start>new1.end],name:Wall 12,start:[6.33,10]} +wall{end:[3,12.64],links:[end>new.start,start>new2.end],name:Wall 13,start:[6.33,12.64]} +wall{end:[6,10],height:2.7,links:[end>new1.start,start>new.end,start>wall.end],name:unset,start:[3,10]} wall{end:[3,10],links:[end>new.end,end>new4.start]}
+rectangle from by the wall (3d typed 1.7, 2d typed 1.7): no ghost
+rectangle from by the wall (3d on one point, 2d on one point): no: Both rectangle dimensions must be at least 5 cm.
+rectangle from block top (3d plain R, 2d plain R): no ghost +wall{end:[20,20],start:[20,22.5]} +wall{end:[23.5,20],links:[end>new2.start,start>new.end],name:Wall 11,start:[20,20]} +wall{end:[23.5,22.5],links:[end>new3.start,start>new1.end],name:Wall 12,start:[23.5,20]} +wall{end:[20,22.5],links:[end>new.start,start>new2.end],name:Wall 13,start:[23.5,22.5]}
+rectangle from block top (3d Alt, 2d Alt): no ghost +wall{end:[20.13,20.11],start:[20.13,22.51]} +wall{end:[23.33,20.11],links:[end>new2.start,start>new.end],name:Wall 11,start:[20.13,20.11]} +wall{end:[23.33,22.51],links:[end>new3.start,start>new1.end],name:Wall 12,start:[23.33,20.11]} +wall{end:[20.13,22.51],links:[end>new.start,start>new2.end],name:Wall 13,start:[23.33,22.51]}
+rectangle from block top (3d lines, 2d lines): no ghost +wall{end:[20.13,20.05],start:[20.13,22.51]} +wall{end:[23.33,20.05],links:[end>new2.start,start>new.end],name:Wall 11,start:[20.13,20.05]} +wall{end:[23.33,22.51],links:[end>new3.start,start>new1.end],name:Wall 12,start:[23.33,20.05]} +wall{end:[20.13,22.51],links:[end>new.start,start>new2.end],name:Wall 13,start:[23.33,22.51]}
+rectangle from block top (3d typed 1.7, 2d typed 1.7): no ghost
+rectangle from block top (3d on one point, 2d on one point): no: Both rectangle dimensions must be at least 5 cm.
+rectangle from wall end (3d plain R, 2d plain R): no ghost +wall{end:[6,10],links:[end>new1.start,end>wall.end,start>new3.end],start:[6,12.5]} +wall{end:[9.5,10],links:[end>new2.start,start>new.end,start>wall.end],name:Wall 11,start:[6,10]} +wall{end:[9.5,12.5],links:[end>new3.start,start>new1.end],name:Wall 12,start:[9.5,10]} +wall{end:[6,12.5],links:[end>new.start,start>new2.end],name:Wall 13,start:[9.5,12.5]} wall{links:[end>new.end,end>new1.start]}
+rectangle from wall end (3d Alt, 2d Alt): no ghost +wall{end:[6.08,10.05],start:[6.08,12.45]} +wall{end:[9.28,10.05],links:[end>new2.start,start>new.end],name:Wall 11,start:[6.08,10.05]} +wall{end:[9.28,12.45],links:[end>new3.start,start>new1.end],name:Wall 12,start:[9.28,10.05]} +wall{end:[6.08,12.45],links:[end>new.start,start>new2.end],name:Wall 13,start:[9.28,12.45]}
+rectangle from wall end (3d lines, 2d lines): no ghost +wall{end:[6,10],links:[end>new1.start,end>wall.end,start>new3.end],start:[6,12.45]} +wall{end:[9.28,10],links:[end>new2.start,start>new.end,start>wall.end],name:Wall 11,start:[6,10]} +wall{end:[9.28,12.45],links:[end>new3.start,start>new1.end],name:Wall 12,start:[9.28,10]} +wall{end:[6,12.45],links:[end>new.start,start>new2.end],name:Wall 13,start:[9.28,12.45]} wall{links:[end>new.end,end>new1.start]}
+rectangle from wall end (3d typed 1.7, 2d typed 1.7): no ghost
+rectangle from wall end (3d on one point, 2d on one point): no: Both rectangle dimensions must be at least 5 cm.
+rectangle from ceiling (3d plain R, 2d plain R): no ghost +wall{end:[41,1],start:[41,3.5]} +wall{end:[44.5,1],links:[end>new2.start,start>new.end],name:Wall 11,start:[41,1]} +wall{end:[44.5,3.5],links:[end>new3.start,start>new1.end],name:Wall 12,start:[44.5,1]} +wall{end:[41,3.5],links:[end>new.start,start>new2.end],name:Wall 13,start:[44.5,3.5]}
+rectangle from ceiling (3d Alt lines, 2d Alt lines): no ghost +wall{end:[41.13,1.21],start:[41.13,3.61]} +wall{end:[44.33,1.21],links:[end>new2.start,start>new.end],name:Wall 11,start:[41.13,1.21]} +wall{end:[44.33,3.61],links:[end>new3.start,start>new1.end],name:Wall 12,start:[44.33,1.21]} +wall{end:[41.13,3.61],links:[end>new.start,start>new2.end],name:Wall 13,start:[44.33,3.61]}
+rectangle from ceiling (3d typed 1.7, 2d typed 1.7): no ghost
+rectangle from ceiling (3d on one point, 2d on one point): no: Both rectangle dimensions must be at least 5 cm.
+rectangle from room (3d plain R, 2d plain R): no ghost +wall{end:[81,1],start:[81,3.5]} +wall{end:[84.5,1],links:[end>new2.start,start>new.end],name:Wall 11,start:[81,1]} +wall{end:[84.5,3.5],links:[end>new3.start,start>new1.end],name:Wall 12,start:[84.5,1]} +wall{end:[81,3.5],links:[end>new.start,start>new2.end],name:Wall 13,start:[84.5,3.5]}
+rectangle from room (3d Alt lines, 2d Alt lines): no ghost +wall{end:[81.13,1.21],start:[81.13,3.61]} +wall{end:[84.33,1.21],links:[end>new2.start,start>new.end],name:Wall 11,start:[81.13,1.21]} +wall{end:[84.33,3.61],links:[end>new3.start,start>new1.end],name:Wall 12,start:[84.33,1.21]} +wall{end:[81.13,3.61],links:[end>new.start,start>new2.end],name:Wall 13,start:[84.33,3.61]}
+rectangle from room (3d typed 1.7, 2d typed 1.7): no ghost
+rectangle from room (3d on one point, 2d on one point): no: Both rectangle dimensions must be at least 5 cm.
+polygon from ground (3d plain R, 2d plain R): no ghost +wall{end:[-3,-4],links:[start>new1.end],name:Wall 12,start:[-3,-6]} +wall{end:[-3,-6],links:[end>new.start],name:Wall 11,start:[-6,-6]}
+polygon from ground (3d Alt, 2d Alt): no ghost +wall{end:[-2.93,-3.81],links:[start>new1.end],name:Wall 12,start:[-3.03,-6.11]} +wall{end:[-3.03,-6.11],links:[end>new.start],name:Wall 11,start:[-6.13,-6.21]}
+polygon from ground (3d lines, 2d lines): no ghost +wall{end:[-3.03,-3.81],links:[start>new1.end],name:Wall 12,start:[-3.03,-6.21]} +wall{end:[-3.03,-6.21],links:[end>new.start],name:Wall 11,start:[-6.13,-6.21]}
+polygon from ground (3d typed 1.7, 2d typed 1.7): no ghost +wall{end:[-3.45,-4.528],links:[start>new1.end],name:Wall 12,start:[-4.3,-6]} +wall{end:[-4.3,-6],links:[end>new.start],name:Wall 11,start:[-6,-6]}
+polygon from ground (3d on one point, 2d on one point): no ghost
+polygon from slab (3d plain R, 2d plain R): no ghost +wall{end:[25,4.5],links:[start>new1.end],name:Wall 12,start:[25,2]} +wall{end:[25,2],links:[end>new.start],name:Wall 11,start:[22,2]}
+polygon from slab (3d Alt, 2d Alt): no ghost +wall{end:[25.33,4.61],links:[start>new1.end],name:Wall 12,start:[25.23,2.31]} +wall{end:[25.23,2.31],links:[end>new.start],name:Wall 11,start:[22.13,2.21]}
+polygon from slab (3d lines, 2d lines): no ghost +wall{end:[25.23,4.61],links:[start>new1.end],name:Wall 12,start:[25.23,2.275]} +wall{end:[25.23,2.275],links:[end>new.start],name:Wall 11,start:[22.13,2.275]}
+polygon from slab (3d typed 1.7, 2d typed 1.7): no ghost +wall{end:[24.55,3.472],links:[start>new1.end],name:Wall 12,start:[23.7,2]} +wall{end:[23.7,2],links:[end>new.start],name:Wall 11,start:[22,2]}
+polygon from slab (3d on one point, 2d on one point): no ghost
+polygon from by the wall (3d plain R, 2d plain R): no ghost +wall{end:[6,12.5],links:[start>wall.end],name:Wall 11,start:[6,10]} wall{links:[end>new.start]}
+polygon from by the wall (3d Alt, 2d Alt): no ghost +wall{end:[6.33,12.64],links:[start>new1.end],name:Wall 12,start:[6.23,10.34]} +wall{end:[6.23,10.34],links:[end>new.start],name:Wall 11,start:[3.13,10.24]}
+polygon from by the wall (3d lines, 2d lines): no ghost +wall{end:[6.23,12.64],links:[start>new1.end],name:Wall 12,start:[6.23,10]} +wall{end:[6.23,10],links:[end>new.start,start>wall.end],name:Wall 11,start:[6,10]} wall{links:[end>new1.start]}
+polygon from by the wall (3d typed 1.7, 2d typed 1.7): no ghost +wall{end:[5.55,11.472],links:[start>new1.start,start>wall.end],name:Wall 11,start:[4.7,10]} +wall{end:[6,10],height:2.7,links:[start>new.start,start>wall.end],name:unset,start:[4.7,10]} wall{end:[4.7,10],links:[end>new.start,end>new1.start]}
+polygon from by the wall (3d on one point, 2d on one point): no ghost +wall{end:[3.25,10.433],links:[start>new1.start,start>wall.end],name:Wall 11,start:[3,10]} +wall{end:[6,10],height:2.7,links:[start>new.start,start>wall.end],name:unset,start:[3,10]} wall{end:[3,10],links:[end>new.start,end>new1.start]}
+polygon from block top (3d plain R, 2d plain R): no ghost +wall{end:[23,22.5],links:[start>new1.end],name:Wall 12,start:[23,20]} +wall{end:[23,20],links:[end>new.start],name:Wall 11,start:[20,20]}
+polygon from block top (3d Alt, 2d Alt): no ghost +wall{end:[23.33,22.51],links:[start>new1.end],name:Wall 12,start:[23.23,20.21]} +wall{end:[23.23,20.21],links:[end>new.start],name:Wall 11,start:[20.13,20.11]}
+polygon from block top (3d lines, 2d lines): no ghost +wall{end:[23.23,22.51],links:[start>new1.end],name:Wall 12,start:[23.23,20.05]} +wall{end:[23.23,20.05],links:[end>new.start],name:Wall 11,start:[20.13,20.05]}
+polygon from block top (3d typed 1.7, 2d typed 1.7): no ghost +wall{end:[22.55,21.472],links:[start>new1.end],name:Wall 12,start:[21.7,20]} +wall{end:[21.7,20],links:[end>new.start],name:Wall 11,start:[20,20]}
+polygon from block top (3d on one point, 2d on one point): no ghost
+polygon from wall end (3d plain R, 2d plain R): no ghost +wall{end:[9,12.5],links:[start>new1.end],name:Wall 12,start:[9,10]} +wall{end:[9,10],links:[end>new.start,start>wall.end],name:Wall 11,start:[6,10]} wall{links:[end>new1.start]}
+polygon from wall end (3d Alt, 2d Alt): no ghost +wall{end:[9.28,12.45],links:[start>new1.end],name:Wall 12,start:[9.18,10.15]} +wall{end:[9.18,10.15],links:[end>new.start],name:Wall 11,start:[6.08,10.05]}
+polygon from wall end (3d lines, 2d lines): no ghost +wall{end:[9.18,12.45],links:[start>new1.end],name:Wall 12,start:[9.18,10]} +wall{end:[9.18,10],links:[end>new.start,start>wall.end],name:Wall 11,start:[6,10]} wall{links:[end>new1.start]}
+polygon from wall end (3d typed 1.7, 2d typed 1.7): no ghost +wall{end:[8.55,11.472],links:[start>new1.end],name:Wall 12,start:[7.7,10]} +wall{end:[7.7,10],links:[end>new.start,start>wall.end],name:Wall 11,start:[6,10]} wall{links:[end>new1.start]}
+polygon from wall end (3d on one point, 2d on one point): no ghost
+polygon from ceiling (3d plain R, 2d plain R): no ghost +wall{end:[44,3.5],links:[start>new1.end],name:Wall 12,start:[44,1]} +wall{end:[44,1],links:[end>new.start],name:Wall 11,start:[41,1]}
+polygon from ceiling (3d Alt, 2d Alt): no ghost +wall{end:[44.33,3.61],links:[start>new1.end],name:Wall 12,start:[44.23,1.31]} +wall{end:[44.23,1.31],links:[end>new.start],name:Wall 11,start:[41.13,1.21]}
+polygon from ceiling (3d lines, 2d lines): no ghost +wall{end:[44.23,3.61],links:[start>new1.end],name:Wall 12,start:[44.23,1.21]} +wall{end:[44.23,1.21],links:[end>new.start],name:Wall 11,start:[41.13,1.21]}
+polygon from ceiling (3d typed 1.7, 2d typed 1.7): no ghost +wall{end:[43.55,2.472],links:[start>new1.end],name:Wall 12,start:[42.7,1]} +wall{end:[42.7,1],links:[end>new.start],name:Wall 11,start:[41,1]}
+polygon from ceiling (3d on one point, 2d on one point): no ghost
+polygon from room (3d plain R, 2d plain R): no ghost +wall{end:[84,3.5],links:[start>new1.end],name:Wall 12,start:[84,1]} +wall{end:[84,1],links:[end>new.start],name:Wall 11,start:[81,1]}
+polygon from room (3d Alt, 2d Alt): no ghost +wall{end:[84.33,3.61],links:[start>new1.end],name:Wall 12,start:[84.23,1.31]} +wall{end:[84.23,1.31],links:[end>new.start],name:Wall 11,start:[81.13,1.21]}
+polygon from room (3d lines, 2d lines): no ghost +wall{end:[84.23,3.61],links:[start>new1.end],name:Wall 12,start:[84.23,1.21]} +wall{end:[84.23,1.21],links:[end>new.start],name:Wall 11,start:[81.13,1.21]}
+polygon from room (3d typed 1.7, 2d typed 1.7): no ghost +wall{end:[83.55,2.472],links:[start>new1.end],name:Wall 12,start:[82.7,1]} +wall{end:[82.7,1],links:[end>new.start],name:Wall 11,start:[81,1]}
+polygon from room (3d on one point, 2d on one point): no ghost
+line from ground (3d plain R, 2d plain R): no ghost +wall{end:[-3,-6],links:[],name:Wall 11,start:[-6,-6]}
+line from ground (3d Alt, 2d Alt): no ghost +wall{end:[-3.03,-6.11],links:[],name:Wall 11,start:[-6.13,-6.21]}
+line from ground (3d lines, 2d lines): no ghost +wall{end:[-3.105,-6.11],links:[],name:Wall 11,start:[-6.13,-6.21]}
+line from ground (3d typed 1.7, 2d typed 1.7): no ghost +wall{end:[-4.3,-6],links:[],name:Wall 11,start:[-6,-6]}
+line from ground (3d on one point, 2d on one point): no ghost
+line from slab (3d plain R, 2d plain R): no ghost +wall{end:[25,2.5],links:[],name:Wall 11,start:[22,2]}
+line from slab (3d Alt, 2d Alt): no ghost +wall{end:[25.23,2.31],links:[],name:Wall 11,start:[22.13,2.21]}
+line from slab (3d lines, 2d lines): no ghost +wall{end:[25.23,2.275],links:[],name:Wall 11,start:[22.13,2.275]}
+line from slab (3d typed 1.7, 2d typed 1.7): no ghost +wall{end:[23.677,2.279],links:[],name:Wall 11,start:[22,2]}
+line from slab (3d on one point, 2d on one point): no ghost
+line from by the wall (3d plain R, 2d plain R): no ghost +wall{end:[6,10.5],links:[start>new1.start,start>wall.end],name:Wall 11,start:[3,10]} +wall{end:[6,10],height:2.7,links:[start>new.start,start>wall.end],name:unset,start:[3,10]} wall{end:[3,10],links:[end>new.start,end>new1.start]}
+line from by the wall (3d Alt, 2d Alt): no ghost +wall{end:[6.23,10.34],links:[],name:Wall 11,start:[3.13,10.24]}
+line from by the wall (3d lines, 2d lines): no: There is already a wall here.
+line from by the wall (3d typed 1.7, 2d typed 1.7): no ghost +wall{end:[4.677,10.279],links:[start>new1.start,start>wall.end],name:Wall 11,start:[3,10]} +wall{end:[6,10],height:2.7,links:[start>new.start,start>wall.end],name:unset,start:[3,10]} wall{end:[3,10],links:[end>new.start,end>new1.start]}
+line from by the wall (3d on one point, 2d on one point): no ghost
+line from block top (3d plain R, 2d plain R): no ghost +wall{end:[23,20],links:[],name:Wall 11,start:[20,20]}
+line from block top (3d Alt, 2d Alt): no ghost +wall{end:[23.23,20.21],links:[],name:Wall 11,start:[20.13,20.11]}
+line from block top (3d lines, 2d lines): no ghost +wall{end:[23.23,20.21],links:[],name:Wall 11,start:[20.13,20.05]}
+line from block top (3d typed 1.7, 2d typed 1.7): no ghost +wall{end:[21.7,20],links:[],name:Wall 11,start:[20,20]}
+line from block top (3d on one point, 2d on one point): no ghost
+line from wall end (3d plain R, 2d plain R): no ghost +wall{end:[9,10],links:[start>wall.end],name:Wall 11,start:[6,10]} wall{links:[end>new.start]}
+line from wall end (3d Alt, 2d Alt): no ghost +wall{end:[9.18,10.15],links:[],name:Wall 11,start:[6.08,10.05]}
+line from wall end (3d lines, 2d lines): no ghost +wall{end:[9.18,10.15],links:[start>wall.end],name:Wall 11,start:[6,10]} wall{links:[end>new.start]}
+line from wall end (3d typed 1.7, 2d typed 1.7): no ghost +wall{end:[7.7,10],links:[start>wall.end],name:Wall 11,start:[6,10]} wall{links:[end>new.start]}
+line from wall end (3d on one point, 2d on one point): no ghost
+line from ceiling (3d plain R, 2d plain R): no ghost +wall{end:[44,1.5],links:[],name:Wall 11,start:[41,1]}
+line from ceiling (3d Alt lines, 2d Alt lines): no ghost +wall{end:[44.23,1.31],links:[],name:Wall 11,start:[41.13,1.21]}
+line from ceiling (3d typed 1.7, 2d typed 1.7): no ghost +wall{end:[42.677,1.279],links:[],name:Wall 11,start:[41,1]}
+line from ceiling (3d on one point, 2d on one point): no ghost
+line from room (3d plain R, 2d plain R): no ghost +wall{end:[84,1.5],links:[],name:Wall 11,start:[81,1]}
+line from room (3d Alt lines, 2d Alt lines): no ghost +wall{end:[84.23,1.31],links:[],name:Wall 11,start:[81.13,1.21]}
+line from room (3d typed 1.7, 2d typed 1.7): no ghost +wall{end:[82.677,1.279],links:[],name:Wall 11,start:[81,1]}
+line from room (3d on one point, 2d on one point): no ghost
+moved (3d plain, 2d plain): no ghost placed{end:[-3.5,-6],start:[-3.5,-4]} placed1{start:[-3.5,-6]} placed3{end:[-3.5,-4]}
+moved (3d Alt, 2d Alt): no ghost placed{end:[-3.33,-6],links:[],start:[-3.33,-4]} placed1{links:[end>placed2.start]} placed3{links:[start>placed2.end]}
+moved (3d lines, 2d lines): no ghost placed{end:[-3.33,-6],start:[-3.33,-4]} placed1{start:[-3.33,-6]} placed3{end:[-3.33,-4]}
+moved (3d back, 2d back): no ghost placed{end:[-4.5,-6],start:[-4.5,-4]} placed1{start:[-4.5,-6]} placed3{end:[-4.5,-4]}
+duplicated (3d plain, 2d plain): no ghost +wall{end:[-3.5,-6],links:[],start:[-3.5,-4]}
+"
+`;
+
+exports[`slab: drawn, moved and duplicated 1`] = `
+"
+polygon from ground (3d plain): ok +slab{containedIn:level,parentId:level,polygon:[[-6,-6],[-3,-6],[-3,-4]]}
+polygon from ground (3d Alt lines, 2d Alt lines): ok +slab{polygon:[[-6.13,-6.21],[-3.03,-6.11],[-2.93,-3.81]]}
+polygon from ground (3d R, 2d plain R): ok +slab
+polygon from ground (3d typed 1.7, 2d typed 1.7): ok +slab{polygon:[[-6,-6],[-4.301,-6.063],[-3.417,-4.611]]}
+polygon from ground (3d on one point, 2d on one point): no: null
+polygon from slab (3d plain R, 2d plain R): ok +slab{elevation:0.45,polygon:[[22,2],[25,2.5],[25.5,4.5]]}
+polygon from slab (3d Alt lines, 2d Alt lines): ok +slab{elevation:0.45,polygon:[[22.13,2.21],[25.23,2.31],[25.33,4.61]]}
+polygon from slab (3d typed 1.7, 2d typed 1.7): ok +slab{elevation:0.45,polygon:[[22,2],[23.692,2.162],[24.638,3.575]]}
+polygon from slab (3d on one point, 2d on one point): no: null
+polygon from by the wall (3d plain R, 2d plain R): ok +slab{polygon:[[3,10],[6,10.5],[6.5,12.5]]}
+polygon from by the wall (3d Alt, 2d Alt): ok +slab{polygon:[[3.13,10.24],[6.23,10.34],[6.33,12.64]]}
+polygon from by the wall (3d lines, 2d lines): ok +slab{polygon:[[3,10],[6.23,10.34],[6.33,12.64]]}
+polygon from by the wall (3d typed 1.7, 2d typed 1.7): ok +slab{polygon:[[3,10],[4.691,10.178],[5.633,11.593]]}
+polygon from by the wall (3d on one point, 2d on one point): no: null
+polygon from block top (3d plain R): ok +slab{elevation:1.05,polygon:[[20,20],[23,20],[23.5,22.5]]}
+polygon from block top (3d Alt): ok +slab{elevation:1.05,polygon:[[20.13,20.11],[23.23,20.21],[23.33,22.51]]}
+polygon from block top (3d lines): ok +slab{elevation:1.05,polygon:[[20.13,20.05],[23.23,20.21],[23.33,22.51]]}
+polygon from block top (3d typed 1.7): ok +slab{elevation:1.05,polygon:[[20,20],[21.696,20.11],[22.653,21.516]]}
+polygon from block top (3d on one point, 2d on one point): no: null
+polygon from block top (2d plain R): ok +slab{polygon:[[20,20],[23,20],[23.5,22.5]]}
+polygon from block top (2d Alt): ok +slab{polygon:[[20.13,20.11],[23.23,20.21],[23.33,22.51]]}
+polygon from block top (2d lines): ok +slab{polygon:[[20.13,20.05],[23.23,20.21],[23.33,22.51]]}
+polygon from block top (2d typed 1.7): ok +slab{polygon:[[20,20],[21.696,20.11],[22.653,21.516]]}
+polygon from wall end (3d plain R, 2d plain R): ok +slab{polygon:[[6,10],[9,10],[9.5,12.5]]}
+polygon from wall end (3d Alt, 2d Alt): ok +slab{polygon:[[6.08,10.05],[9.18,10.15],[9.28,12.45]]}
+polygon from wall end (3d lines, 2d lines): ok +slab{polygon:[[6,10],[9.18,10.15],[9.28,12.45]]}
+polygon from wall end (3d typed 1.7, 2d typed 1.7): ok +slab{polygon:[[6,10],[7.698,10.08],[8.642,11.494]]}
+polygon from wall end (3d on one point, 2d on one point): no: null
+polygon from ceiling (3d plain R, 2d plain R): ok +slab{polygon:[[41,1],[44,1.5],[44.5,3.5]]}
+polygon from ceiling (3d Alt lines, 2d Alt lines): ok +slab{polygon:[[41.13,1.21],[44.23,1.31],[44.33,3.61]]}
+polygon from ceiling (3d typed 1.7, 2d typed 1.7): ok +slab{polygon:[[41,1],[42.692,1.162],[43.638,2.575]]}
+polygon from ceiling (3d on one point, 2d on one point): no: null
+polygon from room (3d plain R, 2d plain R): ok +slab{polygon:[[81,1],[84,1.5],[84.5,3.5]]}
+polygon from room (3d Alt lines, 2d Alt lines): ok +slab{polygon:[[81.13,1.21],[84.23,1.31],[84.33,3.61]]}
+polygon from room (3d typed 1.7, 2d typed 1.7): ok +slab{polygon:[[81,1],[82.692,1.162],[83.638,2.575]]}
+polygon from room (3d on one point, 2d on one point): no: null
+rectangle from ground (3d plain R, 2d plain R): ok +slab{polygon:[[-6,-6],[-3,-6],[-3,-4],[-6,-4]]}
+rectangle from ground (3d Alt lines, 2d Alt lines): ok +slab{polygon:[[-6.13,-6.21],[-2.93,-6.21],[-2.93,-3.81],[-6.13,-3.81]]}
+rectangle from ground (3d typed 1.7, 2d typed 1.7): no ghost
+rectangle from ground (3d on one point, 2d on one point): no: null
+rectangle from slab (3d plain R, 2d plain R): ok +slab{elevation:0.45,polygon:[[22,2],[25.5,2],[25.5,4.5],[22,4.5]]}
+rectangle from slab (3d Alt lines, 2d Alt lines): ok +slab{elevation:0.45,polygon:[[22.13,2.21],[25.33,2.21],[25.33,4.61],[22.13,4.61]]}
+rectangle from slab (3d typed 1.7, 2d typed 1.7): no ghost
+rectangle from slab (3d on one point, 2d on one point): no: null
+rectangle from by the wall (3d plain R, 2d plain R): ok +slab{polygon:[[3,10],[6.5,10],[6.5,12.5],[3,12.5]]}
+rectangle from by the wall (3d Alt, 2d Alt): ok +slab{polygon:[[3.13,10.24],[6.33,10.24],[6.33,12.64],[3.13,12.64]]}
+rectangle from by the wall (3d lines, 2d lines): ok +slab{polygon:[[3,10],[6.33,10],[6.33,12.64],[3,12.64]]}
+rectangle from by the wall (3d typed 1.7, 2d typed 1.7): no ghost
+rectangle from by the wall (3d on one point, 2d on one point): no: null
+rectangle from block top (3d plain R): ok +slab{elevation:1.05,polygon:[[20,20],[23.5,20],[23.5,22.5],[20,22.5]]}
+rectangle from block top (3d Alt): ok +slab{elevation:1.05,polygon:[[20.13,20.11],[23.33,20.11],[23.33,22.51],[20.13,22.51]]}
+rectangle from block top (3d lines): ok +slab{elevation:1.05,polygon:[[20.13,20.05],[23.33,20.05],[23.33,22.51],[20.13,22.51]]}
+rectangle from block top (3d typed 1.7, 2d typed 1.7): no ghost
+rectangle from block top (3d on one point, 2d on one point): no: null
+rectangle from block top (2d plain R): ok +slab{polygon:[[20,20],[23.5,20],[23.5,22.5],[20,22.5]]}
+rectangle from block top (2d Alt): ok +slab{polygon:[[20.13,20.11],[23.33,20.11],[23.33,22.51],[20.13,22.51]]}
+rectangle from block top (2d lines): ok +slab{polygon:[[20.13,20.05],[23.33,20.05],[23.33,22.51],[20.13,22.51]]}
+rectangle from wall end (3d plain R, 2d plain R): ok +slab{polygon:[[6,10],[9.5,10],[9.5,12.5],[6,12.5]]}
+rectangle from wall end (3d Alt, 2d Alt): ok +slab{polygon:[[6.08,10.05],[9.28,10.05],[9.28,12.45],[6.08,12.45]]}
+rectangle from wall end (3d lines, 2d lines): ok +slab{polygon:[[6,10],[9.28,10],[9.28,12.45],[6,12.45]]}
+rectangle from wall end (3d typed 1.7, 2d typed 1.7): no ghost
+rectangle from wall end (3d on one point, 2d on one point): no: null
+rectangle from ceiling (3d plain R, 2d plain R): ok +slab{polygon:[[41,1],[44.5,1],[44.5,3.5],[41,3.5]]}
+rectangle from ceiling (3d Alt lines, 2d Alt lines): ok +slab{polygon:[[41.13,1.21],[44.33,1.21],[44.33,3.61],[41.13,3.61]]}
+rectangle from ceiling (3d typed 1.7, 2d typed 1.7): no ghost
+rectangle from ceiling (3d on one point, 2d on one point): no: null
+rectangle from room (3d plain R, 2d plain R): ok +slab{polygon:[[81,1],[84.5,1],[84.5,3.5],[81,3.5]]}
+rectangle from room (3d Alt lines, 2d Alt lines): ok +slab{polygon:[[81.13,1.21],[84.33,1.21],[84.33,3.61],[81.13,3.61]]}
+rectangle from room (3d typed 1.7, 2d typed 1.7): no ghost
+rectangle from room (3d on one point, 2d on one point): no: null
+room from ground (3d plain Alt lines R typed 1.7 on one point, 2d plain Alt lines R typed 1.7 on one point): no: Point inside a room, porch or deck
+room from slab (3d plain Alt lines R typed 1.7 on one point, 2d plain Alt lines R typed 1.7 on one point): no: Point inside a room, porch or deck
+room from by the wall (3d plain Alt lines R typed 1.7 on one point, 2d plain Alt lines R typed 1.7 on one point): no: Point inside a room, porch or deck
+room from block top (3d plain Alt lines R typed 1.7 on one point, 2d plain Alt lines R typed 1.7 on one point): no: Point inside a room, porch or deck
+room from wall end (3d plain Alt lines R typed 1.7 on one point, 2d plain Alt lines R typed 1.7 on one point): no: Point inside a room, porch or deck
+room from ceiling (3d plain Alt lines R typed 1.7 on one point, 2d plain Alt lines R typed 1.7 on one point): no: Point inside a room, porch or deck
+room from room (3d plain Alt lines R typed 1.7, 2d plain Alt lines R typed 1.7): ok +slab{polygon:[[80,0],[85,0],[85,5],[80,5]]}
+room from room (3d on one point, 2d on one point): ok +slab{polygon:[[80,0],[85,0],[85,5],[80,5]]} +slab{polygon:[[80,0],[85,0],[85,5],[80,5]]} +slab{polygon:[[80,0],[85,0],[85,5],[80,5]]} in 3 steps
+moved (3d plain, 2d plain): ok placed{polygon:[[-4.5,-5],[-1.5,-5],[-1.5,-3]]}
+moved (3d Alt lines, 2d Alt lines): ok placed{polygon:[[-4.7,-5.2],[-1.7,-5.2],[-1.7,-3.2]]}
+moved (3d back, 2d back): ok
+duplicated (3d plain, 2d plain): ok +slab{polygon:[[-4.5,-5],[-1.5,-5],[-1.5,-3]]}
+"
+`;
+
+exports[`ceiling: drawn, moved and duplicated 1`] = `
+"
+from ground (3d plain): ok +ceiling{parentId:level,polygon:[[-6,-6],[-3,-6],[-3,-4]]}
+from ground (3d Alt lines, 2d Alt lines): ok +ceiling{polygon:[[-6.13,-6.21],[-3.03,-6.11],[-2.93,-3.81]]}
+from ground (3d R, 2d plain R): ok +ceiling
+from ground (3d typed 1.7, 2d typed 1.7): ok +ceiling{polygon:[[-6,-6],[-4.301,-6.063],[-3.417,-4.611]]}
+from ground (3d on one point, 2d on one point): no: null
+from slab (3d plain R, 2d plain R): ok +ceiling{polygon:[[22,2],[25,2.5],[25.5,4.5]]}
+from slab (3d Alt lines, 2d Alt lines): ok +ceiling{polygon:[[22.13,2.21],[25.23,2.31],[25.33,4.61]]}
+from slab (3d typed 1.7, 2d typed 1.7): ok +ceiling{polygon:[[22,2],[23.692,2.162],[24.638,3.575]]}
+from slab (3d on one point, 2d on one point): no: null
+from by the wall (3d plain R, 2d plain R): ok +ceiling{polygon:[[3,10],[6,10.5],[6.5,12.5]]}
+from by the wall (3d Alt, 2d Alt): ok +ceiling{polygon:[[3.13,10.24],[6.23,10.34],[6.33,12.64]]}
+from by the wall (3d lines, 2d lines): ok +ceiling{polygon:[[3,10],[6.23,10.34],[6.33,12.64]]}
+from by the wall (3d typed 1.7, 2d typed 1.7): ok +ceiling{polygon:[[3,10],[4.691,10.178],[5.633,11.593]]}
+from by the wall (3d on one point, 2d on one point): no: null
+from block top (3d plain R, 2d plain R): ok +ceiling{polygon:[[20,20],[23,20],[23.5,22.5]]}
+from block top (3d Alt, 2d Alt): ok +ceiling{polygon:[[20.13,20.11],[23.23,20.21],[23.33,22.51]]}
+from block top (3d lines, 2d lines): ok +ceiling{polygon:[[20.13,20.05],[23.23,20.21],[23.33,22.51]]}
+from block top (3d typed 1.7, 2d typed 1.7): ok +ceiling{polygon:[[20,20],[21.696,20.11],[22.653,21.516]]}
+from block top (3d on one point, 2d on one point): no: null
+from wall end (3d plain R, 2d plain R): ok +ceiling{polygon:[[6,10],[9,10],[9.5,12.5]]}
+from wall end (3d Alt, 2d Alt): ok +ceiling{polygon:[[6.08,10.05],[9.18,10.15],[9.28,12.45]]}
+from wall end (3d lines, 2d lines): ok +ceiling{polygon:[[6,10],[9.18,10.15],[9.28,12.45]]}
+from wall end (3d typed 1.7, 2d typed 1.7): ok +ceiling{polygon:[[6,10],[7.698,10.08],[8.642,11.494]]}
+from wall end (3d on one point, 2d on one point): no: null
+from ceiling (3d plain R, 2d plain R): ok +ceiling{polygon:[[41,1],[44,1.5],[44.5,3.5]]}
+from ceiling (3d Alt lines, 2d Alt lines): ok +ceiling{polygon:[[41.13,1.21],[44.23,1.31],[44.33,3.61]]}
+from ceiling (3d typed 1.7, 2d typed 1.7): ok +ceiling{polygon:[[41,1],[42.692,1.162],[43.638,2.575]]}
+from ceiling (3d on one point, 2d on one point): no: null
+from room (3d plain R, 2d plain R): ok +ceiling{polygon:[[81,1],[84,1.5],[84.5,3.5]]}
+from room (3d Alt lines, 2d Alt lines): ok +ceiling{polygon:[[81.13,1.21],[84.23,1.31],[84.33,3.61]]}
+from room (3d typed 1.7, 2d typed 1.7): ok +ceiling{polygon:[[81,1],[82.692,1.162],[83.638,2.575]]}
+from room (3d on one point, 2d on one point): no: null
+moved (3d plain, 2d plain): ok placed{polygon:[[-4.5,-5],[-1.5,-5],[-1.5,-3]]}
+moved (3d Alt lines, 2d Alt lines): ok placed{polygon:[[-4.7,-5.2],[-1.7,-5.2],[-1.7,-3.2]]}
+moved (3d back, 2d back): ok
+duplicated (3d plain, 2d plain): ok +ceiling{polygon:[[-4.5,-5],[-1.5,-5],[-1.5,-3]]}
+"
+`;
+
+exports[`beam: drawn, moved and duplicated 1`] = `
+"
+from ground (3d plain): ok +beam{containedIn:level,end:[-3,-6],parentId:level,size:6x8,start:[-6,-6]}
+from ground (3d Alt lines, 2d Alt lines): ok +beam{end:[-3.03,-6.11],start:[-6.13,-6.21]}
+from ground (3d R, 2d plain R): ok +beam
+from ground (3d typed 1.7, 2d typed 1.7): ok +beam{end:[-4.301,-6.063]}
+from ground (3d on one point, 2d on one point): no: null
+from slab (3d plain R, 2d plain R): ok +beam{end:[25,2.5],start:[22,2]}
+from slab (3d Alt lines, 2d Alt lines): ok +beam{end:[25.23,2.31],start:[22.13,2.21]}
+from slab (3d typed 1.7, 2d typed 1.7): ok +beam{end:[23.692,2.162],start:[22,2]}
+from slab (3d on one point, 2d on one point): no: null
+from by the wall (3d plain R, 2d plain R): ok +beam{end:[6,10.5],start:[3,10]}
+from by the wall (3d Alt, 2d Alt): ok +beam{end:[6.23,10.34],start:[3.13,10.24]}
+from by the wall (3d lines, 2d lines): ok +beam{end:[6.23,10.34],start:[3,10]}
+from by the wall (3d typed 1.7, 2d typed 1.7): ok +beam{end:[4.691,10.178],start:[3,10]}
+from by the wall (3d on one point, 2d on one point): no: null
+from block top (3d plain R, 2d plain R): ok +beam{end:[23,20],start:[20,20]}
+from block top (3d Alt, 2d Alt): ok +beam{end:[23.23,20.21],start:[20.13,20.11]}
+from block top (3d lines, 2d lines): ok +beam{end:[23.23,20.21],start:[20.13,20.05]}
+from block top (3d typed 1.7, 2d typed 1.7): ok +beam{end:[21.696,20.11],start:[20,20]}
+from block top (3d on one point, 2d on one point): no: null
+from wall end (3d plain R, 2d plain R): ok +beam{end:[9,10],start:[6,10]}
+from wall end (3d Alt, 2d Alt): ok +beam{end:[9.18,10.15],start:[6.08,10.05]}
+from wall end (3d lines, 2d lines): ok +beam{end:[9.18,10.15],start:[6,10]}
+from wall end (3d typed 1.7, 2d typed 1.7): ok +beam{end:[7.698,10.08],start:[6,10]}
+from wall end (3d on one point, 2d on one point): no: null
+from ceiling (3d plain R, 2d plain R): ok +beam{end:[44,1.5],start:[41,1]}
+from ceiling (3d Alt lines, 2d Alt lines): ok +beam{end:[44.23,1.31],start:[41.13,1.21]}
+from ceiling (3d typed 1.7, 2d typed 1.7): ok +beam{end:[42.692,1.162],start:[41,1]}
+from ceiling (3d on one point, 2d on one point): no: null
+from room (3d plain R, 2d plain R): ok +beam{end:[84,1.5],start:[81,1]}
+from room (3d Alt lines, 2d Alt lines): ok +beam{end:[84.23,1.31],start:[81.13,1.21]}
+from room (3d typed 1.7, 2d typed 1.7): ok +beam{end:[82.692,1.162],start:[81,1]}
+from room (3d on one point, 2d on one point): no: null
+moved (3d plain, 2d plain): ok placed{end:[-1.5,-5],start:[-4.5,-5]}
+moved (3d Alt lines, 2d Alt lines): ok placed{end:[-1.7,-5.2],start:[-4.7,-5.2]}
+moved (3d back, 2d back): ok
+duplicated (3d plain, 2d plain): ok +beam{end:[-1.5,-5],start:[-4.5,-5]}
+"
+`;
+
+exports[`roof: drawn, moved and duplicated 1`] = `
+"
+rectangle from ground (3d plain): ok +roof{containedIn:level,name:Roof 2,parentId:level,position:[-4.5,0,-5]} +roof-segment{containedIn:level,depth:2,parentId:new,partOf:{assemblyId:new,partId:rseg_new},wallHeight:0,width:3}
+rectangle from ground (3d Alt lines, 2d Alt lines): ok +roof{position:[-4.53,0,-5.01]} +roof-segment{depth:2.4,width:3.2}
+rectangle from ground (3d R, 2d R): ok +roof +roof-segment{depth:3,rotation:1.571,width:2}
+rectangle from ground (3d typed 1.7, 2d typed 1.7): no ghost
+rectangle from ground (3d on one point, 2d on one point): no: null
+rectangle from ground (2d plain): ok +roof +roof-segment
+rectangle from slab (3d plain, 2d plain): ok +roof{position:[23.75,0,3.25]} +roof-segment{depth:2.5,width:3.5}
+rectangle from slab (3d Alt lines, 2d Alt lines): ok +roof{position:[23.73,0,3.41]} +roof-segment{depth:2.4,width:3.2}
+rectangle from slab (3d R, 2d R): ok +roof{position:[23.75,0,3.25]} +roof-segment{depth:3.5,rotation:1.571,width:2.5}
+rectangle from slab (3d typed 1.7, 2d typed 1.7): no ghost
+rectangle from slab (3d on one point, 2d on one point): no: null
+rectangle from by the wall (3d plain): ok +level{height:1.049,level:1,name:Roof,parentId:building} +roof{containedIn:new,parentId:new,position:[4.75,-0.3,11.25],support:{kind:walls}} +roof-segment{containedIn:new,depth:2.5,parentId:new1,partOf:{assemblyId:new1,partId:rseg_new1},width:3.5}
+rectangle from by the wall (3d Alt, 2d Alt): ok +roof{position:[4.73,0,11.44]} +roof-segment{depth:2.4,width:3.2}
+rectangle from by the wall (3d lines, 2d lines): ok +level{height:1.108} +roof{containedIn:new,parentId:new,position:[4.665,-0.3,11.32],support:{kind:walls}} +roof-segment{containedIn:new,depth:2.64,parentId:new1,partOf:{assemblyId:new1,partId:rseg_new1},width:3.33}
+rectangle from by the wall (3d R, 2d R): ok +level{height:1.468} +roof{containedIn:new,parentId:new,position:[4.75,-0.3,11.25],support:{kind:walls}} +roof-segment{containedIn:new,depth:3.5,parentId:new1,partOf:{assemblyId:new1,partId:rseg_new1},rotation:1.571,width:2.5}
+rectangle from by the wall (3d typed 1.7, 2d typed 1.7): no ghost
+rectangle from by the wall (3d on one point, 2d on one point): no: null
+rectangle from by the wall (2d plain): ok +level +roof{containedIn:new,parentId:new,position:[4.75,-0.3,11.25],support:{kind:walls}} +roof-segment{containedIn:new,depth:2.5,parentId:new1,partOf:{assemblyId:new1,partId:rseg_new1},width:3.5}
+rectangle from block top (3d plain, 2d plain): ok +roof{position:[21.75,0,21.25]} +roof-segment{depth:2.5,width:3.5}
+rectangle from block top (3d Alt lines, 2d Alt lines): ok +roof{position:[21.73,0,21.31]} +roof-segment{depth:2.4,width:3.2}
+rectangle from block top (3d R, 2d R): ok +roof{position:[21.75,0,21.25]} +roof-segment{depth:3.5,rotation:1.571,width:2.5}
+rectangle from block top (3d typed 1.7, 2d typed 1.7): no ghost
+rectangle from block top (3d on one point, 2d on one point): no: null
+rectangle from wall end (3d plain, 2d plain): ok +roof{position:[7.75,0,11.25]} +roof-segment{depth:2.5,width:3.5}
+rectangle from wall end (3d Alt, 2d Alt): ok +roof{position:[7.68,0,11.25]} +roof-segment{depth:2.4,width:3.2}
+rectangle from wall end (3d lines, 2d lines): ok +roof{position:[7.64,0,11.225]} +roof-segment{depth:2.45,width:3.28}
+rectangle from wall end (3d R, 2d R): ok +roof{position:[7.75,0,11.25]} +roof-segment{depth:3.5,rotation:1.571,width:2.5}
+rectangle from wall end (3d typed 1.7, 2d typed 1.7): no ghost
+rectangle from wall end (3d on one point, 2d on one point): no: null
+rectangle from ceiling (3d plain, 2d plain): ok +roof{position:[42.75,0,2.25]} +roof-segment{depth:2.5,width:3.5}
+rectangle from ceiling (3d Alt lines, 2d Alt lines): ok +roof{position:[42.73,0,2.41]} +roof-segment{depth:2.4,width:3.2}
+rectangle from ceiling (3d R, 2d R): ok +roof{position:[42.75,0,2.25]} +roof-segment{depth:3.5,rotation:1.571,width:2.5}
+rectangle from ceiling (3d typed 1.7, 2d typed 1.7): no ghost
+rectangle from ceiling (3d on one point, 2d on one point): no: null
+rectangle from room (3d plain, 2d plain): ok +level +roof{containedIn:new,parentId:new,position:[82.75,0,2.25],support:{kind:walls}} +roof-segment{containedIn:new,depth:2.5,parentId:new1,partOf:{assemblyId:new1,partId:rseg_new1},width:3.5}
+rectangle from room (3d Alt lines, 2d Alt lines): ok +level{height:1.007} +roof{containedIn:new,parentId:new,position:[82.73,0,2.41],support:{kind:walls}} +roof-segment{containedIn:new,depth:2.4,parentId:new1,partOf:{assemblyId:new1,partId:rseg_new1},width:3.2}
+rectangle from room (3d R, 2d R): ok +level{height:1.468} +roof{containedIn:new,parentId:new,position:[82.75,0,2.25],support:{kind:walls}} +roof-segment{containedIn:new,depth:3.5,parentId:new1,partOf:{assemblyId:new1,partId:rseg_new1},rotation:1.571,width:2.5}
+rectangle from room (3d typed 1.7, 2d typed 1.7): no ghost
+rectangle from room (3d on one point, 2d on one point): no: null
+room from ground (3d plain Alt lines R typed 1.7 on one point, 2d plain Alt lines R typed 1.7 on one point): no: Point inside a room, porch or deck
+room from slab (3d plain Alt lines R typed 1.7 on one point, 2d plain Alt lines R typed 1.7 on one point): no: Point inside a room, porch or deck
+room from by the wall (3d plain Alt lines R typed 1.7 on one point, 2d plain Alt lines R typed 1.7 on one point): no: Point inside a room, porch or deck
+room from block top (3d plain Alt lines R typed 1.7 on one point, 2d plain Alt lines R typed 1.7 on one point): no: Point inside a room, porch or deck
+room from wall end (3d plain Alt lines R typed 1.7 on one point, 2d plain Alt lines R typed 1.7 on one point): no: Point inside a room, porch or deck
+room from ceiling (3d plain Alt lines R typed 1.7 on one point, 2d plain Alt lines R typed 1.7 on one point): no: Point inside a room, porch or deck
+room from room (3d plain Alt lines R typed 1.7, 2d plain Alt lines R typed 1.7): ok +level{height:2.098} +roof{containedIn:new,parentId:new,position:[82.5,-0.3,2.5],support:{kind:walls}} +roof-segment{containedIn:new,depth:5,parentId:new1,partOf:{assemblyId:new1,partId:rseg_new1},width:5}
+room from room (3d on one point, 2d on one point): ok +level{height:2.098} +roof{containedIn:new,parentId:new,position:[82.5,-0.3,2.5],support:{kind:walls}} +roof-segment{containedIn:new,depth:5,parentId:new1,partOf:{assemblyId:new1,partId:rseg_new1},width:5} +roof{containedIn:new,name:Roof 3,parentId:new,position:[82.5,-0.3,2.5],support:{kind:walls}} +roof-segment{containedIn:new,depth:5,parentId:new3,partOf:{assemblyId:new3,partId:rseg_new3},width:5} +roof{containedIn:new,name:Roof 4,parentId:new,position:[82.5,-0.3,2.5],support:{kind:walls}} +roof-segment{containedIn:new,depth:5,parentId:new5,partOf:{assemblyId:new5,partId:rseg_new5},width:5} in 3 steps
+moved (3d plain, 2d plain): ok placed{position:[-3.5,0,-5.5]}
+moved (3d Alt lines, 2d Alt lines): ok placed{position:[-3.33,0,-5.36]}
+moved (3d back, 2d back): ok placed{position:[-4.5,0,-6]}
+duplicated (3d plain, 2d plain): ok +roof{position:[-3.5,0,-5.5]} +roof-segment{partOf:{assemblyId:new,partId:new1}}
+"
+`;
+
+exports[`hedge: drawn, moved and duplicated 1`] = `
+"
+from ground (3d plain): ok +hedge{name:Hedge,parentId:site,path:[[-4,5],[-4,2]]}
+from ground (3d Alt lines, 2d Alt lines): ok +hedge{path:[[-4.21,5.13],[-4.11,2.03]]}
+from ground (3d R, 2d plain R): ok +hedge
+from ground (3d typed 1.7, 2d typed 1.7): ok +hedge{path:[[-4,5],[-4.063,3.301]]}
+from ground (3d on one point, 2d on one point): no: null
+from slab (3d plain R, 2d plain R): ok +hedge{path:[[4,-23],[4.5,-26]]}
+from slab (3d Alt lines): ok +hedge{path:[[4.21,-22.98],[4.31,-26.23]]}
+from slab (3d typed 1.7, 2d typed 1.7): ok +hedge{path:[[4,-23],[4.162,-24.692]]}
+from slab (3d on one point, 2d on one point): no: null
+from slab (2d Alt lines): ok +hedge{path:[[4.21,-23.13],[4.31,-26.23]]}
+from by the wall (3d plain R, 2d plain R): ok +hedge{path:[[12,-4],[12.5,-7]]}
+from by the wall (3d Alt lines, 2d Alt lines): ok +hedge{path:[[12.24,-4.13],[12.34,-7.23]]}
+from by the wall (3d typed 1.7, 2d typed 1.7): ok +hedge{path:[[12,-4],[12.178,-5.691]]}
+from by the wall (3d on one point, 2d on one point): no: null
+from block top (3d plain R, 2d plain R): ok +hedge{path:[[22,-21],[22,-24]]}
+from block top (3d Alt lines): ok +hedge{path:[[22.11,-20.78],[22.21,-24.23]]}
+from block top (3d typed 1.7, 2d typed 1.7): ok +hedge{path:[[22,-21],[22.11,-22.696]]}
+from block top (3d on one point, 2d on one point): no: null
+from block top (2d Alt lines): ok +hedge{path:[[22.11,-21.13],[22.21,-24.23]]}
+from wall end (3d plain R, 2d plain R): ok +hedge{path:[[12,-7],[12,-10]]}
+from wall end (3d Alt lines, 2d Alt lines): ok +hedge{path:[[12.05,-7.08],[12.15,-10.18]]}
+from wall end (3d typed 1.7, 2d typed 1.7): ok +hedge{path:[[12,-7],[12.08,-8.698]]}
+from wall end (3d on one point, 2d on one point): no: null
+from ceiling (3d plain R, 2d plain R): ok +hedge{path:[[3,-42],[3.5,-45]]}
+from ceiling (3d Alt lines, 2d Alt lines): ok +hedge{path:[[3.21,-42.13],[3.31,-45.23]]}
+from ceiling (3d typed 1.7, 2d typed 1.7): ok +hedge{path:[[3,-42],[3.162,-43.692]]}
+from ceiling (3d on one point, 2d on one point): no: null
+from room (3d plain R, 2d plain R): ok +hedge{path:[[3,-82],[3.5,-85]]}
+from room (3d Alt lines, 2d Alt lines): ok +hedge{path:[[3.21,-82.13],[3.31,-85.23]]}
+from room (3d typed 1.7, 2d typed 1.7): ok +hedge{path:[[3,-82],[3.162,-83.692]]}
+from room (3d on one point, 2d on one point): no: null
+moved (3d plain, 2d plain): ok placed{path:[[-3,3.5],[-3,0.5]]}
+moved (3d Alt lines, 2d Alt lines): ok placed{path:[[-3.2,3.7],[-3.2,0.7]]}
+moved (3d back, 2d back): ok
+"
+`;
+
+exports[`planting: drawn, moved and duplicated 1`] = `
+"
+from ground (3d plain): ok +planting{area:unset,name:Planting bed,outline:[[-4,5],[-4,2],[-2,2]],parentId:site,polygon:[[-4,5],[-4,2],[-2,2]]}
+from ground (3d Alt lines, 2d Alt lines): ok +planting{outline:[[-4.21,5.13],[-4.11,2.03],[-1.81,1.93]],polygon:[[-4.21,5.13],[-4.11,2.03],[-1.81,1.93]]}
+from ground (3d R, 2d plain R): ok +planting
+from ground (3d typed 1.7, 2d typed 1.7): ok +planting{outline:[[-4,5],[-4.063,3.301],[-2.611,2.417]],polygon:[[-4,5],[-4.063,3.301],[-2.611,2.417]]}
+from ground (3d on one point, 2d on one point): no: null
+from slab (3d plain Alt lines R typed 1.7, 2d plain Alt lines R typed 1.7): no: No plants fit clear of the building, paving and ground steps; enlarge or move the bed, or reduce plant size and spacing.
+from slab (3d on one point, 2d on one point): no: null
+from by the wall (3d plain R, 2d plain R): ok +planting{outline:[[12,-4],[12.5,-7],[14.5,-7.5]],polygon:[[12,-4],[12.5,-7],[14.5,-7.5]]}
+from by the wall (3d Alt lines, 2d Alt lines): ok +planting{outline:[[12.24,-4.13],[12.34,-7.23],[14.64,-7.33]],polygon:[[12.24,-4.13],[12.34,-7.23],[14.64,-7.33]]}
+from by the wall (3d typed 1.7, 2d typed 1.7): ok +planting{outline:[[12,-4],[12.178,-5.691],[13.593,-6.633]],polygon:[[12,-4],[12.178,-5.691],[13.593,-6.633]]}
+from by the wall (3d on one point, 2d on one point): no: null
+from block top (3d plain R, 2d plain R): ok +planting{outline:[[22,-21],[22,-24],[24.5,-24.5]],polygon:[[22,-21],[22,-24],[24.5,-24.5]]}
+from block top (3d Alt lines): ok +planting{outline:[[22.11,-20.78],[22.21,-24.23],[24.51,-24.33]],polygon:[[22.11,-20.78],[22.21,-24.23],[24.51,-24.33]]}
+from block top (3d typed 1.7, 2d typed 1.7): ok +planting{outline:[[22,-21],[22.11,-22.696],[23.516,-23.653]],polygon:[[22,-21],[22.11,-22.696],[23.516,-23.653]]}
+from block top (3d on one point, 2d on one point): no: null
+from block top (2d Alt lines): ok +planting{outline:[[22.11,-21.13],[22.21,-24.23],[24.51,-24.33]],polygon:[[22.11,-21.13],[22.21,-24.23],[24.51,-24.33]]}
+from wall end (3d plain R, 2d plain R): ok +planting{outline:[[12,-7],[12,-10],[14.5,-10.5]],polygon:[[12,-7],[12,-10],[14.5,-10.5]]}
+from wall end (3d Alt lines, 2d Alt lines): ok +planting{outline:[[12.05,-7.08],[12.15,-10.18],[14.45,-10.28]],polygon:[[12.05,-7.08],[12.15,-10.18],[14.45,-10.28]]}
+from wall end (3d typed 1.7, 2d typed 1.7): ok +planting{outline:[[12,-7],[12.08,-8.698],[13.494,-9.642]],polygon:[[12,-7],[12.08,-8.698],[13.494,-9.642]]}
+from wall end (3d on one point, 2d on one point): no: null
+from ceiling (3d plain R, 2d plain R): ok +planting{outline:[[3,-42],[3.5,-45],[5.5,-45.5]],polygon:[[3,-42],[3.5,-45],[5.5,-45.5]]}
+from ceiling (3d Alt lines, 2d Alt lines): ok +planting{outline:[[3.21,-42.13],[3.31,-45.23],[5.61,-45.33]],polygon:[[3.21,-42.13],[3.31,-45.23],[5.61,-45.33]]}
+from ceiling (3d typed 1.7, 2d typed 1.7): ok +planting{outline:[[3,-42],[3.162,-43.692],[4.575,-44.638]],polygon:[[3,-42],[3.162,-43.692],[4.575,-44.638]]}
+from ceiling (3d on one point, 2d on one point): no: null
+from room (3d plain Alt lines R typed 1.7, 2d plain Alt lines R typed 1.7): no: No plants fit clear of the building, paving and ground steps; enlarge or move the bed, or reduce plant size and spacing.
+from room (3d on one point, 2d on one point): no: null
+moved (3d plain, 2d plain): ok placed{center:[1,-1.5],outline:[[-3,3.5],[-3,0.5],[-1,0.5]],polygon:[[-3,3.5],[-3,0.5],[-1,0.5]]}
+moved (3d Alt lines, 2d Alt lines): ok placed{center:[0.8,-1.3],outline:[[-3.2,3.7],[-3.2,0.7],[-1.2,0.7]],polygon:[[-3.2,3.7],[-3.2,0.7],[-1.2,0.7]]}
+moved (3d back, 2d back): ok
+"
+`;
+
+exports[`lawn: drawn, moved and duplicated 1`] = `
+"
+from ground (3d plain): ok +lawn{name:Lawn,outline:[[-4,5],[-4,2],[-2,2]],parentId:site}
+from ground (3d Alt lines, 2d Alt lines): ok +lawn{outline:[[-4.21,5.13],[-4.11,2.03],[-1.81,1.93]]}
+from ground (3d R, 2d plain R): ok +lawn
+from ground (3d typed 1.7, 2d typed 1.7): ok +lawn{outline:[[-4,5],[-4.063,3.301],[-2.611,2.417]]}
+from ground (3d on one point, 2d on one point): no: null
+from slab (3d plain Alt lines R typed 1.7, 2d plain Alt lines R typed 1.7): no: No lawn ground remains inside this outline. Keep it clear of buildings, paving and other ground.
+from slab (3d on one point, 2d on one point): no: null
+from by the wall (3d plain R, 2d plain R): ok +lawn{outline:[[12,-4],[12.5,-7],[14.5,-7.5]]}
+from by the wall (3d Alt lines, 2d Alt lines): ok +lawn{outline:[[12.24,-4.13],[12.34,-7.23],[14.64,-7.33]]}
+from by the wall (3d typed 1.7, 2d typed 1.7): ok +lawn{outline:[[12,-4],[12.178,-5.691],[13.593,-6.633]]}
+from by the wall (3d on one point, 2d on one point): no: null
+from block top (3d plain Alt lines R typed 1.7, 2d plain Alt lines R typed 1.7): no: No lawn ground remains inside this outline. Keep it clear of buildings, paving and other ground.
+from block top (3d on one point, 2d on one point): no: null
+from wall end (3d plain R, 2d plain R): ok +lawn{outline:[[12,-7],[12,-10],[14.5,-10.5]]}
+from wall end (3d Alt lines, 2d Alt lines): ok +lawn{outline:[[12.05,-7.08],[12.15,-10.18],[14.45,-10.28]]}
+from wall end (3d typed 1.7, 2d typed 1.7): ok +lawn{outline:[[12,-7],[12.08,-8.698],[13.494,-9.642]]}
+from wall end (3d on one point, 2d on one point): no: null
+from ceiling (3d plain Alt lines R typed 1.7, 2d plain Alt lines R typed 1.7): no: No lawn ground remains inside this outline. Keep it clear of buildings, paving and other ground.
+from ceiling (3d on one point, 2d on one point): no: null
+from room (3d plain Alt lines R typed 1.7, 2d plain Alt lines R typed 1.7): no: No lawn ground remains inside this outline. Keep it clear of buildings, paving and other ground.
+from room (3d on one point, 2d on one point): no: null
+"
+`;
+
+exports[`structural-grid: drawn, moved and duplicated 1`] = `
+"
+from ground (3d plain): ok +structural-grid{end:[-3,-6],label:A,name:Grid A,parentId:building,start:[-6,-6]}
+from ground (3d Alt lines, 2d Alt lines): ok +structural-grid{end:[-3.03,-6.11],start:[-6.13,-6.21]}
+from ground (3d R, 2d plain R): ok +structural-grid
+from ground (3d typed 1.7, 2d typed 1.7): ok +structural-grid{end:[-4.301,-6.063]}
+from ground (3d on one point, 2d on one point): no: null
+from slab (3d plain R, 2d plain R): ok +structural-grid{end:[25,2.5],start:[22,2]}
+from slab (3d Alt lines, 2d Alt lines): ok +structural-grid{end:[25.23,2.31],start:[22.13,2.21]}
+from slab (3d typed 1.7, 2d typed 1.7): ok +structural-grid{end:[23.692,2.162],start:[22,2]}
+from slab (3d on one point, 2d on one point): no: null
+from by the wall (3d plain R, 2d plain R): ok +structural-grid{end:[6,10.5],start:[3,10]}
+from by the wall (3d Alt lines, 2d Alt lines): ok +structural-grid{end:[6.23,10.34],start:[3.13,10.24]}
+from by the wall (3d typed 1.7, 2d typed 1.7): ok +structural-grid{end:[4.691,10.178],start:[3,10]}
+from by the wall (3d on one point, 2d on one point): no: null
+from block top (3d plain R, 2d plain R): ok +structural-grid{end:[23,20],start:[20,20]}
+from block top (3d Alt lines, 2d Alt lines): ok +structural-grid{end:[23.23,20.21],start:[20.13,20.11]}
+from block top (3d typed 1.7, 2d typed 1.7): ok +structural-grid{end:[21.696,20.11],start:[20,20]}
+from block top (3d on one point, 2d on one point): no: null
+from wall end (3d plain R, 2d plain R): ok +structural-grid{end:[9,10],start:[6,10]}
+from wall end (3d Alt lines, 2d Alt lines): ok +structural-grid{end:[9.18,10.15],start:[6.08,10.05]}
+from wall end (3d typed 1.7, 2d typed 1.7): ok +structural-grid{end:[7.698,10.08],start:[6,10]}
+from wall end (3d on one point, 2d on one point): no: null
+from ceiling (3d plain R, 2d plain R): ok +structural-grid{end:[44,1.5],start:[41,1]}
+from ceiling (3d Alt lines, 2d Alt lines): ok +structural-grid{end:[44.23,1.31],start:[41.13,1.21]}
+from ceiling (3d typed 1.7, 2d typed 1.7): ok +structural-grid{end:[42.692,1.162],start:[41,1]}
+from ceiling (3d on one point, 2d on one point): no: null
+from room (3d plain R, 2d plain R): ok +structural-grid{end:[84,1.5],start:[81,1]}
+from room (3d Alt lines, 2d Alt lines): ok +structural-grid{end:[84.23,1.31],start:[81.13,1.21]}
+from room (3d typed 1.7, 2d typed 1.7): ok +structural-grid{end:[82.692,1.162],start:[81,1]}
+from room (3d on one point, 2d on one point): no: null
+moved (3d plain, 2d plain): ok placed{end:[-1.5,-5],start:[-4.5,-5]}
+moved (3d Alt lines, 2d Alt lines): ok placed{end:[-1.7,-5.2],start:[-4.7,-5.2]}
+moved (3d back, 2d back): ok
+duplicated (3d plain, 2d plain): ok +structural-grid{end:[-1.5,-5],start:[-4.5,-5]}
+"
+`;
+
+exports[`lineset: drawn, moved and duplicated 1`] = `
+"
+from ground (3d plain): ok +lineset{containedIn:level,parentId:level,path:[[-6,0,-6],[-3,0,-6]]}
+from ground (3d Alt lines, 2d Alt lines): ok +lineset{path:[[-6.13,0,-6.21],[-3.03,0,-6.11]]}
+from ground (3d R, 2d plain R): ok +lineset
+from ground (3d typed 1.7, 2d typed 1.7): ok +lineset{path:[[-6,0,-6],[-4.301,0,-6.063]]}
+from ground (3d on one point, 2d on one point): no: null
+from slab (3d plain R, 2d plain R): ok +lineset{path:[[22,0.4,2],[25,0.4,2.5]]}
+from slab (3d Alt lines, 2d Alt lines): ok +lineset{path:[[22.13,0.4,2.21],[25.23,0.4,2.31]]}
+from slab (3d typed 1.7, 2d typed 1.7): ok +lineset{path:[[22,0.4,2],[23.692,0.4,2.162]]}
+from slab (3d on one point, 2d on one point): no: null
+from by the wall (3d plain R, 2d plain R): ok +lineset{path:[[3,0,10],[6,0,10.5]]}
+from by the wall (3d Alt, 2d Alt): ok +lineset{path:[[3.13,0,10.24],[6.23,0,10.34]]}
+from by the wall (3d lines, 2d lines): ok +lineset{path:[[3,0,10],[6.23,0,10.34]]}
+from by the wall (3d typed 1.7, 2d typed 1.7): ok +lineset{path:[[3,0,10],[4.691,0,10.178]]}
+from by the wall (3d on one point, 2d on one point): no: null
+from block top (3d plain R): ok +lineset{path:[[20,1,20],[23,1,20]]}
+from block top (3d Alt): ok +lineset{path:[[20.13,1,20.11],[23.23,1,20.21]]}
+from block top (3d lines): ok +lineset{path:[[20.13,1,20.05],[23.23,1,20.21]]}
+from block top (3d typed 1.7): ok +lineset{path:[[20,1,20],[21.696,1,20.11]]}
+from block top (3d on one point, 2d on one point): no: null
+from block top (2d plain R): ok +lineset{path:[[20,0,20],[23,0,20]]}
+from block top (2d Alt): ok +lineset{path:[[20.13,0,20.11],[23.23,0,20.21]]}
+from block top (2d lines): ok +lineset{path:[[20.13,0,20.05],[23.23,0,20.21]]}
+from block top (2d typed 1.7): ok +lineset{path:[[20,0,20],[21.696,0,20.11]]}
+from wall end (3d plain R, 2d plain R): ok +lineset{path:[[6,0,10],[9,0,10]]}
+from wall end (3d Alt, 2d Alt): ok +lineset{path:[[6.08,0,10.05],[9.18,0,10.15]]}
+from wall end (3d lines, 2d lines): ok +lineset{path:[[6,0,10],[9.18,0,10.15]]}
+from wall end (3d typed 1.7, 2d typed 1.7): ok +lineset{path:[[6,0,10],[7.698,0,10.08]]}
+from wall end (3d on one point, 2d on one point): no: null
+from ceiling (3d plain R, 2d plain R): ok +lineset{path:[[41,0,1],[44,0,1.5]]}
+from ceiling (3d Alt lines, 2d Alt lines): ok +lineset{path:[[41.13,0,1.21],[44.23,0,1.31]]}
+from ceiling (3d typed 1.7, 2d typed 1.7): ok +lineset{path:[[41,0,1],[42.692,0,1.162]]}
+from ceiling (3d on one point, 2d on one point): no: null
+from room (3d plain R, 2d plain R): ok +lineset{path:[[81,0,1],[84,0,1.5]]}
+from room (3d Alt lines, 2d Alt lines): ok +lineset{path:[[81.13,0,1.21],[84.23,0,1.31]]}
+from room (3d typed 1.7, 2d typed 1.7): ok +lineset{path:[[81,0,1],[82.692,0,1.162]]}
+from room (3d on one point, 2d on one point): no: null
+moved (3d plain, 2d plain): ok placed{path:[[-4.5,0,-5],[-1.5,0,-5]]}
+moved (3d Alt lines, 2d Alt lines): ok placed{path:[[-4.7,0,-5.2],[-1.7,0,-5.2]]}
+moved (3d back, 2d back): ok
+duplicated (3d plain, 2d plain): ok +lineset{path:[[-4.5,0,-5],[-1.5,0,-5]]}
+"
+`;
+
+exports[`liquid-line: drawn, moved and duplicated 1`] = `
+"
+from ground (3d plain): ok +liquid-line{containedIn:level,parentId:level,path:[[-6,0,-6],[-3,0,-6]]}
+from ground (3d Alt lines, 2d Alt lines): ok +liquid-line{path:[[-6.13,0,-6.21],[-3.03,0,-6.11]]}
+from ground (3d R, 2d plain R): ok +liquid-line
+from ground (3d typed 1.7, 2d typed 1.7): ok +liquid-line{path:[[-6,0,-6],[-4.301,0,-6.063]]}
+from ground (3d on one point, 2d on one point): no: null
+from slab (3d plain R, 2d plain R): ok +liquid-line{path:[[22,0.4,2],[25,0.4,2.5]]}
+from slab (3d Alt lines, 2d Alt lines): ok +liquid-line{path:[[22.13,0.4,2.21],[25.23,0.4,2.31]]}
+from slab (3d typed 1.7, 2d typed 1.7): ok +liquid-line{path:[[22,0.4,2],[23.692,0.4,2.162]]}
+from slab (3d on one point, 2d on one point): no: null
+from by the wall (3d plain R, 2d plain R): ok +liquid-line{path:[[3,0,10],[6,0,10.5]]}
+from by the wall (3d Alt, 2d Alt): ok +liquid-line{path:[[3.13,0,10.24],[6.23,0,10.34]]}
+from by the wall (3d lines, 2d lines): ok +liquid-line{path:[[3,0,10],[6.23,0,10.34]]}
+from by the wall (3d typed 1.7, 2d typed 1.7): ok +liquid-line{path:[[3,0,10],[4.691,0,10.178]]}
+from by the wall (3d on one point, 2d on one point): no: null
+from block top (3d plain R): ok +liquid-line{path:[[20,1,20],[23,1,20]]}
+from block top (3d Alt): ok +liquid-line{path:[[20.13,1,20.11],[23.23,1,20.21]]}
+from block top (3d lines): ok +liquid-line{path:[[20.13,1,20.05],[23.23,1,20.21]]}
+from block top (3d typed 1.7): ok +liquid-line{path:[[20,1,20],[21.696,1,20.11]]}
+from block top (3d on one point, 2d on one point): no: null
+from block top (2d plain R): ok +liquid-line{path:[[20,0,20],[23,0,20]]}
+from block top (2d Alt): ok +liquid-line{path:[[20.13,0,20.11],[23.23,0,20.21]]}
+from block top (2d lines): ok +liquid-line{path:[[20.13,0,20.05],[23.23,0,20.21]]}
+from block top (2d typed 1.7): ok +liquid-line{path:[[20,0,20],[21.696,0,20.11]]}
+from wall end (3d plain R, 2d plain R): ok +liquid-line{path:[[6,0,10],[9,0,10]]}
+from wall end (3d Alt, 2d Alt): ok +liquid-line{path:[[6.08,0,10.05],[9.18,0,10.15]]}
+from wall end (3d lines, 2d lines): ok +liquid-line{path:[[6,0,10],[9.18,0,10.15]]}
+from wall end (3d typed 1.7, 2d typed 1.7): ok +liquid-line{path:[[6,0,10],[7.698,0,10.08]]}
+from wall end (3d on one point, 2d on one point): no: null
+from ceiling (3d plain R, 2d plain R): ok +liquid-line{path:[[41,0,1],[44,0,1.5]]}
+from ceiling (3d Alt lines, 2d Alt lines): ok +liquid-line{path:[[41.13,0,1.21],[44.23,0,1.31]]}
+from ceiling (3d typed 1.7, 2d typed 1.7): ok +liquid-line{path:[[41,0,1],[42.692,0,1.162]]}
+from ceiling (3d on one point, 2d on one point): no: null
+from room (3d plain R, 2d plain R): ok +liquid-line{path:[[81,0,1],[84,0,1.5]]}
+from room (3d Alt lines, 2d Alt lines): ok +liquid-line{path:[[81.13,0,1.21],[84.23,0,1.31]]}
+from room (3d typed 1.7, 2d typed 1.7): ok +liquid-line{path:[[81,0,1],[82.692,0,1.162]]}
+from room (3d on one point, 2d on one point): no: null
+moved (3d plain, 2d plain): ok placed{path:[[-4.5,0,-5],[-1.5,0,-5]]}
+moved (3d Alt lines, 2d Alt lines): ok placed{path:[[-4.7,0,-5.2],[-1.7,0,-5.2]]}
+moved (3d back, 2d back): ok
+duplicated (3d plain, 2d plain): ok +liquid-line{path:[[-4.5,0,-5],[-1.5,0,-5]]}
+"
+`;

@@ -1,4 +1,8 @@
+import { remapWallRow } from '../../ingress/wall-incidences'
+import { queryNodes } from '../../runtime/node-queries'
+import { editRecord, recordEdits } from '../../runtime/record-edits'
 import type { AnyNode, AnyNodeId, WallNode } from '../../schema'
+import { hasNativeTrait } from '../../schema/element-base-kinds'
 import { getWallCurveFrameAt, getWallCurveLength } from './wall-curve'
 import type { WallPlanPoint } from './wall-move'
 import {
@@ -7,6 +11,10 @@ import {
   uncoveredWallSegments,
   type WallTopologyChanges,
 } from './wall-topology'
+
+function modified(virtual: Record<string, AnyNode>) {
+  return [...recordEdits(virtual)!.keys()].flatMap((id) => virtual[id] ?? [])
+}
 
 export function wallRectangleCorners(a: WallPlanPoint, b: WallPlanPoint): WallPlanPoint[] {
   if (
@@ -35,19 +43,21 @@ export function planWallRectangle(
     start: WallPlanPoint
     end: WallPlanPoint
     wallDefaults?: Partial<WallNode>
+    /** A divided wall stays as its own first piece. */
+    keepDivided?: boolean
   },
 ): { changes: WallTopologyChanges; walls: WallNode[] } {
   if (nodes[args.levelId]?.type !== 'level') throw Error('Select an editable floor.')
   const corners = wallRectangleCorners(args.start, args.end)
   if (!corners.length) throw Error('Both rectangle dimensions must be at least 5 cm.')
-  const virtual = { ...nodes }
+  const virtual = editRecord<AnyNode>(nodes)
   const added = new Set<AnyNodeId>()
   for (let i = 0; i < 4; i++) {
     // A side that runs along existing walls only adds what they don't cover,
     // so snapping to a wall and dragging past its end reuses it rather than
     // doubling it.
-    const levelWalls = Object.values(virtual).filter(
-      (node): node is WallNode => node.type === 'wall' && node.parentId === args.levelId,
+    const levelWalls = queryNodes(virtual, { type: 'wall', parentId: args.levelId }).filter(
+      (node): node is WallNode => hasNativeTrait(node, 'joins') && node.parentId === args.levelId,
     )
     for (const [start, end] of uncoveredWallSegments(
       corners[i]!,
@@ -66,16 +76,18 @@ export function planWallRectangle(
       }
     }
   }
-  const created = Object.values(virtual).filter((n) => !nodes[n.id])
+  const created = modified(virtual).filter((n) => !nodes[n.id])
   return {
     changes: {
       create: created.map((node) => ({ node, parentId: node.parentId as AnyNodeId })),
-      update: Object.values(virtual)
+      update: modified(virtual)
         .filter((n) => nodes[n.id] && n !== nodes[n.id])
         .map((n) => ({ id: n.id, data: n })),
-      delete: Object.keys(nodes).filter((id) => !virtual[id as AnyNodeId]) as AnyNodeId[],
+      delete: [...recordEdits(virtual)!.keys()].filter(
+        (id) => nodes[id as AnyNodeId] && !virtual[id as AnyNodeId],
+      ) as AnyNodeId[],
     },
-    walls: created.filter((n): n is WallNode => n.type === 'wall' && added.has(n.id)),
+    walls: created.filter((n): n is WallNode => hasNativeTrait(n, 'joins') && added.has(n.id)),
   }
 }
 
@@ -87,7 +99,7 @@ export function planWallDivision(
   mintId?: () => string,
 ) {
   const wall = nodes[wallId]
-  if (wall?.type !== 'wall' || !wall.parentId) throw Error('Select a wall.')
+  if (!hasNativeTrait(wall, 'joins') || !wall.parentId) throw Error('Select a wall.')
   const length = getWallCurveLength(wall)
   if (!Number.isFinite(distance) || distance < 0.05 || distance > length - 0.05)
     throw Error('Keep at least 5 cm on each side of the split.')
@@ -97,14 +109,17 @@ export function planWallDivision(
     point: [point.x, point.y],
     radius: 0.001,
     mintId,
-    ignoreWallIds: Object.values(nodes)
-      .filter((n) => n.type === 'wall' && n.id !== wallId)
+    ignoreWallIds: queryNodes(nodes, { type: 'wall', parentId: wall.parentId })
+      .filter((n) => hasNativeTrait(n, 'joins') && n.id !== wallId)
       .map((n) => n.id),
   })
   if (!result.ok || result.plan.changes.create.length !== 2)
     throw Error('Move the split away from doors, windows and mounted objects.')
   const [first, second] = result.plan.changes.create
   const firstId = first!.node.id
+  const remap = new Map([[firstId, wallId]])
+  if (!hasNativeTrait(second!.node, 'joins')) throw Error('Missing split piece')
+  second!.node.links = remapWallRow(second!.node.links, remap)
   const changes: WallTopologyChanges = {
     create: [second!],
     delete: [],
@@ -117,6 +132,9 @@ export function planWallDivision(
         ...op,
         data: {
           ...op.data,
+          ...('links' in op.data && op.data.links
+            ? { links: remapWallRow(op.data.links, remap) }
+            : {}),
           ...(op.data.parentId === firstId ? { parentId: wallId } : {}),
           ...('wallId' in op.data && op.data.wallId === firstId ? { wallId } : {}),
           ...('surfaceBinding' in op.data && op.data.surfaceBinding?.target === firstId
@@ -126,7 +144,7 @@ export function planWallDivision(
       })),
     ],
   }
-  for (const node of Object.values(nodes)) {
+  for (const node of queryNodes(nodes, { type: 'zone', parentId: wall.parentId })) {
     if (
       node.type === 'zone' &&
       node.parentId === wall.parentId &&
@@ -154,7 +172,7 @@ export function planWallDivisions(
   wallId: WallNode['id'],
   distances: readonly number[],
 ): { changes: WallTopologyChanges; points: WallPlanPoint[] } {
-  const virtual = { ...nodes }
+  const virtual = editRecord<AnyNode>(nodes)
   const points: WallPlanPoint[] = []
   for (const distance of [...distances].sort((a, b) => b - a)) {
     const plan = planWallDivision(virtual, wallId, distance)
@@ -168,10 +186,10 @@ export function planWallDivisions(
   }
   return {
     changes: {
-      create: Object.values(virtual)
+      create: modified(virtual)
         .filter((n) => !nodes[n.id])
         .map((node) => ({ node, parentId: node.parentId as AnyNodeId })),
-      update: Object.values(virtual)
+      update: modified(virtual)
         .filter((n) => nodes[n.id] && n !== nodes[n.id])
         .map((n) => ({ id: n.id, data: n })),
       delete: [],

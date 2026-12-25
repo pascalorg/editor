@@ -8,6 +8,8 @@ export function collectQuickActionNodeScope(
   const selected = nodes[selectedId as AnyNodeId]
   if (!selected) return null
 
+  if (scope === 'self') return { [selected.id]: selected } as Record<AnyNodeId, AnyNode>
+
   const collected: Record<AnyNodeId, AnyNode> = {}
   const addSubtree = (rootId: string | null | undefined) => {
     if (!rootId) return

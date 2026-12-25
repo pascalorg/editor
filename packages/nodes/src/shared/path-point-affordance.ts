@@ -8,9 +8,16 @@ import {
   linksOf,
   type PortConnectivity,
   resolveConnectivityUpdates,
+  TUNING,
   useScene,
 } from '@pascal-app/core'
-import { isGridSnapActive, snapPointToGrid, type WallPlanPoint } from '@pascal-app/editor'
+import {
+  isGridSnapActive,
+  jointsCannotFollow,
+  showRefusal,
+  snapPointToGrid,
+  type WallPlanPoint,
+} from '@pascal-app/editor'
 import { findNearestPortXZ, type ScenePort } from '@pascal-app/editor/distribution'
 import { planRunEndCapFollowUpdates } from './automatic-run-end-cap'
 import {
@@ -163,6 +170,7 @@ export function createPathPointMoveAffordance<N extends PathShape & { id: AnyNod
         return [...updates.filter((update) => !capIds.has(update.id)), ...capUpdates]
       }
 
+      let refused = false
       return {
         affectedIds,
         apply({ planPoint, modifiers }) {
@@ -170,18 +178,27 @@ export function createPathPointMoveAffordance<N extends PathShape & { id: AnyNod
           const raw: WallPlanPoint = [planPoint[0], planPoint[1]]
           const [sx, sz] = isGridSnapActive() ? snapPointToGrid(raw) : raw
           let dragged: [number, number, number] = [sx, y, sz]
-          const snap = isEndpoint ? findNearestPortXZ(dragged, snapPorts, 0.4) : null
+          const snap = isEndpoint
+            ? findNearestPortXZ(dragged, snapPorts, TUNING.run.connectionEnd)
+            : null
           if (snap) dragged = [snap.position[0], y, snap.position[2]]
           // Alt = detach: break the joint for this drag — the elbow does NOT
           // re-aim and mated fittings / runs do NOT follow; the vertex moves
           // on its own. Mirrors the 3D selection drag and the wall corner.
           const detached = modifiers.altKey
           // Fitting re-aim: the fitting swings to follow the dragged end and
-          // the run rides its re-aimed collar. Out-of-range turns hold the
-          // frame.
-          if (!detached && fittingEndpoint) {
-            const plan = planFittingEndpointReaim(fittingEndpoint, pointIndex, dragged)
-            if (!plan) return
+          // the run rides its re-aimed collar.
+          const nextPath = initialPath.map((p, i) => (i === pointIndex ? dragged : p))
+          const settle = (can: boolean) => {
+            refused = !can
+            showRefusal(refused ? jointsCannotFollow() : null, dragged)
+          }
+          const plan =
+            !detached && fittingEndpoint
+              ? planFittingEndpointReaim(fittingEndpoint, pointIndex, dragged)
+              : null
+          if (plan) {
+            settle(true)
             write(
               [
                 { id: node.id, data: { path: plan.path, wallAttachment: undefined } },
@@ -193,12 +210,14 @@ export function createPathPointMoveAffordance<N extends PathShape & { id: AnyNod
             )
             return
           }
-          const nextPath = initialPath.map((p, i) => (i === pointIndex ? dragged : p))
-          const follow = detached ? [] : followUpdates(nextPath)
-          // Joints that cannot follow hold the frame, like an out-of-range turn.
-          if (!follow) return
+          const follow = detached ? [] : fittingEndpoint ? null : followUpdates(nextPath)
+          // A turn out of range, or joints that cannot follow: shown alone, and not kept.
+          settle(!!follow)
           write(
-            [{ id: node.id, data: { path: nextPath, wallAttachment: undefined } }, ...follow],
+            [
+              { id: node.id, data: { path: nextPath, wallAttachment: undefined } },
+              ...(follow ?? []),
+            ],
             detached,
             snap ?? undefined,
           )
@@ -206,11 +225,13 @@ export function createPathPointMoveAffordance<N extends PathShape & { id: AnyNod
         canCommit() {
           const final = useScene.getState().nodes[node.id] as N | undefined
           return (
+            !refused &&
             !!final &&
             (final as unknown as { type: string }).type === kind &&
             final.path.length >= 2
           )
         },
+        cancel: () => showRefusal(null),
       }
     },
   }

@@ -1,7 +1,6 @@
 import type { AnyNodeDefinition } from '@pascal-app/core'
 import { beamRenderDefinition } from './beam/definition.render'
 import { blockRenderDefinition } from './block/definition.render'
-import { boxVentRenderDefinition } from './box-vent/definition.render'
 import { buildingRenderDefinition } from './building/definition.render'
 import { cabinetModuleRenderDefinition, cabinetRenderDefinition } from './cabinet/definition.render'
 import { ceilingRenderDefinition } from './ceiling/definition.render'
@@ -18,7 +17,6 @@ import { ductSegmentRenderDefinition } from './duct-segment/definition.render'
 import { ductTerminalRenderDefinition } from './duct-terminal/definition.render'
 import { elementRenderDefinition, elementTypeRenderDefinition } from './element/definition.render'
 import { elevatorRenderDefinition } from './elevator/definition.render'
-import { eyebrowVentRenderDefinition } from './eyebrow-vent/definition.render'
 import { fenceRenderDefinition } from './fence/definition.render'
 import {
   fenceGateRenderDefinition,
@@ -42,11 +40,11 @@ import { pipeSegmentRenderDefinition } from './pipe-segment/definition.render'
 import { pipeTrapRenderDefinition } from './pipe-trap/definition.render'
 import { plantingRenderDefinition } from './planting/definition.render'
 import { proceduralItemRenderDefinition } from './procedural-item/definition.render'
-import { ridgeVentRenderDefinition } from './ridge-vent/definition.render'
 import { robotRenderDefinition } from './robot/definition.render'
 import { rockRenderDefinition } from './rock/definition.render'
 import { roofRenderDefinition } from './roof/definition.render'
 import { roofSegmentRenderDefinition } from './roof-segment/definition.render'
+import { roofVentRenderDefinition } from './roof-vent/definition.render'
 import { scanRenderDefinition } from './scan/definition.render'
 import { separatorRenderDefinition } from './separator/definition.render'
 import { shelfRenderDefinition } from './shelf/definition.render'
@@ -59,7 +57,6 @@ import { stairRenderDefinition } from './stair/definition.render'
 import { stairSegmentRenderDefinition } from './stair-segment/definition.render'
 import { structuralGridRenderDefinition } from './structural-grid/definition.render'
 import { treeRenderDefinition } from './tree/definition.render'
-import { turbineVentRenderDefinition } from './turbine-vent/definition.render'
 import { unitRenderDefinition } from './unit/definition.render'
 import { wallRenderDefinition } from './wall/definition.render'
 import { windowRenderDefinition } from './window/definition.render'
@@ -109,11 +106,8 @@ export const builtinRenderDefinitions: readonly [
   typeof measurementRenderDefinition,
   typeof constructionDimensionRenderDefinition,
   typeof structuralGridRenderDefinition,
-  typeof boxVentRenderDefinition,
-  typeof ridgeVentRenderDefinition,
-  typeof turbineVentRenderDefinition,
+  typeof roofVentRenderDefinition,
   typeof cupolaRenderDefinition,
-  typeof eyebrowVentRenderDefinition,
   typeof chimneyRenderDefinition,
   typeof solarPanelRenderDefinition,
   typeof skylightRenderDefinition,
@@ -174,11 +168,8 @@ export const builtinRenderDefinitions: readonly [
   measurementRenderDefinition,
   constructionDimensionRenderDefinition,
   structuralGridRenderDefinition,
-  boxVentRenderDefinition,
-  ridgeVentRenderDefinition,
-  turbineVentRenderDefinition,
+  roofVentRenderDefinition,
   cupolaRenderDefinition,
-  eyebrowVentRenderDefinition,
   chimneyRenderDefinition,
   solarPanelRenderDefinition,
   skylightRenderDefinition,

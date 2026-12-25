@@ -1,3 +1,4 @@
+import { queryNodes } from '../runtime/node-queries'
 import type { AnyNode, AnyNodeId, BuildingNode, LevelNode } from '../schema'
 import { getLevelElevations, isLevelBelowGrade } from '../services/storey'
 
@@ -35,11 +36,8 @@ function resolveGroundLevel(
   const building = nodes[buildingId as AnyNodeId]
   if (building?.type !== 'building') return null
   const elevations = getLevelElevations(nodes)
-  const levels = Object.values(nodes)
-    .filter(
-      (node): node is LevelNode =>
-        node.type === 'level' && elevations.get(node.id)?.buildingId === buildingId,
-    )
+  const levels = queryNodes<LevelNode>(nodes, { type: 'level' })
+    .filter((node) => elevations.get(node.id)?.buildingId === buildingId)
     .sort((a, b) => a.level - b.level)
   const named = (building as BuildingNode).groundLevelId
   const explicit = named ? levels.find((level) => level.id === named) : undefined

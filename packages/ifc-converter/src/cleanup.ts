@@ -3,6 +3,9 @@ import {
   DEFAULT_WALL_HEIGHT,
   DEFAULT_WALL_THICKNESS,
   type DoorNode,
+  isNativeDoor,
+  isNativeWall,
+  isNativeWindow,
   type WallNode,
   type WindowNode,
 } from '@pascal-app/core'
@@ -99,12 +102,12 @@ export function isPascalAuthored(node: AnyNode | undefined) {
 }
 
 function isOpeningNode(node: AnyNode | undefined): node is OpeningNode {
-  return node?.type === 'door' || node?.type === 'window'
+  return isNativeDoor(node) || isNativeWindow(node)
 }
 
 function getOpeningWallId(opening: OpeningNode, nodes: SceneNodes) {
-  if (opening.wallId && nodes[opening.wallId]?.type === 'wall') return opening.wallId
-  if (opening.parentId && nodes[opening.parentId]?.type === 'wall') return opening.parentId
+  if (opening.wallId && isNativeWall(nodes[opening.wallId])) return opening.wallId
+  if (opening.parentId && isNativeWall(nodes[opening.parentId])) return opening.parentId
   return null
 }
 
@@ -130,7 +133,7 @@ function normalizeChildren(nodes: SceneNodes) {
 
 function syncWallOpeningChildren(nodes: SceneNodes) {
   for (const node of Object.values(nodes)) {
-    if (node.type !== 'wall') continue
+    if (!isNativeWall(node)) continue
     node.children = uniqueExistingChildren(node.children, nodes) as WallNode['children']
   }
 
@@ -138,7 +141,7 @@ function syncWallOpeningChildren(nodes: SceneNodes) {
     if (!isOpeningNode(node)) continue
     const wallId = getOpeningWallId(node, nodes)
     const wall = wallId ? nodes[wallId] : undefined
-    if (wall?.type !== 'wall') continue
+    if (!isNativeWall(wall)) continue
     if (!wall.children.includes(node.id)) {
       wall.children.push(node.id)
     }
@@ -159,7 +162,7 @@ function wallLength(wall: WallNode) {
 
 function pruneTinyWalls(nodes: SceneNodes, stats: IfcConversionSimplificationStats) {
   for (const node of Object.values(nodes)) {
-    if (node.type !== 'wall' || isPascalAuthored(node)) continue
+    if (!isNativeWall(node) || isPascalAuthored(node)) continue
     if (wallLength(node) >= MIN_WALL_LENGTH) continue
     if (node.children.length > 0) continue
     delete nodes[node.id]
@@ -290,7 +293,7 @@ function openingWorldPosition(opening: OpeningNode, wall: WallNode): [number, nu
 }
 
 function clampOpeningAlongWall(opening: OpeningNode, along: number, wallLengthValue: number) {
-  const width = opening.width ?? (opening.type === 'door' ? 0.9 : 1.0)
+  const width = opening.width ?? (isNativeDoor(opening) ? 0.9 : 1.0)
   const half = width / 2
   const lo = Math.min(half, wallLengthValue / 2)
   const hi = Math.max(wallLengthValue - half, wallLengthValue / 2)
@@ -337,7 +340,7 @@ function collectOpeningIdsForWalls(nodes: SceneNodes, wallIds: Set<string>) {
 
   for (const wallId of wallIds) {
     const wall = nodes[wallId]
-    if (wall?.type !== 'wall') continue
+    if (!isNativeWall(wall)) continue
     for (const childId of wall.children) {
       childIds.add(childId)
       childOriginWall.set(childId, wallId)
@@ -442,7 +445,7 @@ function mergeWallFragments(
   options: Required<IfcConversionSimplificationOptions>,
 ) {
   const segments = Object.values(nodes)
-    .filter((node): node is WallNode => node.type === 'wall' && !isPascalAuthored(node))
+    .filter((node): node is WallNode => isNativeWall(node) && !isPascalAuthored(node))
     .map(toWallSegment)
     .filter((segment): segment is WallSegment => segment !== null)
 
@@ -487,10 +490,9 @@ function signatureNumber(value: number | undefined, tolerance: number) {
 
 function openingSignature(opening: OpeningNode) {
   const [x, y, z] = opening.position
-  const family =
-    opening.type === 'door'
-      ? `${opening.openingKind}:${opening.openingShape}:${opening.doorType}`
-      : `${opening.openingKind}:${opening.openingShape}:${opening.windowType}`
+  const family = isNativeDoor(opening)
+    ? `${opening.openingKind}:${opening.openingShape}:${opening.doorType}`
+    : `${opening.openingKind}:${opening.openingShape}:${opening.windowType}`
   return [
     opening.type,
     family,

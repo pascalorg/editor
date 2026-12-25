@@ -1,4 +1,5 @@
 import type { AnyNode, AnyNodeId, LevelNode, SlabNode } from '../schema'
+import { isNativeBeam, isNativeSlab } from '../schema/element-base-kinds'
 import {
   BEAM_SIZE_PRESETS,
   type BeamMaterial,
@@ -298,7 +299,7 @@ export function levelFloorAt(
   let best: SlabNode | null = null
   for (const childId of level.children) {
     const child = nodes[childId as AnyNodeId]
-    if (child?.type !== 'slab' || child.visible === false) continue
+    if (!isNativeSlab(child) || child.visible === false) continue
     if (child.recessed === true || isSiteFlatwork(child) || child.polygon.length < 3) continue
     if (!slabHolds(child, [point[0], point[1]])) continue
     if (!best || child.elevation > best.elevation) best = child
@@ -377,7 +378,7 @@ export function beamsOverPoint(
 ): BeamNode[] {
   const found: { beam: BeamNode; bottom: number }[] = []
   for (const node of Object.values(nodes)) {
-    if (node?.type !== 'beam' || node.parentId !== levelId || node.visible === false) continue
+    if (!isNativeBeam(node) || node.parentId !== levelId || node.visible === false) continue
     const { start, length, direction, normal, width } = beamPlan(node)
     const rx = point[0] - start[0]
     const rz = point[1] - start[1]
@@ -405,4 +406,30 @@ export function postStationsAlong(
     const t = index / spans
     return [start[0] + (end[0] - start[0]) * t, start[1] + (end[1] - start[1]) * t] as P
   })
+}
+
+/** Rectangles about the section centre, shared by render buffers and IFC solids.
+ * A 1.5 mm seam separates adjacent plies without changing their outside faces. */
+export function beamSection(beam: Pick<BeamNode, 'width' | 'depth' | 'plies' | 'material'>) {
+  const { width, depth } = beam
+  const box = (height: number, across: number, y: number, z: number) => ({ height, across, y, z })
+  if (beam.material === 'steel') {
+    // A W8x10's flanges are 0.205 in, its web 0.17 in: the same proportions at any size.
+    const flange = Math.max(0.004, depth * 0.026)
+    const web = Math.max(0.003, width * 0.043)
+    return [
+      box(flange, width, depth / 2 - flange / 2, 0),
+      box(flange, width, -depth / 2 + flange / 2, 0),
+      box(depth - flange * 2, web, 0, 0),
+    ]
+  } else if (beam.plies > 1) {
+    // The seams fall between the plies; the outer faces stay the beam's.
+    const seam = Math.min(0.0015, width / beam.plies / 2)
+    const ply = (width - seam * (beam.plies - 1)) / beam.plies
+    return Array.from({ length: beam.plies }, (_, index) =>
+      box(depth, ply, 0, -width / 2 + ply / 2 + index * (ply + seam)),
+    )
+  } else {
+    return [box(depth, width, 0, 0)]
+  }
 }

@@ -19,11 +19,12 @@ import {
 } from '@pascal-app/viewer/ui'
 import { act, create } from '@react-three/test-renderer'
 import useEditor from '../store/use-editor'
+import { fixtureWithFloors } from './__fixtures__/fixture-with-floors'
 import villaAurelia from './__fixtures__/owner-villa-aurelia-basement.json'
 import { useEditorLevelDisplay } from './editor-level-display'
 
 // The owner's villa (13 Oct), trimmed: its Lower Ground lies 3.35 m under the lawn.
-const villa = villaAurelia.nodes as unknown as Record<AnyNodeId, AnyNode>
+const villa = fixtureWithFloors(villaAurelia.nodes)
 const lowerGround = 'level_68jf2zqaukfjof3m' as LevelNode['id']
 const pianoNobile = 'level_ztimtvrgdzzd6c9f' as LevelNode['id']
 

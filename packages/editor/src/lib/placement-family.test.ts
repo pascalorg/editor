@@ -5,6 +5,8 @@ import {
   ClassElementNode,
   clearSceneHistory,
   ItemNode,
+  initializeWallLayout,
+  isNativeWall,
   LevelNode,
   nodeRegistry,
   type PlacementDefinition,
@@ -38,7 +40,7 @@ const opening: PlacementDefinition = {
   options: { hosts: ['wall'], vertical: 'free' },
   clamp(node, host, position, nodes) {
     if (
-      host.type !== 'wall' ||
+      !isNativeWall(host) ||
       !('width' in node) ||
       !('height' in node) ||
       node.height === undefined
@@ -65,6 +67,7 @@ function seed() {
     width: 1,
     height: 1,
   })
+  initializeWallLayout([a, b, window])
   const slab = SlabNode.parse({
     id: 'slab_family',
     parentId: level.id,

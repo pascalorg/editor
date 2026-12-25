@@ -16,11 +16,12 @@ export function placementNoticeOf(
   nodes: Readonly<Record<string, AnyNode>>,
   nodeId: string,
   live?: LiveTransformLike,
+  sceneNodes = nodes,
 ): PlacementNotice | null {
   const node = nodes[nodeId as AnyNodeId]
-  const notice = node ? nodeRegistry.get(node.type)?.placementNotice : undefined
+  const notice = node ? nodeRegistry.forNode(node)?.placementNotice : undefined
   if (!(node && notice)) return null
-  return notice(node as never, live ? { nodes, live } : { nodes })
+  return notice(node as never, { nodes, live, sceneNodes })
 }
 
 export function previewPlacementNoticeOf(
@@ -35,7 +36,7 @@ export function previewPlacementNoticeOf(
   for (const node of draft.contextNodes) context[node.id] = node
   if (draft.parentNode) context[draft.parentNode.id] = draft.parentNode
   context[draft.node.id] = draft.node
-  return placementNoticeOf(context, draft.node.id)
+  return placementNoticeOf(context, draft.node.id, undefined, nodes)
 }
 
 /**
@@ -64,11 +65,13 @@ export function usePlacementNotice(
     const draft = usePlacementPreview.getState()
     if (draft.reason) return JSON.stringify({ line: draft.reason })
     const nodes = useScene.getState().nodes
-    const notice = nodeId
-      ? placementNoticeOf(nodes, nodeId, useLiveTransforms.getState().get(nodeId))
-      : preview && draft.node
+    // What is in hand is read as it would be put down, with what comes with it.
+    const notice =
+      draft.node && (nodeId ? draft.node.id === nodeId : preview)
         ? previewPlacementNoticeOf(nodes, draft)
-        : null
+        : nodeId
+          ? placementNoticeOf(nodes, nodeId, useLiveTransforms.getState().get(nodeId))
+          : null
     return notice ? JSON.stringify(notice) : null
   }, [nodeId, preview])
   const text = useSyncExternalStore(subscribe, read, read)

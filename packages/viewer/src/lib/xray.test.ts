@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
-import { type AnyNode, nodeRegistry } from '@pascal-app/core'
+import { type AnyNode, elementBaseKind, nodeRegistry } from '@pascal-app/core'
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, Vector3 } from 'three'
 import { resolveGlbPick, xrayActive } from '../index'
 import { mergeBakedStatic } from './glb-merge'
@@ -23,7 +23,8 @@ beforeEach(() => {
   ] as const)
     nodeRegistry._register({
       kind,
-      schemaVersion: 1,
+      elementBase: !!elementBaseKind(kind),
+      schemaVersion: elementBaseKind(kind)?.version ?? 1,
       extensions: { 'pascal:viewer': { family } },
     } as never)
 })

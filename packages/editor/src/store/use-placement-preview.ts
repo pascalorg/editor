@@ -21,6 +21,8 @@ export type PlacementPreviewDimension = {
   offsetNormal: [number, number]
   offsetDistance: number
   value: number
+  /** A click on it types it; any other is only read, and the pointer goes through it. */
+  typeable?: boolean
   renderIn3d?: boolean
   renderInFloorplan?: boolean
 }
@@ -70,7 +72,16 @@ const usePlacementPreview = create<PlacementPreviewState>((set) => ({
   valid: true,
   reason: null,
   reasonAt: null,
-  setValidity: (valid, reason = null, reasonAt = null) => set({ valid, reason, reasonAt }),
+  // Said at every pointer move, mostly unchanged: only a change may wake what listens.
+  setValidity: (valid, reason = null, reasonAt = null) =>
+    set((state) =>
+      state.valid === valid &&
+      state.reason === reason &&
+      (state.reasonAt === reasonAt ||
+        (!!reasonAt && !!state.reasonAt?.every((value, axis) => value === reasonAt[axis])))
+        ? state
+        : { valid, reason, reasonAt },
+    ),
   contextNodes: [],
   parentNode: null,
   dimensions: [],

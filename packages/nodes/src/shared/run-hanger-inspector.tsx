@@ -1,8 +1,9 @@
 'use client'
 
-import { type AnyNodeId, emitter, usePascalI18n, useScene } from '@pascal-app/core'
+import { type AnyNodeId, emitter, isNativeWall, usePascalI18n, useScene } from '@pascal-app/core'
 import { SliderControl } from '@pascal-app/editor'
 import { useMemo } from 'react'
+import { isPortKind } from './linked-port'
 import { useNodesFieldPreview } from './live-preview'
 import { planRunHangerSlots, type SupportedRun } from './run-hangers'
 import SystemCheckPanel from './system-check-panel'
@@ -16,14 +17,14 @@ export default function RunHangerInspector({ node }: { node: SupportedRun }) {
   const hosts = Object.values(nodes).filter(
     (candidate) =>
       candidate.parentId === node.parentId &&
-      (candidate.type === 'wall' || candidate.type === 'ceiling'),
+      (isNativeWall(candidate) || candidate.type === 'ceiling'),
   )
   const buildOverridePatch = (
     id: string,
     patch: { fraction?: number; skipped?: boolean; hostId?: string },
   ) => {
     const live = useScene.getState().nodes[node.id]
-    if (live?.type !== 'duct-segment' && live?.type !== 'pipe-segment') return null
+    if (!isPortKind(live, 'duct-segment') && !isPortKind(live, 'pipe-segment')) return null
     return {
       hangerOverrides: {
         ...live.hangerOverrides,
@@ -38,7 +39,7 @@ export default function RunHangerInspector({ node }: { node: SupportedRun }) {
   return (
     <>
       <SystemCheckPanel nodeId={node.id} nodes={nodes} />
-      <section className="space-y-2 border-t pt-3">
+      <section className="space-y-2 border-t px-3 py-3">
         <h3 className="text-sm font-medium">
           {i18n._({
             id: 'node.shared.runHangerInspector.individualHangers',
@@ -109,7 +110,8 @@ export default function RunHangerInspector({ node }: { node: SupportedRun }) {
                     if (!(Number.isFinite(value) && value >= 0 && value <= length && length > 0))
                       return
                     const live = useScene.getState().nodes[node.id]
-                    if (live?.type !== 'duct-segment' && live?.type !== 'pipe-segment') return
+                    if (!isPortKind(live, 'duct-segment') && !isPortKind(live, 'pipe-segment'))
+                      return
                     const currentFraction =
                       live.hangerOverrides?.[slot.id]?.fraction ?? slot.fraction
                     if (Math.abs(value - currentFraction * length) > 0.0005) {

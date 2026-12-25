@@ -4,9 +4,10 @@ import {
   CABINET_METRIC_DEFAULTS,
   type CabinetModuleNode,
   type CabinetNode,
-  calculateLevelMiters,
+  calculateWallMiters,
   cloneNodesInto,
   getWallPlanFootprint,
+  isNativeWall,
   nodeRegistry,
   resolveLevelId,
   type SceneApi,
@@ -683,7 +684,7 @@ function cabinetArrayCloneNodes(
   const subtree = sceneApi.getSubtree(source.id as AnyNodeId)
   if (!subtree) return null
 
-  const duplicable = nodeRegistry.get(source.type)?.capabilities?.duplicable
+  const duplicable = nodeRegistry.forNode(source)?.capabilities?.duplicable
   const prepared =
     duplicable && typeof duplicable === 'object' && duplicable.prepareSubtreeClone
       ? duplicable.prepareSubtreeClone({
@@ -1505,8 +1506,7 @@ function resolveWallLimitedWidth({
 
   const walls = Object.values(nodes).filter(
     (node): node is WallNode =>
-      node?.type === 'wall' &&
-      resolveLevelId(node, nodes as Record<string, AnyNode>) === hostLevelId,
+      isNativeWall(node) && resolveLevelId(node, nodes as Record<string, AnyNode>) === hostLevelId,
   )
   if (walls.length === 0) return desiredWidth
 
@@ -1515,7 +1515,7 @@ function resolveWallLimitedWidth({
     rotation,
   }
   const runAxis: readonly [number, number] = [Math.cos(rotation), -Math.sin(rotation)]
-  const miterData = calculateLevelMiters(walls)
+  const miterData = calculateWallMiters(walls)
   let blockingDistance = Number.POSITIVE_INFINITY
 
   for (const wall of walls) {
@@ -1577,13 +1577,12 @@ function resolveSideAddedModuleWidth({
 
   const walls = Object.values(nodes).filter(
     (node): node is WallNode =>
-      node?.type === 'wall' &&
-      resolveLevelId(node, nodes as Record<string, AnyNode>) === hostLevelId,
+      isNativeWall(node) && resolveLevelId(node, nodes as Record<string, AnyNode>) === hostLevelId,
   )
   if (walls.length === 0) return desiredWidth
 
   const runWorld = resolveCabinetWorldTransform(run, nodes)
-  const miterData = calculateLevelMiters(walls)
+  const miterData = calculateWallMiters(walls)
   const minZ = centerZ - depth / 2
   const maxZ = centerZ + depth / 2
   const anchorEdge = side === 'right' ? centerX - desiredWidth / 2 : centerX + desiredWidth / 2
@@ -1634,13 +1633,12 @@ function resolveCornerSourceSideWallLimitedWidth({
 
   const walls = Object.values(nodes).filter(
     (node): node is WallNode =>
-      node?.type === 'wall' &&
-      resolveLevelId(node, nodes as Record<string, AnyNode>) === hostLevelId,
+      isNativeWall(node) && resolveLevelId(node, nodes as Record<string, AnyNode>) === hostLevelId,
   )
   if (walls.length === 0) return desiredWidth
 
   const runWorld = resolveCabinetWorldTransform(run, nodes)
-  const miterData = calculateLevelMiters(walls)
+  const miterData = calculateWallMiters(walls)
   const minZ = module.position[2] - module.depth / 2
   const maxZ = module.position[2] + module.depth / 2
   const centerZ = module.position[2]

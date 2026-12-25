@@ -8,6 +8,7 @@ import {
   siteBrief,
   type YardKey,
 } from '../lib/site-placement'
+import { isNativeSlab } from '../schema/element-base-kinds'
 import { targetBuilding } from './add-level'
 import { pointInPolygon, type Vec2 } from './plan-geometry'
 import { queryNodes } from './scene-queries'
@@ -89,7 +90,7 @@ function outdoorOnLevels(nodes: SceneNodes, buildingId: string, rings: readonly 
   const moved: { id: string; type: string; name?: string }[] = []
   for (const node of queryNodes(nodes, { type: ['fence', 'slab', 'item'] })) {
     if (!(node.parentId && levels.has(node.parentId))) continue
-    const flatwork = node.type === 'slab' && isSiteFlatwork(node)
+    const flatwork = isNativeSlab(node) && isSiteFlatwork(node)
     const outdoorItem =
       node.type === 'item' && outside(node.position[0] ?? 0, node.position[2] ?? 0)
     if (node.type === 'fence' || flatwork || outdoorItem)

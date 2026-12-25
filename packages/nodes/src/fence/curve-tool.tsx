@@ -23,6 +23,7 @@ import {
 } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { createCarriedGesture } from '../shared/carried-gesture'
 
 /**
  * Phase 5 Stage D — fence curve tool (kind-owned).
@@ -55,12 +56,13 @@ export const CurveFenceTool: React.FC<{ node: FenceNode }> = ({ node }) => {
   }, [])
 
   useEffect(() => {
-    const nodeId = node.id
+    const nodeId = node.id as AnyNodeId
     const originalCurveOffset = originalCurveOffsetRef.current
     const chord = getWallChordFrame(node)
     const maxCurveOffset = getMaxWallCurveOffset(node)
 
-    let releaseHistory = acquireSceneHistoryPause(useScene)
+    const edit = createCarriedGesture(useScene)
+    const releaseHistory = acquireSceneHistoryPause(useScene)
     let wasFinalized = false
 
     const applyPreview = (curveOffset: number) => {
@@ -75,17 +77,7 @@ export const CurveFenceTool: React.FC<{ node: FenceNode }> = ({ node }) => {
       }
       const handlePoint = getWallMidpointHandlePoint(nextNode)
       setCursorLocalPos([handlePoint.x, 0, handlePoint.y])
-      useScene.getState().updateNode(nodeId, { curveOffset })
-      useScene.getState().markDirty(nodeId as AnyNodeId)
-    }
-
-    const restoreOriginal = () => {
-      if (previewOffsetRef.current === originalCurveOffset) {
-        return
-      }
-      previewOffsetRef.current = originalCurveOffset
-      useScene.getState().updateNode(nodeId, { curveOffset: originalCurveOffset })
-      useScene.getState().markDirty(nodeId as AnyNodeId)
+      edit.show([{ id: nodeId, data: { curveOffset } }], [handlePoint.x, handlePoint.y])
     }
 
     const onGridMove = (event: GridEvent) => {
@@ -121,20 +113,11 @@ export const CurveFenceTool: React.FC<{ node: FenceNode }> = ({ node }) => {
         return
       }
 
-      const curveOffset = previewOffsetRef.current
+      if (!edit.canCommit()) return
       wasFinalized = true
-
-      if (curveOffset !== originalCurveOffset) {
-        // Restore original baseline while paused so the next resume+update
-        // registers as a single tracked change (undo reverts to original).
-        useScene.getState().updateNode(nodeId, { curveOffset: originalCurveOffset })
-        useScene.getState().markDirty(nodeId as AnyNodeId)
-
-        releaseHistory()
-        useScene.getState().updateNode(nodeId, { curveOffset })
-        useScene.getState().markDirty(nodeId as AnyNodeId)
-        releaseHistory = acquireSceneHistoryPause(useScene)
-      }
+      releaseHistory()
+      if (previewOffsetRef.current !== originalCurveOffset) edit.commit()
+      else edit.end()
 
       triggerSFX('sfx:item-place')
       useViewer.getState().setSelection({ selectedIds: [nodeId] })
@@ -144,7 +127,7 @@ export const CurveFenceTool: React.FC<{ node: FenceNode }> = ({ node }) => {
 
     const onCancel = () => {
       if (wasFinalized) return
-      restoreOriginal()
+      edit.end()
       wasFinalized = true
       useViewer.getState().setSelection({ selectedIds: [nodeId] })
       releaseHistory()
@@ -157,9 +140,7 @@ export const CurveFenceTool: React.FC<{ node: FenceNode }> = ({ node }) => {
     emitter.on('tool:cancel', onCancel)
 
     return () => {
-      if (!wasFinalized) {
-        restoreOriginal()
-      }
+      if (!wasFinalized) edit.end()
       releaseHistory()
       emitter.off('grid:move', onGridMove)
       emitter.off('grid:click', onGridClick)

@@ -156,7 +156,7 @@ describe('SiteNode parcel / setback fields', () => {
         apn: '1829333TP000012000010A',
         county: 'Hillsborough',
         layer: 'arcgis-fl',
-        lotAreaSqFt: 10487,
+        lotArea: 10487 * 0.09290304,
         originLngLat: [-82.502133736593, 27.922462714131],
         source: 'gis-parcel',
         state: 'FL',

@@ -2,6 +2,9 @@ import {
   type AnyNode,
   type AnyNodeId,
   type GeometryContext,
+  isNativeDoor,
+  isNativeRoof,
+  isNativeWindow,
   nodeRegistry,
   type RoofNode,
   type RoofSegmentNode,
@@ -36,8 +39,8 @@ export function resolveRoofGeometryDependencies(
   const scene = ctx?.sceneNodes ?? {}
   const resolveNode = (id: string | null | undefined) =>
     id ? (scene[id as AnyNodeId] ?? ctx?.resolve?.<AnyNode>(id as AnyNodeId)) : undefined
-  const roofCandidate = node.type === 'roof' ? node : (ctx?.parent ?? resolveNode(node.parentId))
-  const roof = roofCandidate?.type === 'roof' ? roofCandidate : undefined
+  const roofCandidate = isNativeRoof(node) ? node : (ctx?.parent ?? resolveNode(node.parentId))
+  const roof = isNativeRoof(roofCandidate) ? roofCandidate : undefined
   const nodes: Record<string, AnyNode> = { [node.id]: node }
   if (roof) nodes[roof.id] = roof
   const parentLevel = resolveNode(roof?.parentId)
@@ -52,11 +55,11 @@ export function resolveRoofGeometryDependencies(
   if (parentLevel && 'children' in parentLevel && Array.isArray(parentLevel.children)) {
     for (const id of parentLevel.children) {
       const sibling = resolveNode(id)
-      if (sibling?.type === 'roof') addTree(sibling)
+      if (isNativeRoof(sibling)) addTree(sibling)
     }
   }
   for (const value of Object.values(scene))
-    if (value.type === 'roof' && value.parentId === roof?.parentId) addTree(value)
+    if (isNativeRoof(value) && value.parentId === roof?.parentId) addTree(value)
   if (roof) addTree(roof)
   for (const child of ctx?.children ?? []) addTree(child)
   for (const value of Object.values(nodes)) if (value.type === 'roof-segment') addTree(value)
@@ -66,14 +69,14 @@ export function resolveRoofGeometryDependencies(
     for (const id of segment.children ?? []) {
       const child = nodes[id]
       if (!child || child.metadata?.isTransient) continue
-      const registered = nodeRegistry.get(child.type)?.capabilities.roofAccessory
+      const registered = nodeRegistry.forNode(child)?.capabilities.roofAccessory
       const geometry = registered?.buildCut
         ? registered.buildCut(child, segment)
         : child.type === 'skylight'
           ? buildSkylightRoofCut(child, segment)
           : child.type === 'dormer'
             ? buildDormerRoofCut(child)
-            : child.type === 'window' || child.type === 'door'
+            : isNativeWindow(child) || isNativeDoor(child)
               ? buildRoofWallOpeningCut(child, segment)
               : null
       if (!geometry) continue
@@ -85,8 +88,7 @@ export function resolveRoofGeometryDependencies(
         ),
         indices: geometry.index ? Array.from(geometry.index.array) : undefined,
         scope:
-          registered?.cutScope ??
-          (child.type === 'window' || child.type === 'door' ? 'wall' : 'all'),
+          registered?.cutScope ?? (isNativeWindow(child) || isNativeDoor(child) ? 'wall' : 'all'),
       })
       geometry.dispose()
     }
@@ -135,7 +137,7 @@ export const buildPlainRoofSegmentGeometry: PlainGeometryBuilder<
       input,
       roofMaterialSlots(
         input.node,
-        parent?.type === 'roof' ? parent : undefined,
+        isNativeRoof(parent) ? parent : undefined,
         input.deps.wallCladding,
         input.deps.wallFace,
       ),

@@ -8,6 +8,8 @@ import {
   createRoomTopologyIndex,
   getWallArcData,
   getWallFaceOffsets,
+  isNativeSlab,
+  isNativeWall,
   levelBoundaries,
   type MultiPolygon,
   queryNodes,
@@ -145,7 +147,7 @@ function candidateRole(
   const { zoneId } = geometry.key
   if (node.type === 'zone') return node.id === zoneId ? 'zone' : null
   if (node.type === 'ceiling') return node.zoneId === zoneId ? 'ceiling' : null
-  if (node.type !== 'slab') return null
+  if (!isNativeSlab(node)) return null
   if (geometry.mezzanine)
     return node.support === 'open' && node.zoneIds?.includes(zoneId) ? 'slab' : null
   return node.support !== 'open' &&
@@ -214,7 +216,7 @@ function candidateSignature(node: AnyNode): string {
       node.seed,
       node.hostZoneId,
     ])
-  if (node.type === 'slab')
+  if (isNativeSlab(node))
     return JSON.stringify([node.name, node.polygon, node.support, node.autoFromWalls, node.zoneIds])
   if (node.type === 'ceiling') return JSON.stringify([node.name, node.zoneId])
   return ''
@@ -304,15 +306,15 @@ export function resolveRoomHit(
   // A mezzanine's plate (railing included) and ceiling name their own room; the
   // host floor under it and every other surface resolve by the point, which
   // never lands in a mezzanine.
-  if (node?.type === 'slab' && node.support === 'open')
+  if (isNativeSlab(node) && node.support === 'open')
     return index.roomForZone?.(levelId, node.zoneIds?.[0] ?? '') ?? null
   if (node?.type === 'ceiling' && node.zoneId) {
     const own = index.roomForZone?.(levelId, node.zoneId)
     if (own) return own
   }
-  if (!node || node.type === 'slab' || node.type === 'ceiling')
+  if (!node || isNativeSlab(node) || node.type === 'ceiling')
     return index.roomAtPoint(levelId, point)
-  if (node.type !== 'wall') return null
+  if (!isNativeWall(node)) return null
   let frame = wallFrames.get(node)
   if (!frame) {
     frame = wallHitFrame(node)
@@ -364,7 +366,7 @@ function soleWallRoom(index: RoomHitIndex, levelId: string, wallId: string) {
 }
 
 function isBoundary(node: AnyNode): node is BoundaryNode {
-  return node.type === 'wall' || node.type === 'separator'
+  return isNativeWall(node) || node.type === 'separator'
 }
 
 function sameBoundary(a: BoundaryNode, b: AnyNode | undefined) {
@@ -378,7 +380,7 @@ function sameBoundary(a: BoundaryNode, b: AnyNode | undefined) {
     a.end[0] === b.end[0] &&
     a.end[1] === b.end[1] &&
     (a.type === 'separator' ||
-      (b.type === 'wall' &&
+      (isNativeWall(b) &&
         a.curveOffset === b.curveOffset &&
         a.thickness === b.thickness &&
         a.justification === b.justification))

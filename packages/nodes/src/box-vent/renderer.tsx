@@ -27,8 +27,8 @@ import { boxVentMaterialSlots, buildPlainBoxVentGeometry } from './plain-geometr
  */
 const BoxVentRenderer = ({ node: storeNode }: { node: BoxVentNode }) => {
   const ref = useRef<THREE.Group>(null!)
-  useRegistry(storeNode.id, 'box-vent', ref)
-  const handlers = useNodeEvents(storeNode, 'box-vent')
+  useRegistry(storeNode.id, 'roof-vent', ref)
+  const handlers = useNodeEvents(storeNode, 'roof-vent')
   const shading = useViewer((s) => s.shading)
   const textures = useViewer((s) => s.textures)
   const colorPreset: ColorPreset = useViewer((s) => s.colorPreset)

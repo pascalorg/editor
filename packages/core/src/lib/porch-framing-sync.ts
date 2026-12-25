@@ -1,5 +1,6 @@
 import { queryNodes } from '../runtime/node-queries'
 import type { AnyNode, AnyNodeId, SlabNode, ZoneNode } from '../schema'
+import { isNativeBeam, isNativeColumn } from '../schema/element-base-kinds'
 import type { BeamNode } from '../schema/nodes/beam'
 import type { ColumnNode } from '../schema/nodes/column'
 import { beamBottomElevation, createBeam } from './beam'
@@ -29,7 +30,7 @@ export type PorchPartMetadata = { porchOf: string; porchPart: string; porchSeed:
 
 /** The porch a post or beam was made for, when the kernel made it. */
 export function porchPartOf(node: AnyNode | null | undefined): PorchPartMetadata | null {
-  if (node?.type !== 'column' && node?.type !== 'beam') return null
+  if (!isNativeColumn(node) && !isNativeBeam(node)) return null
   const metadata = node.metadata as Partial<PorchPartMetadata> | undefined
   return typeof metadata?.porchOf === 'string' && typeof metadata.porchPart === 'string'
     ? (metadata as PorchPartMetadata)
@@ -50,7 +51,7 @@ const round = (value: number) => Math.round(value * 1e6) / 1e6
 
 /** A part's shape, as it was made: anything else is a hand edit. */
 function seedOf(part: PorchPart): string {
-  if (part.type === 'column')
+  if (isNativeColumn(part))
     return JSON.stringify(
       [part.position[0], part.position[2], part.width, part.depth, part.height, part.rotation].map(
         round,
@@ -117,6 +118,7 @@ function buildParts(
   levelId: string,
   nodes: Nodes,
   mintId: (kind: 'column' | 'beam') => string,
+  resetSections: boolean,
 ): PorchPart[] {
   const settings = porchFramingSettings(zone)
   const byKey = new Map(owned.map((part) => [porchPartOf(part)!.porchPart, part]))
@@ -131,22 +133,29 @@ function buildParts(
       supportSlabId: plate?.id,
       name: `${zone.name} beam`,
     })
-    const beam: BeamNode =
-      existing?.type === 'beam'
-        ? {
-            ...existing,
-            start: fresh.start,
-            end: fresh.end,
-            width: fresh.width,
-            depth: fresh.depth,
-            size: fresh.size,
-            plies: fresh.plies,
-            material: fresh.material,
-            placement: 'dropped',
-            topElevation: undefined,
-            supportSlabId: plate?.id,
-          }
-        : { ...fresh, id: mintId('beam') as BeamNode['id'] }
+    // A material edit or a cleared stock label doesn't change the span.
+    // Re-solving a room must keep those edits unless the user explicitly
+    // asked to rebuild the framing or picked a different section.
+    const keepSection =
+      !resetSections &&
+      isNativeBeam(existing) &&
+      existing.width === fresh.width &&
+      existing.depth === fresh.depth
+    const beam: BeamNode = isNativeBeam(existing)
+      ? {
+          ...existing,
+          start: fresh.start,
+          end: fresh.end,
+          width: fresh.width,
+          depth: fresh.depth,
+          size: keepSection ? existing.size : fresh.size,
+          plies: keepSection ? existing.plies : fresh.plies,
+          material: keepSection ? existing.material : fresh.material,
+          placement: 'dropped',
+          topElevation: undefined,
+          supportSlabId: plate?.id,
+        }
+      : { ...fresh, id: mintId('beam') as BeamNode['id'] }
     beams.set(planned.key, withPorch(beam, zone, planned.key) as BeamNode)
   }
   const foot = plate?.elevation ?? 0
@@ -161,31 +170,30 @@ function buildParts(
     const rotation = run ? yawOf(run.start, run.end) : 0
     const existing = byKey.get(planned.key)
     const position: [number, number, number] = [planned.position[0], 0, planned.position[1]]
-    const post: ColumnNode =
-      existing?.type === 'column'
-        ? {
-            ...existing,
-            ...(framingPostSize(existing) === settings.postSize
-              ? {}
-              : framingPostFields(settings.postSize, existing.postBase ?? 'post-base')),
-            position,
-            rotation,
+    const post: ColumnNode = isNativeColumn(existing)
+      ? {
+          ...existing,
+          ...(framingPostSize(existing) === settings.postSize
+            ? {}
+            : framingPostFields(settings.postSize, existing.postBase ?? 'post-base')),
+          position,
+          rotation,
+          height,
+          supportSlabId: plate?.id,
+        }
+      : {
+          ...createFramingPost({
+            position: planned.position,
+            size: settings.postSize,
+            base: 'post-base',
             height,
+            levelId,
             supportSlabId: plate?.id,
-          }
-        : {
-            ...createFramingPost({
-              position: planned.position,
-              size: settings.postSize,
-              base: 'post-base',
-              height,
-              levelId,
-              supportSlabId: plate?.id,
-              rotation,
-              name: `${zone.name} post`,
-            }),
-            id: mintId('column') as ColumnNode['id'],
-          }
+            rotation,
+            name: `${zone.name} post`,
+          }),
+          id: mintId('column') as ColumnNode['id'],
+        }
     return withPorch(post, zone, planned.key)
   })
   return [...beams.values(), ...posts]
@@ -246,9 +254,10 @@ export function reconcilePorchFraming({
   for (const zone of zones) {
     if (!framedPorch(zone)) continue
     const parts = owned.get(zone.id) ?? []
-    const before = previousNodes?.[zone.id]
+    const previous = previousNodes?.[zone.id]
+    const before = previous?.type === zone.type ? previous : undefined
     const settingsChanged =
-      before?.type !== 'zone' ||
+      !before ||
       before.roomType !== zone.roomType ||
       JSON.stringify(before.porchFraming ?? null) !== JSON.stringify(zone.porchFraming ?? null)
     const plan = planPorchFraming(zone, nodes)
@@ -277,6 +286,7 @@ export function reconcilePorchFraming({
       levelId,
       nodes,
       mintId,
+      !!before && settingsChanged,
     )
     const kept = new Set(built.map((part) => part.id))
     for (const part of parts) if (!kept.has(part.id)) remove.push(part.id)

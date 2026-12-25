@@ -33,6 +33,7 @@ import {
   getMovingNode,
   PlacementFamilyTool,
   useEditor,
+  useFloorplanMode,
   useKeyboard,
   useMovingNode,
 } from '@pascal-app/editor'
@@ -116,7 +117,9 @@ beforeEach(() => {
       selector.endsWith('[data-floorplan-scene]') ? scene : null,
     body: { style: { cursor: '' } },
   } as unknown as Document
-  if (!nodeRegistry.get('item')) registerNode(itemDefinition)
+  // Kinds left by another file would check the relations of this file's stand-in kinds.
+  nodeRegistry._reset()
+  registerNode(itemDefinition)
 
   useScene.setState({
     nodes: { [LEVEL_ID]: LevelNode.parse({ id: LEVEL_ID, level: 0, height: 3, children: [] }) },
@@ -633,7 +636,12 @@ describe('2D item move history', () => {
         documentFault?.mockRestore()
         useScene.setState({ updateNodes })
       }
-      expect(caught).toBe(fault)
+      if (definition.placement?.family === 'draw-area') {
+        expect(caught).toBeUndefined()
+        expect(useFloorplanMode.getState().notice?.message).toBe(
+          'This cannot be built there, so nothing was changed.',
+        )
+      } else expect(caught).toBe(fault)
       expect(useScene.getState().nodes).toEqual(before)
       expect(useScene.temporal.getState().pastStates).toHaveLength(0)
       expect(getSceneHistoryPauseDepth()).toBe(0)
@@ -773,7 +781,8 @@ describe('2D item move history', () => {
       expect(getSceneHistoryPauseDepth()).toBe(0)
       await act(async () => renderer!.unmount())
       renderer = null
-      useScene.getState().updateNode(ITEM_ID, { position: [1, 0, 1] })
+      // The drop attached it to the floor: its step takes back both the place and the attachment.
+      if (outcome === 'drop') useScene.temporal.getState().undo()
     }
   })
 

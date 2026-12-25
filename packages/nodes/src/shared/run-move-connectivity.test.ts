@@ -65,20 +65,19 @@ function loopedRun() {
   return run
 }
 
-test('a transform the followers cannot follow keeps the last preview and commits nothing', () => {
+test('where the followers cannot follow they go back to rest and nothing is committed', () => {
   const run = loopedRun()
   const connectivity = startRunMoveConnectivity(run as AnyNode)!
   const shifted = run.path.map(([x, y, z]) => [x, y, z + 0.2] as Point)
   const shown = connectivity.preview({ path: shifted })
   expect(shown).not.toBeNull()
-  const overrides = new Map(useLiveNodeOverrides.getState().overrides)
-  expect(overrides.size).toBeGreaterThan(0)
+  expect(useLiveNodeOverrides.getState().overrides.size).toBeGreaterThan(0)
 
   // Stretching the end along the run would carry the U with it and drag the
   // start corner off the run's start.
   const stretched: Point[] = [run.path[0]!, [4.43, 1, 0]]
   expect(connectivity.preview({ path: stretched })).toBeNull()
-  expect(new Map(useLiveNodeOverrides.getState().overrides)).toEqual(overrides)
+  expect(useLiveNodeOverrides.getState().overrides.size).toBe(0)
   expect(connectivity.commitUpdates({ path: stretched })).toBeNull()
   expect(connectivity.commitUpdates({ path: shifted })).toEqual(shown!)
 })

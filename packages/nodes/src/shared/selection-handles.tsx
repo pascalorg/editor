@@ -13,7 +13,7 @@ function consumeHandlePress(event: ThreeEvent<PointerEvent>) {
   event.stopPropagation()
   event.nativeEvent.stopPropagation()
   event.nativeEvent.stopImmediatePropagation()
-  swallowNextClick()
+  swallowNextClick(event)
 }
 
 /**

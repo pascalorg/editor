@@ -112,7 +112,7 @@ export function collectSheetGeometry(options: SheetGeometryOptions): SheetGeomet
   const entries: { id: AnyNodeId; node: AnyNode; parentOverride?: AnyNode }[] = []
 
   const keep = (node: AnyNode): boolean => {
-    const def = nodeRegistry.get(node.type)
+    const def = nodeRegistry.forNode(node)
     if (!def?.floorplan) return false
     if (!isFloorplanNodeVisible(node)) return false
     return accept ? accept(node, def.category) : true
@@ -121,7 +121,7 @@ export function collectSheetGeometry(options: SheetGeometryOptions): SheetGeomet
   const visit = (id: AnyNodeId) => {
     const node = nodes[id]
     if (!node) return
-    const def = nodeRegistry.get(node.type)
+    const def = nodeRegistry.forNode(node)
     if (def?.computeFloorplanLevelData) {
       const ids = levelNodeIdsByType.get(node.type)
       if (ids) ids.push(id)
@@ -168,7 +168,7 @@ export function collectSheetGeometry(options: SheetGeometryOptions): SheetGeomet
   const levelDataCache = new Map()
   const out: SheetGeometryEntry[] = []
   for (const { id, node, parentOverride } of entries) {
-    const builder = nodeRegistry.get(node.type)?.floorplan
+    const builder = nodeRegistry.forNode(node)?.floorplan
     if (!builder) continue
     const levelData = getFloorplanLevelData(
       node.type,

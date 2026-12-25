@@ -48,6 +48,9 @@ function makeSlab(
   return {
     id,
     type: 'slab',
+    shapeSource: { kind: 'native', recipeId: 'slab' },
+    params: {},
+    containedIn: LEVEL_ID,
     object: 'node',
     parentId: LEVEL_ID,
     visible: true,

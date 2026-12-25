@@ -1,13 +1,16 @@
+import { roofBehavior } from '../node-behaviors/roof-relations'
 import { IDENTITY_FRAME, transformPoint } from '../procedural-items/spatial'
 import { worldPoses } from '../procedural-items/world-pose'
 import { indexedNodeRecord } from '../runtime/node-queries'
-import { isElementNode } from '../schema/element-classes'
+import { isElementNode, isElementType } from '../schema/element-classes'
 import type { AnyNode } from '../schema/types'
-import { bindingEntries, supportsIntent } from './bindings'
+import { ownsVerticalExtent, retargetCirculationCopy } from '../systems/circulation'
+import { bindingEntries, hasElementDatums, supportsIntent } from './bindings'
 import { axisAlong, axisDatum, axisOffset, MIN_AXIS_SINE } from './datums'
 import type { IntentGet } from './derived'
-import { ancestorOfKind, freezeBindings } from './resolver'
-import { relativeSurfaceFrame, surfaceCoordinates } from './surfaces'
+import { ancestorOfKind, freezeBindings, hasBuildingBase } from './resolver'
+import { surfaceCoordinates } from './surface-charts'
+import { relativeSurfaceFrame } from './surfaces'
 
 /** Place an owned copy through its authored bindings so resolution preserves the move. */
 export function positionCopiedNode(
@@ -15,7 +18,7 @@ export function positionCopiedNode(
   position: readonly [number, number, number],
   get: IntentGet,
 ): void {
-  if (node.type === 'element-type') return
+  if (isElementType(node)) return
   if (supportsIntent(node)) {
     if ('surfaceBinding' in node && node.surfaceBinding) {
       const binding = node.surfaceBinding
@@ -54,7 +57,7 @@ export function positionCopiedNode(
         }
       }
     }
-    if (isElementNode(node) && node.base)
+    if (hasElementDatums(node) && !ownsVerticalExtent(node) && node.base && 'position' in node)
       node.base = { ...node.base, offset: node.base.offset + position[1] - node.position[1] }
     const plan = 'planBinding' in node ? node.planBinding : undefined
     if (plan && 'planBinding' in node) {
@@ -82,6 +85,8 @@ export function positionCopiedNode(
     }
   }
   ;(node as AnyNode & { position: [number, number, number] }).position = [...position]
+  if (node.parentId && get(node.parentId))
+    Object.assign(node, roofBehavior(node)?.project(node, get(node.parentId), get))
 }
 
 /** Mutates an owned copy only. A missing building never proves that an external target is local. */
@@ -107,12 +112,23 @@ export function remapCopiedBindings(
     if (levels.length || node.showOnLevels.length === 0) node.showOnLevels = levels
     else delete node.showOnLevels
   }
-  if (isElementNode(node) && get(node.containedIn ?? '')?.type !== 'level') delete node.base
   const internal = new Set(ids.values())
+  if (ownsVerticalExtent(node) && !internal.has(node.parentId ?? ''))
+    retargetCirculationCopy(node, get)
+  if (
+    isElementNode(node) &&
+    !ownsVerticalExtent(node) &&
+    get(node.containedIn ?? '')?.type !== 'level' &&
+    !hasBuildingBase(node, get)
+  )
+    delete node.base
   const lost = new Set<string>()
   for (const { path, binding } of bindingEntries(node)) {
     binding.target =
-      path === 'base' && isElementNode(node) && get(node.containedIn ?? '')?.type === 'level'
+      path === 'base' &&
+      isElementNode(node) &&
+      !ownsVerticalExtent(node) &&
+      get(node.containedIn ?? '')?.type === 'level'
         ? node.containedIn!
         : (ids.get(binding.target) ?? binding.target)
     if (internal.has(binding.target)) continue

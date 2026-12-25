@@ -1,3 +1,4 @@
+import { TUNING } from '@pascal-app/core'
 import { useEditor } from '@pascal-app/editor'
 import {
   findNearestPort3D,
@@ -53,5 +54,9 @@ export function findAccessoryPort(
   onSurface: boolean,
 ): ScenePort | null {
   if (!enabled) return null
-  return (onSurface ? findNearestPort3D : findNearestPortXZ)(point, ports, 0.5)
+  return (onSurface ? findNearestPort3D : findNearestPortXZ)(
+    point,
+    ports,
+    TUNING.run.connectionMove,
+  )
 }

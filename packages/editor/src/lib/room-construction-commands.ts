@@ -5,15 +5,16 @@ import {
   type CeilingNode,
   checkRoomFloor,
   clampRoomFloorHandle,
-  containsPoint,
   GROUND_SUPPORT_ID,
   generateId,
   getRoomBaseElevation,
   getRoomRelativeFloorElevation,
   intersection,
   isDerivedNode,
+  isNativeWall,
   justificationForFaceOnLine,
   lockOutsideFaces,
+  lowestCeiling,
   type NodeChange,
   planWallJustification,
   resolveCeilingHeight,
@@ -228,7 +229,7 @@ function wallRemovalOutcome(zoneId: string) {
     preview,
     final,
     hostedIds: asks
-      ? deleted.filter((id) => scene[id]?.type !== 'wall' && scene[id]?.type !== 'separator')
+      ? deleted.filter((id) => !isNativeWall(scene[id]) && scene[id]?.type !== 'separator')
       : null,
     deleted: sorted(deleted),
   }
@@ -461,9 +462,7 @@ export function replaceRoomCeiling(zoneId: string): RoomConstructionResult {
       const original = scene[id]
       if (!(original && after[id] && 'position' in original)) return []
       const [x, , z] = original.position as [number, number, number]
-      const host = generated.find((ceiling) =>
-        containsPoint([{ outer: ceiling.polygon, holes: ceiling.holes }], [x, z]),
-      )
+      const host = lowestCeiling(generated, after, x, z)
       return host
         ? [
             {
@@ -491,8 +490,8 @@ export function lockRoomOutsideFaces(zoneId: string): RoomConstructionResult {
 function outsideWalls(scene: StructureNodes, wallIds: readonly string[]) {
   return wallIds.flatMap((wallId) => {
     const wall = scene[wallId]
-    const { outside } = wall?.type === 'wall' ? roomSideFaces(scene, wallId) : { outside: null }
-    if (wall?.type !== 'wall' || !outside) return []
+    const { outside } = isNativeWall(wall) ? roomSideFaces(scene, wallId) : { outside: null }
+    if (!isNativeWall(wall) || !outside) return []
     return [{ wallId, locked: wall.justification === justificationForFaceOnLine(outside) }]
   })
 }

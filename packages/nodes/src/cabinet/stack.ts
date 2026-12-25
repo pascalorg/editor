@@ -589,10 +589,15 @@ export function resizeCabinetCompartmentStack(
     otherHeights.set(row.index, height)
   })
 
-  return stack.map((compartment, compartmentIndex) => ({
-    ...compartment,
-    height: compartmentIndex === index ? resizedHeight : otherHeights.get(compartmentIndex),
-  }))
+  return stack.map((compartment, compartmentIndex) => {
+    // Countertop appliances occupy no vertical stack space. Zero is a
+    // layout measurement, never a persisted physical appliance height.
+    if (lockedApplianceHeight(compartment) === 0) return compartment
+    return {
+      ...compartment,
+      height: compartmentIndex === index ? resizedHeight : otherHeights.get(compartmentIndex),
+    }
+  })
 }
 
 export { reflowRunModules as reflowCabinetRunModules } from './run-layout'

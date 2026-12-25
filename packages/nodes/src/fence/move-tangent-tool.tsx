@@ -6,7 +6,6 @@ import {
   emitter,
   type FenceNode,
   type GridEvent,
-  useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
 import {
@@ -20,6 +19,7 @@ import {
 } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { useEffect, useState } from 'react'
+import { createCarriedGesture } from '../shared/carried-gesture'
 
 const TANGENT_HANDLE_ARM_SCALE = 3
 
@@ -34,13 +34,14 @@ export const MoveFenceTangentTool: React.FC<{
 
   useEffect(() => {
     const releaseHistory = acquireSceneHistoryPause(useScene)
+    const edit = createCarriedGesture(useScene)
     let finalized = false
     const originalTangents: Array<[number, number] | null> = (target.fence.tangents ?? []).map(
       (t) => (t ? [t[0], t[1]] : null),
     )
     let lastTangents = originalTangents
 
-    const writeTangent = (vector: [number, number]) => {
+    const showTangent = (vector: [number, number], at: [number, number]) => {
       const pathLength = target.fence.path?.length ?? originalTangents.length
       const next: Array<[number, number] | null> = Array.from(
         { length: pathLength },
@@ -48,14 +49,7 @@ export const MoveFenceTangentTool: React.FC<{
       )
       next[index] = vector
       lastTangents = next
-      useLiveNodeOverrides.getState().set(fenceId, { tangents: next })
-      useScene.getState().markDirty(fenceId)
-    }
-
-    const restore = () => {
-      useLiveNodeOverrides.getState().clear(fenceId)
-      useScene.getState().markDirty(fenceId)
-      lastTangents = originalTangents
+      edit.show([{ id: fenceId, data: { tangents: next } }], at)
     }
 
     const exit = (didCommit: boolean) => {
@@ -84,25 +78,21 @@ export const MoveFenceTangentTool: React.FC<{
         armX = -armX
         armZ = -armZ
       }
-      writeTangent([armX / TANGENT_HANDLE_ARM_SCALE, armZ / TANGENT_HANDLE_ARM_SCALE])
+      showTangent([armX / TANGENT_HANDLE_ARM_SCALE, armZ / TANGENT_HANDLE_ARM_SCALE], [px, pz])
     }
 
     const onGridClick = (event: GridEvent) => {
-      if (finalized) return
+      if (finalized || !edit.canCommit()) return
       finalized = true
-      const finalTangents = lastTangents
       releaseHistory()
-      useScene.getState().updateNode(fenceId, { tangents: finalTangents })
-      useLiveNodeOverrides.getState().clear(fenceId)
-      useScene.getState().markDirty(fenceId)
-      lastTangents = finalTangents
+      edit.commit()
       exit(true)
       event.nativeEvent?.stopPropagation?.()
     }
 
     const onCancel = () => {
       if (finalized) return
-      restore()
+      edit.end()
       finalized = true
       releaseHistory()
       markToolCancelConsumed()
@@ -115,7 +105,7 @@ export const MoveFenceTangentTool: React.FC<{
 
     return () => {
       if (!finalized) {
-        restore()
+        edit.end()
         releaseHistory()
       }
       emitter.off('grid:move', onGridMove)

@@ -10,9 +10,9 @@ import type { DuctProfile } from './auto-fitting'
 const original = useScene.getState().nodes
 afterEach(() => useScene.setState({ nodes: original }))
 const profiles: DuctProfile[] = [
-  { shape: 'round', diameter: 6, width: 14, height: 8 },
-  { shape: 'rect', diameter: 6, width: 14, height: 8 },
-  { shape: 'oval', diameter: 6, width: 14, height: 8 },
+  { shape: 'round', diameter: 6 * 0.0254, width: 14 * 0.0254, height: 8 * 0.0254 },
+  { shape: 'rect', diameter: 6 * 0.0254, width: 14 * 0.0254, height: 8 * 0.0254 },
+  { shape: 'oval', diameter: 6 * 0.0254, width: 14 * 0.0254, height: 8 * 0.0254 },
 ]
 for (const source of profiles)
   for (const target of profiles) {
@@ -61,7 +61,7 @@ for (const source of profiles)
   }
 for (const source of profiles)
   test(`${source.shape} size change inserts reducer at destination`, () => {
-    const target = { ...source, diameter: 4, width: 10, height: 6 }
+    const target = { ...source, diameter: 4 * 0.0254, width: 10 * 0.0254, height: 6 * 0.0254 }
     const run = DuctSegmentNode.parse({
       ...source,
       path: [

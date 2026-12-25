@@ -1,6 +1,7 @@
 import { queryNodes } from '../runtime/node-queries'
 import { nodeRecordVersion } from '../runtime/record-edits'
 import type { AnyNode, SlabNode } from '../schema'
+import { hasNativeTrait } from '../schema/element-base-kinds'
 import { sampleFenceCenterline } from '../systems/fence/fence-centerline'
 import { getWallCurveFrameAt } from '../systems/wall/wall-curve'
 import { footprintLift } from './floor-foundation-datum'
@@ -16,9 +17,11 @@ function queryFloorHeightBaseSlabs(
   parentId: string | null,
 ): SlabNode[] {
   const bases: SlabNode[] = []
-  for (const slab of queryNodes<SlabNode>(nodes, { type: 'slab', parentId })) {
+  for (const slab of queryNodes(nodes, { type: 'slab', parentId }).filter((node) =>
+    hasNativeTrait(node, 'polygon'),
+  )) {
     if (
-      slab.type === 'slab' &&
+      hasNativeTrait(slab, 'polygon') &&
       slab.plateRole === 'base' &&
       slab.floorHeight !== undefined &&
       slab.parentId === parentId
@@ -76,11 +79,11 @@ export function floorConstructionLift(
     const inside = (point: [number, number]) =>
       containsPoint(polygon, point) || distanceToBoundary(polygon, point) < 1e-6
     let covered = false
-    if (node.type === 'slab')
+    if (hasNativeTrait(node, 'polygon'))
       covered =
         area(intersection(polygon, node.polygon)) >=
         area([{ outer: node.polygon, holes: [] }]) - 1e-6
-    else if (node.type === 'wall')
+    else if (hasNativeTrait(node, 'joins'))
       covered = Array.from({ length: node.curveOffset ? 33 : 3 }, (_, i) => {
         const p = getWallCurveFrameAt(node, i / (node.curveOffset ? 32 : 2)).point
         return inside([p.x, p.y])

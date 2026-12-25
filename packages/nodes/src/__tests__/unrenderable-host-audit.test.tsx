@@ -4,6 +4,7 @@ import {
   type BlockNode,
   BuildingNode,
   createSceneApi,
+  downspoutLink,
   emitter,
   getBlockFaceFrame,
   getSurfaceProvider,
@@ -13,6 +14,7 @@ import {
   nodeRegistry,
   nodeType,
   objectId,
+  outletLink,
   registerNode,
   rendersHostedChildren,
   resolveSurfacePlacement,
@@ -24,6 +26,7 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { ProceduralItemNode } from '@pascal-app/core/procedural-items'
+import { familyVersionFields } from '@pascal-app/core/scene-migrations'
 import { AnyNode as AnyNodeSchema } from '@pascal-app/core/schema'
 import {
   MoveRegistryNodeTool,
@@ -34,7 +37,7 @@ import {
 } from '@pascal-app/editor'
 import { NodeRenderer, useViewer } from '@pascal-app/viewer'
 import { events, type RootStore } from '@react-three/fiber'
-import { act, create } from '@react-three/test-renderer'
+import { act } from '@react-three/test-renderer'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import {
@@ -57,6 +60,7 @@ import browserNodes from '../item/__fixtures__/final-browser-hosting.json'
 import {
   boxAsset as asset,
   CatalogMover,
+  mountCompiled as create,
   installMountedScene,
   LevelScene,
   placementNode,
@@ -123,6 +127,7 @@ function makeHost(kind: string) {
   }
   const host = def.schema.parse({
     ...fields,
+    ...(def.nativeRecipes ? { containedIn: level.id } : {}),
     ...(kind === 'elevator' ? { parentId: building.id } : {}),
     ...(kind === 'element'
       ? { containedIn: level.id, shape: { kind: 'recipe', recipeId: 'pascal:box', version: 1 } }
@@ -145,7 +150,8 @@ function makeHost(kind: string) {
   if (
     (!['item', 'door', 'window'].includes(kind) &&
       'roofSegmentId' in (def.schema as unknown as { shape: object }).shape) ||
-    kind === 'downspout'
+    kind === 'downspout' ||
+    def.nativeRecipes
   ) {
     const roof = parse('roof', { parentId: level.id })
     const segment = parse('roof-segment', { parentId: roof.id, roofType: 'flat' })
@@ -159,7 +165,8 @@ function makeHost(kind: string) {
         roofSegmentId: segment.id,
         outlets: [{ id: 'audit-outlet' }],
       })
-      Object.assign(host, { gutterId: gutter.id, outletId: 'audit-outlet' })
+      Object.assign(gutter, { links: [outletLink(host.id, 'audit-outlet')] })
+      Object.assign(host, { links: [downspoutLink(gutter.id, 'audit-outlet')] })
       ;(segment as AnyNode & { children: string[] }).children.push(gutter.id)
       nodes[gutter.id] = gutter
     }
@@ -173,6 +180,7 @@ function makeHost(kind: string) {
       children: [host.id],
     })
     host.parentId = wall.id
+    Object.assign(host, { position: [1.5, 1.2, 0], wallId: wall.id, containedIn: level.id })
     nodes[wall.id] = wall
   }
   if (kind === 'roof-segment' || kind === 'stair-segment' || kind === 'cabinet-module') {
@@ -360,7 +368,12 @@ function visible(object?: Object3D): boolean {
 function under(object: Object3D | undefined, ancestor: Object3D | undefined) {
   if (!object || !ancestor) return false
   for (let current: Object3D | null = object.parent; current; current = current.parent)
-    if (current === ancestor) return true
+    if (
+      current === ancestor ||
+      (ancestor.userData.compilerStandIn &&
+        current.userData.compiledParentId === ancestor.userData.nodeId)
+    )
+      return true
   return false
 }
 function matrix(object?: Object3D) {
@@ -389,7 +402,14 @@ function storedWorldMatrix(child: AnyNode) {
 function snapshot() {
   const { nodes, rootNodeIds, collections, materials, installedPlugins } = useScene.getState()
   return JSON.parse(
-    JSON.stringify({ nodes, rootNodeIds, collections, materials, installedPlugins }),
+    JSON.stringify({
+      nodes,
+      rootNodeIds,
+      collections,
+      materials,
+      installedPlugins,
+      ...familyVersionFields(),
+    }),
   )
 }
 function plan(childId: string) {

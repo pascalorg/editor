@@ -19,6 +19,7 @@ import {
   getLevelPresentationY,
   useSceneGroundReplacement,
   useViewer,
+  worldBounds,
   ZONE_LAYER,
 } from '@pascal-app/viewer'
 import {
@@ -1030,7 +1031,7 @@ export const CustomCameraControls = ({
 
       const node = useScene.getState().nodes[nodeId as AnyNodeId]
       const groundFocus = node !== undefined && GROUND_FOCUS_TYPES.has(node.type)
-      tempBox.setFromObject(object3D)
+      worldBounds(object3D, tempBox)
       if (!tempBox.isEmpty()) {
         tempBox.getCenter(tempCenter)
       } else if (groundFocus && node.type === 'zone' && node.polygon.length > 0) {
@@ -1553,7 +1554,7 @@ export const CustomCameraControls = ({
     const object3D = sceneRegistry.nodes.get(openingNodeId)
     if (!object3D) return
 
-    tempBox.setFromObject(object3D)
+    worldBounds(object3D, tempBox)
     tempBox.getCenter(tempCenter)
     tempBox.getSize(tempSize)
 
@@ -1594,14 +1595,14 @@ export const CustomCameraControls = ({
     controls.current.getPosition(restorePos)
     controls.current.getTarget(restoreTarget)
 
-    // Union the bounds of every isolated subtree root. `setFromObject`
-    // walks the Three.js descendants automatically, so this picks up
+    // Union the bounds of every isolated subtree root. `worldBounds`
+    // walks the Three.js descendants and compiled parts, so this picks up
     // synthesized children (door/window cutouts under a wall, etc.).
     tempBox.makeEmpty()
     for (const id of ids) {
       const obj = sceneRegistry.nodes.get(id)
       if (!obj) continue
-      const sub = new Box3().setFromObject(obj)
+      const sub = worldBounds(obj)
       if (!sub.isEmpty()) tempBox.union(sub)
     }
     if (captureMode.framingBounds) {
@@ -2008,9 +2009,12 @@ export const CustomCameraControls = ({
     cameraDraggingLifecycle.end()
   }, [cameraDraggingLifecycle])
 
+  // Off screen the 3D view draws no frames, so a camera sent somewhere (the opening fit, a level
+  // change) never comes to rest there, and the plan's tools wait for it.
+  const offScreen = useEditor((s) => !['3d', 'split'].includes(visibleScene(s) ?? ''))
   useLayoutEffect(() => {
-    cameraDraggingLifecycle.setPaused(paused || renderPaused)
-  }, [cameraDraggingLifecycle, paused, renderPaused])
+    cameraDraggingLifecycle.setPaused(paused || renderPaused || offScreen)
+  }, [cameraDraggingLifecycle, offScreen, paused, renderPaused])
 
   const onControlEnd = useCallback(() => {
     // A mapped-button tap with zero camera movement never wakes the

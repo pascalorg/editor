@@ -1,8 +1,11 @@
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
 import { familyVersionFields } from '../ingress/family-versions'
+import { validateElementGraphChanges } from '../registry/validate-relations'
+import * as queries from '../runtime/node-queries'
 import { nodeQueryOrder, queryNodes } from '../runtime/node-queries'
 import { changedNodeKeys } from '../runtime/record-edits'
 import { WallNode } from '../schema'
+import { ElementNode, ElementTypeNode } from '../schema/nodes/element'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import type { SceneSnapshot } from '../store/history-control'
 import { wallAdjacencyCandidates } from '../systems/wall/wall-adjacency-index'
@@ -69,6 +72,7 @@ test('retained parent, kind-parent and wall-cell queries build baseline indexes 
     },
   })
   const base = HistoryView.fromSnapshot(snapshot(nodes), () => enumerations++)
+  const seededScans = scans
   const retained = base.view().nodes
   for (const wall of walls) {
     expect(queryNodes(retained, { parentId: wall.parentId })).toEqual([wall])
@@ -83,5 +87,36 @@ test('retained parent, kind-parent and wall-cell queries build baseline indexes 
   expect(queryNodes(retained, { parentId: walls[0]!.parentId })).toEqual([walls[0]!])
   expect([...changedNodeKeys(retained, removed)]).toEqual([walls[0]!.id])
   expect(enumerations).toBe(0)
-  expect(scans).toBeLessThanOrEqual(2)
+  expect(scans).toBe(seededScans)
+})
+
+test('deleting an in-use type checks retained dependents without listing all elements', () => {
+  const type = ElementTypeNode.parse({
+    id: 'element-type_used',
+    bimClass: 'column',
+    shapeSource: { kind: 'none' },
+  })
+  const element = ElementNode.parse({
+    id: 'element_user',
+    bimClass: 'building-element-proxy',
+    typeId: type.id,
+    containedIn: null,
+  })
+  const base = HistoryView.fromSnapshot(snapshot({ [type.id]: type, [element.id]: element }))
+  const before = base.view().nodes
+  const next = base.set(`nodes:${type.id}`, undefined).view().nodes
+  const queriesSpy = spyOn(queries, 'queryNodes')
+  try {
+    expect(() => validateElementGraphChanges(before, next, [type.id])).toThrow(
+      'Missing element type',
+    )
+    expect(queriesSpy).not.toHaveBeenCalled()
+    const removed = base
+      .set(`nodes:${element.id}`, undefined)
+      .set(`nodes:${type.id}`, undefined)
+      .view().nodes
+    expect(() => validateElementGraphChanges(before, removed, [type.id, element.id])).not.toThrow()
+  } finally {
+    queriesSpy.mockRestore()
+  }
 })

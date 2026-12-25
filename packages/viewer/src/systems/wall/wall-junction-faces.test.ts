@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'bun:test'
 import { calculateLevelMiters, sceneRegistry, WallNode } from '@pascal-app/core'
 import * as THREE from 'three'
-import { generateExtrudedWall } from './wall-system'
+import { generateExtrudedWall } from './wall-geometry'
 
 const wall = (
   id: string,

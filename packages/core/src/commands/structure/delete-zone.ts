@@ -1,18 +1,26 @@
-import { area, containsPoint, intersection } from '../../lib/polygon-boolean'
-import { type ExtractedRoom, extractRooms } from '../../lib/room-graph'
-import type { AnyNode, ZoneNode } from '../../schema'
-import { isDerivedNode } from '../../store/derived-node-guard'
-import { getWallCurveFrameAt, getWallCurveLength } from '../../systems/wall/wall-curve'
 import {
-  containedMezzanines,
   electedIntentPlate,
   isFloorPlacedIntent,
   type PositionedIntent,
-} from './mezzanine-content'
+} from '../../lib/floor-placed-intent'
+import { area, containsPoint, intersection } from '../../lib/polygon-boolean'
+import { type ExtractedRoom, extractRooms } from '../../lib/room-graph'
+import type { AnyNode, ZoneNode } from '../../schema'
+import {
+  isNativeDoor,
+  isNativeSlab,
+  isNativeWall,
+  isNativeWindow,
+} from '../../schema/element-base-kinds'
+import { resolveCeilingHeight } from '../../services/level-height'
+import { isDerivedNode } from '../../store/derived-node-guard'
+import { getWallCurveFrameAt, getWallCurveLength } from '../../systems/wall/wall-curve'
+import { containedMezzanines } from './mezzanine-content'
 import {
   applyToScratch,
   boundaries,
   diffStructure,
+  ownsOnlySurfaces,
   pointInRoom,
   requireZone,
   roomFace,
@@ -52,7 +60,7 @@ function levelPose(nodes: StructureNodes, item: PositionedIntent, levelId: strin
   const visited = new Set<string>()
   while (parent && parent.id !== levelId && !visited.has(parent.id)) {
     visited.add(parent.id)
-    if (parent.type === 'wall') {
+    if (isNativeWall(parent)) {
       const frame = getWallCurveFrameAt(parent, position[0] / getWallCurveLength(parent))
       position = [
         frame.point.x + frame.normal.x * position[2],
@@ -60,7 +68,7 @@ function levelPose(nodes: StructureNodes, item: PositionedIntent, levelId: strin
         frame.point.y + frame.normal.y * position[2],
       ]
       yaw -= Math.atan2(frame.tangent.y, frame.tangent.x)
-    } else if (parent.type === 'ceiling') position[1] += parent.height ?? 2.7
+    } else if (parent.type === 'ceiling') position[1] += resolveCeilingHeight(parent, nodes)
     else if ('position' in parent && Array.isArray(parent.position)) {
       const rotation =
         'rotation' in parent && Array.isArray(parent.rotation) ? (parent.rotation[1] as number) : 0
@@ -99,7 +107,9 @@ type DeleteZonePlan = StructurePlan & { payload: DeleteZonePayload }
  * - a room whose every boundary is a wall shared with other rooms is refused
  *   (`shared-walls`): only deleting one of those walls can remove it;
  * - otherwise the room goes with the walls, separators and openings only it
- *   uses, and its items per `contents`.
+ *   uses, and its items per `contents`;
+ * - of a room that stands open only its floor and ceiling go, and its items on
+ *   and under them per `contents`: no wall is its own.
  */
 export function deleteZone(sourceNodes: StructureNodes, input: ZoneInput): DeleteZonePlan {
   const zone = requireZone(sourceNodes, input.zoneId)
@@ -154,7 +164,7 @@ function mergeTarget(
       other.id === zone.id ||
       other.parentId !== zone.parentId ||
       other.spaceRole !== 'room' ||
-      other.floor?.support === 'open' ||
+      ownsOnlySurfaces(other) ||
       (other.seed && insideHole(other.seed))
     )
       return []
@@ -209,7 +219,7 @@ function mergeBack(
   for (const { node, pose } of items) {
     const support = node.supportSlabId ? nodes[node.supportSlabId] : undefined
     // Its own floor goes with the area; the merged room's floor carries it.
-    const ownFloor = support?.type === 'slab' && !!support.zoneIds?.includes(zone.id)
+    const ownFloor = isNativeSlab(support) && !!support.zoneIds?.includes(zone.id)
     // Its ceiling goes too; what hangs from it stays where it is, on the level.
     const hung = !!node.parentId && ceilings.has(node.parentId)
     if (hung)
@@ -311,7 +321,7 @@ export function planZoneRemoval(sourceNodes: StructureNodes, input: ZoneInput): 
   const openingIds = Object.values(nodes)
     .filter(
       (n) =>
-        (n.type === 'door' || n.type === 'window') &&
+        (isNativeDoor(n) || isNativeWindow(n)) &&
         (removedWalls.includes(n.parentId ?? '') ||
           ('wallId' in n && removedWalls.includes(n.wallId as string))),
     )
@@ -320,6 +330,8 @@ export function planZoneRemoval(sourceNodes: StructureNodes, input: ZoneInput): 
     .filter(
       (node) =>
         node.type === 'floor-opening' &&
+        // That of a stair or a lift goes with the stair or the lift.
+        !node.ownerId &&
         (node.hostZoneId === zone.id ||
           (!node.hostZoneId &&
             node.parentId === zone.parentId &&
@@ -329,7 +341,7 @@ export function planZoneRemoval(sourceNodes: StructureNodes, input: ZoneInput): 
   const items = Object.values(nodes).flatMap((n) => {
     if (n.type !== 'item' && !isFloorPlacedIntent(n)) return []
     const pose = levelPose(nodes, n, zone.parentId!)
-    if (zone.floor?.support === 'open') {
+    if (ownsOnlySurfaces(zone)) {
       const parent = n.parentId ? nodes[n.parentId] : undefined
       const host =
         parent?.type === 'level' && isFloorPlacedIntent(n)
@@ -337,7 +349,13 @@ export function planZoneRemoval(sourceNodes: StructureNodes, input: ZoneInput): 
           : undefined
       if (
         !(parent?.type === 'ceiling' && parent.zoneId === zone.id) &&
-        !(host?.type === 'slab' && host.zoneIds?.includes(zone.id))
+        // Two open rooms may share a floor.
+        !(
+          isNativeSlab(host) &&
+          host.zoneIds?.includes(zone.id) &&
+          (host.zoneIds.length === 1 ||
+            (pose && pointInRoom(zone, [pose.position[0], pose.position[2]])))
+        )
       )
         return []
       return pose ? [{ node: n, pose }] : []
@@ -380,9 +398,9 @@ export function planZoneRemoval(sourceNodes: StructureNodes, input: ZoneInput): 
   if (input.contents === 'keep')
     for (const { node, pose } of items) {
       if (
-        zone.floor?.support === 'open' &&
+        ownsOnlySurfaces(zone) &&
         node.supportSlabId &&
-        nodes[node.supportSlabId]?.type === 'slab' &&
+        isNativeSlab(nodes[node.supportSlabId]) &&
         (nodes[node.supportSlabId] as import('../../schema').SlabNode).zoneIds?.includes(zone.id)
       )
         scratch[node.id] = { ...node, supportSlabId: undefined } as AnyNode

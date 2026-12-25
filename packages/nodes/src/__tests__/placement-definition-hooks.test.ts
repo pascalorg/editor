@@ -55,7 +55,7 @@ for (const definition of [
     registerNode(definition as never)
     const expected = resolveNodeSurfacePose(node, binding, host.id, { [host.id]: host }, 0.7)
     const kind = `test:${definition.kind}`
-    registerNode({ ...definition, kind } as never)
+    registerNode({ ...definition, kind, elementBase: false } as never)
     const actual = resolveNodeSurfacePose(
       { ...node, type: kind } as AnyNode,
       binding,

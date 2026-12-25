@@ -1,8 +1,9 @@
+import { isNativeSlab, isNativeWall, TUNING } from '@pascal-app/core'
 import '../../../three-types'
 
 import { Icon } from '@iconify/react'
 import { type AnyNodeId, emitter, type GridEvent, sceneRegistry, useScene } from '@pascal-app/core'
-import { useViewer } from '@pascal-app/viewer'
+import { useViewer, worldBounds } from '@pascal-app/viewer'
 import { useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useRef } from 'react'
 import {
@@ -30,7 +31,6 @@ import { collectSelectableCandidateIds } from './select-candidates'
 type Bounds = { minX: number; maxX: number; minZ: number; maxZ: number }
 
 const BOX_SELECT_ACCENT_COLOR = '#818cf8'
-const DRAG_THRESHOLD_PX = 4
 const tempVec = new Vector3()
 const tempBox = new Box3()
 
@@ -158,7 +158,7 @@ function objectBoundsIntersectsBounds(nodeId: string, bounds: Bounds): boolean {
   if (!obj) return false
 
   obj.updateWorldMatrix(true, true)
-  tempBox.setFromObject(obj)
+  worldBounds(obj, tempBox)
 
   if (tempBox.isEmpty()) {
     const xz = getNodeWorldXZ(nodeId)
@@ -182,11 +182,11 @@ function collectNodeIdsInPlaneBounds(bounds: Bounds | null): string[] {
     const node = nodes[id as AnyNodeId]
     if (!node) return false
 
-    if (node.type === 'wall' || node.type === 'fence') {
+    if (isNativeWall(node) || node.type === 'fence') {
       return segmentIntersectsBounds(node.start[0], node.start[1], node.end[0], node.end[1], bounds)
     }
 
-    if (node.type === 'slab' || node.type === 'ceiling' || node.type === 'zone') {
+    if (isNativeSlab(node) || node.type === 'ceiling' || node.type === 'zone') {
       return polygonIntersectsBounds(node.polygon, bounds)
     }
 
@@ -516,7 +516,7 @@ export const PlaneBoxSelectTool: React.FC = () => {
       const nativeEvent = event.nativeEvent as unknown as PointerEvent
       const dx = nativeEvent.clientX - startClientX.current
       const dy = nativeEvent.clientY - startClientY.current
-      if (!isDragging.current && Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX) {
+      if (!isDragging.current && Math.hypot(dx, dy) >= TUNING.press.dragPx) {
         isDragging.current = true
         useInteractionScope.getState().begin({ kind: 'box-select' })
         ownedGesture.current = useInteractionScope.getState().gesture

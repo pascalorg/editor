@@ -1,8 +1,11 @@
 import type { SceneNodes } from '../agent-operations/types'
 import { getDefaultLevelName, getLevelDisplayName } from '../lib/level-name'
-import { nodeRegistry, roofFaceShapes } from '../registry'
+import { nodeRegistry } from '../registry/registry'
+import { roofFaceShapes } from '../registry/roofs'
 import { queryNodes } from '../runtime/node-queries'
 import { type AnyNode, LevelNode, type RoofNode } from '../schema'
+import { isNativeRoof, isNativeRoofSegment } from '../schema/element-base-kinds'
+import { roofPlateOf } from '../systems/roof/roof-plate'
 import { getLevelElevations } from './storey'
 
 /**
@@ -39,7 +42,7 @@ export const isStoreyContent = (
 
 /** Retained roof geometry participates in level presentation without becoming parametric. */
 export const isRoofGeometry = (node: AnyNode | undefined): boolean =>
-  node?.type === 'roof' || (node?.type === 'item' && node.metadata?.role === 'roof')
+  isNativeRoof(node) || (node?.type === 'item' && node.metadata?.role === 'roof')
 
 /** Retained ceiling shells can lift with the roof while native room ceilings keep their hosts. */
 export const isCeilingGeometry = (node: AnyNode | undefined): boolean =>
@@ -234,23 +237,34 @@ function storeysBelow(nodes: Nodes, level: LevelNode): LevelNode[] {
 }
 
 /**
- * The storey under a roof level: the highest below it that holds something (levels still to be
- * built and support levels between are passed over), else the level directly below; the level
- * itself with none below.
+ * The storey whose walls a roof kept on this level covers when it is not on its own: the highest
+ * below it that holds something (levels still to be built and support levels between are passed
+ * over), else the storey directly below; null with none below.
  */
-function storeyUnder(nodes: Nodes, level: LevelNode): string {
+export function storeyBelowRoof(nodes: Nodes, level: LevelNode): string | null {
   const below = storeysBelow(nodes, level)
-  return (below.find((other) => other.children.length > 0) ?? below[0] ?? level).id
+  return (below.find((other) => other.children.length > 0) ?? below[0])?.id ?? null
+}
+
+/**
+ * The storey whose walls carry a roof kept on this level and off its own: the one it covers
+ * (`storeyBelowRoof`), over support levels too. Null under a level still to be built: the roof
+ * stays on top of that one.
+ */
+export function storeyCarryingRoof(nodes: Nodes, level: LevelNode): string | null {
+  const [below] = stackOf(nodes, level.id, 'below').filter((other) => !isSupportLevel(other))
+  const covered = storeyBelowRoof(nodes, level)
+  return below && below.id !== covered ? null : covered
 }
 
 /**
  * The storey a level stands for: for a level serving as a roof level, the storey it covers
- * (`storeyUnder`); else the level itself. Where storey content aimed at a roof level goes.
+ * (`storeyBelowRoof`); else the level itself. Where storey content aimed at a roof level goes.
  */
 export function storeyOf(nodes: Nodes, levelId: string): string {
   const level = nodes[levelId]
   return level?.type === 'level' && servesAsRoofLevel(nodes, level)
-    ? storeyUnder(nodes, level)
+    ? (storeyBelowRoof(nodes, level) ?? levelId)
     : levelId
 }
 
@@ -263,32 +277,49 @@ function roofStandingHeight(nodes: Nodes, roof: RoofNode): number {
   const eaves = roofFaceShapes(roof, nodes).map((face) => face.low)
   for (const id of roof.children ?? []) {
     const segment = nodes[id]
-    if (segment?.type === 'roof-segment')
-      eaves.push(roof.position[1] + (segment.position?.[1] ?? 0))
+    if (isNativeRoofSegment(segment)) eaves.push(roof.position[1] + (segment.position?.[1] ?? 0))
   }
   return eaves.length ? Math.min(...eaves) : roof.position[1]
 }
 
 /**
- * The storey a roof covers. On a roof level, the storey under it (`storeyUnder`). On a storey, the
- * storey below when the roof stands near its floor (a porch's or a lower wing's roof, seated on the
- * walls under it, as the rule places it); else the storey itself (a roof written on its own walls'
- * level, before roof levels). Null off a level.
+ * Whether a roof kept on a storey stands on the storey below. One that follows walls stands at the
+ * tops of those that carry it, so it is on the storey whose tops it is nearer; where only its own
+ * storey's reach it, on that one unless it is nearer the floor (a porch's roof on posts against the
+ * house). Any other stands on the storey below in the lower half of its level.
+ */
+function standsOnBelow(nodes: Nodes, roof: RoofNode, level: LevelNode, belowId: string): boolean {
+  if (roof.support?.kind === 'walls') {
+    const [y, own, under] = [
+      roof.position[1],
+      ...[level.id, belowId].map((id) => roofPlateOf(roof, nodes, [id])),
+    ]
+    if (own !== undefined || under !== undefined)
+      return Math.abs(y - (under ?? 0)) <= Math.abs(y - (own ?? Number.POSITIVE_INFINITY))
+  }
+  const height = elevationsOf(nodes).get(level.id)?.height ?? 0
+  return roofStandingHeight(nodes, roof) < height / 2
+}
+
+/**
+ * The storey a roof covers. On a roof level, the storey below it (`storeyBelowRoof`). On a storey, the
+ * storey below it when the roof stands on its walls or near its own level's floor (a porch's or a lower
+ * wing's roof, as the rule places it, `standsOnBelow`); else the storey itself (a roof written on its
+ * own walls' level, before roof levels). Null off a level.
  */
 export function coveredStoreyId(nodes: Nodes, roof: RoofNode): string | null {
   const level = roof.parentId ? nodes[roof.parentId] : undefined
   if (level?.type !== 'level') return null
-  if (servesAsRoofLevel(nodes, level)) return storeyUnder(nodes, level)
-  const below = storeysBelow(nodes, level)
-  if (!below.length) return level.id
-  const height = elevationsOf(nodes).get(level.id)?.height ?? 0
-  return roofStandingHeight(nodes, roof) < height / 2 ? below[0]!.id : level.id
+  const belowId = storeyBelowRoof(nodes, level)
+  return belowId && (servesAsRoofLevel(nodes, level) || standsOnBelow(nodes, roof, level, belowId))
+    ? belowId
+    : level.id
 }
 
 /** The roofs over a storey, wherever they stand (`coveredStoreyId`). */
 export function roofsOver(nodes: Nodes, storeyId: string): RoofNode[] {
-  return Object.values(nodes).filter(
-    (node): node is RoofNode => node.type === 'roof' && coveredStoreyId(nodes, node) === storeyId,
+  return queryNodes<RoofNode>(nodes, { type: 'roof' }).filter(
+    (roof) => isNativeRoof(roof) && coveredStoreyId(nodes, roof) === storeyId,
   )
 }
 

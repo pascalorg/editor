@@ -3,14 +3,14 @@
 import {
   type AnyNode,
   type AnyNodeId,
-  bimClassOf,
   EXPLODED_GAP,
   emitter,
+  entryKind,
   findLevelAncestorId,
   indexEntry,
   inspectionInfo,
-  isElementNode,
   isInferredDrain,
+  isNativeConstruction,
   isUnlinkedLighting,
   optionalServiceLabel,
   sceneRegistry,
@@ -373,7 +373,7 @@ export function frameBuilding(exploded = false, site = false, animate = false) {
         if (sceneRoles.wall.node(n)) {
           add(n.start[0], n.start[1])
           add(n.end[0], n.end[1])
-        } else if (n && isElementNode(n) && bimClassOf(n) === 'slab') {
+        } else if (n && !isNativeConstruction(n) && entryKind(n) === 'slab') {
           for (const v of (n.metadata?.bim as { box?: number[][] })?.box ?? []) add(v[0]!, v[2]!)
         }
       }
@@ -520,7 +520,7 @@ function roomPrefix(n: AnyNode) {
   return typeof room === 'string' ? `${room} · ` : ''
 }
 function label(node: AnyNode) {
-  return (isElementNode(node) ? bimClassOf(node) : node.type).replaceAll('-', ' ')
+  return entryKind(node).replaceAll('-', ' ')
 }
 
 export function BimLayers({ model }: { model: ReturnType<typeof useBimLayers> }) {

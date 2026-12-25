@@ -15,21 +15,23 @@ import {
   useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
-import { useEditor, useInspectorExpanded } from '@pascal-app/editor'
+import { familyVersionFields } from '@pascal-app/core/scene-migrations'
+import {
+  Inspector as ParametricInspector,
+  useEditor,
+  useInspectorExpanded,
+} from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { Window } from 'happy-dom'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import BeamPanel from '../beam/panel'
-import { FramingPostSection } from '../column/post-section'
+import { beamDefinition } from '../beam/definition'
+import { columnDefinition } from '../column/definition'
 import { ductSegmentDefinition } from '../duct-segment/definition'
 import DuctEditInspector from '../duct-segment/edit-inspector'
 import { FencePathEditor } from '../fence/inspector-editors'
 import RunHangerInspector from '../shared/run-hanger-inspector'
-import { StairConstructionControls } from '../stair/construction-controls'
-import StairPanel from '../stair/panel'
-import { StairRailingControls } from '../stair/railing-controls'
-import { StairStructureControls } from '../stair/structure-controls'
+import { stairDefinition } from '../stair/definition'
 
 let dom: Window
 let root: Root
@@ -256,7 +258,11 @@ describe('converted slider controls preview transiently, cancel cleanly on Escap
     })
     useScene
       .getState()
-      .setScene({ [level.id]: { ...level, children: [pipe.id] }, [pipe.id]: pipe }, [level.id])
+      .setScene(
+        { [level.id]: { ...level, children: [pipe.id] }, [pipe.id]: pipe },
+        [level.id],
+        familyVersionFields(),
+      )
     useScene.getState().invalidateHydration()
     clearSceneHistory()
 
@@ -296,7 +302,62 @@ describe('converted slider controls preview transiently, cancel cleanly on Escap
     expect(useScene.temporal.getState().pastStates).toHaveLength(1)
   })
 
-  test('BeamPanel Top elevation scrub previews transiently, cancels on Escape, and commits on release', async () => {
+  test('inch widths, plies and Add posts use the current beam and one undo per action', async () => {
+    const level = LevelNode.parse({ id: 'level_plan', height: 3 })
+    const beam = BeamNode.parse({
+      id: 'beam_plan',
+      parentId: level.id,
+      start: [0, 0],
+      end: [6, 0],
+      depth: 0.2,
+      topElevation: 2.7,
+    })
+    useScene
+      .getState()
+      .setScene({ [level.id]: { ...level, children: [beam.id] }, [beam.id]: beam }, [level.id])
+    useScene.getState().invalidateHydration()
+    clearSceneHistory()
+    registerNode(beamDefinition)
+    registerNode(columnDefinition)
+    useViewer.setState({ unit: 'imperial' })
+    useViewer.getState().setSelection({ levelId: level.id, selectedIds: [beam.id] })
+    await act(async () => root.render(<ParametricInspector nodeId={beam.id} />))
+    const current = () => useScene.getState().nodes[beam.id] as BeamNode
+    const click = async (text: string) => {
+      const button = [...container.querySelectorAll('button')].find(
+        (b) => b.textContent?.trim() === text,
+      )
+      expect(button, text).toBeDefined()
+      await act(async () => button!.click())
+    }
+    await typeSliderValue('Width', '1.75')
+    expect(current().width).toBeCloseTo(1.75 * 0.0254, 7)
+    await click('3 plies')
+    expect(current().plies).toBe(3)
+    expect(current().width).toBeCloseTo(3 * 1.75 * 0.0254, 7)
+    clearSceneHistory()
+    await click('Add posts')
+    const posts = () =>
+      Object.values(useScene.getState().nodes).filter((n) => n.type === 'column') as ColumnNode[]
+    const ids = posts().map((p) => p.id)
+    expect(ids.length).toBeGreaterThanOrEqual(2)
+    for (const p of posts())
+      expect(p).toMatchObject({ height: 2.5, role: 'post', containedIn: level.id })
+    expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+    await click('Add posts')
+    expect(posts().map((p) => p.id)).toEqual(ids)
+    expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+    await act(async () => {
+      useScene.temporal.getState().undo()
+    })
+    expect(posts()).toHaveLength(0)
+    await act(async () => {
+      useScene.temporal.getState().redo()
+    })
+    expect(posts().map((p) => p.id)).toEqual(ids)
+  })
+
+  test('Generated beam Top elevation scrub previews transiently, cancels on Escape, and commits on release', async () => {
     const level = LevelNode.parse({ id: 'level_beam_r3', height: 3 })
     const beam = BeamNode.parse({
       id: 'beam_r3',
@@ -312,7 +373,8 @@ describe('converted slider controls preview transiently, cancel cleanly on Escap
     useViewer.getState().setSelection({ levelId: level.id, selectedIds: [beam.id] })
     clearSceneHistory()
 
-    await act(async () => root.render(<BeamPanel />))
+    registerNode(beamDefinition)
+    await act(async () => root.render(<ParametricInspector nodeId={beam.id} />))
     const handle = findDragHandle('Top elevation')
 
     let storeWrites = 0
@@ -339,7 +401,40 @@ describe('converted slider controls preview transiently, cancel cleanly on Escap
     expect(useScene.temporal.getState().pastStates).toHaveLength(1)
   })
 
-  test('FramingPostSection Height scrub previews transiently, cancels on Escape, and commits on release', async () => {
+  test('column presets apply on click after opening the group, without a hover edit', async () => {
+    const level = LevelNode.parse({ id: 'level_preset' })
+    const post = ColumnNode.parse({ id: 'column_preset', parentId: level.id })
+    useScene
+      .getState()
+      .setScene({ [level.id]: { ...level, children: [post.id] }, [post.id]: post }, [level.id])
+    useScene.getState().invalidateHydration()
+    clearSceneHistory()
+    registerNode(columnDefinition)
+    useViewer.getState().setSelection({ levelId: level.id, selectedIds: [post.id] })
+    await act(async () => root.render(<ParametricInspector nodeId={post.id} />))
+    const button = (label: string) =>
+      [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === label)
+    expect(button('Square Block')).toBeUndefined()
+    const group = button('Shape presets')
+    expect(group).toBeDefined()
+    await act(async () => group!.click())
+    const preset = button('Square Block')
+    expect(preset).toBeDefined()
+    await act(async () => {
+      preset!.dispatchEvent(new dom.PointerEvent('pointerover', { bubbles: true }) as never)
+    })
+    expect(useLiveNodeOverrides.getState().get(post.id)).toBeUndefined()
+    expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+    await act(async () => preset!.click())
+    expect(useScene.getState().nodes[post.id]).toMatchObject({ crossSection: 'square' })
+    expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+    await act(async () => {
+      useScene.temporal.getState().undo()
+    })
+    expect(useScene.getState().nodes[post.id]).toEqual(post)
+  })
+
+  test('Generated framing post Height scrub previews transiently, cancels on Escape, and commits on release', async () => {
     const level = LevelNode.parse({ id: 'level_col_r3', height: 3 })
     const post = ColumnNode.parse({
       id: 'column_r3',
@@ -354,17 +449,9 @@ describe('converted slider controls preview transiently, cancel cleanly on Escap
     useScene.getState().invalidateHydration()
     clearSceneHistory()
 
-    const Wrapper = () => {
-      const livePost = useScene((s) => s.nodes[post.id] as ColumnNode)
-      return (
-        <FramingPostSection
-          node={livePost}
-          onUpdate={(patch) => useScene.getState().updateNode(post.id, patch)}
-        />
-      )
-    }
-
-    await act(async () => root.render(<Wrapper />))
+    registerNode(columnDefinition)
+    useViewer.getState().setSelection({ levelId: level.id, selectedIds: [post.id] })
+    await act(async () => root.render(<ParametricInspector nodeId={post.id} />))
     const handle = findDragHandle('Height')
 
     let storeWrites = 0
@@ -391,7 +478,7 @@ describe('converted slider controls preview transiently, cancel cleanly on Escap
     expect(useScene.temporal.getState().pastStates).toHaveLength(1)
   })
 
-  test('Stair controls (panel, construction, railing, structure) preview transiently, cancel on Escape, and commit once', async () => {
+  test('Stair rows (shape, body, handrail) preview transiently, cancel on Escape, and commit once', async () => {
     const building = BuildingNode.parse({ id: 'building_stair_r3' })
     const level = LevelNode.parse({ id: 'level_stair_r3', parentId: building.id, height: 3 })
     const stair = StairNode.parse({
@@ -402,7 +489,6 @@ describe('converted slider controls preview transiently, cancel cleanly on Escap
       position: [1, 0, 2],
       construction: { mode: 'solid', treadThickness: 0.04 },
       handrail: { mode: 'both', height: 0.9, diameter: 0.045, offset: 0.06 },
-      structure: { type: 'wood-stringers', nosing: 0.025 },
     })
     useScene.getState().setScene(
       {
@@ -420,29 +506,8 @@ describe('converted slider controls preview transiently, cancel cleanly on Escap
     })
     clearSceneHistory()
 
-    const Wrapper = () => {
-      const liveStair = useScene((s) => s.nodes[stair.id] as StairNode)
-      return (
-        <div>
-          <StairPanel />
-          <StairStructureControls
-            node={liveStair}
-            onUpdate={(patch) => useScene.getState().updateNode(stair.id, patch)}
-            segments={[]}
-          />
-          <StairConstructionControls
-            node={liveStair}
-            onChange={(construction) => useScene.getState().updateNode(stair.id, { construction })}
-          />
-          <StairRailingControls
-            node={liveStair}
-            onChange={(patch) => useScene.getState().updateNode(stair.id, patch)}
-          />
-        </div>
-      )
-    }
-
-    await act(async () => root.render(<Wrapper />))
+    registerNode(stairDefinition)
+    await act(async () => root.render(<ParametricInspector nodeId={stair.id} />))
 
     let storeWrites = 0
     const stop = useScene.subscribe(() => storeWrites++)
@@ -451,10 +516,9 @@ describe('converted slider controls preview transiently, cancel cleanly on Escap
       ['Width', 'width'],
       ['Tread thickness', 'construction'],
       ['Handrail height', 'handrail'],
-      ['Nosing', 'structure'],
     ] as const) {
       const beforeNode = useScene.getState().nodes[stair.id] as StairNode
-      const handle = findDragHandle(label, label === 'Nosing' ? 1 : 0)
+      const handle = findDragHandle(label)
       await dragAndEscape(handle, 40)
       expect(storeWrites).toBe(0)
       expect(useScene.getState().nodes[stair.id]).toBe(beforeNode)
@@ -489,9 +553,9 @@ describe('converted slider controls preview transiently, cancel cleanly on Escap
       id: 'duct-segment_r3',
       parentId: level.id,
       shape: 'round',
-      diameter: 10,
-      width: 10,
-      height: 10,
+      diameter: 10 * 0.0254,
+      width: 10 * 0.0254,
+      height: 10 * 0.0254,
       path: [
         [0, 2.4, 0],
         [3, 2.4, 0],
@@ -499,7 +563,11 @@ describe('converted slider controls preview transiently, cancel cleanly on Escap
     })
     useScene
       .getState()
-      .setScene({ [level.id]: { ...level, children: [duct.id] }, [duct.id]: duct }, [level.id])
+      .setScene(
+        { [level.id]: { ...level, children: [duct.id] }, [duct.id]: duct },
+        [level.id],
+        familyVersionFields(),
+      )
     clearSceneHistory()
 
     const Wrapper = () => {
@@ -526,6 +594,6 @@ describe('converted slider controls preview transiently, cancel cleanly on Escap
 
     expect(
       (useScene.getState().nodes[duct.id as AnyNodeId] as DuctSegmentNode).diameter,
-    ).toBeCloseTo(12.5, 5)
+    ).toBeCloseTo(12.5 * 0.0254, 5)
   })
 })

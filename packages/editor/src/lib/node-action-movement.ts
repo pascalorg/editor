@@ -12,7 +12,7 @@ import { copyCreateOps } from './fresh-planar-placement'
 
 export function registryMoveDisabled(node: AnyNode): boolean {
   if (isMoveLocked(node)) return true
-  const def = nodeRegistry.get(node.type)
+  const def = nodeRegistry.forNode(node)
   return Boolean(
     def?.capabilities.movable &&
       !isMovable(node) &&

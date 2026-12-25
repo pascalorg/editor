@@ -174,7 +174,7 @@ const SHORTCUT_CATEGORIES: ShortcutCategory[] = [
       {
         keys: ['Drag'],
         action: 'Move the selected movable object',
-        note: 'In Select mode, with a single object selected. Snapping and guides follow the current snapping mode.',
+        note: 'In Select mode, with a single object selected. Hold Cmd/Ctrl if a plain drag does not move it. Snapping and guides follow the current snapping mode.',
       },
       {
         keys: ['Left click'],

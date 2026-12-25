@@ -1,12 +1,16 @@
 import {
   type AnyNode,
   curtainGridPositions,
+  type DoorNode,
   getCurtainWallConfig,
   getWallCurveFrameAt,
   getWallCurveLength,
   getWallThickness,
   isCurvedWall,
+  isNativeDoor,
+  isNativeWindow,
   type WallNode,
+  type WindowNode,
 } from '@pascal-app/core'
 import {
   Brush,
@@ -77,17 +81,17 @@ export function buildCurtainWallGeometry(
     bounds.max.y - bounds.min.y,
     getWallThickness(wall),
     getCurtainWallConfig(wall),
-    children.filter((child) => child.type === 'door' || child.type === 'window'),
+    children.filter((child) => isNativeDoor(child) || isNativeWindow(child)),
     bounds.min.y,
   )
   const shapedFrames = children
     .filter(
-      (child) =>
-        (child.type === 'window' || child.type === 'door') && child.openingShape !== 'rectangle',
+      (child): child is DoorNode | WindowNode =>
+        (isNativeWindow(child) || isNativeDoor(child)) && child.openingShape !== 'rectangle',
     )
     .map((opening) => {
       const geometry = buildCurtainOpeningFrame(
-        opening as Extract<AnyNode, { type: 'door' | 'window' }>,
+        opening,
         getCurtainWallConfig(wall).perimeterWidth,
         getWallThickness(wall),
       )
@@ -96,8 +100,7 @@ export function buildCurtainWallGeometry(
       return geometry
     })
   const hasRectangularOpenings = children.some(
-    (child) =>
-      (child.type === 'window' || child.type === 'door') && child.openingShape === 'rectangle',
+    (child) => (isNativeWindow(child) || isNativeDoor(child)) && child.openingShape === 'rectangle',
   )
   const evaluator = new Evaluator()
   evaluator.attributes = ['position', 'normal', 'uv', 'uv2']

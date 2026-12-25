@@ -2,6 +2,7 @@ import { floorsOf } from '../../agent-operations/circulation-spaces'
 import { isFloorUnderlay } from '../../agent-operations/furniture-kind'
 import { area, containsPoint, intersection } from '../../lib/polygon-boolean'
 import type { DoorNode, ItemNode, WallNode } from '../../schema'
+import { isNativeDoor } from '../../schema/element-base-kinds'
 import { getLevelElevations } from '../../services/storey'
 import { getWallThickness } from '../../systems/wall/wall-footprint'
 import { getWallLocalFaceZ } from '../../systems/wall/wall-frame'
@@ -183,7 +184,7 @@ export function entryIssues(nodes: Nodes, shapes: UsageShapes): UsageIssue[] {
     const wallIds = new Set<string>(walls.map((wall) => wall.id))
     const doors = Object.values(nodes).filter(
       (node): node is DoorNode =>
-        node.type === 'door' &&
+        isNativeDoor(node) &&
         node.visible !== false &&
         !String(node.doorType).startsWith('garage') &&
         wallIds.has(node.parentId ?? ''),

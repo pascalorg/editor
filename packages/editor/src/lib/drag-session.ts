@@ -25,6 +25,8 @@ export function createDragSession<Ctx, Draft>(
   let accepted = false
   return {
     start(input) {
+      const id = input.node?.id
+      const stored = !!id && !!scene.get(id)
       if (gesture?.active) return
       silent = false
       accepted = false
@@ -52,7 +54,8 @@ export function createDragSession<Ctx, Draft>(
         },
         {
           kind: 'drag-action',
-          gesture: input.node?.id,
+          gesture: id,
+          stale: stored ? () => !scene.get(id) : undefined,
           onEnd: () => {
             staged.clear()
             draft = null

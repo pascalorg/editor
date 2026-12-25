@@ -6,6 +6,7 @@ import {
   findLevelAncestorId,
   isFenceFeatureNode,
   nodeRegistry,
+  queryNodes,
   sceneRegistry,
   useLiveNodeOverrides,
   useScene,
@@ -20,17 +21,13 @@ function followsSurfaces(fence: FenceNode): boolean {
   return (fence.path?.length ?? 0) >= 2 || Math.abs(fence.curveOffset ?? 0) > 1e-4
 }
 
-function isSupport(node: AnyNode): boolean {
-  return (
-    node.type === 'slab' ||
-    (node.type !== 'fence' && !!nodeRegistry.get(node.type)?.capabilities.surfaces?.top)
-  )
-}
-
-function supportLevels(nodes: Record<AnyNodeId, AnyNode>): Map<AnyNodeId, AnyNodeId> {
+function supportLevels(nodes: Record<AnyNodeId, AnyNode>, fences: FenceNode[]) {
   const levels = new Map<AnyNodeId, AnyNodeId>()
-  for (const node of Object.values(nodes)) {
-    if (!isSupport(node)) continue
+  if (!fences.some(followsSurfaces)) return levels
+  const types = new Set(['slab'])
+  for (const [kind, definition] of nodeRegistry.kindEntries())
+    if (kind !== 'fence' && definition.capabilities.surfaces?.top) types.add(kind)
+  for (const node of queryNodes(nodes, { type: [...types] })) {
     const level = findLevelAncestorId(node.id as AnyNodeId, nodes)
     if (level) levels.set(node.id as AnyNodeId, level as AnyNodeId)
   }
@@ -40,22 +37,25 @@ function supportLevels(nodes: Record<AnyNodeId, AnyNode>): Map<AnyNodeId, AnyNod
 function markFenceAndChildren(id: AnyNodeId) {
   const state = useScene.getState()
   state.markDirty(id)
-  const node = state.nodes[id]
+  const node = useScene.document.get(id)
   if (node?.type === 'fence')
     for (const childId of node.children ?? []) state.markDirty(childId as AnyNodeId)
 }
 
 const FenceSystems = () => {
   const outputs = useRef(new Map<AnyNodeId, Object3D | null>())
-  const levels = useRef(supportLevels(useScene.getState().nodes))
+  const levels = useRef(new Map<AnyNodeId, AnyNodeId>())
 
   useEffect(() => {
-    let previousNodes = useScene.getState().nodes
-    const unsubscribe = useScene.subscribe((state) => {
-      if (state.nodes === previousNodes) return
+    const initial = useScene.document.retainedView().nodes
+    levels.current = supportLevels(initial, queryNodes<FenceNode>(initial, { type: 'fence' }))
+    const unsubscribe = useScene.subscribeChanges((state, previous, ids) => {
+      const previousNodes = previous.nodes
       const currentNodes = state.nodes
+      if (currentNodes === previousNodes) return
+      const fences = queryNodes<FenceNode>(currentNodes, { type: 'fence' })
       const previousLevels = levels.current
-      const currentLevels = supportLevels(currentNodes)
+      const currentLevels = supportLevels(currentNodes, fences)
       const changedLevels = new Set<AnyNodeId>()
       for (const id of new Set([...previousLevels.keys(), ...currentLevels.keys()])) {
         if (
@@ -68,14 +68,14 @@ const FenceSystems = () => {
         if (oldLevel) changedLevels.add(oldLevel)
         if (newLevel) changedLevels.add(newLevel)
       }
-      for (const id of new Set([...Object.keys(previousNodes), ...Object.keys(currentNodes)])) {
+      for (const id of ids) {
         const before = previousNodes[id as AnyNodeId]
         const after = currentNodes[id as AnyNodeId]
         if (before === after) continue
         if (after?.type === 'fence') markFenceAndChildren(after.id)
         if (before?.type === 'fence' || after?.type === 'fence') {
-          for (const neighbor of Object.values(currentNodes)) {
-            if (neighbor.type !== 'fence' || neighbor.id === id) continue
+          for (const neighbor of fences) {
+            if (neighbor.id === id) continue
             for (const changed of [before, after]) {
               if (changed?.type !== 'fence' || changed.parentId !== neighbor.parentId) continue
               if (
@@ -97,9 +97,7 @@ const FenceSystems = () => {
           markFenceAndChildren(after.parentId as AnyNodeId)
       }
       levels.current = currentLevels
-      for (const node of Object.values(currentNodes)) {
-        if (node.type !== 'fence') continue
-        const fence = node as FenceNode
+      for (const fence of fences) {
         if (followsSurfaces(fence)) {
           const level = findLevelAncestorId(fence.id as AnyNodeId, currentNodes)
           if (level && changedLevels.has(level as AnyNodeId)) markFenceAndChildren(fence.id)
@@ -116,12 +114,11 @@ const FenceSystems = () => {
             markFenceAndChildren(fence.id)
         }
       }
-      previousNodes = currentNodes
     })
     const unsubscribeLive = useLiveNodeOverrides.subscribe((state, previous) => {
       for (const id of new Set([...state.overrides.keys(), ...previous.overrides.keys()])) {
         if (state.overrides.get(id) === previous.overrides.get(id)) continue
-        const node = useScene.getState().nodes[id as AnyNodeId]
+        const node = useScene.document.get(id as AnyNodeId)
         if (node?.type === 'fence') markFenceAndChildren(node.id)
         if (isFenceFeatureNode(node) && node.parentId) {
           const before = previous.overrides.get(id) ?? {}
@@ -142,21 +139,8 @@ const FenceSystems = () => {
     }
   }, [])
 
-  const followers = useRef<{ nodes: unknown; any: boolean }>({ nodes: null, any: false })
-
   useFrame(() => {
-    const nodes = useScene.getState().nodes
-    // Only a fence that follows surfaces cares when their geometry swaps. Without one there is
-    // nothing to watch; a follower added later is marked on creation and builds on what is there.
-    if (followers.current.nodes !== nodes) {
-      followers.current = {
-        nodes,
-        any: Object.values(nodes).some(
-          (node) => node.type === 'fence' && followsSurfaces(node as FenceNode),
-        ),
-      }
-    }
-    if (!followers.current.any) {
+    if (!levels.current.size) {
       outputs.current.clear()
       return
     }
@@ -173,8 +157,9 @@ const FenceSystems = () => {
       if (!levels.current.has(id)) outputs.current.delete(id)
     }
     if (changedLevels.size === 0) return
-    for (const node of Object.values(nodes)) {
-      if (node.type !== 'fence' || !followsSurfaces(node as FenceNode)) continue
+    const nodes = useScene.document.retainedView().nodes
+    for (const node of queryNodes<FenceNode>(nodes, { type: 'fence' })) {
+      if (!followsSurfaces(node)) continue
       const level = findLevelAncestorId(node.id as AnyNodeId, nodes)
       if (level && changedLevels.has(level as AnyNodeId)) markFenceAndChildren(node.id)
     }

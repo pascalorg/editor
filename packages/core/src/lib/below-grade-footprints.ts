@@ -1,4 +1,6 @@
+import { queryNodes } from '../runtime/node-queries'
 import type { AnyNode, AnyNodeId } from '../schema'
+import { isNativeSlab } from '../schema/element-base-kinds'
 import {
   BELOW_GRADE_TOLERANCE,
   getLevelElevations,
@@ -45,7 +47,7 @@ function levelPlates(nodes: Record<AnyNodeId, AnyNode>): LevelPlates[] {
   if (hit) return hit
   const elevations = getLevelElevations(nodes)
   const levels: LevelPlates[] = []
-  for (const level of Object.values(nodes)) {
+  for (const level of queryNodes(nodes, { type: 'level' })) {
     if (level.type !== 'level') continue
     const standing = levelGradeStanding(nodes, level.id)
     const buildingId = elevations.get(level.id)?.buildingId
@@ -59,7 +61,7 @@ function levelPlates(nodes: Record<AnyNodeId, AnyNode>): LevelPlates[] {
     const buried: Point2D[][] = []
     for (const childId of level.children) {
       const slab = nodes[childId as AnyNodeId]
-      if (slab?.type !== 'slab' || slab.recessed === true || isSiteFlatwork(slab)) continue
+      if (!isNativeSlab(slab) || slab.recessed === true || isSiteFlatwork(slab)) continue
       const plate = slab.polygon.map(([x, z]) => levelLocalToWorldXZ(placed, x, z))
       plates.push(plate)
       if (standing === 'at-grade') continue
@@ -184,7 +186,7 @@ export function terrainOverFloors(nodes: Record<AnyNodeId, AnyNode>): Point2D[][
   if (hit) return hit
   const elevations = getLevelElevations(nodes)
   const pieces: Point2D[][] = []
-  for (const level of Object.values(nodes)) {
+  for (const level of queryNodes(nodes, { type: 'level' })) {
     if (level.type !== 'level' || level.visible === false) continue
     const field = terrainFieldOverLevel(nodes, level)
     const plane = field ? levelPlaneWorldY(nodes, level.id) : null
@@ -194,7 +196,7 @@ export function terrainOverFloors(nodes: Record<AnyNodeId, AnyNode>): Point2D[][
     const placed = building?.type === 'building' ? building : null
     for (const childId of level.children) {
       const slab = nodes[childId as AnyNodeId]
-      if (slab?.type !== 'slab' || slab.recessed === true || isSiteFlatwork(slab)) continue
+      if (!isNativeSlab(slab) || slab.recessed === true || isSiteFlatwork(slab)) continue
       if (slab.visible === false) continue
       const plate = slab.polygon.map(([x, z]) => levelLocalToWorldXZ(placed, x, z))
       pieces.push(...groundOverPart(plate, field, plane + slab.elevation + OVER_FLOOR_EPSILON))

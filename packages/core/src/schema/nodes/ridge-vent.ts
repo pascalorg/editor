@@ -1,6 +1,11 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import {
+  projectStructuralParent,
+  structuralConstruction,
+  structuralFields,
+} from '../element-construction'
 import { SurfaceBinding } from '../intent'
 import { MaterialSchema } from '../material'
 import {
@@ -40,7 +45,7 @@ export type RidgeVentLine = {
   end: [number, number]
 }
 
-export const RidgeVentNode = BaseNode.extend({
+export const LegacyRidgeVentNode = BaseNode.extend({
   id: objectId('rvent'),
   type: nodeType('ridge-vent'),
 
@@ -74,6 +79,24 @@ export const RidgeVentNode = BaseNode.extend({
   `,
 )
 
+export const RidgeVentNode = BaseNode.extend({
+  ...structuralFields('ridge-vent'),
+  ...LegacyRidgeVentNode.shape,
+  type: nodeType('roof-vent'),
+  id: z.union([
+    objectId('roof-vent'),
+    LegacyRidgeVentNode.shape.id.unwrap(),
+    objectId('element').unwrap(),
+  ]),
+  slots: z.record(z.string(), z.string()).optional(),
+})
+  .overwrite(projectStructuralParent)
+  .describe(LegacyRidgeVentNode.description!)
+export const RidgeVentConstruction = structuralConstruction(
+  'roof-vent',
+  RidgeVentNode,
+  'ridge-vent',
+).branches.native
 export type RidgeVentNode = z.infer<typeof RidgeVentNode>
 
 export function getRidgeVentLinesForSegment(segment: RoofSegmentNode): RidgeVentLine[] {
@@ -261,9 +284,18 @@ export function isDefaultRidgeVentNode(
   node: unknown,
   roofSegmentId?: RoofSegmentNode['id'],
 ): node is RidgeVentNode {
-  const parsed = RidgeVentNode.safeParse(node)
+  const parsed =
+    node && typeof node === 'object' && 'shapeSource' in node
+      ? RidgeVentNode.safeParse(node)
+      : LegacyRidgeVentNode.safeParse(node)
   if (!parsed.success) return false
   const vent = parsed.data
+  if (
+    vent.material ||
+    (node as { slots?: { surface?: unknown } }).slots?.surface ||
+    (vent.materialPreset && vent.materialPreset !== LEGACY_DEFAULT_RIDGE_VENT_PRESET)
+  )
+    return false
   if (roofSegmentId && vent.roofSegmentId !== roofSegmentId) return false
   const metadata = vent.metadata
   if (

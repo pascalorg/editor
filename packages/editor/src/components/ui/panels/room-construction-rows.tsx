@@ -1,4 +1,5 @@
 'use client'
+import { isNativeSlab } from '@pascal-app/core'
 
 import {
   type AnyNode,
@@ -25,7 +26,7 @@ import { Check, ChevronDown, ChevronRight } from 'lucide-react'
 import Image from 'next/image'
 import { type ReactNode, useMemo, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { startCeilingEdit } from '../../../lib/ceiling-edit-session'
+import { selectRoomCeiling } from '../../../lib/room-selection-commands'
 import {
   applyRoomFloorConstruction,
   floorLift,
@@ -109,7 +110,7 @@ function floorChoiceName(
   i18n: PascalI18n,
 ): string {
   const plate = choice.plateId ? nodes[choice.plateId] : undefined
-  if (plate?.type === 'slab') return localizedFloorFootprintName(nodes, plate, i18n)
+  if (isNativeSlab(plate)) return localizedFloorFootprintName(nodes, plate, i18n)
   return choice.plateId
     ? choice.name
     : i18n._({ id: 'editor.floorFootprint.shared', message: 'Shared floor' })
@@ -277,7 +278,7 @@ export function DrawnFloorRow({ zoneId }: { zoneId: string }) {
       const slab = scene.nodes[drawn.slabId as AnyNodeId]
       return {
         id: drawn.slabId,
-        name: (slab?.type === 'slab' && slab.name?.trim()) || 'Slab',
+        name: (isNativeSlab(slab) && slab.name?.trim()) || 'Slab',
         shared: drawn.sharedZoneIds.length,
         ambiguous: drawn.ambiguous,
       }
@@ -931,7 +932,7 @@ export function RoomConstructionRows({ room }: { room: RoomSelectionRecord }) {
           message: 'Partial · {coverage, number, percent} covered',
           values: { coverage: state.floor.coverage },
         })
-      : drawnSlab?.type === 'slab'
+      : isNativeSlab(drawnSlab)
         ? i18n._({
             id: 'editor.panels.roomConstructionRows.drawnSlabAt',
             message: 'Drawn slab at {height}',
@@ -1123,7 +1124,7 @@ export function RoomConstructionRows({ room }: { room: RoomSelectionRecord }) {
           )}
           {state.ceiling.ceilingId && (
             <PartField label={i18n._({ id: 'editor.panels.roomConstructionRows.shape', message: 'Shape' })}>
-              <button className={pill} onClick={() => startCeilingEdit(zoneId)} type="button">
+              <button className={pill} onClick={() => selectRoomCeiling(zoneId)} type="button">
                 {i18n._({ id: 'editor.panels.roomConstructionRows.editShape', message: 'Edit shape' })}
               </button>
             </PartField>

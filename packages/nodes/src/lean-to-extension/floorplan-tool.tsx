@@ -1,12 +1,18 @@
 'use client'
 
 import type { AnyNode, AnyNodeId, LeanToExtensionNode } from '@pascal-app/core'
-import { getWallCurveFrameAt, getWallCurveLength, isCurvedWall } from '@pascal-app/core'
+import {
+  getWallCurveFrameAt,
+  getWallCurveLength,
+  isCurvedWall,
+  isNativeWall,
+  keyTurn,
+  TUNING,
+} from '@pascal-app/core'
 import {
   type FloorplanToolContext,
   getSegmentGridStep,
   isGridSnapActive,
-  isMagneticSnapActive,
   markToolCancelConsumed,
   triggerSFX,
   useEditor,
@@ -23,8 +29,6 @@ import {
 import { leanToFacetCount } from './geometry'
 import { resolveLeanToSpanArc } from './layout'
 import {
-  LEAN_TO_RUN_CONNECT_SNAP_RADIUS,
-  LEAN_TO_RUN_MAGNETIC_SNAP_RADIUS,
   type LeanToPlanPlacementTarget,
   nextLeanToCanopyForm,
   nextLeanToPlacementRotation,
@@ -124,9 +128,7 @@ const FloorplanLeanToExtensionTool = ({
               activeLevelId,
               canopyForm: formRef.current,
               flipProjection: chainFlipRef.current,
-              maxDistance: isMagneticSnapActive()
-                ? LEAN_TO_RUN_MAGNETIC_SNAP_RADIUS
-                : LEAN_TO_RUN_CONNECT_SNAP_RADIUS,
+              maxDistance: TUNING.host.leanToRun,
               nodes,
               proposedEnd,
               start: chainStartRef.current,
@@ -243,10 +245,7 @@ const FloorplanLeanToExtensionTool = ({
       ) {
         return
       }
-      if (
-        chainStartRef.current &&
-        (event.key === 'r' || event.key === 'R' || event.key === 't' || event.key === 'T')
-      ) {
+      if (chainStartRef.current && keyTurn(event.key)) {
         event.preventDefault()
         chainFlipRef.current = !chainFlipRef.current
         triggerSFX('sfx:item-rotate')
@@ -398,7 +397,7 @@ const FloorplanLeanToExtensionTool = ({
       </g>
     )
   }
-  if (!(node && wall?.type === 'wall')) {
+  if (!(node && isNativeWall(wall))) {
     return (
       <g ref={groupRef}>
         {anchorMarker}

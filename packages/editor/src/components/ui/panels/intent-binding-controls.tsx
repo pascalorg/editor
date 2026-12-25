@@ -35,10 +35,12 @@ import { useViewer } from '@pascal-app/viewer'
 import { Popover, PopoverContent, PopoverTrigger } from '@pascal-app/viewer/ui'
 import { Check, ChevronDown, RotateCcw, Unlink } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { editByHand } from '../../../lib/edit-consent'
 import { formatVerticalDatumLabel } from '../../../lib/intent-top-handle'
 import { cn } from '../../../lib/utils'
 import { PanelSection } from '../controls/panel-section'
 import { SliderControl } from '../controls/slider-control'
+import { previewMultiNodeFields } from './multi-field-value'
 
 function round6(value: number): number {
   const rounded = Math.round(value * 1e6) / 1e6
@@ -279,10 +281,9 @@ export function IntentHeightRow({
         onPreview(patch)
         return
       }
+      if (!previewMultiNodeFields([[nodeId, patch]])) return
       const keys = Object.keys(patch)
       ownPreviewKeysRef.current = [...new Set([...ownPreviewKeysRef.current, ...keys])]
-      useLiveNodeOverrides.getState().set(nodeId, patch as Record<string, unknown>)
-      useScene.getState().markDirty(nodeId)
     },
     [onPreview, nodeId],
   )
@@ -331,7 +332,7 @@ export function IntentHeightRow({
     (patch: Partial<AnyNode>) => {
       clearOwnPreview()
       if (onUpdate) onUpdate(patch)
-      else useScene.getState().updateNode(nodeId, patch)
+      else editByHand([{ id: nodeId, data: patch }])
     },
     [clearOwnPreview, onUpdate, nodeId],
   )
@@ -601,7 +602,7 @@ export function IntentActiveBindingsSection({
   const selectedId = nodeIds.length === 1 ? nodeIds[0] : undefined
   const nodes = useScene((s) => s.nodes)
   const node = selectedId ? nodes[selectedId] : undefined
-  const def = node ? nodeRegistry.get(node.type) : undefined
+  const def = node ? nodeRegistry.forNode(node) : undefined
   const liveOverride = useLiveNodeOverrides((s) => (selectedId ? s.get(selectedId) : undefined))
 
   const previewOwnerRef = useRef<string | null>(null)
@@ -632,7 +633,7 @@ export function IntentActiveBindingsSection({
   const commitBindingPatch = useCallback(
     (targetId: AnyNodeId, patch: Partial<AnyNode>) => {
       clearBindingPreview()
-      useScene.getState().updateNode(targetId, patch)
+      editByHand([{ id: targetId, data: patch }])
     },
     [clearBindingPreview],
   )

@@ -15,6 +15,7 @@ import {
   SlabNode,
   WallNode,
 } from '../schema'
+import { elementBaseKind } from '../schema/element-base-kinds'
 import useScene, { clearSceneHistory } from '../store/use-scene'
 import { type ExtractedRoom, extractRooms, pointToTuple, polygonSignature } from './room-graph'
 import {
@@ -51,7 +52,13 @@ beforeAll(() => {
   restoreRegistry = nodeRegistry._snapshot()
   for (const [kind, floorPlaced] of Object.entries(BUILT_IN_FLOOR_PLACED)) {
     if (!nodeRegistry.get(kind)) {
-      registerNode({ kind, schemaVersion: 1, schema: {}, capabilities: { floorPlaced } } as never)
+      registerNode({
+        kind,
+        schemaVersion: elementBaseKind(kind)?.version ?? 1,
+        elementBase: !!elementBaseKind(kind),
+        schema: {},
+        capabilities: { floorPlaced },
+      } as never)
     }
   }
 })

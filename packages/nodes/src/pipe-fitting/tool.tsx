@@ -5,8 +5,11 @@ import {
   type AnyNodeId,
   emitter,
   type GridEvent,
+  keyTurn,
   PipeFittingNode,
   PipeSegmentNode,
+  placementEditChanges,
+  TUNING,
   usePascalI18n,
   withPortPlacementLinks,
 } from '@pascal-app/core'
@@ -41,14 +44,10 @@ import {
   subscribeAccessorySnapping,
 } from '../shared/accessory-snapping'
 import { ConnectionFeedback } from '../shared/connection-feedback'
-import {
-  AXIS_VECTORS,
-  cycleRotationAxis,
-  getRotationAxis,
-  ROTATE_STEP_RAD,
-} from '../shared/fitting-rotation'
+import { AXIS_VECTORS, cycleRotationAxis, getRotationAxis } from '../shared/fitting-rotation'
 import { createFittingSurfaceSupport } from '../shared/fitting-surface-support'
 import { LevelOffsetGroup } from '../shared/level-offset-group'
+import { isPortKind } from '../shared/linked-port'
 import { DWV_PORT_SYSTEMS } from '../shared/port-systems'
 import { pipeFittingDefinition } from './definition'
 import { buildPipeFittingGeometry } from './geometry'
@@ -135,7 +134,7 @@ export function resolvePlacement(
       ? findNearestRunBody3D(raw, 0.5, filter, undefined, nodes)
       : findNearestRunBodyXZ(raw, 0.5, filter, nodes)
     const run = hit ? nodes[hit.nodeId] : null
-    if (hit && run?.type === 'pipe-segment') {
+    if (hit && isPortKind(run, 'pipe-segment')) {
       const insertion = planPipeInlineInsertion(run, hit, previewNode)
       const axis = new Vector3(...run.path[hit.segmentIndex + 1]!)
         .sub(new Vector3(...run.path[hit.segmentIndex]!))
@@ -322,20 +321,22 @@ const PipeFittingTool = () => {
         })
         if (!sceneApi.applyChanges) throw new Error('Registry SceneApi must support atomic changes')
         sceneApi.applyChanges(
-          withPortPlacementLinks(sceneApi.nodes(), {
-            update: [resolved.insertion.runUpdate],
-            create: [
-              { node: fitting, parentId },
-              { node: runTail, parentId },
-            ],
-          }),
+          withPortPlacementLinks(
+            sceneApi.nodes(),
+            placementEditChanges({
+              node: { ...fitting, parentId },
+              changes: [resolved.insertion.runUpdate],
+              creates: [{ node: runTail, parentId }],
+            }),
+          ),
         )
       } else {
         if (!sceneApi.applyChanges) throw new Error('Registry SceneApi must support atomic changes')
         sceneApi.applyChanges(
-          withPortPlacementLinks(sceneApi.nodes(), {
-            create: [{ node: fitting, parentId: activeLevelId }],
-          }),
+          withPortPlacementLinks(
+            sceneApi.nodes(),
+            placementEditChanges({ node: { ...fitting, parentId: activeLevelId } }),
+          ),
         )
       }
       selectNode(fitting.id)
@@ -345,15 +346,15 @@ const PipeFittingTool = () => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (isTypingTarget(e.target)) return
       const key = e.key
-      if (key === 'r' || key === 'R' || key === 't' || key === 'T') {
+      if (keyTurn(key)) {
         // Capture-phase + stopPropagation so the editor's selection-rotate
         // R handler doesn't also fire while the placement tool owns R.
         e.preventDefault()
         e.stopPropagation()
-        const steps = key === 't' || key === 'T' || e.shiftKey ? -1 : 1
+        const steps = keyTurn(key) === -1 || e.shiftKey ? -1 : 1
         const turn = new Quaternion().setFromAxisAngle(
           AXIS_VECTORS[getRotationAxis()],
-          steps * ROTATE_STEP_RAD,
+          steps * TUNING.turn.key,
         )
         manualQuatRef.current = turn.multiply(manualQuatRef.current)
         triggerSFX('sfx:item-rotate')

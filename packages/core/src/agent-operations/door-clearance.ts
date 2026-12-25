@@ -1,4 +1,5 @@
 import { getDoorOpeningSize } from '../lib/door-opening'
+import { isNativeDoor, isNativeWall } from '../schema/element-base-kinds'
 /**
  * Door access keep-outs for MCP layout tools.
  *
@@ -799,11 +800,11 @@ export function collectDoorKeepouts(
 
   const keepouts: DoorKeepout[] = []
   for (const node of byId.values()) {
-    if (node.type !== 'door') continue
+    if (!isNativeDoor(node)) continue
     const wallId = node.wallId ?? node.parentId
     if (!wallId) continue
     const wall = byId.get(wallId)
-    if (wall?.type !== 'wall') continue
+    if (!isNativeWall(wall)) continue
     const levelId = resolveNodeLevelId(wall.id, byId) ?? resolveNodeLevelId(node.id, byId)
     if (options?.levelId && levelId !== options.levelId) continue
     const keepout = doorKeepoutFromWall(wall, node, {
@@ -1001,7 +1002,7 @@ export function findBlockedDoors(args: {
       continue
     }
     if (node.type === 'procedural-item' && node.wallId) continue
-    if (effectiveParent?.type === 'wall') continue
+    if (isNativeWall(effectiveParent)) continue
 
     const aabb = args.aabbOf
       ? args.aabbOf(node)

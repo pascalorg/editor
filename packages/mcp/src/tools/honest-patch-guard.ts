@@ -18,6 +18,13 @@ function honestUpdates(patches: Patch[], scene: Readonly<Record<string, AnyNode>
     else if (patch.op === 'update') {
       const current = written.has(patch.id) ? written.get(patch.id) : scene[patch.id]
       if (!current) continue
+      if (current.parentId != null && patch.data.parentId === null)
+        throw new PatchRefusedError(
+          'invalid_parent',
+          index,
+          patch.id,
+          'Reparenting requires the id of an existing parent.',
+        )
       try {
         patch.data = honestNodePatch(
           current,

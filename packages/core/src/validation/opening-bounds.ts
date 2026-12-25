@@ -1,7 +1,7 @@
-import type { AnyNode } from '../schema/types'
-
-type OpeningNode = Extract<AnyNode, { type: 'door' | 'window' }>
-type WallNode = Extract<AnyNode, { type: 'wall' }>
+type OpeningNode =
+  | import('../schema/nodes/door').DoorNode
+  | import('../schema/nodes/window').WindowNode
+type WallNode = import('../schema/nodes/wall').WallNode
 
 /** Slack in meters before an opening counts as leaving its host wall. */
 export const OPENING_BOUNDS_TOLERANCE = 0.01

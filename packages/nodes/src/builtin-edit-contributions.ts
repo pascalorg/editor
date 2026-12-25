@@ -1,6 +1,5 @@
 import { beamEditContribution } from './beam/definition.edit'
 import { blockEditContribution } from './block/definition.edit'
-import { boxVentEditContribution } from './box-vent/definition.edit'
 import { buildingEditContribution } from './building/definition.edit'
 import type { BuiltinEditContributions } from './builtin-definitions'
 import { cabinetEditContribution, cabinetModuleEditContribution } from './cabinet/definition.edit'
@@ -17,7 +16,6 @@ import { ductSegmentEditContribution } from './duct-segment/definition.edit'
 import { ductTerminalEditContribution } from './duct-terminal/definition.edit'
 import { elementEditContribution, elementTypeEditContribution } from './element/definition.edit'
 import { elevatorEditContribution } from './elevator/definition.edit'
-import { eyebrowVentEditContribution } from './eyebrow-vent/definition.edit'
 import { fenceEditContribution } from './fence/definition.edit'
 import {
   fenceGateEditContribution,
@@ -41,11 +39,11 @@ import { pipeSegmentEditContribution } from './pipe-segment/definition.edit'
 import { pipeTrapEditContribution } from './pipe-trap/definition.edit'
 import { plantingEditContribution } from './planting/definition.edit'
 import { proceduralItemEditContribution } from './procedural-item/definition.edit'
-import { ridgeVentEditContribution } from './ridge-vent/definition.edit'
 import { robotEditContribution } from './robot/definition.edit'
 import { rockEditContribution } from './rock/definition.edit'
 import { roofEditContribution } from './roof/definition.edit'
 import { roofSegmentEditContribution } from './roof-segment/definition.edit'
+import { roofVentEditContribution } from './roof-vent/definition.edit'
 import { scanEditContribution } from './scan/definition.edit'
 import { separatorEditContribution } from './separator/definition.edit'
 import { shelfEditContribution } from './shelf/definition.edit'
@@ -58,7 +56,6 @@ import { stairEditContribution } from './stair/definition.edit'
 import { stairSegmentEditContribution } from './stair-segment/definition.edit'
 import { structuralGridEditContribution } from './structural-grid/definition.edit'
 import { treeEditContribution } from './tree/definition.edit'
-import { turbineVentEditContribution } from './turbine-vent/definition.edit'
 import { unitEditContribution } from './unit/definition.edit'
 import { wallEditContribution } from './wall/definition.edit'
 import { windowEditContribution } from './window/definition.edit'
@@ -108,11 +105,8 @@ export const builtinEditContributions: BuiltinEditContributions = {
   measurement: measurementEditContribution,
   'construction-dimension': constructionDimensionEditContribution,
   'structural-grid': structuralGridEditContribution,
-  'box-vent': boxVentEditContribution,
-  'ridge-vent': ridgeVentEditContribution,
-  'turbine-vent': turbineVentEditContribution,
+  'roof-vent': roofVentEditContribution,
   cupola: cupolaEditContribution,
-  'eyebrow-vent': eyebrowVentEditContribution,
   chimney: chimneyEditContribution,
   'solar-panel': solarPanelEditContribution,
   skylight: skylightEditContribution,

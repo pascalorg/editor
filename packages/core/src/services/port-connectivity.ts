@@ -1,7 +1,7 @@
 import { nodeRegistry } from '../registry'
 import type { AnyNode, AnyNodeId } from '../schema'
-import { linksOf, portLinkMatcher } from './port-links'
-import { corePorts, isPortNode, portDistributionRole } from './ports'
+import { linkPorts, linksOf, portLinkMatcher } from './port-links'
+import { isPortNode, portDistributionRole } from './ports'
 
 /**
  * Connectivity-aware editing for port-bearing distribution kinds
@@ -20,12 +20,15 @@ import { corePorts, isPortNode, portDistributionRole } from './ports'
  *
  * - **Fitting** (rigid): a collar pushed by delta `d` translates the whole
  *   fitting by `d`; every other collar carries that same `d` onward.
- * - **Run** (stretch + slide, never skew): an endpoint pushed by delta `d` is
+ * - **Run** (stretch + slide): an endpoint pushed by delta `d` is
  *   split against the run's own axis. The *parallel* part slides only that
  *   endpoint (the run lengthens / shortens); the *perpendicular* part
  *   translates the entire run (so its direction is preserved). The far
  *   endpoint therefore moves by just the perpendicular part, and that part
- *   propagates onward to whatever is mated to the far endpoint.
+ *   propagates onward to whatever is mated to the far endpoint. A run whose
+ *   far endpoint is held, by another moved node or by one that stays (a
+ *   terminal, a trap), keeps both ends instead: what the legs in between
+ *   cannot take up by stretching turns the last of them.
  *
  * Propagation walks the whole connected component so a joint stays welded all
  * the way down the chain. A node reached along several paths averages the
@@ -89,10 +92,11 @@ type Adjacency = Record<string, Record<string, Array<{ nodeId: AnyNodeId; portId
 
 export type PortConnectivity = {
   customResolver?: (preview: AnyNode) => { id: AnyNodeId; data: Partial<AnyNode> }[]
-  movedNodeId: AnyNodeId
-  /** The moved node's port world positions at edit-start, keyed by port id —
-   *  the reference each frame's delta is measured from. */
-  startMovedPorts: Record<string, Point>
+  /** The moved nodes' port positions at edit-start, by node and port id —
+   *  the reference each frame's deltas are measured from. */
+  startMovedPorts: Record<string, Record<string, Point>>
+  /** The ports of reachable runs that sit on something that stays where it is. */
+  held: Record<string, ReadonlySet<string>>
   /** Reachable run/fitting nodes (excludes the moved node), keyed by id. */
   graph: Record<string, GraphNode>
   /** Stored joint edges across the moved node + every graph node. */
@@ -105,7 +109,7 @@ export type PortConnectivity = {
 function portsOf(
   node: AnyNode,
 ): ReadonlyArray<{ id: string; position: Point; system?: string }> | undefined {
-  return (nodeRegistry.get(node.type)?.ports?.(node) ?? corePorts(node)) as
+  return linkPorts(node) as
     | ReadonlyArray<{ id: string; position: Point; system?: string }>
     | undefined
 }
@@ -114,11 +118,12 @@ function portsOf(
 function roleOf(node: AnyNode): string | undefined {
   return isPortNode(node)
     ? portDistributionRole(node)
-    : nodeRegistry.get(node.type)?.distributionRole
+    : nodeRegistry.forNode(node)?.distributionRole
 }
 
 /**
- * Snapshot the joint graph reachable from `movedNode`'s ports, taken at the
+ * Snapshot the joint graph reachable from the moved node's ports (or those of
+ * several nodes moved together), taken at the
  * start of a move/resize. Call once before the drag; feed the result to
  * `resolveConnectivityUpdates` on every frame.
  *
@@ -129,17 +134,20 @@ function roleOf(node: AnyNode): string | undefined {
  * are skipped, so a connected run stretches against them instead.
  */
 export function analyzePortConnectivity(
-  movedNode: AnyNode,
+  moved: AnyNode | readonly AnyNode[],
   nodes: Record<string, AnyNode>,
 ): PortConnectivity {
-  const custom = nodeRegistry.get(movedNode.type)?.connectedMove
+  const movedNodes = 'id' in moved ? [moved] : moved
+  const [movedNode] = movedNodes
+  const custom =
+    movedNode && movedNodes.length === 1 && nodeRegistry.forNode(movedNode)?.connectedMove
   if (custom) {
     const resolve = (preview: AnyNode) => custom(movedNode, preview, nodes)
     const initial = resolve(movedNode)
     return {
-      movedNodeId: movedNode.id as AnyNodeId,
       customResolver: resolve,
       startMovedPorts: {},
+      held: {},
       graph: {},
       adjacency: {},
       connections: initial.flatMap((update) => {
@@ -166,15 +174,18 @@ export function analyzePortConnectivity(
     }
   }
 
-  const movedPorts = portsOf(movedNode) ?? []
-  const startMovedPorts: Record<string, Point> = {}
-  for (const p of movedPorts) startMovedPorts[p.id] = p.position
+  const startMovedPorts: Record<string, Record<string, Point>> = {}
+  for (const node of movedNodes)
+    startMovedPorts[node.id] = Object.fromEntries(
+      (portsOf(node) ?? []).map(({ id, position }) => [id, position]),
+    )
 
   const matches = portLinkMatcher((id) => nodes[id])
   const adjacency: Adjacency = {}
   const graph: Record<string, GraphNode> = {}
-  const visited = new Set<string>([movedNode.id])
-  const queue = [nodes[movedNode.id] ?? movedNode]
+  const held: Record<string, Set<string>> = {}
+  const visited = new Set<string>(movedNodes.map(({ id }) => id))
+  const queue = movedNodes.map((node) => nodes[node.id] ?? node)
   for (let i = 0; i < queue.length; i++) {
     const node = queue[i]!
     for (const link of linksOf(node)) {
@@ -182,8 +193,17 @@ export function analyzePortConnectivity(
       const other = nodes[link.target]
       if (!other) continue
       const role = roleOf(other)
-      if (other.id !== movedNode.id && role !== 'run' && role !== 'fitting') continue
-      if (nodeRegistry.get(other.type)?.portConnectivityFollow === false) continue
+      const isMoved = other.id in startMovedPorts
+      const follows =
+        (role === 'run' || role === 'fitting') &&
+        nodeRegistry.forNode(other)?.portConnectivityFollow !== false
+      if (!isMoved && !follows) {
+        const ports = held[node.id] ?? new Set()
+        held[node.id] = ports.add(link.port)
+        continue
+      }
+      // Both go where they are taken.
+      if (isMoved && node.id in startMovedPorts) continue
       const ports = portsOf(other)
       if (!ports) continue
       const startPath =
@@ -192,10 +212,7 @@ export function analyzePortConnectivity(
           : undefined
       const startPosition =
         role === 'fitting' ? (other as unknown as { position: Point }).position : undefined
-      if (
-        other.id !== movedNode.id &&
-        (role === 'run' ? !startPath || startPath.length < 2 : !startPosition)
-      )
+      if (!isMoved && (role === 'run' ? !startPath || startPath.length < 2 : !startPosition))
         continue
       const byPort = adjacency[node.id] ?? {}
       adjacency[node.id] = byPort
@@ -231,8 +248,8 @@ export function analyzePortConnectivity(
   )
 
   return {
-    movedNodeId: movedNode.id as AnyNodeId,
     startMovedPorts,
+    held,
     graph,
     adjacency,
     connections,
@@ -317,6 +334,17 @@ function runEndpointDeltas(startPath: Point[], path: Point[]): Record<string, Po
   }
 }
 
+/** Both ends go exactly where they are taken; each leg takes up what it can along itself. */
+function runPathBetweenHeldEnds(startPath: Point[], start: Point, end: Point): Point[] {
+  const path = startPath.map((p) => add(p, end))
+  let left = sub(start, end)
+  for (let i = 0; i < path.length - 1; i++) {
+    path[i] = add(path[i]!, left)
+    left = decompose(left, endpointAxis([startPath[i]!, startPath[i + 1]!], 'end')).perp
+  }
+  return path
+}
+
 function runPathFromPortDeltas(startPath: Point[], portDeltas: Record<string, Point>): Point[] {
   const startDelta = portDeltas.start
   const endDelta = portDeltas.end
@@ -378,12 +406,30 @@ export function resolveConnectivityUpdates(
   previewNode: AnyNode,
 ): { id: AnyNodeId; data: Partial<AnyNode> }[] | null {
   if (connectivity.customResolver) return connectivity.customResolver(previewNode)
-  const { graph, adjacency, startMovedPorts, movedNodeId } = connectivity
-  if (Object.keys(graph).length === 0) return []
+  const [id = previewNode.id] = Object.keys(connectivity.startMovedPorts)
+  const { results, apart } = solvePorts(connectivity, [{ ...previewNode, id } as AnyNode])
+  return apart.size ? null : Object.values(results)
+}
 
-  const newPorts = portsOf(previewNode) ?? []
-  const newMovedPos: Record<string, Point> = {}
-  for (const p of newPorts) newMovedPos[p.id] = p.position
+type PortUpdate = { id: AnyNodeId; data: Partial<AnyNode> }
+
+/** Where every reachable node goes, and those a joint of which would open. */
+function solvePorts(
+  { graph, adjacency, startMovedPorts, held }: PortConnectivity,
+  previews: readonly AnyNode[],
+): { results: Record<string, PortUpdate>; apart: Set<string> } {
+  const apart = new Set<string>()
+  if (Object.keys(graph).length === 0) return { results: {}, apart }
+
+  const movedBy: Record<string, Record<string, Point>> = {}
+  for (const node of previews) {
+    const start = startMovedPorts[node.id] ?? {}
+    movedBy[node.id] = Object.fromEntries(
+      (portsOf(node) ?? []).flatMap(({ id, position }) =>
+        start[id] ? [[id, sub(position, start[id]!)]] : [],
+      ),
+    )
+  }
 
   // Each pending push drives a node's port by a delta ("this collar / endpoint
   // must move by this much"). Keyed per directed joint edge: a newer push along
@@ -393,7 +439,7 @@ export function resolveConnectivityUpdates(
     string,
     { nodeId: AnyNodeId; portId: string; delta: Point; sourceKey: string }
   >()
-  const results: Record<string, { id: AnyNodeId; data: Partial<AnyNode> }> = {}
+  const results: Record<string, PortUpdate> = {}
   const constrainedPorts: Record<string, Record<string, Record<string, Point>>> = {}
   const propagatedPorts: Record<string, Record<string, Point>> = {}
 
@@ -406,7 +452,7 @@ export function resolveConnectivityUpdates(
 
     const sourceKey = `${nodeId}:${portId}`
     for (const mate of adjacency[nodeId]?.[portId] ?? []) {
-      if (mate.nodeId === movedNodeId) continue
+      if (mate.nodeId in startMovedPorts) continue
       const edgeKey = `${mate.nodeId}:${mate.portId}<${sourceKey}`
       const queued = pending.get(edgeKey)
       if (queued) {
@@ -436,14 +482,22 @@ export function resolveConnectivityUpdates(
     return true
   }
 
-  // Seed from the moved node's live port deltas.
-  for (const [portId, start] of Object.entries(startMovedPorts)) {
-    const now = newMovedPos[portId]
-    if (!now) continue
-    const delta = sub(now, start)
-    if (lenSq(delta) <= DELTA_EPS_M * DELTA_EPS_M) continue
-    enqueueMates(movedNodeId, portId, delta)
+  // Where a run's end is held: by a moved node, or by one that stays.
+  const heldEnds = (node: GraphNode): Record<string, Point> => {
+    const ends: Record<string, Point> = {}
+    for (const port of held[node.id] ?? []) ends[port] = [0, 0, 0]
+    for (const [port, mates] of Object.entries(adjacency[node.id] ?? {}))
+      for (const mate of mates) {
+        const delta = movedBy[mate.nodeId]?.[mate.portId]
+        if (delta) ends[port] = delta
+      }
+    return ends
   }
+
+  // Seed from the moved nodes' live port deltas.
+  for (const [nodeId, deltas] of Object.entries(movedBy))
+    for (const [portId, delta] of Object.entries(deltas))
+      if (lenSq(delta) > DELTA_EPS_M * DELTA_EPS_M) enqueueMates(nodeId, portId, delta)
 
   let edgeCount = 0
   for (const byPort of Object.values(adjacency)) {
@@ -474,7 +528,14 @@ export function resolveConnectivityUpdates(
       }
     } else {
       const startPath = node.startPath!
-      const path = runPathFromPortDeltas(startPath, portDeltas)
+      const holds = heldEnds(node)
+      const ends = { ...portDeltas, ...holds }
+      let path = runPathFromPortDeltas(startPath, ends)
+      if (Object.keys(holds).length && ends.start && ends.end) {
+        const now = runEndpointDeltas(startPath, path)
+        if (!(nearlyEqual(now.start!, ends.start) && nearlyEqual(now.end!, ends.end)))
+          path = runPathBetweenHeldEnds(startPath, ends.start, ends.end)
+      }
       results[nodeId] = { id: nodeId, data: { path } as Partial<AnyNode> }
       for (const [nextPortId, nextDelta] of Object.entries(runEndpointDeltas(startPath, path))) {
         if (lenSq(nextDelta) <= DELTA_EPS_M * DELTA_EPS_M) continue
@@ -484,11 +545,7 @@ export function resolveConnectivityUpdates(
   }
 
   const portDelta = (nodeId: string, portId: string): Point => {
-    if (nodeId === movedNodeId) {
-      const start = startMovedPorts[portId]
-      const now = newMovedPos[portId]
-      return start && now ? sub(now, start) : [0, 0, 0]
-    }
+    if (nodeId in startMovedPorts) return movedBy[nodeId]?.[portId] ?? [0, 0, 0]
     const node = graph[nodeId]
     const data = results[nodeId]?.data as { position?: Point; path?: Point[] } | undefined
     if (!node || !data) return [0, 0, 0]
@@ -500,10 +557,72 @@ export function resolveConnectivityUpdates(
       const delta = portDelta(nodeId, portId)
       for (const mate of mates) {
         const gap = sub(delta, portDelta(mate.nodeId, mate.portId))
-        if (lenSq(gap) > WELD_EPS_M * WELD_EPS_M) return null
+        if (lenSq(gap) > WELD_EPS_M * WELD_EPS_M) apart.add(nodeId).add(mate.nodeId)
       }
     }
   }
+  for (const [nodeId, ports] of Object.entries(held))
+    if (graph[nodeId])
+      for (const portId of ports)
+        if (lenSq(portDelta(nodeId, portId)) > WELD_EPS_M * WELD_EPS_M) apart.add(nodeId)
 
-  return Object.values(results)
+  return { results, apart }
+}
+
+/**
+ * What the pipes, ducts and fittings joined to nodes carried together do: solved once, with every
+ * moved and every fixed port as constraints. What hangs between the carried nodes alone goes along
+ * as it is (`carry`). Where nothing keeps every joint closed, the parts outside stay where they
+ * are and the joints open.
+ */
+export function groupPortMoves(
+  members: readonly AnyNode[],
+  nodes: Record<string, AnyNode>,
+): (
+  moved: ReadonlyMap<string, Partial<AnyNode>>,
+  carry: (node: AnyNode) => Partial<AnyNode>,
+) => PortUpdate[] {
+  const own = members.filter((node) => portsOf(node)?.length)
+  const custom = own.filter((node) => nodeRegistry.forNode(node)?.connectedMove)
+  const alone = custom.map((node) => ({ node, connectivity: analyzePortConnectivity(node, nodes) }))
+  const together = own.filter((node) => !custom.includes(node))
+  const connectivity = analyzePortConnectivity(together, nodes)
+  const { graph, adjacency, held, startMovedPorts } = connectivity
+  const seen = new Set<string>()
+  const parts = Object.keys(graph).flatMap((from) => {
+    if (seen.has(from)) return []
+    const part = [from]
+    const touched = new Set<string>()
+    let closed = true
+    seen.add(from)
+    for (const id of part) {
+      if (held[id]?.size) closed = false
+      for (const { id: port } of graph[id]!.ports) {
+        const mates = adjacency[id]?.[port] ?? []
+        if (!mates.length) closed = false
+        for (const { nodeId } of mates) {
+          if (nodeId in startMovedPorts) touched.add(nodeId)
+          else if (!seen.has(nodeId)) {
+            seen.add(nodeId)
+            part.push(nodeId)
+          }
+        }
+      }
+    }
+    return [{ part, between: closed && touched.size > 1 }]
+  })
+  return (moved, carry) => {
+    const at = (node: AnyNode) => ({ ...node, ...moved.get(node.id) }) as AnyNode
+    const { results, apart } = solvePorts(connectivity, together.map(at))
+    return [
+      ...alone.flatMap(
+        ({ node, connectivity }) => resolveConnectivityUpdates(connectivity, at(node)) ?? [],
+      ),
+      ...parts.flatMap(({ part, between }) => {
+        if (between) return part.map((id) => ({ id: id as AnyNodeId, data: carry(nodes[id]!) }))
+        if (part.some((id) => apart.has(id))) return []
+        return part.flatMap((id) => (results[id] ? [results[id]!] : []))
+      }),
+    ]
+  }
 }

@@ -4,6 +4,7 @@ import {
   type AnyNodeId,
   BuildingNode,
   ColumnNode,
+  elementBaseKind,
   type FloorplanGeometry,
   gridAxesOnLevel,
   LevelNode,
@@ -52,7 +53,13 @@ test('a committed wall move rebuilds only its old and new junction neighbours in
   })
   try {
     nodeRegistry._reset()
-    const base = { kind: 'wall', schemaVersion: 1, schema: WallNode, category: 'structure' }
+    const base = {
+      kind: 'wall',
+      elementBase: true,
+      schemaVersion: 13,
+      schema: WallNode,
+      category: 'structure',
+    }
     registerNode({
       ...base,
       capabilities: {},
@@ -174,7 +181,8 @@ test.each([
     try {
       registerNode({
         kind: 'column',
-        schemaVersion: 2,
+        elementBase: true,
+        schemaVersion: 4,
         schema: ColumnNode,
         category: 'structure',
         defaults: () => ({}),
@@ -322,7 +330,8 @@ test('grid-only annotations retain column level data but no wall or opening entr
       registerNode({
         kind,
         schema,
-        schemaVersion: 1,
+        schemaVersion: elementBaseKind(kind)?.version ?? 1,
+        elementBase: !!elementBaseKind(kind),
         category: 'structure',
         defaults: () => ({}),
         capabilities: {},
@@ -362,8 +371,8 @@ test('grid-only annotations retain column level data but no wall or opening entr
       level,
       wall,
       WallNode.parse({ id: 'wall_changed', parentId: level.id, start: [100, 0], end: [104, 0] }),
-      DoorNode.parse({ id: 'door_gridonly', parentId: wall.id }),
-      WindowNode.parse({ id: 'window_gridonly', parentId: wall.id }),
+      DoorNode.parse({ id: 'door_gridonly', parentId: wall.id, position: [1, 1.2, 0] }),
+      WindowNode.parse({ id: 'window_gridonly', parentId: wall.id, position: [3, 1.2, 0] }),
       ColumnNode.parse({ id: 'column_gridonly', parentId: level.id }),
       StructuralGridNode.parse({
         id: 'structural-grid_gridonly',
@@ -434,7 +443,8 @@ test('plan entry commits retain indexed scene reads without full-scene hydration
   const built: number[] = []
   registerNode({
     kind: 'wall',
-    schemaVersion: 1,
+    elementBase: true,
+    schemaVersion: 13,
     schema: WallNode,
     category: 'structure',
     defaults: () => ({}),

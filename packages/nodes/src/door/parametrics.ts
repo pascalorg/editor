@@ -1,14 +1,8 @@
 import type { ParametricDescriptor } from '@pascal-app/core'
+import { doorInspector } from './inspector'
 import type { DoorNode } from './schema'
 
-/**
- * Stage E inspector for door. Mounts the kind-owned panel
- * (`panel.tsx`) via `customPanel` — door has 29+ controls (segments,
- * hardware, hinges, panic bar, opening shape, etc.) that can't fit
- * into the generic auto-inspector. The `groups` entries stay populated
- * so the registry still considers door "parametric" (for tooling that
- * lists kinds with editable schema).
- */
+/** `groups` are the fields several doors share; one door shows the `target` rows. */
 export const doorParametrics: ParametricDescriptor<DoorNode> = {
   groups: [
     {
@@ -26,5 +20,5 @@ export const doorParametrics: ParametricDescriptor<DoorNode> = {
       ],
     },
   ],
-  customPanel: () => import('./panel'),
+  target: doorInspector,
 }

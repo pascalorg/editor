@@ -15,6 +15,10 @@ import {
   ElementTypeNode,
   getArtifactStore,
   ItemNode,
+  initializeWallLayout,
+  isNativeRoof,
+  isNativeWall,
+  isNativeWindow,
   LevelNode,
   linksOf,
   MeasurementNode,
@@ -34,8 +38,10 @@ import {
   ZoneNode,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
+import useFloorplanMode from '../store/use-floorplan-mode'
 import {
   bringBuildArtifacts,
+  clipboardSourceIds,
   copySelectedNodesToEditorClipboard,
   getEditorClipboardSnapshot,
   pasteEditorClipboardToLevel,
@@ -321,6 +327,24 @@ describe('scene clipboard', () => {
     expect(pastedCabinetRun()?.children).toHaveLength(2)
   })
 
+  test('copies one cabinet of a run as a run of its own, and a cut takes only that one', () => {
+    expect(copySelectedNodesToEditorClipboard([rightModuleId])).toBe(true)
+    expect(clipboardSourceIds()).toEqual([rightModuleId])
+
+    expect(pasteEditorClipboardToLevel(targetLevelId)?.pastedIds).toHaveLength(1)
+    const { nodes } = useScene.getState()
+    const pasted = pastedCabinetRun()
+    expect(pasted?.children).toHaveLength(1)
+    expect(nodes[pasted!.children[0] as AnyNodeId]).toMatchObject({
+      parentId: pasted!.id,
+      position: [0.45, 0.1, 0],
+    })
+    expect((nodes[runId] as CabinetNodeType).children).toHaveLength(2)
+
+    copySelectedNodesToEditorClipboard([leftModuleId, rightModuleId])
+    expect(clipboardSourceIds()).toEqual([runId])
+  })
+
   test('remaps a measurement association when its host is copied with it', () => {
     const wall = WallNode.parse({
       id: 'wall_clipboard-host',
@@ -358,7 +382,7 @@ describe('scene clipboard', () => {
     expect(pasteEditorClipboardToLevel(targetLevelId)?.pastedIds).toHaveLength(2)
 
     const pastedWall = Object.values(useScene.getState().nodes).find(
-      (node) => node.type === 'wall' && node.id !== wall.id,
+      (node) => isNativeWall(node) && node.id !== wall.id,
     )
     const pastedMeasurement = Object.values(useScene.getState().nodes).find(
       (node) => node.type === 'measurement' && node.id !== measurement.id,
@@ -366,7 +390,7 @@ describe('scene clipboard', () => {
     expect(pastedWall?.type).toBe('wall')
     expect(pastedMeasurement?.type).toBe('measurement')
     if (
-      pastedWall?.type !== 'wall' ||
+      !isNativeWall(pastedWall) ||
       pastedMeasurement?.type !== 'measurement' ||
       pastedMeasurement.measurement.kind !== 'distance'
     ) {
@@ -407,11 +431,43 @@ describe('scene clipboard', () => {
       ? useScene.getState().nodes[result.pastedIds[0]]
       : undefined
     expect(pastedWindow?.type).toBe('window')
-    if (pastedWindow?.type === 'window') {
+    if (isNativeWindow(pastedWindow)) {
       expect(pastedWindow.parentId).toBe(targetLevelId)
       expect(pastedWindow.wallId).toBeUndefined()
       expect(pastedWindow.roofSegmentId).toBeUndefined()
     }
+  })
+
+  test('a cut taller than the copied wall explains the refusal before adding anything', () => {
+    const wall = WallNode.parse({
+      id: 'wall_short',
+      parentId: sourceLevelId,
+      start: [0, 0],
+      end: [6, 0],
+      height: 2,
+    })
+    const pane = WindowNode.parse({
+      id: 'window_tall',
+      parentId: wall.id,
+      wallId: wall.id,
+      position: [3, 2, 0],
+      height: 3,
+    })
+    useScene.setState((state) => ({
+      nodes: {
+        ...state.nodes,
+        [sourceLevelId]: makeLevel(sourceLevelId, [wall.id]),
+        [wall.id]: { ...wall, children: [pane.id] },
+        [pane.id]: pane,
+      },
+    }))
+    useFloorplanMode.getState().dismissNotice()
+    const before = useScene.getState().nodes
+    expect(copySelectedNodesToEditorClipboard([wall.id])).toBe(true)
+    const result = pasteEditorClipboardToLevel(targetLevelId)
+    expect(result?.pastedIds).toEqual([])
+    expect(useFloorplanMode.getState().notice?.message).toContain('exceeds its wall top')
+    expect(useScene.getState().nodes).toBe(before)
   })
 
   test('windows pasted with their wall fit under its top, sill at the floor when taller', () => {
@@ -486,14 +542,17 @@ describe('scene clipboard', () => {
       transomHeight: 0.5,
       operator: 'exposed',
     })
-    useScene.setState((state) => ({
-      nodes: {
-        ...state.nodes,
+    // An opening past its wall's end is only found in a stored scene: an edit refuses it.
+    const { nodes: before, rootNodeIds } = useScene.getState()
+    useScene.getState().setScene(
+      {
+        ...before,
         [sourceLevelId]: makeLevel(sourceLevelId, [wall.id]),
         [wall.id]: { ...wall, children: [entrance.id] },
         [entrance.id]: entrance,
       },
-    }))
+      rootNodeIds,
+    )
 
     expect(copySelectedNodesToEditorClipboard([wall.id])).toBe(true)
     const pastedWallId = pasteEditorClipboardToLevel(targetLevelId)!.pastedIds[0]!
@@ -505,7 +564,44 @@ describe('scene clipboard', () => {
     expect(door.transomHeight).toBeCloseTo(0.25)
   })
 
-  test('an ordinary door pasted with its wall keeps its transom and place, as before', () => {
+  test('a pasted automatic door gives up its whole transom where the wall has no room over it', () => {
+    // 2.1 m leaves under a 0.15 m box fill the 2.25 m wall.
+    const wall = WallNode.parse({
+      id: 'wall_clipboard-full',
+      parentId: sourceLevelId,
+      start: [0, 0],
+      end: [6, 0],
+      height: 2.25,
+    })
+    const boxed = DoorNode.parse({
+      id: 'door_clipboard-full',
+      parentId: wall.id,
+      wallId: wall.id,
+      position: [3, 1.05, 0],
+      width: 1,
+      height: 2.1,
+      doorType: 'sliding',
+      slidingStyle: 'single',
+      sidelightLeft: 1.1,
+      operator: 'exposed',
+      transomHeight: 0.5,
+    })
+    useScene.setState((state) => ({
+      nodes: {
+        ...state.nodes,
+        [sourceLevelId]: makeLevel(sourceLevelId, [wall.id]),
+        [wall.id]: { ...wall, children: [boxed.id] },
+        [boxed.id]: boxed,
+      },
+    }))
+    expect(copySelectedNodesToEditorClipboard([wall.id])).toBe(true)
+    const pastedWallId = pasteEditorClipboardToLevel(targetLevelId)!.pastedIds[0]!
+    const pasted = useScene.getState().nodes[pastedWallId] as WallNode
+    const door = useScene.getState().nodes[pasted.children[0] as AnyNodeId] as DoorNode
+    expect(door.transomHeight).toBe(0)
+  })
+
+  test('an ordinary door pasted with its wall keeps its transom, and is slid whole onto the wall', () => {
     // A hinged door 2.1 m high under a 0.5 m transom, its wall 2.4 m: only the door tools shrink it.
     const wall = WallNode.parse({
       id: 'wall_clipboard-plain',
@@ -524,21 +620,26 @@ describe('scene clipboard', () => {
       sidelightLeft: 0.4,
       transomHeight: 0.5,
     })
-    useScene.setState((state) => ({
-      nodes: {
-        ...state.nodes,
+    // An opening past its wall's end is only found in a stored scene: an edit refuses it.
+    const { nodes: before, rootNodeIds } = useScene.getState()
+    useScene.getState().setScene(
+      {
+        ...before,
         [sourceLevelId]: makeLevel(sourceLevelId, [wall.id]),
         [wall.id]: { ...wall, children: [plain.id] },
         [plain.id]: plain,
       },
-    }))
+      rootNodeIds,
+    )
 
     expect(copySelectedNodesToEditorClipboard([wall.id])).toBe(true)
     const pastedWallId = pasteEditorClipboardToLevel(targetLevelId)!.pastedIds[0]!
     const pasted = useScene.getState().nodes[pastedWallId] as WallNode
     const door = useScene.getState().nodes[pasted.children[0] as AnyNodeId] as DoorNode
     expect(door.transomHeight).toBe(0.5)
-    expect(door.position).toEqual([0.3, 1.05, 0])
+    // Its cutout, 0.4 m side panel included, starts at the wall's end.
+    expect(door.position[0]).toBeCloseTo(0.85)
+    expect(door.position[1]).toBeCloseTo(1.05)
   })
 
   for (const [name, top] of [
@@ -615,7 +716,15 @@ describe('scene clipboard', () => {
       position: [4, 2.5, 3],
       children: [segment.id],
     })
-    return { walls, roof, segment: { ...segment, parentId: roof.id } }
+    return {
+      walls,
+      roof,
+      segment: RoofSegmentNode.parse({
+        ...segment,
+        parentId: roof.id,
+        containedIn: roof.containedIn,
+      }),
+    }
   }
 
   function seedHouse(...levels: LevelNode[]) {
@@ -707,7 +816,7 @@ describe('scene clipboard', () => {
     )
     const { pastedIds } = pasteEditorClipboardToLevel(storey.id)!
     const nodes = useScene.getState().nodes
-    const pastedRoof = pastedIds.map((id) => nodes[id]!).find((node) => node.type === 'roof')!
+    const pastedRoof = pastedIds.map((id) => nodes[id]!).find(isNativeRoof)!
     const roofLevel = nodes[pastedRoof.parentId as AnyNodeId] as LevelNode
     expect(roofLevel).toMatchObject({ type: 'level', level: 1, metadata: { role: 'roof' } })
     expect(roofLevel.children).toEqual([pastedRoof.id])
@@ -810,6 +919,7 @@ describe('scene clipboard', () => {
       parentId: south.id,
       wallId: south.id,
       position: [3.4, 1.2, 0],
+      width: 1.2,
       corner: { end: 'end', partnerId: 'window_clipboard-east', post: 'none' },
     })
     const onEast = WindowNode.parse({
@@ -817,8 +927,10 @@ describe('scene clipboard', () => {
       parentId: east.id,
       wallId: east.id,
       position: [0.6, 1.2, 0],
+      width: 1.2,
       corner: { end: 'start', partnerId: onSouth.id, post: 'none' },
     })
+    initializeWallLayout([south, east, onSouth, onEast])
     useScene.setState((state) => ({
       nodes: {
         ...state.nodes,
@@ -980,9 +1092,9 @@ describe('scene clipboard', () => {
     expect(result?.createdMaterialIds).toEqual([materialId])
     expect(useScene.getState().materials[materialId]).toEqual(material)
 
-    const pastedWall = Object.values(useScene.getState().nodes).find((node) => node.type === 'wall')
+    const pastedWall = Object.values(useScene.getState().nodes).find((node) => isNativeWall(node))
     expect(pastedWall?.type).toBe('wall')
-    if (pastedWall?.type === 'wall') {
+    if (isNativeWall(pastedWall)) {
       expect(pastedWall.slots?.exterior).toBe(`scene:${materialId}`)
     }
   })
@@ -1076,7 +1188,7 @@ describe('scene clipboard', () => {
       expect(result?.refusal).toBe('no-access')
       expect(result?.pastedIds).toHaveLength(1)
       const pasted = useScene.getState().nodes[result!.pastedIds[0]!]
-      expect(pasted?.type === 'window' && pasted.source?.artifact).toBe(readable.source!.artifact)
+      expect(isNativeWindow(pasted) && pasted.source?.artifact).toBe(readable.source!.artifact)
     } finally {
       configureArtifactStore(previousStore)
       useViewer.getState().setProjectId(null)
@@ -1299,7 +1411,8 @@ test.each([false, true])(
     const restore = nodeRegistry._snapshot()
     registerNode({
       kind: 'pipe-segment',
-      schemaVersion: 1,
+      schemaVersion: 4,
+      elementBase: true,
       category: 'utility',
       schema: PipeSegmentNode,
       capabilities: { duplicable: true },
@@ -1346,3 +1459,44 @@ test.each([false, true])(
     }
   },
 )
+
+test('v1 browser clipboard upgrades a whole detached service and roof before paste', async () => {
+  seedCabinetRun()
+  const pipe = {
+    id: 'supply-old',
+    type: 'pipe-segment',
+    diameter: 2,
+    path: [
+      [0, 0, 0],
+      [2, 0, 0],
+    ],
+  }
+  const roof = {
+    id: 'roof_top',
+    type: 'roof',
+    children: ['rseg_part'],
+    support: {
+      kind: 'roof',
+      roofSegmentId: 'rseg_external',
+      curbHeight: 0.24,
+      localPosition: [0, 1],
+    },
+  }
+  const part = { id: 'rseg_part', type: 'roof-segment', parentId: roof.id, children: [] }
+  const text = JSON.stringify({
+    kind: 'pascal.scene-nodes',
+    version: 1,
+    payload: { copiedAt: 1, rootIds: [pipe.id, roof.id], nodes: [pipe, roof, part] },
+  })
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { readText: async () => text },
+  })
+  const result = await pasteSystemEditorClipboardToLevel(targetLevelId)
+  expect(result?.pastedIds).toHaveLength(2)
+  const copied = result!.pastedIds.map((id) => useScene.getState().nodes[id])
+  expect(copied[0]?.id).toStartWith('pipe-segment_')
+  expect(copied[0]).toMatchObject({ diameter: 0.0508, containedIn: targetLevelId })
+  expect(copied[1]).toMatchObject({ support: { kind: 'level' } })
+  expect(copied[1]).not.toHaveProperty('supportedBy')
+})

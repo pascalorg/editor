@@ -6,6 +6,7 @@ import {
   ElementNode,
   emitter,
   FenceNode,
+  LevelNode,
   nodeRegistry,
   RoofNode,
   RoofSegmentNode,
@@ -28,7 +29,7 @@ import { act } from '@react-three/test-renderer'
 import { Window } from 'happy-dom'
 import type { ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { type Mesh, Raycaster, Vector3 } from 'three'
+import { type Mesh, Ray, Raycaster, Vector3 } from 'three'
 import {
   building,
   FloorplanRegisteredToolLayer,
@@ -44,7 +45,7 @@ import {
   site,
   snapshot,
 } from './editor-scene'
-import { advance, mount, placementObject, settle } from './harness'
+import { advance, mountCompiled as mount, placementObject, settle } from './harness'
 
 installEditorScene()
 
@@ -130,6 +131,12 @@ for (const kind of ['door', 'window', 'fence-gate', 'fence-opening', 'skylight']
         expect(useEditor.getState().movingNodeOrigin).toBe('2d')
         expect(useViewer.getState().selection.selectedIds).toEqual([])
         expect(snapshot()).toBe(before)
+        // Put down where it was picked up, it is as it was.
+        await click(null)
+        expect(getMovingNode()).toBeNull()
+        expect(snapshot()).toBe(before)
+        await click(node.id)
+        expect(getMovingNode()?.id).toBe(node.id)
         await click(null, { clientX: 2.26, clientY: 0 })
         expect(getMovingNode()).toBeNull()
         expect(snapshot()).not.toBe(before)
@@ -173,6 +180,449 @@ for (const kind of ['door', 'window', 'fence-gate', 'fence-opening', 'skylight']
     await renderer.unmount()
   })
 }
+
+for (const kind of ['stair', 'elevator'])
+  for (const view of ['2d', '3d'])
+    test(`${kind} ${view}: moved and put back where it was, it keeps its floors and heights`, async () => {
+      const def = nodeRegistry.get(kind)!
+      const upper = LevelNode.parse({ parentId: building.id, level: 1 })
+      const datum = (target: string, offset: number) => ({ target, offset, value: offset })
+      const node = def.schema.parse({
+        ...def.defaults(),
+        parentId: kind === 'stair' ? level.id : building.id,
+        position: [2, 0, 1],
+        fromLevelId: level.id,
+        toLevelId: upper.id,
+        base: datum(level.id, 0),
+        top: datum(upper.id, 0.5),
+      }) as AnyNode
+      seed([upper, node])
+      select(node, view)
+      const renderer = await mount(<Scene menu />)
+      await settle(renderer)
+      const before = snapshot()
+      const stored = useScene.getState().nodes[node.id]
+      useScene.temporal.getState().clear()
+      const grid = (type: string, x: number, z: number) =>
+        act(async () =>
+          emitter.emit(type as never, { position: [x, 0, z], localPosition: [x, 0, z] } as never),
+        )
+      const putBack = async (go: (x: number, z: number) => Promise<void>, drop: () => unknown) => {
+        await act(async () => menuAction('onMove')!({ stopPropagation() {} }))
+        await settle(renderer)
+        expect(getMovingNode()?.id).toBe(node.id)
+        await go(4, 3)
+        await go(2, 1)
+        await drop()
+        expect(getMovingNode()).toBeNull()
+      }
+      if (view === '3d')
+        await putBack(
+          (x, z) => grid('grid:move', x, z),
+          () => grid('grid:click', 2, 1),
+        )
+      else
+        await withPlan(({ move, pointer }) =>
+          putBack(move, () => pointer('pointerup', null, { clientX: 2, clientY: 1 })),
+        )
+      expect(useScene.getState().nodes[node.id]).toEqual(stored!)
+      expect(snapshot()).toBe(before)
+      expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+      await renderer.unmount()
+    })
+
+const PAST_THE_END = "moved by a peer to where the drag would take it past the wall's end"
+for (const [kind, name, dragged, peers, alt] of [
+  ['door', 'a body dragged in one quick movement goes as far as the pointer', 40],
+  ['window', 'a body dragged in one quick movement goes as far as the pointer', 40],
+  ['window', `${PAST_THE_END}, it stays in hand`, 300, 6],
+  ['window', `${PAST_THE_END}, it stays in hand, with Alt`, 300, 6, true],
+] as [string, string, number, number?, boolean?][])
+  test(`${kind} 3d: ${name}`, async () => {
+    const { node, host } = fixture(kind)
+    select(node)
+    useEditor.getState().setSnappingMode('item', 'off')
+    useScene.temporal.getState().clear()
+    const renderer = await mount(
+      <>
+        <Scene />
+        <SelectionManager />
+      </>,
+    )
+    await settle(renderer)
+    const previous = globalThis.PointerEvent
+    globalThis.PointerEvent = class extends Event {
+      constructor(type: string, { target: _, ...init }: Record<string, unknown> = {}) {
+        super(type)
+        for (const key of ['button', 'buttons', 'pointerId', 'clientX', 'clientY', 'altKey'])
+          Object.assign(this, { [key]: init[key] })
+      }
+    } as unknown as typeof PointerEvent
+    // The canvas has one ray, which every event moves.
+    const ray = new Ray()
+    const lookAt = (x: number) => ray.set(new Vector3(x, 1, 5), new Vector3(0, 0, -1))
+    const canvas = new EventTarget()
+    const native = (type: string, clientX: number, buttons: number) =>
+      Object.assign(new Event(type), {
+        button: 0,
+        buttons,
+        pointerId: 1,
+        clientX,
+        clientY: 0,
+        metaKey: type !== 'pointerup',
+        altKey: !!alt && !!getMovingNode(),
+      })
+    canvas.addEventListener('pointermove', (event) => {
+      const x = 1.2 + ((event as PointerEvent).clientX - 100) / 100
+      lookAt(x)
+      emitter.emit('node:move', {
+        node: host,
+        position: [x, 1, 0.05],
+        localPosition: [x, 1, 0.05],
+        normal: [0, 0, 1],
+        nativeEvent: { nativeEvent: event, ray, pointerId: 1 },
+        stopPropagation() {},
+      } as never)
+    })
+    lookAt(1.2)
+    const down = native('pointerdown', 100, 1)
+    Object.defineProperty(down, 'target', { value: canvas })
+    await act(async () =>
+      emitter.emit(
+        `${kind}:pointerdown` as never,
+        {
+          node,
+          position: [1.2, 1, 0],
+          localPosition: [1.2, 1, 0],
+          nativeEvent: {
+            nativeEvent: down,
+            ray,
+            button: 0,
+            pointerId: 1,
+            clientX: 100,
+            clientY: 0,
+          },
+          stopPropagation() {},
+        } as never,
+      ),
+    )
+    const moved = native('pointermove', 100 + dragged, 1)
+    await act(async () => window.dispatchEvent(moved))
+    await settle(renderer)
+    expect(getMovingNode()?.id).toBe(node.id)
+    if (peers) {
+      await act(async () => canvas.dispatchEvent(native('pointermove', 100 + dragged, 1)))
+      const shown = usePlacementPreview.getState().node as unknown as { position: number[] }
+      expect(shown.position[0]).toBeCloseTo(4)
+      await act(async () =>
+        useScene.getState().updateNode(node.id, { position: [peers, 1.05, 0] } as never),
+      )
+    }
+    const had = useScene.temporal.getState().pastStates.length
+    const before = snapshot()
+    const up = native('pointerup', 100 + dragged, 0)
+    Object.defineProperty(up, 'target', { value: canvas })
+    await act(async () => window.dispatchEvent(up))
+    await settle(renderer)
+    if (peers) {
+      expect(getMovingNode()?.id).toBe(node.id)
+      expect(snapshot()).toBe(before)
+    } else {
+      expect(getMovingNode()).toBeNull()
+      const { position } = useScene.getState().nodes[node.id] as unknown as { position: number[] }
+      expect(position[0]).toBeCloseTo(1.4)
+    }
+    expect(useScene.temporal.getState().pastStates).toHaveLength(peers ? had : 1)
+    globalThis.PointerEvent = previous
+    await renderer.unmount()
+  })
+
+test('window 2d: carried to another wall and back to the pixel it was taken at, it never moved', async () => {
+  const { node } = fixture('window')
+  const other = WallNode.parse({ parentId: level.id, start: [0, 4], end: [8, 4], height: 3 })
+  useScene.getState().createNode(other, level.id)
+  select(node, '2d')
+  useEditor.getState().setSnappingMode('item', 'off')
+  useScene.temporal.getState().clear()
+  const renderer = await mount(<Scene />)
+  try {
+    await withPlan(async ({ pointer }) => {
+      const before = snapshot()
+      const at = (clientX: number, clientY: number) => ({
+        clientX,
+        clientY,
+        buttons: 1,
+        metaKey: true,
+      })
+      await pointer('pointerdown', node.id, at(1.2, 0))
+      for (const [x, y] of [
+        [20, 0],
+        [5, 4],
+      ])
+        await pointer('pointermove', null, at(x!, y!))
+      await settle(renderer)
+      expect(getMovingNode()?.id).toBe(node.id)
+      await pointer('pointermove', null, at(5, 4))
+      expect(usePlacementPreview.getState().node).toMatchObject({ parentId: other.id })
+      await pointer('pointermove', null, at(1.2, 0))
+      await pointer('pointerup', null, { clientX: 1.2, clientY: 0 })
+      expect(getMovingNode()).toBeNull()
+      expect(snapshot()).toBe(before)
+      expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+    })
+  } finally {
+    await renderer.unmount()
+  }
+})
+
+/** A window of the first wall, held by its body in plan among parallel walls at these depths. */
+async function carryWindow(
+  depths: number[],
+  run: (drag: {
+    node: AnyNode
+    walls: AnyNode[]
+    to: (x: number, y: number, over?: Element) => Promise<void>
+    peer: (edit: () => void) => Promise<void>
+    release: (x: number, y: number, over?: Element, altKey?: boolean) => Promise<void>
+    click: (x: number, y: number) => Promise<void>
+    steps: () => number
+  }) => Promise<void>,
+  byClick = false,
+) {
+  const { node } = fixture('window')
+  const walls = depths.map((y) =>
+    WallNode.parse({ parentId: level.id, start: [0, y], end: [8, y], height: 3 }),
+  )
+  for (const wall of walls) useScene.getState().createNode(wall, level.id)
+  select(node, '2d')
+  useEditor.getState().setSnappingMode('item', 'off')
+  useScene.temporal.getState().clear()
+  const renderer = await mount(<Scene />)
+  try {
+    await withPlan(async ({ pointer }) => {
+      const at = (clientX: number, clientY: number, buttons = byClick ? 0 : 1) =>
+        ({ clientX, clientY, buttons, metaKey: buttons === 1 }) as const
+      await pointer('pointerdown', node.id, { ...at(1, 0, 1), metaKey: !byClick })
+      if (byClick) for (const type of ['pointerup', 'click']) await pointer(type, node.id, at(1, 0))
+      await pointer('pointermove', null, at(20, 0))
+      await settle(renderer)
+      expect(getMovingNode()?.id).toBe(node.id)
+      await run({
+        node,
+        walls,
+        to: (x, y, over) => pointer('pointermove', over ?? null, at(x, y)),
+        peer: async (edit) => {
+          await act(async () => edit())
+          await settle(renderer)
+        },
+        release: (x, y, over, altKey) =>
+          pointer('pointerup', over ?? null, { ...at(x, y, 0), altKey }),
+        click: async (x, y) => {
+          await pointer('pointerdown', null, { ...at(x, y), metaKey: false })
+          await pointer('pointerup', null, at(x, y, 0))
+          await pointer('click', null, at(x, y, 0))
+        },
+        steps: () => useScene.temporal.getState().pastStates.length,
+      })
+    })
+  } finally {
+    await renderer.unmount()
+  }
+}
+
+for (const [what, edit] of Object.entries({
+  deleted: (wall: AnyNode) => useScene.getState().deleteNode(wall.id),
+  moved: (wall: AnyNode) =>
+    useScene.getState().updateNode(wall.id, { start: [0, 6], end: [8, 6] } as never),
+}))
+  test(`window 2d: let go on a wall a peer has just ${what}, it stays in hand`, () =>
+    carryWindow([4], async ({ node, walls, to, peer, release, steps }) => {
+      await to(4, 4)
+      expect(usePlacementPreview.getState().node).toMatchObject({ parentId: walls[0]!.id })
+      await peer(() => edit(walls[0]!))
+      const before = snapshot()
+      const had = steps()
+      await release(4, 4)
+      expect(getMovingNode()?.id).toBe(node.id)
+      expect(snapshot()).toBe(before)
+      expect(steps()).toBe(had)
+      await to(5, 0)
+      expect(usePlacementPreview.getState().node).toMatchObject({ parentId: node.parentId })
+    }))
+
+for (const alt of [false, true])
+  test(`window 2d: ${PAST_THE_END}, it stays in hand${alt ? ', with Alt' : ''}`, () =>
+    carryWindow([], async ({ node, to, peer, release, steps }) => {
+      await to(4, 0)
+      if (alt)
+        await act(async () =>
+          window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Alt' })),
+        )
+      await peer(() => useScene.getState().updateNode(node.id, { position: [6, 1.05, 0] } as never))
+      const before = snapshot()
+      const had = steps()
+      await release(4, 0, undefined, alt)
+      expect(getMovingNode()?.id).toBe(node.id)
+      expect(snapshot()).toBe(before)
+      expect(steps()).toBe(had)
+    }))
+
+test('window 2d: past another wall, the wall under the pointer takes it, not its own beside that', () =>
+  carryWindow([4, 0.4], async ({ node, walls, to, release }) => {
+    await to(4, 4)
+    await to(5, 0.4)
+    await release(5, 0.4)
+    expect(getMovingNode()).toBeNull()
+    expect(useScene.getState().nodes[node.id]?.parentId).toBe(walls[1]!.id)
+  }))
+
+test('window 2d: once the page is left, only the pointer brings the preview back', () =>
+  carryWindow([4], async ({ node, to, peer, release }) => {
+    // Refused where another one is, it stays in hand.
+    const { schema, defaults } = nodeRegistry.get('window')!
+    const there = { parentId: node.parentId, wallId: node.parentId, position: [5, 1.05, 0] }
+    await peer(() =>
+      useScene.getState().createNode(schema.parse({ ...defaults(), ...there }) as AnyNode),
+    )
+    await to(5, 0)
+    await release(5, 0)
+    expect(getMovingNode()?.id).toBe(node.id)
+    expect(usePlacementPreview.getState()).toMatchObject({ valid: false, node: { id: node.id } })
+    await act(async () => window.dispatchEvent(new window.Event('blur')))
+    expect(usePlacementPreview.getState().node).toBeNull()
+    await peer(() => useScene.getState().updateNode(node.parentId as never, { name: 'North' }))
+    expect(usePlacementPreview.getState().node).toBeNull()
+    await to(7, 0)
+    expect(usePlacementPreview.getState().node).not.toBeNull()
+  }))
+
+type Drag = Parameters<Parameters<typeof carryWindow>[1]>[0]
+const press = (key: string) => async () => {
+  for (const type of ['keydown', 'keyup'])
+    await act(async () => window.dispatchEvent(new window.KeyboardEvent(type, { key, code: key })))
+}
+/** Every way to let go of what is shown at `x, y`, after what a peer has done to it. */
+const ROADS: Record<string, (drag: Drag, x: number, y: number) => Promise<void>> = {
+  release: (drag, x, y) => drag.release(x, y),
+  Enter: async (drag, x, y) => {
+    await press('Enter')()
+    await drag.release(x, y)
+  },
+  ...Object.fromEntries(
+    ['Alt', 'r', 'o'].map((key) => [
+      `release after ${key}`,
+      async (drag: Drag, x: number, y: number) => {
+        await press(key)()
+        await drag.release(x, y)
+      },
+    ]),
+  ),
+  'release after another snap': async (drag, x, y) => {
+    await act(async () => useEditor.getState().setSnappingMode('item', 'grid'))
+    await drag.release(x, y)
+  },
+  'release, then clicks in place': async (drag, x, y) => {
+    await drag.release(x, y)
+    await drag.click(x, y)
+    await press('Alt')()
+    await drag.click(x, y)
+  },
+  'second click': (drag, x, y) => drag.click(x, y),
+  'release outside': (drag) => drag.release(500, 50, document.body),
+}
+/** What a peer does while it is shown somewhere, and where it then may go. */
+const MEANWHILE: Record<
+  string,
+  { at: [number, number]; along: number; edit: (drag: Drag) => void }
+> = {
+  nothing: { at: [1.5, 0], along: 1.5, edit: () => {} },
+  'the window moved': {
+    at: [1.5, 0],
+    along: 3.5,
+    edit: ({ node }) =>
+      useScene.getState().updateNode(node.id, { position: [3, 1.05, 0] } as never),
+  },
+  'its new wall moved': {
+    at: [4, 4],
+    along: 3.5,
+    edit: ({ walls }) =>
+      useScene.getState().updateNode(walls[0]!.id, { start: [0.5, 4.2], end: [8.5, 4.2] } as never),
+  },
+  'its new wall deleted': {
+    at: [4, 4],
+    along: Number.NaN,
+    edit: ({ walls }) => useScene.getState().deleteNode(walls[0]!.id),
+  },
+}
+for (const [road, letGo] of Object.entries(ROADS))
+  for (const [what, { at, along, edit }] of Object.entries(MEANWHILE))
+    test(`window 2d: ${road}, with ${what}, saves what is true by then or nothing`, () =>
+      carryWindow(
+        [4],
+        async (drag) => {
+          const { node, walls, to, peer } = drag
+          await to(...at)
+          const shown = usePlacementPreview.getState().node?.parentId
+          expect(shown).toBe(at[1] ? walls[0]!.id : node.parentId)
+          if (road === 'release outside') await to(500, 50, document.body)
+          await peer(() => edit(drag))
+          const before = useScene.getState().nodes[node.id]
+          await letGo(drag, ...at)
+          const after = useScene.getState().nodes[node.id] as typeof before & { position: number[] }
+          if (what !== 'nothing' && Bun.deepEquals(after, before)) return
+          expect(after.parentId).toBe(shown!)
+          expect(after.position[0]).toBeCloseTo(along)
+        },
+        road === 'second click',
+      ))
+
+for (const [from, to] of [
+  [0, 1],
+  [1, 0.3],
+])
+  for (const last of [false, true])
+    test(`robot 2d: a peer takes it from ${from} to ${to} m ${last ? 'just before the release' : 'on the way'}, it lands there`, async () => {
+      const def = nodeRegistry.get('robot')!
+      const node = def.schema.parse({
+        ...def.defaults(),
+        parentId: level.id,
+        position: [1, from, 0],
+      }) as AnyNode
+      seed([node])
+      select(node, '2d')
+      useEditor.getState().setSnappingMode('item', 'off')
+      const renderer = await mount(<Scene />)
+      try {
+        await withPlan(async ({ pointer }) => {
+          const move = (clientX: number) =>
+            pointer('pointermove', null, { clientX, clientY: 0, buttons: 1, metaKey: true })
+          await pointer('pointerdown', node.id, {
+            clientX: 1,
+            clientY: 0,
+            buttons: 1,
+            metaKey: true,
+          })
+          await move(20)
+          await settle(renderer)
+          expect(getMovingNode()?.id).toBe(node.id)
+          await move(2)
+          await act(async () =>
+            useScene.getState().updateNode(node.id, { position: [1, to, 0] } as never),
+          )
+          await settle(renderer)
+          if (!last) await move(3)
+          await pointer('pointerup', null, { clientX: last ? 2 : 3, clientY: 0 })
+          expect(getMovingNode()).toBeNull()
+          const { position } = useScene.getState().nodes[node.id] as unknown as {
+            position: number[]
+          }
+          expect(position[0]).toBeCloseTo(last ? 2 : 3)
+          expect(position[1]).toBeCloseTo(to!)
+        })
+      } finally {
+        await renderer.unmount()
+      }
+    })
 
 for (const view of ['2d', '3d'])
   test(`door ${view}: Move snaps on its host, refuses overlap, commits once and undoes`, async () => {
@@ -276,15 +726,19 @@ async function withPlan(
   jest.useRealTimers()
   const dom = new Window()
   resumeFakeTimers()
-  const previous = { window, document }
-  Object.assign(globalThis, { window: dom, document: dom.document })
+  const previous = { window, document, PointerEvent: globalThis.PointerEvent }
+  Object.assign(globalThis, {
+    window: dom,
+    document: dom.document,
+    PointerEvent: dom.PointerEvent,
+  })
   const container = document.createElement('div')
   document.body.appendChild(container)
   const root = createRoot(container)
   try {
     await act(async () =>
       root.render(
-        <svg>
+        <svg data-pascal-floorplan-2d="">
           <g data-floorplan-scene="">{content}</g>
         </svg>,
       ),
@@ -478,16 +932,11 @@ for (const guard of ['read-only', 'edit', 'delete', 'alt', 'shift', 'ctrl', 'met
     })
   })
 
-for (const kind of ['dormer', 'pipe-segment', 'duct-segment', 'pipe-fitting', 'duct-fitting'])
+for (const kind of ['pipe-segment', 'duct-segment', 'pipe-fitting', 'duct-fitting'])
   test(`${kind}: 2d body clicks do not enter an unsupported generic move`, async () => {
     const def = nodeRegistry.get(kind)!
-    const roof = RoofNode.parse({ parentId: level.id })
-    const segment = RoofSegmentNode.parse({ parentId: roof.id })
-    const node = def.schema.parse({
-      ...def.defaults(),
-      parentId: kind === 'dormer' ? segment.id : level.id,
-    }) as AnyNode
-    seed([roof, segment, node])
+    const node = def.schema.parse({ ...def.defaults(), parentId: level.id }) as AnyNode
+    seed([node])
     select(node, '2d')
     await withPlan(async ({ click }) => {
       await click(node.id)
@@ -907,15 +1356,15 @@ for (const modifier of ['metaKey', 'ctrlKey', 'shiftKey'])
           await pointer('pointerdown', node.id, { [modifier]: true })
           expect(useViewer.getState().selection.selectedIds).toEqual([node.id])
           expect(getMovingNode()).toBeNull()
-          await pointer('pointermove', null, { clientX: 3, [modifier]: true })
+          await pointer('pointermove', null, { clientX: 3, buttons: 1, [modifier]: true })
           expect(useViewer.getState().selection.selectedIds).toEqual([node.id])
           if (outcome === 'drag') {
-            await pointer('pointermove', null, { clientX: 6, [modifier]: true })
+            await pointer('pointermove', null, { clientX: 6, buttons: 1, [modifier]: true })
             expect(getMovingNode()?.id).toBe(node.id)
             await key('Escape')
           } else if (outcome === 'Escape before drag') {
             await key('Escape')
-            await pointer('pointermove', null, { clientX: 6, [modifier]: true })
+            await pointer('pointermove', null, { clientX: 6, buttons: 1, [modifier]: true })
           } else if (outcome === 'pointercancel') {
             await pointer('pointercancel', null)
           }

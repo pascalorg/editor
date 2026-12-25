@@ -262,7 +262,7 @@ const CORNER = {
   },
   frontEdge: 2,
   streetEdges: [1, 2],
-  sightTriangleFt: 40,
+  sightTriangle: 40 * 0.3048,
   setbacks: { front: 6, side: 1.5, rear: 6, streetSide: 3 },
 }
 

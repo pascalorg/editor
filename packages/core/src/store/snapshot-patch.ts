@@ -48,6 +48,11 @@ export function snapshotPatch(
     )
       orders.push({ id, children: b.children as AnyNodeId[] })
   }
+  if (
+    !equal(before.familyVersions, after.familyVersions) ||
+    !equal(before.quarantine, after.quarantine)
+  )
+    patch.versions = { familyVersions: after.familyVersions, quarantine: after.quarantine }
   if (orders.length) patch.childOrders = orders
   if (!equal(before.rootNodeIds, after.rootNodeIds)) patch.rootNodeIds = after.rootNodeIds
   for (const key of new Set([...Object.keys(before.materials), ...Object.keys(after.materials)])) {
@@ -82,6 +87,7 @@ export function patchIsEmpty(patch: DocumentPatch) {
     !patch.materialChanges.length &&
     !patch.collectionChanges?.length &&
     !patch.pluginChanges?.length &&
+    !patch.versions &&
     !patch.pluginInstallState &&
     !patch.orderChanges?.length &&
     !patch.childOrders?.length &&

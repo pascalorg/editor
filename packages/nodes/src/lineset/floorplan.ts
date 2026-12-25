@@ -1,5 +1,4 @@
 import type { FloorplanGeometry, FloorplanPoint, GeometryContext } from '@pascal-app/core'
-import { INCHES_TO_METERS } from '../duct-segment/profile'
 import type { LinesetNode } from './schema'
 
 const COPPER_LINE = '#b06b3f'
@@ -29,7 +28,7 @@ export function buildLinesetFloorplan(
     indexMap.push(i)
   }
 
-  const widthM = Math.max(node.suctionDiameter, node.liquidDiameter) * INCHES_TO_METERS
+  const widthM = Math.max(node.suctionDiameter, node.liquidDiameter)
   const view = ctx.viewState
   const palette = view?.palette
   const showSelectedChrome = (view?.selected || view?.highlighted) ?? false

@@ -26,7 +26,7 @@ test('curtain walls keep selection controls and show separate glass and frame sh
   expect(
     geometry.children.some((shape) => shape.kind === 'polygon' && shape.fill === '#303942'),
   ).toBe(true)
-  expect(geometry.children.some((shape) => shape.kind === 'endpoint-handle')).toBe(true)
+  expect(geometry.children.some((shape) => shape.kind === 'move-arrow')).toBe(true)
 })
 
 test('plan cuts skip hosted door spans', () => {

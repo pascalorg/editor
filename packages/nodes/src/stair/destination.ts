@@ -1,4 +1,5 @@
 import type { AnyNode, StairNode } from '@pascal-app/core'
+import { isNativeSlab } from '@pascal-app/core'
 
 /**
  * Computes the stair patch for a destination ("To") switch.
@@ -18,7 +19,7 @@ export function getStairDestinationUpdates(
   target: AnyNode | undefined,
   targetId: string,
 ): Partial<StairNode> {
-  if (target?.type === 'slab') {
+  if (isNativeSlab(target)) {
     return { deckSlabId: targetId, totalRise: undefined, slabOpeningMode: 'none' }
   }
   const updates: Partial<StairNode> = { toLevelId: targetId, deckSlabId: undefined }

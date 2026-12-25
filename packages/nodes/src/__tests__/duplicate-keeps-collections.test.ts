@@ -5,15 +5,16 @@ import {
   nodeRegistry,
   PipeSegmentNode,
   registerNode,
+  SlabNode,
+  StairNode,
+  StairSegmentNode,
   useScene,
   WallNode,
   WindowNode,
 } from '@pascal-app/core'
+import { familyVersionFields } from '@pascal-app/core/scene-migrations'
 import { useViewer } from '@pascal-app/viewer'
-import {
-  copyCollectionIds,
-  duplicateNodeAndPickUp,
-} from '../../../editor/src/components/editor/duplicate-node'
+import { duplicateNodeAndPickUp } from '../../../editor/src/components/editor/duplicate-node'
 import { duplicateNodesToLevel } from '../../../editor/src/lib/scene-clipboard'
 import useInteractionScope, { getMovingNode } from '../../../editor/src/store/use-interaction-scope'
 import { pipeSegmentDefinition } from '../pipe-segment/definition'
@@ -24,6 +25,7 @@ const window = WindowNode.parse({
   id: 'window_dup',
   parentId: wall.id,
   wallId: wall.id,
+  containedIn: level.id,
   position: [2, 1, 0],
 })
 const pipe = PipeSegmentNode.parse({
@@ -57,6 +59,7 @@ beforeEach(() => {
       [pipe.id]: pipe,
     } as never,
     [level.id],
+    familyVersionFields(),
   )
   useViewer.getState().setSelection({ levelId: level.id, selectedIds: [] })
 })
@@ -74,16 +77,9 @@ test('every Duplicate puts the copy in the collections its source is in', () => 
   expect(members()).toContain(windowCopy.id)
   useInteractionScope.getState().end()
 
-  // A copy carried outside the scene (a pipe run) joins when its tool creates it.
+  // So is a copy of a run.
   duplicateNodeAndPickUp(pipe)
-  const pipeCopy = getMovingNode()!
-  expect(useScene.getState().nodes[pipeCopy.id as AnyNodeId]).toBeUndefined()
-  useScene
-    .getState()
-    .createNodes([
-      { node: pipeCopy, parentId: level.id, collectionIds: copyCollectionIds(pipeCopy) },
-    ])
-  expect(members()).toContain(pipeCopy.id)
+  expect(members()).toContain(getMovingNode()!.id)
   useInteractionScope.getState().end()
 
   // Duplicating a selection does the same for every kind, hosted children included.
@@ -92,4 +88,53 @@ test('every Duplicate puts the copy in the collections its source is in', () => 
   expect(members()).not.toContain(wallCopyId)
   expect(members()).toContain(wallCopy.children[0])
   expect(members()).toContain(pipeCopyId)
+})
+
+test('duplicating a stair keeps its deck-fitted flight and its arrival', () => {
+  const deck = SlabNode.parse({
+    id: 'slab_landing',
+    parentId: level.id,
+    elevation: 1.2,
+    polygon: [
+      [0, 0],
+      [4, 0],
+      [4, 4],
+      [0, 4],
+    ],
+  })
+  const stair = StairNode.parse({
+    id: 'stair_deck',
+    parentId: level.id,
+    fromLevelId: level.id,
+    deckSlabId: deck.id,
+    stepCount: 7,
+    slabOpeningMode: 'none',
+    children: ['sseg_deck'],
+  })
+  const flight = StairSegmentNode.parse({
+    id: 'sseg_deck',
+    parentId: stair.id,
+    height: 1.2,
+    stepCount: 7,
+    length: 1.8,
+  })
+  useScene.getState().applyNodeChanges({
+    create: [deck, stair, flight].map((node) => ({ node, parentId: node.parentId! })),
+  })
+  useScene.temporal.getState().clear()
+  const [copyId] = duplicateNodesToLevel([stair.id], level.id)!.pastedIds
+  const nodes = useScene.getState().nodes
+  const copy = nodes[copyId!] as StairNode
+  expect(copy).toMatchObject({ deckSlabId: deck.id, stepCount: 7, slabOpeningMode: 'none' })
+  expect(copy.children).toHaveLength(1)
+  expect(copy.children[0]).not.toBe(flight.id)
+  expect(nodes[copy.children[0]!]).toMatchObject({
+    parentId: copy.id,
+    height: 1.2,
+    stepCount: 7,
+    length: 1.8,
+  })
+  useScene.temporal.getState().undo()
+  expect(useScene.getState().nodes[copy.id]).toBeUndefined()
+  expect(useScene.getState().nodes[flight.id]).toMatchObject({ parentId: stair.id, height: 1.2 })
 })

@@ -13,6 +13,7 @@ import {
   resolveElevatorLevels,
 } from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
+import { ownedOpeningAffectedIds } from '../floor-opening/owner-preview'
 import { elevatorPaint } from './paint'
 import { elevatorParametrics } from './parametrics'
 import type { ElevatorNode } from './schema'
@@ -109,26 +110,28 @@ const elevatorHandles: HandleDescriptor<ElevatorNodeType>[] = [
 ]
 
 export const elevatorEditContribution: NodeEditContribution<typeof ElevatorNode> = {
+  floorplanAffectedIds: ownedOpeningAffectedIds,
   placement: {
     family: 'place-on-surface',
     options: { surfaces: ['floor'], pose: 'vertical', parent: 'building', snapTo: ['axis'] },
-    placedFields: (node, context) => {
-      if (!context) return {}
-      const level = context.nodes[node.parentId!]
-      const building = level?.parentId ? context.nodes[level.parentId] : undefined
-      if (building?.type !== 'building') return {}
+    arrive: (lift, { nodes, levelId }) => {
+      const level = levelId ? nodes[levelId] : undefined
+      const building = level?.parentId ? nodes[level.parentId] : undefined
+      if (!level || lift.fromLevelId || lift.toLevelId || building?.type !== 'building')
+        return { node: lift }
       const levels = building.children
-        .map((id) => context.nodes[id])
+        .map((id) => nodes[id])
         .filter((n) => n?.type === 'level')
         .sort((a, b) => a.level - b.level)
-      const index = Math.max(
-        0,
-        levels.findIndex((n) => n.id === level?.id),
-      )
+      const index = levels.findIndex((n) => n.id === level.id)
       return {
-        fromLevelId: levels[index]?.id ?? null,
-        defaultLevelId: levels[index]?.id ?? null,
-        toLevelId: levels[Math.min(index + 1, levels.length - 1)]?.id ?? null,
+        node: {
+          ...lift,
+          fromLevelId: level.id,
+          defaultLevelId: level.id,
+          // Left open under the last storey, so the lift goes up to the one added over it.
+          toLevelId: levels[index + 1]?.id ?? null,
+        },
       }
     },
   },

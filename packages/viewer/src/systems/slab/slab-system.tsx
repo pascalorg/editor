@@ -10,7 +10,7 @@ import {
   union,
 } from '@pascal-app/core'
 import * as THREE from 'three'
-import { mergeSurfaceHolePolygons } from '../surface-hole-geometry'
+import { isStrictInteriorHole, mergeSurfaceHolePolygons } from '../surface-hole-geometry'
 
 // ============================================================================
 // SLAB GEOMETRY GENERATORS
@@ -63,13 +63,6 @@ function isCollapsedPolygon(polygon: ReadonlyArray<readonly [number, number]>): 
 // the slab reads as see-through from the front. Normalize to CCW first.
 function ensureCounterClockwisePolygon(polygon: Array<[number, number]>): Array<[number, number]> {
   return signedArea2(polygon) < 0 ? [...polygon].reverse() : polygon
-}
-
-function isStrictInteriorHole(contour: PolygonPoint2D[], hole: PolygonPoint2D[]) {
-  return (
-    hole.every((point) => pointInPolygon2D(point, contour, { includeBoundary: false })) &&
-    !polygonsIntersect(contour, hole)
-  )
 }
 
 function affectsContour(contour: PolygonPoint2D[], hole: PolygonPoint2D[]) {

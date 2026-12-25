@@ -2,13 +2,18 @@ import dedent from 'dedent'
 import { z } from 'zod'
 import { SolarPanelPresetKey } from '../../solar-panel-presets'
 import { BaseNode, nodeType, objectId } from '../base'
+import {
+  projectStructuralParent,
+  structuralConstruction,
+  structuralFields,
+} from '../element-construction'
 import { SurfaceBinding } from '../intent'
 import { MaterialSchema } from '../material'
 
 export const SolarPanelMaterialRole = z.enum(['frame', 'panel'])
 export type SolarPanelMaterialRole = z.infer<typeof SolarPanelMaterialRole>
 
-export const SolarPanelNode = BaseNode.extend({
+export const LegacySolarPanelNode = BaseNode.extend({
   id: objectId('solarpanel'),
   type: nodeType('solar-panel'),
 
@@ -63,4 +68,12 @@ export const SolarPanelNode = BaseNode.extend({
   `,
 )
 
+export const SolarPanelNode = BaseNode.extend({
+  ...structuralFields('solar-panel'),
+  ...LegacySolarPanelNode.shape,
+})
+  .overwrite(projectStructuralParent)
+  .describe(LegacySolarPanelNode.description!)
+export const SolarPanelConstruction = structuralConstruction('solar-panel', SolarPanelNode).branches
+  .native
 export type SolarPanelNode = z.infer<typeof SolarPanelNode>

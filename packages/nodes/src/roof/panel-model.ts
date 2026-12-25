@@ -10,6 +10,7 @@ import {
   type NodePanelModel,
   type PanelRow,
   triggerSFX,
+  turnPatch,
   useEditor,
 } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
@@ -88,7 +89,7 @@ export const roofPanelModel: NodePanelModel<RoofNode> = {
           onSelect: () => {
             triggerSFX('sfx:item-rotate')
             const live = useScene.getState().nodes[node.id] as RoofNode | undefined
-            update({ rotation: (live?.rotation ?? node.rotation) + (direction * Math.PI) / 4 })
+            update(turnPatch(live ?? node, direction as -1 | 1))
           },
         })),
       },
@@ -105,7 +106,7 @@ export const roofPanelModel: NodePanelModel<RoofNode> = {
         id: child.id,
         kind: 'action',
         section: 'Elements',
-        label: child.name || nodeRegistry.get(child.type)?.presentation?.label || child.type,
+        label: child.name || nodeRegistry.forNode(child)?.presentation?.label || child.type,
         onSelect: () => select(child.id),
       })
     }

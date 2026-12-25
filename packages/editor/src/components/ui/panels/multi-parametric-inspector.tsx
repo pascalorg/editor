@@ -2,9 +2,9 @@
 
 import {
   type AnyNode,
+  type AnyNodeDefinition,
   type AnyNodeId,
   matchActivePreset,
-  nodeRegistry,
   type ParamBoundsField,
   type ParamField,
   type ParametricDescriptor,
@@ -40,6 +40,7 @@ import { getTypeDisplay } from './node-display'
 import { ParametricFieldControl } from './parametric-field-control'
 import { PanelWrapper } from './panel-wrapper'
 import { formatSelectionBreakdown } from './selection-breakdown'
+import { selectionDefinitions, sharedParametrics } from './shared-parametrics'
 import { inspectorGroupDescriptor } from '../../../i18n/node-messages'
 
 export function MultiParametricInspector({ footer }: { footer?: React.ReactNode }) {
@@ -62,8 +63,10 @@ export function MultiParametricInspector({ footer }: { footer?: React.ReactNode 
     [sessionGroups, selectedIds],
   )
 
-  const def = nodeType ? nodeRegistry.get(nodeType) : undefined
-  const parametrics = def?.parametrics as ParametricDescriptor<AnyNode> | undefined
+  // What a node is made as decides its fields, not its kind alone.
+  const definitions = useScene(useShallow((s) => selectionDefinitions(nodeIds, s.nodes)))
+  const parametrics = useMemo(() => sharedParametrics(definitions), [definitions])
+  const def = definitions.length === 1 ? definitions[0] : undefined
   const hasKindControls = !!getNodePanelModel(def)?.multiControls
 
   const handleClose = useCallback(() => {
@@ -92,15 +95,15 @@ export function MultiParametricInspector({ footer }: { footer?: React.ReactNode 
           title={i18n._(inspectorGroupDescriptor(group.label))}
         >
           {hasKindControls ? (
-            <MultiKindControls nodeIds={nodeIds} nodeType={nodeType} section={group.label} />
+            <MultiKindControls def={def} nodeIds={nodeIds} section={group.label} />
           ) : null}
         </MultiGroupFields>
       ))}
       {hasKindControls ? (
         <MultiKindSections
+          def={def}
           groupTitles={parametrics.groups.map((group) => group.label)}
           nodeIds={nodeIds}
-          nodeType={nodeType}
         />
       ) : null}
       <div className="border-border/50 border-t p-3">
@@ -110,14 +113,14 @@ export function MultiParametricInspector({ footer }: { footer?: React.ReactNode 
   )
 }
 
-function useMultiKindControls(nodeIds: AnyNodeId[], nodeType: AnyNode['type']) {
+function useMultiKindControls(nodeIds: AnyNodeId[], def: AnyNodeDefinition | undefined) {
   const nodes = useScene((s) => s.nodes)
   return useMemo(() => {
-    const model = getNodePanelModel(nodeRegistry.get(nodeType))
+    const model = getNodePanelModel(def)
     if (!model?.multiControls) return []
     const selection = nodeIds.flatMap((id) => (nodes[id] ? [nodes[id]!] : []))
     return model.multiControls({ selection, nodes })
-  }, [nodeIds, nodeType, nodes])
+  }, [def, nodeIds, nodes])
 }
 
 /**
@@ -126,15 +129,15 @@ function useMultiKindControls(nodeIds: AnyNodeId[], nodeType: AnyNode['type']) {
  * shows, mixed when the selection disagrees.
  */
 function MultiKindControls({
+  def,
   nodeIds,
-  nodeType,
   section,
 }: {
+  def: AnyNodeDefinition | undefined
   nodeIds: AnyNodeId[]
-  nodeType: AnyNode['type']
   section: string
 }) {
-  const controls = useMultiKindControls(nodeIds, nodeType).filter(
+  const controls = useMultiKindControls(nodeIds, def).filter(
     (control) => control.section === section,
   )
   return (
@@ -148,15 +151,15 @@ function MultiKindControls({
 
 /** The kind's controls whose section is none of the parametrics groups, each section its own. */
 function MultiKindSections({
+  def,
   groupTitles,
   nodeIds,
-  nodeType,
 }: {
+  def: AnyNodeDefinition | undefined
   groupTitles: readonly string[]
   nodeIds: AnyNodeId[]
-  nodeType: AnyNode['type']
 }) {
-  const controls = useMultiKindControls(nodeIds, nodeType).filter(
+  const controls = useMultiKindControls(nodeIds, def).filter(
     (control) => !groupTitles.includes(control.section),
   )
   const sections = [...new Set(controls.map((control) => control.section))]
@@ -302,7 +305,6 @@ function MultiGroupFields({
             field={field}
             key={`field-${fi}-${String(field.key)}`}
             nodeIds={nodeIds}
-            nodeType={nodeType}
             parametrics={parametrics}
           />
         )
@@ -315,12 +317,10 @@ function MultiGroupFields({
 function MultiFieldRenderer({
   field,
   nodeIds: selectedIds,
-  nodeType,
   parametrics,
 }: {
   field: ParamField<AnyNode>
   nodeIds: AnyNodeId[]
-  nodeType: AnyNode['type']
   parametrics: ParametricDescriptor<AnyNode>
 }) {
   const key = String(field.key)
@@ -412,7 +412,6 @@ function MultiFieldRenderer({
       max={resolvedBounds.max}
       min={resolvedBounds.min}
       mixed={reduced.kind === 'mixed'}
-      nodeKind={nodeType}
       onCancel={field.kind === 'number' ? cancelPreview : undefined}
       onChange={field.kind === 'number' ? preview : commit}
       onCommit={field.kind === 'number' ? commit : undefined}

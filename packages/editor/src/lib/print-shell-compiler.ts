@@ -1,6 +1,7 @@
 import {
   type AnyNode,
   getWallEffectiveHeightForNodes,
+  isNativeWall,
   type RoofSegmentNode,
   resolveLevelId,
   spatialGridManager,
@@ -191,7 +192,7 @@ export function prepareSemanticPrintShellSource(
     const id = object.userData.pascalId
     const node = typeof id === 'string' ? nodes[id] : undefined
     if (node?.type === 'roof-segment') roofTargets.push({ node, object })
-    if (options.wallSolids && node?.type === 'wall') wallTargets.push({ node, object })
+    if (options.wallSolids && isNativeWall(node)) wallTargets.push({ node, object })
   })
 
   const diagnostics: PrintShellCompileDiagnostic[] = []

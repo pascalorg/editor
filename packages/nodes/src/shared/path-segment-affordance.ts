@@ -8,7 +8,14 @@ import {
   resolveConnectivityUpdates,
   useScene,
 } from '@pascal-app/core'
-import { isGridSnapActive, snapPointToGrid, type WallPlanPoint } from '@pascal-app/editor'
+import {
+  isGridSnapActive,
+  jointsCannotFollow,
+  showRefusal,
+  snapPointToGrid,
+  type WallPlanPoint,
+} from '@pascal-app/editor'
+import { createFollowerFrames } from './follower-frames'
 
 /**
  * Shared "side-move a path segment" floor-plan affordance for polyline
@@ -96,6 +103,8 @@ export function createSegmentMoveAffordance<N extends PathShape>(
       const lastIndex = initialPath.length - 1
       // A moved vertex bears a port only if it's a run end.
       const touchesEnd = segmentIndex === 0 || segmentIndex + 1 === lastIndex
+      const frame = createFollowerFrames(nodes, node.id)
+      let refused = false
       const { affectedIds, followUpdates } = makeConnectivity(node, nodes, touchesEnd)
       const mid: WallPlanPoint = [(a[0] + b[0]) / 2, (a[2] + b[2]) / 2]
 
@@ -116,24 +125,28 @@ export function createSegmentMoveAffordance<N extends PathShape>(
               : p,
           )
           const follow = followUpdates(nextPath)
-          // Joints that cannot follow hold the frame.
-          if (!follow) return
-          useScene.getState().updateNodes([
-            { id: node.id, data: { path: nextPath } as Partial<unknown> as never },
-            ...follow.map((u) => ({
-              id: u.id,
-              data: u.data as Partial<unknown> as never,
-            })),
-          ])
+          // Joints that cannot follow stay where they are: it is shown alone, and not kept.
+          refused = !follow
+          showRefusal(refused ? jointsCannotFollow() : null, [mid[0] + ox, a[1], mid[1] + oz])
+          useScene
+            .getState()
+            .updateNodes(
+              frame([
+                { id: node.id, data: { path: nextPath } as Partial<AnyNode> },
+                ...(follow ?? []),
+              ]),
+            )
         },
         canCommit() {
           const final = useScene.getState().nodes[node.id] as N | undefined
           return (
+            !refused &&
             !!final &&
             (final as unknown as { type: string }).type === kind &&
             final.path.length >= 2
           )
         },
+        cancel: () => showRefusal(null),
       }
     },
   }

@@ -299,6 +299,132 @@ describe('floor-placed elevation resolver', () => {
     ).toBe(0.3)
   })
 
+  test('floor obstacles follow child-derived footprints through edits and parent moves', () => {
+    registerNode(
+      makeDefinition('cabinet', {
+        floorPlaced: {
+          collides: true,
+          footprints: (_, ctx) => {
+            const child = ctx?.nodes['cabinet-module_child'] as {
+              position: [number, number, number]
+            }
+            return [{ position: child.position, dimensions: [1, 1, 1], rotation: [0, 0, 0] }]
+          },
+        },
+      }),
+    )
+    const lower = { ...makeLevel(), children: ['cabinet_run'] } as AnyNode
+    const upper = { ...makeLevel(), id: 'level_upper', level: 1 } as AnyNode
+    const cabinet = makeFloorNode({
+      id: 'cabinet_run',
+      type: 'cabinet',
+      children: ['cabinet-module_child'],
+    } as never)
+    const child = makeFloorNode({
+      id: 'cabinet-module_child',
+      type: 'cabinet-module',
+      parentId: cabinet.id,
+    } as never)
+    useScene.setState({
+      nodes: nodesFor(lower, upper, cabinet, child),
+      rootNodeIds: [lower.id, upper.id],
+    })
+    const place = (level: string, x: number) =>
+      spatialGridManager.canPlaceOnFloor(level, [x, 0, 0], [1, 1, 1], [0, 0, 0]).conflictIds
+    expect(place(lower.id, 0)).toEqual([cabinet.id])
+    expect(place(upper.id, 0)).toEqual([])
+    useScene.document.transact({ origin: 'local', history: 'record' }, (tx) =>
+      tx.updateNode(child.id, { position: [5, 0, 0] }),
+    )
+    expect(place(lower.id, 5)).toEqual([cabinet.id])
+    useScene.document.history.undo()
+    expect(place(lower.id, 0)).toEqual([cabinet.id])
+    useScene.document.history.redo()
+    expect(place(lower.id, 5)).toEqual([cabinet.id])
+    useScene.document.transact({ origin: 'local', history: 'record' }, (tx) =>
+      tx.reparentNode(cabinet.id, upper.id),
+    )
+    expect(place(lower.id, 5)).toEqual([])
+    expect(place(upper.id, 5)).toEqual([cabinet.id])
+  })
+
+  test('a nested obstacle leaves its old storey with the moved container', () => {
+    registerNode(
+      makeDefinition('item', {
+        floorPlaced: {
+          collides: true,
+          footprint: () => ({ dimensions: [1, 1, 1], rotation: [0, 0, 0] }),
+        },
+      }),
+    )
+    const lower = { ...makeLevel(), children: ['block_box'] } as AnyNode
+    const upper = { ...makeLevel(), id: 'level_upper', level: 1 } as AnyNode
+    const box = makeFloorNode({ id: 'block_box', type: 'block', children: ['item_test'] } as never)
+    const child = makeFloorNode({ parentId: box.id })
+    useScene.setState({
+      nodes: nodesFor(lower, upper, box, child),
+      rootNodeIds: [lower.id, upper.id],
+    })
+    const place = (level: string) =>
+      spatialGridManager.canPlaceOnFloor(level, [0, 0, 0], [1, 1, 1], [0, 0, 0]).conflictIds
+    expect(place(lower.id)).toEqual([child.id])
+    expect(place(upper.id)).toEqual([])
+    useScene.document.transact({ origin: 'remote', history: 'ignore' }, (tx) =>
+      tx.reparentNode(box.id, upper.id),
+    )
+    expect(place(lower.id)).toEqual([])
+    expect(place(upper.id)).toEqual([child.id])
+  })
+
+  test('unparented obstacles collide on the default level', () => {
+    registerNode(
+      makeDefinition('item', {
+        floorPlaced: {
+          collides: true,
+          footprint: () => ({ dimensions: [1, 1, 1], rotation: [0, 0, 0] }),
+        },
+      }),
+    )
+    useScene.setState({
+      nodes: nodesFor(makeFloorNode({ parentId: null })),
+      rootNodeIds: ['item_test'],
+    })
+    expect(
+      spatialGridManager.canPlaceOnFloor('default', [0, 0, 0], [1, 1, 1], [0, 0, 0]).conflictIds,
+    ).toEqual(['item_test'])
+  })
+
+  test('floor drags reuse cell footprints and update the moved obstacle only', () => {
+    let reads = 0
+    registerNode(
+      makeDefinition('item', {
+        floorPlaced: {
+          collides: true,
+          footprint: () => {
+            reads++
+            return { dimensions: [1, 1, 1], rotation: [0, 0, 0] }
+          },
+        },
+      }),
+    )
+    const items = Array.from({ length: 100 }, (_, i) =>
+      makeFloorNode({ id: `item_${i}`, position: [i * 10, 0, 0] }),
+    )
+    useScene.setState({ nodes: nodesFor(makeLevel(), ...items) })
+    const place = (x: number) =>
+      spatialGridManager.canPlaceOnFloor(LEVEL_ID, [x, 0, 0], [1, 1, 1], [0, 0, 0])
+    const scans = useScene.document.diagnostics.nodeEnumerations
+    expect(place(0).conflictIds).toEqual(['item_0'])
+    expect(reads).toBe(100)
+    for (let i = 1; i <= 30; i++) expect(place(i * 10).conflictIds).toEqual([`item_${i}`])
+    expect(reads).toBe(100)
+    expect(useScene.document.diagnostics.nodeEnumerations).toBe(scans)
+    useScene.getState().updateNode('item_0', { position: [-50, 0, 0] })
+    expect(place(0).valid).toBe(true)
+    expect(place(-50).conflictIds).toEqual(['item_0'])
+    expect(reads).toBe(101)
+  })
+
   test('canPlaceOnFloorFootprints accepts an L-shaped draft in the open corner gap', () => {
     const baseAsset = (makeFloorNode() as { asset: Record<string, unknown> }).asset
     registerNode(

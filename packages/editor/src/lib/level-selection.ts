@@ -24,8 +24,12 @@ export function onLevelNavigation(handler: (id: LevelNode['id']) => void) {
   return () => navigation.off('level', handler)
 }
 
-function getAdjacentLevelIdForDeletion(levelId: AnyNodeId): LevelNode['id'] | null {
-  const { nodes } = useScene.getState()
+/** The level to show once `levelId` is gone from `nodes`: the one before it, else the one after. */
+export function levelInstead(
+  levelId: AnyNodeId,
+  nodes: Readonly<Record<string, AnyNode>>,
+  remains: (id: LevelNode['id']) => boolean = () => true,
+): LevelNode['id'] | null {
   const level = nodes[levelId]
   if (level?.type !== 'level' || !level.parentId) return null
 
@@ -38,12 +42,16 @@ function getAdjacentLevelIdForDeletion(levelId: AnyNodeId): LevelNode['id'] | nu
   const currentIndex = siblingLevelIds.indexOf(level.id)
   if (currentIndex === -1) return null
 
-  return siblingLevelIds[currentIndex - 1] ?? siblingLevelIds[currentIndex + 1] ?? null
+  return (
+    siblingLevelIds.slice(0, currentIndex).reverse().find(remains) ??
+    siblingLevelIds.slice(currentIndex + 1).find(remains) ??
+    null
+  )
 }
 
 export function deleteLevelWithFallbackSelection(levelId: AnyNodeId) {
   const isSelectedLevel = useViewer.getState().selection.levelId === levelId
-  const nextLevelId = getAdjacentLevelIdForDeletion(levelId)
+  const nextLevelId = levelInstead(levelId, useScene.getState().nodes)
 
   useScene.getState().deleteNode(levelId)
 

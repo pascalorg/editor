@@ -4,6 +4,7 @@ import { selectSlabSupportForItem } from '../../lib/item-slab-support'
 import { getRenderableSlabPolygon } from '../../lib/slab-polygon'
 import { levelBaseElevationAt } from '../../lib/terrain-support-query'
 import type { AnyNode, SlabNode, WallNode } from '../../schema'
+import { isNativeSlab, isNativeWall } from '../../schema/element-base-kinds'
 import type { Nodes } from './walls'
 
 type Footprint = {
@@ -21,8 +22,8 @@ function slabsOf(nodes: Nodes, levelId: string, cache: SupportCache): LevelSlabs
   const hit = cache.get(levelId)
   if (hit) return hit
   const on = Object.values(nodes).filter((node) => node.parentId === levelId)
-  const slabs = on.filter((node): node is SlabNode => node.type === 'slab')
-  const walls = on.filter((node): node is WallNode => node.type === 'wall')
+  const slabs = on.filter((node): node is SlabNode => isNativeSlab(node))
+  const walls = on.filter((node): node is WallNode => isNativeWall(node))
   const polygons = new Map(
     slabs.map((slab) => [
       slab.id,

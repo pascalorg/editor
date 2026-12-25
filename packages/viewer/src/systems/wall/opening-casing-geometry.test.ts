@@ -14,7 +14,7 @@ import * as THREE from 'three'
 import { buildDoorPreviewMesh } from '../door/door-system'
 import { buildWindowPreviewMesh } from '../window/window-system'
 import { OPENING_CASING_MESH_NAME } from './opening-casing-geometry'
-import { generateExtrudedWall } from './wall-system'
+import { generateExtrudedWall } from './wall-geometry'
 
 const INCH = 0.0254
 const CASING = 2 * INCH

@@ -1,11 +1,13 @@
+import { HANDLE_COLOR, HANDLE_HOVER_COLOR, POINT_LOOK } from '../../../lib/point-look'
+
 /**
  * Plan handle glyph geometry, in plan metres, shared by the registry layer's
  * per-kind shapes and the descriptor handle layer so both draw one look.
  */
 
 /** Indigo fill of the plan handle glyphs (the 3D arrow colours). */
-export const PLAN_HANDLE_FILL = '#8381ed'
-export const PLAN_HANDLE_HOVER_FILL = '#a5b4fc'
+export const PLAN_HANDLE_FILL = HANDLE_COLOR
+export const PLAN_HANDLE_HOVER_FILL = HANDLE_HOVER_COLOR
 
 /** A shaft-and-head arrow pointing along local +X, scaled by `k`. */
 export function moveArrowPath(k = 1): string {
@@ -50,5 +52,12 @@ export function rotateArrowPaths(): { arc: string; heads: [string, string] } {
   }
 }
 
+/** Plan metres of one pixel of the shared point look: a corner is 0.1 m in radius. */
+export const PLAN_POINT_SCALE = 0.1 / POINT_LOOK.rest
+
 /** The move dot's radii (plan metres): resting, hovered, inner dot. */
-export const MOVE_DOT_RADIUS = { base: 0.1, hover: 0.115, dot: 0.045 } as const
+export const MOVE_DOT_RADIUS = {
+  base: POINT_LOOK.rest * PLAN_POINT_SCALE,
+  hover: POINT_LOOK.hover * PLAN_POINT_SCALE,
+  dot: POINT_LOOK.middle * PLAN_POINT_SCALE,
+} as const

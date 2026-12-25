@@ -5,6 +5,7 @@ import {
   BuildingNode,
   clearSceneHistory,
   cornerPair,
+  initializeWallLayout,
   LevelNode,
   nodeRegistry,
   registerNode,
@@ -62,6 +63,7 @@ function seed() {
     children: [south.id, east.id],
   })
   const building = BuildingNode.parse({ id: 'building_plan-corner', children: [level.id] })
+  initializeWallLayout([south, east, moving, waiting])
   useScene.setState({
     nodes: Object.fromEntries(
       [building, level, south, east, moving, waiting].map((node) => [node.id, node as AnyNode]),

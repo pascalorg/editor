@@ -1,10 +1,11 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  editRecord,
   getEffectiveNode,
   getFloorStackedPosition,
-  type LiveTransform,
   nodeRegistry,
+  onSceneDirty,
   sceneRegistry,
   useLiveNodeOverrides,
   useLiveTransforms,
@@ -13,33 +14,11 @@ import {
 import { useFrame } from '@react-three/fiber'
 import { useEffect, useMemo } from 'react'
 import { Euler, Matrix4, type Object3D, Quaternion, Vector3 } from 'three'
-
-import { floorSupportCache } from './support-cache'
+import { withLiveTransform } from '../../lib/element-group-transform'
 
 type PositionedNode = AnyNode & {
   position?: [number, number, number]
   rotation?: [number, number, number] | number
-}
-
-function withLiveTransform(node: AnyNode, liveTransform: LiveTransform | undefined): AnyNode {
-  if (!liveTransform) return node
-
-  const currentRotation = (node as PositionedNode).rotation
-  const rotation = Array.isArray(currentRotation)
-    ? ([currentRotation[0] ?? 0, liveTransform.rotation, currentRotation[2] ?? 0] as [
-        number,
-        number,
-        number,
-      ])
-    : typeof currentRotation === 'number'
-      ? liveTransform.rotation
-      : currentRotation
-
-  return {
-    ...(node as Record<string, unknown>),
-    position: liveTransform.position,
-    ...(rotation !== undefined ? { rotation } : {}),
-  } as AnyNode
 }
 
 type MountedExitPose = {
@@ -84,11 +63,30 @@ function restoreMountedExitPose(saved: MountedExitPose) {
  */
 export const FloorElevationSystem = () => {
   const clearDirty = useScene((s) => s.clearDirty)
-  const supportHeight = useMemo(floorSupportCache, [])
   const consumed = useMemo(() => new Set<AnyNodeId>(), [])
-  // Meshes already lifted once. A mesh mounts at its base Y, and a remount (entering Preview
-  // builds a fresh viewer tree) raises no dirty mark, so the lift would never be applied.
-  const mounted = useMemo(() => ({ revision: -1, meshes: new WeakSet<Object3D>() }), [])
+  const pending = useMemo(() => new Set<AnyNodeId>(), [])
+  useEffect(() => {
+    const enqueue = (key: string) => {
+      const id = key as AnyNodeId
+      if (!sceneRegistry.mounted.has(id)) {
+        pending.delete(id)
+        return
+      }
+      const node = useScene.document.get(id)
+      if (node && nodeRegistry.forNode(node)?.capabilities.floorPlaced) pending.add(id)
+    }
+    for (const id of sceneRegistry.mounted.keys()) enqueue(id)
+    const mounts = sceneRegistry.onMountChange(enqueue)
+    const dirty = onSceneDirty(enqueue)
+    const edits = useScene.subscribeChanges((_state, _previous, ids) => {
+      for (const id of ids) enqueue(id)
+    })
+    return () => {
+      mounts()
+      dirty()
+      edits()
+    }
+  }, [pending])
   const preview = useMemo(
     () => ({
       local: new Matrix4(),
@@ -109,7 +107,7 @@ export const FloorElevationSystem = () => {
       preview.saved.delete(id)
     }
     const sync = () => {
-      const { nodes } = useScene.getState()
+      const { nodes } = useScene.document.retainedView()
       const overrides = useLiveNodeOverrides.getState().overrides
       for (const id of preview.saved.keys()) {
         const node = nodes[id as AnyNodeId]
@@ -120,8 +118,8 @@ export const FloorElevationSystem = () => {
         const node = nodes[id as AnyNodeId]
         if (!node || !patch.parentId || patch.parentId === node.parentId || preview.saved.has(id))
           continue
-        const mesh = sceneRegistry.nodes.get(id as AnyNodeId)
-        if (!mesh?.parent) continue
+        const mesh = sceneRegistry.mounted.get(id as AnyNodeId)
+        if (!mesh?.parent || mesh.userData.compilerStandIn) continue
         preview.saved.set(id, {
           mesh,
           parent: mesh.parent,
@@ -149,22 +147,19 @@ export const FloorElevationSystem = () => {
     // during group drags over elevated slabs).
     const overrides = useLiveNodeOverrides.getState().overrides
     const transforms = useLiveTransforms.getState().transforms
-    const registryChanged = sceneRegistry.revision !== mounted.revision
-    if (dirtyNodes.size === 0 && overrides.size === 0 && transforms.size === 0 && !registryChanged)
-      return
-    const nodes = useScene.document.view().nodes
+    if (!pending.size && !overrides.size && !transforms.size) return
+    const nodes = useScene.document.retainedView().nodes
 
-    const revision = overrides.size || transforms.size ? null : useScene.document.revision()
     const applyLift = (id: AnyNodeId) => {
       const node = nodes[id]
       if (!node) return
 
-      const def = nodeRegistry.get(node.type)
+      const def = nodeRegistry.forNode(node)
       const floorPlaced = def?.capabilities?.floorPlaced
       if (!floorPlaced) return
 
-      const mesh = sceneRegistry.nodes.get(id) as Object3D | undefined
-      if (!mesh) return
+      const mesh = sceneRegistry.mounted.get(id) as Object3D | undefined
+      if (!mesh || mesh.userData.compilerStandIn) return
 
       const liveTransform = useLiveTransforms.getState().get(id)
       const effectiveNode = withLiveTransform(getEffectiveNode(node as AnyNode), liveTransform)
@@ -175,7 +170,8 @@ export const FloorElevationSystem = () => {
       // A mounted object still loading (a scripted column's artifact) keeps its mark, so
       // scene-ready and bakes wait for it; settling marks the node dirty again.
       const settled = def.capabilities?.batchable?.settled?.(mesh.userData) ?? true
-      if (!(def.geometry || def.system) && dirtyNodes.has(id) && settled) consumed.add(id)
+      const ownsDirty = def.geometry || (def.system && def.system.consumesDirty !== false)
+      if (!ownsDirty && dirtyNodes.has(id) && settled) consumed.add(id)
 
       // `applies === false` means the kind opts OUT of floor stacking for this
       // node: its Y belongs to a host frame (a wall/ceiling-mounted item, a
@@ -196,46 +192,26 @@ export const FloorElevationSystem = () => {
       // reapplies the resolver-derived visual Y before render. Because the
       // override/store position remains base-height, the slab lift is never
       // committed or applied twice.
-      const resolverNodes =
-        effectiveNode === node ? nodes : { ...nodes, [effectiveNode.id]: effectiveNode }
-      mesh.position.y = supportHeight(
-        effectiveNode === node && !liveTransform ? revision : null,
-        node,
-        () =>
-          getFloorStackedPosition({
-            node: effectiveNode,
-            nodes: resolverNodes,
-            position,
-            // 3D drags publish the pointer-decided surface cap with their live
-            // transform; honoring it here keeps this system's per-frame Y in
-            // agreement with the tool's preview (no deck/floor flicker).
-            maxElevation: liveTransform?.supportElevationCap,
-          })[1],
-      )
+      const resolverNodes = effectiveNode === node ? nodes : editRecord(nodes)
+      if (effectiveNode !== node) resolverNodes[effectiveNode.id] = effectiveNode
+      const visualPosition = getFloorStackedPosition({
+        node: effectiveNode,
+        nodes: resolverNodes,
+        position,
+        // 3D drags publish the pointer-decided surface cap with their live
+        // transform; honoring it here keeps this system's per-frame Y in
+        // agreement with the tool's preview (no deck/floor flicker).
+        maxElevation: liveTransform?.supportElevationCap,
+      })
+      mesh.position.y = visualPosition[1]
     }
 
-    if (registryChanged) {
-      mounted.revision = sceneRegistry.revision
-      for (const [kind, ids] of Object.entries(sceneRegistry.byType)) {
-        if (!nodeRegistry.get(kind)?.capabilities?.floorPlaced) continue
-        for (const id of ids) {
-          const mesh = sceneRegistry.nodes.get(id)
-          if (!mesh || mounted.meshes.has(mesh)) continue
-          mounted.meshes.add(mesh)
-          applyLift(id as AnyNodeId)
-        }
-      }
-    }
-
-    dirtyNodes.forEach((id) => {
-      applyLift(id)
-    })
-    overrides.forEach((_values, id) => {
-      if (!dirtyNodes.has(id as AnyNodeId)) applyLift(id as AnyNodeId)
-    })
-    transforms.forEach((_transform, id) => {
-      if (!dirtyNodes.has(id as AnyNodeId) && !overrides.has(id)) applyLift(id as AnyNodeId)
-    })
+    for (const id of overrides.keys())
+      if (sceneRegistry.mounted.has(id)) pending.add(id as AnyNodeId)
+    for (const id of transforms.keys())
+      if (sceneRegistry.mounted.has(id)) pending.add(id as AnyNodeId)
+    for (const id of pending) applyLift(id)
+    pending.clear()
   }, 1)
 
   useFrame(() => {
@@ -245,16 +221,18 @@ export const FloorElevationSystem = () => {
 
   // PostProcessing draws at priority 1 after this system; later callbacks would show one wrong frame per move.
   useFrame(() => {
-    const nodes = useScene.document.view().nodes
-    for (const [id, patch] of useLiveNodeOverrides.getState().overrides) {
+    const { overrides } = useLiveNodeOverrides.getState()
+    if (!overrides.size) return
+    const nodes = useScene.document.retainedView().nodes
+    for (const [id, patch] of overrides) {
       const node = nodes[id as AnyNodeId]
       if (!node || !patch.parentId || patch.parentId === node.parentId) continue
       const effective = getEffectiveNode(node) as PositionedNode
       if (effective.parentId === node.parentId || !effective.position) continue
       if (!effective.parentId || nodes[effective.parentId as AnyNodeId]?.type !== 'level') continue
-      const mesh = sceneRegistry.nodes.get(id as AnyNodeId)
-      const level = sceneRegistry.nodes.get(effective.parentId as AnyNodeId)
-      if (!mesh?.parent || !level) continue
+      const mesh = sceneRegistry.mounted.get(id as AnyNodeId)
+      const level = sceneRegistry.mounted.get(effective.parentId as AnyNodeId)
+      if (!mesh?.parent || mesh.userData.compilerStandIn || !level) continue
       const previous = preview.saved.get(id)
       if (previous?.mesh !== mesh) {
         if (previous) restoreMountedExitPose(previous)

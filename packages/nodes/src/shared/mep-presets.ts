@@ -15,7 +15,7 @@ export const PIPE_PRESETS: readonly PipePreset[] = [
     label: 'Waste · PVC · sloped',
     system: 'waste',
     pipeMaterial: 'pvc',
-    diameter: 2,
+    diameter: 2 * 0.0254,
     sloped: true,
   },
   {
@@ -23,7 +23,7 @@ export const PIPE_PRESETS: readonly PipePreset[] = [
     label: 'Waste · ABS · sloped',
     system: 'waste',
     pipeMaterial: 'abs',
-    diameter: 2,
+    diameter: 2 * 0.0254,
     sloped: true,
   },
   {
@@ -31,7 +31,7 @@ export const PIPE_PRESETS: readonly PipePreset[] = [
     label: 'Waste · cast iron · sloped',
     system: 'waste',
     pipeMaterial: 'cast-iron',
-    diameter: 3,
+    diameter: 3 * 0.0254,
     sloped: true,
   },
   {
@@ -39,7 +39,7 @@ export const PIPE_PRESETS: readonly PipePreset[] = [
     label: 'Vent · PVC · level',
     system: 'vent',
     pipeMaterial: 'pvc',
-    diameter: 2,
+    diameter: 2 * 0.0254,
     sloped: false,
   },
 ]

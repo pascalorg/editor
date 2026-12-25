@@ -27,7 +27,8 @@ beforeEach(() => {
   const overrides = useLiveNodeOverrides.getState()
   registerNode({
     kind: 'wall',
-    schemaVersion: 1,
+    elementBase: true,
+    schemaVersion: 13,
     schema: WallNode,
     category: 'structure',
     defaults: () => WallNode.parse({ start: [0, 0], end: [4, 0] }),

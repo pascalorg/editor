@@ -1,218 +1,73 @@
 import { findLevelAncestorId, resolveLevelId } from '../../lib/node-ancestry'
-import { wallSupportForNodes } from '../../lib/opening-floor-datum'
-import { roofFaceOf, roofFaceShapes } from '../../registry/roofs'
+import { roofFaceOf } from '../../registry/roofs'
 import { queryNodes } from '../../runtime/node-queries'
-import type {
-  AnyNode,
-  AnyNodeId,
-  LevelNode,
-  RoofNode,
-  RoofSegmentNode,
-  WallNode,
-} from '../../schema'
-import { isRailingWall } from '../../schema/nodes/railing-wall'
-import { coveredStoreyId, servesAsRoofLevel } from '../../services/roof-level'
-import {
-  findLevelAboveId,
-  findLevelBelowId,
-  getLevelElevations,
-  getWallTop,
-} from '../../services/storey'
-import { wallOverlapsSlabFootprint } from '../slab/slab-support'
-import { getWallArcData } from '../wall/wall-curve'
-import { resolveRoomRoofFootprintOnLevel } from './roof-footprint'
-
-export function resolveRoofWallTopElevation(
-  targetLevelId: LevelNode['id'],
-  wall: WallNode,
-  nodes: Readonly<Record<string, AnyNode>>,
-  elevations = getLevelElevations(nodes),
-): number {
-  const sourceLevelId = resolveLevelId(wall, nodes)
-  const sourceLevelY = elevations.get(sourceLevelId)?.baseY ?? 0
-  const targetLevelY = elevations.get(targetLevelId)?.baseY ?? 0
-  const support = wallSupportForNodes(wall, nodes)
-  const top = Math.max(
-    getWallTop(wall, sourceLevelId, nodes, support.elevation, 0),
-    getWallTop(wall, sourceLevelId, nodes, support.elevation, 1),
-  )
-  return sourceLevelY + top - targetLevelY
-}
+import type { AnyNode, AnyNodeId, RoofNode } from '../../schema'
+import { isNativeRoof, isNativeSlab, isNativeWall } from '../../schema/element-base-kinds'
+import { coveredStoreyId, servesAsRoofLevel, storeyCarryingRoof } from '../../services/roof-level'
+import { findLevelBelowId, getLevelElevations, isStackInput } from '../../services/storey'
+import { roofPlateOf } from './roof-plate'
 
 /**
- * The walls among `wallIds` a roof stands on: those under its segments' footprints and its faces'
- * outlines (`capabilities.roofs`), closed room or not (a room missing a wall, an L-shaped room whose
- * centre falls outside, or a redrawn enclosure all still hold the roof up); a cone's, its round
- * wall. Null for a roof with neither segments nor faces yet.
+ * The height (m) a roof that follows walls takes over the floor of the level holding it, from the
+ * walls of the storey it covers (`coveredStoreyId`); its own where none carries it. `on`: the storey
+ * it covered before an edit, after which its height, left behind, no longer tells.
  */
-function wallsUnderRoof(
-  roof: RoofNode,
-  nodes: Readonly<Record<string, AnyNode>>,
-  wallIds: readonly string[],
-): string[] | null {
-  const segments = roof.children
-    .map((id) => nodes[id])
-    .filter((node): node is RoofSegmentNode => node?.type === 'roof-segment')
-  const faces = roofFaceShapes(roof, nodes).map((face) => face.outline)
-  if (segments.length === 0 && faces.length === 0) return null
-  const cos = Math.cos(roof.rotation)
-  const sin = Math.sin(roof.rotation)
-  const toLevel = (x: number, z: number): [number, number] => [
-    roof.position[0] + x * cos + z * sin,
-    roof.position[2] - x * sin + z * cos,
-  ]
-  const conicalSegments = segments.filter((segment) => segment.roofType === 'conical')
-  if (conicalSegments.length)
-    return wallIds.filter((id) => {
-      const wall = nodes[id]
-      if (wall?.type !== 'wall') return false
-      const arc = getWallArcData(wall)
-      if (!arc) return false
-      return conicalSegments.some((segment) => {
-        const [centerX, centerZ] = toLevel(segment.position[0], segment.position[2])
-        return (
-          Math.hypot(arc.center.x - centerX, arc.center.y - centerZ) <= 1e-4 &&
-          Math.abs(arc.radius - segment.width / 2) <= 1e-4
-        )
-      })
-    })
-  // The band test is curve- and thickness-aware and boundary-inclusive, so perimeter walls on the
-  // footprint edge count.
-  const footprints = segments.map((segment) => {
-    const c = Math.cos(segment.rotation)
-    const s = Math.sin(segment.rotation)
-    const halfW = segment.width / 2
-    const halfD = segment.depth / 2
-    const corners: Array<[number, number]> = [
-      [-halfW, -halfD],
-      [halfW, -halfD],
-      [halfW, halfD],
-      [-halfW, halfD],
-    ]
-    return corners.map(([x, z]) =>
-      toLevel(segment.position[0] + x * c + z * s, segment.position[2] - x * s + z * c),
-    )
-  })
-  footprints.push(...faces)
-  return wallIds.filter((id) => {
-    const wall = nodes[id]
-    return (
-      wall?.type === 'wall' &&
-      footprints.some((polygon) => wallOverlapsSlabFootprint(wall, polygon))
-    )
-  })
-}
-
-/**
- * The tallest of these walls' tops, from `targetLevelId`'s floor; undefined for none. A railing is a
- * guard round a deck or a porch, not a wall: no roof stands on its top.
- */
-function highestWallTop(
-  targetLevelId: string,
-  wallIds: readonly string[],
-  nodes: Readonly<Record<string, AnyNode>>,
-  elevations: ReturnType<typeof getLevelElevations>,
-): number | undefined {
-  let highest: number | undefined
-  for (const id of wallIds) {
-    const wall = nodes[id]
-    if (wall?.type !== 'wall' || isRailingWall(wall)) continue
-    const top = resolveRoofWallTopElevation(
-      targetLevelId as LevelNode['id'],
-      wall,
-      nodes,
-      elevations,
-    )
-    highest = highest === undefined ? top : Math.max(highest, top)
-  }
-  return highest
-}
-
 export function resolveRoofElevation(
   roof: RoofNode,
   nodes: Readonly<Record<string, AnyNode>>,
+  on?: string | null,
 ): number {
   if (roof.support?.kind !== 'walls') return roof.position[1]
   const levelId = resolveLevelId(roof, nodes)
-  if (nodes[levelId]?.type !== 'level') return roof.position[1]
-  const elevations = getLevelElevations(nodes)
-  // A roof usually sits on the storey above its walls, but the top floor (or a
-  // roof armed from the walls' own level) keeps roof and walls on one level.
-  const belowId = findLevelBelowId(levelId, elevations)
-  // A lower wing's roof on the storey above stands on the walls below only: that storey's own
-  // walls along the wing's edge would lift it to their tops.
-  const level = nodes[levelId] as LevelNode
-  const supportLevelIds =
-    belowId && !servesAsRoofLevel(nodes, level) && coveredStoreyId(nodes, roof) === belowId
-      ? [belowId]
-      : [levelId, belowId]
-  const candidateWallIds = supportLevelIds
-    .map((id) => (id ? nodes[id] : undefined))
-    .filter((node): node is LevelNode => node?.type === 'level')
-    .flatMap((level) => level.children)
-  const wallIds =
-    wallsUnderRoof(roof, nodes, candidateWallIds) ??
-    supportLevelIds
-      .map((id) =>
-        id
-          ? resolveRoomRoofFootprintOnLevel(id as LevelNode['id'], nodes, [
-              roof.position[0],
-              roof.position[2],
-            ])
-          : null,
-      )
-      .find((target) => target !== null)?.wallIds ??
-    []
-  return highestWallTop(levelId, wallIds, nodes, elevations) ?? roof.position[1]
-}
-
-/**
- * The tallest top of `levelId`'s walls a roof stands on, from the floor of the level holding the
- * roof (m); null when it stands on none of them, or has neither segments nor faces to stand with.
- */
-export function roofWallTop(
-  roof: RoofNode,
-  nodes: Readonly<Record<string, AnyNode>>,
-  levelId: string,
-): number | null {
   const level = nodes[levelId]
-  if (level?.type !== 'level') return null
-  const wallIds = wallsUnderRoof(roof, nodes, level.children)
-  if (!wallIds) return null
-  return (
-    highestWallTop(resolveLevelId(roof, nodes), wallIds, nodes, getLevelElevations(nodes)) ?? null
-  )
+  if (level?.type !== 'level') return roof.position[1]
+  const belowId = storeyCarryingRoof(nodes, level)
+  const below = belowId ? [belowId] : []
+  // A roof level's own walls, where it has some, carry the roof too. Between two storeys it stands
+  // on one of them: a lower wing's roof on the storey above would otherwise be lifted onto that
+  // storey's own walls along its edge.
+  const levelIds = servesAsRoofLevel(nodes, level)
+    ? [levelId, ...below]
+    : (on ?? coveredStoreyId(nodes, roof)) === levelId
+      ? [levelId]
+      : below
+  return roofPlateOf(roof, nodes, levelIds) ?? roof.position[1]
 }
 
 const ROOF_ELEVATION_EPSILON = 1e-4
 
 /**
- * Nodes whose change can move a wall-supported roof: the roof, what it is made of (its segments and
- * its faces, `capabilities.roofs`, whose footprints find its walls) and what it stands on. The one
- * test the live sync and `reconcileDocument` both go by.
+ * Nodes whose change can move a wall-supported roof: what moves a storey (`isStackInput`: the walls
+ * and floors it stands on, and the rooms and ceilings a raised floor lifts, are among them), and the
+ * roof's own parts, its segments and its faces (`capabilities.roofs`), whose footprints find its walls.
  */
-export function isRoofElevationInput(node: AnyNode | undefined): boolean {
-  return (
-    node?.type === 'roof' ||
-    node?.type === 'roof-segment' ||
-    roofFaceOf(node) !== undefined ||
-    node?.type === 'wall' ||
-    node?.type === 'slab' ||
-    node?.type === 'level' ||
-    node?.type === 'building' ||
-    node?.type === 'site'
-  )
-}
+export const isRoofElevationInput = (node: AnyNode | undefined): boolean =>
+  isStackInput(node) || roofFaceOf(node) !== undefined
 
-/** Wall-supported roofs whose stored Y no longer sits on their walls, and where it should. */
+/**
+ * Wall-supported roofs whose stored Y no longer sits on their walls, and where it should. An edit
+ * passes the scene it started from: a roof it did not itself lift stays on the storey it stood on
+ * there, wherever the edit takes that storey's walls.
+ */
 export function planRoofElevationUpdates(
   nodes: Readonly<Record<string, AnyNode>>,
   only?: ReadonlySet<string> | null,
+  before?: Readonly<Record<string, AnyNode>>,
 ): Array<{ id: AnyNodeId; data: Partial<AnyNode> }> {
   const updates: Array<{ id: AnyNodeId; data: Partial<AnyNode> }> = []
   for (const node of queryNodes<RoofNode>(nodes, { type: 'roof' })) {
     if (node.support?.kind !== 'walls' || (only && !only.has(node.id))) continue
-    const elevation = resolveRoofElevation(node, nodes)
+    const was = before?.[node.id]
+    const stayed =
+      isNativeRoof(was) &&
+      was.support?.kind === 'walls' &&
+      was.parentId === node.parentId &&
+      was.position[1] === node.position[1]
+    const elevation = resolveRoofElevation(
+      node,
+      nodes,
+      stayed ? coveredStoreyId(before!, was) : undefined,
+    )
     if (Math.abs(node.position[1] - elevation) <= ROOF_ELEVATION_EPSILON) continue
     updates.push({
       id: node.id,
@@ -224,11 +79,10 @@ export function planRoofElevationUpdates(
 
 /**
  * The roofs an edit can move, from the nodes it changed. A roof rests on the walls of its own level
- * or the level below, so: a changed roof (or segment, or face); for a changed wall, the roofs on
- * its level and the level above; for a changed slab, the levels whose walls it touches (its own,
- * which it carries, and the one below, whose plane-bound tops it caps) and every level above it in
- * its building (a base plate lifts them). Null, for every roof, when a level, building or site
- * changed.
+ * or of the storey below it (`storeyCarryingRoof`), so: a changed roof (or segment, or face); the roofs
+ * over a changed wall's or slab's level and the level below it (a slab carries its own level's walls
+ * and caps those below); and those on or over a level the edit lifted. Null, for every roof, when a
+ * level, building or site changed.
  */
 export function roofsAffectedBy(
   before: Readonly<Record<string, AnyNode>>,
@@ -237,40 +91,48 @@ export function roofsAffectedBy(
 ): Set<string> | null {
   const roofs = new Set<string>()
   const levels = new Set<string>()
+  let lifts = false
   for (const id of changedIds)
     for (const nodes of [before, after] as const) {
       const node = nodes[id]
       if (!node) continue
       if (node.type === 'level' || node.type === 'building' || node.type === 'site') return null
-      if (node.type === 'roof') roofs.add(id)
+      if (isNativeRoof(node)) roofs.add(id)
       else if (
         node.parentId &&
         (node.type === 'roof-segment' ||
           (roofFaceOf(node) && nodes[node.parentId]?.type === 'roof'))
       )
         roofs.add(node.parentId)
-      else if (node.type === 'wall' || node.type === 'slab') {
+      else if (isRoofElevationInput(node)) {
+        lifts = true
+        if (!isNativeWall(node) && !isNativeSlab(node)) continue
         const levelId = findLevelAncestorId(id as AnyNodeId, nodes as Record<string, AnyNode>)
         if (!levelId) return null
-        const elevations = getLevelElevations(nodes as Record<string, AnyNode>)
+        const below = findLevelBelowId(
+          levelId,
+          getLevelElevations(nodes as Record<string, AnyNode>),
+        )
         levels.add(levelId)
-        if (node.type === 'wall') {
-          const above = findLevelAboveId(levelId, elevations)
-          if (above) levels.add(above)
-          continue
-        }
-        const below = findLevelBelowId(levelId, elevations)
         if (below) levels.add(below)
-        const own = elevations.get(levelId)
-        for (const [otherId, other] of elevations)
-          if (own && other.buildingId === own.buildingId && other.ordinal > own.ordinal)
-            levels.add(otherId)
       }
     }
+  if (lifts) {
+    const was = getLevelElevations(before as Record<string, AnyNode>)
+    const now = getLevelElevations(after as Record<string, AnyNode>)
+    for (const [levelId, { baseY, height }] of now) {
+      const old = was.get(levelId)
+      if (old && old.baseY === baseY && old.height === height) continue
+      levels.add(levelId)
+    }
+  }
   if (levels.size)
     for (const roof of queryNodes<RoofNode>(after as Record<string, AnyNode>, { type: 'roof' })) {
       const levelId = findLevelAncestorId(roof.id, after as Record<string, AnyNode>)
-      if (levelId && levels.has(levelId)) roofs.add(roof.id)
+      const level = levelId ? after[levelId] : undefined
+      if (level?.type !== 'level') continue
+      const below = levels.has(level.id) ? null : storeyCarryingRoof(after, level)
+      if (levels.has(level.id) || (below && levels.has(below))) roofs.add(roof.id)
     }
   return roofs
 }

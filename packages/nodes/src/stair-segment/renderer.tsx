@@ -9,6 +9,7 @@ import {
   useRegistry,
   useScene,
 } from '@pascal-app/core'
+import { isNativeStair } from '@pascal-app/core/schema'
 import { useNodeEvents, useViewer } from '@pascal-app/viewer'
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import type * as THREE from 'three'
@@ -29,7 +30,7 @@ export const StairSegmentRenderer = ({ node }: { node: StairSegmentNode }) => {
   const textures = useViewer((s) => s.textures)
   const colorPreset = useViewer((s) => s.colorPreset)
   const parent = useNode(node.parentId) as StairNode | undefined
-  const parentNode = parent?.type === 'stair' ? parent : undefined
+  const parentNode = isNativeStair(parent) ? parent : undefined
 
   const sceneMaterials = useScene((state) => state.materials)
   const material = useMemo(

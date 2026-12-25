@@ -7,21 +7,6 @@ import {
 } from '@pascal-app/core'
 import * as THREE from 'three'
 
-/**
- * Grid-snap step (metres) applied to the world cursor position while a
- * dormer placement / move ghost is in flight. Shared by both tools so
- * the audible snap and the committed position step stay in lockstep.
- */
-export const DORMER_PLACEMENT_SNAP_M = 0.05
-
-/**
- * Rotation step (radians) used by the keyboard rotate shortcuts (R /
- * Shift+R) while a dormer placement / move ghost is in flight. 15° —
- * lets the user reach the 90° cardinals in six taps and the 45°
- * diagonals in three.
- */
-export const DORMER_PLACEMENT_ROTATION_STEP = (15 * Math.PI) / 180
-
 export function getDormerBodyYaw(node: Pick<DormerNode, 'roofType' | 'shedHighSide'>): number {
   if (node.roofType !== 'shed') return Math.PI / 2
   return node.shedHighSide === 'front' ? Math.PI : 0

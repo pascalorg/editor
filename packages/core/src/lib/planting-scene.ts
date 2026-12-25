@@ -1,5 +1,6 @@
-import { queryNodes } from '../runtime/node-queries'
+import { queryNodes, queryWalls } from '../runtime/node-queries'
 import type { AnyNode, AnyNodeId, PlantingNode } from '../schema'
+import { hasNativeTrait, isNativeSlab } from '../schema/element-base-kinds'
 import { footprintOutline, levelFootprintLoops } from './building-footprint'
 import { groundLevelOf } from './ground-level'
 import {
@@ -35,7 +36,7 @@ function obstaclesOf(node: Bed, nodes: Nodes): Obstacle[] {
       .sort((a, b) => a.level - b.level || a.id.localeCompare(b.id))
     const ground = groundLevelOf(nodes as Record<AnyNodeId, AnyNode>, building.id)?.level
     if (ground) {
-      const walls = queryNodes(nodes, { type: 'wall', parentId: ground.id })
+      const walls = queryWalls(nodes, ground.id)
       const loops = levelFootprintLoops(
         nodes,
         {
@@ -44,13 +45,15 @@ function obstaclesOf(node: Bed, nodes: Nodes): Obstacle[] {
         },
         building,
       )
-      const courtyards = queryNodes(nodes, { type: 'slab', parentId: ground.id }).flatMap((slab) =>
-        slab.type === 'slab' && slab.polygon.length >= 3 && !slab.recessed && !isSiteFlatwork(slab)
-          ? resolveGroundSlab(slab, nodes).holes.map((hole) =>
-              hole.map(([x, z]) => levelLocalToWorldXZ(building, x, z)),
-            )
-          : [],
-      )
+      const courtyards = queryNodes(nodes, { type: 'slab', parentId: ground.id })
+        .filter((node) => hasNativeTrait(node, 'polygon'))
+        .flatMap((slab) =>
+          slab.polygon.length >= 3 && !slab.recessed && !isSiteFlatwork(slab)
+            ? resolveGroundSlab(slab, nodes).holes.map((hole) =>
+                hole.map(([x, z]) => levelLocalToWorldXZ(building, x, z)),
+              )
+            : [],
+        )
       // Every shell keeps its enclosed interior, whether or not another shell has a floor.
       // Stored and hosted-cutter floor openings preserve courtyards; wall bands remain obstacles.
       for (const ring of footprintOutline(loops)) {
@@ -61,8 +64,10 @@ function obstaclesOf(node: Bed, nodes: Nodes): Obstacle[] {
       }
     }
     for (const level of levels) {
-      for (const slab of queryNodes(nodes, { type: 'slab', parentId: level.id })) {
-        if (slab.type !== 'slab' || slab.polygon.length < 3) continue
+      for (const slab of queryNodes(nodes, { type: 'slab', parentId: level.id }).filter(
+        isNativeSlab,
+      )) {
+        if (!hasNativeTrait(slab, 'polygon') || slab.polygon.length < 3) continue
         // add_site_surface persists paths as slabs with flatwork='walk'; lawns stay plantable.
         const paving = ['walk', 'path', 'driveway', 'patio'].includes(
           String(slab.metadata?.flatwork),
@@ -79,8 +84,14 @@ function obstaclesOf(node: Bed, nodes: Nodes): Obstacle[] {
     }
   }
   // A directly Site-owned paving slab already uses Site coordinates.
-  for (const slab of queryNodes(nodes, { type: 'slab', parentId: node.parentId })) {
-    if (slab.type === 'slab' && slab.polygon.length >= 3 && slab.metadata?.flatwork !== 'lawn') {
+  for (const slab of queryNodes(nodes, { type: 'slab', parentId: node.parentId }).filter(
+    isNativeSlab,
+  )) {
+    if (
+      hasNativeTrait(slab, 'polygon') &&
+      slab.polygon.length >= 3 &&
+      slab.metadata?.flatwork !== 'lawn'
+    ) {
       const surface = resolveGroundSlab(slab, nodes)
       obstacles.push({ outer: surface.polygon, holes: surface.holes })
     }

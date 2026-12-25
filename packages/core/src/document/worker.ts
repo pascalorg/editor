@@ -21,7 +21,7 @@ export type DocumentWorkerMessage<I> =
       rows: NonNullable<import('../schema/nodes/element').ElementNode['placements']>['rows']
     }
   | { kind: 'ready'; revision: Revision }
-  | { kind: 'patch'; base: Revision; revision: Revision; patch: DocumentPatch }
+  | { kind: 'patch'; load?: boolean; base: Revision; revision: Revision; patch: DocumentPatch }
   | { kind: 'job'; id: number; revision: Revision; input: I }
 export type DocumentWorkerResult<O> = {
   id: number
@@ -105,7 +105,10 @@ export function createDocumentWorkerHandler<I, O>(
         case 'patch':
           if (failure) throw new Error(failure)
           if (!revision || !sameRevision(revision, message.base)) throw new StaleWorkerResultError()
-          document.apply(message.patch, document.revision(), { origin: 'host', history: 'ignore' })
+          document.apply(message.patch, document.revision(), {
+            origin: message.load ? 'load' : 'host',
+            history: 'ignore',
+          })
           revision = message.revision
           break
         case 'job': {
@@ -225,7 +228,7 @@ export class DocumentWorkerPool<I, O> {
   ) {
     this.stop = document.subscribe((commit) => {
       if (this.failure || this.disposed) return
-      if (commit.kind === 'load') void this.seed()
+      if (commit.kind === 'load' && commit.base.epoch !== commit.revision.epoch) void this.seed()
       else if (!this.seeded) this.commits.push(commit)
       else {
         try {
@@ -322,6 +325,7 @@ export class DocumentWorkerPool<I, O> {
   private patch(commit: DocumentCommit): void {
     this.broadcast({
       kind: 'patch',
+      load: commit.kind === 'load',
       base: commit.base,
       revision: commit.revision,
       patch: commit.patch,

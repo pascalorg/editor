@@ -1,5 +1,10 @@
-import clipping from 'polygon-clipping'
 import { isDevelopmentBuild } from './build-mode'
+import {
+  OverlayLimitError,
+  type OverlayOperand,
+  type OverlayOperation,
+  overlay,
+} from './polygon-overlay'
 
 export type Ring = [number, number][]
 export type Polygon = { outer: Ring; holes: Ring[] }
@@ -31,20 +36,26 @@ function dedupeRing(points: Ring): Ring {
   return points.filter((p, i) => comparePoints(p, points[(i + 1) % points.length]!) !== 0)
 }
 
+/** Closer than this two corners are one: far under the grid, over what sums round off. */
+const SAME = 1e-9
+
 function cleanRing(points: Ring, ccw: boolean): Ring {
-  let ring = dedupeRing(points)
+  let ring = points
   let changed = true
   while (changed && ring.length >= 3) {
-    changed = false
-    ring = ring.filter((b, i) => {
-      const a = ring[(i + ring.length - 1) % ring.length]!
-      const c = ring[(i + 1) % ring.length]!
+    // One after the other, each beside those that stay: judged all at once, the two points of a
+    // corner drawn twice would each go on account of the other, and the corner with them.
+    const kept: Ring = []
+    ring.forEach((b, i) => {
+      const a = kept.at(-1) ?? ring.at(-1)!
+      const c = i + 1 < ring.length ? ring[i + 1]! : (kept[0] ?? ring[0]!)
+      if (Math.abs(b[0] - c[0]) < SAME && Math.abs(b[1] - c[1]) < SAME) return
       const cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])
       const between = (b[0] - a[0]) * (b[0] - c[0]) + (b[1] - a[1]) * (b[1] - c[1]) < 0
-      if (Math.abs(cross) > 1e-12 || !between) return true
-      changed = true
-      return false
+      if (Math.abs(cross) > 1e-12 || !between) kept.push(b)
     })
+    changed = kept.length < ring.length
+    ring = kept
   }
   if (ring.length < 3) return []
   if (signedArea(ring) > 0 !== ccw) ring.reverse()
@@ -69,7 +80,7 @@ function polygons(input: PolygonInput): MultiPolygon {
   return Array.isArray(input[0]) ? [{ outer: input as Ring, holes: [] }] : (input as MultiPolygon)
 }
 
-function quantised(input: PolygonInput): clipping.MultiPolygon {
+function quantised(input: PolygonInput): Ring[][] {
   return polygons(input).flatMap(({ outer, holes }) => {
     const rings = [outer, ...holes].map((ring) =>
       dedupeRing(
@@ -89,7 +100,7 @@ function quantised(input: PolygonInput): clipping.MultiPolygon {
   })
 }
 
-function normalise(result: clipping.MultiPolygon): MultiPolygon {
+function normalise(result: Ring[][]): MultiPolygon {
   return result
     .flatMap(([shell, ...voids]) => {
       const outer = cleanRing(shell!, true)
@@ -105,42 +116,43 @@ function normalise(result: clipping.MultiPolygon): MultiPolygon {
 
 const warnedCallSites = new Set<string>()
 
+function report(operation: OverlayOperation, error: unknown) {
+  const caller = new Error('Polygon clipping caller').stack
+    ?.split('\n')
+    .slice(1)
+    .find(
+      (line) => !(line.includes('/polygon-boolean.ts:') || line.includes('/polygon-boolean.js:')),
+    )
+  const site = `${operation}:${caller ?? 'unknown'}`
+  if (warnedCallSites.has(site)) return
+  warnedCallSites.add(site)
+  console.warn(
+    `[polygon-boolean] ${operation} failed at ${caller?.trim() ?? 'unknown caller'}`,
+    error,
+  )
+}
+
 function clip(
-  operation: 'union' | 'difference' | 'intersection',
+  operation: OverlayOperation,
   inputs: readonly PolygonInput[],
-  run: (inputs: clipping.MultiPolygon[]) => clipping.MultiPolygon,
   throwOnError = false,
 ): MultiPolygon {
+  let operands: OverlayOperand[] = []
   try {
-    return normalise(run(inputs.map(quantised)))
+    operands = inputs.map(quantised)
+    return normalise(overlay(operation, operands, SCALE) as Ring[][])
   } catch (error) {
     if (throwOnError) throw error
-    if (isDevelopmentBuild()) {
-      const caller = new Error('Polygon clipping caller').stack
-        ?.split('\n')
-        .slice(1)
-        .find(
-          (line) =>
-            !(line.includes('/polygon-boolean.ts:') || line.includes('/polygon-boolean.js:')),
-        )
-      const site = `${operation}:${caller ?? 'unknown'}`
-      if (!warnedCallSites.has(site)) {
-        warnedCallSites.add(site)
-        console.warn(
-          `[polygon-boolean] ${operation} failed at ${caller?.trim() ?? 'unknown caller'}`,
-          error,
-        )
-      }
-    }
-    return []
+    const gaveUp = error instanceof OverlayLimitError
+    if (gaveUp || isDevelopmentBuild()) report(operation, error)
+    // Nothing of a floor goes without a word: what was there stays as it was.
+    if (!gaveUp || operation === 'intersection') return []
+    return normalise((operation === 'union' ? operands.flat() : operands[0]!) as Ring[][])
   }
 }
 
 export function union(inputs: readonly PolygonInput[]): MultiPolygon {
-  return clip('union', inputs, (polygons) => {
-    const valid = polygons.filter((multi) => multi.length)
-    return valid.length ? clipping.union(valid[0]!, ...valid.slice(1)) : []
-  })
+  return clip('union', inputs)
 }
 
 export function difference(
@@ -148,15 +160,7 @@ export function difference(
   b: PolygonInput,
   options: { throwOnError?: boolean } = {},
 ): MultiPolygon {
-  return clip(
-    'difference',
-    [a, b],
-    ([left, right]) => {
-      if (!left!.length) return []
-      return right!.length ? clipping.difference(left!, right!) : clipping.union(left!)
-    },
-    options.throwOnError,
-  )
+  return clip('difference', [a, b], options.throwOnError)
 }
 
 export function intersection(a: PolygonInput, b: PolygonInput): MultiPolygon {
@@ -183,9 +187,15 @@ export function intersection(a: PolygonInput, b: PolygonInput): MultiPolygon {
     bb[3] + 1 / SCALE < ab[1]
   )
     return []
-  return clip('intersection', [a, b], ([left, right]) =>
-    left!.length && right!.length ? clipping.intersection(left!, right!) : [],
-  )
+  return clip('intersection', [a, b])
+}
+
+/** What of a shape lies in another and what does not. */
+export function parted(
+  shape: Polygon,
+  by: PolygonInput,
+): { inside: MultiPolygon; outside: MultiPolygon } {
+  return { inside: intersection(shape, by), outside: difference(shape, by) }
 }
 
 export function area(multi: MultiPolygon): number {

@@ -1,4 +1,4 @@
-import { type AnyNode, pointInPolygon2D, type ZoneNode } from '@pascal-app/core'
+import { type AnyNode, isNativeSlab, pointInPolygon2D, type ZoneNode } from '@pascal-app/core'
 import type { LocalSurfaceHit } from './surface-query'
 
 function polygonArea(polygon: ReadonlyArray<readonly [number, number]>) {
@@ -17,7 +17,7 @@ export function resolveSmartMeasurementSurfaceHit(
   levelId: string,
 ): LocalSurfaceHit {
   const target = hit.targetNodeId ? nodes[hit.targetNodeId] : undefined
-  if (target?.type !== 'slab' || Math.abs(hit.normal[1]) < 0.75) return hit
+  if (!isNativeSlab(target) || Math.abs(hit.normal[1]) < 0.75) return hit
 
   const zone = Object.values(nodes)
     .filter(

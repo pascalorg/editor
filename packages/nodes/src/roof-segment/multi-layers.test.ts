@@ -10,8 +10,9 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { getNodePanelModel, type MultiPanelControl } from '@pascal-app/editor'
+import { keptName, namedLayer } from '../shared/build-up-fields'
 import { roofSegmentDefinition } from './definition'
-import { keptName, namedLayer, roofBuildUpOfDeck, roofBuildUpPresetValue } from './panel-model'
+import { roofBuildUpOfDeck, roofBuildUpPresetValue } from './panel-model'
 
 globalThis.requestAnimationFrame ??= () => 0
 globalThis.cancelAnimationFrame ??= () => {}

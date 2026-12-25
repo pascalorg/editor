@@ -22,7 +22,6 @@ export function compiledLevelSlices(
   nodes: Record<string, AnyNode>,
   state: SlicePresentation,
 ): LevelSlice[] {
-  if (!isElementNode(node)) return []
   const member = verticalLevelIndexes(nodes).members.get(node.id)
   if (!member?.crossed.length) return []
   const levels = [member.baseLevel, ...member.crossed]
@@ -45,9 +44,11 @@ export function compiledLevelSlices(
       return visible && !shadowOnly
     })
   if (assembled) return []
-  const base = levelPlaneWorldY(nodes, member.baseLevel)!
-  const bottom = base + node.position[1],
-    top = base + node.top!.value!
+  const building = member.buildingId ? nodes[member.buildingId] : undefined
+  const origin = building?.type === 'building' ? building.position[1] : 0
+  // The extreme bands own the entire skirt and the miter beyond a sloped end.
+  const bottom = node.type === 'wall' ? -Number.MAX_VALUE : origin + member.baseY,
+    top = node.type === 'wall' ? Number.MAX_VALUE : origin + member.topY
   return levels.map((levelId, index) => ({
     levelId,
     band: [

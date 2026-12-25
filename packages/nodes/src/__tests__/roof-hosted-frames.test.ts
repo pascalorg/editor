@@ -5,6 +5,7 @@ import {
   BoxVentNode,
   CupolaNode,
   DownspoutNode,
+  downspoutLink,
   EyebrowVentNode,
   GutterNode,
   nodeRegistry,
@@ -12,6 +13,7 @@ import {
   RoofNode,
   RoofSegmentNode,
   registerNode,
+  resolveGutterOutletById,
   SkylightNode,
   SolarPanelNode,
   TurbineVentNode,
@@ -19,22 +21,18 @@ import {
 } from '@pascal-app/core'
 import { getRoofOuterSurfaceFrameAtPoint } from '@pascal-app/viewer/geometry'
 import { Matrix4, Quaternion, Vector3 } from 'three'
-import { boxVentDefinition } from '../box-vent/definition'
 import { cupolaDefinition } from '../cupola/definition'
 import { downspoutDefinition } from '../downspout/definition'
 import { downspoutSegmentLocalPose } from '../downspout/plain-geometry'
-import { eyebrowVentDefinition } from '../eyebrow-vent/definition'
 import { gutterDefinition } from '../gutter/definition'
-import { resolveGutterOutletById } from '../gutter/outlet-lookup'
 import { gutterSegmentLocalPose } from '../gutter/plain-geometry'
-import { ridgeVentDefinition } from '../ridge-vent/definition'
 import { ridgeVentSegmentLocalPose } from '../ridge-vent/plain-geometry'
+import { roofVentDefinition } from '../roof-vent'
 import { slopeSeatedSegmentLocalPose } from '../shared/roof-accessory-plain'
 import { surfaceQuatFromNormal } from '../shared/roof-surface'
 import { skylightDefinition } from '../skylight/definition'
 import { solarPanelDefinition } from '../solar-panel/definition'
 import { solarPanelSegmentLocalPose } from '../solar-panel/plain-geometry'
-import { turbineVentDefinition } from '../turbine-vent/definition'
 
 // Each roof-hosted kind's document frame against what its renderer mounts:
 // <group position={segment.position} rotation-y={segment.rotation}>
@@ -46,11 +44,8 @@ let restore = () => {}
 beforeEach(() => {
   restore = nodeRegistry._snapshot()
   for (const definition of [
-    boxVentDefinition,
-    eyebrowVentDefinition,
-    turbineVentDefinition,
+    roofVentDefinition,
     cupolaDefinition,
-    ridgeVentDefinition,
     solarPanelDefinition,
     skylightDefinition,
     gutterDefinition,
@@ -134,7 +129,7 @@ test('gutter on the eave, and its downspout at the gutter outlet', () => {
     outlets: [{ id: 'outlet_a', offset: 0.5, diameter: 0.07 }],
   })
   expectPose(gutter, [], gutterSegmentLocalPose(gutter, segment).matrix)
-  const downspout = DownspoutNode.parse({ ...on, gutterId: gutter.id, outletId: 'outlet_a' })
+  const downspout = DownspoutNode.parse({ ...on, links: [downspoutLink(gutter.id, 'outlet_a')] })
   const outlet = resolveGutterOutletById(gutter, 'outlet_a')!
   expect(outlet).not.toBeNull()
   expectPose(downspout, [gutter], downspoutSegmentLocalPose(gutter, segment, outlet).matrix)

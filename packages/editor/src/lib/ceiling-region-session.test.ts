@@ -10,6 +10,7 @@ import {
   ZoneNode,
 } from '@pascal-app/core'
 import useEditor from '../store/use-editor'
+import { declareRoomKinds } from './__fixtures__/declared-room-kinds'
 import {
   describeCeilingRegionRoom,
   floorRegionRoomGone,
@@ -21,6 +22,8 @@ import {
 } from './floor-region-session'
 import type { FloorRegionPoint } from './floor-region-snap'
 import { paintRegionHoverHint, usePaintRegionMode } from './paint-region-mode'
+
+declareRoomKinds()
 
 // Rectangle and Polygon on a ceiling: the floor's outline gesture, drawn on the
 // ceiling's underside, committing one region to the room (an automatic

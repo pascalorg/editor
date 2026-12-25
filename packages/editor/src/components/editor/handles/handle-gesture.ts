@@ -8,10 +8,19 @@ import {
   useScene,
   withPortPlacementLinks,
 } from '@pascal-app/core'
+import { commitOrSay } from '../../../lib/commit-or-say'
+import { rebasePatch } from '../../../lib/gesture-changes'
 import { nodePatchesPreview } from '../../../lib/node-patch-preview'
+import { outlineIn, outlineRefusal, sameOutline, withOutline } from '../../../lib/outline-refusal'
+import { pointOnLevel } from '../../../lib/point-on-level'
 import { type RunningGesture, runGesture } from '../../../lib/run-gesture'
+import { sayChanged } from '../../../lib/say-changed'
+import { sfxEmitter } from '../../../lib/sfx-bus'
+import { writeSurfaceEdit } from '../../../lib/surface-edit'
 import { clearSurfacePlanSnapFeedback } from '../../../lib/surface-plan-snap'
+import { clearHandleReadout, useHandleReadout } from '../../../store/use-handle-readout'
 import usePlacementPreview from '../../../store/use-placement-preview'
+import type { DraggedOutline, ShownPlan } from './descriptor-drag'
 
 export type HandleGestureSession<I> = {
   /** The patch for one input; null keeps the previous preview. */
@@ -21,6 +30,10 @@ export type HandleGestureSession<I> = {
   overrideId: AnyNodeId
   /** Related nodes' previews for the latest input, published beside the node's own. */
   related?: () => ReadonlyArray<readonly [AnyNodeId, Partial<AnyNode>]>
+  /** The edit the latest input planned, for a node whose drag changes more than itself. */
+  plan?: () => ShownPlan | null
+  /** The closed outline the drag shapes. One that is not taken is shown by the handles alone. */
+  outline?: DraggedOutline
   onCancel?: () => void
 }
 
@@ -36,41 +49,87 @@ export function runHandleGesture<I>(
     onEnd: () => void
     ownsScope?: Parameters<typeof runGesture>[1]['ownsScope']
     stale?: () => boolean
+    /** The view the handle was pressed in: closing it ends the drag. */
+    view?: string
   },
 ): RunningGesture<I> {
+  // The drag's own patch, and what of it changes the node as it stands now.
+  let drawn: Partial<AnyNode> | null = null
   let lastPatch: Partial<AnyNode> | null = null
   let valid = true
   const initial = useScene.document.get(session.overrideId)
-  const connectivity =
-    initial && !session.commit && linkPorts(initial)?.length
-      ? analyzePortConnectivity(initial, useScene.getState().nodes)
-      : null
+  const linked = !!initial && !session.commit && !!linkPorts(initial)?.length
+  let connectivity: ReturnType<typeof analyzePortConnectivity> | null = null
   let connected: { id: AnyNodeId; data: Partial<AnyNode> }[] = []
-  return runGesture<I>(
+  // The scene the last preview was made from: someone else can edit it during the drag.
+  let seen: Readonly<Record<string, AnyNode>> | null = null
+  let latest: { input: I } | null = null
+  const follow = (): boolean => {
+    const node = useScene.document.get(session.overrideId)
+    const { nodes } = useScene.getState()
+    if (drawn) lastPatch = initial && node ? rebasePatch(initial, drawn, node) : drawn
+    // Of a field that holds several outlines only the one in hand is written.
+    const field = session.outline?.field
+    if (field && lastPatch && node !== initial && node)
+      lastPatch = withOutline(node, lastPatch, field)
+    if (linked && node && seen !== nodes) connectivity = analyzePortConnectivity(node, nodes)
+    seen = nodes
+    if (!connectivity || !node || !lastPatch) return true
+    const updates = resolveConnectivityUpdates(connectivity, { ...node, ...lastPatch } as AnyNode)
+    connected = updates ?? []
+    return updates !== null
+  }
+  /** Why the node as it would now be is not one: its outline first, then its kind's own rule. */
+  const refusal = (): string | null => {
+    const node = useScene.document.get(session.overrideId)
+    if (!node) return null
+    const next = { ...node, ...lastPatch } as AnyNode
+    const field = session.outline?.field
+    return (
+      (field && outlineRefusal(outlineIn(next, field), initial && outlineIn(initial, field))) ||
+      nodeRegistry.forNode(node)?.placement?.validate?.(next, useScene.getState().nodes) ||
+      null
+    )
+  }
+  const gesture = runGesture<I>(
     {
       begin: () => {},
       preview: (input) => {
+        latest = { input }
         const patch = session.move(input)
-        if (patch) lastPatch = patch
+        if (patch) drawn = patch
+        const followed = follow()
         const node = useScene.document.get(session.overrideId)
-        const reason = node
-          ? nodeRegistry
-              .get(node.type)
-              ?.placement?.validate?.({ ...node, ...lastPatch }, useScene.getState().nodes)
-          : null
+        const { stop, refused: wasRefused } = useHandleReadout.getState()
+        const reason = refusal()
+        const { outline } = session
+        // No builder sees an outline that is not taken: what stands is drawn, and the outline in
+        // hand by its own handles.
+        if (outline && node && lastPatch && (reason || session.plan?.()?.refused)) {
+          valid = false
+          useHandleReadout.setState({
+            nodeId: options.nodeId,
+            refused: { field: outline.field, patch: lastPatch },
+          })
+          usePlacementPreview.getState().set(null)
+          usePlacementPreview
+            .getState()
+            .setValidity(false, reason ?? stop?.reason, pointOnLevel(node.parentId, outline.at()))
+          return nodePatchesPreview([])
+        }
+        if (wasRefused) useHandleReadout.setState({ refused: null })
         valid = !reason
         usePlacementPreview
           .getState()
           .set(valid || !node ? null : ({ ...node, ...lastPatch } as AnyNode))
-        usePlacementPreview.getState().setValidity(valid, reason)
-        if (connectivity && node && lastPatch) {
-          const updates = resolveConnectivityUpdates(connectivity, {
-            ...node,
-            ...lastPatch,
-          } as AnyNode)
-          valid &&= updates !== null
-          connected = updates ?? []
-        }
+        usePlacementPreview
+          .getState()
+          .setValidity(
+            valid && (!stop || stop.notice),
+            reason ?? stop?.reason,
+            reason ? null : stop?.at,
+          )
+        valid &&= followed && !session.plan?.()?.refused
         const related = (session.related?.() ?? []).map(([id, data]) => ({ id, data }))
         return nodePatchesPreview([
           ...(lastPatch ? [{ id: session.overrideId, data: lastPatch }] : []),
@@ -79,14 +138,33 @@ export function runHandleGesture<I>(
         ])
       },
       commit: (tx) => {
-        if (!lastPatch || !valid) return
-        if (session.commit) session.commit(lastPatch)
+        if (!lastPatch) return
+        // An outline is one value. Reshaped by someone else since the press, however often the hand
+        // has moved after that, theirs stands.
+        const field = session.outline?.field
+        const node = useScene.document.get(session.overrideId)
+        if (
+          field &&
+          initial &&
+          node &&
+          !sameOutline(outlineIn(initial, field), outlineIn(node, field))
+        )
+          return sayChanged()
+        if (!valid) return
+        if (seen !== useScene.getState().nodes) {
+          if (!follow()) return
+          // What someone else made of it meanwhile and this edit together can be no shape.
+          const reason = refusal()
+          if (reason) return sayChanged(reason)
+        }
+        if (session.commit) session.commit(drawn!)
         else {
           const update = [...connected, { id: session.overrideId, data: lastPatch }]
           const changes = connectivity
             ? withPortPlacementLinks(useScene.getState().nodes, { update })
             : { update }
-          for (const entry of changes.update) tx.updateNode(entry.id, entry.data)
+          for (const entry of changes.update)
+            writeSurfaceEdit(entry.id, entry.data, (data) => tx.updateNode(entry.id, data))
         }
       },
       cancel: () => session.onCancel?.(),
@@ -97,10 +175,39 @@ export function runHandleGesture<I>(
       onEnd: () => {
         clearSurfacePlanSnapFeedback()
         usePlacementPreview.getState().clear()
+        clearHandleReadout()
         options.onEnd()
       },
       ownsScope: options.ownsScope,
-      stale: options.stale,
+      stale: () => !!options.stale?.() || (!!initial && !useScene.document.get(session.overrideId)),
+      view: options.view,
     },
   )
+  const { commit } = gesture
+  gesture.commit = () => {
+    const { nodes } = useScene.getState()
+    try {
+      const done = commitOrSay(() => {
+        // The scene was written since the last preview: a release still writes only what was shown.
+        // An edit that comes out otherwise now is not made, and that is said.
+        if (session.plan && latest && gesture.active && seen !== nodes) {
+          const shown = session.plan()?.key
+          gesture.preview(latest.input)
+          if (!gesture.active) return
+          if (session.plan()?.key !== shown) {
+            // What it would now lead to is not said as if it had been done; why it cannot be, is.
+            const { stop } = useHandleReadout.getState()
+            sayChanged(stop?.notice ? undefined : stop?.reason)
+            return
+          }
+        }
+        commit()
+      })
+      if (done && nodes !== useScene.getState().nodes) sfxEmitter.emit('sfx:item-place')
+    } finally {
+      // Whatever came of it, the button is up: nothing stays in hand or on screen.
+      gesture.cancel()
+    }
+  }
+  return gesture
 }

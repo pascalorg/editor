@@ -33,7 +33,7 @@ export function buildWallPreviewGeometry(
   return geometry
 }
 
-const WallPreview = ({ node }: { node: WallNode }) => {
+const WallPreview = ({ node, invalid = false }: { node: WallNode; invalid?: boolean }) => {
   const { curveOffset, end, height, start, thickness } = node
   const geometry = useMemo(
     () => buildWallPreviewGeometry({ curveOffset, end, height, start, thickness }),
@@ -45,7 +45,7 @@ const WallPreview = ({ node }: { node: WallNode }) => {
   return (
     <mesh geometry={geometry} layers={EDITOR_LAYER} raycast={() => undefined} renderOrder={1}>
       <meshBasicMaterial
-        color="#818cf8"
+        color={invalid ? '#ef4444' : '#818cf8'}
         depthTest={false}
         depthWrite={false}
         opacity={0.5}

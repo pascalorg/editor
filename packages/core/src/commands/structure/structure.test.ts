@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test'
-import { reconcileLevelStructure } from '../../lib/structure-kernel'
-import { DoorNode, ItemNode, LevelNode, WallNode } from '../../schema'
+import { DoorNode, ItemNode, WallNode } from '../../schema'
+import { initializeWallLayout } from '../../systems/wall/wall-authoring'
 import { getWallFaceLine } from '../../systems/wall/wall-frame'
+import { apply, enclosed, fixture, mint, polygon } from './__fixtures__/enclosed-room'
 import {
   createZone,
   deleteZone,
@@ -11,57 +12,7 @@ import {
   setZoneEdges,
   setZoneIntent,
 } from './index'
-import {
-  applyToScratch,
-  roomFace,
-  type StructureNodes,
-  type StructurePlan,
-  structureChangeBatch,
-} from './shared'
-
-export function fixture() {
-  const level = LevelNode.parse({ id: 'level_test' })
-  return { [level.id]: level }
-}
-export function mint() {
-  let i = 0
-  return (kind: string) => `${kind}_test${++i}`
-}
-export const polygon: [number, number][] = [
-  [0, 0],
-  [8, 0],
-  [8, 4],
-  [0, 4],
-]
-export function apply(nodes: StructureNodes, plan: StructurePlan) {
-  expect(plan.conflicts).toBeUndefined()
-  const next = applyToScratch(nodes, structureChangeBatch(plan.changes))
-  let i = 0
-  const derived = reconcileLevelStructure({
-    levelId: 'level_test',
-    nodes: next,
-    previousNodes: nodes,
-    mintId: (kind) => {
-      let id: string
-      do {
-        id = `${kind}_derived${++i}`
-      } while (next[id])
-      return id
-    },
-  })
-  return applyToScratch(next, structureChangeBatch(derived.patches))
-}
-export function enclosed() {
-  const initial = fixture()
-  const result = createZone(initial, {
-    levelId: 'level_test',
-    polygon,
-    enclose: true,
-    mintId: mint(),
-    name: 'Kitchen',
-  })
-  return { nodes: apply(initial, result), zoneId: result.zoneId }
-}
+import { applyToScratch, roomFace, structureChangeBatch } from './shared'
 
 describe('structure primitives', () => {
   test('create is pure, deterministic with caller IDs; enclosure is opt-in and intent derives surfaces', () => {
@@ -209,6 +160,7 @@ describe('structure primitives', () => {
       wallId: 'wall_back',
       position: [4, 1.05, 0],
     })
+    initializeWallLayout(walls)
     const initial = { ...fixture(), ...Object.fromEntries([...walls, door].map((n) => [n.id, n])) }
     const nodes = apply(
       initial,

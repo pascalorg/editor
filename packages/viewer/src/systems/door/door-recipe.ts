@@ -14,6 +14,7 @@ import {
   getSlidingLeaves,
   getSlidingRail,
   getWallThickness,
+  isNativeWall,
   isOutboardSlidingStyle,
   type OpeningCasingHost,
   resolveOpeningCasingHost,
@@ -100,7 +101,7 @@ export function resolveDoorGeometryDependencies(
   const resolveEffective =
     options?.effectiveNode ?? (<T extends AnyNode>(candidate: T) => candidate)
   const parent = node.parentId ? nodes[node.parentId] : undefined
-  const wall = parent?.type === 'wall' ? resolveEffective(parent as WallNode) : undefined
+  const wall = isNativeWall(parent) ? resolveEffective(parent as WallNode) : undefined
   const hostId = node.roofSegmentId ?? node.parentId
   const hostNode = hostId ? nodes[hostId] : undefined
   const casingHost = resolveOpeningCasingHost(

@@ -1,94 +1,77 @@
 'use client'
 
 import { usePascalI18n } from '@pascal-app/core'
-import { type PlacementTypingField, usePlacementTyping } from '../../../store/use-placement-typing'
-
-export type PlacementCoordinateInputProps = {
-  /** What each empty field stands for; defaults to the session's `fieldDefaults`. */
-  placeholders?: readonly string[]
-}
+import { useViewer } from '@pascal-app/viewer'
+import {
+  type PlacementTypingField,
+  placementTypingReading,
+  usePlacementTyping,
+} from '../../../store/use-placement-typing'
+import { MeasurementPillRow } from '../../editor/measurement-pill'
 
 /**
- * The typed-entry HUD, one box per field of the session. It only displays the
- * session: keys reach the active tool's own handler (`routePlacementTypingKey`),
- * so the same HUD can sit in the 3D view and the plan at once without
- * competing for focus. Clicking a field makes it the active one.
+ * The typed-entry HUD: the measurement pill, one field per label of the session. A typed value is
+ * locked; an empty field reads what the pointer gives it. It only displays the session: keys reach
+ * the active tool's own handler (`routePlacementTypingKey`), so the same HUD can sit in the 3D view
+ * and the plan at once without competing for focus, and the pointer goes through it to the view it
+ * is drawn over: taken here, it would leave the view, and what is typed for would go with it.
  */
-export function PlacementCoordinateInput({ placeholders }: PlacementCoordinateInputProps) {
+export function PlacementCoordinateInput() {
   const i18n = usePascalI18n()
-  const isActive = usePlacementTyping((state) => state.isActive)
-  const labels = usePlacementTyping((state) => state.labels)
-  const fields = usePlacementTyping((state) => state.fields)
-  const fieldDefaults = usePlacementTyping((state) => state.fieldDefaults)
-  const activeField = usePlacementTyping((state) => state.activeField)
+  const typing = usePlacementTyping()
+  const { isActive, labels, activeField } = typing
+  const unit = useViewer((state) => state.unit)
+  const metricNotation = useViewer((state) => state.metricNotation)
 
   if (!isActive) return null
 
   return (
-    <div
-      data-placement-coordinate-entry
-      onClick={(event) => event.stopPropagation()}
-      onPointerDown={(event) => event.stopPropagation()}
-      style={{
-        alignItems: 'center',
-        background: 'rgba(15, 23, 42, 0.94)',
-        border: '1px solid rgba(148, 163, 184, 0.55)',
-        borderRadius: 6,
-        boxShadow: '0 4px 14px rgba(15, 23, 42, 0.28)',
-        color: '#f8fafc',
-        display: 'flex',
-        gap: 6,
-        padding: '5px 7px',
-        pointerEvents: 'auto',
-        userSelect: 'none',
-        whiteSpace: 'nowrap',
-      }}
-    >
-      {labels.map((descriptor, index) => {
-        const field = index as PlacementTypingField
-        const label = i18n._(descriptor)
-        const active = field === activeField
-        const value = fields[field]
-        return (
-          <div
-            data-placement-coordinate-field={descriptor.id}
-            key={descriptor.id}
-            onPointerDown={(event) => {
-              event.stopPropagation()
-              usePlacementTyping.getState().setActiveField(field)
-            }}
-            style={{
-              alignItems: 'center',
-              display: 'flex',
-              flexDirection: 'column',
-              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-              fontSize: 9,
-              gap: 2,
-              textTransform: 'uppercase',
-            }}
-          >
-            <span style={{ color: active ? '#a5b4fc' : '#94a3b8' }}>{label}</span>
+    <div className="pointer-events-none select-none" data-placement-coordinate-entry>
+      <MeasurementPillRow>
+        {labels.map((descriptor, index) => {
+          const field = index as PlacementTypingField
+          const label = i18n._(descriptor)
+          const active = field === activeField
+          const { typed, suffix, shown } = placementTypingReading(typing, field, {
+            unit,
+            metricNotation,
+          })
+          return (
             <span
-              aria-label={label}
-              role="status"
-              style={{
-                background: active ? '#eef2ff' : '#e2e8f0',
-                borderRadius: 3,
-                color: value ? '#0f172a' : '#64748b',
-                fontSize: 12,
-                fontWeight: 600,
-                minWidth: 76,
-                outline: active ? '2px solid #818cf8' : 'none',
-                padding: '3px 5px',
-                textAlign: 'right',
-                textTransform: 'none',
-              }}
+              className="flex items-center gap-1.5"
+              data-placement-coordinate-field={descriptor.id}
+              key={descriptor.id}
             >
-              {value || placeholders?.[field] || fieldDefaults[field] || '\u00a0'}
+              <span className={active ? 'text-foreground' : 'text-muted-foreground'}>{label}</span>
+              <span
+                aria-label={label}
+                className={`flex min-w-14 items-center justify-center rounded-sm border px-1 font-mono ${
+                  active ? 'border-primary bg-card shadow-sm' : 'border-transparent'
+                }`}
+                role="status"
+              >
+                {typed ? (
+                  <span className="font-medium text-foreground">
+                    {typed}
+                    {active ? <Caret /> : null}
+                    <span className="text-muted-foreground">{suffix}</span>
+                  </span>
+                ) : (
+                  <span className="text-muted-foreground">
+                    {active ? <Caret /> : null}
+                    {shown || '\u00a0'}
+                  </span>
+                )}
+              </span>
             </span>
-          </div>
-        )
-      })}
+          )
+        })}
+      </MeasurementPillRow>
     </div>
   )
 }
+
+/** Where the next key goes. */
+const Caret = () => (
+  <span aria-hidden className="mx-px inline-block h-3 w-px bg-primary align-[-2px]" />
+)

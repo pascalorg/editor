@@ -1,10 +1,12 @@
 import { afterEach, expect, test } from 'bun:test'
+import { wallJoinsFor } from '../../document/operation-graph'
 import {
   initSpaceDetectionSync,
   pauseSpaceDetection,
   resumeSpaceDetection,
 } from '../../lib/space-detection'
 import {
+  type AnyNodeId,
   BuildingNode,
   DoorNode,
   ItemNode,
@@ -15,7 +17,9 @@ import {
 } from '../../schema'
 import { type SceneCommit, subscribeSceneCommits } from '../../store/history-control'
 import useScene, { clearSceneHistory } from '../../store/use-scene'
+import { planWallJoinEdit } from '../../systems/wall/wall-join-edit'
 import { createZone, planWallDeletion, structureChangeBatch } from './index'
+import { readWallLevel, wallEdit } from './wall-edit'
 
 globalThis.requestAnimationFrame ??= (callback) => {
   callback(0)
@@ -164,9 +168,98 @@ test('deleting all room walls removes zone, finishes, contents and derived surfa
   expect(useScene.getState().nodes).toEqual(before)
 })
 
+test('the plan of a deletion is what it does, and tells of the room and all that was in it', () => {
+  const { level, zoneId } = setup()
+  const { nodes } = useScene.getState()
+  const ceiling = all().find((node) => node.type === 'ceiling')!
+  const [chair, lamp] = ['chair', 'lamp'].map((id) =>
+    ItemNode.parse({
+      parentId: id === 'lamp' ? ceiling.id : level.id,
+      position: [2, 0, 2],
+      asset: { id, name: id, category: 'x', src: `/${id}.glb`, thumbnail: '' },
+    }),
+  )
+  useScene.getState().createNodes([
+    { node: chair!, parentId: level.id },
+    { node: lamp!, parentId: ceiling.id },
+  ])
+  const before = useScene.getState().nodes
+  expect(nodes[zoneId]).toBeDefined()
+  const ids = walls().map((n) => n.id)
+  const edit = wallEdit(
+    readWallLevel(before, level.id),
+    { create: [], update: [], delete: ids },
+    {},
+  )
+  expect(edit.lost).toMatchObject([{ kind: 'deleted', room: { id: zoneId }, objects: 2 }])
+  useScene.getState().deleteNodes(ids)
+  const after = useScene.getState().nodes
+  const gone = Object.keys(before).filter((id) => !after[id as AnyNodeId])
+  const planned = edit.rooms.flatMap((patch) => (patch.op === 'delete' ? [patch.id] : []))
+  expect([...new Set([...planned, ...ids])].sort()).toEqual(gone.sort() as never)
+})
+
+test('deleting the smaller room of two tells of what hangs on both sides of the wall they share', () => {
+  const { level } = setup()
+  useScene
+    .getState()
+    .createNode(
+      WallNode.parse({ id: 'wall_between', parentId: level.id, start: [3, 0], end: [3, 4] }),
+      level.id,
+    )
+  const room = zones().sort((a, b) => a.polygon[1]![0] - b.polygon[1]![0])
+  expect(room).toHaveLength(2)
+  const small = room.find(({ polygon }) => polygon.every(([x]) => x <= 3.01))!
+  for (const [id, side] of [
+    ['a', 0.05],
+    ['b', -0.05],
+  ] as const) {
+    const sconce = ItemNode.parse({
+      id: `item_${id}`,
+      parentId: 'wall_between',
+      position: [2, 1.5, side],
+      asset: {
+        id,
+        name: id,
+        category: 'x',
+        src: `/${id}.glb`,
+        thumbnail: '',
+        attachTo: 'wall-side',
+      },
+    })
+    useScene.getState().createNode(sconce, 'wall_between' as AnyNodeId)
+  }
+  const before = useScene.getState().nodes
+  const ids = small.boundaryWallIds as AnyNodeId[]
+  const { lost } = wallEdit(
+    readWallLevel(before, level.id),
+    { create: [], update: [], delete: ids },
+    {},
+  )
+  expect(lost).toMatchObject([{ kind: 'deleted', room: { id: small.id }, objects: 2 }])
+  useScene.getState().deleteNodes(ids)
+  expect(all().filter(({ type }) => type === 'item')).toHaveLength(0)
+})
+
 test('partial long wall deletion replaces only the derived room span despite stale mirrors', () => {
   setup()
   const wall = walls().find((n) => n.start[1] === 0 && n.end[1] === 0)!
+  // Release both corners before extending the run past the side walls.
+  const current = walls()
+  const released = planWallJoinEdit(wallJoinsFor(current), current, {
+    release: [
+      [wall.id, 'start'],
+      [wall.id, 'end'],
+    ],
+  })
+  useScene.getState().applyNodeChanges({
+    create: [],
+    delete: [],
+    update: [...released.forward.links].map(([id, links]) => ({
+      id,
+      data: { links: [...links] },
+    })),
+  })
   useScene.getState().updateNode(wall.id, { start: [-4, 0], end: [12, 0] })
   const nodes = { ...useScene.getState().nodes }
   for (const zone of zones()) nodes[zone.id] = { ...zone, boundaryWallIds: [] }

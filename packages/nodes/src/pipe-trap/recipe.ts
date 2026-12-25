@@ -1,6 +1,5 @@
 import { localTrapPortPositions } from '@pascal-app/core'
 import { Group, SphereGeometry, TorusGeometry, Vector3 } from 'three'
-import { INCHES_TO_METERS } from '../duct-segment/profile'
 import { buildSection } from '../duct-segment/recipe'
 import { createPipeMaterial } from '../pipe-segment/recipe'
 import { GeometryMesh as Mesh } from '../shared/geometry-draft'
@@ -27,7 +26,7 @@ const ARM_REACH_RADII = 3.2
 export function buildPipeTrapGeometry(node: PipeTrapNode): Group {
   const group = new Group()
   const material = createPipeMaterial({ pipeMaterial: node.pipeMaterial, system: 'waste' })
-  const radius = (node.diameter * INCHES_TO_METERS) / 2
+  const radius = node.diameter / 2
   const bendR = radius * 1.6
   const hubRadius = radius * HUB_RADIUS_FACTOR
 

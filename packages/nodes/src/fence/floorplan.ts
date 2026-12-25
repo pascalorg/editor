@@ -282,7 +282,7 @@ export function buildFenceFloorplan(
   let rangeStart = 0
   for (const feature of features) {
     if (feature.startT > rangeStart) visibleRanges.push([rangeStart, feature.startT])
-    rangeStart = feature.endT
+    rangeStart = Math.max(rangeStart, feature.endT)
   }
   if (rangeStart < 1) visibleRanges.push([rangeStart, 1])
   const strokePaths =
@@ -540,9 +540,8 @@ export function buildFenceFloorplan(
 
     // Two perpendicular `move-arrow` chevrons at the fence midpoint.
     // No `affordance` → the registry layer routes pointer-down through
-    // `setMovingNode`, which the `FloorplanRegistryMoveOverlay` picks
-    // up and runs through `def.floorplanMoveTarget` (see
-    // `fence/floorplan-move.ts`). Sized in plan-units like the wall
+    // `setMovingNode`, and the fence moves by its own grip
+    // (`fence/move.ts`). Sized in plan-units like the wall
     // counterpart so they shrink / grow with zoom.
     {
       const dx = node.end[0] - node.start[0]

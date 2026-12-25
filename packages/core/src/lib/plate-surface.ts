@@ -7,6 +7,12 @@ import type {
   WindowNode,
   ZoneNode,
 } from '../schema'
+import {
+  isNativeDoor,
+  isNativeSlab,
+  isNativeWall,
+  isNativeWindow,
+} from '../schema/element-base-kinds'
 import { DEFAULT_SLAB_ELEVATION } from '../schema/nodes/slab'
 import {
   getWallCurveFrameAt,
@@ -14,7 +20,7 @@ import {
   getWallCurveStationAtPoint,
   isCurvedWall,
 } from '../systems/wall/wall-curve'
-import { calculateLevelMiters, getWallPlanFootprint } from '../systems/wall/wall-footprint'
+import { calculateWallMiters, getWallPlanFootprint } from '../systems/wall/wall-footprint'
 import { getWallFaceOffsets } from '../systems/wall/wall-frame'
 import { openingLandings } from './floor-opening-footprints'
 import type { PlateRoom } from './floor-plates'
@@ -168,6 +174,8 @@ function surfaceNodes(context: PlateLevelContext): Readonly<Record<string, AnyNo
 
 /** Manual tops within this of the plate top hide the plate instead of z-fighting it. */
 const TOP_MATCH_TOLERANCE = 0.01
+/** An underside within rounding of another slab's top rests on it. */
+const RESTING_EPSILON = 1e-4
 const MIN_CELL_AREA = 1e-6
 /** Sampling offset used to look across an exposed plate edge. */
 const EXPOSURE_PROBE = 0.02
@@ -212,14 +220,14 @@ export function plateLevelContext(
   if (!Array.isArray(childIds)) return { walls, zones, slabs }
   for (const id of childIds) {
     const child = resolve(id)
-    if (child?.type === 'wall') walls.push(child)
+    if (isNativeWall(child)) walls.push(child)
     else if (child?.type === 'zone') zones.push(child)
-    else if (child?.type === 'slab') slabs.push(child)
+    else if (isNativeSlab(child)) slabs.push(child)
   }
   const openings = walls.flatMap((wall) =>
     wall.children.flatMap((id) => {
       const child = resolve(id)
-      return child?.type === 'door' || child?.type === 'window' ? [child] : []
+      return isNativeDoor(child) || isNativeWindow(child) ? [child] : []
     }),
   )
   const nodes = Object.fromEntries(
@@ -366,7 +374,7 @@ export function levelWallCover(walls: readonly WallNode[]): MultiPolygon {
     wallCoverCache.set(walls, { signature, cover: shared })
     return shared
   }
-  const miters = calculateLevelMiters([...walls])
+  const miters = calculateWallMiters([...walls])
   const cover = union(
     walls.map((wall) =>
       getWallPlanFootprint(wall, miters).map(({ x, y }): [number, number] => [x, y]),
@@ -442,6 +450,38 @@ function slabTop(slab: SlabNode): MultiPolygon {
 
 function isManualSlab(slab: SlabNode): boolean {
   return slab.boundary !== 'auto' && !slab.autoFromWalls
+}
+
+/**
+ * What of a drawn slab's top a slab drawn later on the same storey lies on at the same height: the
+ * later one shows there, so the earlier leaves it out. A slab that rests on the other, as a thin
+ * floor finish on its base, stays on top of it whichever came first. Read from their order on the
+ * storey, so nothing is stored and removing the later one brings the earlier one's top back. `topOf`
+ * is where a slab's top really lies, when that is not its own `elevation`.
+ */
+export function coveredByLaterSlabs(
+  slab: SlabNode,
+  slabs: readonly SlabNode[],
+  topOf: (slab: SlabNode) => number = (other) => other.elevation ?? DEFAULT_SLAB_ELEVATION,
+): MultiPolygon {
+  if (!isManualSlab(slab) || slab.recessed) return []
+  const index = slabs.findIndex((other) => other.id === slab.id)
+  if (index < 0) return []
+  const outline: MultiPolygon = [{ outer: slab.polygon, holes: [] }]
+  const top = topOf(slab)
+  const covers = (level: number) =>
+    Math.abs(level - top) <= TOP_MATCH_TOLERANCE && level > top - slab.thickness + RESTING_EPSILON
+  const later = slabs
+    .slice(index + 1)
+    .filter(
+      (other) =>
+        isManualSlab(other) &&
+        !other.recessed &&
+        other.visible !== false &&
+        covers(topOf(other)) &&
+        overlappingPolygons([{ outer: other.polygon, holes: [] }], outline).length > 0,
+    )
+  return later.length ? intersection(union(later.map(slabTop)), slabTop(slab)) : []
 }
 
 type Candidate = { role: string; finish: PlateFinish | undefined; polygons: MultiPolygon }
@@ -594,7 +634,7 @@ function levelInputs(context: PlateLevelContext) {
 
 function prepareLevel(context: PlateLevelContext) {
   const nodes = surfaceNodes(context)
-  const miters = calculateLevelMiters(context.walls)
+  const miters = calculateWallMiters(context.walls)
   const footprints = new Map(
     context.walls.map((wall) => [
       wall.id as string,

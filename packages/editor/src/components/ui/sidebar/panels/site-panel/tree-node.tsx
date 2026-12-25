@@ -119,7 +119,7 @@ const treeNodeByType: Record<string, TreeNodeComponent> = {
   }>,
   cabinet: RegistryTreeNode,
   'cabinet-module': RegistryTreeNode,
-  'box-vent': RegistryTreeNode,
+  'roof-vent': RegistryTreeNode,
   'block': RegistryTreeNode,
   ceiling: CeilingTreeNode,
   chimney: ChimneyTreeNode,
@@ -148,10 +148,7 @@ const treeNodeByType: Record<string, TreeNodeComponent> = {
   fence: FenceTreeNode,
   gutter: GutterTreeNode,
   measurement: RegistryTreeNode,
-  'ridge-vent': RegistryTreeNode,
-  'turbine-vent': RegistryTreeNode,
   cupola: RegistryTreeNode,
-  'eyebrow-vent': RegistryTreeNode,
   skylight: RegistryTreeNode,
   roof: RoofTreeNode,
   scan: RegistryTreeNode,
@@ -177,7 +174,7 @@ export const TreeNode = memo(function TreeNode({ nodeId, depth = 0, isLast }: Tr
   const shouldHide = useSceneNodeSelector((nodes) => {
     const node = nodes[nodeId]
     if (!node) return false
-    return nodeRegistry.get(node.type)?.tree?.hidden?.(node, nodes) ?? false
+    return nodeRegistry.forNode(node)?.tree?.hidden?.(node, nodes) ?? false
   })
   const nodeType = useSceneNodeSelector((nodes) => nodes[nodeId]?.type)
   if (shouldHide) return null

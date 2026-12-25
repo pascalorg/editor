@@ -16,6 +16,7 @@ export const skylightRenderDefinition: NodeRenderDefinition<typeof SkylightNode>
 } = {
   kind: 'skylight',
   extensions: { 'pascal:viewer': { family: 'openings' } },
+  elementBase: true,
   schemaVersion: FAMILY_VERSIONS['skylight'],
   schema: SkylightNode,
   frame: skylightFrame,

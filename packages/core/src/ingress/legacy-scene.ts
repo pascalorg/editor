@@ -1,11 +1,13 @@
+import { spatialOwner } from '../registry/element-host'
 import { compiledNodeSchema } from '../schema/compiled-node-parsers'
+import { elementBaseKind, isNativeConstruction, isNativeSlab } from '../schema/element-base-kinds'
 import { DoorNode as DoorNodeSchema } from '../schema/nodes/door'
 import {
   createDormerDefaultWindow,
   DormerNode as DormerNodeSchema,
   getDormerDefaultWindowFace,
 } from '../schema/nodes/dormer'
-import { ElevatorNode as ElevatorNodeSchema } from '../schema/nodes/elevator'
+import { LegacyElevatorNode as ElevatorNodeSchema } from '../schema/nodes/elevator'
 import { normalizeLevelBaseElevation } from '../schema/nodes/level'
 import { RoofGlazing } from '../schema/nodes/roof-glazing'
 import {
@@ -17,15 +19,15 @@ import { segmentPointToRoofWallFace } from '../schema/nodes/roof-segment-walls'
 import { ShelfNode as ShelfNodeSchema } from '../schema/nodes/shelf'
 import {
   getEffectiveStairSurfaceMaterial,
-  StairNode as StairNodeSchema,
+  LegacyStairNode as StairNodeSchema,
 } from '../schema/nodes/stair'
-import { StairSegmentNode as StairSegmentNodeSchema } from '../schema/nodes/stair-segment'
+import { LegacyStairSegmentNode as StairSegmentNodeSchema } from '../schema/nodes/stair-segment'
 import { WindowNode as WindowNodeSchema } from '../schema/nodes/window'
 import type { SceneMaterial, SceneMaterialId } from '../schema/scene-material'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import { migrateElementShape } from '../utils/element-shape-migration'
 import { migrateFloorPlates, migrateSlabSlots } from '../utils/floor-plate-migration'
-import { healSceneNodes } from '../utils/heal-scene-graph'
+import { healSceneNodesSteps } from '../utils/heal-scene-graph'
 import { migrateItemAmbientSound } from '../utils/item-ambient-sound-migration'
 import { sanitizeItemAssetUrls } from '../utils/item-asset-urls'
 import {
@@ -33,16 +35,23 @@ import {
   migrateSingleMaterialSlots,
   migrateWallSurfaceMaterials,
 } from '../utils/legacy-material-slots'
-import { materializeNodeDefaults } from '../utils/node-defaults'
-import { normalizeLegacyStructure } from '../utils/normalize-legacy-structure'
+import { materializeNodeDefaultsSteps } from '../utils/node-defaults'
+import { normalizeLegacyStructureSteps } from '../utils/normalize-legacy-structure'
 import { normalizeSceneRoots } from '../utils/normalize-scene-roots'
 import { materializeLegacyAutoOpenings } from '../utils/owned-floor-opening-migration'
 import { reconcileStructureOnLoad } from '../utils/reconcile-structure-on-load'
-import { removeRetiredDrawingSheetNodes } from '../utils/retired-scene-nodes'
+import { removeRetiredDrawingSheetNodesSteps } from '../utils/retired-scene-nodes'
 import { migrateCeilingRoomLinks, migrateRoomZones } from '../utils/room-zone-migration'
 import { migrateVerticalSceneNodes } from '../utils/vertical-scene-migration'
-import { migrateLegacyWallAssemblies } from '../utils/wall-assembly-migration'
+import { migrateLegacyWallAssembliesSteps } from '../utils/wall-assembly-migration'
 import { migrateWallFaceBands, migrateWallFaceKeys } from '../utils/wall-face-migration'
+import {
+  type ConstructionProfile,
+  historicalDefaults,
+  isHistoricalNative,
+  sourceFamily,
+} from './construction'
+import { copyRecord, finishSteps } from './steps'
 
 function getFiniteNumber(value: unknown, fallback: number) {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback
@@ -577,29 +586,68 @@ function migrateBlockHostedItem(node: Record<string, any>) {
   return { ...item, blockFaceId: customMeshFaceId }
 }
 
-export function* migrateLegacyNodes(nodes: Record<string, any>): Generator<
+export function* migrateLegacyNodes(
+  nodes: Record<string, any>,
+  versions?: Readonly<Record<string, number>>,
+  profile?: ConstructionProfile,
+  currentVersions = false,
+): Generator<
   void,
   {
     nodes: Record<string, AnyNode>
     mintedMaterials: Record<SceneMaterialId, SceneMaterial>
   }
 > {
+  // General shapes share a slug but have no native geometry. Keep marked natives
+  // visible to child migrations and structural reconciliation across activations.
+  const general = new Map<string, string>()
+  const currentNative = new Set<string>()
+  const historicalServices = new Map<string, string>()
+  if (profile?.active) {
+    nodes = yield* copyRecord(nodes)
+    for (const id in nodes) {
+      yield
+      const node = nodes[id]
+      // Do not fill SI or general-construction defaults into an inch profile.
+      if (
+        elementBaseKind(node?.type, profile.kinds)?.traits.includes('profile') &&
+        elementBaseKind(node?.type, profile.kinds)?.traits.includes('ports') &&
+        isHistoricalNative(node, versions?.[sourceFamily(node)], profile.kinds)
+      ) {
+        historicalServices.set(id, node.type)
+        nodes[id] = { ...node, type: 'historical-service' }
+        continue
+      }
+      if (
+        !elementBaseKind(node?.type, profile.kinds) ||
+        isHistoricalNative(node, versions?.[sourceFamily(node)], profile.kinds)
+      )
+        continue
+      if (isNativeConstruction(node)) {
+        currentNative.add(id)
+        continue
+      }
+      general.set(id, node.type)
+      nodes[id] = { ...node, type: 'current-occurrence' }
+    }
+  }
   // Repair pre-existing corruption (null children, zero-length walls) before
   // any per-type migration runs, so already-saved scenes load cleanly.
-  const structured = normalizeLegacyStructure(nodes)
+  const structured = yield* normalizeLegacyStructureSteps(nodes)
   yield
-  const { nodes: healed } = healSceneNodes(structured)
+  const { nodes: healed } = yield* healSceneNodesSteps(structured)
   yield
-  const patchedNodes = {
-    ...removeRetiredDrawingSheetNodes(healed as Record<string, any>).nodes,
-  } as Record<string, any>
+  const patchedNodes: Record<string, any> = yield* copyRecord(
+    (yield* removeRetiredDrawingSheetNodesSteps(healed)).nodes,
+  )
 
   // Scene materials minted while moving legacy wall fields onto `node.slots`;
   // merged into the scene material map by the caller (`setScene`).
   const mintedMaterials: Record<SceneMaterialId, SceneMaterial> = {}
 
-  for (const [id, node] of Object.entries(patchedNodes)) {
+  for (const id of Object.keys(patchedNodes)) {
     yield
+    const node = patchedNodes[id]
     const [nextId, nextNode] = migrateBlockRename(id, migrateElementShape(node), patchedNodes)
     if (nextId !== id) {
       delete patchedNodes[id]
@@ -616,8 +664,10 @@ export function* migrateLegacyNodes(nodes: Record<string, any>): Generator<
   // a children array that still contains the elevator ID and filter it out as
   // "missing" — corrupting the level. Running elevators in a second pass after
   // all levels are stable avoids the race entirely.
-  for (const [id, node] of Object.entries(patchedNodes)) {
+  for (const id of Object.keys(patchedNodes)) {
     yield
+    const node = patchedNodes[id]
+    if (currentNative.has(id)) continue
     // 1. Item scale migration
     if (node.type === 'item' && !('scale' in node)) {
       patchedNodes[id] = { ...node, scale: [1, 1, 1] }
@@ -958,8 +1008,10 @@ export function* migrateLegacyNodes(nodes: Record<string, any>): Generator<
     // about which types are allowed as children prevents data loss when new
     // child types are added to the schema in the future.
     if (node.type === 'level') {
-      const rawChildren = getStringArray(node.children)
-      const validChildren = rawChildren.filter((childId) => {
+      const validChildren: string[] = []
+      for (const childId of Array.isArray(node.children) ? node.children : []) {
+        yield
+        if (typeof childId !== 'string') continue
         const exists = Boolean(patchedNodes[childId])
         if (!exists) {
           console.warn(
@@ -970,8 +1022,8 @@ export function* migrateLegacyNodes(nodes: Record<string, any>): Generator<
             '— dropping',
           )
         }
-        return exists
-      })
+        if (exists) validChildren.push(childId)
+      }
       const levelNumber = getFiniteNumber(node.level, 0)
       patchedNodes[id] = {
         ...node,
@@ -998,9 +1050,10 @@ export function* migrateLegacyNodes(nodes: Record<string, any>): Generator<
   // iteration would be non-deterministic: processing an elevator before its
   // parent level would mutate the level's children mid-iteration, potentially
   // causing the level branch above to see a stale node reference.
-  for (const [id, node] of Object.entries(patchedNodes)) {
+  for (const id of Object.keys(patchedNodes)) {
     yield
-    if (node.type !== 'elevator') continue
+    const node = patchedNodes[id]
+    if (node.type !== 'elevator' || currentNative.has(id)) continue
     const parentMigrated = migrateElevatorParent(id, node, patchedNodes)
     const normalized = normalizeElevatorNode(parentMigrated)
     if (normalized) {
@@ -1008,41 +1061,81 @@ export function* migrateLegacyNodes(nodes: Record<string, any>): Generator<
     }
   }
 
-  const walls = migrateLegacyWallAssemblies(patchedNodes)
+  const walls = yield* migrateLegacyWallAssembliesSteps(patchedNodes)
   yield
-  const vertical = migrateVerticalSceneNodes(walls.nodes)
+  // A current stored graph can still need tree repair. Its storey ordinals,
+  // optional heights and authored openings already have their current meaning.
+  // Unversioned detached snapshots can still identify the current wall
+  // model by its explicit join rows. These walls already use storey planes.
+  const currentStoreys =
+    currentVersions ||
+    (!versions &&
+      Object.values(nodes).some(
+        (node) => typeof spatialOwner(node, 'storey')?.height === 'number',
+      ) &&
+      [...currentNative].some(
+        (id) =>
+          Array.isArray(nodes[id]?.links) &&
+          elementBaseKind(nodes[id].type, profile?.kinds)?.traits.includes('joins'),
+      ))
+  const vertical = currentStoreys ? walls : yield* migrateVerticalSceneNodes.steps(walls.nodes)
   yield
-  const rooms = migrateRoomZones(vertical.nodes)
+  const rooms = yield* migrateRoomZones.steps(vertical.nodes)
   yield
-  const ceilings = migrateCeilingRoomLinks(rooms.nodes)
+  const ceilings = yield* migrateCeilingRoomLinks.steps(rooms.nodes)
   yield
   const legacyOpeningsPrepared =
-    Object.values(ceilings.nodes).some((value) => {
+    currentVersions ||
+    (Object.values(ceilings.nodes).some((value) => {
       const node = value as AnyNode
-      return node.type === 'slab' && node.autoFromWalls && !node.plateRole
+      return isNativeSlab(node) && node.autoFromWalls && !node.plateRole
     }) &&
-    Object.values(ceilings.nodes).some((value) => {
-      const node = value as AnyNode
-      return node.type === 'stair' || node.type === 'elevator'
-    })
+      Object.values(ceilings.nodes).some((value) => {
+        const node = value as AnyNode
+        return node.type === 'stair' || node.type === 'elevator'
+      }))
   yield
-  const openings = materializeLegacyAutoOpenings(ceilings.nodes, true)
+  const openings = currentVersions
+    ? ceilings.nodes
+    : materializeLegacyAutoOpenings(ceilings.nodes, true)
   yield
-  const plates = migrateFloorPlates(openings)
+  const plates = yield* migrateFloorPlates.steps(openings)
   yield
-  const slots = migrateSlabSlots(plates.nodes)
+  const slots = yield* migrateSlabSlots.steps(plates.nodes)
   // M1 before M2: bands move onto geometric faces, then become paint regions.
   yield
-  const wallFaces = migrateWallFaceKeys(slots.nodes)
+  const wallFaces = yield* migrateWallFaceKeys.steps(slots.nodes)
   yield
-  const bands = migrateWallFaceBands(wallFaces.nodes)
+  const bands = yield* migrateWallFaceBands.steps(wallFaces.nodes)
   yield
-  const structure = reconcileStructureOnLoad(bands.nodes, vertical.nodes, {
+  const structure = yield* reconcileStructureOnLoad.steps(bands.nodes, vertical.nodes, {
     legacyOpeningsPrepared,
   })
   yield
+  const result = (yield* materializeNodeDefaultsSteps(
+    structure.nodes,
+    undefined,
+    historicalDefaults,
+  )).nodes as Record<string, AnyNode>
+  // Historical object parsers strip the shared fields when rebuilding a plate.
+  // Retain the healed occurrence and apply the structural changes over it.
+  for (const id of currentNative) {
+    yield
+    const repaired = result[id]
+    if (repaired && !isNativeConstruction(repaired))
+      result[id] = { ...(healed[id] as AnyNode), ...repaired } as AnyNode
+  }
+  for (const [id, type] of historicalServices) {
+    yield
+    const repaired = result[id]
+    if (repaired) result[id] = { ...repaired, type } as AnyNode
+  }
+  for (const [id, type] of general) {
+    const repaired = result[id]
+    if (repaired) result[id] = { ...repaired, type } as AnyNode
+  }
   return {
-    nodes: materializeNodeDefaults(structure.nodes).nodes as Record<string, AnyNode>,
+    nodes: result,
     mintedMaterials,
   }
 }
@@ -1074,11 +1167,19 @@ export function collectReachableNodeIds(
   nodes: Record<AnyNodeId, AnyNode>,
   rootNodeIds: AnyNodeId[],
 ): Set<AnyNodeId> {
+  return finishSteps(reachableNodeSteps(nodes, rootNodeIds))
+}
+export function* reachableNodeSteps(
+  nodes: Record<AnyNodeId, AnyNode>,
+  rootNodeIds: AnyNodeId[],
+): Generator<void, Set<AnyNodeId>> {
   const reachable = new Set<AnyNodeId>()
   const stack = [...rootNodeIds]
   const childIdsByParentId = new Map<AnyNodeId, AnyNodeId[]>()
 
-  for (const node of Object.values(nodes)) {
+  for (const key in nodes) {
+    yield
+    const node = nodes[key as AnyNodeId]!
     if (!node.parentId) continue
     const parentId = node.parentId as AnyNodeId
     const children = childIdsByParentId.get(parentId) ?? []
@@ -1087,6 +1188,7 @@ export function collectReachableNodeIds(
   }
 
   while (stack.length > 0) {
+    yield
     const id = stack.pop()
     if (!id || reachable.has(id)) continue
 
@@ -1094,8 +1196,16 @@ export function collectReachableNodeIds(
     if (!node) continue
 
     reachable.add(id)
-    stack.push(...getNodeChildIds(node))
-    stack.push(...(childIdsByParentId.get(id) ?? []))
+    if ('children' in node && Array.isArray(node.children))
+      for (const child of node.children as unknown[]) {
+        yield
+        const key = typeof child === 'string' ? child : (child as { id?: unknown } | null)?.id
+        if (typeof key === 'string') stack.push(key as AnyNodeId)
+      }
+    for (const child of childIdsByParentId.get(id) ?? []) {
+      yield
+      stack.push(child)
+    }
   }
 
   return reachable

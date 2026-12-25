@@ -1,5 +1,10 @@
+import { settleSceneEdit } from '../document/operation-graph'
+import { roofBehavior } from '../node-behaviors/roof-relations'
+import { queryNodes } from '../runtime/node-queries'
 import { draftOf } from '../runtime/reader'
 import type { AnyNode, Collection, SceneMaterial } from '../schema'
+import { hasNativeTrait } from '../schema/element-base-kinds'
+import { settleRoofRelations } from '../systems/roof/relationships'
 import type { NodeWrite, SceneChanges, SceneNodes } from './types'
 
 const childrenOf = (node: AnyNode | undefined): string[] | null =>
@@ -23,6 +28,7 @@ function patched(node: AnyNode, data: Partial<AnyNode>): AnyNode {
 export function applySceneWrites(
   nodes: SceneNodes,
   writes: readonly NodeWrite[],
+  stage: 'final' | 'roof-preview' = 'final',
 ): Record<string, AnyNode> {
   const next = draftOf(nodes as Record<string, AnyNode>)
   const setChildren = (parentId: string | null | undefined, edit: (ids: string[]) => string[]) => {
@@ -34,12 +40,18 @@ export function applySceneWrites(
     setChildren(parentId, (ids) => ids.filter((child) => child !== id))
   const attach = (parentId: string | null | undefined, id: string) =>
     setChildren(parentId, (ids) => (ids.includes(id) ? ids : [...ids, id]))
+  const changed = new Set<string>()
+  const roofChanges = new Set<string>()
   const remove = (id: string) => {
+    changed.add(id)
     const node = next[id]
+    if (node && (hasNativeTrait(node, 'roofSurface') || roofBehavior(node)?.remove))
+      roofChanges.add(id)
     delete next[id]
     for (const child of childrenOf(node) ?? []) remove(child)
   }
   for (const write of writes) {
+    changed.add(write.op === 'create' ? write.node.id : write.id)
     if (write.op === 'create') {
       const { node, parentId } = write
       next[node.id] = parentId ? ({ ...node, parentId } as AnyNode) : node
@@ -49,6 +61,7 @@ export function applySceneWrites(
       if (!current) continue
       const data = write.data as Partial<AnyNode>
       if (data.parentId !== undefined && data.parentId !== current.parentId) {
+        if (hasNativeTrait(current, 'canopy')) roofChanges.add(write.id)
         detach(current.parentId, write.id)
         attach(data.parentId, write.id)
       }
@@ -58,7 +71,26 @@ export function applySceneWrites(
       remove(write.id)
     }
   }
-  return next
+  // A roof-level move changes the storey of every member. A drop deletion
+  // changes its surviving gutter even when no gutter patch was supplied.
+  // Keep headless saves and previews in step with live transaction projections.
+  let roofs: AnyNode[] | undefined
+  if (stage === 'roof-preview' && roofChanges.size)
+    settleRoofRelations(
+      (id) => nodes[id],
+      (id) => next[id],
+      roofChanges,
+      (id, fields) => {
+        next[id] = patched(next[id]!, fields as Partial<AnyNode>)
+      },
+      () => {
+        roofs ??= queryNodes(next, { type: 'roof' })
+        return roofs.map((roof) => roof.id)
+      },
+    )
+  // Seating previews precede identity and parent validation. Only settle the complete patch.
+  if (stage === 'roof-preview') return next
+  return settleSceneEdit(nodes, next, changed).nodes
 }
 
 /**
@@ -69,16 +101,21 @@ export function applySceneWrites(
 export function applySceneChanges(
   nodes: SceneNodes,
   changes: SceneChanges | undefined,
+  stage: 'final' | 'roof-preview' = 'final',
 ): Record<string, AnyNode> {
-  return applySceneWrites(nodes, [
-    ...(changes?.update ?? []).map(({ id, data }) => ({ op: 'update' as const, id, data })),
-    ...(changes?.create ?? []).map(({ node, parentId }) => ({
-      op: 'create' as const,
-      node,
-      parentId,
-    })),
-    ...(changes?.delete ?? []).map((id) => ({ op: 'delete' as const, id })),
-  ])
+  return applySceneWrites(
+    nodes,
+    [
+      ...(changes?.update ?? []).map(({ id, data }) => ({ op: 'update' as const, id, data })),
+      ...(changes?.create ?? []).map(({ node, parentId }) => ({
+        op: 'create' as const,
+        node,
+        parentId,
+      })),
+      ...(changes?.delete ?? []).map((id) => ({ op: 'delete' as const, id })),
+    ],
+    stage,
+  )
 }
 
 /**

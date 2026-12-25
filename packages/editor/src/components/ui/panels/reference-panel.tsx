@@ -23,6 +23,7 @@ import {
   Upload,
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { turnPatch } from '../../../lib/node-rotation'
 import { guideEmitter } from '../../../lib/guide-events'
 import { getGuideImageName } from '../../../lib/local-guide-image'
 import { formatReferenceScaleLabel } from '../../../lib/reference-scale'
@@ -454,19 +455,11 @@ export function ReferencePanel() {
         <div className="flex gap-1.5 px-1 pt-2 pb-1">
           <ActionButton
             label="-45°"
-            onClick={() =>
-              handleUpdate({
-                rotation: [node.rotation[0], node.rotation[1] - Math.PI / 4, node.rotation[2]],
-              })
-            }
+            onClick={() => handleUpdate(turnPatch(node, -1))}
           />
           <ActionButton
             label="+45°"
-            onClick={() =>
-              handleUpdate({
-                rotation: [node.rotation[0], node.rotation[1] + Math.PI / 4, node.rotation[2]],
-              })
-            }
+            onClick={() => handleUpdate(turnPatch(node, 1))}
           />
         </div>
       </PanelSection>

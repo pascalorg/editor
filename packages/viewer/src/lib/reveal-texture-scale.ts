@@ -1,4 +1,5 @@
 import { BufferAttribute, type BufferGeometry, Mesh, type Object3D } from 'three'
+import type { CompilerStandIn } from '../engine/compiler/stand-in'
 
 type UVChannel = { original: BufferAttribute; drawn: BufferAttribute; vertical: Float32Array }
 type DrawnGeometry = { original: BufferGeometry; drawn: BufferGeometry; channels: UVChannel[] }
@@ -40,8 +41,7 @@ function verticalDerivatives(geometry: BufferGeometry, uv: BufferAttribute): Flo
   return vertical
 }
 
-function cloneDrawnGeometry(mesh: Mesh): DrawnGeometry | null {
-  const original = mesh.geometry
+function cloneDrawnGeometry(original: BufferGeometry): DrawnGeometry | null {
   const channels: UVChannel[] = []
   for (const name of ['uv', 'uv1', 'uv2', 'uv3']) {
     const attribute = original.getAttribute(name)
@@ -64,12 +64,49 @@ function cloneDrawnGeometry(mesh: Mesh): DrawnGeometry | null {
       if (entry) drawn.setAttribute(name, entry.drawn)
     }
   }
-  mesh.geometry = drawn
   return { original, drawn, channels }
 }
 
+function scaleUVs(entry: DrawnGeometry, scaleY: number, pivotY: number) {
+  const positions = entry.original.getAttribute('position')
+  if (!positions) return
+  for (const channel of entry.channels) {
+    for (let vertex = 0; vertex < channel.original.count; vertex += 1) {
+      const shift = (scaleY - 1) * (positions.getY(vertex) - pivotY)
+      channel.drawn.setXY(
+        vertex,
+        channel.original.getX(vertex) + shift * (channel.vertical[vertex * 2] ?? 0),
+        channel.original.getY(vertex) + shift * (channel.vertical[vertex * 2 + 1] ?? 0),
+      )
+    }
+    channel.drawn.needsUpdate = true
+  }
+}
+const compiled = new WeakMap<
+  Object3D,
+  { release: () => void; parts?: object; entries: DrawnGeometry[] }
+>()
 /** Keep tiles per metre while a wall rises, without changing shared materials or cached geometry. */
 export function setRiseTextureScale(root: Object3D, scaleY: number, pivotY: number): void {
+  if (root.userData.compilerStandIn) {
+    const frame = root as CompilerStandIn
+    const parts = frame.compiler.identity.nodes.get(frame.nodeId)
+    let active = compiled.get(root)
+    if (!active || active.parts !== parts) {
+      active?.release()
+      const entries: DrawnGeometry[] = []
+      const release = frame.compiler.previewDraws(frame.nodeId, (geometry) => {
+        const entry = cloneDrawnGeometry(geometry)
+        if (!entry) return
+        entries.push(entry)
+        return { geometry: entry.drawn, dispose: () => entry.drawn.dispose() }
+      })
+      active = { release, parts, entries }
+      compiled.set(root, active)
+    }
+    for (const entry of active.entries) scaleUVs(entry, scaleY, pivotY)
+    return
+  }
   let geometries = geometryByRoot.get(root)
   if (!geometries) {
     geometries = new Map()
@@ -85,28 +122,19 @@ export function setRiseTextureScale(root: Object3D, scaleY: number, pivotY: numb
       entry = undefined
     }
     if (!entry) {
-      const cloned = cloneDrawnGeometry(object)
+      const cloned = cloneDrawnGeometry(object.geometry)
       if (!cloned) return
+      object.geometry = cloned.drawn
       entry = cloned
       owned.set(object, entry)
     }
-    const positions = entry.original.getAttribute('position')
-    if (!positions) return
-    for (const channel of entry.channels) {
-      for (let vertex = 0; vertex < channel.original.count; vertex += 1) {
-        const shift = (scaleY - 1) * (positions.getY(vertex) - pivotY)
-        channel.drawn.setXY(
-          vertex,
-          channel.original.getX(vertex) + shift * (channel.vertical[vertex * 2] ?? 0),
-          channel.original.getY(vertex) + shift * (channel.vertical[vertex * 2 + 1] ?? 0),
-        )
-      }
-      channel.drawn.needsUpdate = true
-    }
+    scaleUVs(entry, scaleY, pivotY)
   })
 }
 
 export function clearRiseTextureScale(root: Object3D): void {
+  compiled.get(root)?.release()
+  compiled.delete(root)
   const geometries = geometryByRoot.get(root)
   if (!geometries) return
   for (const [mesh, entry] of geometries) {

@@ -14,7 +14,6 @@ import { useViewer } from '@pascal-app/viewer'
 import type { XRWandBuildItem, XRWandBuildModel } from '@webxr/plugin'
 import {
   activateBuildTool,
-  activateFenceFeaturePlacement,
   activateModularCabinetTool,
   activatePaintMode,
   activatePostTool,
@@ -170,7 +169,7 @@ export function useBuildPanelModel(): XRWandBuildModel {
             }),
             active: false,
             onSelect: () => {
-              activateFenceFeaturePlacement(kind)
+              activateBuildTool(`fence-${kind}`)
             },
           })),
         ]

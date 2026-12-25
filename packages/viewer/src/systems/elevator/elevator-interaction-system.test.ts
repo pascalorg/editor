@@ -120,7 +120,10 @@ describe('elevator buttons', () => {
       sceneRegistry.nodes.set('wall_torn', torn)
       const nodes = useScene.getState().nodes
       useScene.setState({
-        nodes: { ...nodes, wall_torn: { id: 'wall_torn', type: 'wall' } } as never,
+        nodes: {
+          ...nodes,
+          wall_torn: { id: 'wall_torn', type: 'wall', containedIn: null },
+        } as never,
       })
       cleanups.push(() => {
         sceneRegistry.nodes.delete('wall_torn')

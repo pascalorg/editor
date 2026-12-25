@@ -5,7 +5,7 @@
 Canonical field names and their meanings. Status describes the current schema: adopted,
 kept with a reason, to-fix with a reason, or to-add when the proposed field does not exist yet.
 
-Rows: 146 (118 adopted, 17 kept, 10 to-fix, 1 to-add).
+Rows: 159 (136 adopted, 18 kept, 5 to-fix, 0 to-add).
 
 The gate covers every direct field of BaseNode, ElementBaseShape, ElementTypeNode, SiteNode,
 BuildingNode, LevelNode, StructuralGridNode, ZoneNode and UnitNode. Inherited BaseNode fields
@@ -57,8 +57,21 @@ Regenerate with `bun scripts/generate-vocabulary.ts`; check with
 | Authored station on one axis | PlanBinding.along | intent |  |  |  | adopted |  |
 | Up axis | y-up | common | Z-up |  |  | kept | The rendering convention is Y-up; IFC export converts at the boundary (packages/ifc-converter/src/export/scene-to-ifc.ts:542). |
 | Plan point | [x, z] | common |  |  |  | kept | Plan coordinates use X and Z, converted to IFC X and minus Y (packages/ifc-converter/src/export/scene-to-ifc.ts:541). |
-| Document units | metres, radians | common | SI |  |  | to-fix | Lengths and angles use SI except legacy imperial fields: pipe diameter in inches (packages/core/src/schema/nodes/pipe-segment.ts:43), sight triangles in feet and contours in inches/feet (packages/core/src/schema/nodes/site.ts:116). |
-| Typed common properties | common properties | common | Pset_*Common, Tag, IfcClassificationReference |  |  | to-add | Exterior, load-bearing, fire rating, acoustic rating, thermal transmittance, mark and classification are not typed common traits yet; imported property sets remain in metadata.ifcPsets. |
+| Document units | metres, radians | common | SI |  |  | kept | Lengths use metres and areas square metres. Existing degree fields retain their declared units. Insulation R is a US product rating. |
+| Occurrence exterior exposure | element.isExternal | common | Pset_*Common |  |  | adopted |  |
+| Occurrence load-bearing status | element.loadBearing | common | Pset_*Common |  |  | adopted |  |
+| Occurrence fire rating | element.fireRating | common | Pset_*Common |  |  | adopted |  |
+| Occurrence acoustic rating | element.acousticRating | common | Pset_*Common |  |  | adopted |  |
+| Occurrence thermal transmittance | element.thermalTransmittance | common | Pset_*Common |  |  | adopted |  |
+| Occurrence mark | element.mark | common | Tag |  |  | adopted |  |
+| Occurrence classification | element.classification | common | IfcClassificationReference |  |  | adopted |  |
+| Type exterior exposure | element-type.isExternal | common | Pset_*Common |  |  | adopted |  |
+| Type load-bearing status | element-type.loadBearing | common | Pset_*Common |  |  | adopted |  |
+| Type fire rating | element-type.fireRating | common | Pset_*Common |  |  | adopted |  |
+| Type acoustic rating | element-type.acousticRating | common | Pset_*Common |  |  | adopted |  |
+| Type thermal transmittance | element-type.thermalTransmittance | common | Pset_*Common |  |  | adopted |  |
+| Type mark | element-type.mark | common | Tag |  |  | adopted |  |
+| Type classification | element-type.classification | common | IfcClassificationReference |  |  | adopted |  |
 | Node record discriminator | base.object | common |  |  |  | adopted |  |
 | Node identity | base.id | common |  |  |  | adopted |  |
 | Node display name | base.name | common |  |  |  | adopted |  |
@@ -112,18 +125,18 @@ Regenerate with `bun scripts/generate-vocabulary.ts`; check with
 | Site ground visibility | site.showGround | spatial |  |  |  | adopted |  |
 | Saved site rendering defaults | site.presentation | spatial |  |  |  | adopted |  |
 | Site civic address | site.address | spatial |  |  |  | adopted |  |
-| Parcel facts and provenance | site.parcel | spatial |  |  |  | to-fix | Parcel area is still lotAreaSqFt despite metre-based scene geometry (packages/core/src/schema/nodes/site-facts.ts:28). |
+| Parcel facts and provenance | site.parcel | spatial |  |  |  | adopted |  |
 | Required site yards | site.setbacks | spatial |  |  |  | adopted |  |
 | Site yard citation | site.setbacksSource | spatial |  |  |  | adopted |  |
 | Zoning district | site.zone | spatial |  |  |  | kept | A zoning-code label, not a reference to a room node; retained in the site context. |
 | Street-facing boundary edge | site.frontEdge | spatial |  |  |  | adopted |  |
 | All street boundary edges | site.streetEdges | spatial |  |  |  | adopted |  |
-| Corner sight triangle leg | site.sightTriangleFt | spatial |  |  |  | to-fix | Stored feet must migrate to metres (packages/core/src/schema/nodes/site.ts:116). |
+| Corner sight triangle leg | site.sightTriangle | spatial |  |  |  | adopted |  |
 | True north rotation | site.northRotation | spatial |  |  |  | adopted |  |
 | Imported site evidence dossier | site.dossier | spatial |  |  |  | kept | Preserves section status and source evidence as open facts; missing coverage is not a negative finding. |
-| Terrain contour display interval | site.contourIntervalIn | spatial |  |  |  | to-fix | Stored inches must migrate to metres (packages/core/src/schema/nodes/site.ts:125). |
+| Terrain contour display interval | site.contourInterval | spatial |  |  |  | adopted |  |
 | Terrain contours in 3D | site.contours3d | spatial |  |  |  | adopted |  |
-| Surveyed terrain contours | site.terrainContours | spatial |  |  |  | to-fix | Plan points are metres but intervalFt and elevationFt are feet (packages/core/src/schema/nodes/site.ts:134). |
+| Surveyed terrain contours | site.terrainContours | spatial |  |  |  | adopted |  |
 | Project wall assembly definitions | site.wallTypes | spatial |  |  |  | adopted |  |
 | Site hierarchy children | site.children | spatial |  |  |  | adopted |  |
 | Building hierarchy children | building.children | spatial |  |  |  | adopted |  |

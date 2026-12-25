@@ -2,6 +2,8 @@ import {
   type AnyNode,
   type AnyNodeDefinition,
   DoorNode,
+  ELEMENT_BASE_KINDS,
+  type ElementBaseSlug,
   LevelNode,
   nodeRegistry,
   registerNode,
@@ -31,7 +33,12 @@ export function registerFixtureNodes() {
     registerNode({
       kind,
       extensions: { 'pascal:editor/floorplan': { data: roles[kind as keyof typeof roles] } },
-      schemaVersion: 1,
+      ...(ELEMENT_BASE_KINDS[kind as ElementBaseSlug]
+        ? {
+            elementBase: true,
+            schemaVersion: ELEMENT_BASE_KINDS[kind as ElementBaseSlug]!.version,
+          }
+        : { schemaVersion: 1 }),
       schema,
       category: 'structure',
       capabilities: { selectable: {} },
@@ -99,11 +106,13 @@ export function fixture() {
   const upperWall = WallNode.parse({
     ...other,
     id: 'wall_upper',
+    containedIn: undefined,
     parentId: upper.id,
     children: ['window_upper'],
   })
   const upstairs = WindowNode.parse({
     ...extra,
+    hostedBy: undefined,
     id: 'window_upper',
     parentId: upperWall.id,
     wallId: upperWall.id,

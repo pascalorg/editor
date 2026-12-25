@@ -21,12 +21,8 @@ import { SurfaceBinding } from '../schema/intent'
 import { cloneLevelSubtree } from '../utils/clone-scene-graph'
 import { authoredProjection, derivedParts, mergeAuthoredParts } from './derived'
 import { resolveAll, settleIntentGraph } from './graph'
-import {
-  evaluateSurface,
-  resolveNodeSurfacePose,
-  resolveSurfacePose,
-  surfaceFeatures,
-} from './surfaces'
+import { evaluateSurface, surfaceFeatures } from './surface-charts'
+import { resolveNodeSurfacePose, resolveSurfacePose } from './surface-placement'
 
 const local = { origin: 'local', history: 'record' } as const
 function fixture() {
@@ -35,6 +31,7 @@ function fixture() {
   const roof = RoofNode.parse({ id: 'roof_r', parentId: level.id })
   const host = RoofSegmentNode.parse({
     id: 'rseg_s',
+    containedIn: level.id,
     parentId: roof.id,
     roofType: 'gable',
     width: 10,

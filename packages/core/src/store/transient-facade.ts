@@ -7,6 +7,9 @@ export function createTransientFacade<T extends object>(
   owner: string,
   channels: Partial<Record<keyof T, keyof Preview>>,
   config: StateCreator<T>,
+  followersFor?: (
+    overrides: NonNullable<Preview['overrides']>,
+  ) => NonNullable<Preview['overrides']>,
 ) {
   const transient = liveSceneDocument.transient
   const read = (state: T, preview: Preview | undefined): T => {
@@ -60,6 +63,10 @@ export function createTransientFacade<T extends object>(
           merged.overrides = overrides
         } else Object.assign(merged, { [channel]: { ...merged[channel], ...values } })
       }
+    }
+    if (merged.overrides && followersFor) {
+      const followers = followersFor(merged.overrides)
+      if (Object.keys(followers).length) merged.overrides = { ...followers, ...merged.overrides }
     }
     const state = store.getState(),
       next = read(state, merged)

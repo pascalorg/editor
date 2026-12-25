@@ -9,32 +9,31 @@
  * The functions here are stable contract — Phase 3 only adds, never removes.
  */
 
+import { TUNING } from '../tuning'
 import type { BuildingPose } from './alignment'
 
 export type Vec2 = readonly [number, number]
 export type Vec3 = readonly [number, number, number]
 
-/** Default planar grid spacing in meters. Matches the editor's wall tool. */
-export const DEFAULT_GRID_STEP = 0.25
-
-/** Default angle-snap step — π/12 = 15°. */
-export const DEFAULT_ANGLE_STEP = Math.PI / 12
-
 // ─── Grid snap ────────────────────────────────────────────────────────
 
+// Published for plugins; the values are the table's.
+export const DEFAULT_GRID_STEP = TUNING.grid.fallback
+export const DEFAULT_ANGLE_STEP = TUNING.turn.step
+
 /** Snaps a single scalar to the nearest multiple of `step`. */
-export function snapScalar(value: number, step: number = DEFAULT_GRID_STEP): number {
+export function snapScalar(value: number, step: number = TUNING.grid.fallback): number {
   if (step <= 0) return value
   return Math.round(value / step) * step
 }
 
 /** Snaps a 2D point to a regular planar grid. */
-export function snapPointToGrid(point: Vec2, step: number = DEFAULT_GRID_STEP): Vec2 {
+export function snapPointToGrid(point: Vec2, step: number = TUNING.grid.fallback): Vec2 {
   return [snapScalar(point[0], step), snapScalar(point[1], step)]
 }
 
 /** Snaps a 3D point to a regular grid in the X/Z plane, preserving Y. */
-export function snapVec3ToGrid(point: Vec3, step: number = DEFAULT_GRID_STEP): Vec3 {
+export function snapVec3ToGrid(point: Vec3, step: number = TUNING.grid.fallback): Vec3 {
   return [snapScalar(point[0], step), point[1], snapScalar(point[2], step)]
 }
 
@@ -55,7 +54,7 @@ export function snapWorldXZToBuildingLocal(
   worldZ: number,
   buildingPosition: Vec3,
   buildingRotationY: number,
-  step: number = DEFAULT_GRID_STEP,
+  step: number = TUNING.grid.fallback,
 ): { world: [number, number]; local: [number, number] } {
   if (step <= 0) {
     const dx = worldX - buildingPosition[0]
@@ -114,7 +113,7 @@ export function snapLocalXZInWorld(
 export function snapPointToAngle(
   from: Vec2,
   cursor: Vec2,
-  angleStep: number = DEFAULT_ANGLE_STEP,
+  angleStep: number = TUNING.turn.step,
   gridStep?: number,
 ): Vec2 {
   const dx = cursor[0] - from[0]
@@ -139,7 +138,7 @@ export function snapPointToAngle(
 export function snapPointAlongAngleRay(
   from: Vec2,
   cursor: Vec2,
-  angleStep: number = DEFAULT_ANGLE_STEP,
+  angleStep: number = TUNING.turn.step,
   distanceStep?: number,
 ): Vec2 {
   const dx = cursor[0] - from[0]

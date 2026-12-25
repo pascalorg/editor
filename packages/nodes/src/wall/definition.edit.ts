@@ -1,8 +1,11 @@
-import type { AnyNodeId, WallNode as WallNodeType } from '@pascal-app/core'
+import type { WallNode as WallNodeType } from '@pascal-app/core'
+import { isNativeWall } from '@pascal-app/core'
 
 import {
   DRAFTING_SURFACE_EXTENSION_KEY,
+  DRAWING_OUTLINE_EXTENSION_KEY,
   type DraftingSurfaceExtension,
+  type DrawingOutlineExtension,
   type FloorplanNodeExtension,
   getWallDrawVariant,
   type NodePanelModel,
@@ -13,20 +16,15 @@ import {
 } from '@pascal-app/editor'
 import type { NodeEditContribution } from '../definition-contributions'
 import { buildWallContextualDimensions } from './contextual-dimensions'
-import { hasWallCurveBlockingChildren } from './curve-eligibility'
-import {
-  wallCurveAffordance,
-  wallMoveEndpointAffordance,
-  wallThicknessAffordance,
-} from './floorplan-affordances'
-import { wallFloorplanMoveTarget } from './floorplan-move'
+import { curtainCellTarget } from './curtain-fields'
+import { planDrawnWalls, wallDraftLook } from './draw-plan'
 import { wallFloorplanSiblingOverrides } from './floorplan-overrides'
+import { wallHandles } from './handles'
 import { wallPaint } from './paint'
 import {
   type WallReferenceValue,
   wallAssemblyMultiControls,
   wallReferenceModel,
-  wallSettings,
 } from './panel-model'
 import { wallParametrics } from './parametrics'
 import type { WallNode } from './schema'
@@ -64,7 +62,6 @@ export const wallEditContribution: NodeEditContribution<typeof WallNode> = {
   snapProfile: 'structural',
   extensions: {
     [PANEL_MODEL_EXTENSION]: {
-      rows: ({ node, nodes, update }) => wallSettings(node, nodes, update),
       multiControls: ({ selection, nodes }) => {
         const reference = wallReferenceModel(selection, nodes)
         return [
@@ -84,7 +81,7 @@ export const wallEditContribution: NodeEditContribution<typeof WallNode> = {
     [DRAFTING_SURFACE_EXTENSION_KEY]: {
       kind: 'wall',
       classifyFace: (node, localNormal) => {
-        if (node?.type !== 'wall') return null
+        if (!isNativeWall(node)) return null
         const dx = node.end[0] - node.start[0]
         const dz = node.end[1] - node.start[1]
         const length = Math.hypot(dx, dz)
@@ -97,22 +94,19 @@ export const wallEditContribution: NodeEditContribution<typeof WallNode> = {
         return { face: 'end' }
       },
     } satisfies DraftingSurfaceExtension,
+    [DRAWING_OUTLINE_EXTENSION_KEY]: {
+      outlines: [{ source: 'rectangle' }, { source: 'polygon' }, { source: 'line' }],
+      joins: true,
+      tab: 'angle',
+    } satisfies DrawingOutlineExtension,
     'pascal:editor/floorplan': {
       data: { role: 'host' },
-      tool: () => import('./floorplan-tool'),
       reshapeLayers: { split: () => import('./split-floorplan-layer') },
       contextualDimensions: buildWallContextualDimensions,
       planHitSelectsNode: true,
       selectionDimensions: ({ node, nodes, faces }) => selectedWallDimensions(nodes, node, faces),
       actionMenu: {
         actions: () => import('./actions'),
-        canCurve: ({ node, nodes }) =>
-          !hasWallCurveBlockingChildren(
-            node.children.flatMap((childId) => {
-              const child = nodes[childId as AnyNodeId]
-              return child ? [child] : []
-            }),
-          ),
       },
     } satisfies FloorplanNodeExtension<WallNode>,
   },
@@ -124,35 +118,20 @@ export const wallEditContribution: NodeEditContribution<typeof WallNode> = {
     paint: wallPaint,
   },
   parametrics: wallParametrics,
-  // Height arrow + side-move arrows + corner pickers all live in the legacy
-  // `wall-move-side-handles.tsx` component. The registry handle path didn't
-  // render correctly for walls specifically; revisit once that's diagnosed.
-
-  // Stage D — all four wall drag affordances live in this folder.
-  // curve / move-endpoint / move are 1:1 ports of the legacy tools
-  // (same snap pipelines, linked-wall corner cascade with
-  // `planWallMoveJunctions`, ALT-detach, bridge wall previews,
-  // auto-slab live preview, history dances). Placement is wired via
-  // `def.tool`.
-  tool: () => import('./tool'),
+  subTarget: curtainCellTarget,
+  // Its height arrow comes from `intent.top`; its push arrows are the room handles'.
+  handles: (node, scene) => wallHandles(node, scene),
+  placement: {
+    family: 'draw-along-path',
+    options: { ends: 'free', vertical: false, closable: true, single: true },
+    create: planDrawnWalls,
+    placedFields: (node, context) => wallDraftLook(node, context ?? { nodes: {} }),
+  },
   preview: () => import('./preview'),
   affordanceTools: {
-    curve: () => import('./curve-tool'),
-    'move-endpoint': () => import('./move-endpoint-tool'),
-    move: () => import('./move-tool'),
     split: () => import('./split-tool'),
   },
   floorplanDependsOnSiblings: true,
-  // 2D drag affordances triggered by `endpoint-handle` primitives in
-  // `def.floorplan`'s output. Sister to `affordanceTools` (3D) — the
-  // same legacy `MoveWallEndpointTool` flow, reachable from both the
-  // R3F canvas and the floor-plan SVG.
-  floorplanAffordances: {
-    'move-endpoint': wallMoveEndpointAffordance,
-    curve: wallCurveAffordance,
-    thickness: wallThicknessAffordance,
-  },
-  floorplanMoveTarget: wallFloorplanMoveTarget,
   floorplanSiblingOverrides: wallFloorplanSiblingOverrides,
   // The gesture row follows the Rooms variant picked in the Build panel (the
   // HUD header names it); the variant itself is never cycled from here.
@@ -168,15 +147,12 @@ export const wallEditContribution: NodeEditContribution<typeof WallNode> = {
       visible: whenWallVariant('polygon'),
     },
     { key: 'Left click', label: 'Set wall start / end', visible: whenWallVariant('walls') },
-    // A started Polygon room holds square; Alt lets it go.
-    { key: 'Alt', label: 'Free angle', visible: whenWallVariant('polygon') },
-    { key: 'Esc', label: 'Cancel' },
   ],
   // The split session (`split-session.ts`) is the wall's own reshape; the HUD
   // shows these while it runs. The snapping chip comes from the scope.
   affordanceHints: {
     split: [
-      { key: 'Left click', label: 'Split at the marks' },
+      { key: 'Left click', label: 'Split at the marks, again for the next cut' },
       {
         key: 'Scroll',
         label: 'Cuts',
@@ -206,7 +182,7 @@ export const wallEditContribution: NodeEditContribution<typeof WallNode> = {
           value: () => (useWallSplit.getState().draft?.cuts ?? 1) === 1,
         },
       },
-      { key: 'Esc', label: 'Cancel' },
+      { key: 'Esc', label: 'Done' },
     ],
   },
 }

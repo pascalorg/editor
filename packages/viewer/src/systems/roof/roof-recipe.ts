@@ -1,6 +1,7 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  drawsApartFromRoof,
   type EavePoint,
   type GlazedRoofPiece,
   getBarrelRoofFaces,
@@ -17,13 +18,14 @@ import {
   getRoofShapeInsets,
   getRoofShapeRatios,
   getSegmentSlopeFrame,
-  hasSegmentMaterialOverride,
   isBandedShedSegment,
   isGlazedRoofSegment,
   isIndependentRoofSegment,
+  isNativeRoof,
   LUMBER_DEPTH,
   normalizeRoofSegmentTrim,
   pointInPolygon2D,
+  queryNodes,
   ROOF_SHAPE_DEFAULTS,
   type RoofEaveProfile,
   type RoofNode,
@@ -47,21 +49,19 @@ import {
   ROOF_HEEL_MATERIAL_INDEX,
 } from './roof-material-slots'
 
-export type RoofCut = { positions: number[]; indices?: number[]; scope: 'all' | 'wall' }
+export type RoofCut = {
+  positions: number[]
+  indices?: number[]
+  scope: 'all' | 'wall'
+}
 export type RoofCuts = Record<string, RoofCut[]>
-function cutGeometryFromData(data: RoofCut) {
+function cutGeometry(data: RoofCut) {
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(data.positions, 3))
   if (data.indices) geometry.setIndex(data.indices)
   geometry.computeVertexNormals()
   ensureRenderableGeometryAttributes(geometry)
   return geometry
-}
-const cutGeometry = cutGeometryFromData
-export function clearRoofRecipeCache() {
-  for (const cached of mergedRoofSegmentGeometryCache.values())
-    disposeCachedMergedRoofSegmentGeometrySet(cached)
-  mergedRoofSegmentGeometryCache.clear()
 }
 function csgGeometry(brush: Brush): THREE.BufferGeometry {
   return brush.geometry as unknown as THREE.BufferGeometry
@@ -185,151 +185,90 @@ export function createDegenerateRoofPlaceholder(): THREE.BufferGeometry {
   return placeholder
 }
 
-// Pending merged-roof updates carried across frames (for throttling)
-function subtractAccessoryCuts(
-  brushes: RoofSegmentBrushSet,
-  segment: RoofSegmentNode,
-  cuts: RoofCuts,
-) {
-  let workingShin = brushes.shinSlab
-  let workingDeck = brushes.deckSlab
-  let workingWall = brushes.wallBrush
-  try {
-    for (const data of cuts[segment.id] ?? []) {
-      const cutGeo = cutGeometry(data)
-      // Wrap the kind-emitted geometry in a Brush. Kinds return raw
-      // shapes; the viewer welds (mandatory after rotations leave
-      // duplicated verts), attaches a single material group, and
-      // builds the bounds tree — keeping kind code free of
-      // three-bvh-csg / three-mesh-bvh imports.
-      const welded = mergeVertices(cutGeo, 1e-4)
-      cutGeo.dispose()
-      const idxCount = welded.getIndex()?.count ?? 0
-      if (idxCount === 0) {
-        welded.dispose()
-        continue
-      }
-      welded.clearGroups()
-      welded.addGroup(0, idxCount, 0)
-      welded.computeVertexNormals()
-      ensureRenderableGeometryAttributes(welded)
-      computeGeometryBoundsTree(welded)
-      const cut = new Brush(welded, dummyMats[0])
-      cut.updateMatrixWorld()
+/**
+ * The cutter of an opening. Kinds return raw shapes; the viewer welds (mandatory after rotations
+ * leave duplicated verts), attaches a single material group and builds the bounds tree, keeping
+ * kind code free of three-bvh-csg / three-mesh-bvh imports.
+ */
+function openingCutter(data: RoofCut): Brush | null {
+  const raw = cutGeometry(data)
+  const welded = mergeVertices(raw, 1e-4)
+  raw.dispose()
+  const count = welded.getIndex()?.count ?? 0
+  if (count === 0) {
+    welded.dispose()
+    return null
+  }
+  welded.clearGroups()
+  welded.addGroup(0, count, 0)
+  welded.computeVertexNormals()
+  const cutter = new Brush(welded, dummyMats[0])
+  prepareBrushForCSG(cutter)
+  return cutter
+}
 
-      const cutScope = data.scope
-      try {
-        if (cutScope !== 'wall') {
-          const nextShin = csgEvaluator.evaluate(workingShin, cut, SUBTRACTION) as Brush
-          workingShin.geometry.dispose()
-          prepareBrushForCSG(nextShin)
-          workingShin = nextShin
-
-          const nextDeck = csgEvaluator.evaluate(workingDeck, cut, SUBTRACTION) as Brush
-          workingDeck.geometry.dispose()
-          prepareBrushForCSG(nextDeck)
-          workingDeck = nextDeck
-        }
-
-        const nextWall = csgEvaluator.evaluate(workingWall, cut, SUBTRACTION) as Brush
-        workingWall.geometry.dispose()
-        prepareBrushForCSG(nextWall)
-        workingWall = nextWall
-      } finally {
-        cut.geometry.dispose()
-      }
+/** Cuts the openings out of `brushes`, one after the other in the order they stand on the segment. */
+function subtractAccessoryCuts(brushes: RoofSegmentBrushSet, cuts: readonly RoofCut[]) {
+  const subtract = (part: 'shinSlab' | 'deckSlab' | 'wallBrush', cut: Brush) => {
+    const next = csgEvaluator.evaluate(brushes[part], cut, SUBTRACTION) as Brush
+    brushes[part].geometry.dispose()
+    prepareBrushForCSG(next)
+    brushes[part] = next
+  }
+  for (const data of cuts) {
+    const cutter = openingCutter(data)
+    if (!cutter) continue
+    if (data.scope !== 'wall') {
+      subtract('shinSlab', cutter)
+      subtract('deckSlab', cutter)
     }
-  } finally {
-    brushes.shinSlab = workingShin
-    brushes.deckSlab = workingDeck
-    brushes.wallBrush = workingWall
+    subtract('wallBrush', cutter)
+    cutter.geometry.dispose()
   }
 }
 
-function getMergedRoofSegmentBrushes(
-  roofNode: RoofNode,
+/**
+ * A segment's brushes with its openings cut, in its own frame or in its roof's (`place`); the caller
+ * owns them.
+ */
+function getCutSegmentBrushes(
+  roof: RoofNode | undefined,
   segment: RoofSegmentNode,
-  nodes: Record<string, AnyNode>,
-  framing: boolean,
-  cuts: RoofCuts,
+  nodes: Record<string, AnyNode> | undefined,
+  framed: boolean,
+  cuts: readonly RoofCut[] = [],
+  place?: THREE.Matrix4,
 ): RoofSegmentBrushSet | null {
-  const segmentId = segment.id as AnyNodeId
-  const framingDepth = framing ? roofFramingDepth(segment) : 0
-  const cacheKey = getMergedRoofSegmentCacheKey(roofNode, segment, nodes, framingDepth, cuts)
-  const cached = mergedRoofSegmentGeometryCache.get(segmentId)
-  if (cached?.key === cacheKey) {
-    return cloneCachedMergedRoofSegmentBrushes(cached)
-  }
-
   const brushes = withSegmentUvMatrix(
     composeSegmentWorldMatrix(
-      roofNode.position,
-      roofNode.rotation ?? 0,
+      roof?.position,
+      roof?.rotation ?? 0,
       segment.position,
       segment.rotation ?? 0,
     ),
     () =>
       getRoofSegmentBrushes(segment, {
-        fascia: wearsFascia(segment, roofNode, nodes),
-        framing: framingDepth,
+        fascia: wearsFascia(segment, roof, nodes),
+        framing: framed ? roofFramingDepth(segment) : 0,
       }),
   )
-  if (!brushes) {
-    disposeCachedMergedRoofSegmentGeometrySet(cached)
-    mergedRoofSegmentGeometryCache.delete(segmentId)
-    return null
-  }
-
+  if (!brushes) return null
   try {
-    subtractAccessoryCuts(brushes, segment, cuts)
+    subtractAccessoryCuts(brushes, cuts)
   } catch (error) {
     disposeRoofSegmentBrushSet(brushes)
     throw error
   }
-
-  _matrix.compose(
-    _position.set(segment.position[0], segment.position[1], segment.position[2]),
-    _quaternion.setFromAxisAngle(_yAxis, segment.rotation),
-    _scale,
-  )
-
-  const applyTransform = (brush: Brush) => {
-    csgGeometry(brush).applyMatrix4(_matrix)
-    brush.updateMatrixWorld()
+  if (place) {
+    for (const part of BRUSHES) {
+      csgGeometry(brushes[part]).applyMatrix4(place)
+      // The inside, drawn a hair wide about its own middle, would shift about the roof's.
+      brushes[part].scale.set(1, 1, 1)
+      prepareBrushForCSG(brushes[part])
+    }
+    brushes.rakeBoards?.applyMatrix4(place)
   }
-
-  applyTransform(brushes.shinSlab)
-  applyTransform(brushes.deckSlab)
-  applyTransform(brushes.wallBrush)
-  applyTransform(brushes.innerBrush)
-  brushes.rakeBoards?.applyMatrix4(_matrix)
-
-  const nextCached: CachedMergedRoofSegmentGeometrySet = {
-    key: cacheKey,
-    deckSlab: {
-      geometry: csgGeometry(brushes.deckSlab).clone(),
-      materials: csgMaterials(brushes.deckSlab),
-    },
-    shinSlab: {
-      geometry: csgGeometry(brushes.shinSlab).clone(),
-      materials: csgMaterials(brushes.shinSlab),
-    },
-    wallBrush: {
-      geometry: csgGeometry(brushes.wallBrush).clone(),
-      materials: csgMaterials(brushes.wallBrush),
-    },
-    innerBrush: {
-      geometry: csgGeometry(brushes.innerBrush).clone(),
-      materials: csgMaterials(brushes.innerBrush),
-    },
-    rakeBoards: brushes.rakeBoards?.clone() ?? null,
-  }
-  disposeCachedMergedRoofSegmentGeometrySet(cached)
-  mergedRoofSegmentGeometryCache.set(segmentId, nextCached)
-
-  const cloned = cloneCachedMergedRoofSegmentBrushes(nextCached)
-  disposeRoofSegmentBrushSet(brushes)
-  return cloned
+  return brushes
 }
 
 function buildMergedRoofGeometry(
@@ -353,10 +292,7 @@ function buildMergedRoofGeometry(
       const scn = nodes[id]
       return scn?.type === 'roof-segment' ? scn : undefined
     })
-    .filter(
-      (n): n is RoofSegmentNode =>
-        n !== undefined && !hasSegmentMaterialOverride(n) && !isIndependentRoofSegment(n),
-    )
+    .filter((n): n is RoofSegmentNode => n !== undefined && !drawsApartFromRoof(n))
 
   if (children.length === 0) {
     output.dispose()
@@ -397,7 +333,12 @@ function buildMergedRoofGeometry(
       continue
     }
     csgChildren.push(child)
-    const brushes = getMergedRoofSegmentBrushes(roofNode, child, nodes, framing, cuts)
+    const place = new THREE.Matrix4().compose(
+      _position.set(child.position[0], child.position[1], child.position[2]),
+      _quaternion.setFromAxisAngle(_yAxis, child.rotation),
+      _scale,
+    )
+    const brushes = getCutSegmentBrushes(roofNode, child, nodes, framing, cuts[child.id], place)
     if (!brushes) continue
     if (brushes.rakeBoards) {
       rakeBoardGeometries.push(brushes.rakeBoards)
@@ -632,32 +573,7 @@ type RoofSegmentBrushSet = {
   rakeBoards: THREE.BufferGeometry | null
 }
 
-type CachedMergedRoofSegmentGeometrySet = {
-  key: string
-  deckSlab: CachedMergedRoofSegmentBrush
-  shinSlab: CachedMergedRoofSegmentBrush
-  wallBrush: CachedMergedRoofSegmentBrush
-  innerBrush: CachedMergedRoofSegmentBrush
-  rakeBoards: THREE.BufferGeometry | null
-}
-
-type CachedMergedRoofSegmentBrush = {
-  geometry: THREE.BufferGeometry
-  materials: THREE.Material[]
-}
-
-const mergedRoofSegmentGeometryCache = new Map<AnyNodeId, CachedMergedRoofSegmentGeometrySet>()
-
-function disposeCachedMergedRoofSegmentGeometrySet(
-  cached: CachedMergedRoofSegmentGeometrySet | undefined,
-) {
-  if (!cached) return
-  cached.deckSlab.geometry.dispose()
-  cached.shinSlab.geometry.dispose()
-  cached.wallBrush.geometry.dispose()
-  cached.innerBrush.geometry.dispose()
-  cached.rakeBoards?.dispose()
-}
+const BRUSHES = ['deckSlab', 'shinSlab', 'wallBrush', 'innerBrush'] as const
 
 function disposeRoofSegmentBrushSet(brushes: RoofSegmentBrushSet) {
   brushes.deckSlab.geometry.dispose()
@@ -665,42 +581,6 @@ function disposeRoofSegmentBrushSet(brushes: RoofSegmentBrushSet) {
   brushes.wallBrush.geometry.dispose()
   brushes.innerBrush.geometry.dispose()
   brushes.rakeBoards?.dispose()
-}
-
-function cloneCachedBrush(cached: CachedMergedRoofSegmentBrush): Brush {
-  const brush = new Brush(cached.geometry.clone(), cached.materials)
-  prepareBrushForCSG(brush)
-  return brush
-}
-
-function cloneCachedMergedRoofSegmentBrushes(
-  cached: CachedMergedRoofSegmentGeometrySet,
-): RoofSegmentBrushSet {
-  return {
-    deckSlab: cloneCachedBrush(cached.deckSlab),
-    shinSlab: cloneCachedBrush(cached.shinSlab),
-    wallBrush: cloneCachedBrush(cached.wallBrush),
-    innerBrush: cloneCachedBrush(cached.innerBrush),
-    rakeBoards: cached.rakeBoards?.clone() ?? null,
-  }
-}
-
-function getMergedRoofSegmentCacheKey(
-  roofNode: RoofNode,
-  segment: RoofSegmentNode,
-  nodes: Record<string, AnyNode>,
-  framing: number,
-  cuts: RoofCuts,
-): string {
-  return JSON.stringify({
-    roofPosition: roofNode.position ?? [0, 0, 0],
-    roofRotation: roofNode.rotation ?? 0,
-    // a shed's fascia depends on whether its roof is a composite of pieces
-    composite: isCompositeRoof(roofNode, nodes),
-    segment,
-    accessories: cuts[segment.id],
-    framing,
-  })
 }
 
 export function mapRoofGroupMaterialIndex(
@@ -1540,6 +1420,10 @@ export function getRoofSegmentBrushes(
   // the 2D floorplan and the slope frame (which derives activeRh from the
   // same ratio). A hardcoded 0.25 desyncs the gablet from the parameter.
   const baseI = Math.min(width, depth) * node.dutchHipWidthRatio
+  const reach = getRoofSegmentDeckReach(node)
+  // The deck breaks a mansard's slope this far in from the eave; the walls under it break on the
+  // same line in plan, or their steeper face comes out through the shallow slope.
+  const mansardI = Math.min(width, depth) * shapeRatios.mansardSteepWidthRatio
 
   const plateSeated = wallHeight <= 0
   // `xExt`: how far the volume reaches along x, where a gable's rakes are; the eaves' `wExt` else.
@@ -1595,7 +1479,10 @@ export function getRoofSegmentBrushes(
       wh: whV,
       rh: rhV,
       baseY: safeBaseY,
-      insets: { dutchI: structuralI },
+      insets: {
+        dutchI: structuralI,
+        mansardI: Math.max(0.005, mansardI - (reach.z - wExt)),
+      },
       baseW: width,
       baseD: depth,
       tanTheta,
@@ -1610,7 +1497,6 @@ export function getRoofSegmentBrushes(
   const wallGeo = getVol(wallThickness / 2, 0, 0, 0, false, undefined, true)
   const innerGeo = getVol(-wallThickness / 2, 0, -5, 2, false, undefined, true)
 
-  const reach = getRoofSegmentDeckReach(node)
   const deckExt = reach.z
 
   // A shed's deck and shingle edges take the wall/trim slot, unless it wears
@@ -2046,14 +1932,13 @@ function buildIndependentRoofSegmentGeometry(
     return next
   }
   for (const data of cuts[node.id] ?? []) {
-    const cutGeometry = cutGeometryFromData(data)
-    const cutter = new Brush(cutGeometry, dummyMats[0])
+    const cutter = openingCutter(data)
+    if (!cutter) continue
     try {
-      prepareBrushForCSG(cutter)
       if (data.scope !== 'wall') covering = subtract(covering, cutter)
       walls = subtract(walls, cutter)
     } finally {
-      cutGeometry.dispose()
+      cutter.geometry.dispose()
     }
   }
   const parts = [covering, walls]
@@ -2085,7 +1970,7 @@ function buildRoofSegmentGeometry(
   options: { framing?: boolean; cuts?: RoofCuts } = {},
 ): THREE.BufferGeometry {
   const parentNode = node.parentId ? nodes?.[node.parentId] : undefined
-  const parentRoof = parentNode?.type === 'roof' ? parentNode : undefined
+  const parentRoof = isNativeRoof(parentNode) ? parentNode : undefined
   const parentRoofPosition = parentRoof?.position
   const parentRoofRotation = parentRoof?.rotation ?? 0
   const segmentWorldMatrix = composeSegmentWorldMatrix(
@@ -2112,23 +1997,15 @@ function buildRoofSegmentGeometry(
     ensureRenderableGeometryAttributes(result)
     return result
   }
-  const brushes = withSegmentUvMatrix(segmentWorldMatrix, () =>
-    getRoofSegmentBrushes(node, {
-      fascia: wearsFascia(node, parentRoof, nodes),
-      framing: options.framing ? roofFramingDepth(node) : 0,
-    }),
+  const brushes = getCutSegmentBrushes(
+    parentRoof,
+    node,
+    nodes,
+    options.framing === true,
+    nodes && options.cuts?.[node.id],
   )
   if (!brushes) {
     throw new Error('Unable to build roof segment')
-  }
-
-  if (nodes) {
-    try {
-      subtractAccessoryCuts(brushes, node, options.cuts ?? {})
-    } catch (error) {
-      disposeRoofSegmentBrushSet(brushes)
-      throw error
-    }
   }
 
   const { deckSlab, shinSlab, wallBrush, innerBrush, rakeBoards } = brushes
@@ -2248,7 +2125,7 @@ function buildOccludingRoofInterior(
 ): Brush | null {
   if (!node.parentId) return null
   const parent = nodes[node.parentId as AnyNodeId]
-  if (parent?.type !== 'roof') return null
+  if (!isNativeRoof(parent)) return null
 
   const roofEntries = collectSiblingRoofEntries(parent, nodes)
   const currentEntry = roofEntries.find(({ segment }) => segment.id === node.id)
@@ -2332,7 +2209,7 @@ function collectSiblingRoofEntries(
   const parent = targetRoof.parentId ? nodes[targetRoof.parentId as AnyNodeId] : undefined
   const orderedRoofIds =
     parent && 'children' in parent && Array.isArray(parent.children)
-      ? parent.children.filter((id): id is RoofNode['id'] => nodes[id]?.type === 'roof')
+      ? parent.children.filter((id): id is RoofNode['id'] => isNativeRoof(nodes[id]))
       : [targetRoof.id]
   if (!orderedRoofIds.includes(targetRoof.id)) orderedRoofIds.push(targetRoof.id)
 
@@ -2939,7 +2816,7 @@ function siblingShedSegments(
   node: RoofSegmentNode,
   nodes: Record<string, AnyNode>,
 ): RoofSegmentNode[] {
-  return Object.values(nodes).filter(
+  return queryNodes(nodes, { type: 'roof-segment' }).filter(
     (candidate): candidate is RoofSegmentNode =>
       candidate.type === 'roof-segment' &&
       candidate.id !== node.id &&
@@ -3041,7 +2918,7 @@ function findSiblingShedAcrossEdge(
 function shedWorldYOrigin(node: RoofSegmentNode, nodes: Record<string, AnyNode>): number {
   if (node.shedJointFrame) return node.shedJointFrame.position[1] + (node.position[1] ?? 0)
   const parent = node.parentId ? nodes[node.parentId] : undefined
-  return (parent?.type === 'roof' ? (parent.position[1] ?? 0) : 0) + (node.position[1] ?? 0)
+  return (isNativeRoof(parent) ? (parent.position[1] ?? 0) : 0) + (node.position[1] ?? 0)
 }
 
 function shedVerticalThickness(node: RoofSegmentNode): number {

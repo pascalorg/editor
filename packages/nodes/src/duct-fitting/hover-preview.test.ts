@@ -34,7 +34,7 @@ for (const surface of [true, false]) {
     const run = DuctSegmentNode.parse({
       parentId: level.id,
       shape: 'round',
-      diameter: 12,
+      diameter: 12 * 0.0254,
       path: [
         [0, 2, 0],
         [3, 2, 0],

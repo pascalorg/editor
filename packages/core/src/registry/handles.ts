@@ -1,3 +1,4 @@
+import type { NodePatch } from '../lib/structure-kernel'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import type { SceneApi } from './types'
 
@@ -14,6 +15,8 @@ import type { SceneApi } from './types'
  * (engageCurve for wall/fence curving, etc.).
  */
 export type EditorApi = {
+  /** The pointer event a handle was pressed with. */
+  press?: { pointerId?: number; pointerType?: string; button?: number; target?: unknown }
   /**
    * Hand the node to its registered move tool (the same path the floating
    * menu's Move icon uses). Implementations clear any in-progress endpoint
@@ -44,7 +47,8 @@ export type EditorApi = {
   engageTangentMove: (node: AnyNode, index: number, side: 'in' | 'out') => void
 }
 
-export type HandlePortal = 'self' | 'parent' | 'grandparent'
+/** `host`: the node draws nothing of its own, and its handles stand in what it is in. */
+export type HandlePortal = 'self' | 'parent' | 'grandparent' | 'host'
 
 export type HandlePortalTarget<N> = (node: N, sceneApi: SceneApi) => AnyNodeId | null | undefined
 
@@ -52,10 +56,15 @@ export type HandleAxis = 'x' | 'y' | 'z'
 
 export type HandleAnchor = 'center' | 'min' | 'max'
 
-/** Keyboard modifiers captured for a handle-resize tick. */
+/** What is held during a tick of a handle's drag, beside where the pointer is. */
 export type HandleDragModifiers = {
   readonly altKey: boolean
   readonly shiftKey?: boolean
+  /**
+   * The line of sight through the pointer, in the node's parent frame: what slides on a wall reads
+   * its height there from it. None on the plan.
+   */
+  readonly ray?: { readonly origin: readonly number[]; readonly direction: readonly number[] }
 }
 
 export type HandlePreviewSession<N> = {
@@ -255,6 +264,8 @@ export type ExtentHandle<N> = {
    * the selection and resets when the node is deselected.
    */
   latchGroup?: string
+  /** The value a double-click takes the handle back to, in one step (a cut corner made whole). */
+  reset?: number
 }
 
 export type AngleHandle<N = any> = {
@@ -272,6 +283,8 @@ export type AngleHandle<N = any> = {
   /** Optional metadata for descriptors that bundle two handles per kind. */
   end?: 'start' | 'end'
   apply: (initialNode: N, delta: number, sceneApi: SceneApi) => Partial<N>
+  /** The committed write, when a turn changes more than the node; as an extent's `commit`. */
+  commit?: (node: N, patch: Partial<N>, sceneApi: SceneApi, modifiers?: HandleDragModifiers) => void
   visible?: (node: N, sceneApi: SceneApi) => boolean
   placement: HandlePlacement<N>
   portal?: HandlePortal
@@ -310,11 +323,64 @@ export type AngleHandle<N = any> = {
   rotationCenter?: (node: N, sceneApi: SceneApi) => readonly [number, number, number]
 }
 
+/** A measure or a note shown while a handle is dragged. */
+export type HandleReadout = { text: string; at: readonly [number, number, number] }
+
+/** One edit at one place of a drag: what is written, and the same edit as it is shown. */
+export type HandleEditPlan = {
+  changes: {
+    create: { node: AnyNode; parentId?: AnyNodeId }[]
+    update: { id: AnyNodeId; data: Partial<AnyNode> }[]
+    delete: AnyNodeId[]
+  }
+  /** What nodes already there look like after it. */
+  writes: ReadonlyArray<readonly [AnyNodeId, Partial<AnyNode>]>
+  /** What it adds, in the node's parent frame. */
+  drafts: readonly AnyNode[]
+  /** What the scene itself makes of it, on every storey: rooms, floors and ceilings. */
+  rooms?: readonly NodePatch[]
+  /** Something it does besides that a person should know of, said beside the pointer. */
+  notice?: string | null
+  /** Why it stops short of the pointer or cannot be built, said beside the pointer. */
+  reason?: string | null
+  /** It cannot be built: a release writes nothing. */
+  refused?: boolean
+}
+
+/**
+ * What a point is on the outline or line it belongs to: one of its own points, a place where taking
+ * it adds one, or a point of second rank (a tangent's end), drawn small until pointed at.
+ */
+export type PointRole = 'corner' | 'add' | 'quiet'
+
 export type PointHandle<N = any> = {
   kind: 'point'
-  /** Double-click removes a list point while retaining its minimum cardinality. */
-  list?: { field: string; index: number; minLength: number }
+  /**
+   * Double-click removes a list point while retaining its minimum cardinality. `points` is the list
+   * the handles stand on, where the node's own copy of it is derived (see `writes`).
+   */
+  list?: {
+    field: string
+    index: number
+    minLength: number
+    points?: readonly (readonly number[])[]
+    /** Points that go when this one is taken away, itself included: those of the curves it ends. */
+    along?: readonly number[]
+    /** What an outline shaped by hand writes beside its points: it follows nothing else any more. */
+    also?: Partial<N>
+  }
+  /**
+   * The field of the closed outline this point shapes. The editor refuses one that crosses itself or
+   * encloses nothing: it is shown red, no builder sees it, and it is not written.
+   */
+  outline?: string
+  /** A corner where left out. An `'add'` shows its new point at the press; release alone keeps it. */
+  role?: PointRole
+  /** `role: 'add'` only: the `field` of the corner it becomes, which is then the one in hand. */
+  becomes?: string
   target?: (node: N, scene: SceneApi) => AnyNodeId | undefined
+  /** False draws no grip: the node is then picked up by its body, its button or its own handles. */
+  visible?: (node: N, sceneApi: SceneApi) => boolean
   planProjection?: 'auto' | 'omit'
   field?: string
   endpoint?: 'start' | 'end'
@@ -329,6 +395,13 @@ export type PointHandle<N = any> = {
    */
   plane?: 'horizontal' | 'node-normal'
   /**
+   * It moves along one line only, the handle's own X (`placement.rotationY` turns it). A point is
+   * drawn as a dot, since it goes anywhere on its plane; with an axis its direction matters, and it
+   * is an arrow (the side of an outline, pointing out) or, for a `mover`, a two-headed bar. The
+   * framework sets it on a `mover`, with `plane`, from the kind's `placement`.
+   */
+  axis?: 'x'
+  /**
    * `localPos` is the dragged-to position in the node's PARENT-local frame,
    * with the two in-plane axes already grid-snapped (if `snapExtents` is set)
    * and the off-plane axis pinned to its drag-start value. Return the patch
@@ -340,6 +413,39 @@ export type PointHandle<N = any> = {
     sceneApi: SceneApi,
     modifiers?: HandleDragModifiers,
   ) => Partial<N>
+  /**
+   * The nodes that own what the point edits, when that is not the selected node: a stair's hole in
+   * a slab is its opening's shape. `patch` (from `apply`) then only previews; these writes preview
+   * beside it and are what release commits, in one step.
+   */
+  writes?: (
+    initialNode: N,
+    patch: Partial<N>,
+    sceneApi: SceneApi,
+    modifiers?: HandleDragModifiers,
+  ) => ReadonlyArray<readonly [AnyNodeId, Partial<AnyNode>]>
+  /**
+   * The committed write, when a release does more than the drag shows (a wall end dropped on
+   * another wall divides that wall); as an extent's `commit`.
+   */
+  commit?: (node: N, patch: Partial<N>, sceneApi: SceneApi, modifiers?: HandleDragModifiers) => void
+  /**
+   * The whole edit at this place, for a point whose drag changes more than its own node. Both views
+   * show this edit, and a release writes this one and no other.
+   */
+  plan?: (
+    initialNode: N,
+    patch: Partial<N>,
+    sceneApi: SceneApi,
+    modifiers?: HandleDragModifiers,
+  ) => HandleEditPlan | null
+  /** Measures shown beside the drag, each at a point of the node's parent frame. */
+  readout?: (
+    initialNode: N,
+    patch: Partial<N>,
+    sceneApi: SceneApi,
+    modifiers?: HandleDragModifiers,
+  ) => readonly HandleReadout[]
   /**
    * Optional grid-snap footprint for the two in-plane axes, in order
    * `[alongX, alongOther]` — `alongOther` is Z for the 'horizontal' plane and
@@ -374,19 +480,14 @@ export type ActionHandle<N = any> = {
    * Visual override; defaults to the standard chevron arrow. `'move-cross'`
    * reuses the 4-way move cross — a tap-to-engage grip that hands the node to
    * its move tool (via `onActivate`) instead of running the generic translate
-   * drag, so the move tool's own preview / ticker feedback shows up.
+   * drag, so the move tool's own preview / ticker feedback shows up. A
+   * `'corner-picker'` is a point that a move takes up: the point control, as a
+   * `point` handle's.
    */
   shape?: 'arrow' | 'corner-picker' | 'move-cross'
-  /**
-   * `shape: 'corner-picker'` only — render the disc and its outer ring as a
-   * circle instead of the default hexagon.
-   */
-  round?: boolean
-  /**
-   * Required when `shape: 'corner-picker'` — controls the dashed leader's
-   * vertical extent. Pure callback so the descriptor doesn't need to
-   * import 3D libs.
-   */
+  /** `shape: 'corner-picker'` only: a corner where left out. */
+  role?: Exclude<PointRole, 'add'>
+  /** @deprecated A point no longer draws a leader. */
   nodeHeight?: (node: N) => number
   /**
    * `shape: 'move-cross'` only — tilts the flat cross to lie in the right

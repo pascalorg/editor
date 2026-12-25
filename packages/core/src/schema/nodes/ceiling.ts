@@ -24,8 +24,9 @@ export const CeilingNode = BaseNode.extend({
   // Height in meters. Absent = the ceiling follows the level top: its
   // effective height is the same bound its write-clamp uses —
   // min(storey plane, lowest covering-slab underside over the polygon)
-  // − CEILING_CLAMP_MARGIN (see `resolveCeilingHeight`). Present = an
-  // explicit custom height, still write-clamped under that bound.
+  // − CEILING_CLAMP_MARGIN (see `resolveCeilingHeight`). Present = the
+  // height a person gave, kept as it is; what is built goes no higher than
+  // the underside of the floor above.
   height: z.number().optional(),
   // Layers bottom up from `height`, the finished underside: the ceiling's
   // thickness rises from there (`ceilingBuildUpThickness`). Absent = no thickness.

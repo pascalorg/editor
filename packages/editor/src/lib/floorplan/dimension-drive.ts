@@ -1,5 +1,11 @@
 import type { AnyNode, AnyNodeId, DoorNode, WallNode, WindowNode } from '@pascal-app/core'
-import { getLinkedWallUpdates, normalizeDecimalInput } from '@pascal-app/core'
+import {
+  getLinkedWallUpdates,
+  isNativeDoor,
+  isNativeWall,
+  isNativeWindow,
+  normalizeDecimalInput,
+} from '@pascal-app/core'
 
 /**
  * Driving dimensions — WS3.
@@ -165,10 +171,10 @@ export function resolveDimensionDrive(query: DimensionDriveQuery): DimensionDriv
   const dimDirection = unit(subtract(query.end, query.start))
   if (!dimDirection) return { drivable: false, reason: 'degenerate dimension' }
 
-  if (owner.type === 'door' || owner.type === 'window') {
+  if (isNativeDoor(owner) || isNativeWindow(owner)) {
     return resolveOpeningDrive(query, owner as DoorNode | WindowNode, dimDirection)
   }
-  if (owner.type === 'wall') {
+  if (isNativeWall(owner)) {
     return resolveWallDrive(query, owner as WallNode, dimDirection)
   }
   if (owner.type === 'construction-dimension') {
@@ -277,7 +283,7 @@ function resolveOpeningDrive(
   dimDirection: DimensionPlanPoint,
 ): DimensionDriveResolution {
   const wall = opening.wallId ? query.nodes[opening.wallId] : undefined
-  if (wall?.type !== 'wall') return { drivable: false, reason: 'opening has no host wall' }
+  if (!isNativeWall(wall)) return { drivable: false, reason: 'opening has no host wall' }
   if (isNodeLocked(wall)) return { drivable: false, reason: 'host wall is locked' }
   const wallDirection = unit(subtract((wall as WallNode).end, (wall as WallNode).start))
   if (!wallDirection) return { drivable: false, reason: 'degenerate wall' }
@@ -338,10 +344,10 @@ function resolveConstructionDimensionDrive(
     const referenced = reference?.nodeId ? query.nodes[reference.nodeId] : undefined
     if (!referenced) continue
     if (isNodeLocked(referenced)) return { drivable: false, reason: 'anchored node is locked' }
-    if (referenced.type === 'door' || referenced.type === 'window') {
+    if (isNativeDoor(referenced) || isNativeWindow(referenced)) {
       return resolveOpeningDrive(query, referenced as DoorNode | WindowNode, dimDirection)
     }
-    if (referenced.type === 'wall') {
+    if (isNativeWall(referenced)) {
       return resolveWallDrive(query, referenced as WallNode, dimDirection)
     }
   }
@@ -355,7 +361,7 @@ function wallOpenings(
   const openings: Array<DoorNode | WindowNode> = []
   for (const id of wall.children ?? []) {
     const child = nodes[id]
-    if (child && (child.type === 'door' || child.type === 'window')) {
+    if (child && (isNativeDoor(child) || isNativeWindow(child))) {
       openings.push(child as DoorNode | WindowNode)
     }
   }
@@ -427,7 +433,7 @@ export function planDimensionDrive(args: {
 
   if (args.target.kind === 'opening-width') {
     const opening = args.nodes[args.target.openingId]
-    if (!opening || (opening.type !== 'door' && opening.type !== 'window')) return null
+    if (!opening || (!isNativeDoor(opening) && !isNativeWindow(opening))) return null
     const wall = args.nodes[args.target.wallId] as WallNode | undefined
     const wallLength = wall
       ? length(subtract(wall.end as DimensionPlanPoint, wall.start as DimensionPlanPoint))
@@ -441,7 +447,7 @@ export function planDimensionDrive(args: {
 
   if (args.target.kind === 'opening') {
     const opening = args.nodes[args.target.openingId]
-    if (!opening || (opening.type !== 'door' && opening.type !== 'window')) return null
+    if (!opening || (!isNativeDoor(opening) && !isNativeWindow(opening))) return null
     const wall = args.nodes[args.target.wallId] as WallNode | undefined
     const node = opening as DoorNode | WindowNode
     const next = node.position[0] + delta * args.target.sign
@@ -482,7 +488,7 @@ export function planDimensionDrive(args: {
   // shares the moved corner follows it.
   const linked = Object.values(args.nodes).filter(
     (node): node is WallNode =>
-      node?.type === 'wall' &&
+      isNativeWall(node) &&
       node.id !== wall.id &&
       (node.parentId ?? null) === (wall.parentId ?? null) &&
       !isNodeLocked(node) &&

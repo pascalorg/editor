@@ -1,5 +1,4 @@
 import { CylinderGeometry, Group, SphereGeometry, Vector3 } from 'three'
-import { INCHES_TO_METERS } from '../duct-segment/profile'
 import {
   GeometryMesh as Mesh,
   type GeometryMaterial as MeshStandardMaterial,
@@ -50,7 +49,7 @@ export function buildLiquidLineGeometry(node: LiquidLineNode): Group {
   const group = new Group()
   if (node.path.length < 2) return group
 
-  const radius = (node.diameter * INCHES_TO_METERS) / 2
+  const radius = node.diameter / 2
   const copperMat = standardMaterial({
     color: COPPER_COLOR,
     metalness: 0.8,

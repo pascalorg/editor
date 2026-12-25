@@ -55,11 +55,16 @@ export function blockTransformNumericInputFromKey(current: string, key: string):
   return null
 }
 
+/** A number begun but not yet one, such as a lone minus: there is nothing to apply. */
+export function isBlockNumberUnfinished(input: string): boolean {
+  return input === '-' || input === '.' || input === '-.'
+}
+
 export function blockTransformNumericValue(
   input: string,
   operation: BlockTransformOperation,
 ): number | null {
-  if (input === '' || input === '-' || input === '.' || input === '-.') return null
+  if (input === '' || isBlockNumberUnfinished(input)) return null
   const value = Number(input)
   if (!Number.isFinite(value)) return null
   return operation === 'rotate' ? (value * Math.PI) / 180 : value

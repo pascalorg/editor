@@ -1,4 +1,6 @@
 import type { SlotDeclaration } from '../registry/types'
+import { elementBaseKind, isNativeConstruction } from '../schema/element-base-kinds'
+import type { AnyNode } from '../schema/types'
 
 const ACCESSORY_DEFAULT = 'library:preset-softwhite'
 export const CUPOLA_LOUVERS_DEFAULT = 'library:preset-metal'
@@ -39,4 +41,16 @@ export function gutterSlots(): SlotDeclaration[] {
 
 export function downspoutSlots(): SlotDeclaration[] {
   return [{ slotId: 'surface', label: 'Surface', default: ACCESSORY_DEFAULT }]
+}
+
+const recipeSlots: Record<string, () => SlotDeclaration[] | null> = {
+  'box-vent': boxVentSlots,
+  'eyebrow-vent': eyebrowVentSlots,
+  'turbine-vent': turbineVentSlots,
+  'ridge-vent': () => [{ slotId: 'surface', label: 'Surface' }],
+}
+export function nativeAccessorySlots(node: AnyNode) {
+  if (!isNativeConstruction(node) || elementBaseKind(node.type)?.frame !== 'feature') return null
+  const { recipeId } = node.shapeSource
+  return Object.hasOwn(recipeSlots, recipeId) ? recipeSlots[recipeId]!() : null
 }

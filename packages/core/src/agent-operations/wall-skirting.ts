@@ -7,6 +7,7 @@ import {
   type WallNode,
   type WallTrimProfile,
 } from '../schema'
+import { isNativeWall } from '../schema/element-base-kinds'
 import { roomFaceCover } from '../systems/wall/wall-room-sides'
 import { wallTrimPatch } from '../systems/wall/wall-trim'
 import { paint } from './paint'
@@ -64,7 +65,7 @@ export const setWallSkirting: AgentOperation<SetWallSkirtingInput> = (nodes, inp
   const walls: { id: string; faces: WallFace[]; height: number; depth: number }[] = []
   for (const id of new Set(input.wallIds)) {
     const wall = nodes[id]
-    if (wall?.type !== 'wall')
+    if (!isNativeWall(wall))
       refuse('target_not_found', `${id} is not a wall in the scene: nothing was changed.`, {
         target: id,
       })

@@ -1,6 +1,11 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import {
+  projectOpeningParent,
+  structuralConstruction,
+  structuralFields,
+} from '../element-construction'
 import { GeometryScriptSource } from '../geometry-source'
 import { MaterialSchema } from '../material'
 import { WindowType } from './opening-types'
@@ -17,7 +22,7 @@ export const WindowDimensionReference = z.enum([
 export type WindowConstructionType = z.infer<typeof WindowConstructionType>
 export type WindowDimensionReference = z.infer<typeof WindowDimensionReference>
 
-export const WindowNode = BaseNode.extend({
+export const LegacyWindowNode = BaseNode.extend({
   id: objectId('window'),
   type: nodeType('window'),
   material: MaterialSchema.optional(),
@@ -174,4 +179,11 @@ export const WindowNode = BaseNode.extend({
   - corner: joined to a window on the other wall at this wall's start or end (a corner window)
 `)
 
+export const WindowNode = BaseNode.extend({
+  ...structuralFields('window'),
+  ...LegacyWindowNode.shape,
+})
+  .overwrite(projectOpeningParent)
+  .describe(LegacyWindowNode.description!)
+export const WindowConstruction = structuralConstruction('window', WindowNode)
 export type WindowNode = z.infer<typeof WindowNode>

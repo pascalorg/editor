@@ -3,6 +3,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
   calculateLevelMiters,
+  emitter,
   sceneRegistry,
   useScene,
   WALL_SURFACE_SLOT_DEFAULTS,
@@ -13,15 +14,97 @@ import * as THREE from 'three'
 import { createStore } from 'zustand/vanilla'
 import { clearMaterialCache } from '../../lib/materials'
 import { hasMaterialsForGroups } from '../../lib/pointer-events'
-import { wallsForCapture } from './wall-cutout'
-import { WallCutoutCache, type WallCutoutViewerState } from './wall-cutout-cache'
+import useViewer from '../../store/use-viewer'
+import { materialsForVariant } from './wall-presentation'
+
+type PaletteState = Pick<
+  ReturnType<typeof useViewer.getState>,
+  | 'wallMode'
+  | 'shading'
+  | 'textures'
+  | 'sceneTheme'
+  | 'colorPreset'
+  | 'selection'
+  | 'previewSelectedIds'
+  | 'hoveredId'
+  | 'hoverHighlightMode'
+>
+
+import { RenderCompiler } from '../../engine/compiler/render-compiler'
+import { groupedGeometryToPlain } from '../../lib/grouped-plain-geometry'
+import { WallPresentation } from './wall-presentation'
+
+// Drive the presentation controller with the original grouped fixture. Check every
+// published range against the palette before using it on the raycast mesh.
+function presentGroups(
+  wall: WallNode,
+  mesh: THREE.Mesh,
+  state: PaletteState,
+  camera: THREE.Camera,
+  resolver?: WallMaterialsResolver,
+  capture?: boolean,
+) {
+  const previous = mesh.material
+  const before = useViewer.getState()
+  useViewer.setState(state)
+  const compiler = new RenderCompiler(new THREE.Group())
+  const revision = useScene.document.revision()
+  compiler.expectRevision(revision)
+  const finish = getWallFinishData(mesh.geometry)
+  const parts = groupedGeometryToPlain(
+    mesh.geometry,
+    { node: wall, depsVersion: 'test', detail: 'high' },
+    [],
+    (index) => ({ metadata: { paletteIndex: index, wallFinish: finish } }),
+  ).parts
+  compiler.apply({
+    revision,
+    upsert: parts.map((part, i) => ({
+      nodeType: 'wall',
+      nodeId: wall.id,
+      key: String(i),
+      address: wall.id,
+      storeyId: 'base',
+      part,
+      geometryHash: part.bufferHash!,
+      material: new THREE.MeshBasicMaterial(),
+      matrix: mesh.matrixWorld,
+      frame: mesh.matrixWorld,
+    })),
+  })
+  const controller = new WallPresentation(compiler, resolver)
+  const disconnect = controller.connect(() => {})
+  try {
+    controller.changed(wall.id, wall)
+    controller.update(camera)
+    if (capture !== undefined) emitter.emit('thumbnail:before-capture', { wholeWalls: capture })
+    const record = controller.records.get(wall.id)!
+    const palette = materialsForVariant(record.variant!, record.palette)
+    for (const [key, { primitive }] of compiler.identity.slots) {
+      expect(compiler.previewMeshes.get(key)?.mesh.material ?? primitive.material).toBe(
+        palette[primitive.part.metadata!.paletteIndex],
+      )
+      primitive.material.dispose()
+    }
+    mesh.material = palette
+    if (capture !== undefined) emitter.emit('thumbnail:after-capture')
+    return () => {
+      mesh.material = previous
+    }
+  } finally {
+    disconnect()
+    compiler.clear()
+    useViewer.setState(before, true)
+  }
+}
+
 import { getWallFinishData, getWallFinishRefs } from './wall-finish-data'
+import { generateExtrudedWall } from './wall-geometry'
 import {
   getMaterialsForWall,
   normalizeWallMaterialsForUnderpinning,
   type WallMaterialsResolver,
 } from './wall-materials'
-import { generateExtrudedWall } from './wall-system'
 
 const IN = 0.0254
 
@@ -131,7 +214,7 @@ describe('wall underpinning openings', () => {
               ...(withOpening ? { [window.id]: window } : {}),
             },
           })
-          const viewerStore = createStore<WallCutoutViewerState>(() => ({
+          const viewerStore = createStore<PaletteState>(() => ({
             wallMode: 'up',
             shading: 'rendered',
             textures,
@@ -142,7 +225,8 @@ describe('wall underpinning openings', () => {
             hoveredId: null,
             hoverHighlightMode: 'default',
           }))
-          const cache = new WallCutoutCache(viewerStore)
+          const show = (camera: THREE.Camera) =>
+            presentGroups(wall, mesh, viewerStore.getState(), camera, undefined)
           const camera = new THREE.PerspectiveCamera()
           camera.position.set(3, 2, 5)
           camera.lookAt(3, 1, 0)
@@ -153,10 +237,7 @@ describe('wall underpinning openings', () => {
 
           for (const mode of ['up', 'cutaway', 'down', 'translucent'] as const) {
             viewerStore.setState({ wallMode: mode })
-            cache.update(
-              camera,
-              mode === 'up' ? 1 : mode === 'cutaway' ? 2 : mode === 'down' ? 3 : 4,
-            )
+            show(camera)
             const materials = mesh.material as THREE.Material[]
             expect(Array.isArray(materials)).toBe(true)
 
@@ -344,7 +425,7 @@ describe('wall underpinning openings', () => {
     sceneRegistry.byType.wall!.add(wall.id)
     useScene.setState({ nodes: { ...previousNodes, [wall.id]: wall } })
 
-    const viewerStore = createStore<WallCutoutViewerState>(() => ({
+    const viewerStore = createStore<PaletteState>(() => ({
       wallMode: 'up',
       shading: 'rendered',
       textures: true,
@@ -355,7 +436,8 @@ describe('wall underpinning openings', () => {
       hoveredId: null,
       hoverHighlightMode: 'default',
     }))
-    const cache = new WallCutoutCache(viewerStore, sevenArgWrapper)
+    const show = (camera: THREE.Camera) =>
+      presentGroups(wall, mesh, viewerStore.getState(), camera, sevenArgWrapper)
     const camera = new THREE.PerspectiveCamera()
     camera.position.set(3, 2, 5)
     camera.lookAt(3, 1, 0)
@@ -368,7 +450,7 @@ describe('wall underpinning openings', () => {
         new THREE.Vector3(0, 0, -1),
       )
 
-      const cases: Array<{ state: Partial<WallCutoutViewerState>; expectHiddenBody: boolean }> = [
+      const cases: Array<{ state: Partial<PaletteState>; expectHiddenBody: boolean }> = [
         {
           state: { wallMode: 'up', hoveredId: null, hoverHighlightMode: 'default' },
           expectHiddenBody: false,
@@ -395,7 +477,7 @@ describe('wall underpinning openings', () => {
 
       for (const [step, { state, expectHiddenBody }] of cases.entries()) {
         viewerStore.setState(state)
-        cache.update(camera, step + 1)
+        show(camera)
         expect(hasMaterialsForGroups(mesh)).toBe(true)
         expect(bodyRay.intersectObject(mesh).length).toBeGreaterThan(0)
         expect(skirtRay.intersectObject(mesh).length).toBeGreaterThan(0)
@@ -420,7 +502,14 @@ describe('wall underpinning openings', () => {
 
       // Capture restoration also normalizes 7-arg wrappers for underpinned groups.
       const beforeCapture = mesh.material
-      const restore = wallsForCapture(sevenArgWrapper, viewerStore, true)
+      const restore = presentGroups(
+        wall,
+        mesh,
+        viewerStore.getState(),
+        camera,
+        sevenArgWrapper,
+        true,
+      )
       expect(hasMaterialsForGroups(mesh)).toBe(true)
       expect(bodyRay.intersectObject(mesh).length).toBeGreaterThan(0)
       restore()
@@ -486,59 +575,6 @@ describe('wall underpinning openings', () => {
     geometry.dispose()
   })
 
-  test('wholeWalls capture skips replacing a regrouped paint preview whose groups outgrow the capture palette', () => {
-    const previousNodes = useScene.getState().nodes
-    sceneRegistry.clear()
-    const wall = WallNode.parse({
-      start: [0, 0],
-      end: [4, 0],
-      height: 2.5,
-      thickness: 0.2,
-    })
-    const geometry = generateExtrudedWall(wall, [], calculateLevelMiters([wall]))
-    // Add an extra group beyond the wall's base palette to simulate an active multi-wall paint preview.
-    const posCount = geometry.getAttribute('position').count
-    expect(posCount).toBeGreaterThanOrEqual(3)
-    const previewGroupIndex = 8
-    geometry.addGroup(0, 3, previewGroupIndex)
-    const previewPalette = Array.from(
-      { length: previewGroupIndex + 1 },
-      () => new THREE.MeshBasicMaterial({ color: 0x22aa55, side: THREE.DoubleSide }),
-    )
-    const mesh = new THREE.Mesh(geometry, previewPalette)
-    mesh.updateMatrixWorld(true)
-    expect(hasMaterialsForGroups(mesh)).toBe(true)
-
-    sceneRegistry.nodes.set(wall.id, mesh)
-    sceneRegistry.byType.wall!.add(wall.id)
-    useScene.setState({ nodes: { ...previousNodes, [wall.id]: wall } })
-    const viewerStore = createStore<WallCutoutViewerState>(() => ({
-      wallMode: 'cutaway',
-      shading: 'rendered',
-      textures: true,
-      colorPreset: 'clay',
-      sceneTheme: 'studio',
-      selection: { buildingId: null, levelId: null, zoneId: null, selectedIds: [] },
-      previewSelectedIds: [],
-      hoveredId: null,
-      hoverHighlightMode: 'default',
-    }))
-    try {
-      const restore = wallsForCapture(getMaterialsForWall, viewerStore, true)
-      expect(mesh.material).toBe(previewPalette)
-      expect(hasMaterialsForGroups(mesh)).toBe(true)
-      const ray = new THREE.Raycaster(new THREE.Vector3(2, 1.2, 5), new THREE.Vector3(0, 0, -1))
-      expect(ray.intersectObject(mesh).length).toBeGreaterThan(0)
-      restore()
-      expect(mesh.material).toBe(previewPalette)
-    } finally {
-      for (const m of previewPalette) m.dispose()
-      geometry.dispose()
-      sceneRegistry.clear()
-      useScene.setState({ nodes: previousNodes })
-    }
-  })
-
   test('interleaved 8-arg WallRenderer calls never evict 7-arg cache entries and non-whole capture drops delete highlights', () => {
     const previousNodes = useScene.getState().nodes
     sceneRegistry.clear()
@@ -580,7 +616,7 @@ describe('wall underpinning openings', () => {
     sceneRegistry.nodes.set(wall.id, mesh)
     sceneRegistry.byType.wall!.add(wall.id)
     useScene.setState({ nodes: { ...previousNodes, [wall.id]: wall } })
-    const viewerStore = createStore<WallCutoutViewerState>(() => ({
+    const viewerStore = createStore<PaletteState>(() => ({
       wallMode: 'cutaway',
       shading: 'rendered',
       textures: true,
@@ -591,13 +627,14 @@ describe('wall underpinning openings', () => {
       hoveredId: wall.id,
       hoverHighlightMode: 'delete',
     }))
-    const cache = new WallCutoutCache(viewerStore, sevenArgWrapper)
+    const show = (camera: THREE.Camera) =>
+      presentGroups(wall, mesh, viewerStore.getState(), camera, sevenArgWrapper)
     const camera = new THREE.PerspectiveCamera()
     camera.position.set(3, 2, 5)
     camera.lookAt(3, 1, 0)
     camera.updateMatrixWorld(true)
     try {
-      cache.update(camera, 1)
+      show(camera)
       // Simulate WallRenderer's 8-arg call for the same underpinned wall: must not evict/dispose 7-arg cache.
       getMaterialsForWall(
         wall,
@@ -613,9 +650,16 @@ describe('wall underpinning openings', () => {
 
       // Move camera to exercise WallCutoutCache after renderer call, then capture with wholeWalls=false.
       camera.position.x += 0.2
-      cache.update(camera, 2)
+      show(camera)
       const deleteMat = mesh.material as THREE.Material[]
-      const restore = wallsForCapture(sevenArgWrapper, viewerStore, false)
+      const restore = presentGroups(
+        wall,
+        mesh,
+        viewerStore.getState(),
+        camera,
+        sevenArgWrapper,
+        false,
+      )
       const plainInvisible = normalizeWallMaterialsForUnderpinning(
         sevenArgWrapper(wall, 'rendered', true, 'clay', 'studio', {}, finish?.refs ?? []),
         finish?.refs.length ?? 0,
@@ -833,7 +877,7 @@ describe('wall underpinning openings', () => {
     sceneRegistry.nodes.set(wall.id, mesh)
     sceneRegistry.byType.wall!.add(wall.id)
     useScene.setState({ nodes: { ...previousNodes, [wall.id]: wall } })
-    const viewerStore = createStore<WallCutoutViewerState>(() => ({
+    const viewerStore = createStore<PaletteState>(() => ({
       wallMode: 'cutaway',
       shading: 'rendered',
       textures: true,
@@ -844,13 +888,14 @@ describe('wall underpinning openings', () => {
       hoveredId: wall.id,
       hoverHighlightMode: 'delete',
     }))
-    const cache = new WallCutoutCache(viewerStore, getMaterialsForWall)
+    const show = (camera: THREE.Camera) =>
+      presentGroups(wall, mesh, viewerStore.getState(), camera, getMaterialsForWall)
     const camera = new THREE.PerspectiveCamera()
     camera.position.set(3, 2, 5)
     camera.lookAt(3, 1, 0)
     camera.updateMatrixWorld(true)
     try {
-      cache.update(camera, 1)
+      show(camera)
       const deleteMat = mesh.material
       expect(deleteMat).toBe(activeEntry.deleteInvisible)
 
@@ -861,7 +906,14 @@ describe('wall underpinning openings', () => {
       getMaterialsForWall(withoutUnderpinning, 'rendered', true, 'clay', 'studio', {}, [])
       expect(disposedActive).toBe(false)
 
-      const restore = wallsForCapture(getMaterialsForWall, viewerStore, false)
+      const restore = presentGroups(
+        wall,
+        mesh,
+        viewerStore.getState(),
+        camera,
+        getMaterialsForWall,
+        false,
+      )
       expect(disposedActive).toBe(false)
       expect(mesh.material).toBe(activeEntry.invisible)
       expect(mesh.material).not.toBe(deleteMat)
@@ -1059,4 +1111,54 @@ describe('wall underpinning openings', () => {
       geometry.dispose()
     }
   })
+})
+
+// biome-ignore lint/style/noRestrictedImports: Exercise the built-in public render plugin.
+import { renderPlugin } from '@pascal-app/nodes/render'
+import { mountStructure } from '../../components/viewer/__tests__/compiled-walls'
+
+test('wholeWalls capture skips replacing a regrouped paint preview whose groups outgrow the capture palette', async () => {
+  const wall = WallNode.parse({ start: [0, 0], end: [4, 0], height: 2.5, thickness: 0.2 })
+  const view = await mountStructure([wall], renderPlugin.nodes!)
+  const preview = Array.from(
+    { length: 9 },
+    () => new THREE.MeshBasicMaterial({ color: 0x22aa55, side: THREE.DoubleSide }),
+  )
+  try {
+    await view.settle()
+    const existing = view.slots(wall.id)[0]!.primitive
+    expect(existing.part.positions.length).toBeGreaterThanOrEqual(9)
+    const part = { ...existing.part, metadata: { ...existing.part.metadata, paletteIndex: 8 } }
+    view.compiler.apply({
+      revision: useScene.document.revision(),
+      upsert: [{ ...existing, key: 'extra-preview-range', part }],
+    })
+    const restore = view.compiler.previewMaterials(
+      wall.id,
+      (p) => preview[p.metadata!.paletteIndex],
+    )!
+    const check = () => {
+      const shown = view.materials(wall.id)
+      for (const { primitive } of view.slots(wall.id)) {
+        const index = primitive.part.metadata!.paletteIndex
+        expect(shown[index]).toBe(preview[index])
+        expect(shown[index]).toBeDefined()
+      }
+      expect(shown[8]).toBe(preview[8])
+    }
+    check()
+    emitter.emit('thumbnail:before-capture', { wholeWalls: true })
+    check()
+    expect(
+      view.compiler.pick(
+        new THREE.Raycaster(new THREE.Vector3(2, 1.2, 5), new THREE.Vector3(0, 0, -1)),
+      ).length,
+    ).toBeGreaterThan(0)
+    emitter.emit('thumbnail:after-capture')
+    check()
+    restore()
+  } finally {
+    await view.close()
+    for (const material of preview) material.dispose()
+  }
 })

@@ -15,6 +15,7 @@ import {
   type Group,
   type Intersection,
   Mesh,
+  type Object3D,
   type Raycaster,
   Shape,
   TorusGeometry,
@@ -23,7 +24,11 @@ import {
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { MeshBasicNodeMaterial } from 'three/webgpu'
 import { EDITOR_LAYER } from '../../../lib/constants'
-import { EDITOR_HANDLE_HIT_AREA_USER_DATA_KEY } from '../../../lib/direct-manipulation'
+import {
+  EDITOR_HANDLE_HIT_AREA_USER_DATA_KEY,
+  EDITOR_POINT_HIT_AREA_USER_DATA_KEY,
+} from '../../../lib/direct-manipulation'
+import { HANDLE_COLOR, HANDLE_HOVER_COLOR } from '../../../lib/point-look'
 import { createSpatialDragPlane, intersectSpatialDragPlane } from '../../../lib/spatial-drag-plane'
 import { getSpatialPointerId, spatialPointerInput } from '../../../lib/spatial-pointer-input'
 import { getActiveBuildingId } from '../../../lib/world-grid-snap'
@@ -37,13 +42,16 @@ import useEditor from '../../../store/use-editor'
 // renders (it's already NO_RAYCAST + depthTest off) so the grip stays visible.
 export function hitAreaRaycast(this: Mesh, raycaster: Raycaster, intersects: Intersection[]): void {
   if (useEditor.getState().placementDragMode) return
+  // A grip that is not shown (`revealRigGrips`) cannot be taken either.
+  for (let object: Object3D | null = this; object; object = object.parent)
+    if (!object.visible) return
   Mesh.prototype.raycast.call(this, raycaster, intersects)
 }
 markPureRaycast(hitAreaRaycast)
 
 export const ARROW_SCALE = 0.65
-export const ARROW_COLOR = '#8381ed'
-export const ARROW_HOVER_COLOR = '#a5b4fc'
+export const ARROW_COLOR = HANDLE_COLOR
+export const ARROW_HOVER_COLOR = HANDLE_HOVER_COLOR
 export const NO_RAYCAST = () => null
 export const HIT_AREA_MARGIN = 0.035
 
@@ -90,6 +98,7 @@ export const CORNER_HEX_RADIUS = 0.11
 export type HandleArrowShape =
   | 'chevron'
   | 'cross'
+  | 'bar'
   | 'plus'
   | 'curved-arrow'
   | 'tracker'
@@ -256,9 +265,9 @@ function createDoubleArrowShape(): Shape {
   return shape
 }
 
-export function createMoveCrossHandleGeometry() {
-  const shape = createDoubleArrowShape()
-  const extrudeOpts = {
+/** One arm of the move cross: what moves along a single line shows only this. */
+function createMoveBarHandleGeometry() {
+  const bar = new ExtrudeGeometry(createDoubleArrowShape(), {
     depth: MOVE_CROSS_DEPTH,
     bevelEnabled: true,
     bevelThickness: MOVE_CROSS_BEVEL_THICKNESS,
@@ -267,17 +276,21 @@ export function createMoveCrossHandleGeometry() {
     bevelSegments: MOVE_CROSS_BEVEL_SEGMENTS,
     curveSegments: 8,
     steps: 1,
-  }
-  const armX = new ExtrudeGeometry(shape, extrudeOpts)
-  armX.translate(0, 0, -MOVE_CROSS_DEPTH / 2)
-  armX.rotateX(-Math.PI / 2)
+  })
+  bar.translate(0, 0, -MOVE_CROSS_DEPTH / 2)
+  bar.rotateX(-Math.PI / 2)
+  bar.computeVertexNormals()
+  bar.computeBoundingSphere()
+  return bar
+}
+
+export function createMoveCrossHandleGeometry() {
+  const armX = createMoveBarHandleGeometry()
   const armZ = armX.clone()
   armZ.rotateY(Math.PI / 2)
   const merged = mergeGeometries([armX, armZ], false)
   if (!merged) {
     armZ.dispose()
-    armX.computeVertexNormals()
-    armX.computeBoundingSphere()
     return armX
   }
   armX.dispose()
@@ -302,6 +315,16 @@ export function createArrowHitAreaGeometry() {
   return geometry
 }
 
+function createMoveBarHitAreaGeometry() {
+  const geometry = new BoxGeometry(
+    (MOVE_CROSS_HALF_LENGTH + HIT_AREA_MARGIN) * 2,
+    HIT_AREA_THICKNESS,
+    (MOVE_CROSS_HEAD_HALF_WIDTH + HIT_AREA_MARGIN) * 2,
+  )
+  geometry.computeBoundingSphere()
+  return geometry
+}
+
 // The move cross is a plus, not a disk. A disk-shaped hit area fills the four
 // corner gaps between the arms, so a neighbouring node sitting next to the
 // selected node (a lamp by a door, a slab beside a wall) gets swallowed by the
@@ -311,12 +334,11 @@ export function createArrowHitAreaGeometry() {
 function createMoveCrossHitAreaGeometry() {
   const armLength = (MOVE_CROSS_HALF_LENGTH + HIT_AREA_MARGIN) * 2
   const armWidth = (MOVE_CROSS_HEAD_HALF_WIDTH + HIT_AREA_MARGIN) * 2
-  const armX = new BoxGeometry(armLength, HIT_AREA_THICKNESS, armWidth)
+  const armX = createMoveBarHitAreaGeometry()
   const armZ = new BoxGeometry(armWidth, HIT_AREA_THICKNESS, armLength)
   const merged = mergeGeometries([armX, armZ], false)
   if (!merged) {
     armZ.dispose()
-    armX.computeBoundingSphere()
     return armX
   }
   armX.dispose()
@@ -414,6 +436,7 @@ const CORNER_DISC_ROUND_SEGMENTS = 32
 function createHandleArrowGeometry(shape: HandleArrowShape, thin = false, round = false) {
   if (shape === 'chevron') return createArrowHandleGeometry(thin)
   if (shape === 'cross') return createMoveCrossHandleGeometry()
+  if (shape === 'bar') return createMoveBarHandleGeometry()
   if (shape === 'plus') return createPlusHandleGeometry()
   if (shape === 'curved-arrow') return createRotateArrowHandleGeometry()
   if (shape === 'tracker') {
@@ -432,6 +455,7 @@ function createHandleArrowGeometry(shape: HandleArrowShape, thin = false, round 
 function createHandleArrowHitGeometry(shape: HandleArrowShape, round = false) {
   if (shape === 'chevron') return createArrowHitAreaGeometry()
   if (shape === 'cross') return createMoveCrossHitAreaGeometry()
+  if (shape === 'bar') return createMoveBarHitAreaGeometry()
   if (shape === 'plus') return createPlusHitAreaGeometry()
   if (shape === 'curved-arrow') return createRotateArrowHitAreaGeometry()
   if (shape === 'tracker') return createTrackerHitAreaGeometry()
@@ -492,6 +516,7 @@ export function InvisibleHandleHitArea({
   onDoubleClick,
   onPointerEnter,
   onPointerLeave,
+  point = false,
   scale,
 }: {
   geometry: BufferGeometry
@@ -500,6 +525,8 @@ export function InvisibleHandleHitArea({
   onPointerDown: PointerHandler
   onPointerEnter: PointerHandler
   onPointerLeave: PointerHandler
+  /** It is a ball about a point (`prioritizeEditorHandleHits`). */
+  point?: boolean
   scale: number
 }) {
   const handlePointerDown: PointerHandler = (event) => {
@@ -580,7 +607,10 @@ export function InvisibleHandleHitArea({
       raycast={hitAreaRaycast}
       renderOrder={HIT_AREA_RENDER_ORDER}
       scale={scale}
-      userData={{ [EDITOR_HANDLE_HIT_AREA_USER_DATA_KEY]: true }}
+      userData={{
+        [EDITOR_HANDLE_HIT_AREA_USER_DATA_KEY]: true,
+        [EDITOR_POINT_HIT_AREA_USER_DATA_KEY]: point,
+      }}
     />
   )
 }
@@ -696,7 +726,10 @@ export function HandleArrow({
   return (
     <group position={placement.position} ref={rootRef} rotation={rotation}>
       {children}
-      <group rotation={localRotation}>
+      <group
+        rotation={localRotation}
+        userData={{ gripReach: (hitGeometry.boundingSphere?.radius ?? 0) * hitScale }}
+      >
         <InvisibleHandleHitArea
           geometry={hitGeometry}
           material={hitMaterial}

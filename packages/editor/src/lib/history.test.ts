@@ -19,7 +19,7 @@ function runSourceHistoryTest(body: string) {
       import { fileURLToPath, pathToFileURL } from 'node:url'
       const editorConsumer = ${JSON.stringify(resolve(import.meta.dir, 'history.ts'))}
       const coreConsumer = ${JSON.stringify(resolve(import.meta.dir, '../../../core/src/index.ts'))}
-      const viewerConsumer = ${JSON.stringify(resolve(import.meta.dir, '../../../viewer/src/systems/wall/wall-system.tsx'))}
+      const viewerConsumer = ${JSON.stringify(resolve(import.meta.dir, '../../../viewer/src/components/viewer/compiler-bridge.tsx'))}
       const nodesConsumer = ${JSON.stringify(resolve(import.meta.dir, '../../../nodes/src/shared/node-batch/system.tsx'))}
       const peerConsumers = [editorConsumer, coreConsumer, viewerConsumer, nodesConsumer]
       // Resolve only from declared consumers; isolated installs cannot see sibling dependencies.
@@ -58,7 +58,7 @@ function runSourceHistoryTest(body: string) {
       const level = core.LevelNode.parse({ id: 'level_history_source', children: ['wall_history_source', 'wall_remote_source', 'slab_history_source'] })
       const wall = core.WallNode.parse({ id: 'wall_history_source', parentId: level.id, start: [0,0], end: [4,0] })
       const remote = core.WallNode.parse({ id: 'wall_remote_source', parentId: level.id, start: [20,0], end: [24,0] })
-      const opening = core.DoorNode.parse({ id: 'door_history_source', parentId: wall.id, wallId: wall.id })
+      const opening = core.DoorNode.parse({ id: 'door_history_source', parentId: wall.id, wallId: wall.id, position:[2,1.05,0] })
       const slab = core.SlabNode.parse({ id: 'slab_history_source', parentId: level.id, polygon: [[0,0],[4,0],[4,4],[0,4]] })
       let baseline = Object.fromEntries([level, { ...wall, children: [opening.id] }, remote, opening, slab].map(node => [node.id, node]))
       scene.setState({ nodes: baseline, dirtyNodes: new Set(), readOnly: false, materials: {}, collections: {}, rootNodeIds: [level.id] })
@@ -68,6 +68,31 @@ function runSourceHistoryTest(body: string) {
       const clean = () => scene.getState().dirtyNodes.clear()
       const dirty = id => scene.getState().dirtyNodes.has(id)
       const edit = (id, patch) => scene.getState().updateNode(id, patch)
+      async function compile(ids, items = false) {
+        // The headless renderer constructs Three's deprecated Clock on mount.
+        const three = await importShared('three')
+        three.setConsoleFunction((level, message, ...args) => {
+          if (level === 'warn' && message.includes('Clock: This module has been deprecated')) return
+          console[level](message, ...args)
+        })
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true
+        const { mountWalls } = await import(${JSON.stringify(resolve(import.meta.dir, '../../../nodes/src/__tests__/compiled-scene.tsx'))})
+        const view = await mountWalls(ids,items)
+        const frame = async () => {
+          await view.settle()
+          assert.equal(view.engine.documentCompiler.pendingCount, 0)
+        }
+        const geometry = id => {
+          const parts = view.parts(id)
+          assert(parts.length > 0)
+          return parts.map(({ positions, normals, uvs }) => {
+            assert(positions.length && normals.length && uvs.length)
+            return [positions, normals, uvs].map(array => Array.from(array))
+          })
+        }
+        await frame()
+        return { ...view, frame, geometry }
+      }
       ${body}
     `,
     )
@@ -117,43 +142,27 @@ describe('standalone history source invalidation', () => {
     'discarded preview neighbours rebuild after undo/redo (joined: %s)',
     (joined) => {
       runSourceHistoryTest(`
-      const react = await importShared('react')
-      mockShared('react', () => ({ ...react, useEffect: () => {} }))
-      const frames = []
-      const fiber = await importShared('@react-three/fiber')
-      mockShared('@react-three/fiber', () => ({ ...fiber, useFrame: frame => frames.push(frame) }))
-      const selector = store => Object.assign(fn => fn(store.getState()), store)
-      mockShared('@pascal-app/core', () => ({ ...core, useScene: selector(scene), useLiveNodeOverrides: selector(overrides) }))
-      const { Mesh } = await importShared('three')
-      const { WallSystem, getPendingWallRebuildCount } = await import(${JSON.stringify(resolve(import.meta.dir, '../../../viewer/src/systems/wall/wall-system.tsx'))})
       const neighbor = { ...remote, start: [8,0], end: [8,4] }
       scene.setState({ nodes: { ...baseline, [level.id]: { ...level, children: [wall.id, neighbor.id] }, [neighbor.id]: neighbor } })
       clearSceneHistory()
-      const a = new Mesh(), b = new Mesh()
-      core.sceneRegistry.nodes.set(wall.id, a)
-      core.sceneRegistry.nodes.set(neighbor.id, b)
-      let now = 0
-      performance.now = () => now
-      WallSystem()
-      const frame = () => { now += 100; frames[0]() }
-      scene.getState().markDirty(wall.id); scene.getState().markDirty(neighbor.id)
-      frame(); frame(); clean()
-      const canonical = Array.from(b.geometry.getAttribute('position').array)
+      const {frame,geometry,dispose} = await compile([wall.id,neighbor.id])
+      clean()
+      const canonical = geometry(neighbor.id)
       edit(level.id, { name: 'Unrelated edit' })
       for (const jump of [runUndo, runRedo]) {
-        overrides.getState().set(wall.id, { start: [4,0], end: [${joined ? 8 : 6},0] })
+        overrides.getState().set(wall.id, { start: [4,0], end: [${joined ? 8 : 6},0],links:${joined ? "[{port:'end',target:neighbor.id,targetPort:'start',mode:'linked'}]" : '[]'} })
         scene.getState().markDirty(wall.id)
-        frame(); frame()
-        assert.equal(getPendingWallRebuildCount(), 0)
-        const preview = Array.from(b.geometry.getAttribute('position').array)
+        await frame()
+        const preview = geometry(neighbor.id)
         ${joined ? 'assert.notDeepEqual(preview, canonical)' : 'assert.deepEqual(preview, canonical)'}
         clean(); jump(); await flush()
         assert(dirty(wall.id))
         assert.equal(dirty(neighbor.id), ${joined})
         assert.equal(overrides.getState().overrides.size, 0)
-        frame(); frame()
-        assert.deepEqual(Array.from(b.geometry.getAttribute('position').array), canonical)
+        await frame()
+        assert.deepEqual(geometry(neighbor.id), canonical)
       }
+      await dispose()
     `)
     },
   )
@@ -216,6 +225,58 @@ describe('standalone history source invalidation', () => {
       assert.equal(overrides.getState().overrides.size, 1)
     `)
   })
+  // Keep the fallback batch-store release checks as well as checking actual published
+  // opening poses on the identical four- and seven-wall layouts.
+  const translationWalls = `[wall, { ...wall, id: 'wall_neighbor', start: [4,0], end: [4,4] }, remote, { ...remote, id: 'wall_far', start: [30,0], end: [34,0] }]`
+  const endpointWalls = `[wall, { ...wall, id: 'wall_start', start: [0,0], end: [0,4] }, { ...wall, id: 'wall_old', start: [4,0], end: [4,4] }, { ...wall, id: 'wall_new', start: [6,1], end: [6,4] }, { ...wall, id: 'wall_beyond', start: [6,4], end: [8,4] }, remote, { ...wall, id: 'wall_interior', start: [1,1], end: [2,1] }]`
+  test.each([false, true])(
+    'compiled undo and redo only move openings on the edited wall (endpoint: %s)',
+    (endpoint) => {
+      runSourceHistoryTest(`
+      const walls = ${endpoint ? endpointWalls : translationWalls}
+      const doors = walls.map((host,i)=>core.DoorNode.parse({
+        id:'door_batch_'+i,parentId:host.id,wallId:host.id,position:[Math.min(2,Math.hypot(host.end[0]-host.start[0],host.end[1]-host.start[1])/2),1.05,0],
+      }))
+      const nodes = { [level.id]:{ ...level,children:walls.map(host=>host.id) } }
+      walls.forEach((host,i)=>{
+        nodes[host.id]={...host,children:[doors[i].id]}
+        nodes[doors[i].id]=doors[i]
+      })
+      if (${endpoint}) {
+        nodes[slab.id]=slab
+        nodes[level.id].children.push(slab.id)
+      }
+      scene.setState({nodes}); clearSceneHistory()
+      const {engine,frame,dispose}=await compile(walls.map(host=>host.id))
+      const {compiler}=engine
+      const poses=()=>doors.map(door=>{
+        const keys=compiler.identity.nodes.get(door.id)
+        assert(keys?.size)
+        for(const key of keys) {
+          const slot=compiler.identity.slots.get(key)
+          assert.equal(compiler.identity.fromGpu(slot.pageId,slot.instanceId),slot)
+        }
+        const root=compiler.standIns.get(door.id)
+        assert.equal(root.children.length,0)
+        return root.matrixWorld.toArray()
+      })
+      const before=poses()
+      edit(wall.id,${endpoint ? '{ end:[6,1] }' : '{ start:[0,2], end:[4,2] }'})
+      await frame()
+      const after=poses()
+      assert.notDeepEqual(after[0],before[0])
+      assert.deepEqual(after.slice(1),before.slice(1))
+      for(const [jump,expected] of [[runUndo,before],[runRedo,after]]) {
+        clean(); jump(); await flush()
+        assert(dirty(wall.id)); assert(!dirty(remote.id))
+        await frame()
+        assert.deepEqual(poses(),expected)
+      }
+      await dispose()
+    `)
+    },
+  )
+
   test('one-wall undo dirties only its neighbours and releases only moved openings from the real batch store', () => {
     runSourceHistoryTest(`
       const { Group, Mesh, MeshBasicMaterial, BoxGeometry } = await importShared('three')
@@ -223,17 +284,17 @@ describe('standalone history source invalidation', () => {
       const { captureChangedNodes, runBatchFrame, resetNodeBatchState } = await import(${JSON.stringify(resolve(import.meta.dir, '../../../nodes/src/shared/node-batch/system.tsx'))})
       // The node batch reads each kind's \`capabilities.batchable\` from the registry.
       const { doorBatchable } = await import(${JSON.stringify(resolve(import.meta.dir, '../../../nodes/src/shared/node-batch/batchable.ts'))})
-      core.nodeRegistry._register({ kind: 'door', schemaVersion: 1, capabilities: { batchable: doorBatchable } })
+      core.nodeRegistry._register({ kind: 'door', elementBase:true, schemaVersion: 3, capabilities: { batchable: doorBatchable } })
       const root = new Group()
       core.sceneRegistry.nodes.set(level.id, root)
       core.sceneRegistry.byType.level.add(level.id)
       const material = new MeshBasicMaterial()
       const meshes = []
       const wallGroups = []
-      const walls = [wall, { ...wall, id: 'wall_neighbor', start: [4,0], end: [4,4] }, remote, { ...remote, id: 'wall_far', start: [30,0], end: [34,0] }]
+      const walls = ${translationWalls}
       const nodes = { [level.id]: level }
       walls.forEach((host, i) => {
-        const door = core.DoorNode.parse({ id: 'door_batch_' + i, parentId: host.id })
+        const door = core.DoorNode.parse({ id: 'door_batch_' + i, parentId: host.id, position:[Math.hypot(host.end[0]-host.start[0],host.end[1]-host.start[1])/2,1.05,0] })
         nodes[host.id] = { ...host, children: [door.id] }
         nodes[door.id] = door
         const wallGroup = new Group()
@@ -278,17 +339,17 @@ describe('standalone history source invalidation', () => {
       const { captureChangedNodes, runBatchFrame, resetNodeBatchState } = await import(${JSON.stringify(resolve(import.meta.dir, '../../../nodes/src/shared/node-batch/system.tsx'))})
       // The node batch reads each kind's \`capabilities.batchable\` from the registry.
       const { doorBatchable } = await import(${JSON.stringify(resolve(import.meta.dir, '../../../nodes/src/shared/node-batch/batchable.ts'))})
-      core.nodeRegistry._register({ kind: 'door', schemaVersion: 1, capabilities: { batchable: doorBatchable } })
+      core.nodeRegistry._register({ kind: 'door', elementBase:true, schemaVersion: 3, capabilities: { batchable: doorBatchable } })
       const root = new Group()
       core.sceneRegistry.nodes.set(level.id, root)
       core.sceneRegistry.byType.level.add(level.id)
       const material = new MeshBasicMaterial()
       const meshes = []
       const wallGroups = []
-      const walls = [wall, { ...wall, id: 'wall_start', start: [0,0], end: [0,4] }, { ...wall, id: 'wall_old', start: [4,0], end: [4,4] }, { ...wall, id: 'wall_new', start: [6,1], end: [6,4] }, { ...wall, id: 'wall_beyond', start: [6,4], end: [8,4] }, remote, { ...wall, id: 'wall_interior', start: [1,1], end: [2,1] }]
+      const walls = ${endpointWalls}
       const nodes = { [level.id]: level, [slab.id]: slab }
       walls.forEach((host, i) => {
-        const door = core.DoorNode.parse({ id: 'door_batch_' + i, parentId: host.id })
+        const door = core.DoorNode.parse({ id: 'door_batch_' + i, parentId: host.id, position:[Math.hypot(host.end[0]-host.start[0],host.end[1]-host.start[1])/2,1.05,0] })
         nodes[host.id] = { ...host, children: [door.id] }
         nodes[door.id] = door
         const wallGroup = new Group()
@@ -362,47 +423,41 @@ describe('standalone history source invalidation', () => {
 
   test('undo and redo re-mark hosted opening proxies and wall-side offsets for real frame rebuilds', () => {
     runSourceHistoryTest(`
-      const react = await importShared('react')
-      mockShared('react', () => ({ ...react, useEffect: () => {}, useRef: current => ({ current }) }))
-      const frames = []
-      const fiber = await importShared('@react-three/fiber')
-      // DoorSystem and WindowSystem register their materials for scene capture through useThree.
-      mockShared('@react-three/fiber', () => ({
-        ...fiber,
-        useFrame: frame => frames.push(frame),
-        useThree: select => select({ scene: {} }),
-      }))
-      const selector = store => Object.assign(fn => fn(store.getState()), store)
-      mockShared('@pascal-app/core', () => ({ ...core, useScene: selector(scene), useLiveNodeOverrides: selector(overrides) }))
-      const viewer = await importShared('@pascal-app/viewer')
-      mock.module(${JSON.stringify(resolve(import.meta.dir, '../../../viewer/src/store/use-viewer.ts'))}, () => ({ default: selector(viewer.useViewer) }))
-      const { Mesh } = await importShared('three')
-      const { DoorSystem } = await import(${JSON.stringify(resolve(import.meta.dir, '../../../viewer/src/systems/door/door-system.tsx'))})
-      const { WindowSystem } = await import(${JSON.stringify(resolve(import.meta.dir, '../../../viewer/src/systems/window/window-system.tsx'))})
-      const { ItemSystem } = await import(${JSON.stringify(resolve(import.meta.dir, '../../../viewer/src/systems/item/item-system.tsx'))})
-      const window = core.WindowNode.parse({ id: 'window_thickness', parentId: wall.id })
+      const { Mesh,Raycaster,Vector3 } = await importShared('three')
+      const window = core.WindowNode.parse({ id: 'window_thickness', parentId: wall.id, position:[2,1.5,0] })
       const item = core.ItemNode.parse({ id: 'item_thickness', parentId: wall.id, side: 'front', asset: { id: 'test', name: 'test', category: 'test', thumbnail: '', src: '/test.glb', attachTo: 'wall-side' } })
       const children = [opening, window, item]
       scene.setState({ nodes: { ...baseline, [wall.id]: { ...wall, children: children.map(node => node.id) }, [window.id]: window, [item.id]: item } })
-      const meshes = children.map(node => { const mesh = new Mesh(); mesh.userData.itemModelSettled = true; core.sceneRegistry.nodes.set(node.id, mesh); return mesh })
+      const mesh = new Mesh()
+      mesh.userData.itemModelSettled = true
+      core.sceneRegistry.nodes.set(item.id, mesh)
+      core.sceneRegistry.byType.item.add(item.id)
       clearSceneHistory()
-      DoorSystem(); WindowSystem(); ItemSystem()
-      const frame = () => frames.forEach(frame => frame())
-      const depths = () => meshes.slice(0, 2).map(mesh => mesh.getObjectByName('cutout').geometry.parameters.depth)
+      const {frame,engine,dispose} = await compile([wall.id],true)
+      const depths = () => children.slice(0,2).map(node => {
+        const root = engine.compiler.standIns.get(node.id)
+        const center = new Vector3().setFromMatrixPosition(root.matrixWorld)
+        const hits = [1,-1].map(sign => {
+          const ray = new Raycaster(center.clone().add(new Vector3(0,0,2*sign)),new Vector3(0,0,-sign))
+          return ray.intersectObject(root,true).find(hit=>hit.object.name === 'cutout').point
+        })
+        return hits[0].distanceTo(hits[1])
+      })
       const check = thickness => {
-        assert.deepEqual(depths(), [thickness + 0.08, thickness + 0.08])
-        assert.equal(meshes[2].position.z, thickness / 2)
+        for (const depth of depths()) assert(Math.abs(depth - (thickness + 0.08)) < 1e-6, String(depth))
+        assert.equal(mesh.position.z, thickness / 2)
       }
-      children.forEach(node => scene.getState().markDirty(node.id)); frame(); check(core.getWallThickness(wall))
+      children.forEach(node => scene.getState().markDirty(node.id)); await frame(); check(core.getWallThickness(wall))
       edit(wall.id, { thickness: 0.6 })
-      children.forEach(node => scene.getState().markDirty(node.id)); frame(); check(0.6)
+      children.forEach(node => scene.getState().markDirty(node.id)); await frame(); check(0.6)
       for (const [jump, thickness] of [[runUndo, core.getWallThickness(wall)], [runRedo, 0.6]]) {
         clean(); jump(); await flush()
         children.forEach(node => assert(dirty(node.id), node.id))
         assert(!dirty(remote.id)); assert(!dirty(slab.id))
-        frame(); check(thickness)
+        await frame(); check(thickness)
         children.forEach(node => assert(!dirty(node.id), node.id))
       }
+      await dispose()
     `)
   })
 
@@ -480,28 +535,21 @@ describe('standalone history source invalidation', () => {
   })
   test('the wall geometry harness restores positions, normals, UVs and opening cutouts after undo', () => {
     runSourceHistoryTest(`
-      const { Mesh } = await importShared('three')
-      const { generateExtrudedWall } = await import(${JSON.stringify(resolve(import.meta.dir, '../../../viewer/src/systems/wall/wall-system.tsx'))})
-      core.sceneRegistry.nodes.set(wall.id, new Mesh())
-      const geometry = () => {
-        const nodes = scene.getState().nodes
-        const currentWall = nodes[wall.id]
-        const children = currentWall.children.map(id => nodes[id]).filter(Boolean)
-        const mesh = generateExtrudedWall(currentWall, children, core.calculateLevelMiters([currentWall]))
-        const result = Object.fromEntries(['position', 'normal', 'uv'].map(name => [name, Array.from(mesh.getAttribute(name).array)]))
-        mesh.dispose(); return result
-      }
-      const canonical = geometry()
+      const {frame,geometry,dispose} = await compile([wall.id])
+      const canonical = geometry(wall.id)
       for (const [id, patch] of [
         [wall.id, { thickness: 0.4 }], [wall.id, { end: [7,2] }],
         [wall.id, { curveOffset: 0.7 }], [opening.id, { position: [2,1,0], width: 1.5 }],
       ]) {
         edit(id, patch)
-        assert.notDeepEqual(geometry(), canonical)
+        await frame()
+        assert.notDeepEqual(geometry(wall.id), canonical)
         clean(); runUndo(); await flush()
         assert(dirty(wall.id))
-        assert.deepEqual(geometry(), canonical)
+        await frame()
+        assert.deepEqual(geometry(wall.id), canonical)
       }
+      await dispose()
     `)
   })
 
@@ -510,7 +558,7 @@ describe('standalone history source invalidation', () => {
       const react = await importShared('react')
       const effects = []
       mockShared('react', () => ({ ...react, useEffect: effect => effects.push(effect), useRef: current => ({ current }) }))
-      const segment = core.StairSegmentNode.parse({ id: 'sseg_history', parentId: 'stair_history', height: 2.5 })
+      const segment = core.StairSegmentNode.parse({ id: 'sseg_history', parentId: 'stair_history', containedIn:level.id, height: 2.5 })
       // Off the slab: the flight rises from the level base, whatever elects the stair's support.
       const stair = core.StairNode.parse({ id: 'stair_history', parentId: level.id, position: [10, 0, 10], children: [segment.id] })
       scene.setState({ nodes: { ...baseline, [level.id]: { ...level, height: 2.5, children: [stair.id] }, [stair.id]: stair, [segment.id]: segment } })
@@ -619,7 +667,7 @@ test('completed gestures and paint signal once without telemetry; no-ops and can
       now += 1000
       await flush()
       const mark = marks.beginPaintMark('test')
-      edit(wall.id, { slots: { front: { color: '#f00' } } })
+      edit(wall.id, { slots: { a: '#f00' } })
       marks.endPaintMark(mark)
       assert.equal(batch.delay(false), 32)
       batch.drained()
@@ -627,5 +675,34 @@ test('completed gestures and paint signal once without telemetry; no-ops and can
       marks.endPaintMark(unchanged)
       assert.equal(batch.delay(false), 180)
     } finally { clock.mockRestore() }
+  `)
+})
+
+test('a refused undo or redo leaves the scene intact and the next step reachable', () => {
+  runSourceHistoryTest(`
+    const { default: mode } = await import(${JSON.stringify(resolve(import.meta.dir, '../store/use-floorplan-mode.ts'))})
+    const notices = []
+    spyOn(mode.getState(), 'showNotice').mockImplementation(message => notices.push(message))
+    edit(remote.id, { name: 'First' })
+    edit(wall.id, { name: 'Second' })
+    const reject = () => scene.subscribe(() => { throw new Error('Cannot replay this entry') })
+    const stop = reject()
+    assert.equal(runUndo().kind, 'unavailable')
+    stop()
+    assert.equal(scene.getState().nodes[wall.id].name, 'Second')
+    assert.equal(runUndo().kind, 'applied')
+    assert.equal(scene.getState().nodes[remote.id].name, undefined)
+    assert.equal(scene.getState().nodes[wall.id].name, 'Second')
+    edit(remote.id, { name: 'Again' })
+    edit(wall.id, { name: 'Last' })
+    runUndo()
+    runUndo()
+    const end = reject()
+    assert.equal(runRedo().kind, 'unavailable')
+    end()
+    assert.equal(runRedo().kind, 'applied')
+    assert.equal(scene.getState().nodes[remote.id].name, undefined)
+    assert.equal(scene.getState().nodes[wall.id].name, 'Last')
+    assert.equal(notices.length, 2)
   `)
 })

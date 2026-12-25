@@ -4,6 +4,7 @@ import {
   type BuildingNode,
   type LevelNode,
   pointInPolygon2D,
+  queryNodes,
   runAsSingleSceneHistoryStep,
   sceneRegistry,
   snapWorldXZToBuildingLocal,
@@ -25,7 +26,7 @@ let leaving = false
 
 export function focusedUnitNode(): UnitNode | null {
   const id = useViewer.getState().focusedUnitId
-  const node = id ? useScene.getState().nodes[id] : undefined
+  const node = id ? useScene.document.retainedView().nodes[id] : undefined
   return node?.type === 'unit' ? node : null
 }
 
@@ -45,7 +46,7 @@ export function enterUnitFocus(unitId: UnitNode['id']): void {
   if (entering) return
   entering = true
   try {
-    const nodes = useScene.getState().nodes
+    const nodes = useScene.document.retainedView().nodes
     const unit = nodes[unitId]
     if (unit?.type !== 'unit') return
     const editor = useEditor.getState()
@@ -95,9 +96,10 @@ export function leaveUnitFocus(): boolean {
  * same store update, so the move is one undo step.
  */
 export function assignZoneToUnit(zoneId: ZoneNode['id'], unitId: UnitNode['id'] | null): void {
-  const { nodes, updateNodes } = useScene.getState()
+  const { updateNodes } = useScene.getState()
+  const { nodes } = useScene.document.retainedView()
   const updates: Array<{ id: AnyNodeId; data: Partial<AnyNode> }> = []
-  for (const node of Object.values(nodes)) {
+  for (const node of queryNodes(nodes, { type: 'unit' })) {
     if (node.type !== 'unit' || node.id === unitId || !node.members.includes(zoneId)) continue
     updates.push({ id: node.id, data: { members: node.members.filter((id) => id !== zoneId) } })
   }
@@ -130,7 +132,7 @@ export function zoneUnits(
 
 /** Puts a zone in a new unit of its building (named "Unit N"), in one undo step, without focusing it. */
 export function addZoneToNewUnit(zoneId: ZoneNode['id']): UnitNode['id'] | null {
-  const { buildingId, units } = zoneUnits(useScene.getState().nodes, zoneId)
+  const { buildingId, units } = zoneUnits(useScene.document.retainedView().nodes, zoneId)
   if (!buildingId) return null
   const unit = UnitNode.parse({ name: `Unit ${units.length + 1}` })
   runAsSingleSceneHistoryStep(useScene, () => {
@@ -141,7 +143,7 @@ export function addZoneToNewUnit(zoneId: ZoneNode['id']): UnitNode['id'] | null 
 }
 
 export function toggleZoneMembership(unitId: UnitNode['id'], zoneId: ZoneNode['id']): void {
-  const unit = useScene.getState().nodes[unitId]
+  const unit = useScene.document.retainedView().nodes[unitId]
   if (unit?.type !== 'unit') return
   assignZoneToUnit(zoneId, unit.members.includes(zoneId) ? null : unitId)
 }
@@ -162,11 +164,11 @@ const MEZZANINE_HIT_TOLERANCE = 0.05
 export function zoneAtLevelPoint(x: number, z: number, y?: number): ZoneNode | null {
   const levelId = useViewer.getState().selection.levelId
   if (!levelId) return null
-  const nodes = useScene.getState().nodes
+  const nodes = useScene.document.retainedView().nodes
   let best: ZoneNode | null = null
   let bestArea = Number.POSITIVE_INFINITY
   let bestOnTop = false
-  for (const node of Object.values(nodes)) {
+  for (const node of queryNodes(nodes, { type: 'zone', parentId: levelId })) {
     if (node.type !== 'zone' || node.parentId !== levelId) continue
     // An eligible mezzanine is the surface on top: it beats its host whatever
     // their areas (a mezzanine may cover its whole host).
@@ -276,7 +278,7 @@ export function useUnitFocusRules(): void {
       if (state.phase === prev.phase || state.phase === 'building') return
       if (useViewer.getState().focusedUnitId) leaveUnitFocus()
     })
-    const unsubscribeScene = useScene.subscribe((state, prev) => {
+    const unsubscribeScene = useScene.subscribeChanges((state, prev) => {
       if (state.nodes === prev.nodes) return
       const unitId = useViewer.getState().focusedUnitId
       if (unitId && state.nodes[unitId]?.type !== 'unit') leaveUnitFocus()

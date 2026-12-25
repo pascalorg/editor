@@ -1,7 +1,9 @@
 import { verticalLevelIndexes } from '../../intent/graph'
+import { spatialOwner } from '../../registry/element-host'
 import type { GeometryContext } from '../../registry/types'
 import { nodeRecordVersion } from '../../runtime/record-edits'
 import type { AnyNode, WallNode } from '../../schema'
+import { isNativeDoor, isNativeWall, isNativeWindow } from '../../schema/element-base-kinds'
 import { isElementNode } from '../../schema/element-classes'
 import { sceneRoles } from '../../schema/types'
 import { getLevelElevations } from '../../services/storey'
@@ -17,7 +19,7 @@ export function openingIntersectsPlan(
   levelId: string,
   nodes: Record<string, AnyNode>,
 ): boolean {
-  if (opening.type !== 'door' && opening.type !== 'window') return true
+  if (!isNativeDoor(opening) && !isNativeWindow(opening)) return true
   const elevations = getLevelElevations(nodes)
   const floor = elevations.get(levelId)?.baseY ?? 0
   const bottom =
@@ -63,7 +65,7 @@ function projectLevel(nodes: Record<string, AnyNode>, levelId: string): LevelPro
       return
     const host = node.parentId ? nodes[node.parentId] : undefined
     if (
-      host?.type === 'wall' &&
+      isNativeWall(host) &&
       (indexes.members.get(host.id)?.crossed.length || host.showOnLevels) &&
       !openingIntersectsPlan(node, host, levelId, nodes)
     )
@@ -72,7 +74,14 @@ function projectLevel(nodes: Record<string, AnyNode>, levelId: string): LevelPro
     if ('children' in node) for (const child of node.children ?? []) visit(child)
   }
   visit(levelId)
-  for (const id of indexes.crossedLevels.get(levelId) ?? []) visit(id)
+  // Unbound legacy walls have physical envelopes, but only an explicit display list
+  // projects them onto another plan until the wall renderer switches to bands.
+  for (const id of indexes.crossedLevels.get(levelId) ?? []) {
+    const node = nodes[id]
+    // What the building owns is no part of a storey: each plan draws it from the building.
+    if (node && spatialOwner(nodes[node.parentId ?? ''], 'building')) continue
+    if (node && 'top' in node && node.top) visit(id)
+  }
   for (const id of indexes.shownLevels.get(levelId) ?? []) visit(id)
   const projection = { entries: result, indexes }
   cached.levels.set(levelId, projection)
@@ -121,7 +130,7 @@ function planContext(
   entries = projection?.entries ?? [],
 ): GeometryContext {
   const filterChildren =
-    node.type === 'wall' &&
+    isNativeWall(node) &&
     (projection?.indexes.members.get(node.id)?.crossed.length || node.showOnLevels)
   return {
     ...ctx,
@@ -129,7 +138,7 @@ function planContext(
       ? ctx.children.filter((child) => openingIntersectsPlan(child, node, levelId, nodes))
       : ctx.children,
     siblings:
-      node.type === 'wall' || isElementNode(node)
+      isNativeWall(node) || isElementNode(node)
         ? entries.filter((other) => other.type === node.type && other.id !== node.id)
         : ctx.siblings,
     extensions: {
@@ -161,10 +170,10 @@ export function floorplanNodeLevelIds(
   while (current && !seen.has(current.id)) {
     seen.add(current.id)
     if (current.type === 'level') return [current.id]
-    if (current.type === 'wall' || isElementNode(current)) {
+    if (isNativeWall(current) || isElementNode(current)) {
       if (current.showOnLevels) return current.showOnLevels
       const member = verticalLevelIndexes(nodes).members.get(current.id)
-      if (member) return [member.baseLevel, ...member.crossed]
+      if (current.top && member) return [member.baseLevel, ...member.crossed]
     }
     current = current.parentId ? nodes[current.parentId] : undefined
   }

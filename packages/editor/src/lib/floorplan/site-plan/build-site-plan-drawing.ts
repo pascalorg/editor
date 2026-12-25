@@ -25,6 +25,7 @@ import {
   type YardDimension,
   yawOf,
 } from '@pascal-app/core'
+import { isNativeStair } from '@pascal-app/core/schema'
 import { sitePlanContributions } from './contributors'
 import {
   computeSiteCoverage,
@@ -258,7 +259,7 @@ function stairTreads(
   const out: FloorplanGeometry[] = []
   for (const childId of level.children) {
     const child = scene.nodes[childId as AnyNodeId] as AnyNode | undefined
-    if (child?.type !== 'stair') continue
+    if (!isNativeStair(child)) continue
     const stair = child as unknown as { position?: number[]; rotation?: unknown; width?: number }
     const x = stair.position?.[0] ?? 0
     const z = stair.position?.[2] ?? 0
@@ -361,7 +362,7 @@ export function buildSitePlanDrawing(scene: SceneSnapshot): SitePlanDrawing {
   })
 
   // ── Terrain contours — the ground's lines, at the site's interval ─────
-  // (site.contourIntervalIn, default 12 in; 0 = none): thin brown lines at
+  // (site.contourInterval, default 12 in; 0 = none): thin brown lines at
   // whole elevations above the survey datum when the terrain sample carries
   // one (USGS EPQS at the lot centre, NAVD88), every fifth heavier, each
   // elevation labelled once or twice (site-annotations.ts).
@@ -372,7 +373,8 @@ export function buildSitePlanDrawing(scene: SceneSnapshot): SitePlanDrawing {
     return typeof sample?.datumFt === 'number' ? sample.datumFt : null
   })()
   {
-    const intervalIn = typeof site?.contourIntervalIn === 'number' ? site.contourIntervalIn : 12
+    const intervalIn =
+      typeof site?.contourInterval === 'number' ? site.contourInterval / 0.0254 : 12
     if (site && field && intervalIn > 0) {
       const lines = contourPrimitives({
         site,
@@ -394,9 +396,7 @@ export function buildSitePlanDrawing(scene: SceneSnapshot): SitePlanDrawing {
   // ── Setback envelope — dashed, offset inward per edge ────────────────
   const streetEdges = (site?.streetEdges ?? []).filter((i) => Number.isFinite(i))
   const sightTriangleM =
-    typeof site?.sightTriangleFt === 'number' && site.sightTriangleFt > 0
-      ? site.sightTriangleFt * METRES_PER_FOOT
-      : 0
+    typeof site?.sightTriangle === 'number' && site.sightTriangle > 0 ? site.sightTriangle : 0
   const envelope = site ? siteSetbackEnvelope(site) : []
   // the corner sight triangles (clear-vision at a street intersection):
   // dashed, labelled with the leg — the ordinance's figure, verify locally
@@ -423,7 +423,7 @@ export function buildSitePlanDrawing(scene: SceneSnapshot): SitePlanDrawing {
         kind: 'text',
         x: cx,
         y: cz,
-        text: `SIGHT TRIANGLE ${site?.sightTriangleFt}' (VERIFY)`,
+        text: `SIGHT TRIANGLE ${Number((sightTriangleM / METRES_PER_FOOT).toFixed(6))}' (VERIFY)`,
         fontSize: 0.6,
         fill: INK_SOFT,
         textAnchor: 'middle',

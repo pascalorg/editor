@@ -8,6 +8,7 @@ import {
   getWallCurveLength,
   getWallFaceOffsets,
   isCurvedWall,
+  TUNING,
   type WallNode,
 } from '@pascal-app/core'
 
@@ -33,26 +34,6 @@ export type WallDraftSnapResult = {
    */
   targetWallIds: string[]
 }
-
-export const WALL_JOIN_SNAP_RADIUS = 0.35
-// Tight capture radius for the connectivity snap that runs in NON-magnetic modes
-// (grid / off / angles). Joining an existing wall is treated as connectivity —
-// separate from the 'lines' magnetic alignment — so a room can still close in
-// those modes: within this distance of a wall the endpoint sticks onto it (and
-// the beacon shows); beyond it, positioning is left to the mode. Kept small so
-// only the last few cm near a wall stick, well above the room-detection junction
-// tolerance so a captured endpoint always registers as connected.
-export const WALL_CONNECT_SNAP_RADIUS = 0.05
-// Generous radius for snapping to an *existing* wall's endpoint while
-// drafting. Larger than `WALL_JOIN_SNAP_RADIUS` because endpoint snap
-// is the strongest user intent (closing a polygon, attaching to a
-// corner) and the cursor never lands pixel-perfect on a corner.
-export const WALL_ENDPOINT_SNAP_RADIUS = 0.7
-// Discrete "special point" snaps taken from the raw cursor (like the
-// endpoint snap) but slightly tighter — a corner is the strongest intent,
-// a midpoint / crossing is the next tier down.
-export const WALL_MIDPOINT_SNAP_RADIUS = 0.5
-export const WALL_INTERSECTION_SNAP_RADIUS = 0.5
 
 export function distanceSquared(a: WallPlanPoint, b: WallPlanPoint): number {
   const dx = a[0] - b[0]
@@ -84,7 +65,7 @@ export function findWallSnapTarget(
   options?: { ignoreWallIds?: string[]; radius?: number },
 ): WallPlanPoint | null {
   const ignoreWallIds = new Set(options?.ignoreWallIds ?? [])
-  const radiusSquared = (options?.radius ?? WALL_JOIN_SNAP_RADIUS) ** 2
+  const radiusSquared = (options?.radius ?? TUNING.wall.join) ** 2
   let bestTarget: WallPlanPoint | null = null
   let bestDistanceSquared = Number.POSITIVE_INFINITY
 
@@ -217,7 +198,7 @@ export function findWallBodySnapTarget(
   const ignored = new Set(options?.ignoreWallIds ?? [])
   const placed = options?.placed ?? point
   const start = options?.start
-  const margin = options?.margin ?? WALL_CONNECT_SNAP_RADIUS
+  const margin = options?.margin ?? TUNING.wall.touch
   const frames = walls.flatMap((wall) => {
     const frame = ignored.has(wall.id) ? null : wallBodyFrame(wall)
     return frame ? [frame] : []
@@ -319,7 +300,7 @@ export function findWallEndpointFromRaw(
   point: WallPlanPoint,
   walls: WallNode[],
   ignoreWallIds?: string[],
-  radius = WALL_ENDPOINT_SNAP_RADIUS,
+  radius = TUNING.wall.corner,
 ): WallPlanPoint | null {
   const ignored = new Set(ignoreWallIds ?? [])
   const radiusSquared = radius ** 2
@@ -348,12 +329,12 @@ function wallMidpoint(wall: WallNode): WallPlanPoint {
   return [(wall.start[0] + wall.end[0]) / 2, (wall.start[1] + wall.end[1]) / 2]
 }
 
-/** Nearest wall midpoint to the raw cursor, within `WALL_MIDPOINT_SNAP_RADIUS`. */
+/** Nearest wall midpoint to the raw cursor, within `TUNING.wall.middle`. */
 export function findWallMidpointFromRaw(
   point: WallPlanPoint,
   walls: WallNode[],
   ignoreWallIds?: string[],
-  radius = WALL_MIDPOINT_SNAP_RADIUS,
+  radius = TUNING.wall.middle,
 ): WallPlanPoint | null {
   const ignored = new Set(ignoreWallIds ?? [])
   const radiusSquared = radius ** 2
@@ -397,14 +378,14 @@ function segmentIntersection(
 
 /**
  * Nearest point where two existing straight walls cross, within
- * `WALL_INTERSECTION_SNAP_RADIUS`. Curved walls are skipped. O(n²) over the
+ * `TUNING.wall.crossing`. Curved walls are skipped. O(n²) over the
  * level's walls — fine at editor scale.
  */
 export function findWallIntersectionFromRaw(
   point: WallPlanPoint,
   walls: WallNode[],
   ignoreWallIds?: string[],
-  radius = WALL_INTERSECTION_SNAP_RADIUS,
+  radius = TUNING.wall.crossing,
 ): WallPlanPoint | null {
   const ignored = new Set(ignoreWallIds ?? [])
   const straight = walls.filter((wall) => !ignored.has(wall.id) && !isCurvedWall(wall))

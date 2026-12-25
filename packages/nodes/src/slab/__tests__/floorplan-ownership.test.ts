@@ -33,7 +33,7 @@ const handles = (geometry: FloorplanGeometry | null): number => {
   return geometry.kind.endsWith('-handle') ? 1 : 0
 }
 
-test('a hand-drawn slab keeps its outline and hole handles; floor plates have none', () => {
+test('a hand-drawn slab keeps its outline and hole handles; a floor plate only those of its holes', () => {
   const manual = SlabNode.parse({ polygon: square, holes: [hole] })
   const base = SlabNode.parse({
     polygon: square,
@@ -50,7 +50,10 @@ test('a hand-drawn slab keeps its outline and hole handles; floor plates have no
   expect(
     descriptors(manual).filter((handle) => handle.kind === 'point' && handle.list),
   ).toHaveLength(8)
-  expect(descriptors(base).filter((handle) => handle.kind === 'point')).toHaveLength(0)
+  const points = descriptors(base).filter((handle) => handle.kind === 'point' && handle.list)
+  expect(points.map((handle) => handle.kind === 'point' && handle.list?.field)).toEqual(
+    hole.map(() => 'holes.0'),
+  )
   expect(descriptors(platform).filter((handle) => handle.kind === 'point')).toHaveLength(0)
   expect(handles(buildSlabFloorplan(manual, context))).toBe(0)
   expect(handles(buildSlabFloorplan(base, context))).toBe(0)

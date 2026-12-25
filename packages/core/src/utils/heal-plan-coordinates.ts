@@ -1,3 +1,5 @@
+import { copyRecord, finishSteps } from '../ingress/steps'
+
 type PlanPoint = [number, number]
 type NodeData = Record<string, unknown>
 
@@ -52,12 +54,18 @@ function healNode(node: NodeData): NodeData {
 }
 
 export function healScenePlanCoordinates(input: Record<string, unknown>): Record<string, unknown> {
+  return finishSteps(healScenePlanCoordinatesSteps(input))
+}
+export function* healScenePlanCoordinatesSteps(input: Record<string, unknown>) {
   let nodes = input
-  for (const [id, node] of Object.entries(input)) {
+  for (const id in input) {
+    yield
+    if (!Object.hasOwn(input, id)) continue
+    const node = input[id]!
     if (!record(node)) continue
     const healed = healNode(node)
     if (healed === node) continue
-    if (nodes === input) nodes = { ...input }
+    if (nodes === input) nodes = yield* copyRecord(input)
     nodes[id] = healed
   }
   return nodes

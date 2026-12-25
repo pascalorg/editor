@@ -1,5 +1,6 @@
 import type { Material, Mesh, Object3D } from 'three'
 import type { RenderCompiler } from '../../engine/compiler/render-compiler'
+import { sceneCompilers } from '../../engine/compiler/scene-geometry'
 import { traverseCompiled } from '../../engine/compiler/stand-in'
 
 const listeners = new Set<(object: Object3D) => void>()
@@ -22,7 +23,7 @@ export function flagRoomGlass(root: Object3D): void {
     material.userData.isGlass = true
     material.needsUpdate = true
   }
-  const compilers = new Set<RenderCompiler>()
+  const compilers = new Set<RenderCompiler>(sceneCompilers(root))
   traverseCompiled(
     root,
     (object) => {
@@ -33,12 +34,7 @@ export function flagRoomGlass(root: Object3D): void {
     },
     (standIn) => compilers.add(standIn.compiler),
   )
-  // Compiled parts once per compiler: a pass per stand-in re-walked every part's node, about
-  // 200 ms per scan at 50k elements, and this scan reruns on every registry change while loading.
-  for (const compiler of compilers)
-    compiler.forEachSlotMaterial((slotId, material) => {
-      if (slotId === 'glass') flag(material)
-    })
+  for (const compiler of compilers) compiler.forEachGlassMaterial(flag)
 }
 
 /** Observe structural containers only; meshes never receive observers or property wrappers. */

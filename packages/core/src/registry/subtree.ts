@@ -2,16 +2,20 @@ import { EXISTING_REFERENCES, METADATA_REFERENCES } from '../contracts/reference
 import { supportsIntent } from '../intent/bindings'
 import { positionCopiedNode, remapCopiedBindings } from '../intent/copy'
 import { ancestorOfKind } from '../intent/resolver'
-import {
-  remapConstructionDimensionReferences,
-  remapMeasurementReferences,
-} from '../lib/measurement-geometry'
-import { remapSurfaceSupportReferences } from '../lib/surface-support-references'
-import { generateId } from '../schema/base'
+import { isRoofAccessory, roofAccessoryRelations } from '../node-behaviors/roof-accessories'
+import { isDrain, roofBehavior } from '../node-behaviors/roof-relations'
+import { hasNativeTrait, isNativeWindow } from '../schema/element-base-kinds'
 import { isElementNode } from '../schema/element-classes'
+import {
+  matchingVentType,
+  type RoofVentRecipe,
+  roofVentRecipes,
+  roofVentType,
+} from '../schema/nodes/roof-vent'
 import type { AnyNode, AnyNodeId } from '../schema/types'
-import { remapPortLinks } from '../services/port-links'
-import { remapElementReferences } from '../utils/clone-scene-graph'
+import { copyNodeWithRelations, freshCopyId } from '../utils/clone-scene-graph'
+import { readReferenceIds } from '../utils/scene-reference-fields'
+import { hostContainer, resolveElementHost, spatialOwner } from './element-host'
 
 // Generic, opinion-free primitives the host app composes to implement
 // catalog / paste / duplicate / preset flows.
@@ -36,11 +40,6 @@ export type Subtree = {
   root: AnyNode
   /** Every descendant reachable from `root` via the data-model `children` array, in BFS order. */
   descendants: AnyNode[]
-}
-
-function extractIdPrefix(id: string): string {
-  const i = id.indexOf('_')
-  return i === -1 ? 'node' : id.slice(0, i)
 }
 
 /**
@@ -116,6 +115,10 @@ export function collectSubtree(
 }
 
 export type CloneNodesIntoOptions = {
+  /** Committing a placement replaces its temporary identity, including peer links. */
+  replaceDraft?: boolean
+  /** Each independent root can have a different spatial destination. */
+  parents?: ReadonlyMap<AnyNodeId, AnyNodeId>
   /** A batch may allocate identities once across several copied roots. */
   idMap?: ReadonlyMap<AnyNodeId, AnyNodeId>
   /**
@@ -130,7 +133,7 @@ export type CloneNodesIntoOptions = {
    * the root is inserted as a scene root (its `parentId` becomes the
    * preserved value, often `null`).
    */
-  parentId?: AnyNodeId
+  parentId?: AnyNodeId | null
   /**
    * Optional override for the cloned root's `position` (most placement
    * flows stamp the cursor / target point here). When omitted, the
@@ -147,6 +150,23 @@ export type CloneNodesIntoResult = {
   nodes: AnyNode[]
   /** Original id → fresh id map, mostly useful for tests and host-side bookkeeping. */
   idMap: Map<AnyNodeId, AnyNodeId>
+}
+
+function attachCopiedCut(cloned: AnyNode, destination: AnyNode) {
+  if (hasNativeTrait(cloned, 'wallCut') && hasNativeTrait(destination, 'joins')) {
+    cloned.wallId = destination.id
+    delete cloned.roofSegmentId
+    delete cloned.roofFace
+    if (isNativeWindow(cloned)) {
+      delete cloned.dormerId
+      delete cloned.dormerFace
+    }
+    cloned.hostedBy = {
+      hostId: destination.id,
+      surfaceId: cloned.side === 'back' ? 'b' : 'a',
+      cutMode: 'through',
+    }
+  }
 }
 
 /**
@@ -174,9 +194,26 @@ export function cloneNodesInto(
 ): CloneNodesIntoResult {
   // Phase 1 — mint fresh ids for every node, preserving the prefix.
   const idMap = new Map<AnyNodeId, AnyNodeId>(opts.idMap)
+  const adopted = new Set<string>()
   for (const node of nodes) {
-    const prefix = extractIdPrefix(node.id)
-    if (!idMap.has(node.id)) idMap.set(node.id, generateId(prefix) as AnyNodeId)
+    const recipe =
+      'shapeSource' in node && node.shapeSource?.kind === 'native'
+        ? node.shapeSource.recipeId
+        : undefined
+    if (
+      getDestination &&
+      node.id !== opts.rootId &&
+      recipe &&
+      Object.hasOwn(roofVentRecipes, recipe) &&
+      matchingVentType(node, recipe)
+    ) {
+      const same = matchingVentType(getDestination(node.id), recipe)
+      const target =
+        same ?? roofVentType(recipe as RoofVentRecipe, (id) => getDestination(id as AnyNodeId))
+      idMap.set(node.id, target.id)
+      if (getDestination(target.id)) adopted.add(node.id)
+    }
+    if (!idMap.has(node.id)) idMap.set(node.id, freshCopyId(node))
   }
 
   const rootFreshId = idMap.get(opts.rootId)
@@ -188,43 +225,42 @@ export function cloneNodesInto(
   const out: AnyNode[] = []
   let root: AnyNode | null = null
   for (const original of nodes) {
-    let cloned = JSON.parse(JSON.stringify(original)) as AnyNode
-    const freshId = idMap.get(original.id)!
-    ;(cloned as { id: AnyNodeId }).id = freshId
-    // parentId: root's parentId becomes opts.parentId (or preserved
-    // value if not supplied). Descendants point at the remapped parent.
-    if (original.id === opts.rootId) {
-      ;(cloned as { parentId: AnyNodeId | null }).parentId =
-        opts.parentId !== undefined
-          ? opts.parentId
-          : ((cloned as { parentId?: AnyNodeId | null }).parentId ?? null)
-    } else if (cloned.parentId) {
-      const parentFresh = idMap.get(cloned.parentId as AnyNodeId)
-      ;(cloned as { parentId: AnyNodeId | null }).parentId = parentFresh ?? null
+    if (adopted.has(original.id)) continue
+    const destinationId =
+      opts.parents?.get(original.id) ?? (original.id === opts.rootId ? opts.parentId : undefined)
+    const cloned = copyNodeWithRelations(original, idMap, {
+      keepExternalParent: original.id === opts.rootId,
+      keepPeers: opts.replaceDraft,
+    })
+    if (destinationId !== undefined) {
+      cloned.parentId = destinationId
+      if (opts.parents?.has(original.id))
+        for (const key of ['wallId', 'roofSegmentId', 'roofFace', 'dormerId', 'dormerFace'])
+          delete (cloned as Record<string, unknown>)[key]
     }
-    // children[]: remap any internal references, drop external ones
-    // (a descendant pointing at a sibling that didn't make it into
-    // `nodes` would dangle — `filter` drops those gracefully).
-    if ('children' in cloned && Array.isArray((cloned as { children?: unknown }).children)) {
-      ;(cloned as { children: AnyNodeId[] }).children = (
-        cloned as { children: AnyNodeId[] }
-      ).children
-        .map((cid) => idMap.get(cid))
-        .filter((cid): cid is AnyNodeId => cid !== undefined)
-    }
-
-    cloned = remapPortLinks(cloned, idMap)
-    remapElementReferences(cloned, idMap)
     // A type remains a root definition, even when a caller supplies a destination parent.
     if (cloned.type === 'element-type') cloned.parentId = null
-    if (isElementNode(cloned) && original.id === opts.rootId && opts.parentId) {
-      const destination = getDestination?.(opts.parentId)
-      if (/^(level|building|site)_/.test(opts.parentId)) {
-        cloned.containedIn = opts.parentId as typeof cloned.containedIn
+    if (isElementNode(cloned) && destinationId) {
+      const destination = getDestination?.(destinationId)
+      if (
+        /^(level|building|site)_/.test(destinationId) ||
+        (destination && ['level', 'building', 'site'].includes(destination.type)) ||
+        opts.parents?.has(original.id)
+      ) {
+        cloned.containedIn = destinationId as typeof cloned.containedIn
         delete cloned.partOf
         delete cloned.hostedBy
+      } else if (destination && !isElementNode(destination) && cloned.hostedBy && getDestination) {
+        cloned.hostedBy.hostId = destination.id
+        const surface = resolveElementHost(getDestination, cloned.hostedBy)
+        cloned.containedIn = hostContainer(destination, getDestination)
+        Object.assign(cloned, surface.fields)
+        delete cloned.partOf
       } else if (isElementNode(destination)) {
         cloned.containedIn = destination.containedIn
+        attachCopiedCut(cloned, destination)
+        if (isRoofAccessory(cloned))
+          Object.assign(cloned, roofAccessoryRelations(cloned, destination))
         if (cloned.hostedBy) {
           cloned.hostedBy.hostId = destination.id
           const placementId = cloned.hostedBy.hostPlacementId
@@ -240,15 +276,14 @@ export function cloneNodesInto(
       } else if (
         !(
           destination === undefined &&
-          opts.parentId === original.parentId &&
-          (cloned.hostedBy?.hostId === opts.parentId || cloned.partOf?.assemblyId === opts.parentId)
+          destinationId === original.parentId &&
+          (cloned.hostedBy?.hostId === destinationId || cloned.partOf?.assemblyId === destinationId)
         )
       )
         throw new Error(
           'Element paste requires a spatial container or a resolved element destination',
         )
     }
-    remapSurfaceSupportReferences(cloned, idMap)
     if (cloned.type === 'procedural-item') {
       cloned.attachments = Object.fromEntries(
         Object.entries(cloned.attachments).flatMap(([id, surface]) => {
@@ -257,12 +292,6 @@ export function cloneNodesInto(
         }),
       )
     }
-    if (cloned.type === 'measurement') {
-      cloned.measurement = remapMeasurementReferences(cloned.measurement, idMap)
-    }
-    if (cloned.type === 'construction-dimension') {
-      cloned = remapConstructionDimensionReferences(cloned, idMap)
-    }
     if (original.id === opts.rootId) {
       root = cloned
     } else {
@@ -270,11 +299,38 @@ export function cloneNodesInto(
     }
   }
 
-  if (isElementNode(root) && opts.parentId) {
+  if (root && (opts.parentId || opts.parents)) {
+    const byId = new Map([root, ...out].map((node) => [node.id, node]))
+    const destinations = new Map(
+      [...(opts.parents ?? [])].map(([id, target]) => [idMap.get(id), target]),
+    )
+    const containerOf = (node: AnyNode) => {
+      const seen = new Set<string>()
+      let current: AnyNode | undefined = node
+      while (current && !seen.has(current.id)) {
+        seen.add(current.id)
+        if (
+          spatialOwner(current, 'storey') ||
+          spatialOwner(current, 'building') ||
+          spatialOwner(current, 'site')
+        )
+          return current.id
+        const destination = destinations.get(current.id)
+        if (destination) return destination
+        if (current === root) {
+          if (isElementNode(root)) return root.containedIn
+          // A root that is no element (a dormer) stands on one: its container is the host's.
+          const host = opts.parentId ? getDestination?.(opts.parentId) : undefined
+          return host && getDestination ? hostContainer(host, getDestination) : opts.parentId
+        }
+        current = current.parentId ? byId.get(current.parentId) : undefined
+      }
+      return opts.parentId
+    }
     const internalIds = new Set(idMap.values())
     for (const node of out)
       if (isElementNode(node)) {
-        node.containedIn = root.containedIn
+        node.containedIn = (containerOf(node) ?? null) as typeof node.containedIn
         if (node.partOf && !internalIds.has(node.partOf.assemblyId)) {
           const assembly = getDestination?.(node.partOf.assemblyId)
           if (!isElementNode(assembly) || assembly.containedIn !== node.containedIn)
@@ -282,7 +338,14 @@ export function cloneNodesInto(
         }
         if (node.hostedBy && !internalIds.has(node.hostedBy.hostId)) {
           const host = getDestination?.(node.hostedBy.hostId)
-          if (!isElementNode(host) || host.containedIn !== node.containedIn) delete node.hostedBy
+          if (!host || !getDestination || hostContainer(host, getDestination) !== node.containedIn)
+            delete node.hostedBy
+        }
+        // Older subtrees can express a cut only through the parent edge.
+        // Recover it only when its actual host travels with the copy.
+        if (!node.hostedBy && !node.partOf && node.parentId) {
+          const parent = byId.get(node.parentId)
+          if (parent) attachCopiedCut(node, parent)
         }
         node.parentId = node.hostedBy?.hostId ?? node.partOf?.assemblyId ?? node.containedIn
       }
@@ -292,6 +355,10 @@ export function cloneNodesInto(
   }
 
   const copies = [root, ...out]
+  for (const node of copies)
+    if (hasNativeTrait(node, 'wallCut') && !node.hostedBy && node.parentId === node.containedIn)
+      for (const field of ['wallId', 'roofSegmentId', 'roofFace', 'dormerId', 'dormerFace'])
+        delete (node as Record<string, unknown>)[field]
   const copyMap = new Map(copies.map((node) => [node.id, node]))
   const originals = new Map([...idMap].map(([source, copy]) => [copy, source]))
   const get = (id: string) => copyMap.get(id) ?? getDestination?.(originals.get(id) ?? id)
@@ -302,6 +369,10 @@ export function cloneNodesInto(
       : undefined
   const copiedIds = new Set(idMap.values())
   for (const node of copies) {
+    // Removing an external outlet can change a downspout's host surface.
+    // Reproject from the copied peers while retaining the new containment.
+    if (isDrain(node) && node.parentId && hasNativeTrait(get(node.parentId), 'roofSurface'))
+      Object.assign(node, roofBehavior(node)?.project(node, get(node.parentId), get))
     // Classify before remapping can freeze bindings and erase their coordinate intent.
     const position = node === root ? opts.position : copiedPosition(node, displacement, copiedIds)
     remapCopiedBindings(node, idMap, destinationBuilding, get)
@@ -370,21 +441,6 @@ const NODE_REFERENCES = [...EXISTING_REFERENCES, ...METADATA_REFERENCES].filter(
     row.path !== 'children[]' &&
     !row.path.startsWith('metadata.authorScene'),
 )
-
-function readReferenceIds(source: unknown, path: string): string[] {
-  const segments = path.replace(/\[\]/g, '.[]').split('.')
-  let current: unknown[] = [source]
-  for (const segment of segments) {
-    current = current.flatMap((value) => {
-      if (value === null || typeof value !== 'object') return []
-      if (segment === '[]') return Array.isArray(value) ? value : []
-      if (segment === '@key') return Array.isArray(value) ? [] : Object.keys(value)
-      if (segment === '*') return Array.isArray(value) ? [] : Object.values(value)
-      return [(value as Record<string, unknown>)[segment]]
-    })
-  }
-  return current.filter((value): value is string => typeof value === 'string')
-}
 
 /**
  * Whether `node` holds any inventoried node-namespace reference to `targetId`

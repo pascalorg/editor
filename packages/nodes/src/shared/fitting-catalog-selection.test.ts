@@ -162,7 +162,11 @@ test('round branch controls match geometry while rectangular branches keep their
 
 for (const shape of ['round', 'rect', 'oval'] as const) {
   test(`placing a transition on a ${shape} end keeps different end profiles`, () => {
-    const node = DuctFittingNode.parse({ fittingType: 'transition', width: 20, height: 10 })
+    const node = DuctFittingNode.parse({
+      fittingType: 'transition',
+      width: 20 * 0.0254,
+      height: 10 * 0.0254,
+    })
     const placed = inheritFittingProfile(
       node,
       {
@@ -170,10 +174,10 @@ for (const shape of ['round', 'rect', 'oval'] as const) {
         id: 'end',
         position: [0, 0, 0],
         direction: [1, 0, 0],
-        diameter: 6,
+        diameter: 6 * 0.0254,
         shape,
-        width: 14,
-        height: 8,
+        width: 14 * 0.0254,
+        height: 8 * 0.0254,
       },
       {},
     )
@@ -185,8 +189,8 @@ for (const shape of ['round', 'rect', 'oval'] as const) {
     ).toBeDefined()
     if (shape === 'round') {
       expect(ports[1]!.shape).toBe('rect')
-      expect(ports[1]!.width).toBe(20)
-      expect(ports[1]!.height).toBe(10)
+      expect(ports[1]!.width).toBe(20 * 0.0254)
+      expect(ports[1]!.height).toBe(10 * 0.0254)
     }
   })
 }
@@ -195,8 +199,8 @@ test('snapping onto the configured outlet reverses the transition and preserves 
     fittingType: 'transition',
     inletShape: 'oval',
     outletShape: 'round',
-    width: 24,
-    height: 10,
+    width: 24 * 0.0254,
+    height: 10 * 0.0254,
   })
   const placed = inheritFittingProfile(
     node,
@@ -205,14 +209,14 @@ test('snapping onto the configured outlet reverses the transition and preserves 
       id: 'end',
       position: [0, 0, 0],
       direction: [0, 1, 0],
-      diameter: 8,
+      diameter: 8 * 0.0254,
       shape: 'round',
     },
     {},
   )
   expect(getDuctFittingPorts(placed).map((port) => port.shape)).toEqual(['round', 'oval'])
-  expect(placed.width2).toBe(24)
-  expect(placed.height2).toBe(10)
+  expect(placed.width2).toBe(24 * 0.0254)
+  expect(placed.height2).toBe(10 * 0.0254)
   expect(node.inletShape).toBe('oval')
 })
 
@@ -221,8 +225,8 @@ test('transition stays circular-to-rectangular when stale placement supplies two
     fittingType: 'transition',
     inletShape: 'round',
     outletShape: 'round',
-    diameter: 12,
-    diameter2: 10,
+    diameter: 12 * 0.0254,
+    diameter2: 10 * 0.0254,
   })
   expect(getDuctFittingPorts(node).map((port) => port.shape)).toEqual(['round', 'rect'])
   const model = buildDuctFittingGeometry(node)
@@ -280,8 +284,8 @@ test('duct presets apply a complete profile without resetting route preferences'
   preset.set('return')
   expect(useEditor.getState().toolDefaults['duct-segment']).toMatchObject({
     shape: 'rect',
-    width: 20,
-    height: 10,
+    width: 20 * 0.0254,
+    height: 10 * 0.0254,
     system: 'return',
     ductMaterial: 'sheet-metal',
     elevation: 2.4,

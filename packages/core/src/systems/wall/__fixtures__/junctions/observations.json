@@ -1,0 +1,324 @@
+{
+  "legacy-load/scene-16.json": {
+    "raw": {
+      "orderedWalls": 3,
+      "junctions": 2,
+      "pairs": 2,
+      "digest": "b80b993edfda070316a6fd10787084c4d0a96d82856d75372304a15864239323"
+    },
+    "normalized": {
+      "orderedWalls": 3,
+      "junctions": 2,
+      "pairs": 2,
+      "digest": "b80b993edfda070316a6fd10787084c4d0a96d82856d75372304a15864239323"
+    }
+  },
+  "legacy-load/scene-22.json": {
+    "raw": {
+      "orderedWalls": 4,
+      "junctions": 4,
+      "pairs": 4,
+      "digest": "7ae9bff62336416587172f1d29ab2acdfd167d6486ec62b0d3f8fc5ea2c3f4f6"
+    },
+    "normalized": {
+      "orderedWalls": 4,
+      "junctions": 4,
+      "pairs": 4,
+      "digest": "7ae9bff62336416587172f1d29ab2acdfd167d6486ec62b0d3f8fc5ea2c3f4f6"
+    }
+  },
+  "legacy-load/scene-04.json": {
+    "raw": {
+      "orderedWalls": 92,
+      "junctions": 130,
+      "pairs": 146,
+      "digest": "2d5692e847fdb00123762eeb1bb58a786b48fc3d8ad99f5aa4d071178b953d39"
+    },
+    "normalized": {
+      "orderedWalls": 92,
+      "junctions": 130,
+      "pairs": 146,
+      "digest": "5038469aba784f6433b63f863b860607e357592297eb5ded7aa94490ccc2aa8a"
+    }
+  },
+  "legacy-load/scene-13.json": {
+    "raw": {
+      "orderedWalls": 4,
+      "junctions": 4,
+      "pairs": 4,
+      "digest": "3b086a1e586cc7845a5d5c85da22d096c11680a7502299c591d38fab26815f61"
+    },
+    "normalized": {
+      "orderedWalls": 4,
+      "junctions": 4,
+      "pairs": 4,
+      "digest": "3b086a1e586cc7845a5d5c85da22d096c11680a7502299c591d38fab26815f61"
+    }
+  },
+  "review/legacy-terrace-pad.json": {
+    "raw": {
+      "orderedWalls": 128,
+      "junctions": 101,
+      "pairs": 216,
+      "digest": "7dcc400854100e28e58ac10ba0bfa76b5676939a7fb649b0e6addee5c46e6b2a"
+    },
+    "normalized": {
+      "orderedWalls": 128,
+      "junctions": 101,
+      "pairs": 216,
+      "digest": "593eb9b557d8c7a4d6b9cb42fb5707e3028d0a57a8d18af947aabc9a86ed79c7"
+    }
+  },
+  "migrations/scene-25-level_jwi4ovhyra2ayxa5.json": {
+    "raw": {
+      "orderedWalls": 51,
+      "junctions": 51,
+      "pairs": 72,
+      "digest": "7c7e8ecdb8c41273f63c55d5e3f9448364364c00fff1f0df51be03b295b7ca9b"
+    },
+    "normalized": {
+      "orderedWalls": 51,
+      "junctions": 51,
+      "pairs": 72,
+      "digest": "637f4940d25222fc2e96c8707aed77fc30a8e345aa5f79d02daeea4867818a05"
+    }
+  },
+  "migrations/scene-12-level_v7ocab71p8y3f2x9.json": {
+    "raw": {
+      "orderedWalls": 27,
+      "junctions": 24,
+      "pairs": 56,
+      "digest": "38d737de4a30f64419c1fe5400b05bcad8c256574cb262963d9b81a8e2d8515c"
+    },
+    "normalized": {
+      "orderedWalls": 27,
+      "junctions": 24,
+      "pairs": 56,
+      "digest": "38d737de4a30f64419c1fe5400b05bcad8c256574cb262963d9b81a8e2d8515c"
+    }
+  },
+  "migrations/scene-01-level_eodfbqctw101ntkx.json": {
+    "raw": {
+      "orderedWalls": 12,
+      "junctions": 11,
+      "pairs": 20,
+      "digest": "050a49a9a43a5f9ced79e910aba35b1385555485d21ea236e86e3e7b3ec08e78"
+    },
+    "normalized": {
+      "orderedWalls": 12,
+      "junctions": 11,
+      "pairs": 20,
+      "digest": "050a49a9a43a5f9ced79e910aba35b1385555485d21ea236e86e3e7b3ec08e78"
+    }
+  },
+  "migrations/scene-09-level_t3oshtg9z9weuhvz.json": {
+    "raw": {
+      "orderedWalls": 13,
+      "junctions": 11,
+      "pairs": 19,
+      "digest": "39b393f4dd18d46d1c408e9994eb205471b91e8705f7c01e361f7f11dd972a5e"
+    },
+    "normalized": {
+      "orderedWalls": 13,
+      "junctions": 11,
+      "pairs": 19,
+      "digest": "39b393f4dd18d46d1c408e9994eb205471b91e8705f7c01e361f7f11dd972a5e"
+    }
+  },
+  "migrations/scene-11-level_0xnyuk0r705m454c.json": {
+    "raw": {
+      "orderedWalls": 64,
+      "junctions": 41,
+      "pairs": 157,
+      "digest": "0cd9444163b0033bf3754dd4e2d72eed10232a2a823e9ed09098ee527d2fce80"
+    },
+    "normalized": {
+      "orderedWalls": 64,
+      "junctions": 41,
+      "pairs": 157,
+      "digest": "0cd9444163b0033bf3754dd4e2d72eed10232a2a823e9ed09098ee527d2fce80"
+    }
+  },
+  "migrations/scene-20-level_uqfel9edw0c08f4a.json": {
+    "raw": {
+      "orderedWalls": 16,
+      "junctions": 16,
+      "pairs": 16,
+      "digest": "a98f8967baa69eca99c24642f1ede43e56d6886b2a07db0407557e286afe40e0"
+    },
+    "normalized": {
+      "orderedWalls": 16,
+      "junctions": 16,
+      "pairs": 16,
+      "digest": "a98f8967baa69eca99c24642f1ede43e56d6886b2a07db0407557e286afe40e0"
+    }
+  },
+  "migrations/scene-25-level_tf1ug5dswkkzfhqa.json": {
+    "raw": {
+      "orderedWalls": 46,
+      "junctions": 42,
+      "pairs": 70,
+      "digest": "fbcf5f1517d52613e71ee32b538a502423328dd91018b6537139a7ca8b5ddf3a"
+    },
+    "normalized": {
+      "orderedWalls": 46,
+      "junctions": 42,
+      "pairs": 70,
+      "digest": "9c64e9110eb6bc2d115af563ab93e17a29486d160adae594b0a2be7a50bc7e17"
+    }
+  },
+  "migrations/scene-08-level_4jr4wmtf6uevuduw.json": {
+    "raw": {
+      "orderedWalls": 14,
+      "junctions": 12,
+      "pairs": 20,
+      "digest": "5b150aed8a6eebd9d060593011b8e0cda63cfdb9fa510e6019bfcf0a52c8b8e8"
+    },
+    "normalized": {
+      "orderedWalls": 14,
+      "junctions": 12,
+      "pairs": 20,
+      "digest": "5b150aed8a6eebd9d060593011b8e0cda63cfdb9fa510e6019bfcf0a52c8b8e8"
+    }
+  },
+  "migrations/scene-27-level_q5k3omsgkch1zjp1.json": {
+    "raw": {
+      "orderedWalls": 43,
+      "junctions": 34,
+      "pairs": 71,
+      "digest": "833c68f52efaae68f42d325fd7a96a67c3c95ce0b7ed22503684fdac7dcc30ab"
+    },
+    "normalized": {
+      "orderedWalls": 43,
+      "junctions": 34,
+      "pairs": 71,
+      "digest": "d273e0133744d7f637051328b0e66e2a45f9cb73104049fa9c252536acef9ec4"
+    }
+  },
+  "migrations/scene-03-level_jed5kaoexwb8xvuh.json": {
+    "raw": {
+      "orderedWalls": 12,
+      "junctions": 10,
+      "pairs": 21,
+      "digest": "c0fdead895fc04d37a43152374eeca2bbad1dda4c48bd4995ec8b05cd833f555"
+    },
+    "normalized": {
+      "orderedWalls": 12,
+      "junctions": 10,
+      "pairs": 21,
+      "digest": "c0fdead895fc04d37a43152374eeca2bbad1dda4c48bd4995ec8b05cd833f555"
+    }
+  },
+  "migrations/scene-23-level_588ekegw4cj0g7zn.json": {
+    "raw": {
+      "orderedWalls": 12,
+      "junctions": 11,
+      "pairs": 13,
+      "digest": "b74ad07aa51fecde122ed4544df3d5baff2dd807c6c7f210a9889e862400252b"
+    },
+    "normalized": {
+      "orderedWalls": 12,
+      "junctions": 11,
+      "pairs": 13,
+      "digest": "b74ad07aa51fecde122ed4544df3d5baff2dd807c6c7f210a9889e862400252b"
+    }
+  },
+  "migrations/scene-05-level_jkmni52gfrkgddfo.json": {
+    "raw": {
+      "orderedWalls": 6,
+      "junctions": 7,
+      "pairs": 7,
+      "digest": "ca6c572e60daa9785a89000fbeddc9cf300702a93fbf4535e078ad77bd2db43a"
+    },
+    "normalized": {
+      "orderedWalls": 6,
+      "junctions": 7,
+      "pairs": 7,
+      "digest": "ca6c572e60daa9785a89000fbeddc9cf300702a93fbf4535e078ad77bd2db43a"
+    }
+  },
+  "frozen-gate/scene-10.json": {
+    "raw": {
+      "orderedWalls": 34,
+      "junctions": 35,
+      "pairs": 51,
+      "digest": "40b871c423f49f47891e87cec42cef95b75083acb7eb5c4e87677206277733ba"
+    },
+    "normalized": {
+      "orderedWalls": 34,
+      "junctions": 35,
+      "pairs": 51,
+      "digest": "51cf880b203888a078829a0fe5b72325f0a88623cd0ad2de2a2c4aa02a40bbef"
+    }
+  },
+  "frozen-gate/scene-21.json": {
+    "raw": {
+      "orderedWalls": 77,
+      "junctions": 59,
+      "pairs": 138,
+      "digest": "3d01083a8d57529ece4014355afdd747bd8d92cb6b3e4044cd53bae8bf5d1019"
+    },
+    "normalized": {
+      "orderedWalls": 73,
+      "junctions": 59,
+      "pairs": 114,
+      "digest": "c181a8d5c70002a5e29064da8c7fa2ea59ef4742168c9b6eae44d1e159d45064"
+    }
+  },
+  "frozen-gate/scene-19.json": {
+    "raw": {
+      "orderedWalls": 53,
+      "junctions": 42,
+      "pairs": 68,
+      "digest": "fb1a9e5f6f4206fca0f944d6c9bcfecf01144e7c2bc37843a3f2bb0b098e9626"
+    },
+    "normalized": {
+      "orderedWalls": 53,
+      "junctions": 42,
+      "pairs": 68,
+      "digest": "0cbd9e966932220bef27e20be46beec3d7efe1d55102961a94f6ef0a82845c26"
+    }
+  },
+  "syn-30k": {
+    "raw": {
+      "orderedWalls": 3720,
+      "junctions": 2520,
+      "pairs": 7320,
+      "digest": "a225327edd08bd71d296eadcbbb81ac0601e8e80d748bd36b3e086f72fe875b6"
+    },
+    "normalized": {
+      "orderedWalls": 3720,
+      "junctions": 2520,
+      "pairs": 7320,
+      "digest": "a225327edd08bd71d296eadcbbb81ac0601e8e80d748bd36b3e086f72fe875b6"
+    }
+  },
+  "syn-50k": {
+    "raw": {
+      "orderedWalls": 6200,
+      "junctions": 4200,
+      "pairs": 12200,
+      "digest": "b06493e374d8b32ec5ed14e25bd36ff0c458fdb5daeed68aa528bb1ad1edfb0a"
+    },
+    "normalized": {
+      "orderedWalls": 6200,
+      "junctions": 4200,
+      "pairs": 12200,
+      "digest": "b06493e374d8b32ec5ed14e25bd36ff0c458fdb5daeed68aa528bb1ad1edfb0a"
+    }
+  },
+  "syn-el-50k": {
+    "raw": {
+      "orderedWalls": 0,
+      "junctions": 0,
+      "pairs": 0,
+      "digest": "fa93fcfa28f412c86f0711f1dcafd7e76c41e9ff8bf6a35509b622b212ea431c"
+    },
+    "normalized": {
+      "orderedWalls": 0,
+      "junctions": 0,
+      "pairs": 0,
+      "digest": "fa93fcfa28f412c86f0711f1dcafd7e76c41e9ff8bf6a35509b622b212ea431c"
+    }
+  }
+}

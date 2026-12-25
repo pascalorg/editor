@@ -1,6 +1,6 @@
 'use client'
 
-import { type AnyNodeId, usePascalI18n } from '@pascal-app/core'
+import { type AnyNodeId, TUNING, usePascalI18n } from '@pascal-app/core'
 import {
   EDITOR_LAYER,
   isAngleSnapActive,
@@ -50,7 +50,9 @@ export function ConnectionFeedback({
   )
     return null
   const port =
-    target === undefined ? findNearestPort3D(point, collectScenePorts({ levelId }), 0.5) : target
+    target === undefined
+      ? findNearestPort3D(point, collectScenePorts({ levelId }), TUNING.run.connectionMove)
+      : target
   if (!port && !detail && !error) return null
   const feedback = port
     ? connectionCompatibility(profile, port)

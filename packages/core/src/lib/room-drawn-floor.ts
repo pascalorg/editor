@@ -1,4 +1,5 @@
 import type { AnyNode, SlabNode, ZoneNode } from '../schema'
+import { isNativeSlab } from '../schema/element-base-kinds'
 import {
   area,
   difference,
@@ -27,7 +28,7 @@ export type RoomDrawnFloor = {
 type Nodes = Readonly<Record<string, AnyNode>>
 
 const isDrawnSlab = (node: AnyNode | undefined): node is SlabNode =>
-  node?.type === 'slab' && !node.plateRole && node.boundary !== 'auto' && !node.autoFromWalls
+  isNativeSlab(node) && !node.plateRole && node.boundary !== 'auto' && !node.autoFromWalls
 
 const footprint = (node: { polygon: SlabNode['polygon']; holes?: SlabNode['holes'] }): Polygon => ({
   outer: node.polygon,

@@ -23,7 +23,7 @@
  *                     it, verify).
  *
  * Both are divided by the LOT AREA: the county parcel record when the lot
- * drop-in resolved one (`site.parcel.lotAreaSqFt`), else the drawn lot
+ * drop-in resolved one (`site.parcel.lotArea`), else the drawn lot
  * polygon. Pure: reads a scene snapshot, touches no store.
  */
 import { footprintOutline, levelFootprintLoops, type SceneSnapshot } from '@pascal-app/core'
@@ -148,8 +148,8 @@ export function computeSiteCoverage(scene: Pick<SceneSnapshot, 'nodes'>): SiteCo
 
   const lotPoly = lotRing
   const parcelSqFt =
-    typeof site?.parcel?.lotAreaSqFt === 'number' && site.parcel.lotAreaSqFt > 0
-      ? site.parcel.lotAreaSqFt
+    typeof site?.parcel?.lotArea === 'number' && site.parcel.lotArea > 0
+      ? site.parcel.lotArea / 0.09290304
       : null
   const polygonSqFt = lotPoly.length >= 3 ? sf(polygonArea(lotPoly)) : 0
   const lotSqFt = parcelSqFt ?? (polygonSqFt > 0 ? polygonSqFt : null)

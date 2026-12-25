@@ -16,7 +16,10 @@ import {
   isAlignmentGuideActive,
   isGridSnapActive,
   isMagneticSnapActive,
+  jointsCannotFollow,
   markToolCancelConsumed,
+  onPlacementDragEnd,
+  showRefusal,
   stripPlacementMetadataFlags,
   triggerSFX,
   useAlignmentGuides,
@@ -260,18 +263,19 @@ export const MovePipeFittingTool: React.FC<{ node: AnyNode }> = ({ node }) => {
       }
       // Detached: keep the followers at their origin (drop any live overrides
       // from a prior non-detached frame). Otherwise preview the follow; joints
-      // that cannot follow hold the last shown frame.
+      // that cannot follow stay where they are, and nothing is written there.
       if (detached) connectivity?.clear()
-      else if (connectivity && !connectivity.preview({ position: next })) return
+      const refused = !detached && !!connectivity && !connectivity.preview({ position: next })
+      showRefusal(refused ? jointsCannotFollow() : null, next)
       lastPos = next
       lastDetached = detached
       hasMoved = true
       setCursorPos(next)
     }
 
-    const commit = (event: GridEvent) => {
+    const commit = (event: GridEvent, fromDragRelease = false) => {
       if (committed) return
-      if (Date.now() - activatedAt < 150) {
+      if (!fromDragRelease && Date.now() - activatedAt < 150) {
         event.nativeEvent?.stopPropagation?.()
         return
       }
@@ -349,12 +353,19 @@ export const MovePipeFittingTool: React.FC<{ node: AnyNode }> = ({ node }) => {
     emitter.on('grid:move', onMove)
     emitter.on('grid:click', commit)
     emitter.on('tool:cancel', onCancel)
+    // Picked up by its press, it goes down on the release, or back when it never moved.
+    const stopDrag = onPlacementDragEnd((event) => {
+      if (hasMoved) commit({ nativeEvent: event } as unknown as GridEvent, true)
+      else onCancel()
+    }, onCancel)
 
     return () => {
       emitter.off('grid:move', onMove)
       emitter.off('grid:click', commit)
       emitter.off('tool:cancel', onCancel)
+      stopDrag()
       connectivity?.clear()
+      showRefusal(null)
       useAlignmentGuides.getState().clear()
       if (existedAtStart) setMeshHidden(false)
       useScene.temporal.getState().resume()

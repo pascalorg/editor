@@ -5,6 +5,12 @@ import { getLevelDisplayName } from '../lib/level-name'
 import { getOpeningFloorDatum } from '../lib/opening-floor-datum'
 import type { AnyNode, AnyNodeId, WallNode } from '../schema'
 import { nodeSchemaForKind } from '../schema/compiled-node-parsers'
+import {
+  isNativeDoor,
+  isNativeSlab,
+  isNativeWall,
+  isNativeWindow,
+} from '../schema/element-base-kinds'
 import { resolveCeilingHeight } from '../services/level-height'
 import { getWallThickness } from '../systems/wall/wall-footprint'
 import { wallResolvedHeight } from './level-reads'
@@ -30,15 +36,15 @@ function ancestorIdsOf(nodes: SceneNodes, id: string): string[] {
 /** What the scene decides for a node that the node does not store, from the node as parsed. */
 function resolvedFields(nodes: SceneNodes, node: AnyNode): Record<string, unknown> {
   const host = node.parentId ? nodes[node.parentId] : undefined
-  const wall = host?.type === 'wall' ? nodeSchemaForKind('wall')!.safeParse(host) : undefined
-  if ((node.type === 'door' || node.type === 'window') && wall?.success)
+  const wall = isNativeWall(host) ? nodeSchemaForKind('wall')!.safeParse(host) : undefined
+  if ((isNativeDoor(node) || isNativeWindow(node)) && wall?.success)
     return {
       resolvedOpening: {
         floorDatum: getOpeningFloorDatum(wall.data as WallNode, node, nodes),
         anchor: isFloorAnchoredOpening(node) ? 'floor' : 'wall',
       },
     }
-  if (node.type === 'wall')
+  if (isNativeWall(node))
     return {
       resolvedHeight: wallResolvedHeight(nodes, node),
       heightIsExplicit: node.height !== undefined,
@@ -50,7 +56,7 @@ function resolvedFields(nodes: SceneNodes, node: AnyNode): Record<string, unknow
       heightIsExplicit: node.height != null,
     }
   if (node.type === 'level') return { displayName: getLevelDisplayName(node) }
-  if (node.type === 'slab' && node.plateRole === 'base')
+  if (isNativeSlab(node) && node.plateRole === 'base')
     return { displayName: floorFootprintName(nodes, node) }
   return {}
 }

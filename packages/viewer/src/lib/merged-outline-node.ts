@@ -58,6 +58,12 @@ import {
   SpriteNodeMaterial,
   TempNode,
 } from 'three/webgpu'
+import {
+  CompilerStandIn,
+  compiledSource,
+  outlineParent,
+  refreshCompiledSource,
+} from '../engine/compiler/stand-in'
 import { hasDrawableGeometry } from './drawable-geometry'
 import { enterGpuPass, leaveGpuPass } from './gpu-pass-timing'
 import { BATCHED_LAYER, SCENE_LAYER } from './layers'
@@ -565,21 +571,36 @@ export class MergedOutlineNode extends TempNode {
         }
       },
     )
-    renderer.render(useProxies ? maskScene : this.scene, this.camera)
+    if (useProxies) {
+      renderer.render(maskScene, this.camera)
+      return
+    }
+    renderer.render(this.scene, this.camera)
+    // A mixed selection can need the native fallback and detached parts in the same mask.
+    if (!proxies.size) return
+    const autoClear = renderer.autoClear
+    try {
+      renderer.autoClear = false
+      useProxies = true
+      renderer.render(maskScene, this.camera)
+    } finally {
+      renderer.autoClear = autoClear
+    }
   }
 
   private _syncProxies(cache: Set<Object3D>, proxies: Map<Object3D, Mesh | Sprite>, scene: Scene) {
     const supported = this._supportsProxies(cache)
+    const needsProxy = (source: Object3D) => supported || compiledSource.has(source)
     for (const [source, proxy] of proxies) {
-      if (!supported || !cache.has(source) || !hasDrawableGeometry(source.geometry)) {
+      if (!needsProxy(source) || !cache.has(source) || !hasDrawableGeometry(source.geometry)) {
         this._disposeProxyMaterial(proxy)
         scene.remove(proxy)
         proxies.delete(source)
       }
     }
-    if (!supported) return false
-
     for (const source of cache) {
+      if (!needsProxy(source)) continue
+      refreshCompiledSource(source)
       if (!hasDrawableGeometry(source.geometry)) continue
       let proxy = proxies.get(source)
       if (!proxy) {
@@ -610,7 +631,7 @@ export class MergedOutlineNode extends TempNode {
       }
       let visible = true
       let attached = false
-      for (let ancestor = source; ancestor; ancestor = ancestor.parent) {
+      for (let ancestor = source; ancestor; ancestor = outlineParent(ancestor)) {
         // A subtree set aside for this render (nothing in it draws itself) is still shown.
         if (!ancestor.visible && !isSetAsideForRender(ancestor)) visible = false
         if (ancestor === this.scene) attached = true
@@ -628,7 +649,7 @@ export class MergedOutlineNode extends TempNode {
       proxy.count = source.count
       if (source.isSprite) proxy.center.copy(source.center)
     }
-    return true
+    return supported
   }
 
   private _supportsProxies(cache: Set<Object3D>) {
@@ -955,6 +976,10 @@ export class MergedOutlineNode extends TempNode {
   private _buildCache(objects: Object3D[], cache: Set<Object3D>) {
     cache.clear()
     for (const obj of objects) {
+      if (obj instanceof CompilerStandIn) {
+        for (const source of obj.compiler.outline(obj.nodeId)) cache.add(source)
+        continue
+      }
       obj.traverse((child: any) => {
         if (child.isMesh || child.isSprite) cache.add(child)
       })
@@ -995,3 +1020,18 @@ export const mergedOutline = (
   camera: any,
   params?: ConstructorParameters<typeof MergedOutlineNode>[2],
 ) => new MergedOutlineNode(scene, camera, params)
+
+export function sanitizeOutlineObjects(objects: Object3D[]) {
+  let nextIndex = 0
+
+  for (const object of objects) {
+    if (!(object && typeof object.id === 'number' && outlineParent(object))) {
+      continue
+    }
+
+    objects[nextIndex] = object
+    nextIndex++
+  }
+
+  objects.length = nextIndex
+}

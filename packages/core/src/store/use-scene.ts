@@ -1,17 +1,17 @@
-'use client'
-
 import type { StateCreator } from 'zustand'
+import { planSceneOperationGraph } from '../document/operation-graph'
 import { familyVersionFields } from '../ingress/family-versions'
 import { getNodeChildIds } from '../ingress/legacy-scene'
 import {
   normalizeScene,
   normalizeSceneSteps,
+  parseStoredNode,
   type SceneVersionFields,
 } from '../ingress/normalize-scene'
+import { type LoadTasks, runLoadSteps } from '../ingress/steps'
 import { authoredProjection } from '../intent/derived'
 import { toSceneMaterialRef } from '../material-library'
 import { getNodePluginId, isNodeKindEnabled, nodeRegistry } from '../registry/registry'
-import { validateElementGraphChanges } from '../registry/validate-relations'
 import { queryNodes } from '../runtime/node-queries'
 import { editRecord } from '../runtime/record-edits'
 import { BuildingNode, type GeometryScriptSource } from '../schema'
@@ -20,9 +20,10 @@ import { generateCollectionId } from '../schema/collections'
 import { LevelNode } from '../schema/nodes/level'
 import { SiteNode } from '../schema/nodes/site'
 import { SceneMaterial, type SceneMaterialId } from '../schema/scene-material'
-import { type AnyNode, type AnyNodeId, AnyNode as AnyNodeSchema } from '../schema/types'
+import type { AnyNode, AnyNodeId } from '../schema/types'
 import { DEFAULT_LEVEL_HEIGHT } from '../services/level-height'
 import { registerNodeUpdateReconciliation } from '../systems/node-update-reconciliation'
+import { liveBaseElevation } from '../systems/stair/stair-rise'
 import { ensureSceneOpenings } from '../utils/ensure-scene-openings'
 import * as nodeActions from './actions/node-actions'
 import type { DerivedWriteOptions } from './derived-node-guard'
@@ -44,11 +45,17 @@ import {
   beginSceneHistoryDraft as beginSceneHistoryDraftIn,
   clearSceneHistoryDrafts,
   createdSceneHistoryDraftIds,
+  type DraftWriter,
   hasSceneHistoryDrafts,
+  hasSceneInteraction,
+  holdDraftMaterials,
   noteSceneHistoryDraftWrite,
+  runAsSceneDraftWrite,
   sceneHistoryDraftRevertUpdates as sceneHistoryDraftRevertUpdatesIn,
   settleSceneHistoryDrafts,
+  usesSceneMaterial,
   withAdoptedDraftsAsOriginal,
+  withoutDraftMaterials,
 } from './history-drafts'
 import { withoutSceneNodeAnnotations, writeSceneNodeFields } from './scene-annotations'
 import {
@@ -62,7 +69,7 @@ import {
   queueSceneNormalization,
   runSceneHydration,
 } from './scene-hydration'
-import useLiveNodeOverrides from './use-live-node-overrides'
+import useLiveNodeOverrides, { registerOverrideFollowers } from './use-live-node-overrides'
 import useLiveTransforms from './use-live-transforms'
 
 /** Collection membership lives in `collection.nodeIds`; items alone mirror it in `collectionIds`. */
@@ -94,12 +101,16 @@ export function prepareSceneSnapshot(
   nodes: Record<string, any>,
   rootNodeIds: AnyNodeId[],
   extra?: Partial<Omit<SceneSnapshot, 'nodes' | 'rootNodeIds'>>,
+  storedGraph?: 'inspect',
 ): SceneSnapshot {
-  const { scene } = normalizeScene({
-    ...extra,
-    nodes,
-    rootNodeIds,
-  })
+  const { scene } = normalizeScene(
+    {
+      ...extra,
+      nodes,
+      rootNodeIds,
+    },
+    { storedGraph },
+  )
   return snapshotFromNormalized(scene, extra)
 }
 
@@ -107,22 +118,13 @@ export async function prepareSceneSnapshotChunked(
   nodes: Record<string, any>,
   rootNodeIds: AnyNodeId[],
   extra?: Partial<Omit<SceneSnapshot, 'nodes' | 'rootNodeIds'>>,
-  options: { onTask?: (milliseconds: number) => void; signal?: AbortSignal } = {},
+  options: LoadTasks & { storedGraph?: 'repair' } = {},
 ): Promise<SceneSnapshot> {
-  const steps = normalizeSceneSteps({ ...extra, nodes, rootNodeIds })
-  let started = performance.now()
-  let step = steps.next()
-  while (!step.done) {
-    options.signal?.throwIfAborted()
-    if (performance.now() - started >= 8) {
-      options.onTask?.(performance.now() - started)
-      await new Promise<void>((resolve) => setTimeout(resolve, 0))
-      started = performance.now()
-    }
-    step = steps.next()
-  }
-  options.onTask?.(performance.now() - started)
-  return snapshotFromNormalized(step.value.scene, extra)
+  const result = await runLoadSteps(
+    normalizeSceneSteps({ ...extra, nodes, rootNodeIds }, { storedGraph: options.storedGraph }),
+    options,
+  )
+  return snapshotFromNormalized(result.scene, extra)
 }
 
 function snapshotFromNormalized(
@@ -179,6 +181,7 @@ export type SceneState = SceneVersionFields & {
       installedPlugins?: string[]
       hasExplicitPluginInstallState?: boolean
     },
+    storedGraph?: 'inspect',
   ) => void
   setInstalledPlugins: (pluginIds: string[], options?: { explicit?: boolean }) => void
 
@@ -341,11 +344,12 @@ function sceneHistorySnapshotFromState(
           .filter(isFreshPlacementNode)
           .map((node) => node.id)),
   ])
+  const documentNodes = withAdoptedDraftsAsOriginal(nodes, kept.nodes)
   return {
-    nodes: withAdoptedDraftsAsOriginal(nodes, kept.nodes),
+    nodes: documentNodes,
     rootNodeIds: kept.rootNodeIds,
     collections: kept.collections,
-    materials,
+    materials: withoutDraftMaterials(materials, documentNodes),
     installedPlugins,
     hasExplicitPluginInstallState,
     familyVersions: state.familyVersions,
@@ -376,7 +380,7 @@ export function sceneDocumentOf(
       nodes: nodes === state.nodes ? nodes : { ...nodes },
       rootNodeIds: kept.rootNodeIds,
       collections: kept.collections,
-      materials: state.materials,
+      materials: withoutDraftMaterials(state.materials, nodes),
       installedPlugins: state.installedPlugins,
       hasExplicitPluginInstallState: state.hasExplicitPluginInstallState,
       familyVersions: state.familyVersions,
@@ -401,7 +405,7 @@ function isDirtyTrackable(
   if (!node) return true
   if (node.type === 'element-type') return false
   if (!isNodeKindEnabled(node.type, scene.installedPlugins)) return false
-  return nodeRegistry.get(node.type)?.dirtyTracking !== false
+  return nodeRegistry.forNode(node)?.dirtyTracking !== false
 }
 
 /**
@@ -421,10 +425,86 @@ class GuardedDirtySet extends Set<AnyNodeId> {
     if (from) for (const id of from) this.add(id)
   }
 
+  private readonly kinds = new Map<AnyNodeId, string>()
+  private readonly pending = new Map<string, Set<AnyNodeId>>()
+
   override add(id: AnyNodeId): this {
-    if (!isDirtyTrackable(id, this.getScene())) return this
-    return super.add(id)
+    const scene = this.getScene()
+    if (!isDirtyTrackable(id, scene)) {
+      this.delete(id)
+      return this
+    }
+    const type = scene.nodes[id]?.type ?? ''
+    const old = this.kinds.get(id)
+    if (old === type) return this
+    if (old !== undefined) this.pending.get(old)?.delete(id)
+    this.kinds.set(id, type)
+    let ids = this.pending.get(type)
+    if (!ids) {
+      ids = new Set()
+      this.pending.set(type, ids)
+    }
+    ids.add(id)
+    super.add(id)
+    for (const listener of dirtyListeners.get(this) ?? []) listener(id)
+    return this
   }
+
+  override delete(id: AnyNodeId) {
+    const kind = this.kinds.get(id)
+    if (kind !== undefined) this.pending.get(kind)?.delete(id)
+    this.kinds.delete(id)
+    return super.delete(id)
+  }
+
+  override clear() {
+    this.pending.clear()
+    this.kinds.clear()
+    super.clear()
+  }
+
+  forKind(kind: string): ReadonlySet<AnyNodeId> {
+    // Placement can mark before creation. Classify such marks on the next consumer read.
+    for (const id of this.pending.get('') ?? []) if (this.getScene().nodes[id]) this.add(id)
+    return this.pending.get(kind) ?? emptyDirtyIds
+  }
+}
+
+/** Follow newly queued work across document replacement without polling the pending set. */
+const dirtyListeners = new WeakMap<Set<AnyNodeId>, Set<(id: AnyNodeId) => void>>()
+export function onSceneDirty(listener: (id: AnyNodeId) => void) {
+  const attach = (dirty: Set<AnyNodeId>) => {
+    let listeners = dirtyListeners.get(dirty)
+    if (!listeners) {
+      listeners = new Set()
+      dirtyListeners.set(dirty, listeners)
+    }
+    listeners.add(listener)
+  }
+  attach(useScene.getState().dirtyNodes)
+  const stop = useScene.subscribe((state, previous) => {
+    if (state.dirtyNodes === previous.dirtyNodes) return
+    dirtyListeners.get(previous.dirtyNodes)?.delete(listener)
+    attach(state.dirtyNodes)
+    for (const id of state.dirtyNodes) listener(id)
+  })
+  return () => {
+    stop()
+    dirtyListeners.get(useScene.getState().dirtyNodes)?.delete(listener)
+  }
+}
+
+const emptyDirtyIds: ReadonlySet<AnyNodeId> = new Set()
+
+/** Each legacy producer drains its own marks. Plain sets remain valid at compatibility boundaries. */
+export function dirtyNodeIdsForKind(
+  dirty: Set<AnyNodeId>,
+  kind: string,
+  nodes: Readonly<Record<string, AnyNode>>,
+): ReadonlySet<AnyNodeId> {
+  return dirty instanceof GuardedDirtySet
+    ? dirty.forKind(kind)
+    : new Set([...dirty].filter((id) => nodes[id]?.type === kind))
 }
 
 /** A scene store: the document state and its own undo history. */
@@ -502,9 +582,9 @@ function sceneStoreConfig(storeOf: () => UseSceneStore): StateCreator<SceneState
       set({ installedPlugins, hasExplicitPluginInstallState })
     },
 
-    setScene: (nodes, rootNodeIds, extra) => {
+    setScene: (nodes, rootNodeIds, extra, storedGraph) => {
       runSceneWriteGuards()
-      const prepared = prepareSceneSnapshot(nodes, rootNodeIds, extra)
+      const prepared = prepareSceneSnapshot(nodes, rootNodeIds, extra, storedGraph)
       const { nodes: cleanedNodes, rootNodeIds: normalizedRootNodeIds, materials } = prepared
 
       // Publish the fully migrated scene as one load boundary; history starts empty.
@@ -561,7 +641,7 @@ function sceneStoreConfig(storeOf: () => UseSceneStore): StateCreator<SceneState
         if (!isNodeKindEnabled(node.type, nextInstalledPlugins)) {
           dirtyNodes.delete(node.id)
         } else if (!isNodeKindEnabled(node.type, previousInstalledPlugins)) {
-          if (nodeRegistry.get(node.type)?.dirtyTracking !== false) dirtyNodes.add(node.id)
+          if (nodeRegistry.forNode(node)?.dirtyTracking !== false) dirtyNodes.add(node.id)
         }
       }
       set({
@@ -612,7 +692,12 @@ function sceneStoreConfig(storeOf: () => UseSceneStore): StateCreator<SceneState
       // Guarded here too, not just in GuardedDirtySet.add — tests (and any
       // setState caller) can swap in a plain Set.
       if (!isDirtyTrackable(id, get())) return
-      get().dirtyNodes.add(id)
+      const dirty = get().dirtyNodes
+      const repeated = dirty.has(id)
+      dirty.add(id)
+      // Repeated marks signal an asynchronous producer settling. Plain sets are also supported.
+      if (repeated || !(dirty instanceof GuardedDirtySet))
+        for (const listener of dirtyListeners.get(dirty) ?? []) listener(id)
     },
 
     clearDirty: (id) => {
@@ -733,6 +818,11 @@ function sceneStoreConfig(storeOf: () => UseSceneStore): StateCreator<SceneState
 }
 
 const useScene: UseSceneStore = createSceneStore(liveSceneEnvironment)
+registerOverrideFollowers((overrides) => {
+  const followers = useScene.document.previewIntentOverrides(overrides, liveBaseElevation)
+  for (const id of Object.keys(followers)) useScene.getState().markDirty(id as AnyNodeId)
+  return followers
+})
 
 // Live state belongs to the hydration owner so even a lazy consumer cannot
 // miss an override that was set and cleared before its first frame.
@@ -757,7 +847,17 @@ useLiveNodeOverrides.subscribe(function markClearedOverridesDirty(state, previou
   let scene: SceneState | null = null
   for (const [id, before] of previous.overrides) {
     const after = state.overrides.get(id)
-    if (after === before || (after && Object.keys(before).every((key) => key in after))) continue
+    if (after === before) continue
+    if (after) {
+      let removed = false
+      for (const key in before) {
+        if (Object.hasOwn(before, key) && !Object.hasOwn(after, key)) {
+          removed = true
+          break
+        }
+      }
+      if (!removed) continue
+    }
     scene ??= useScene.getState()
     if (scene.nodes[id as AnyNodeId]) scene.markDirty(id as AnyNodeId)
   }
@@ -888,14 +988,21 @@ function areScenePatchValuesEqual(left: unknown, right: unknown): boolean {
   )
 }
 
-function parseSceneOperationPatchNode(value: unknown): AnyNode | null {
-  const builtin = AnyNodeSchema.safeParse(value)
-  if (builtin.success) return builtin.data
-  if (!(value && typeof value === 'object' && !Array.isArray(value))) return null
-  const type = (value as { type?: unknown }).type
-  if (typeof type !== 'string') return null
-  const registered = nodeRegistry.get(type)?.schema.safeParse(value)
-  return registered?.success ? (registered.data as AnyNode) : null
+function parseSceneOperationPatchNode(
+  value: unknown,
+  get: (id: string) => unknown,
+  previous?: unknown,
+): AnyNode | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const record = value as Record<string, unknown>
+  try {
+    const parsed = parseStoredNode(record, get, { previous })
+    if (parsed) return parsed as AnyNode
+    const registered = nodeRegistry.get(String(record.type))?.schema.safeParse(value)
+    return registered?.success ? (registered.data as AnyNode) : null
+  } catch {
+    return null
+  }
 }
 
 function structuralSiblingIds(
@@ -911,32 +1018,6 @@ function structuralSiblingIds(
     : null
 }
 
-function insertSceneStructuralPlacements(
-  base: AnyNodeId[],
-  placements: readonly SceneNodeStructuralPatch[],
-): AnyNodeId[] | null {
-  if (placements.length === 0) return base
-  const result = new Array<AnyNodeId | undefined>(base.length + placements.length)
-  for (const change of placements) {
-    if (
-      !Number.isSafeInteger(change.position) ||
-      change.position < 0 ||
-      change.position >= result.length ||
-      result[change.position] !== undefined
-    ) {
-      return null
-    }
-    result[change.position] = change.node.id
-  }
-  let baseIndex = 0
-  for (let index = 0; index < result.length; index += 1) {
-    if (result[index] !== undefined) continue
-    result[index] = base[baseIndex]
-    baseIndex += 1
-  }
-  return result as AnyNodeId[]
-}
-
 /**
  * The document a patch makes of `beforeState`, without a store, or null when the patch does not
  * apply to it (a delete of a node that changed, a create at a taken position, a node that fails
@@ -948,6 +1029,8 @@ export function nextSceneOperationState(
     'nodes' | 'rootNodeIds' | 'collections' | 'materials' | 'installedPlugins'
   >,
   changes: SceneOperationPatch,
+  parseNode: typeof parseSceneOperationPatchNode = parseSceneOperationPatchNode,
+  options: { repairs?: boolean } = {},
 ):
   | (Pick<SceneState, 'collections' | 'materials' | 'nodes' | 'rootNodeIds'> &
       Partial<Pick<SceneState, 'installedPlugins' | 'hasExplicitPluginInstallState'>>)
@@ -958,8 +1041,9 @@ export function nextSceneOperationState(
   const materialIds = new Set<SceneMaterialId>()
   const parsedCreates: SceneNodeStructuralPatch[] = []
 
+  const incoming = new Map(changes.nodeCreates.map(({ node }) => [node.id, node]))
   for (const change of changes.nodeCreates) {
-    const parsed = parseSceneOperationPatchNode(change.node)
+    const parsed = parseNode(change.node, (id) => incoming.get(id) ?? beforeState.nodes[id])
     if (
       !parsed ||
       parsed.id !== change.node.id ||
@@ -995,51 +1079,10 @@ export function nextSceneOperationState(
     deleteIds.add(id)
   }
 
-  const nextNodes = { ...beforeState.nodes }
-  let nextRootNodeIds =
-    deleteIds.size > 0
-      ? beforeState.rootNodeIds.filter((id) => !deleteIds.has(id))
-      : beforeState.rootNodeIds
-  const changedParentIds = new Set<AnyNodeId>()
-  for (const change of changes.nodeDeletes) {
-    const parentId = (change.node.parentId as AnyNodeId | null | undefined) ?? null
-    if (parentId && !deleteIds.has(parentId)) changedParentIds.add(parentId)
-    delete nextNodes[change.node.id]
-  }
-  for (const parentId of changedParentIds) {
-    const parent = nextNodes[parentId]
-    if (!(parent && 'children' in parent && Array.isArray(parent.children))) return null
-    nextNodes[parentId] = {
-      ...parent,
-      children: (parent.children as AnyNodeId[]).filter((id) => !deleteIds.has(id)),
-    } as AnyNode
-  }
-
+  let nextNodes = { ...beforeState.nodes }
+  let nextRootNodeIds: AnyNodeId[]
+  for (const id of deleteIds) delete nextNodes[id]
   for (const change of parsedCreates) nextNodes[change.node.id] = change.node
-  const rootCreates: SceneNodeStructuralPatch[] = []
-  const existingParentCreates = new Map<AnyNodeId, SceneNodeStructuralPatch[]>()
-  for (const change of parsedCreates) {
-    const parentId = (change.node.parentId as AnyNodeId | null | undefined) ?? null
-    if (!parentId) {
-      rootCreates.push(change)
-      continue
-    }
-    const parent = nextNodes[parentId]
-    if (!parent) return null
-    if (createIds.has(parentId)) {
-      if (
-        !('children' in parent && Array.isArray(parent.children)) ||
-        parent.children[change.position] !== change.node.id
-      ) {
-        return null
-      }
-      continue
-    }
-    const placements = existingParentCreates.get(parentId) ?? []
-    placements.push(change)
-    existingParentCreates.set(parentId, placements)
-  }
-
   for (const { id, data, removeFields } of changes.nodeUpdates) {
     const node = nextNodes[id]
     if (
@@ -1067,7 +1110,7 @@ export function nextSceneOperationState(
     }
     const candidate = writeSceneNodeFields(node as Record<string, unknown>, data, removeFields)
     if (!candidate) return null
-    const validated = parseSceneOperationPatchNode(candidate)
+    const validated = parseNode(candidate, (key) => nextNodes[key], node)
     if (
       !validated ||
       validated.id !== id ||
@@ -1079,60 +1122,20 @@ export function nextSceneOperationState(
     nextNodes[id] = candidate as AnyNode
   }
 
-  for (const id of updateIds) {
-    const previousParent = beforeState.nodes[id]?.parentId as AnyNodeId | null | undefined
-    const parentId = nextNodes[id]?.parentId as AnyNodeId | null | undefined
-    if (previousParent === parentId) continue
-    if (previousParent) {
-      const parent = nextNodes[previousParent]
-      if (parent && 'children' in parent && Array.isArray(parent.children))
-        nextNodes[previousParent] = {
-          ...parent,
-          children: parent.children.filter((child) => child !== id),
-        } as AnyNode
-    } else nextRootNodeIds = nextRootNodeIds.filter((child) => child !== id)
-    if (parentId) {
-      const parent = nextNodes[parentId]
-      if (!(parent && 'children' in parent && Array.isArray(parent.children))) return null
-      if (!parent.children.includes(id as never))
-        nextNodes[parentId] = { ...parent, children: [...parent.children, id] } as AnyNode
-    } else if (!nextRootNodeIds.includes(id)) nextRootNodeIds = [...nextRootNodeIds, id]
-  }
-  const insertedRoots = insertSceneStructuralPlacements(nextRootNodeIds, rootCreates)
-  if (!insertedRoots) return null
-  nextRootNodeIds = insertedRoots
-  for (const [parentId, placements] of existingParentCreates) {
-    const parent = nextNodes[parentId]
-    if (!(parent && 'children' in parent && Array.isArray(parent.children))) return null
-    const children = insertSceneStructuralPlacements(parent.children as AnyNodeId[], placements)
-    if (!children) return null
-    nextNodes[parentId] = { ...parent, children } as AnyNode
-  }
-
-  for (const node of Object.values(nextNodes)) {
-    if (
-      node.parentId &&
-      deleteIds.has(node.parentId as AnyNodeId) &&
-      !createIds.has(node.parentId as AnyNodeId)
-    )
-      return null
-  }
-  for (const change of parsedCreates) {
-    const parentId = (change.node.parentId as AnyNodeId | null | undefined) ?? null
-    const siblings = structuralSiblingIds(nextNodes, nextRootNodeIds, parentId)
-    if (siblings?.[change.position] !== change.node.id) return null
-    if (!('children' in change.node && Array.isArray(change.node.children))) continue
-    for (const childId of change.node.children as AnyNodeId[]) {
-      if (nextNodes[childId]?.parentId !== change.node.id) return null
-    }
-  }
-
   try {
-    validateElementGraphChanges(beforeState.nodes, nextNodes, [
-      ...createIds,
-      ...deleteIds,
-      ...updateIds,
-    ])
+    const final = planSceneOperationGraph(beforeState, nextNodes, {
+      creates: parsedCreates,
+      deletes: changes.nodeDeletes,
+      updates: updateIds,
+      repairs: options.repairs,
+      childLists: new Set(
+        changes.nodeUpdates
+          .filter(({ data }) => Object.hasOwn(data, 'children'))
+          .map(({ id }) => id),
+      ),
+    })
+    nextNodes = final.nodes as typeof nextNodes
+    nextRootNodeIds = final.rootNodeIds as AnyNodeId[]
   } catch {
     return null
   }
@@ -1377,7 +1380,7 @@ export function applySceneSnapshot(
   runSceneWriteGuards(useScene)
   const before = sceneHistorySnapshotFromState(useScene.getState())
   const temporalState = useScene.temporal.getState()
-  if (!temporalState.isTracking || getSceneHistoryPauseDepth() > 0 || hasSceneHistoryDrafts()) {
+  if (!temporalState.isTracking || getSceneHistoryPauseDepth() > 0 || hasSceneInteraction()) {
     throw new Error('Cannot replace the scene snapshot during an active interaction')
   }
   useScene.document.transient.clearAll()
@@ -1411,12 +1414,21 @@ export function applySceneSnapshot(
  */
 export function runSceneHistoryDraftWrite<T>(write: () => T): T {
   const before = useScene.document.retainedView().nodes
+  return runBesideHistory(() => {
+    try {
+      return write()
+    } finally {
+      noteSceneHistoryDraftWrite(before, useScene.document.retainedView().nodes)
+    }
+  })
+}
+
+function runBesideHistory<T>(write: () => T): T {
   const wasRawPaused = !useScene.temporal.getState().isTracking && getSceneHistoryPauseDepth() === 0
   const pause = beginSceneHistoryPauseSession(useScene)
   try {
     return write()
   } finally {
-    noteSceneHistoryDraftWrite(before, useScene.document.retainedView().nodes)
     pause.end()
     // Legacy movers can co-mount with the overlay without owning a counted pause.
     if (wasRawPaused && getSceneHistoryPauseDepth() === 0) useScene.temporal.getState().pause()
@@ -1433,6 +1445,99 @@ export function sceneHistoryDraftRevertUpdates(
 /** Registers a carried draft (see history-drafts.ts); returns the call that ends it. */
 export function beginSceneHistoryDraft(id: AnyNodeId, original: AnyNode | null): () => void {
   return beginSceneHistoryDraftIn(id, original, useScene.document.retainedView().nodes)
+}
+
+export type CarriedSceneDraft = {
+  /** What the write made, rooms and floors that came with it included. */
+  readonly created: readonly AnyNodeId[]
+  /** Takes all of it away again; what others wrote since stands. */
+  revert: () => void
+  /** Gives it back once it is put down or gone, less the materials nothing is made of. */
+  end: () => void
+}
+
+const childrenOf = (node: AnyNode) => (node as { children?: AnyNodeId[] }).children
+const withChildrenOf = (node: AnyNode, from: AnyNode): AnyNode =>
+  'children' in node ? ({ ...node, children: childrenOf(from) } as AnyNode) : node
+
+/**
+ * Writes what an interaction is about to carry. The scene shows it, and from the write itself on
+ * neither history, saves nor anybody listening for commits knows of it: not of the nodes, nor of
+ * what they changed around them, nor of the materials they brought.
+ */
+export function carrySceneDraft(write: () => void): CarriedSceneDraft {
+  const before = useScene.getState()
+  const created: AnyNodeId[] = []
+  const materials: SceneMaterialId[] = []
+  // As the carry left them; a list of children only follows them.
+  const changed = new Map<AnyNodeId, AnyNode>()
+  const releases: (() => void)[] = []
+  const mark: DraftWriter = (ids, after) => {
+    const marked = { ...before.nodes, ...Object.fromEntries(changed) }
+    const made = new Set<string | null>(created)
+    const fresh: AnyNodeId[] = []
+    for (const id of ids) {
+      const node = after.nodes[id]
+      const was = before.nodes[id]
+      if (!node || node === was) continue
+      if (!was) {
+        if (made.has(id)) continue
+        made.add(id)
+        fresh.push(id)
+        continue
+      }
+      if (!changed.has(id)) releases.push(beginSceneHistoryDraftIn(id, was, before.nodes))
+      changed.set(id, withChildrenOf(node, was))
+    }
+    created.push(...fresh)
+    for (const id of fresh)
+      if (!made.has(after.nodes[id]!.parentId))
+        releases.push(beginSceneHistoryDraftIn(id, null, after.nodes))
+    const brought = (Object.keys(after.materials) as SceneMaterialId[]).filter(
+      (id) => !(before.materials[id] || materials.includes(id)),
+    )
+    materials.push(...brought)
+    releases.push(holdDraftMaterials(brought))
+    noteSceneHistoryDraftWrite(marked, { ...before.nodes, ...Object.fromEntries(changed) })
+  }
+  try {
+    runBesideHistory(() => runAsSceneDraftWrite(mark, write))
+  } catch (error) {
+    for (const release of releases) release()
+    throw error
+  }
+  let over = false
+  const end = () => {
+    if (over) return
+    over = true
+    try {
+      runBesideHistory(() => {
+        const scene = useScene.getState()
+        for (const id of materials)
+          if (scene.materials[id] && !usesSceneMaterial(scene.nodes, id))
+            scene.removeSceneMaterial(id)
+      })
+    } finally {
+      for (const release of releases) release()
+    }
+  }
+  return {
+    created,
+    end,
+    revert: () => {
+      if (over) return
+      try {
+        runBesideHistory(() => {
+          const scene = useScene.getState()
+          scene.deleteNodes(created.filter((id) => scene.nodes[id]))
+          const update = sceneHistoryDraftRevertUpdates(changed.keys())
+          if (update.length) scene.applyNodeChanges({ update })
+        })
+      } finally {
+        end()
+      }
+    },
+  }
 }
 
 export { settleSceneHistoryDrafts }

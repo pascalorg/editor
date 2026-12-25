@@ -3,6 +3,7 @@ import type { CanonicalHandleDescriptor as HandleDescriptor } from '@pascal-app/
 import {
   type AnyNodeId,
   getEffectiveNode,
+  isNativeWall,
   resolveNodeSurfacePose,
   toggleMechanism,
   useInteractive,
@@ -114,7 +115,12 @@ export const proceduralItemEditContribution: NodeEditContribution<typeof Procedu
   parametrics: { groups: [], customPanel: () => import('@pascal-app/editor/procedural-items') },
   placement: {
     family: 'place-on-surface',
-    options: { surfaces: ['floor', 'item', 'wall', 'ceiling'], pose: 'vertical', parent: 'host' },
+    options: {
+      surfaces: ['floor', 'item', 'wall', 'ceiling'],
+      pose: 'vertical',
+      parent: 'host',
+      hungIn3d: 'wall',
+    },
     surface: (node) =>
       node.recipe.mounting?.attachTo === 'wall-side'
         ? 'wall'
@@ -127,9 +133,9 @@ export const proceduralItemEditContribution: NodeEditContribution<typeof Procedu
       const host = binding ? nodes[binding.target] : undefined
       const attach = node.recipe.mounting?.attachTo
       return {
-        wallId: attach === 'wall-side' && host?.type === 'wall' ? host.id : undefined,
+        wallId: attach === 'wall-side' && isNativeWall(host) ? host.id : undefined,
         side:
-          attach === 'wall-side' && host?.type === 'wall'
+          attach === 'wall-side' && isNativeWall(host)
             ? binding?.feature === 'b'
               ? 'back'
               : 'front'

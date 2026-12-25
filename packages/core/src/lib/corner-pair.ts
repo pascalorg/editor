@@ -1,9 +1,13 @@
+import { queryWalls } from '../runtime/node-queries'
 import type { AnyNode, WallNode, WindowNode } from '../schema'
+import { isNativeWall, isNativeWindow } from '../schema/element-base-kinds'
 
 /**
  * Corner windows: a window joined at its wall's end to a window on the wall that meets it there.
  * The lookups the viewer and the editor read; planning one lives in building/corner-window.
  */
+
+import type { PortLink } from '../schema/port-link'
 
 type Nodes = Readonly<Record<string, AnyNode>>
 export type WallEnd = 'start' | 'end'
@@ -49,13 +53,8 @@ export function wallsEndingAt(
   point: readonly number[],
   includeCurved = false,
 ) {
-  return Object.values(nodes).flatMap((node) => {
-    if (
-      node.type !== 'wall' ||
-      (levelId && node.parentId !== levelId) ||
-      (node.curveOffset && !includeCurved)
-    )
-      return []
+  return queryWalls(nodes, levelId).flatMap((node) => {
+    if ((levelId && node.parentId !== levelId) || (node.curveOffset && !includeCurved)) return []
     const wall = node as WallNode
     const end: WallEnd | null =
       distance(wall.start, point) <= AT ? 'start' : distance(wall.end, point) <= AT ? 'end' : null
@@ -81,7 +80,7 @@ export function cornerAngle(
 /** Whether a window's edge reaches `end` of its wall. */
 export function windowReachesEnd(nodes: Nodes, window: WindowNode, end: WallEnd): boolean {
   const wall = nodes[window.parentId ?? '']
-  return wall?.type === 'wall' && Math.abs(windowEndGap(wall as WallNode, window, end)) <= REACHES
+  return isNativeWall(wall) && Math.abs(windowEndGap(wall as WallNode, window, end)) <= REACHES
 }
 
 /** The end of its wall a window's edge reaches, if it reaches one; `start` when it spans the wall. */
@@ -107,7 +106,7 @@ export function windowNearCornerEnd(
   reach = CORNER_REACH_M,
 ): WallEnd | null {
   const wall = nodes[window.parentId ?? '']
-  if (wall?.type !== 'wall') return null
+  if (!isNativeWall(wall)) return null
   const gaps = (['start', 'end'] as const)
     .map((end) => ({ end, gap: windowEndGap(wall as WallNode, window, end) }))
     .filter(({ gap }) => gap <= reach)
@@ -124,7 +123,7 @@ export function windowNearCornerEnd(
 export function cornerPair(nodes: Nodes, window: WindowNode) {
   const corner = window.corner
   const partner = corner ? nodes[corner.partnerId] : undefined
-  if (!corner || partner?.type !== 'window') return null
+  if (!corner || !isNativeWindow(partner)) return null
   const other = partner as WindowNode
   if (other.corner?.partnerId !== window.id) return null
   if (
@@ -133,8 +132,7 @@ export function cornerPair(nodes: Nodes, window: WindowNode) {
   )
     return null
   const [wall, partnerWall] = [nodes[window.parentId ?? ''], nodes[other.parentId ?? '']]
-  if (wall?.type !== 'wall' || partnerWall?.type !== 'wall' || wall.id === partnerWall.id)
-    return null
+  if (!isNativeWall(wall) || !isNativeWall(partnerWall) || wall.id === partnerWall.id) return null
   if (
     wall.parentId !== partnerWall.parentId ||
     distance(
@@ -143,6 +141,25 @@ export function cornerPair(nodes: Nodes, window: WindowNode) {
     ) > AT
   )
     return null
+  // Legacy walls have no authored incidences. Once present, coincident
+  // geometry alone cannot keep a deliberately unlinked corner wrapped.
+  const links = (wall as { links?: PortLink[] }).links
+  const back = (partnerWall as { links?: PortLink[] }).links
+  if (links || back) {
+    const connected = (row: PortLink[] | undefined, port: WallEnd, target: string, end: WallEnd) =>
+      row?.some(
+        (link) =>
+          link.mode === 'linked' &&
+          link.port === port &&
+          link.target === target &&
+          link.targetPort === end,
+      )
+    if (
+      !connected(links, corner.end, partnerWall.id, other.corner.end) ||
+      !connected(back, other.corner.end, wall.id, corner.end)
+    )
+      return null
+  }
   const angle = cornerAngle(
     { wall: wall as WallNode, end: corner.end },
     { wall: partnerWall as WallNode, end: other.corner.end },
@@ -168,12 +185,12 @@ export function cornerLinkClears(
   windowId: string,
 ): { id: string; data: Pick<WindowNode, 'corner'> }[] {
   const window = nodes[windowId]
-  const corner = window?.type === 'window' ? (window as WindowNode).corner : undefined
+  const corner = isNativeWindow(window) ? (window as WindowNode).corner : undefined
   if (!corner) return []
   const partner = nodes[corner.partnerId]
   return [
     { id: windowId, data: { corner: undefined } },
-    ...(partner?.type === 'window' && (partner as WindowNode).corner?.partnerId === windowId
+    ...(isNativeWindow(partner) && (partner as WindowNode).corner?.partnerId === windowId
       ? [{ id: partner.id, data: { corner: undefined } }]
       : []),
   ]

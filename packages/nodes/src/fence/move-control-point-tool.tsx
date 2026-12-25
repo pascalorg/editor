@@ -6,7 +6,6 @@ import {
   emitter,
   type FenceNode,
   type GridEvent,
-  useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
 import {
@@ -20,6 +19,7 @@ import {
 } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { useEffect, useState } from 'react'
+import { createCarriedGesture } from '../shared/carried-gesture'
 
 export const MoveFenceControlPointTool: React.FC<{
   target: { fence: FenceNode; index: number }
@@ -37,6 +37,7 @@ export const MoveFenceControlPointTool: React.FC<{
 
   useEffect(() => {
     const releaseHistory = acquireSceneHistoryPause(useScene)
+    const edit = createCarriedGesture(useScene)
     let finalized = false
     let lastPoint: [number, number] = [originalPoint[0], originalPoint[1]]
 
@@ -48,16 +49,6 @@ export const MoveFenceControlPointTool: React.FC<{
       if (index === 0) patch.start = point
       if (index === nextPath.length - 1) patch.end = point
       return patch
-    }
-
-    const previewPath = (point: [number, number]) => {
-      useLiveNodeOverrides.getState().set(fenceId, buildPatch(point))
-      useScene.getState().markDirty(fenceId)
-    }
-
-    const restore = () => {
-      useLiveNodeOverrides.getState().clear(fenceId)
-      useScene.getState().markDirty(fenceId)
     }
 
     const exit = (didCommit: boolean) => {
@@ -82,24 +73,22 @@ export const MoveFenceControlPointTool: React.FC<{
         if (step > 0) triggerSFX('sfx:grid-snap')
         lastPoint = [x, z]
         setCursor([x, 0, z])
-        previewPath([x, z])
+        edit.show([{ id: fenceId, data: buildPatch([x, z]) }], [x, z])
       }
     }
 
     const onGridClick = (event: GridEvent) => {
-      if (finalized) return
+      if (finalized || !edit.canCommit()) return
       finalized = true
       releaseHistory()
-      useScene.getState().updateNode(fenceId, buildPatch(lastPoint))
-      useLiveNodeOverrides.getState().clear(fenceId)
-      useScene.getState().markDirty(fenceId)
+      edit.commit()
       exit(true)
       event.nativeEvent?.stopPropagation?.()
     }
 
     const onCancel = () => {
       if (finalized) return
-      restore()
+      edit.end()
       finalized = true
       releaseHistory()
       markToolCancelConsumed()
@@ -112,7 +101,7 @@ export const MoveFenceControlPointTool: React.FC<{
 
     return () => {
       if (!finalized) {
-        restore()
+        edit.end()
         releaseHistory()
       }
       emitter.off('grid:move', onGridMove)

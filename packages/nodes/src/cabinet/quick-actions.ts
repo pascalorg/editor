@@ -142,8 +142,20 @@ export function cabinetQuickActions({
   const pushSideAction = (side: 'left' | 'right', disabled: boolean) => {
     actions.push({
       id: `cabinet:add-${side}`,
-      label: side === 'left' ? 'Left' : 'Right',
-      title: side === 'left' ? 'Add cabinet to the left' : 'Add cabinet to the right',
+      label:
+        side === 'left'
+          ? /* i18n */ { id: 'node.cabinet.quickAction.left', message: 'Left' }
+          : /* i18n */ { id: 'node.cabinet.quickAction.right', message: 'Right' },
+      title:
+        side === 'left'
+          ? /* i18n */ {
+              id: 'node.cabinet.quickAction.addCabinetToTheLeft',
+              message: 'Add cabinet to the left',
+            }
+          : /* i18n */ {
+              id: 'node.cabinet.quickAction.addCabinetToTheRight',
+              message: 'Add cabinet to the right',
+            },
       icon: side === 'left' ? 'add-left' : 'add-right',
       disabled,
       history: 'single',
@@ -166,8 +178,20 @@ export function cabinetQuickActions({
   ) => {
     actions.push({
       id: `cabinet:add-corner-${endSide}`,
-      label: endSide === 'left' ? 'L Left' : 'L Right',
-      title: endSide === 'left' ? 'Turn an L corner to the left' : 'Turn an L corner to the right',
+      label:
+        endSide === 'left'
+          ? /* i18n */ { id: 'node.cabinet.quickAction.lLeft', message: 'L Left' }
+          : /* i18n */ { id: 'node.cabinet.quickAction.lRight', message: 'L Right' },
+      title:
+        endSide === 'left'
+          ? /* i18n */ {
+              id: 'node.cabinet.quickAction.turnAnLCornerToTheLeft',
+              message: 'Turn an L corner to the left',
+            }
+          : /* i18n */ {
+              id: 'node.cabinet.quickAction.turnAnLCornerToTheRight',
+              message: 'Turn an L corner to the right',
+            },
       icon: endSide === 'left' ? cornerTurnLeftIcon : cornerTurnRightIcon,
       disabled,
       history: 'single',
@@ -192,12 +216,21 @@ export function cabinetQuickActions({
     if (standardModule && selectedCabinetType === 'base') {
       actions.push({
         id: 'cabinet:add-wall',
-        label: 'Wall',
+        label: /* i18n */ { id: 'node.cabinet.quickAction.wall', message: 'Wall' },
         title: hasWallCabinet
-          ? 'A wall cabinet already exists above this cabinet'
+          ? /* i18n */ {
+              id: 'node.cabinet.quickAction.aWallCabinetAlreadyExistsAboveThis',
+              message: 'A wall cabinet already exists above this cabinet',
+            }
           : wallAdditionBlocked
-            ? 'No space above—overlaps an existing wall cabinet'
-            : 'Add wall cabinet above',
+            ? /* i18n */ {
+                id: 'node.cabinet.quickAction.noSpaceAboveOverlapsAnExistingWallCabinet',
+                message: 'No space above—overlaps an existing wall cabinet',
+              }
+            : /* i18n */ {
+                id: 'node.cabinet.quickAction.addWallCabinetAbove',
+                message: 'Add wall cabinet above',
+              },
         icon: cabinetWallIcon,
         disabled: hasWallCabinet || wallAdditionBlocked,
         blockedFeedback: !hasWallCabinet && wallAdditionBlocked ? true : undefined,
@@ -213,8 +246,11 @@ export function cabinetQuickActions({
       })
       actions.push({
         id: 'cabinet:to-tall',
-        label: 'Tall',
-        title: 'Switch to tall cabinet',
+        label: /* i18n */ { id: 'node.cabinet.quickAction.tall', message: 'Tall' },
+        title: /* i18n */ {
+          id: 'node.cabinet.quickAction.switchToTallCabinet',
+          message: 'Switch to tall cabinet',
+        },
         icon: cabinetTallIcon,
         run: ({ sceneApi }) =>
           switchCabinetToTall({
@@ -228,8 +264,11 @@ export function cabinetQuickActions({
     } else if (standardModule) {
       actions.push({
         id: 'cabinet:to-base',
-        label: 'Base',
-        title: 'Switch to base cabinet',
+        label: /* i18n */ { id: 'node.cabinet.quickAction.base', message: 'Base' },
+        title: /* i18n */ {
+          id: 'node.cabinet.quickAction.switchToBaseCabinet',
+          message: 'Switch to base cabinet',
+        },
         icon: cabinetBaseIcon,
         run: ({ sceneApi }) =>
           switchCabinetToBase({

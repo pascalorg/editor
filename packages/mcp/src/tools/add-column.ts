@@ -1,5 +1,5 @@
 import type { McpServer } from '@modelcontextprotocol/server'
-import { isScriptedNode, scriptedObjectMeta } from '@pascal-app/core'
+import { isNativeColumn, isScriptedNode, scriptedObjectMeta } from '@pascal-app/core'
 import {
   type AddColumnInput,
   addColumn,
@@ -39,7 +39,7 @@ export function registerAddColumn(
       try {
         const nodes = bridge.getNodes() as Record<string, AnyNode>
         const previous = input.nodeId ? nodes[input.nodeId] : undefined
-        const params = columnScriptParams(previous?.type === 'column' ? previous : undefined, input)
+        const params = columnScriptParams(isNativeColumn(previous) ? previous : undefined, input)
         let compiled: AddColumnInput['compiled']
         if (params) {
           if (!host)

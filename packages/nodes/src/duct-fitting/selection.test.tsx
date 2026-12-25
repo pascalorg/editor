@@ -41,7 +41,7 @@ type Renderer = Awaited<ReturnType<typeof mount>>
 const site = SiteNode.parse({})
 const building = BuildingNode.parse({ parentId: site.id })
 const level = LevelNode.parse({ parentId: building.id })
-const RECT = { left: 0, top: 0, width: 1000, height: 1000 }
+const RECT = { left: 0, top: 0, width: 1000 * 0.0254, height: 1000 * 0.0254 }
 const CENTER: Point = [0, 1, 0]
 let camera: Camera
 
@@ -254,7 +254,7 @@ test('a pointercancel drops a duct fitting resize', async () => {
   // 0.013 m up the height axis is 1.02 in of height (both sides grow).
   const pulled: Point = [grip.x, grip.y + 0.013, grip.z]
   await pointer('pointermove', pulled)
-  expect(fittingOf(id).height).toBe(height + 1)
+  expect(fittingOf(id).height).toBe(height + 0.0254)
 
   await pointer('pointercancel', pulled)
   expect(fittingOf(id).height).toBe(height)

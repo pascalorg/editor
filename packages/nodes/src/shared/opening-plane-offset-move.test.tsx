@@ -6,6 +6,7 @@ import {
   clearSceneHistory,
   DoorNode,
   getRoofSegmentWallFaces,
+  initializeWallLayout,
   LevelNode,
   RoofNode,
   RoofSegmentNode,
@@ -88,6 +89,7 @@ function seedScene(kind: 'door' | 'window'): DoorNode | WindowNode {
   })
   const level = LevelNode.parse({ id: LEVEL_ID, children: [WALL_A_ID, WALL_B_ID], level: 0 })
   const building = BuildingNode.parse({ id: 'building_plane-offset', children: [LEVEL_ID] })
+  initializeWallLayout([wallA, wallB, node])
   useScene.setState({
     nodes: {
       [building.id]: building,

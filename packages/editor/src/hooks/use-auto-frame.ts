@@ -24,10 +24,10 @@ export function useAutoFrame(): void {
   useEffect(() => {
     // Initialise from current store state so a remount after a setScene
     // doesn't re-frame an already-populated scene.
-    wasEmptyRef.current = Object.keys(useScene.getState().nodes).length === 0
+    wasEmptyRef.current = useScene.document.nodeCount === 0
 
-    const unsubscribe = useScene.subscribe((state) => {
-      const isEmpty = Object.keys(state.nodes).length === 0
+    const unsubscribe = useScene.subscribeChanges((state) => {
+      const isEmpty = useScene.document.nodeCount === 0
       const wasEmpty = wasEmptyRef.current
       wasEmptyRef.current = isEmpty
 

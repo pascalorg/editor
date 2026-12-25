@@ -1,14 +1,19 @@
 import { afterEach, expect, test } from 'bun:test'
-import { getWallBodyLine, ItemNode, LevelNode, useScene, WallNode } from '@pascal-app/core'
+import {
+  getWallBodyLine,
+  ItemNode,
+  initializeWallLayout,
+  LevelNode,
+  useScene,
+  WallNode,
+} from '@pascal-app/core'
+import { declareRoomKinds } from '../../lib/__fixtures__/declared-room-kinds'
 import { placeOnSurface } from '../../lib/placement-family'
 import { wallPushHandles } from '../../lib/room-handle-drag'
 import { duplicateNodesToLevel } from '../../lib/scene-clipboard'
-import {
-  collectParticipants,
-  rotateGroupPatches,
-  rotateGroupSnapshots,
-  translateGroupPatches,
-} from './group-transform-shared'
+import { groupPlanner } from './group-edit'
+
+declareRoomKinds()
 
 globalThis.requestAnimationFrame ??= () => 0
 globalThis.cancelAnimationFrame ??= () => {}
@@ -27,18 +32,35 @@ test('3D side handles follow the actual faces of a justified wall', () => {
   expect(opposite[1]!.position[1]).toBeCloseTo(-0.47)
 })
 
+const onLevel = () => {
+  const level = LevelNode.parse({})
+  return { level, w: { ...wall(), parentId: level.id } as WallNode }
+}
+/** Where a group with these ids takes a wall: turned about `pivot`, then carried. */
+const taken =
+  (ids: string[], level: LevelNode, own: WallNode[], pivot: [number, number] = [0, 0]) =>
+  (target: WallNode, turn: number, by: [number, number]) => {
+    const nodes = Object.fromEntries([level, ...own].map((node) => [node.id, node]))
+    const { writes } = groupPlanner({ ids, levelId: level.id, pivot })(nodes, { turn, by })
+    return { ...target, ...writes.find(([id]) => id === target.id)?.[1] } as WallNode
+  }
+
 test('group rotation and translation preserve wall orientation and carry the body rigidly', () => {
-  const w = wall()
-  const starts = [{ id: w.id, kind: 'endpoint' as const, start: w.start, end: w.end }]
-  const rotated = {
-    ...w,
-    ...rotateGroupPatches(starts, [], { x: 0, z: 0 }, Math.PI)[0]![1],
-  } as WallNode
+  const { level, w } = onLevel()
+  const at = taken([w.id], level, [w])
+  const rotated = at(w, Math.PI, [0, 0])
   expect(rotated.justification).toBe('a')
   expect(getWallBodyLine(rotated).start.y).toBeCloseTo(-0.1)
   expect(getWallBodyLine(rotated).end.x).toBeCloseTo(-4)
-  const moved = { ...w, ...translateGroupPatches(starts, [], 2, 3)[0]![1] } as WallNode
-  expect(getWallBodyLine(moved)).toEqual({ start: { x: 2, y: 3.1 }, end: { x: 6, y: 3.1 } })
+  const moved = at(w, 2 * Math.PI, [2, 3])
+  const { start, end } = getWallBodyLine(moved)
+  for (const [value, wanted] of [
+    [start.x, 2],
+    [start.y, 3.1],
+    [end.x, 6],
+    [end.y, 3.1],
+  ] as const)
+    expect(value).toBeCloseTo(wanted, 9)
 })
 
 test('clipboard duplicate preserves justification and endpoint order', () => {
@@ -90,24 +112,13 @@ test('group linked endpoint crossing and snapshot reseeding keep stored orientat
     thickness: 0.2,
     justification: 'a',
   })
-  const { starts, links } = collectParticipants(
-    [selected.id],
-    { [selected.id]: selected, [linked.id]: linked },
-    level.id,
-  )
-  const moved = {
-    ...linked,
-    ...translateGroupPatches(starts, links, 4, 0).find(([id]) => id === linked.id)![1],
-  } as WallNode
+  initializeWallLayout([selected, linked])
+  // Turned about the end it shares, then carried past the other end of the wall joined there.
+  const at = taken([selected.id], level, [selected, linked], [4, 0])
+  const moved = at(linked, 0, [0, 1])
   expect(moved.justification).toBe('a')
-  expect(getWallBodyLine(moved).start.y).toBeCloseTo(-0.1)
-  const rotated = rotateGroupSnapshots(starts, links, { x: 6, z: 0 }, Math.PI)
-  const reseeded = {
-    ...linked,
-    ...translateGroupPatches(rotated.starts, rotated.links, 0, 0).find(
-      ([id]) => id === linked.id,
-    )![1],
-  } as WallNode
+  expect(getWallBodyLine(moved).start.y).toBeCloseTo(0.1)
+  const reseeded = at(linked, Math.PI, [4, 0])
   expect(reseeded.justification).toBe('a')
   expect(getWallBodyLine(reseeded).start.y).toBeCloseTo(-0.1)
 })

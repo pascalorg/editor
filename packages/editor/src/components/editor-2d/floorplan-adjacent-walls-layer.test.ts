@@ -1,5 +1,11 @@
 import { expect, test } from 'bun:test'
-import { type AnyNode, BuildingNode, LevelNode, WallNode } from '@pascal-app/core'
+import {
+  type AnyNode,
+  BuildingNode,
+  initializeWallLayout,
+  LevelNode,
+  WallNode,
+} from '@pascal-app/core'
 import { normalizePersistedEditorLayoutState } from '../../store/use-editor'
 import { adjacentWallLevels, adjacentWallOutlines } from './floorplan-adjacent-walls-layer'
 
@@ -32,6 +38,7 @@ function house() {
     }),
     WallNode.parse({ id: 'wall_adj_c', parentId: levels[0]!.id, start: [0, 0], end: [6, 0] }),
   ]
+  initializeWallLayout(walls)
   return Object.fromEntries(
     [building, ...levels, ...walls].map((node) => [node.id, node]),
   ) as Record<string, AnyNode>

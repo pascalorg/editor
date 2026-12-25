@@ -68,7 +68,7 @@ export function SelectionAffordanceManager() {
 
   const Component = useMemo<ComponentType<SelectionAffordanceProps> | null>(() => {
     if (!selectedNode) return null
-    return getRegistryAffordanceTool(selectedNode.type, 'selection')
+    return getRegistryAffordanceTool(selectedNode, 'selection')
   }, [selectedNode])
 
   if (!(Component && selectedNode)) return null

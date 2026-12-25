@@ -1,7 +1,7 @@
 import type { WallNode } from '../schema'
 import { isRailingWall } from '../schema/nodes/railing-wall'
 import { getWallSurfacePolygon, isCurvedWall } from '../systems/wall/wall-curve'
-import { calculateLevelMiters, getWallPlanFootprint } from '../systems/wall/wall-footprint'
+import { calculateWallMiters, getWallPlanFootprint } from '../systems/wall/wall-footprint'
 import { getWallFaceLine } from '../systems/wall/wall-frame'
 import { getWallMiterBoundaryPoints, type WallMiterData } from '../systems/wall/wall-mitering'
 import {
@@ -91,7 +91,7 @@ function boundaryFootprints(rooms: readonly TopologyRoom[]): WallFootprint[] {
   if (!context) return []
   let miters = context.miters ?? miterCache.get(context)
   if (!miters) {
-    miters = calculateLevelMiters([...context.walls.values()])
+    miters = calculateWallMiters([...context.walls.values()])
     miterCache.set(context, miters)
   }
   const intervals = new Map<string, Array<{ t0: number; t1: number }>>()
@@ -337,39 +337,24 @@ function rawWallRectangle(wall: WallNode): Ring {
   ]
 }
 
-function recoverWallFootprint(
-  plate: MultiPolygon,
-  footprint: WallFootprint,
-  context: LevelFootprintContext,
-): MultiPolygon {
-  const wall = context.walls.get(footprint.id)
-  const diagnostic = { levelId: wall?.parentId, wallId: footprint.id }
-  const cleaned = union([footprint.polygon])
-  if (cleaned.length) {
-    const combined = union([plate, cleaned])
-    if (combined.length && coversFootprint(combined, footprint.polygon)) return combined
+/** What a floor may lack under a wall (m²): a sliver the clipping grid cannot hold. */
+const SLIVER = 1e-3
+
+function lacksMoreThanSliver(plate: MultiPolygon, footprint: Ring): boolean {
+  try {
+    return area(difference(footprint, plate, { throwOnError: true })) > SLIVER
+  } catch {
+    // The clipper gives up on some grazing edges: asked point by point instead.
+    const middle = [0, 1].map(
+      (k) => footprint.reduce((sum, p) => sum + p[k]!, 0) / footprint.length,
+    )
+    return ![0.01, 0.25, 0.5, 0.75].every((inward) =>
+      footprint.every((point) => {
+        const at = point.map((v, k) => v + (middle[k]! - v) * inward) as [number, number]
+        return containsPoint(plate, at) || distanceToBoundary(plate, at) <= SLIVER
+      }),
+    )
   }
-  if (wall) {
-    const combined = union([
-      plate,
-      clipWallSpan(rawWallRectangle(wall), wall, footprint.t0, footprint.t1),
-    ])
-    if (combined.length && coversFootprint(combined, footprint.polygon)) return combined
-    if (combined.length && cleaned.length) {
-      const joined = union([combined, cleaned])
-      if (joined.length && coversFootprint(joined, footprint.polygon)) return joined
-    }
-  }
-  const padded = union(
-    [-0.0002, 0, 0.0002].flatMap((dx) =>
-      [-0.0002, 0, 0.0002].map((dz) =>
-        footprint.polygon.map(([x, z]): [number, number] => [x + dx, z + dz]),
-      ),
-    ),
-  )
-  const combined = union([plate, padded])
-  if (combined.length && coversFootprint(combined, footprint.polygon)) return combined
-  throw new Error(`Cannot cover boundary wall ${diagnostic.wallId} on level ${diagnostic.levelId}`)
 }
 
 export function roomWallFootprints(rooms: readonly TopologyRoom[]): MultiPolygon {
@@ -417,6 +402,30 @@ export function roomClearPolygon(room: TopologyRoom): MultiPolygon {
   return result
 }
 
+/** Orders rings by where they lie, whatever corner each begins at. */
+export function comparePlaces(a: Ring, b: Ring): number {
+  const order = (p: Ring[number], q: Ring[number]) => p[0] - q[0] || p[1] - q[1]
+  const first = (ring: Ring) => ring.reduce((least, p) => (order(p, least) < 0 ? p : least))
+  // Few rings share their first corner: only those are sorted.
+  const apart = a.length && b.length ? order(first(a), first(b)) : 0
+  if (apart) return apart
+  const sorted = (ring: Ring) => [...ring].sort(order)
+  const [as, bs] = [sorted(a), sorted(b)]
+  for (let i = 0; i < Math.min(as.length, bs.length); i += 1) {
+    const [p, q] = [as[i]!, bs[i]!]
+    if (p[0] !== q[0] || p[1] !== q[1]) return p[0] - q[0] || p[1] - q[1]
+  }
+  return as.length - bs.length
+}
+
+/** Orders rooms by where they stand, so that what is joined from them never hangs on their ids. */
+export function compareRoomPlaces(
+  a: Pick<TopologyRoom, 'id' | 'polygon'>,
+  b: Pick<TopologyRoom, 'id' | 'polygon'>,
+) {
+  return comparePlaces(a.polygon, b.polygon) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+}
+
 /** Rooms must belong to the same immutable level topology revision. */
 export function plateFootprint(rooms: readonly TopologyRoom[]): MultiPolygon {
   const context = rooms[0]?.context
@@ -449,63 +458,41 @@ export function plateFootprint(rooms: readonly TopologyRoom[]): MultiPolygon {
     return shared
   }
   // Only half-edges in closed faces contribute: dangling T-stems are not room boundaries.
-  const faces = rooms.map((room) => ({ outer: room.polygon, holes: room.holes }))
-  const footprints = boundaryFootprints(rooms)
+  const faces = [...rooms]
+    .sort(compareRoomPlaces)
+    .map((room) => ({ outer: room.polygon, holes: room.holes }))
+  const footprints = boundaryFootprints(rooms).sort((a, b) => comparePlaces(a.polygon, b.polygon))
   let result = union([...faces, ...footprints.map(({ polygon }) => polygon)])
-  if (!result.length) {
-    // A combined sweep can fail even when both sets union separately. Preserve
-    // the room surface while isolating additions that the clipper cannot handle.
-    result = union(faces)
-    if (!result.length) {
-      result = faces.flatMap((face) => {
-        const cleaned = union([face])
-        return cleaned.length ? cleaned : [face]
-      })
-    }
-    for (const footprint of footprints) {
-      const combined = union([result, footprint.polygon])
-      result = combined.length ? combined : recoverWallFootprint(result, footprint, context)
-    }
-  }
-  for (const footprint of footprints) {
-    if (!coversFootprint(result, footprint.polygon))
-      result = recoverWallFootprint(result, footprint, context)
-  }
+  const rectangles = footprints.flatMap(({ id, t0, t1 }) => {
+    const wall = context.walls.get(id)
+    return wall && !wall.curveOffset ? [clipWallSpan(rawWallRectangle(wall), wall, t0, t1)] : []
+  })
   if (result.length > 1) {
-    const rectangles = footprints.flatMap(({ id, t0, t1 }) => {
-      const wall = context.walls.get(id)
-      return wall && !wall.curveOffset ? [clipWallSpan(rawWallRectangle(wall), wall, t0, t1)] : []
-    })
     const joined = union([result, ...rectangles])
     if (joined.length) result = joined
   }
-  // Quantization in a later union can reopen a sliver at an earlier wall.
-  for (let pass = 0; pass < 3; pass++) {
+  // A crossing lands on the grid, a hair beside where it was: what a wall lacks after that is joined
+  // on, and where that lands beside it again, the wall grown by two grid steps.
+  for (const grown of [[0], [-0.0002, 0, 0.0002]]) {
     const missing = footprints.filter((footprint) => !coversFootprint(result, footprint.polygon))
     if (!missing.length) break
-    for (const footprint of missing) result = recoverWallFootprint(result, footprint, context)
-  }
-  if (footprints.some((footprint) => !coversFootprint(result, footprint.polygon))) {
-    // Recover all seams together: repairing one wall at a time can repeatedly
-    // reopen the preceding wall's intersection on the clipping grid.
-    const padded = footprints.flatMap(({ polygon }) =>
-      [-0.0002, 0, 0.0002].flatMap((dx) =>
-        [-0.0002, 0, 0.0002].map((dz) =>
-          polygon.map(([x, z]): [number, number] => [x + dx, z + dz]),
-        ),
+    const parts = missing.flatMap(({ polygon }) =>
+      grown.flatMap((dx) =>
+        grown.map((dz) => polygon.map(([x, z]): [number, number] => [x + dx, z + dz])),
       ),
     )
-    const covered = union([result, ...padded])
-    if (covered.length) result = covered
+    result = union([result, ...parts])
   }
-  // Later unions re-quantize earlier intersections; never cache a plate that
-  // lost coverage during a subsequent recovery.
-  for (const footprint of footprints) {
-    if (!coversFootprint(result, footprint.polygon)) {
-      const levelId = context.walls.get(footprint.id)?.parentId
-      throw new Error(`Cannot cover boundary wall ${footprint.id} on level ${levelId}`)
-    }
-  }
+  // Where walls meet, their ends are cut back: the corner that opens between them is floor.
+  const isCorner = (hole: [number, number][]) => coversFootprint(union(rectangles), hole)
+  result = result.map((part) => ({ ...part, holes: part.holes.filter((hole) => !isCorner(hole)) }))
+  // Later unions re-quantize earlier intersections. A sliver is no reason to have no floor; a plate
+  // that lost more than one is never kept.
+  for (const { id, polygon } of footprints)
+    if (!coversFootprint(result, polygon) && lacksMoreThanSliver(result, polygon))
+      throw new Error(
+        `Cannot cover boundary wall ${id} on level ${context.walls.get(id)?.parentId}`,
+      )
   sharedPlateCache.set(signature, result)
   if (sharedPlateCache.size > 64) sharedPlateCache.delete(sharedPlateCache.keys().next().value!)
   plateContexts.set(result, context)
@@ -587,7 +574,7 @@ function exposureFootprints(
   )
   const cached = wallExposureCache.get(walls)
   if (cached?.signature === signature) return cached.prepared
-  const miters = calculateLevelMiters([...walls])
+  const miters = calculateWallMiters([...walls])
   const prepared = prepareFootprints(
     walls.map((wall) =>
       getWallPlanFootprint(wall, miters).map(({ x, y }): [number, number] => [x, y]),

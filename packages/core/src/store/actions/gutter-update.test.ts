@@ -3,7 +3,10 @@ import { BuildingNode } from '../../schema/nodes/building'
 import {
   DownspoutNode,
   type DownspoutNode as DownspoutNodeType,
+  downspoutLink,
+  downspoutMount,
   isDefaultDownspoutNode,
+  outletLink,
 } from '../../schema/nodes/downspout'
 import {
   GutterNode,
@@ -71,6 +74,19 @@ describe('roof segment default gutters', () => {
     })
   })
 
+  test('replaying automatic drainage keeps the position of every retained child', () => {
+    const segment = RoofSegmentNode.parse({ roofType: 'gable', width: 8, depth: 6 })
+    setRoofScene(segment)
+    const enable = () =>
+      useScene.getState().updateNode(segment.id, { metadata: { autoGutter: true } })
+    enable()
+    const read = () => useScene.getState().nodes[segment.id] as RoofSegmentNode
+    const order = read().children
+    expect(generatedDownspouts(read())).toHaveLength(2)
+    enable()
+    expect(read().children).toEqual(order)
+  })
+
   test('creates the roof-type gutters and automatic downspouts when auto mode is enabled', () => {
     const segment = RoofSegmentNode.parse({
       id: 'rseg_test' as never,
@@ -95,8 +111,12 @@ describe('roof segment default gutters', () => {
     const downspouts = generatedDownspouts(nextSegment)
     expect(downspouts).toHaveLength(2)
     for (const downspout of downspouts) {
-      const gutter = useScene.getState().nodes[downspout.gutterId as AnyNodeId] as GutterNodeType
-      expect(gutter.outlets.find((outlet) => outlet.id === downspout.outletId)).toMatchObject({
+      const gutter = useScene.getState().nodes[
+        downspoutMount(downspout).gutterId as AnyNodeId
+      ] as GutterNodeType
+      expect(
+        gutter.outlets.find((outlet) => outlet.id === downspoutMount(downspout).outletId),
+      ).toMatchObject({
         generatedBy: 'default-downspout',
       })
     }
@@ -188,19 +208,23 @@ describe('roof segment default gutters', () => {
       (gutter) => getDefaultGutterSide(gutter) === '+Z',
     )!
     const outlet = { id: 'outlet_test', offset: 1, diameter: 0.08 }
-    useScene.getState().updateNode(
-      front.id as AnyNodeId,
-      {
-        profile: 'half-round',
-        outlets: [outlet],
-      } as Partial<AnyNode>,
-    )
     const downspout = DownspoutNode.parse({
       id: 'downspout_test' as never,
-      gutterId: front.id,
-      outletId: outlet.id,
+      links: [downspoutLink(front.id, outlet.id)],
     })
-    useScene.getState().createNode(downspout, segment.id as AnyNodeId)
+    useScene.getState().applyNodeChanges({
+      create: [{ node: downspout, parentId: segment.id }],
+      update: [
+        {
+          id: front.id,
+          data: {
+            profile: 'half-round',
+            outlets: [...front.outlets, outlet],
+            links: [...front.links, outletLink(downspout.id, outlet.id)],
+          },
+        },
+      ],
+    })
 
     useScene.getState().updateNode(segment.id as AnyNodeId, { width: 12 } as Partial<AnyNode>)
 
@@ -215,8 +239,7 @@ describe('roof segment default gutters', () => {
     expect(resizedFront.outlets).toContainEqual(outlet)
     expect(resizedFront.length).toBeGreaterThan(front.length)
     expect(useScene.getState().nodes[downspout.id as AnyNodeId]).toMatchObject({
-      gutterId: front.id,
-      outletId: outlet.id,
+      links: [downspoutLink(front.id, outlet.id)],
     })
   })
 
@@ -416,9 +439,20 @@ describe('roof segment default gutters', () => {
     )!
     const downspout = DownspoutNode.parse({
       id: 'downspout_test' as never,
-      gutterId: back.id,
+      links: [downspoutLink(back.id, 'outlet_extra')],
     })
-    useScene.getState().createNode(downspout, segment.id as AnyNodeId)
+    useScene.getState().applyNodeChanges({
+      create: [{ node: downspout, parentId: segment.id }],
+      update: [
+        {
+          id: back.id,
+          data: {
+            outlets: [...back.outlets, { id: 'outlet_extra', offset: 0, diameter: 0.07 }],
+            links: [...back.links, outletLink(downspout.id, 'outlet_extra')],
+          },
+        },
+      ],
+    })
 
     useScene.getState().updateNode(
       segment.id as AnyNodeId,

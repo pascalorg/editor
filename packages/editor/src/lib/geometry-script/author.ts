@@ -10,6 +10,7 @@ import {
   type GeometryScriptParamValue,
   generateId,
   getArtifactStore,
+  isNativeColumn,
   isScriptedNode,
   runAsSingleSceneHistoryStep,
   scriptedObjectMeta,
@@ -87,9 +88,7 @@ export async function compileAndStoreGeometryScript(
   const params = editedScriptParams(node, input.params)
   const kind =
     input.kind ??
-    (node?.type === 'door' || node?.type === 'window' || node?.type === 'column'
-      ? node.type
-      : 'item')
+    (node?.type === 'door' || node?.type === 'window' || isNativeColumn(node) ? node.type : 'item')
   const nodeId = input.nodeId ?? generateId(kind)
   const authored = isScriptedNode(node) ? scriptedObjectMeta(node) : {}
   const script = input.code === undefined ? authoredScript(nodes, input.nodeId) : null

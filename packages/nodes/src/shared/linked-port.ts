@@ -1,12 +1,21 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  isPortNode,
   linkedPortLinks,
   linkPorts,
   matchingPortLinks,
+  type PortNode,
   setPortLink,
 } from '@pascal-app/core'
 import type { ScenePort } from '@pascal-app/editor/distribution'
+
+export function isPortKind<K extends PortNode['type']>(
+  node: { type: string } | undefined | null,
+  kind: K,
+): node is Extract<PortNode, { type: K }> {
+  return node?.type === kind && isPortNode(node)
+}
 
 export function linkedScenePorts(
   node: AnyNode,

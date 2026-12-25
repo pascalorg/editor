@@ -1,4 +1,5 @@
 import type { AnyNode, AnyNodeId } from '../schema'
+import { isNativeColumn } from '../schema/element-base-kinds'
 import { ColumnNode, type ColumnPostBase } from '../schema/nodes/column'
 import { getWallPlaneTop } from '../services/storey'
 import { beamBottomElevation, beamsOverPoint } from './beam'
@@ -57,7 +58,7 @@ export const FRAMING_POST_BASE_LABELS: Record<ColumnPostBase, string> = {
 
 /** Whether a node is a framing post: a column marked `role: 'post'`. */
 export function isFramingPost(node: AnyNode | null | undefined): node is ColumnNode {
-  return node?.type === 'column' && node.role === 'post'
+  return isNativeColumn(node) && node.role === 'post'
 }
 
 /** The post size a column's section is, or null when it is none of them (or not square). */

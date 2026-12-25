@@ -7,6 +7,12 @@ import {
 } from '../lib/opening-floor-datum'
 import { levelBaseElevationAt } from '../lib/terrain-support-query'
 import type { AnyNode, SlabNode, WallNode } from '../schema'
+import {
+  isNativeDoor,
+  isNativeSlab,
+  isNativeWall,
+  isNativeWindow,
+} from '../schema/element-base-kinds'
 import { findLevelBelowId, getAuthoredLevelElevations, getWallPlaneTops } from '../services/storey'
 import { computeWallSlabSupport, type WallSlabSupport } from '../systems/slab/slab-support'
 
@@ -82,7 +88,7 @@ export function preserveLegacyWallDatums(
   )
   const newBaseLevels = new Set(
     Object.values(after).flatMap((node) =>
-      node.type === 'slab' && node.plateRole === 'base' && node.parentId && !before[node.id]
+      isNativeSlab(node) && node.plateRole === 'base' && node.parentId && !before[node.id]
         ? [node.parentId]
         : [],
     ),
@@ -106,24 +112,22 @@ export function preserveLegacyWallDatums(
     !migrated &&
     !legacyRoomPlate &&
     !pendingLegacyRoomPlate &&
-    !values.some((node) => node.type === 'slab' && node.autoFromWalls && !node.plateRole)
+    !values.some((node) => isNativeSlab(node) && node.autoFromWalls && !node.plateRole)
   )
     return after
   const existing = new Set(
-    values.flatMap((node) => (node.type === 'slab' && node.plateRole ? [node.parentId] : [])),
+    values.flatMap((node) => (isNativeSlab(node) && node.plateRole ? [node.parentId] : [])),
   )
   const legacyLevels = [
     ...new Set(
       values.flatMap((node) =>
-        node.type === 'wall' && node.parentId && !existing.has(node.parentId)
-          ? [node.parentId]
-          : [],
+        isNativeWall(node) && node.parentId && !existing.has(node.parentId) ? [node.parentId] : [],
       ),
     ),
   ]
   for (const slab of values) {
     if (
-      slab.type === 'slab' &&
+      isNativeSlab(slab) &&
       slab.autoFromWalls &&
       !slab.plateRole &&
       slab.parentId &&
@@ -144,9 +148,9 @@ export function preserveLegacyWallDatums(
     nodes[node.id] = node
   }
   for (const levelId of legacyLevels) {
-    const walls = values.filter((n): n is WallNode => n.type === 'wall' && n.parentId === levelId)
+    const walls = values.filter((n): n is WallNode => isNativeWall(n) && n.parentId === levelId)
     const slabs = values
-      .filter((n): n is SlabNode => n.type === 'slab' && n.parentId === levelId)
+      .filter((n): n is SlabNode => isNativeSlab(n) && n.parentId === levelId)
       .map((slab) => ({ ...slab, boundary: undefined, support: undefined }))
     const oldSupports = legacyWallElevations(walls, slabs, before, levelId)
     const oldPlanes = getWallPlaneTops(
@@ -156,17 +160,17 @@ export function preserveLegacyWallDatums(
     )
     const currentWalls = walls
       .map((wall) => after[wall.id])
-      .filter((wall): wall is WallNode => wall?.type === 'wall' && wall.height === undefined)
+      .filter((wall): wall is WallNode => isNativeWall(wall) && wall.height === undefined)
     const newPlanes = getWallPlaneTops(currentWalls, levelId, after)
     for (const wall of walls) {
       let current = after[wall.id]
-      if (current?.type !== 'wall') continue
+      if (!isNativeWall(current)) continue
       const old = oldSupports.get(wall.id)!
       let next = wallSupportForNodes(current, after)
       if (Math.abs(next.elevation - old.elevation) > 1e-3) {
         const oldSupport = old.electedSlabId ? after[old.electedSlabId] : undefined
         const keepSlab =
-          oldSupport?.type === 'slab' &&
+          isNativeSlab(oldSupport) &&
           Math.abs(oldSupport.elevation - old.elevation) <= 1e-3 &&
           Math.abs(
             wallSupportForNodes(
@@ -218,8 +222,8 @@ export function preserveLegacyWallDatums(
         const opening = before[id],
           current = after[id]
         if (
-          (opening?.type !== 'door' && opening?.type !== 'window') ||
-          (current?.type !== 'door' && current?.type !== 'window') ||
+          (!isNativeDoor(opening) && !isNativeWindow(opening)) ||
+          (!isNativeDoor(current) && !isNativeWindow(current)) ||
           !opening.position ||
           !current.position
         )

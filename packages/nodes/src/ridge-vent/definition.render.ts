@@ -7,11 +7,12 @@ import { buildRidgeVentFloorplan } from './floorplan'
 import { RidgeVentNode } from './schema'
 
 export const ridgeVentRenderDefinition: NodeRenderDefinition<typeof RidgeVentNode> & {
-  kind: 'ridge-vent'
+  kind: 'roof-vent'
 } = {
-  kind: 'ridge-vent',
+  kind: 'roof-vent',
   extensions: { 'pascal:viewer': { family: 'roof-services' } },
-  schemaVersion: FAMILY_VERSIONS['ridge-vent'],
+  elementBase: true,
+  schemaVersion: FAMILY_VERSIONS['roof-vent'],
   schema: RidgeVentNode,
   frame: ridgeVentFrame,
   category: 'structure',
@@ -19,7 +20,7 @@ export const ridgeVentRenderDefinition: NodeRenderDefinition<typeof RidgeVentNod
   defaults: () => {
     const stub = RidgeVentNodeSchema.parse({
       id: 'rvent_default' as never,
-      type: 'ridge-vent',
+      type: 'roof-vent',
     })
     const { id: _id, type: _type, ...rest } = stub
     return rest

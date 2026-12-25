@@ -1,3 +1,4 @@
+import { queryNodes } from '../runtime/node-queries'
 import type {
   AnyNode,
   CompiledGeometryScript,
@@ -6,6 +7,7 @@ import type {
   WallNode,
   ZoneFloorScript,
 } from '../schema'
+import { isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
 import type { WallFace } from '../schema/nodes/wall'
 import {
   type FloorScriptInputs,
@@ -34,9 +36,9 @@ type FinishScript = ZoneFloorScript | WallFaceScript
 function finishScriptsOf(node: AnyNode): (FinishScriptTarget & { script: FinishScript })[] {
   if (node.type === 'zone')
     return node.floor?.script ? [{ nodeId: node.id, script: node.floor.script }] : []
-  if (node.type === 'slab')
+  if (isNativeSlab(node))
     return node.surfaceScript ? [{ nodeId: node.id, script: node.surfaceScript }] : []
-  if (node.type !== 'wall') return []
+  if (!isNativeWall(node)) return []
   return (['a', 'b'] as const).flatMap((face) => {
     const script = node.finishScripts?.[face]
     return script ? [{ nodeId: node.id, face, script }] : []
@@ -53,10 +55,9 @@ function currentInputs(
     const inputs = wallFaceScriptInputs(nodes, nodeId, face, script as WallFaceScript)
     return inputs && { inputs, key: wallFaceScriptInputsKey(inputs) }
   }
-  const inputs =
-    nodes[nodeId]?.type === 'slab'
-      ? slabSurfaceScriptInputs(nodes, nodeId)
-      : floorScriptInputs(nodes, nodeId)
+  const inputs = isNativeSlab(nodes[nodeId])
+    ? slabSurfaceScriptInputs(nodes, nodeId)
+    : floorScriptInputs(nodes, nodeId)
   return inputs && { inputs, key: floorScriptInputsKey(inputs) }
 }
 
@@ -73,7 +74,7 @@ export type StaleFinishScript = FinishScriptTarget & {
  * to build on now (a room with no floor, a wall turned curved) keeps its script as it was.
  */
 export function staleFinishScripts(nodes: SceneNodes): StaleFinishScript[] {
-  return Object.values(nodes).flatMap((node) =>
+  return queryNodes(nodes, { type: ['zone', 'slab', 'wall'] }).flatMap((node) =>
     finishScriptsOf(node).flatMap((entry) => {
       const now = currentInputs(nodes, entry, entry.script)
       return now && now.key !== entry.script.inputs ? [{ ...entry, inputs: now.inputs }] : []
@@ -152,9 +153,9 @@ export function finishScriptWrites(
     if (!held || currentInputs(nodes, target, held.script)?.key !== script.inputs) continue
     if (node.type === 'zone') {
       writes.set(node.id, { floor: { ...node.floor, script: script as ZoneFloorScript } })
-    } else if (node.type === 'slab') {
+    } else if (isNativeSlab(node)) {
       writes.set(node.id, { surfaceScript: script as ZoneFloorScript })
-    } else if (node.type === 'wall' && target.face) {
+    } else if (isNativeWall(node) && target.face) {
       const earlier = writes.get(node.id) as Pick<WallNode, 'finishScripts'> | undefined
       writes.set(node.id, {
         finishScripts: {

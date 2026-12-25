@@ -2,34 +2,58 @@ import {
   DEFAULT_WALL_THICKNESS,
   getWallBaseElevationForNodes,
   getWallEffectiveHeightForNodes,
+  hiddenWallPointerEventsHeld,
+  isNativeWall,
   isRailingWall,
   type WallNode as WallNodeType,
+  wallDraftFields,
   wallSlots,
 } from '@pascal-app/core'
+import type { JsonValue } from '@pascal-app/core/geometry'
 import { wallFrame } from '@pascal-app/core/procedural-items'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
+import type { WallCompilerHooks } from '@pascal-app/viewer'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { createGeometryWorker } from '../shared/geometry-worker'
+import { readScriptAsset } from '../wall/script-assets'
 import { wallSeenFromOutside } from './exterior'
 import { buildWallFloorplan, computeWallFloorplanLevelData } from './floorplan'
 import { wallTopIntent } from './intent'
+import { getWallMaterialsResolver, subscribeWallMaterialsResolver } from './materials-resolver'
 import {
   matchWallMeasurementFeature,
   resolveWallMeasurementFeature,
   wallMeasurementFeatures,
 } from './measurement'
+import {
+  buildPlainWallGeometry,
+  resolveLevelSolution,
+  resolveWallGeometryDependenciesForNodes,
+} from './plain-geometry'
+import { extractWallSelectionRay, wallPointerEventsSuppressed } from './pointer-transparency'
 import { wallQuickMeasurement } from './quick-measurement'
 import { WallNode } from './schema'
+import { createWallRayHitClassifier } from './selection-hit-owner'
 
-export const wallRenderDefinition: NodeRenderDefinition<typeof WallNode> & { kind: 'wall' } = {
+export const wallRenderDefinition: NodeRenderDefinition<typeof WallNode> & {
+  kind: 'wall'
+  compiledGeometry: { wall: WallCompilerHooks }
+} = {
   kind: 'wall',
   intent: { top: wallTopIntent },
-  extensions: { 'pascal:viewer': { family: 'walls' } },
+  extensions: {
+    'pascal:viewer': {
+      family: 'walls',
+    },
+  },
+  elementBase: true,
   schemaVersion: FAMILY_VERSIONS['wall'],
   schema: WallNode,
   frame: wallFrame,
   category: 'structure',
   surfaceRole: 'wall',
   defaults: () => ({
+    ...wallDraftFields(),
     object: 'node',
     parentId: null,
     visible: true,
@@ -43,7 +67,8 @@ export const wallRenderDefinition: NodeRenderDefinition<typeof WallNode> & { kin
   capabilities: {
     reveal: { phase: 'structure', style: 'rise' },
     exterior: wallSeenFromOutside,
-    revealLayout: { line: (node) => (node.type === 'wall' ? [node.start, node.end] : null) },
+    boundsRooms: 'body',
+    revealLayout: { line: (node) => (isNativeWall(node) ? [node.start, node.end] : null) },
     revealOnEdit: [
       'start',
       'end',
@@ -54,9 +79,7 @@ export const wallRenderDefinition: NodeRenderDefinition<typeof WallNode> & { kin
       'curtainWall',
       'railing',
     ],
-    // Wall move is bespoke (endpoint drag, linked-wall corner cascade,
-    // ALT-detach). Omitting `movable` keeps the legacy MoveWallTool via
-    // capability-driven dispatch.
+    movable: { axes: ['x', 'z'], gridSnap: true },
     selectable: { hitVolume: 'bbox' },
     // Front + back faces host items (paintings, shelves, switches).
     surfaces: {
@@ -97,14 +120,42 @@ export const wallRenderDefinition: NodeRenderDefinition<typeof WallNode> & { kin
     linkedBy: 'endpoint-match',
     cascadeDelete: 'descendants',
   },
-  renderer: {
-    kind: 'parametric',
-    module: () => import('./renderer'),
-  },
-  system: {
-    module: () => import('./system'),
-    // Priority 4 mirrors the legacy WallSystem's useFrame priority.
-    priority: 4,
+  compiledGeometry: {
+    wall: {
+      readScriptAsset,
+      getWallMaterialsResolver,
+      subscribeWallMaterialsResolver,
+      resolveLevelSolution,
+      suppress: (id: string, event: unknown, root: object, mode: string) =>
+        wallPointerEventsSuppressed({
+          wallHidden: true,
+          hoverHighlightMode: mode,
+          hiddenWallHoldActive: hiddenWallPointerEventsHeld(),
+          selectionRay: extractWallSelectionRay(event, root, createWallRayHitClassifier(id)),
+        }),
+    },
+    supportsBand: true,
+    createWorker: createGeometryWorker,
+    dependencies: (node, ctx) => {
+      const nodes = ctx.sceneNodes ?? {}
+      const inputs = resolveWallGeometryDependenciesForNodes(
+        node,
+        nodes,
+        (ctx.extensions?.['pascal:wallRevision'] as object | undefined) ?? nodes,
+      )
+      const dependencyIds = [
+        ...node.children,
+        ...(inputs.floors ?? []).map((f) => f.id),
+        ...(inputs.zones ?? []).map((z) => z.id),
+      ]
+      if (inputs.support?.electedSlabId) dependencyIds.push(inputs.support.electedSlabId as never)
+      return { workerInputs: inputs, dependencyIds } as unknown as JsonValue
+    },
+    build: (input) =>
+      buildPlainWallGeometry({
+        ...input,
+        deps: (input.deps as { workerInputs: JsonValue }).workerInputs,
+      }),
   },
   measurement: {
     features: (node, ctx) => wallMeasurementFeatures(node, ctx.sceneNodes ?? {}),

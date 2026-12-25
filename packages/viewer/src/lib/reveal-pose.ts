@@ -1,4 +1,5 @@
 import { Box3, Matrix4, type Mesh, type Object3D, Vector3 } from 'three'
+import type { CompilerStandIn } from '../engine/compiler/stand-in'
 import type { PlayedStyle } from './reveal-wipe'
 import { clearRevealWipe } from './reveal-wipe'
 import { setMatrixPosed } from './scene-matrices'
@@ -61,12 +62,24 @@ export function setRevealPose(object: Object3D, pivot: Vector3, scale: Vector3, 
   if (!pose) {
     pose = { pivot: new Vector3(), scale: new Vector3(), lift: 0, glide: null }
     poses.set(object, pose)
-    object.updateMatrix = updateRevealedMatrix
-    setMatrixPosed(object, true)
+    if (!object.userData.compilerStandIn) {
+      object.updateMatrix = updateRevealedMatrix
+      setMatrixPosed(object, true)
+    }
   }
   pose.pivot.copy(pivot)
   pose.scale.copy(scale)
   pose.lift = lift
+  if (object.userData.compilerStandIn) {
+    const { compiler, nodeId } = object as CompilerStandIn
+    compiler.present(
+      nodeId,
+      new Matrix4()
+        .makeTranslation(pivot.x, pivot.y + lift, pivot.z)
+        .multiply(step.makeScale(scale.x, scale.y, scale.z))
+        .multiply(step.makeTranslation(-pivot.x, -pivot.y, -pivot.z)),
+    )
+  }
 }
 
 /**
@@ -86,12 +99,29 @@ export function setGlidePose(
   const pose = poses.get(object)!
   pose.glide = { from: (pose.glide?.from ?? new Vector3()).copy(from), yaw, left }
   pose.lift = hop
+  if (object.userData.compilerStandIn) {
+    const { compiler, nodeId } = object as CompilerStandIn
+    const local = object.matrix.clone()
+    const distance = from.clone().sub(object.position).multiplyScalar(left)
+    distance.y += hop
+    const turn = yaw - object.rotation.y
+    const target = local
+      .clone()
+      .multiply(step.makeRotationY(Math.atan2(Math.sin(turn), Math.cos(turn)) * left))
+    target.setPosition(object.position.clone().add(distance))
+    compiler.present(nodeId, local.invert().multiply(target))
+  }
 }
 
 export function clearRevealPose(object: Object3D): void {
   // A covering laid in place ends with the pose that held its node.
   clearRevealWipe(object)
   if (!poses.delete(object)) return
+  if (object.userData.compilerStandIn) {
+    const { compiler, nodeId } = object as CompilerStandIn
+    compiler.present(nodeId, null)
+    return
+  }
   delete (object as Partial<Pick<Object3D, 'updateMatrix'>>).updateMatrix
   setMatrixPosed(object, false)
   if (object.matrixAutoUpdate) object.updateMatrix()
@@ -285,6 +315,10 @@ const part = new Box3()
 
 /** The root's drawn bounds in its own frame, ignoring the reveal pose and hidden parts. */
 export function revealLocalBounds(root: Object3D, out: Box3 = new Box3()): Box3 {
+  if (root.userData.compilerStandIn) {
+    const { compiler, nodeId } = root as CompilerStandIn
+    return compiler.localBounds(nodeId, out)
+  }
   bounds.makeEmpty()
   const visit = (object: Object3D, matrix: Matrix4) => {
     if (object.visible === false) return

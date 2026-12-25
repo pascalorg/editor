@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
+import { WallNode } from '../../schema/nodes/wall'
 import type { AnyNode, AnyNodeId } from '../../schema/types'
 import useScene from '../use-scene'
 import { numericSanitizeIssuesToMessage } from './node-actions'
@@ -18,7 +19,7 @@ const SOLAR_PANEL_ID = 'sp_x' as AnyNodeId
 const WALL_ID = 'wall_keyremoval' as AnyNodeId
 
 function makeWall(): AnyNode {
-  return {
+  return WallNode.parse({
     id: WALL_ID,
     type: 'wall',
     parentId: null,
@@ -29,7 +30,7 @@ function makeWall(): AnyNode {
     start: [0, 0],
     end: [4, 0],
     height: 2.5,
-  } as unknown as AnyNode
+  })
 }
 
 function makeShelf(overrides: Partial<AnyNode> = {}): AnyNode {
@@ -63,6 +64,10 @@ function makeSolarPanel(): AnyNode {
   return {
     id: SOLAR_PANEL_ID,
     type: 'solar-panel',
+    shapeSource: { kind: 'native', recipeId: 'solar-panel' },
+    containedIn: null,
+    children: [],
+    params: {},
     parentId: null,
     object: 'node',
     visible: true,

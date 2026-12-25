@@ -5,7 +5,6 @@ import {
   type PortConnectivity,
   resolveConnectivityUpdates,
 } from '@pascal-app/core'
-import type { ScenePort } from '@pascal-app/editor/distribution'
 import type { PipeFittingNode } from '../pipe-fitting/schema'
 import { planPipeRunTranslationOffsets } from '../shared/pipe-run-translation-offset'
 import { planVerticalOffsets } from '../shared/pipe-vertical-offset'
@@ -26,9 +25,9 @@ export type PipeRunMoveChange = { create: AnyNode[]; delete: AnyNodeId[]; update
 
 /**
  * One frame of a selected run's arrow move. A `valid` frame previews exactly the
- * change it commits; `invalid` is a vertical offset that cannot be formed (red
- * ghost, nothing to commit); `blocked` would regrade a connected run or pull a
- * joint apart.
+ * change it commits; the others show a red ghost and commit nothing: `invalid` is a
+ * vertical offset that cannot be formed, `blocked` would regrade a connected run
+ * or pull a joint apart.
  */
 export type PipeRunMoveFrame =
   | {
@@ -38,22 +37,19 @@ export type PipeRunMoveFrame =
       ghost: PipeRunMoveGhost | null
       change: PipeRunMoveChange
     }
-  | { status: 'invalid'; ghost: PipeRunMoveGhost }
-  | { status: 'blocked' }
+  | { status: 'invalid' | 'blocked'; ghost: PipeRunMoveGhost }
 
 type RunMoveArgs = {
   pipe: PipeSegmentNode
   kind: PipeRunMoveKind
   /** Drag-start connectivity snapshot. */
   connectivity: PortConnectivity | null
-  /** Scene ports excluding the moved run. */
-  scenePorts: ScenePort[]
   /** Drag-start node snapshots keyed by id. */
   nodesById: Record<string, AnyNode>
 }
 
 export function planPipeRunMoveFrame(args: RunMoveArgs & { delta: number }): PipeRunMoveFrame {
-  const { pipe, kind, delta, connectivity, scenePorts, nodesById } = args
+  const { pipe, kind, delta, connectivity, nodesById } = args
   const profile = { diameter: pipe.diameter, pipeMaterial: pipe.pipeMaterial }
   const connections = connectivity?.connections ?? []
   const exists = (update: Update) => !!nodesById[update.id]
@@ -68,8 +64,12 @@ export function planPipeRunMoveFrame(args: RunMoveArgs & { delta: number }): Pip
         ? [p[0], p[1] + delta, p[2]]
         : [p[0] + delta * kind.dir[0], p[1], p[2] + delta * kind.dir[1]],
   )
+  const refused = (status: 'invalid' | 'blocked'): PipeRunMoveFrame => ({
+    status,
+    ghost: { tint: 'invalid', fittings: [], risers: [PipeSegmentNode.parse({ ...pipe, path })] },
+  })
   const guarded = (frame: Extract<PipeRunMoveFrame, { status: 'valid' }>): PipeRunMoveFrame =>
-    pipeUpdatesPreserveGrades(nodesById, frame.change.update) ? frame : { status: 'blocked' }
+    pipeUpdatesPreserveGrades(nodesById, frame.change.update) ? frame : refused('blocked')
 
   if (kind.axis === 'y' && delta !== 0) {
     const offsets = planVerticalOffsets({
@@ -77,17 +77,13 @@ export function planPipeRunMoveFrame(args: RunMoveArgs & { delta: number }): Pip
       dy: delta,
       profile,
       connections,
-      scenePorts,
       nodesById,
     })
-    if (offsets?.status === 'invalid') {
-      const lifted = PipeSegmentNode.parse({ ...pipe, path })
-      return { status: 'invalid', ghost: { tint: 'invalid', fittings: [], risers: [lifted] } }
-    }
+    if (offsets?.status === 'invalid') return refused('invalid')
     if (offsets?.status === 'valid') {
       const { plan } = offsets
       const followers = follow(plan.followPath)
-      if (!followers) return { status: 'blocked' }
+      if (!followers) return refused('blocked')
       const update = [
         { id: pipe.id as AnyNodeId, data: { path: plan.pipePath } },
         ...plan.updates.filter(exists),
@@ -109,7 +105,6 @@ export function planPipeRunMoveFrame(args: RunMoveArgs & { delta: number }): Pip
       translatedPath: path,
       profile,
       connections,
-      scenePorts,
       nodesById,
     })
     if (translation) {
@@ -131,7 +126,7 @@ export function planPipeRunMoveFrame(args: RunMoveArgs & { delta: number }): Pip
     }
   }
   const followers = follow(path)
-  if (!followers) return { status: 'blocked' }
+  if (!followers) return refused('blocked')
   const update = [{ id: pipe.id as AnyNodeId, data: { path } }, ...followers]
   return guarded({
     status: 'valid',
@@ -142,19 +137,13 @@ export function planPipeRunMoveFrame(args: RunMoveArgs & { delta: number }): Pip
   })
 }
 
-/**
- * Tracks one arrow move so release commits the frame on screen: a blocked frame
- * keeps the last shown frame, as the endpoint handles do.
- */
+/** Tracks one arrow move: release commits the frame on screen, and nothing where that is refused. */
 export function startPipeRunMove(args: RunMoveArgs) {
-  let shown: {
-    delta: number
-    frame: Exclude<PipeRunMoveFrame, { status: 'blocked' }>
-  } | null = null
+  let shown: { delta: number; frame: PipeRunMoveFrame } | null = null
   return {
     update(delta: number): PipeRunMoveFrame {
       const frame = planPipeRunMoveFrame({ ...args, delta })
-      if (frame.status !== 'blocked') shown = { delta, frame }
+      shown = { delta, frame }
       return frame
     },
     /** The change to commit on release, or null when nothing valid is shown. */

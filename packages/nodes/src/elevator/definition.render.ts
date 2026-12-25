@@ -32,6 +32,7 @@ export const elevatorRenderDefinition: NodeRenderDefinition<typeof ElevatorNode>
 } = {
   kind: 'elevator',
   extensions: { 'pascal:viewer': { family: 'circulation' } },
+  elementBase: true,
   schemaVersion: FAMILY_VERSIONS['elevator'],
   schema: ElevatorNode,
   frame: storedPlacementFrame,

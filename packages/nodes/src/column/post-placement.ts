@@ -14,6 +14,7 @@ import {
   framingPostSize,
   framingPostTopAt,
   getFloorPlacedElevation,
+  isNativeColumn,
   postStationsAlong,
 } from '@pascal-app/core'
 import { getMovingNode, useEditor, type WallPlanPoint } from '@pascal-app/editor'
@@ -144,7 +145,7 @@ export function framingPostsUnderBeam(args: {
   const levelId = args.beam.parentId
   if (!levelId) return []
   const standing = Object.values(args.nodes).filter(
-    (node): node is ColumnNode => node.type === 'column' && node.parentId === levelId,
+    (node): node is ColumnNode => isNativeColumn(node) && node.parentId === levelId,
   )
   const underside = beamBottomElevation(args.nodes, args.beam)
   return postStationsAlong(args.beam.start, args.beam.end, args.spacing ?? FRAMING_POST_SPACING)

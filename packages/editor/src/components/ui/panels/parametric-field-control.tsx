@@ -1,12 +1,14 @@
 'use client'
 
 import { type AnyNode, type ParamField, type ParamPresetOption, usePascalI18n } from '@pascal-app/core'
+import { Box } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { cn } from '../../../lib/utils'
 import { SegmentedControl } from '../controls/segmented-control'
 import { SliderControl } from '../controls/slider-control'
 import { ToggleControl } from '../controls/toggle-control'
-import { inspectorFieldDescriptor, inspectorOptionDescriptor } from '../../../i18n/node-messages'
+import { inspectorFieldLabel, inspectorOptionDescriptor, inspectorText } from '../../../i18n/node-messages'
+import { ParametricListField } from './parametric-list-field'
 import { precisionForStep } from './parametric-field-utils'
 
 interface ParametricFieldControlProps {
@@ -21,8 +23,6 @@ interface ParametricFieldControlProps {
   onCommit?: (patch: Partial<AnyNode>) => void
   /** A slider gesture or typed value was abandoned; the caller drops its preview. */
   onCancel?: () => void
-  /** The selected node's type, for field names that differ by kind. */
-  nodeKind?: string
 }
 
 const RAD_TO_DEG = 180 / Math.PI
@@ -41,7 +41,6 @@ export function ParametricFieldControl({
   onChange,
   onCommit,
   onCancel,
-  nodeKind,
 }: ParametricFieldControlProps) {
   const i18n = usePascalI18n()
   const key = String(field.key)
@@ -56,7 +55,6 @@ export function ParametricFieldControl({
             max={resolvedMaxProp}
             min={resolvedMinProp}
             mixed={mixed}
-            nodeKind={nodeKind}
             onCancel={onCancel}
             onChange={onChange}
             onCommit={onCommit}
@@ -70,47 +68,72 @@ export function ParametricFieldControl({
     )
   }
 
+  if (field.hint !== undefined) {
+    const { hint, ...plain } = field
+    return (
+      <>
+        <ParametricFieldControl
+          field={plain as ParamField<AnyNode>}
+          max={resolvedMaxProp}
+          min={resolvedMinProp}
+          mixed={mixed}
+          onCancel={onCancel}
+          onChange={onChange}
+          onCommit={onCommit}
+          value={value}
+        />
+        <p className="px-1 text-[11px] text-muted-foreground" data-field-hint={key}>
+          {inspectorText(hint, i18n)}
+        </p>
+      </>
+    )
+  }
+
+  const label = inspectorFieldLabel(field, i18n)
   switch (field.kind) {
     case 'number': {
       const num = typeof value === 'number' ? value : (field.default ?? 0)
       const min = resolvedMinProp ?? field.min
       const max = resolvedMaxProp ?? field.max
-      if (isRadianUnit(field.unit)) {
-        const degStep =
-          field.step !== undefined ? Number((field.step * RAD_TO_DEG).toPrecision(6)) : 1
-        const precision = precisionForStep(degStep)
-        const clampStored = (rad: number) => {
-          let next = rad
+      const inches = field.unit === 'in'
+      if (isRadianUnit(field.unit) || inches) {
+        const toStored = inches ? 0.0254 : DEG_TO_RAD
+        const toDisplay = inches ? 1 / 0.0254 : RAD_TO_DEG
+        const displayStep =
+          field.step !== undefined ? Number((field.step * toDisplay).toPrecision(6)) : 1
+        const precision = precisionForStep(displayStep)
+        const clampStored = (stored: number) => {
+          let next = stored
           if (min !== undefined && next < min) next = min
           if (max !== undefined && next > max) next = max
           return next
         }
         return (
           <SliderControl
-            label={i18n._(inspectorFieldDescriptor(key, nodeKind))}
-            max={max !== undefined ? max * RAD_TO_DEG : undefined}
-            min={min !== undefined ? min * RAD_TO_DEG : undefined}
+            label={label}
+            max={max !== undefined ? max * toDisplay : undefined}
+            min={min !== undefined ? min * toDisplay : undefined}
             mixed={mixed}
             onCancel={onCancel}
-            onChange={(deg) => onChange({ [key]: clampStored(deg * DEG_TO_RAD) } as Partial<AnyNode>)}
+            onChange={(display) => onChange({ [key]: clampStored(display * toStored) } as Partial<AnyNode>)}
             onCommit={
               onCommit
-                ? (deg) => onCommit({ [key]: clampStored(deg * DEG_TO_RAD) } as Partial<AnyNode>)
+                ? (display) => onCommit({ [key]: clampStored(display * toStored) } as Partial<AnyNode>)
                 : undefined
             }
             precision={precision}
             restoreOnCommit={!onCommit}
-            step={degStep}
-            unit="°"
-            value={num * RAD_TO_DEG}
+            step={displayStep}
+            unit={inches ? 'in' : '°'}
+            value={num * toDisplay}
           />
         )
       }
       const step = field.step ?? 0.01
-      const precision = precisionForStep(step)
+      const precision = field.precision ?? precisionForStep(step)
       return (
         <SliderControl
-          label={i18n._(inspectorFieldDescriptor(key, nodeKind))}
+          label={label}
           max={max}
           min={min}
           mixed={mixed}
@@ -131,7 +154,7 @@ export function ParametricFieldControl({
       return (
         <ToggleControl
           checked={checked}
-          label={i18n._(inspectorFieldDescriptor(key, nodeKind))}
+          label={label}
           mixed={mixed}
           onChange={(next) => {
             const patch = { [key]: next } as Partial<AnyNode>
@@ -149,20 +172,32 @@ export function ParametricFieldControl({
         onChange(patch)
         onCommit?.(patch)
       }
+      const optionLabel = (option: string) =>
+        inspectorText(field.optionLabels?.[option] ?? option, i18n, inspectorOptionDescriptor)
       if (field.display === 'segmented') {
-        return (
+        const control = (
           <SegmentedControl
             mixed={mixed}
             onChange={apply}
-            options={field.options.map((opt) => ({ label: i18n._(inspectorOptionDescriptor(opt)), value: opt }))}
+            options={field.options.map((opt) => ({ label: optionLabel(opt), value: opt }))}
             value={str}
           />
+        )
+        // A row its definition names shows the name; otherwise its options speak for it.
+        return field.label === undefined ? (
+          control
+        ) : (
+          <div aria-label={label} className="flex flex-col gap-1" role="group">
+            <div className="px-1 font-medium text-[10px] text-muted-foreground/80">{label}</div>
+            {control}
+          </div>
         )
       }
       return (
         <div className="flex items-center justify-between px-3 py-2">
-          <span className="text-foreground/80 text-xs">{i18n._(inspectorFieldDescriptor(key, nodeKind))}</span>
+          <span className="text-foreground/80 text-xs">{label}</span>
           <select
+            aria-label={label}
             className="rounded-md border border-border/50 bg-black/4 dark:bg-[#2C2C2E] px-2 py-1 text-foreground text-xs focus:outline-none focus:ring-1 focus:ring-foreground/30"
             onChange={(e) => apply(e.target.value)}
             value={mixed ? '' : str}
@@ -174,7 +209,7 @@ export function ParametricFieldControl({
             )}
             {field.options.map((opt) => (
               <option key={opt} value={opt}>
-                {i18n._(inspectorOptionDescriptor(opt))}
+                {optionLabel(opt)}
               </option>
             ))}
           </select>
@@ -183,7 +218,6 @@ export function ParametricFieldControl({
     }
 
     case 'text': {
-      const label = i18n._(inspectorFieldDescriptor(key, nodeKind))
       const text = mixed
         ? i18n._({ id: 'editor.panels.mixed', message: 'Mixed' })
         : typeof value === 'string'
@@ -210,39 +244,25 @@ export function ParametricFieldControl({
       )
     }
 
-    case 'color': {
-      const str = typeof value === 'string' ? value : '#888888'
-      const apply = (next: string) => {
-        const patch = { [key]: next } as Partial<AnyNode>
-        onChange(patch)
-        onCommit?.(patch)
-      }
+    case 'color':
       return (
-        <div className="flex items-center justify-between px-3 py-2">
-          <span className="text-foreground/80 text-xs">{i18n._(inspectorFieldDescriptor(key, nodeKind))}</span>
-          <div className="flex items-center gap-2">
-            <input
-              className="h-6 w-8 cursor-pointer rounded border border-border/50 bg-transparent"
-              onChange={(e) => apply(e.target.value)}
-              type="color"
-              value={str}
-            />
-            <input
-              className="w-20 rounded-md border border-border/50 bg-black/4 dark:bg-[#2C2C2E] px-2 py-1 text-foreground text-xs focus:outline-none focus:ring-1 focus:ring-foreground/30"
-              onChange={(e) => apply(e.target.value)}
-              type="text"
-              value={mixed ? i18n._({ id: 'editor.panels.mixed', message: 'Mixed' }) : str}
-            />
-          </div>
-        </div>
+        <ColorFieldInput
+          label={label}
+          mixed={mixed}
+          onCancel={onCancel}
+          onChange={(next) => onChange({ [key]: next } as Partial<AnyNode>)}
+          onCommit={onCommit && ((next) => onCommit({ [key]: next } as Partial<AnyNode>))}
+          value={typeof value === 'string' ? value : '#888888'}
+        />
       )
-    }
 
     case 'vec3': {
       const v =
         Array.isArray(value) && value.length >= 3
           ? (value as [number, number, number])
           : ([0, 0, 0] as [number, number, number])
+      const turns = isRadianUnit(field.unit)
+      const shown = turns ? RAD_TO_DEG : 1
       const axes: Array<{ label: string; index: 0 | 1 | 2 }> = [
         { label: 'X', index: 0 },
         { label: 'Y', index: 1 },
@@ -254,7 +274,7 @@ export function ParametricFieldControl({
             const axisValue = v[index] ?? 0
             const apply = (next: number): Partial<AnyNode> => {
               const updated = [...v] as [number, number, number]
-              updated[index] = next
+              updated[index] = turns ? next * DEG_TO_RAD : next
               return { [key]: updated } as Partial<AnyNode>
             }
             return (
@@ -265,17 +285,20 @@ export function ParametricFieldControl({
                 onCancel={onCancel}
                 onChange={(next) => onChange(apply(next))}
                 onCommit={onCommit ? (next) => onCommit(apply(next)) : undefined}
-                precision={2}
+                precision={turns ? 1 : 2}
                 restoreOnCommit={!onCommit}
-                step={0.05}
-                unit="m"
-                value={axisValue}
+                step={turns ? 1 : 0.05}
+                unit={turns ? '°' : 'm'}
+                value={axisValue * shown}
               />
             )
           })}
         </>
       )
     }
+
+    case 'list':
+      return <ParametricListField field={field} />
 
     case 'preset': {
       const activeId = typeof value === 'string' ? value : null
@@ -297,6 +320,31 @@ export function ParametricFieldControl({
   }
 }
 
+/** The picture of a preset; a box where there is none, or where it does not load. */
+function PresetPicture({ src }: { src: string | undefined }) {
+  const [failed, setFailed] = useState<string>()
+  return (
+    <span
+      aria-hidden="true"
+      className="flex h-16 w-full items-center justify-center"
+      data-preset-picture={src && src !== failed ? 'image' : 'fallback'}
+    >
+      {src && src !== failed ? (
+        <img
+          alt=""
+          className="h-full w-full object-contain"
+          draggable={false}
+          loading="lazy"
+          onError={() => setFailed(src)}
+          src={src}
+        />
+      ) : (
+        <Box className="h-7 w-7 opacity-50" />
+      )}
+    </span>
+  )
+}
+
 function PresetFieldControl({
   activeId,
   field,
@@ -312,13 +360,15 @@ function PresetFieldControl({
   const buttonRefs = useRef<Array<HTMLButtonElement | null>>([])
   const presets = field.presets
   const key = String(field.key)
-  const groupLabel = i18n._(inspectorFieldDescriptor(key))
+  const groupLabel = inspectorFieldLabel(field, i18n)
+  const pictured = presets.some((preset) => preset.image !== undefined)
   const hasRichContent =
     presets.some((preset) => preset.thumbnail !== undefined || preset.detail !== undefined)
   const activeIndex = mixed || activeId === null ? -1 : presets.findIndex((p) => p.id === activeId)
   const focusableIndex = activeIndex >= 0 ? activeIndex : 0
 
   const activate = (preset: ParamPresetOption<AnyNode>) => {
+    if (preset.unavailable !== undefined) return
     if (!mixed && activeId === preset.id) return
     onSelect(preset.patch)
   }
@@ -336,7 +386,7 @@ function PresetFieldControl({
         aria-label={groupLabel}
         className={cn(
           'grid gap-1.5 px-1 pt-1',
-          presets.length === 3 && !hasRichContent ? 'grid-cols-3' : 'grid-cols-2',
+          pictured || (presets.length === 3 && !hasRichContent) ? 'grid-cols-3' : 'grid-cols-2',
         )}
         role="radiogroup"
       >
@@ -354,17 +404,23 @@ function PresetFieldControl({
                 : preset.detail
                   ? i18n._(preset.detail)
                   : null
-          const thumbnail = preset.thumbnail?.(isSelected)
+          const thumbnail = pictured ? undefined : preset.thumbnail?.(isSelected)
 
           return (
             <button
               aria-checked={isSelected}
+              aria-disabled={preset.unavailable !== undefined || undefined}
               className={cn(
                 'flex flex-col items-start gap-0.5 rounded-full border px-2.5 py-2 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground/40',
-                hasRichContent ? 'min-h-14' : 'min-h-10 justify-center',
+                pictured
+                  ? 'items-center rounded-xl px-1.5 py-1.5 text-center'
+                  : hasRichContent
+                    ? 'min-h-14'
+                    : 'min-h-10 justify-center',
                 isSelected
                   ? 'border-orange-400/60 bg-orange-400/10 text-foreground'
                   : 'border-border/50 bg-black/4 text-muted-foreground hover:bg-black/8 hover:text-foreground dark:bg-[#2C2C2E] dark:hover:bg-[#3e3e3e]',
+                preset.unavailable !== undefined && 'cursor-not-allowed opacity-40',
               )}
               data-preset-id={preset.id}
               key={preset.id}
@@ -402,15 +458,24 @@ function PresetFieldControl({
               }}
               role="radio"
               tabIndex={index === focusableIndex ? 0 : -1}
+              title={
+                preset.unavailable === undefined ? undefined : inspectorText(preset.unavailable, i18n)
+              }
               type="button"
             >
-              <span className="flex items-center gap-1.5 font-medium">
+              {pictured && <PresetPicture src={preset.image} />}
+              <span
+                className={cn(
+                  'flex min-w-0 max-w-full items-center gap-1.5 font-medium',
+                  pictured && 'w-full justify-center',
+                )}
+              >
                 {thumbnail !== undefined && thumbnail !== null && (
                   <span aria-hidden="true" className="shrink-0">
                     {thumbnail}
                   </span>
                 )}
-                <span className="min-w-0 break-words">{label}</span>
+                <span className="min-w-0 [overflow-wrap:anywhere]">{label}</span>
               </span>
               {detailText && (
                 <span
@@ -449,26 +514,125 @@ function TextFieldInput({
   onSubmit: (next: string) => void
   value: string
 }) {
-  const [draft, setDraft] = useState(value)
-  useEffect(() => setDraft(value), [value])
-  const submit = () => {
-    if (draft !== value) onSubmit(draft)
-  }
   return (
     <div className="flex items-center justify-between gap-2 px-3 py-2">
       <span className="text-foreground/80 text-xs">{label}</span>
-      <input
-        aria-label={label}
-        className="w-36 rounded-md border border-border/50 bg-black/4 dark:bg-[#2C2C2E] px-2 py-1 text-foreground text-xs focus:outline-none focus:ring-1 focus:ring-foreground/30"
-        onBlur={submit}
-        onChange={(e) => setDraft(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') e.currentTarget.blur()
-          if (e.key === 'Escape') setDraft(value)
-        }}
-        type="text"
-        value={draft}
-      />
+      <DraftInput className="w-36" label={label} onSubmit={onSubmit} value={value} />
+    </div>
+  )
+}
+
+function DraftInput({
+  className,
+  label,
+  onSubmit,
+  value,
+}: {
+  className: string
+  label?: string
+  onSubmit: (next: string) => void
+  value: string
+}) {
+  const [draft, setDraft] = useState(value)
+  useEffect(() => setDraft(value), [value])
+  const submit = () => {
+    if (draft === value) return
+    onSubmit(draft)
+    // An accepted edit comes back as `value`, as its owner writes it; a refused one shows it again.
+    setDraft(value)
+  }
+  return (
+    <input
+      aria-label={label}
+      className={cn(
+        'rounded-md border border-border/50 bg-black/4 dark:bg-[#2C2C2E] px-2 py-1 text-foreground text-xs focus:outline-none focus:ring-1 focus:ring-foreground/30',
+        className,
+      )}
+      onBlur={submit}
+      onChange={(e) => setDraft(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur()
+        if (e.key === 'Escape') setDraft(value)
+      }}
+      type="text"
+      value={draft}
+    />
+  )
+}
+
+const HEX_COLOR = /^#[0-9a-f]{6}$/i
+
+// The swatch previews while its picker is open and commits once as it closes (the browser's own
+// `change`) or the swatch is left; Escape takes the preview back, and so does the row going away. A
+// typed colour commits on Enter or blur. Without a preview route (`onCommit`), each pick is the edit.
+function ColorFieldInput({
+  label,
+  mixed,
+  onCancel,
+  onChange,
+  onCommit,
+  value,
+}: {
+  label: string
+  mixed: boolean
+  onCancel?: () => void
+  onChange: (next: string) => void
+  onCommit?: (next: string) => void
+  value: string
+}) {
+  const i18n = usePascalI18n()
+  const swatch = useRef<HTMLInputElement>(null)
+  const [picked, setPicked] = useState<string | null>(null)
+  const shown = picked ?? value
+  // Read when an event arrives: a pick and the picker closing can share one render.
+  const latest = useRef<string | null>(null)
+  const pick = (next: string | null) => {
+    latest.current = next
+    setPicked(next)
+  }
+  const settle = () => {
+    const next = latest.current
+    pick(null)
+    if (next !== null) onCommit?.(next)
+  }
+  const settleRef = useRef(settle)
+  settleRef.current = settle
+  useEffect(() => {
+    const input = swatch.current
+    const close = () => settleRef.current()
+    input?.addEventListener('change', close)
+    return () => input?.removeEventListener('change', close)
+  }, [])
+  return (
+    <div className="flex items-center justify-between px-3 py-2">
+      <span className="text-foreground/80 text-xs">{label}</span>
+      <div className="flex items-center gap-2">
+        <input
+          aria-label={label}
+          className="h-6 w-8 cursor-pointer rounded border border-border/50 bg-transparent"
+          onBlur={settle}
+          onChange={(e) => {
+            if (onCommit) pick(e.target.value)
+            onChange(e.target.value)
+          }}
+          onKeyDown={(e) => {
+            if (e.key !== 'Escape' || latest.current === null) return
+            e.stopPropagation()
+            pick(null)
+            onCancel?.()
+          }}
+          ref={swatch}
+          type="color"
+          value={shown}
+        />
+        <DraftInput
+          className="w-20"
+          onSubmit={(next) => {
+            if (HEX_COLOR.test(next)) (onCommit ?? onChange)(next)
+          }}
+          value={mixed ? i18n._({ id: 'editor.panels.mixed', message: 'Mixed' }) : shown}
+        />
+      </div>
     </div>
   )
 }

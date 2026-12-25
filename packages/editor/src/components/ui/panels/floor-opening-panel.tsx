@@ -107,8 +107,8 @@ export function FloorOpeningPanel({ openingId }: { openingId: string }) {
                   values: { area: formatAreaLabel(area([{ outer: opening.polygon, holes: [] }]), unit, 2) },
                 })
               : i18n._({
-                  id: 'editor.panels.floorOpeningPanel.areaOwned',
-                  message: '{area} · Shape follows its owner.',
+                  id: 'editor.panels.floorOpeningPanel.areaElevatorResize',
+                  message: '{area} · Drag its sides or corners to resize it; it moves with the elevator.',
                   values: { area: formatAreaLabel(area([{ outer: opening.polygon, holes: [] }]), unit, 2) },
                 })
             : i18n._({

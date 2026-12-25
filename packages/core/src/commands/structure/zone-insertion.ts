@@ -1,5 +1,6 @@
 import type { BoundaryNode } from '../../lib/room-topology-index'
 import type { AnyNode, AnyNodeId, WallNode } from '../../schema'
+import { isNativeWall } from '../../schema/element-base-kinds'
 import { getWallArcData, getWallCurveLength } from '../../systems/wall/wall-curve'
 import { planWallInsertion } from '../../systems/wall/wall-topology'
 import { boundaries, type StructureConflict, type StructureMintId } from './shared'
@@ -36,18 +37,18 @@ export function insertDroppedBoundaries(
       (piece) =>
         [boundaryStation(source, piece.start), boundaryStation(source, piece.end)] as const,
     )
-    if (source.type === 'wall') {
+    if (isNativeWall(source)) {
       const conflict = clearOpeningCuts(nodes, source, ranges.flat(), force)
       if (conflict) return conflict
     }
     const targets = ordered.map((piece, i): BoundaryNode => {
-      const id = i === 0 ? source.id : source.type === 'wall' ? piece.id : mintId('separator')
+      const id = i === 0 ? source.id : isNativeWall(source) ? piece.id : mintId('separator')
       const [lo, hi] = ranges[i]!
-      return source.type === 'wall'
+      return isNativeWall(source)
         ? wallSlice(source, piece.start, piece.end, id, [lo, hi])
         : { ...source, id: id as typeof source.id, start: piece.start, end: piece.end }
     })
-    const children = source.type === 'wall' ? wallAttachments(nodes, source) : []
+    const children = isNativeWall(source) ? wallAttachments(nodes, source) : []
     for (const child of children) {
       const position =
         'position' in child && Array.isArray(child.position) ? child.position : undefined
@@ -62,6 +63,15 @@ export function insertDroppedBoundaries(
         ...child,
         parentId: host.id,
         ...('wallId' in child ? { wallId: host.id } : {}),
+        ...('surfaceBinding' in child && child.surfaceBinding
+          ? {
+              surfaceBinding: {
+                ...child.surfaceBinding,
+                target: host.id,
+                u: child.surfaceBinding.u - ranges[index]![0] * length,
+              },
+            }
+          : {}),
         ...(position
           ? { position: [position[0] - ranges[index]![0] * length, position[1], position[2]] }
           : {}),
@@ -70,7 +80,7 @@ export function insertDroppedBoundaries(
           : {}),
       } as AnyNode
     }
-    if (source.type === 'wall') remapWallReferences(nodes, source, targets as WallNode[])
+    if (isNativeWall(source)) remapWallReferences(nodes, source, targets as WallNode[])
     else
       for (const zone of Object.values(nodes))
         if (zone.type === 'zone' && zone.boundarySeparatorIds.includes(source.id))
@@ -94,7 +104,7 @@ export function insertDroppedBoundaries(
   }
   const bounds = (wall: BoundaryNode) => {
     const points = [wall.start, wall.end]
-    const arc = wall.type === 'wall' ? getWallArcData(wall) : null
+    const arc = isNativeWall(wall) ? getWallArcData(wall) : null
     if (arc)
       for (const angle of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
         const point: [number, number] = [
@@ -112,7 +122,7 @@ export function insertDroppedBoundaries(
     ] as const
   }
   const curves = boundaries(nodes, levelId)
-    .filter((node) => moving.has(node.id) && node.type === 'wall' && node.curveOffset)
+    .filter((node) => moving.has(node.id) && isNativeWall(node) && node.curveOffset)
     .map(bounds)
   const queue: string[] = boundaries(nodes, levelId)
     .filter((node) => {
@@ -131,8 +141,8 @@ export function insertDroppedBoundaries(
     const source = nodes[queue.shift()!]
     if (
       !source ||
-      (source.type !== 'wall' && source.type !== 'separator') ||
-      (source.type === 'wall' && source.curveOffset)
+      (!isNativeWall(source) && source.type !== 'separator') ||
+      (isNativeWall(source) && source.curveOffset)
     )
       continue
     const others = boundaries(nodes, levelId).filter(
@@ -141,7 +151,7 @@ export function insertDroppedBoundaries(
     // Opening clearance is checked before geometry planning. Virtual boundaries use
     // the same crossing planner; their split pieces are restored as separators.
     const geometry = Object.fromEntries(
-      others.map((node) => [node.id, { ...node, type: 'wall', children: [] }]),
+      others.map((node) => [node.id, { ...node, type: 'wall', children: [], links: [] }]),
     ) as Record<string, AnyNode>
     const inserted = planWallInsertion(geometry, {
       levelId: source.parentId! as AnyNodeId,
@@ -205,8 +215,8 @@ export function insertDroppedBoundaries(
         !a ||
         !b ||
         (!moving.has(a.id) && !moving.has(b.id)) ||
-        (a.type === 'wall' && a.curveOffset) ||
-        (b.type === 'wall' && b.curveOffset)
+        (isNativeWall(a) && a.curveOffset) ||
+        (isNativeWall(b) && b.curveOffset)
       )
         continue
       if (
@@ -216,11 +226,11 @@ export function insertDroppedBoundaries(
         )
       )
         continue
-      if (a.type === 'wall' && b.type === 'wall') {
+      if (isNativeWall(a) && isNativeWall(b)) {
         if (stationary.has(b.id) && !stationary.has(a.id)) [a, b] = [b, a]
         splitCollinearWalls(nodes, b as WallNode, a as WallNode, mintId)
       } else {
-        if (b.type === 'wall' || (a.type === 'separator' && stationary.has(b.id))) [a, b] = [b, a]
+        if (isNativeWall(b) || (a.type === 'separator' && stationary.has(b.id))) [a, b] = [b, a]
         for (const zone of Object.values(nodes))
           if (zone.type === 'zone' && zone.boundarySeparatorIds.includes(b.id))
             nodes[zone.id] = {
@@ -228,10 +238,9 @@ export function insertDroppedBoundaries(
               boundarySeparatorIds: zone.boundarySeparatorIds.flatMap((id) =>
                 id === b!.id ? (a!.type === 'separator' ? [a!.id] : []) : [id],
               ),
-              boundaryWallIds:
-                a.type === 'wall'
-                  ? [...new Set([...zone.boundaryWallIds, a.id])]
-                  : zone.boundaryWallIds,
+              boundaryWallIds: isNativeWall(a)
+                ? [...new Set([...zone.boundaryWallIds, a.id])]
+                : zone.boundaryWallIds,
             }
         delete nodes[b.id]
       }

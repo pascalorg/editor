@@ -27,6 +27,7 @@ export const roomFields: Record<string, { relevant: string[]; cosmetic: string[]
       'finishScripts',
       'start',
       'end',
+      'links',
       'frontSide',
       'backSide',
     ],

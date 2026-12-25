@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
   findOpenWallEnds,
+  isNativeWall,
   LevelNode,
   type OpenWallEnd,
   planJoinOpenWallEnd,
@@ -255,7 +256,7 @@ test.each([
     }
     for (const id of result.plan.changes.delete) delete joined[id]
     for (const { node: wall } of result.plan.changes.create) {
-      if (wall.type === 'wall') joined[wall.id] = wall
+      if (isNativeWall(wall)) joined[wall.id] = wall
     }
     expect(findOpenWallEnds(joined, 'level_pair').filter((end) => end.candidate)).toEqual([])
   }

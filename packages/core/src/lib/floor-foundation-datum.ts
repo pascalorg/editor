@@ -1,7 +1,8 @@
 import { roofFaceShapes } from '../registry/roofs'
-import { queryNodes } from '../runtime/node-queries'
-import { nodeRecordVersion } from '../runtime/record-edits'
+import { queryNodes, queryWalls } from '../runtime/node-queries'
+import { hasImmutableNodeBase, nodeRecordVersion } from '../runtime/record-edits'
 import type { AnyNode, SlabNode } from '../schema'
+import { isNativeRoof, isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
 import { DEFAULT_SLAB_ELEVATION, MIN_SLAB_THICKNESS } from '../schema/nodes/slab'
 import { wallOverlapsSlabFootprint } from '../systems/slab/slab-support'
 import { getWallArcData } from '../systems/wall/wall-curve'
@@ -43,9 +44,7 @@ export function supportDerivedFloorHeight(
       ...queryNodes(nodes, {
         type: ['wall', 'separator', 'zone', 'slab'],
         parentId: plate.parentId,
-      }).filter(
-        (node) => node.type !== 'slab' || (!node.autoFromWalls && node.boundary !== 'auto'),
-      ),
+      }).filter((node) => !isNativeSlab(node) || (!node.autoFromWalls && node.boundary !== 'auto')),
     ]
     if (
       hit?.sources &&
@@ -80,9 +79,8 @@ export function floorFootprintSupportClass(
   const owner = buildingId(level.id, level.parentId)
   const required = Math.max(1.5, area([{ outer: plate.polygon, holes: plate.holes ?? [] }]) * 0.5)
   const overlaps: ReturnType<typeof intersection> = []
-  for (const candidate of queryNodes(nodes, { type: 'slab' })) {
-    if (candidate.type !== 'slab' || candidate.plateRole !== 'base' || candidate.id === plate.id)
-      continue
+  for (const candidate of queryNodes(nodes, { type: 'slab' }).filter(isNativeSlab)) {
+    if (candidate.plateRole !== 'base' || candidate.id === plate.id) continue
     const lower = nodes[candidate.parentId!]
     if (
       lower?.type === 'level' &&
@@ -178,14 +176,15 @@ export function resolvedFootprintPlane(
   node: AnyNode,
   storedHeight: number,
 ): number {
-  const lifts = queryNodes(nodes, { type: 'slab', parentId: node.parentId }).flatMap((plate) =>
-    plate.type === 'slab' &&
-    plate.plateRole === 'base' &&
-    plate.parentId === node.parentId &&
-    footprintSupportsNode(plate, node, nodes)
-      ? [footprintLift(nodes, plate)]
-      : [],
-  )
+  const lifts = queryNodes(nodes, { type: 'slab', parentId: node.parentId })
+    .filter(isNativeSlab)
+    .flatMap((plate) =>
+      plate.plateRole === 'base' &&
+      plate.parentId === node.parentId &&
+      footprintSupportsNode(plate, node, nodes)
+        ? [footprintLift(nodes, plate)]
+        : [],
+    )
   return storedHeight + (lifts.length ? Math.max(...lifts) : 0)
 }
 
@@ -196,10 +195,22 @@ export function footprintSupportsNode(
   node: AnyNode,
   nodes: Readonly<Record<string, AnyNode>>,
 ): boolean {
-  let byBase = overlaps.get(nodes)
+  // What stands on it is read from the scene only for a roof and for a ceiling of its own storey:
+  // anything else is worked out once for as long as both nodes stand.
+  const scene =
+    Object.isFrozen(base) &&
+    Object.isFrozen(node) &&
+    hasImmutableNodeBase(nodes) &&
+    (isNativeWall(node) ||
+      isNativeSlab(node) ||
+      node.type === 'zone' ||
+      (node.type === 'ceiling' && node.parentId !== base.parentId))
+      ? overlaps
+      : nodes
+  let byBase = overlaps.get(scene)
   if (!byBase) {
     byBase = new WeakMap()
-    overlaps.set(nodes, byBase)
+    overlaps.set(scene, byBase)
   }
   let byNode = byBase.get(base)
   if (!byNode) {
@@ -230,10 +241,8 @@ function ceilingSupportInterior(
   let bands = levels.get(base.parentId!)
   if (!bands) {
     bands = union(
-      queryNodes(nodes, { type: 'wall', parentId: base.parentId }).flatMap((wall) =>
-        wall.type === 'wall' && wall.parentId === base.parentId
-          ? [wallOpeningBand(wall, 0, 1)]
-          : [],
+      queryWalls(nodes, base.parentId).flatMap((wall) =>
+        wall.parentId === base.parentId ? [wallOpeningBand(wall, 0, 1)] : [],
       ),
     )
     levels.set(base.parentId!, bands)
@@ -282,7 +291,7 @@ function computeFootprintSupport(
   node: AnyNode,
   nodes: Readonly<Record<string, AnyNode>>,
 ): boolean {
-  if (node.type === 'wall') {
+  if (isNativeWall(node)) {
     const bounds = polygonBounds(base.polygon)
     const margin = node.thickness ?? 0.15
     const arc = getWallArcData(node)
@@ -303,9 +312,9 @@ function computeFootprintSupport(
   }
   if (node.type === 'ceiling' && node.parentId === base.parentId)
     return polygonsOverlap(base, node.polygon) && ceilingSupportInterior(base, node, nodes)
-  if (node.type === 'slab' || node.type === 'zone' || node.type === 'ceiling')
+  if (isNativeSlab(node) || node.type === 'zone' || node.type === 'ceiling')
     return polygonsOverlap(base, node.polygon)
-  if (node.type === 'roof') {
+  if (isNativeRoof(node)) {
     const segments = node.children
       .map((id) => nodes[id])
       .filter((segment) => segment?.type === 'roof-segment')

@@ -1,6 +1,8 @@
 import { boundsLevel, levelBoundaries, verticalLevelIndexes } from '../intent/graph'
+import { queryNodes } from '../runtime/node-queries'
 import { untracked } from '../runtime/reader'
 import type { SeparatorNode, WallNode } from '../schema'
+import { isNativeWall } from '../schema/element-base-kinds'
 import { getCachedLevelMiters } from '../systems/wall/level-miter-cache'
 import { getClampedWallCurveOffset, isCurvedWall } from '../systems/wall/wall-curve'
 import { getWallPlanFootprint, type WallMiterData } from '../systems/wall/wall-footprint'
@@ -81,7 +83,6 @@ export type IndexedTopologyDelta<TRoom extends IndexedRoom> = {
   previousWalls: WallNode[]
   currentWalls: WallNode[]
   examinedWallIds: string[]
-  directWallIds?: string[]
 }
 
 type RoomTopologyIndexOptions<TRoom extends IndexedRoom> = {
@@ -294,7 +295,7 @@ function sameIndexedWall(left: BoundaryNode | undefined, right: BoundaryNode | u
     left.end[1] === right.end[1] &&
     getClampedWallCurveOffset(left) === getClampedWallCurveOffset(right) &&
     (left.type === 'separator' ||
-      (right.type === 'wall' &&
+      (isNativeWall(right) &&
         left.thickness === right.thickness &&
         left.justification === right.justification))
   )
@@ -314,7 +315,7 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
   rebuild(nodes: SceneNodes) {
     this.levels.clear()
     const wallsByLevel = new Map<string, BoundaryNode[]>()
-    for (const node of Object.values(nodes)) {
+    for (const node of queryNodes(nodes, { type: ['wall', 'separator'] })) {
       if (!(this.isBoundary(node) && node.parentId)) continue
       const walls = wallsByLevel.get(node.parentId) ?? []
       walls.push(node)
@@ -345,6 +346,10 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
     const level = this.createLevel(this.wallsForLevel(nodes, levelId))
     this.levels.set(levelId, level)
     return level
+  }
+
+  removeLevel(levelId: string) {
+    this.levels.delete(levelId)
   }
 
   getLevelRooms(levelId: string): TRoom[] | undefined {
@@ -771,7 +776,7 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
         for (const pt of [omitted.start, omitted.end] as const) {
           const pk = pointKey(pt)
           if (pk === wallStartKey || pk === wallEndKey) {
-            if (wall.type === 'separator' && omitted.type === 'wall') return null
+            if (wall.type === 'separator' && isNativeWall(omitted)) return null
             continue
           }
           if (
@@ -934,13 +939,12 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
       previousWalls: beforeNodes ? this.wallsFromNodes(beforeNodes, levelId, subWallIds) : [],
       currentWalls: currentNodes ? this.wallsFromNodes(currentNodes, levelId, subWallIds) : [],
       examinedWallIds: [...subWallIds].sort(),
-      directWallIds: [...directWallIds].sort(),
     }
   }
 
   private isBoundary(node: any): node is BoundaryNode {
     return (
-      (node?.type === 'wall' && node.metadata?.roomBoundary !== false) ||
+      (isNativeWall(node) && node.metadata?.roomBoundary !== false) ||
       (this.options.includeSeparators !== false && node?.type === 'separator')
     )
   }
@@ -949,7 +953,7 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
     const level = this.levels.get(levelId)
     if (!level) return
     if (level.topology) return level.topology
-    const walls = [...level.walls.values()].filter((node): node is WallNode => node.type === 'wall')
+    const walls = [...level.walls.values()].filter((node): node is WallNode => isNativeWall(node))
     const miters = getCachedLevelMiters(levelId, walls)
     const context: LevelFootprintContext = {
       revision: level.revision,
@@ -1046,7 +1050,7 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
   private wallsFromNodes(nodes: SceneNodes, levelId: string, ids: ReadonlySet<string>) {
     return [...ids].flatMap((wallId) => {
       const node = nodes[wallId]
-      return node?.type === 'wall' && boundsLevel(nodes, node, levelId) ? [node as WallNode] : []
+      return isNativeWall(node) && boundsLevel(nodes, node, levelId) ? [node as WallNode] : []
     })
   }
 

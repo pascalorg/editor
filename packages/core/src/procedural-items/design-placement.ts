@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
 import type { WallNode } from '../schema/nodes/wall'
 import { DESIGN_WRITE_VERSION, type DesignDiagnostic, validateDesign } from './design'
 import { ProceduralItemNode } from './node'
@@ -117,7 +118,7 @@ export function planDesignPlacement(
     'wall-side': 'a straight wall',
     floor: 'a level, slab, zone or design surface',
   }[mounting]
-  if (mounting === 'floor' && (host.type === 'slab' || host.type === 'zone')) {
+  if (mounting === 'floor' && (isNativeSlab(host) || host.type === 'zone')) {
     const level = host.parentId ? nodes[host.parentId] : undefined
     if (level?.type !== 'level')
       throw new DesignPlacementError('wrong_host', `${hostId} is not on a level`)
@@ -200,8 +201,7 @@ export function planDesignPlacement(
     if (hostNext) validateProceduralRelations(hostNext, next)
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
-    const hint =
-      host.type === 'wall' && !host.curveOffset ? `; ${wallRange(node, host, nodes)}` : ''
+    const hint = isNativeWall(host) && !host.curveOffset ? `; ${wallRange(node, host, nodes)}` : ''
     throw new DesignPlacementError('does_not_fit', `${detail}${hint}`)
   }
   return {

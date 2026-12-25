@@ -1,4 +1,4 @@
-import { type AnyNodeId, getWallLocalFaceZ, useScene } from '@pascal-app/core'
+import { type AnyNodeId, getWallLocalFaceZ, isNativeWall, useScene } from '@pascal-app/core'
 
 /**
  * R on a wall-mounted item: mount it on its host's other face. On a wall the
@@ -24,7 +24,7 @@ export function flipWallItem(nodeId: AnyNodeId) {
   let depth = -item.position[2]
   if (item.wallId) {
     const wall = scene.nodes[item.wallId as AnyNodeId]
-    if (wall?.type !== 'wall') return
+    if (!isNativeWall(wall)) return
     // `wall` items centre in the wall body; `wall-side` items sit on the face.
     depth =
       item.asset.attachTo === 'wall-side'

@@ -7,17 +7,18 @@ import { buildTurbineVentFloorplan } from './floorplan'
 import { TurbineVentNode } from './schema'
 
 export const turbineVentRenderDefinition: NodeRenderDefinition<typeof TurbineVentNode> & {
-  kind: 'turbine-vent'
+  kind: 'roof-vent'
 } = {
-  kind: 'turbine-vent',
+  kind: 'roof-vent',
   extensions: { 'pascal:viewer': { family: 'roof-services' } },
-  schemaVersion: FAMILY_VERSIONS['turbine-vent'],
+  elementBase: true,
+  schemaVersion: FAMILY_VERSIONS['roof-vent'],
   schema: TurbineVentNode,
   frame: slopeSeatedFrame,
   category: 'structure',
   surfaceRole: 'roof',
   defaults: () => {
-    const stub = TurbineVentNodeSchema.parse({ id: 'tvent_default' as never, type: 'turbine-vent' })
+    const stub = TurbineVentNodeSchema.parse({ id: 'tvent_default' as never, type: 'roof-vent' })
     const { id: _id, type: _type, ...rest } = stub
     return rest
   },

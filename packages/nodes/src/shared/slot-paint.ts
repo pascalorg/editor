@@ -24,6 +24,7 @@ import {
   setSurfaceRaycastLayers,
   useViewer,
 } from '@pascal-app/viewer'
+import type { CompilerStandIn } from '@pascal-app/viewer/engine'
 import { type Material, type Mesh, type Object3D, Raycaster } from 'three'
 import { swapPreviewMaterial } from './swap-preview-material'
 
@@ -190,7 +191,7 @@ function commitSlotPaint(
 ): void {
   const nodeId = node.id as AnyNodeId
   const state = useScene.getState()
-  const currentNode = (state.nodes[nodeId] as SlotsNode | undefined) ?? node
+  const currentNode = (useScene.document.get(nodeId) as SlotsNode | undefined) ?? node
   const resolution = resolveSlotPaintMaterialRef(state.materials, material, materialPreset)
   if (!resolution) return
   const { ref, newSceneMaterial } = resolution
@@ -292,6 +293,12 @@ export function previewSlotByUserData(args: PaintPreviewArgs): (() => void) | nu
   const preview = buildSlotPreviewMaterial(material, materialPreset)
   if (!preview) return () => {}
 
+  if (root.userData.compilerStandIn) {
+    const frame = root as CompilerStandIn
+    return frame.compiler.previewMaterials(frame.nodeId, (part) =>
+      (part.metadata?.slotId ?? part.materialSlot) === role ? preview : null,
+    )
+  }
   const generation = materialCacheGeneration
   const restores: Array<() => void> = []
   ;(root as Object3D).traverse((object) => {
@@ -393,10 +400,10 @@ export function createSlotPaintCapability(config: SlotPaintConfig): PaintCapabil
           ? config.erasedLook(args)
           : declaredSlotLook(args.node, args.role)
         : null
+      const resolved = look ? { ...args, ...look } : args
+      if (args.root.userData.compilerStandIn) return config.applyPreview(resolved)
       // Release before swapping materials, including each room/all-matching target.
-      return withSlotPaintPreview(args.node.id, () =>
-        config.applyPreview(look ? { ...args, ...look } : args),
-      )
+      return withSlotPaintPreview(args.node.id, () => config.applyPreview(resolved))
     },
     getEffectiveMaterial: ({ node, role, materials = {} }) =>
       slotPaintMaterial((node as SlotsNode).slots?.[role], materials) ??

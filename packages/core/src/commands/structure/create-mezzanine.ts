@@ -1,10 +1,11 @@
 import { GROUND_SUPPORT_ID } from '../../hooks/spatial-grid/support-host-id'
+import { isFloorPlacedIntent } from '../../lib/floor-placed-intent'
 import { newZone } from '../../lib/new-zone'
 import { containsPoint } from '../../lib/polygon-boolean'
 import { polygonInteriorPoint } from '../../lib/polygon-label'
 import type { SlabNode } from '../../schema'
+import { isNativeSlab } from '../../schema/element-base-kinds'
 import { getStoredLevelHeight } from '../../services/storey'
-import { isFloorPlacedIntent } from './mezzanine-content'
 import {
   type NodeChange,
   type Point,
@@ -51,7 +52,7 @@ export function createMezzanine(
   if (invalid) return { zoneId: '', changes: [], conflicts: [invalid] }
   if (nodes[zone.id]) throw Error(`Duplicate zone id: ${zone.id}`)
   const hostPlates = Object.values(nodes).filter(
-    (node): node is SlabNode => node.type === 'slab' && !!node.zoneIds?.includes(host.id),
+    (node): node is SlabNode => isNativeSlab(node) && !!node.zoneIds?.includes(host.id),
   )
   hostPlates.sort((a, b) => b.elevation - a.elevation)
   const pins: NodeChange[] = Object.values(nodes).flatMap((node): NodeChange[] => {

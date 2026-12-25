@@ -199,9 +199,15 @@ export const elementPaint: PaintCapability = {
         look && buildSlotPreviewMaterial(look.material, look.materialPreset, previewPalette)
       if (preview) for (const key of part.instanceKeys ?? []) previews.set(key, preview)
     }
+    if (root.userData.compilerStandIn) {
+      const { compiler } = root as CompilerStandIn
+      return compiler.previewMaterials(address, (part, subId) =>
+        part.metadata?.slotId === slot ? previews.get(subId) : null,
+      )
+    }
     const restores: (() => void)[] = []
     const matches = (subId: string) => address === node.id || subId === address
-    const end = root.userData.compilerStandIn ? () => {} : beginSlotPaintPreview(node.id)
+    const end = beginSlotPaintPreview(node.id)
     let restored = false
     const restore = () => {
       if (restored) return
@@ -213,59 +219,47 @@ export const elementPaint: PaintCapability = {
       }
     }
     try {
-      if (root.userData.compilerStandIn) {
-        const { compiler } = root as CompilerStandIn
-        const keys =
-          compiler.identity.addresses.get(address) ?? compiler.identity.nodes.get(address) ?? []
-        for (const key of keys) {
-          const entry = compiler.identity.slots.get(key)!
-          if (entry.primitive.part.metadata?.slotId !== slot) continue
-          const preview = previews.get(entry.primitive.address)
-          if (preview) restores.push(swapPreviewMaterial(compiler.proxy(entry), preview))
-        }
-      } else {
-        root.traverse((object) => {
-          const mesh = object as Mesh
-          if (!mesh.isMesh || mesh.userData.slotId !== slot) return
-          if (mesh instanceof InstancedMesh) {
-            const keys = mesh.userData.instanceKeys as string[] | undefined
-            if (!keys) return
-            const selected = keys.flatMap((key, index) => {
-              const preview = matches(key) ? previews.get(key) : undefined
-              return preview ? [{ index, preview }] : []
-            })
-            if (
-              selected.length === mesh.count &&
-              selected.every((s) => s.preview === selected[0]!.preview)
-            ) {
-              restores.push(swapPreviewMaterial(mesh, selected[0]!.preview))
-              return
-            }
-            for (const { index, preview } of selected) {
-              const matrix = new Matrix4()
-              mesh.getMatrixAt(index, matrix)
-              const overlay = new Mesh(mesh.geometry, preview)
-              overlay.matrixAutoUpdate = false
-              overlay.matrix.copy(matrix)
-              overlay.castShadow = mesh.castShadow
-              overlay.receiveShadow = mesh.receiveShadow
-              overlay.layers.mask = mesh.layers.mask
-              mesh.add(overlay)
-              mesh.setMatrixAt(index, new Matrix4().makeScale(0, 0, 0))
-              mesh.instanceMatrix.needsUpdate = true
-              restores.push(() => {
-                mesh.setMatrixAt(index, matrix)
-                mesh.instanceMatrix.needsUpdate = true
-                overlay.removeFromParent()
-              })
-            }
-          } else {
-            const key = mesh.userData.subId ?? node.id
+      root.traverse((object) => {
+        const mesh = object as Mesh
+        if (!mesh.isMesh || mesh.userData.slotId !== slot) return
+        if (mesh instanceof InstancedMesh) {
+          const keys = mesh.userData.instanceKeys as string[] | undefined
+          if (!keys) return
+          const selected = keys.flatMap((key, index) => {
             const preview = matches(key) ? previews.get(key) : undefined
-            if (preview) restores.push(swapPreviewMaterial(mesh, preview))
+            return preview ? [{ index, preview }] : []
+          })
+          if (
+            selected.length === mesh.count &&
+            selected.every((s) => s.preview === selected[0]!.preview)
+          ) {
+            restores.push(swapPreviewMaterial(mesh, selected[0]!.preview))
+            return
           }
-        })
-      }
+          for (const { index, preview } of selected) {
+            const matrix = new Matrix4()
+            mesh.getMatrixAt(index, matrix)
+            const overlay = new Mesh(mesh.geometry, preview)
+            overlay.matrixAutoUpdate = false
+            overlay.matrix.copy(matrix)
+            overlay.castShadow = mesh.castShadow
+            overlay.receiveShadow = mesh.receiveShadow
+            overlay.layers.mask = mesh.layers.mask
+            mesh.add(overlay)
+            mesh.setMatrixAt(index, new Matrix4().makeScale(0, 0, 0))
+            mesh.instanceMatrix.needsUpdate = true
+            restores.push(() => {
+              mesh.setMatrixAt(index, matrix)
+              mesh.instanceMatrix.needsUpdate = true
+              overlay.removeFromParent()
+            })
+          }
+        } else {
+          const key = mesh.userData.subId ?? node.id
+          const preview = matches(key) ? previews.get(key) : undefined
+          if (preview) restores.push(swapPreviewMaterial(mesh, preview))
+        }
+      })
     } catch (error) {
       restore()
       throw error

@@ -3,6 +3,7 @@ import { doorPositionForFacing } from '../lib/door-opening'
 import { parseMaterialColor } from '../material-library'
 import type { AnyNode } from '../schema'
 import { parseNode } from '../schema/compiled-node-parsers'
+import { isNativeDoor } from '../schema/element-base-kinds'
 import { finishSurface, requireMaterialRef } from './material-refs'
 
 /**
@@ -143,8 +144,8 @@ export function honestNodePatch(
       )
   }
   if (
-    current.type === 'door' &&
-    parsed.data.type === 'door' &&
+    isNativeDoor(current) &&
+    isNativeDoor(parsed.data) &&
     ('rotation' in sent || 'side' in sent)
   ) {
     const next = parsed.data

@@ -15,8 +15,8 @@ type Vec3 = [number, number, number]
 type MovedTransform = { path?: Vec3[]; position?: Vec3 }
 
 /**
- * Connectivity follow for whole-node ghost move tools (duct / pipe /
- * lineset `MoveTool`, and the duct-fitting `MoveTool`). When you grab a
+ * Connectivity follow for the fittings' move tools; whole runs move by
+ * `run-move.ts`. When you grab a
  * committed run or fitting by its floating move button and slide it, the
  * shared port-connectivity service walks the joint graph and produces the
  * patches that keep neighbours welded:
@@ -34,8 +34,7 @@ type MovedTransform = { path?: Vec3[]; position?: Vec3 }
  * `getEffectiveNode` merges overrides so the connected geometry rebuilds at
  * pointer rate), then fold into the commit's single tracked `updateNodes`
  * batch. A transform the followers cannot follow without pulling a joint
- * apart resolves to `null`: the tool holds its last shown frame, so release
- * commits what is on screen.
+ * apart resolves to `null`: they go back to rest, and release writes nothing.
  *
  * Returns `null` when nothing is connected, so callers skip all the work.
  */
@@ -48,9 +47,13 @@ export function startRunMoveConnectivity(node: AnyNode): RunMoveConnectivity | n
 export class RunMoveConnectivity {
   private overriddenIds: AnyNodeId[] = []
 
+  // The drag writes nothing before its drop, so a new scene is someone else's edit: the joints and
+  // what follows are read again from it.
+  private seen = useScene.getState().nodes
+
   constructor(
-    private readonly node: AnyNode,
-    private readonly connectivity: PortConnectivity,
+    private node: AnyNode,
+    private connectivity: PortConnectivity,
   ) {}
 
   /** Patches that keep the connected nodes attached for a given live transform,
@@ -58,6 +61,13 @@ export class RunMoveConnectivity {
   private updatesFor(
     transform: MovedTransform,
   ): { id: AnyNodeId; data: Partial<AnyNode> }[] | null {
+    const { nodes } = useScene.getState()
+    const current = nodes[this.node.id]
+    if (current && this.seen !== nodes) {
+      this.seen = nodes
+      this.node = current
+      this.connectivity = analyzePortConnectivity(current, nodes)
+    }
     const preview = { ...(this.node as Record<string, unknown>), ...transform } as AnyNode
     return (
       resolveConnectivityUpdates(this.connectivity, preview)?.filter(
@@ -67,11 +77,14 @@ export class RunMoveConnectivity {
   }
 
   /** Live-preview the followers for the moved node's current drag transform,
-   *  returning the follower patches it shows. Null leaves the previous preview
-   *  in place: the followers cannot follow this transform. */
+   *  returning the follower patches it shows. Null, with the followers back at
+   *  rest, when they cannot follow this transform. */
   preview(transform: MovedTransform): { id: AnyNodeId; data: Partial<AnyNode> }[] | null {
     const updates = this.updatesFor(transform)
-    if (!updates) return null
+    if (!updates) {
+      this.clear()
+      return null
+    }
     const overrides = useLiveNodeOverrides.getState()
     const nextIds = updates.map((u) => u.id)
     // Drop overrides on nodes that fell out of this frame's update set (e.g. a

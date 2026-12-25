@@ -1,4 +1,5 @@
 import type { AnyNode, AnyNodeId, StairNode, StairSegmentNode } from '../../schema'
+import { isNativeSlab, isNativeStair } from '../../schema/element-base-kinds'
 import { resolveStairConstruction } from './stair-construction'
 import { resolveStairArcDimensions } from './stair-layout'
 import { resolveStairWinder, resolveStairWinderFootprint } from './stair-winder'
@@ -293,7 +294,7 @@ export function stairDeckLevelId(
   node?: AnyNode,
 ): string | undefined {
   const stair = node?.type === 'stair-segment' ? nodes[node.parentId ?? ''] : node
-  if (stair?.type !== 'stair' || !stair.deckSlabId) return undefined
+  if (!isNativeStair(stair) || !stair.deckSlabId) return undefined
   const deck = nodes[stair.deckSlabId]
-  return deck?.type === 'slab' && deck.support === 'open' ? (deck.parentId ?? undefined) : undefined
+  return isNativeSlab(deck) && deck.support === 'open' ? (deck.parentId ?? undefined) : undefined
 }

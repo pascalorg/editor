@@ -1,5 +1,5 @@
 import type { McpServer } from '@modelcontextprotocol/server'
-import { createZone, generateId } from '@pascal-app/core'
+import { createZone, generateId, isNativeSlab, isNativeWall } from '@pascal-app/core'
 import { roofLevelRefusal, unknownMaterialPresetRefusal } from '@pascal-app/core/agent-operations'
 import type { AnyNode, AnyNodeId } from '@pascal-app/core/schema'
 import { z } from 'zod'
@@ -86,11 +86,11 @@ function newRoomZoneIds(bridge: SceneOperations, levelId: string, before: Readon
 function derivedShellSurfaces(bridge: SceneOperations, levelId: string, zoneIds: string[]) {
   const children = Object.values(bridge.getNodes()).filter((node) => node.parentId === levelId)
   const plate = children
-    .filter((node) => node.type === 'slab')
+    .filter((node) => isNativeSlab(node))
     .sort((a, b) => Number(a.plateRole === 'base') - Number(b.plateRole === 'base'))
     .find(
       (node) =>
-        node.type === 'slab' &&
+        isNativeSlab(node) &&
         node.boundary === 'auto' &&
         (node.zoneIds ?? []).some((id) => zoneIds.includes(id)),
     )
@@ -154,7 +154,7 @@ export function registerConstructionTools(server: McpServer, bridge: SceneOperat
         },
       })
       const wallIds = plan.changes.flatMap((change) =>
-        change.op === 'create' && change.node.type === 'wall' ? [change.node.id] : [],
+        change.op === 'create' && isNativeWall(change.node) ? [change.node.id] : [],
       )
       bridge.runAsSingleHistoryStep(() => {
         bridge.applyPatch(
@@ -163,17 +163,16 @@ export function registerConstructionTools(server: McpServer, bridge: SceneOperat
               ? {
                   ...change,
                   parentId: change.node.parentId as AnyNodeId,
-                  node:
-                    change.node.type === 'wall'
-                      ? {
-                          ...change.node,
-                          ...(namePrefix
-                            ? { name: `${namePrefix} Wall ${wallIds.indexOf(change.node.id) + 1}` }
-                            : {}),
-                          ...(wallMaterialPreset ? { materialPreset: wallMaterialPreset } : {}),
-                          metadata: { role: 'exterior', storyShell: true },
-                        }
-                      : change.node,
+                  node: isNativeWall(change.node)
+                    ? {
+                        ...change.node,
+                        ...(namePrefix
+                          ? { name: `${namePrefix} Wall ${wallIds.indexOf(change.node.id) + 1}` }
+                          : {}),
+                        ...(wallMaterialPreset ? { materialPreset: wallMaterialPreset } : {}),
+                        metadata: { role: 'exterior', storyShell: true },
+                      }
+                    : change.node,
                 }
               : change,
           ),

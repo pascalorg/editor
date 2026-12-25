@@ -8,6 +8,7 @@ import {
   getWallThickness,
   getWallTop,
   isCurvedWall,
+  isNativeWall,
   resolveLevelId,
   sceneRegistry,
   spatialGridManager,
@@ -113,7 +114,7 @@ export const WallSnapBeaconLayer = memo(function WallSnapBeaconLayer() {
     if (!point?.wallIds?.length) return []
     return point.wallIds
       .map((wallId) => nodes[wallId as AnyNodeId])
-      .filter((node): node is WallNode => node?.type === 'wall' && node.visible !== false)
+      .filter((node): node is WallNode => isNativeWall(node) && node.visible !== false)
   }, [nodes, point?.wallIds])
 
   // Track the active level's building-local Y each frame so the beacon stands

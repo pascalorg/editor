@@ -1,5 +1,4 @@
 'use client'
-
 import {
   type AnyNode,
   type AnyNodeId,
@@ -8,6 +7,9 @@ import {
   emitter,
   getSelectableKinds,
   type ItemNode,
+  isNativeColumn,
+  isNativeSlab,
+  isNativeWall,
   type LevelNode,
   type NodeEvent,
   nodeCrossesLevel,
@@ -132,12 +134,12 @@ const isNodeInZone = (node: AnyNode, levelId: string, zoneId: string): boolean =
     return pointInPolygonWithTolerance(item.position[0], item.position[2], zone.polygon)
   }
 
-  if (node.type === 'column') {
+  if (isNativeColumn(node)) {
     const column = node as ColumnNode
     return pointInPolygonWithTolerance(column.position[0], column.position[2], zone.polygon)
   }
 
-  if (node.type === 'wall') {
+  if (isNativeWall(node)) {
     const wall = node as WallNode
     const startIn = pointInPolygonWithTolerance(wall.start[0], wall.start[1], zone.polygon)
     const endIn = pointInPolygonWithTolerance(wall.end[0], wall.end[1], zone.polygon)
@@ -151,7 +153,7 @@ const isNodeInZone = (node: AnyNode, levelId: string, zoneId: string): boolean =
     return startIn || endIn
   }
 
-  if (node.type === 'slab' || node.type === 'ceiling') {
+  if (isNativeSlab(node) || node.type === 'ceiling') {
     const poly = (node as { polygon: [number, number][] }).polygon
     if (!poly?.length) return false
     // Check if any point of the node's polygon is in the zone (with tolerance)
@@ -319,7 +321,7 @@ export const SelectionManager = () => {
       if (event.node.type === 'ceiling') return
       if (strategy.isValid(event.node)) {
         event.stopPropagation()
-        if (event.node.type === 'slab') {
+        if (isNativeSlab(event.node)) {
           useViewer.getState().setHoveredId(null)
           return
         }
@@ -488,9 +490,12 @@ export const OutlinerSync = () => {
     outliner.selectedObjects.length = 0
     for (const id of new Set([...selection.selectedIds, ...externalSelectedIds])) {
       const node = nodes[id as AnyNodeId]
-      if (node?.type === 'slab') continue
-      const compiled =
-        engine?.compiler.outline(selectedSubId?.startsWith(id) ? selectedSubId : id) ?? []
+      if (isNativeSlab(node)) continue
+      const part = selectedSubId?.startsWith(id)
+        ? engine?.compiler.outline(selectedSubId)
+        : undefined
+      // A part that is not drawn on its own (a curtain wall's panel) leaves the whole outlined.
+      const compiled = part?.length ? part : (engine?.compiler.outline(id) ?? [])
       if (compiled.length) outliner.selectedObjects.push(...compiled)
       else {
         const obj = sceneRegistry.nodes.get(id)
@@ -502,7 +507,7 @@ export const OutlinerSync = () => {
     outliner.hoveredObjects.length = 0
     if (hoveredId) {
       const hoveredNode = nodes[hoveredId as AnyNodeId]
-      if (hoveredNode?.type !== 'slab') {
+      if (!isNativeSlab(hoveredNode)) {
         const compiled = engine?.compiler.outline(hoveredSubId ?? hoveredId) ?? []
         if (compiled.length) outliner.hoveredObjects.push(...compiled)
         else {

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server'
+import { sparseFamilyVersions } from '@pascal-app/core/scene-migrations'
 import { SceneBridge } from '../../bridge/scene-bridge'
 import { createSceneOperations } from '../../operations'
 import {
@@ -122,6 +123,7 @@ describe('create_from_template', () => {
     // Confirm the store actually holds it.
     const loaded = await store.load(scene.id)
     expect(loaded).not.toBeNull()
+    expect(loaded?.graph.familyVersions).toEqual(sparseFamilyVersions())
   })
 
   test('two invocations produce disjoint id sets', async () => {

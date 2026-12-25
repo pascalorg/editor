@@ -3,9 +3,11 @@ import { familyVersionFields } from '../ingress/family-versions'
 import { normalizeScene } from '../ingress/normalize-scene'
 import { DuctTerminalNode } from '../schema/nodes/duct-terminal'
 import { HvacEquipmentNode } from '../schema/nodes/hvac-equipment'
+import { LevelNode } from '../schema/nodes/level'
 import { PipeFittingNode } from '../schema/nodes/pipe-fitting'
 import { PipeSegmentNode } from '../schema/nodes/pipe-segment'
 import { PipeTrapNode } from '../schema/nodes/pipe-trap'
+import { WallNode } from '../schema/nodes/wall'
 import type { AnyNode } from '../schema/types'
 import useScene from '../store/use-scene'
 import { remapNodeReferences } from '../utils/clone-scene-graph'
@@ -13,6 +15,20 @@ import { analyzePortConnectivity, resolveConnectivityUpdates } from './port-conn
 import * as links from './port-links'
 import { corePorts } from './ports'
 import { buildPortComponents } from './system-graph'
+
+// Persist the previous writer's inches and field set when exercising a v2 or earlier load.
+function legacyProfile(node: AnyNode) {
+  const { shapeSource: _source, containedIn: _container, ...fields } = node as PipeSegmentNode
+  return Object.fromEntries(
+    Object.entries(fields).map(([key, value]) => [
+      key,
+      typeof value === 'number' &&
+      /^(diameter2?|(?:supply|return|collar)(Diameter|Width|Height))$/.test(key)
+        ? value / 0.0254
+        : value,
+    ]),
+  )
+}
 
 function fixture() {
   const fitting = PipeFittingNode.parse({
@@ -126,7 +142,7 @@ describe('stored port links', () => {
     const legacy = Object.fromEntries(
       Object.entries(nodes).map(([id, node]) => {
         const { links: _links, ...rest } = node as typeof pipe
-        return [id, rest]
+        return [id, legacyProfile(rest as AnyNode)]
       }),
     )
     const scene = normalizeScene({ nodes: legacy, rootNodeIds: [fitting.id, pipe.id] }).scene
@@ -150,10 +166,11 @@ describe('stored port links', () => {
   })
   test('placement writes a symmetric pair in the same change', () => {
     const { fitting, pipe } = fixture()
-    const changes = links.withPortPlacementLinks(
-      { [fitting.id]: { ...fitting, links: [] } },
-      { create: [{ node: { ...pipe, links: [] } }] },
-    )
+    const changes: { create: { node: AnyNode }[]; update?: links.PortLinkUpdate[] } =
+      links.withPortPlacementLinks(
+        { [fitting.id]: { ...fitting, links: [] } },
+        { create: [{ node: { ...pipe, links: [] } }] },
+      )
     const nodes: Record<string, AnyNode> = {
       [fitting.id]: { ...fitting, ...changes.update![0]!.data },
       [pipe.id]: changes.create![0]!.node,
@@ -389,6 +406,7 @@ test('ingress quarantines only the malformed owner and drops healthy incoming ha
     { strict: false },
   )
   expect(Object.keys(result.scene.nodes)).toEqual([fitting.id])
+  expect(result.scene.quarantine?.nodes).toEqual({ [pipe.id]: pipe })
   expect(links.linksOf(result.scene.nodes[fitting.id] as AnyNode)).toEqual([])
 })
 test.each(['placement', 'topology'] as const)('%s repairs or drops touched lone halves', (kind) => {
@@ -411,12 +429,12 @@ for (const schema of [DuctTerminalNode, HvacEquipmentNode, PipeTrapNode]) {
   test(`${schema.parse({}).type} v2 ingress preserves deliberately disconnected ports`, () => {
     const node = schema.parse({})
     const scene = normalizeScene({
-      nodes: { [node.id]: node },
+      nodes: { [node.id]: legacyProfile(node) },
       rootNodeIds: [node.id],
       familyVersions: { [node.type]: 2 },
     }).scene
     expect(scene.nodes[node.id]).toMatchObject({ links: [] })
-    expect(scene.familyVersions?.[node.type]).toBe(3)
+    expect(scene.familyVersions?.[node.type]).toBe(4)
   })
 }
 
@@ -435,7 +453,7 @@ for (const schema of [DuctTerminalNode, HvacEquipmentNode, PipeTrapNode]) {
     ))
       Object.assign(nodes[patch.id]!, patch.data)
     const scene = normalizeScene({
-      nodes,
+      nodes: { [a.id]: legacyProfile(a), [b.id]: legacyProfile(b) },
       rootNodeIds: [a.id, b.id],
       familyVersions: { [a.type]: 2 },
     }).scene
@@ -445,7 +463,7 @@ for (const schema of [DuctTerminalNode, HvacEquipmentNode, PipeTrapNode]) {
 }
 
 test('non-port changes never enumerate the scene for placement or topology', () => {
-  const node = { id: 'level_plain', type: 'level' } as AnyNode
+  const node = LevelNode.parse({ id: 'level_plain' })
   const nodes = new Proxy(
     { [node.id]: node },
     {
@@ -460,4 +478,32 @@ test('non-port changes never enumerate the scene for placement or topology', () 
     { delete: [node.id] },
   ])
     expect(links.withPortPlacementLinks(nodes, changes)).toBe(changes)
+})
+
+test('distribution cleanup and mixed placements leave wall junctions alone', () => {
+  const { pipe, nodes } = fixture()
+  const a = {
+    ...WallNode.parse({ id: 'wall_a', start: [0, 0], end: [1, 0] }),
+    links: [{ port: 'start', target: 'wall_b', targetPort: 'start', mode: 'linked' as const }],
+  }
+  const b = {
+    ...WallNode.parse({ id: 'wall_b', start: [0, 0], end: [0, 1] }),
+    links: [{ ...a.links[0]!, target: a.id }],
+  }
+  nodes[a.id] = a
+  nodes[b.id] = b
+  expect(links.removeDeletedPortLinks(nodes, new Set([b.id]), [a])).toEqual([])
+  expect(nodes[a.id]).toBe(a)
+  expect(() =>
+    links.setPortLink((id) => nodes[id], a.id, 'start', pipe.id, 'start', 'linked'),
+  ).toThrow()
+  for (const plan of [links.withPortPlacementLinks, links.withPortTopologyLinks]) {
+    const update = [
+      { id: pipe.id, data: { visible: true } },
+      { id: a.id, data: { visible: true } },
+    ]
+    expect(plan(nodes, { update }).update).toEqual(update)
+    expect(plan(nodes, { update, delete: [b.id] }).update).toEqual(update)
+    expect(plan(nodes, { create: [{ node: a }], update: [update[0]!] }).create[0]!.node).toEqual(a)
+  }
 })

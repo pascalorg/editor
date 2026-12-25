@@ -1,10 +1,12 @@
 import type { AnyNode, ParametricDescriptor } from '@pascal-app/core'
-import { linkedPortLinks } from '@pascal-app/core'
+import { type AnyNodeId, defaultI18n, linkedPortLinks } from '@pascal-app/core'
+import { isAgentRefusal } from '@pascal-app/core/agent-tools'
 import { Vector3 } from 'three'
 import { getDuctFittingPorts } from '../duct-fitting/ports'
 import { findAutomaticRunEndCapIds } from '../shared/automatic-run-end-cap'
 import { fittingDeletionPlansForRun } from '../shared/fitting-deletion-cleanup'
-import { linkedScenePorts } from '../shared/linked-port'
+import { isPortKind, linkedScenePorts } from '../shared/linked-port'
+import { editDuct } from './edit-operation'
 import { rollToContinueAcrossElbow } from './profile'
 import type { DuctSegmentNode } from './schema'
 
@@ -30,7 +32,7 @@ function rollFromMatedFitting(
   ]
   for (const link of linkedPortLinks(duct, (id) => nodes[id])) {
     const fitting = nodes[link.target]
-    if (fitting?.type !== 'duct-fitting' || fitting.fittingType === 'reducer') continue
+    if (!isPortKind(fitting, 'duct-fitting') || fitting.fittingType === 'reducer') continue
     const ports = getDuctFittingPorts(fitting)
     const mated = ports.find((p) => p.id === link.targetPort)
     if (!mated) continue
@@ -39,7 +41,7 @@ function rollFromMatedFitting(
     if (!source) continue
     const sourcePort = linkedScenePorts(fitting, source.id, nodes)[0]
     const sourceNode = sourcePort && nodes[sourcePort.nodeId]
-    const srcDuct = sourceNode?.type === 'duct-segment' ? sourceNode : undefined
+    const srcDuct = isPortKind(sourceNode, 'duct-segment') ? sourceNode : undefined
     const newDir = new Vector3(
       end.away[0] - end.point[0],
       end.away[1] - end.point[1],
@@ -59,6 +61,46 @@ function rollFromMatedFitting(
 }
 
 export const ductSegmentParametrics: ParametricDescriptor<DuctSegmentNode> = {
+  target: {
+    actions: (_node, { sceneApi }) => {
+      const plan = (n: DuctSegmentNode) => {
+        if (n.shape === 'round' || n.width === n.height || !sceneApi.applyChanges) return
+        try {
+          return editDuct(
+            sceneApi.nodes(),
+            { nodeId: n.id, action: 'resize', width: n.height, height: n.width },
+            { activeLevelId: n.parentId },
+          ).changes
+        } catch (error) {
+          if (!isAgentRefusal(error)) throw error
+          return
+        }
+      }
+      return [
+        {
+          label: defaultI18n._(
+            /* i18n */ {
+              id: 'node.ductFitting.inspectorEditors.swapWH',
+              message: 'Swap W/H',
+            },
+          ),
+          enabledIf: (n) => Boolean(plan(n)),
+          onClick: (n) => {
+            const changes = plan(n)
+            if (!changes) return
+            sceneApi.applyChanges?.({
+              create: changes.create?.map((entry) => ({
+                ...entry,
+                parentId: entry.parentId as AnyNodeId | undefined,
+              })),
+              update: changes.update?.map((entry) => ({ ...entry, id: entry.id as AnyNodeId })),
+              delete: changes.delete as AnyNodeId[] | undefined,
+            })
+          },
+        },
+      ]
+    },
+  },
   // Flipping a drawn run to rect / oval recovers the cross-section roll
   // the draw tool would have computed — risers re-orient to stay
   // continuous through the elbow they turn off instead of snapping to

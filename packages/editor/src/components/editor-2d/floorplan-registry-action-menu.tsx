@@ -4,101 +4,41 @@ import {
   type AnyNode,
   type AnyNodeId,
   collectionIdsOf,
-  createSceneApi,
   getWallMidpointHandlePoint,
   isNodeDuplicable,
-  type NodeQuickAction,
   nodeRegistry,
-  runAsSingleSceneHistoryStep,
   useLiveNodeOverrides,
   usePascalI18n,
   useScene,
   type WallNode,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
-import { type MouseEvent, useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useShallow } from 'zustand/react/shallow'
 import { useReducedMotion } from '../../hooks/use-reduced-motion'
 import { resolveMoveActionNode } from '../../lib/direct-manipulation'
+import { deleteByHand } from '../../lib/edit-consent'
 import { getFloorplanNodeExtension } from '../../lib/floorplan/floorplan-extension'
 import {
   createFreshPlacementSubtree,
   duplicatesAsFreshSubtree,
   prepareFreshPlacementRootDuplicate,
 } from '../../lib/fresh-planar-placement'
-import { curveReshapeScope, holeEditScope } from '../../lib/interaction/scope'
+import { putAway } from '../../lib/in-hand'
+import { resolveOverlayPolicy } from '../../lib/interaction/overlay-policy'
+import { curveReshapeScope } from '../../lib/interaction/scope'
 import { duplicateWithoutMove, registryMoveDisabled } from '../../lib/node-action-movement'
 import { subjectInSentence, useNodeSubject } from '../../lib/node-subject'
-import { playBlockedQuickActionFeedback } from '../../lib/quick-action-feedback'
-import { collectQuickActionNodeScope } from '../../lib/quick-action-nodes'
 import { sfxEmitter } from '../../lib/sfx-bus'
-import { cn } from '../../lib/utils'
 import useEditor from '../../store/use-editor'
-import useInteractionScope, {
-  useIsCurveReshape,
-  useMovingNode,
-} from '../../store/use-interaction-scope'
+import useInteractionScope from '../../store/use-interaction-scope'
 import { NodeActionMenu } from '../editor/node-action-menu'
+import { QuickActionRow } from '../editor/quick-action-row'
 import { startZoneRoomTransform } from '../editor/room-controls'
-import { IconRefGlyph } from '../ui/icon-ref'
 
-function SideAddGlyph({ direction }: { direction: 'left' | 'right' }) {
-  return (
-    <svg
-      aria-hidden="true"
-      className="h-3.5 w-3.5"
-      fill="none"
-      stroke="currentColor"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      strokeWidth="1.7"
-      viewBox="0 0 24 24"
-    >
-      <rect x="8" y="7" width="9" height="10" rx="1.75" />
-      <path d="M12.5 7v10" />
-      {direction === 'left' ? (
-        <>
-          <path d="M6.5 12H2.75" />
-          <path d="m5.5 9.75-2.75 2.25 2.75 2.25" />
-        </>
-      ) : (
-        <>
-          <path d="M17.5 12h3.75" />
-          <path d="m18.5 9.75 2.75 2.25-2.75 2.25" />
-        </>
-      )}
-    </svg>
-  )
-}
-
-// Builtin string tokens map to the generic glyphs above; kind-owned marks
-// arrive as IconRef objects and render through the shared IconRefGlyph.
-// Mirrors the 3D floating-action-menu (2D ↔ 3D parity).
-function QuickActionIcon({ action }: { action: NodeQuickAction }) {
-  const icon = action.icon
-  if (!icon) return null
-  if (typeof icon === 'object') return <IconRefGlyph icon={icon} size={14} />
-  switch (icon) {
-    case 'add-left':
-      return <SideAddGlyph direction="left" />
-    case 'add-right':
-      return <SideAddGlyph direction="right" />
-    default:
-      return null
-  }
-}
-
-function collectQuickActionNodes(
-  nodes: Record<AnyNodeId, AnyNode>,
-  selectedId: string | null,
-): Record<AnyNodeId, AnyNode> | null {
-  if (!selectedId) return null
-  const selected = nodes[selectedId as AnyNodeId]
-  const def = selected ? nodeRegistry.get(selected.type) : undefined
-  if (!def?.quickActions) return null
-  return collectQuickActionNodeScope(nodes, selectedId, def.quickActionNodeScope)
-}
+/** How far the menu stands above its anchor, and how close to it a handle can still be grabbed. */
+const MENU_GAP = 32
+const HANDLE_CLEARANCE = 14
 
 /**
  * Floating Move / Duplicate / Delete buttons that appear above the
@@ -118,13 +58,12 @@ function collectQuickActionNodes(
  *    handles emitted from `def.floorplan`, not via a menu button.
  *  - Curve (wall only): enters curve reshape mode. The selected wall's
  *    midpoint curve handle remains visible so it can be dragged in plan.
- *  - Add hole (slab + ceiling only): starts the shared hole drawing interaction.
+ *  - Hole and cut actions of a slab or ceiling come from its `quickActions`, as in 3D.
  *  - Duplicate: creates a fresh subtree when the kind opts in, otherwise a
  *    root-only copy, then hands that real draft to the placement cursor.
  *  - Delete: calls `deleteNode(id)`. Cascade is handled by the registry's
  *    `relations.cascadeDelete` if declared on the def.
  *
- * Hidden while moving or curving so the menu does not compete with the active affordance.
  */
 export function FloorplanRegistryActionMenu() {
   const reducedMotion = useReducedMotion()
@@ -135,8 +74,10 @@ export function FloorplanRegistryActionMenu() {
   ) as AnyNodeId | undefined
   const i18n = usePascalI18n()
   const subject = useNodeSubject(selectedId)
-  const movingNode = useMovingNode()
-  const isCurveReshape = useIsCurveReshape()
+  // As over the 3D view: gone during any gesture, whose own labels it would cover.
+  const idle = useInteractionScope(
+    (s) => resolveOverlayPolicy(s.scope).conflictingControls === 'shown',
+  )
   const setMovingNode = useEditor((s) => s.setMovingNode)
   const setMovingNodeOrigin = useEditor((s) => s.setMovingNodeOrigin)
   // Gate on floorplan hover so this 2D menu never coexists with the 3D
@@ -156,7 +97,7 @@ export function FloorplanRegistryActionMenu() {
     if (!selectedId) return false
     const selectedNode = s.nodes[selectedId]
     if (!selectedNode) return false
-    const definition = nodeRegistry.get(selectedNode.type)
+    const definition = nodeRegistry.forNode(selectedNode)
     const canCurveNode = getFloorplanNodeExtension(definition)?.actionMenu?.canCurve
     return (
       !!definition?.floorplanAffordances?.curve &&
@@ -166,19 +107,15 @@ export function FloorplanRegistryActionMenu() {
       })
     )
   })
-  const def = selectedKind ? nodeRegistry.get(selectedKind) : null
+  const def =
+    useScene((s) =>
+      selectedId ? nodeRegistry.forNode(s.nodes[selectedId] ?? { type: '' }) : null,
+    ) ?? null
   const isRegistryKind = !!def
   const isVisible =
-    isRegistryKind &&
-    def?.presentation?.actionMenu !== false &&
-    !movingNode &&
-    !isCurveReshape &&
-    isFloorplanHovered
+    isRegistryKind && def?.presentation?.actionMenu !== false && idle && isFloorplanHovered
   const isWall = selectedKind === 'wall'
-  const quickActionNodes = useScene(
-    useShallow((s) => collectQuickActionNodes(s.nodes, selectedId ?? null)),
-  )
-
+  const menuRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!(isVisible && selectedId)) {
       setPosition(null)
@@ -212,11 +149,28 @@ export function FloorplanRegistryActionMenu() {
           | undefined
         const wall = (overrides ? { ...sceneNode, ...overrides } : sceneNode) as WallNode
         const planMid = getWallMidpointHandlePoint(wall)
-        const midPt = svgEl.createSVGPoint()
-        midPt.x = planMid.x
-        midPt.y = planMid.y
-        const midScreen = midPt.matrixTransform(ctm)
-        setPosition({ left: midScreen.x, top: midScreen.y })
+        const toScreen = (x: number, y: number) => {
+          const point = svgEl.createSVGPoint()
+          point.x = x
+          point.y = y
+          return point.matrixTransform(ctm)
+        }
+        const { x: left, y: middle } = toScreen(planMid.x, planMid.y)
+        // On a short steep wall the menu over the middle would cover the upper end's handle: it
+        // goes above that end instead.
+        const menu = menuRef.current?.getBoundingClientRect()
+        let top = middle
+        for (const end of [wall.start, wall.end]) {
+          const { x, y } = toScreen(end[0], end[1])
+          if (
+            menu &&
+            Math.abs(x - left) < menu.width / 2 + HANDLE_CLEARANCE &&
+            y < middle - MENU_GAP + HANDLE_CLEARANCE &&
+            y > middle - MENU_GAP - menu.height - HANDLE_CLEARANCE
+          )
+            top = y
+        }
+        setPosition({ left, top })
         return
       }
 
@@ -237,28 +191,17 @@ export function FloorplanRegistryActionMenu() {
   const node = useScene.getState().nodes[selectedId]
   if (!node) return null
 
-  const quickActions =
-    quickActionNodes && nodeRegistry.get(node.type)?.quickActions
-      ? (nodeRegistry.get(node.type)?.quickActions?.({
-          node: node as never,
-          nodes: quickActionNodes,
-        }) ?? [])
-      : []
-
   // Move button is enabled when any of:
   //   - `capabilities.movable` (generic translate-on-XZ — shelf / spawn / fence)
   //   - `def.floorplanMoveTarget` (anchor-aware 2D — door / window / item)
-  //   - `def.affordanceTools.move` (kind-owned 3D mover — slab / ceiling / wall)
+  //   - `def.affordanceTools.move` (a kind-owned 3D mover)
   // From the menu's perspective all three are "this kind can move from
-  // the floor plan." The `MoveTool` dispatcher resolves the right path —
-  // walls land on their bespoke `MoveWallTool` (perpendicular slide
-  // with linked-wall cascade) via `affordanceTools.move`.
+  // the floor plan." The `MoveTool` dispatcher resolves the right path.
   const canMove =
     !registryMoveDisabled(node) &&
     (!!def.capabilities.movable || !!def.floorplanMoveTarget || !!def.affordanceTools?.move)
   const canDuplicate = isNodeDuplicable(node)
   const canDelete = def.capabilities.deletable !== false
-  const canAddHole = node.type === 'slab' || node.type === 'ceiling'
 
   const handleMove = () => {
     if (startZoneRoomTransform(node, 'move')) return
@@ -281,11 +224,6 @@ export function FloorplanRegistryActionMenu() {
     useViewer.getState().setSelection({ selectedIds: [] })
   }
 
-  const handleAddHole = () => {
-    if (!canAddHole) return
-    useInteractionScope.getState().begin(holeEditScope({ nodeId: selectedId, holeIndex: -1 }))
-  }
-
   const handleCurve = () => {
     if (!canCurve) return
     sfxEmitter.emit('sfx:item-pick')
@@ -294,6 +232,7 @@ export function FloorplanRegistryActionMenu() {
 
   const handleDuplicate = () => {
     if (!node.parentId) return
+    putAway()
     if (startZoneRoomTransform(node, 'duplicate')) return
     sfxEmitter.emit('sfx:item-pick')
     if (registryMoveDisabled(node)) {
@@ -340,37 +279,21 @@ export function FloorplanRegistryActionMenu() {
 
   const handleDelete = () => {
     sfxEmitter.emit('sfx:item-delete')
-    useScene.getState().deleteNode(selectedId)
+    deleteByHand([selectedId])
     useViewer.getState().setSelection({ selectedIds: [] })
-  }
-
-  const handleQuickAction = (action: NodeQuickAction, event: MouseEvent<HTMLButtonElement>) => {
-    if (action.disabled) {
-      if (action.blockedFeedback) {
-        playBlockedQuickActionFeedback(event.currentTarget, reducedMotion)
-      }
-      return
-    }
-    const run = () => action.run({ node, sceneApi: createSceneApi(useScene) })
-    const result = action.history === 'single' ? runAsSingleSceneHistoryStep(useScene, run) : run()
-    if (result?.selectedIds) useViewer.getState().setSelection({ selectedIds: result.selectedIds })
-    if (result?.selectedIds) {
-      const selectedDifferentNode = result.selectedIds.some((id) => id !== node.id)
-      sfxEmitter.emit(selectedDifferentNode ? 'sfx:item-place' : 'sfx:item-pick')
-    }
   }
 
   return createPortal(
     <div
       className="pointer-events-none fixed z-30 flex w-max flex-col items-center"
+      ref={menuRef}
       style={{
         left: position.left,
         top: position.top,
-        transform: 'translate(-50%, calc(-100% - 32px))',
+        transform: `translate(-50%, calc(-100% - ${MENU_GAP}px))`,
       }}
     >
       <NodeActionMenu
-        onAddHole={canAddHole ? handleAddHole : undefined}
         onCurve={canCurve ? handleCurve : undefined}
         onDelete={canDelete ? handleDelete : undefined}
         onDuplicate={canDuplicate ? handleDuplicate : undefined}
@@ -379,39 +302,7 @@ export function FloorplanRegistryActionMenu() {
         onPointerUp={(event) => event.stopPropagation()}
         subject={subject ? subjectInSentence(subject, i18n) : undefined}
       />
-      {quickActions.length > 0 ? (
-        <div
-          className="pointer-events-auto mt-1 inline-flex w-max items-center justify-center gap-0.5 rounded-lg border border-border/50 bg-background/90 px-1.5 py-1 shadow-md backdrop-blur-md"
-          onPointerDown={(event) => event.stopPropagation()}
-          onPointerUp={(event) => event.stopPropagation()}
-        >
-          {quickActions.map((action) => (
-            <button
-              aria-disabled={action.disabled || undefined}
-              aria-label={action.title ?? action.label}
-              className={cn(
-                'tooltip-trigger flex items-center rounded-md px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground',
-                action.disabled &&
-                  'cursor-not-allowed opacity-40 hover:bg-transparent hover:text-muted-foreground',
-              )}
-              disabled={action.disabled && !action.blockedFeedback}
-              key={action.id}
-              onClick={(event) => handleQuickAction(action, event)}
-              title={action.title ?? action.label}
-              type="button"
-            >
-              <span className="flex items-center gap-1.5" data-quick-action-feedback>
-                <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center text-current">
-                  <QuickActionIcon action={action} />
-                </span>
-                <span className="whitespace-nowrap leading-none" data-quick-action-label>
-                  {action.label}
-                </span>
-              </span>
-            </button>
-          ))}
-        </div>
-      ) : null}
+      <QuickActionRow nodeId={selectedId} />
     </div>,
     document.body,
   )

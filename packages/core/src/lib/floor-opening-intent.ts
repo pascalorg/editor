@@ -8,6 +8,20 @@ export type FloorOpeningIndex = {
   surfaces: Map<string, FloorOpeningNode[]>
 }
 
+/**
+ * Whether a person reshaped the opening of a stair or a lift. It has the pose of its owner from then
+ * on: one that lost the surface it was cut in is still the owner's own.
+ */
+export const isDrawnOwnedOpening = (opening: FloorOpeningNode) => !!opening.metadata?.ownerPose
+
+/** The surfaces an opening that follows its owner still cuts: one per storey, floor and ceiling. */
+export function derivedSides(opening: FloorOpeningNode): FloorOpeningSurface[] {
+  const sides: FloorOpeningSurface[] = []
+  if (Object.keys(opening.legacyPlateCuts ?? {}).length) sides.push('floor')
+  if (Object.keys(opening.legacyCeilingCuts ?? {}).length) sides.push('ceiling')
+  return sides.length ? sides : [opening.drawnOn]
+}
+
 function levelOrder(nodes: Readonly<Record<string, AnyNode>>) {
   const buildings = new Map<string | null | undefined, Array<Extract<AnyNode, { type: 'level' }>>>()
   for (const node of queryNodes(nodes, { type: 'level' })) {

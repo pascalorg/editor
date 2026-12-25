@@ -2,15 +2,6 @@ import type { WallNode } from '../../schema'
 import { getWallCurveFrameAt } from '../../systems/wall/wall-curve'
 import type { WallPlanPoint } from '../../systems/wall/wall-move'
 
-/** The floor plan's affordance id for a wall end's pull grip (a `move-arrow`, variant `pull`). */
-export const WALL_PULL_AFFORDANCE = 'wall-pull'
-
-/** What a pull grip carries: the wall, and which of its ends it pulls from. */
-export type WallPullGripPayload = { wallId: string; endpoint: 'start' | 'end' }
-
-/** The grip's tooltip, in both views. */
-export const WALL_PULL_GRIP_TITLE = 'Drag to draw the next wall'
-
 /**
  * The pulled end of `wall` and the direction out of it: along the wall for a
  * straight one, along its tangent for a curved one.

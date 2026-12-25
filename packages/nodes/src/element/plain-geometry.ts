@@ -109,6 +109,8 @@ export const buildPlainElementGeometry: PlainGeometryBuilder<ElementLike, Elemen
           throw new Error('Cut host has no geometry')
         continue
       }
+      if (shape.kind === 'native')
+        throw new Error('Native geometry requires its registered builder')
       const ownCuts = cuts.filter((c) => c.placementId === row?.placementId)
       if (
         ownCuts.length &&

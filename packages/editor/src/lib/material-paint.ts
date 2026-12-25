@@ -1,5 +1,4 @@
 'use client'
-
 import {
   type AnyNode,
   type AnyNodeId,
@@ -15,6 +14,10 @@ import {
   getEffectiveStairSurfaceMaterial,
   getLibraryMaterialIdFromRef,
   getMaterialSwatch,
+  isNativeColumn,
+  isNativeRoof,
+  isNativeSlab,
+  isNativeWall,
   type MaterialSchema,
   type MaterialSwatch,
   type MaterialTarget,
@@ -31,6 +34,7 @@ import {
   type StairSurfaceMaterialRole,
   type WallSurfaceSide,
 } from '@pascal-app/core'
+import { isNativeStair } from '@pascal-app/core/schema'
 
 export type PaintableMaterialTarget =
   | Extract<
@@ -46,11 +50,8 @@ export type PaintableMaterialTarget =
       | 'cabinet'
       | 'chimney'
       | 'dormer'
-      | 'box-vent'
-      | 'ridge-vent'
-      | 'turbine-vent'
+      | 'roof-vent'
       | 'cupola'
-      | 'eyebrow-vent'
       | 'gutter'
       | 'downspout'
     >
@@ -212,7 +213,7 @@ export function buildResetSurfaceMaterialUpdates(
     { id: node.id as AnyNodeId, data: clearPatch(node) },
   ]
 
-  if (node.type === 'roof') {
+  if (isNativeRoof(node)) {
     for (const segmentId of (node as RoofNode).children ?? []) {
       const segment = nodes[segmentId as AnyNodeId]
       if (segment?.type === 'roof-segment') {
@@ -311,7 +312,7 @@ export function resolveActivePaintMaterialFromSelection(params: {
   // `capabilities.paint.getEffectiveMaterial` resolve their effective
   // material here without an editor-side per-kind arm. Wall,
   // chimney, dormer use this; roof / stair stay legacy below.
-  const paintCap = nodeRegistry.get(selectedNode.type)?.capabilities?.paint
+  const paintCap = nodeRegistry.forNode(selectedNode)?.capabilities?.paint
   if (paintCap?.getEffectiveMaterial) {
     const surface = paintCap.getEffectiveMaterial({
       node: selectedNode,
@@ -336,7 +337,7 @@ export function resolveActivePaintMaterialFromSelection(params: {
   }
 
   if (
-    selectedNode.type === 'roof' &&
+    isNativeRoof(selectedNode) &&
     (selectedMaterialTarget.role === 'top' ||
       selectedMaterialTarget.role === 'edge' ||
       selectedMaterialTarget.role === 'wall')
@@ -376,7 +377,7 @@ export function resolveActivePaintMaterialFromSelection(params: {
   }
 
   if (
-    selectedNode.type === 'stair' &&
+    isNativeStair(selectedNode) &&
     (selectedMaterialTarget.role === 'railing' ||
       selectedMaterialTarget.role === 'tread' ||
       selectedMaterialTarget.role === 'side')
@@ -404,7 +405,7 @@ export function resolveActivePaintMaterialFromSelection(params: {
 
   if (
     (selectedNode.type === 'fence' ||
-      selectedNode.type === 'column' ||
+      isNativeColumn(selectedNode) ||
       selectedNode.type === 'shelf') &&
     selectedMaterialTarget.role === 'surface'
   ) {
@@ -437,19 +438,19 @@ export function resolvePaintTargetFromSelection(params: {
   const selectedNode = nodes[selectedId]
   if (!selectedNode) return null
 
-  const registryPaintTarget = nodeRegistry.get(selectedNode.type)?.capabilities?.paint
-    ?.materialTarget
+  const registryPaintTarget =
+    nodeRegistry.forNode(selectedNode)?.capabilities?.paint?.materialTarget
   if (registryPaintTarget) return registryPaintTarget as PaintableMaterialTarget
 
-  if (selectedNode.type === 'wall') {
+  if (isNativeWall(selectedNode)) {
     return 'wall'
   }
 
-  if (selectedNode.type === 'roof' || selectedNode.type === 'roof-segment') {
+  if (isNativeRoof(selectedNode) || selectedNode.type === 'roof-segment') {
     return 'roof'
   }
 
-  if (selectedNode.type === 'stair' || selectedNode.type === 'stair-segment') {
+  if (isNativeStair(selectedNode) || selectedNode.type === 'stair-segment') {
     return 'stair'
   }
 
@@ -457,11 +458,11 @@ export function resolvePaintTargetFromSelection(params: {
     return 'fence'
   }
 
-  if (selectedNode.type === 'column') {
+  if (isNativeColumn(selectedNode)) {
     return 'column'
   }
 
-  if (selectedNode.type === 'slab') {
+  if (isNativeSlab(selectedNode)) {
     return 'slab'
   }
 
@@ -485,24 +486,8 @@ export function resolvePaintTargetFromSelection(params: {
     return 'dormer'
   }
 
-  if (selectedNode.type === 'box-vent') {
-    return 'box-vent'
-  }
-
-  if (selectedNode.type === 'ridge-vent') {
-    return 'ridge-vent'
-  }
-
-  if (selectedNode.type === 'turbine-vent') {
-    return 'turbine-vent'
-  }
-
   if (selectedNode.type === 'cupola') {
     return 'cupola'
-  }
-
-  if (selectedNode.type === 'eyebrow-vent') {
-    return 'eyebrow-vent'
   }
 
   return null

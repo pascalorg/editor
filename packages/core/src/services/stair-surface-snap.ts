@@ -1,10 +1,11 @@
 import { floorConstructionLift } from '../lib/floor-construction-lift'
 import { isNodeKindEnabled, nodeRegistry } from '../registry/registry'
+import { queryNodes } from '../runtime/node-queries'
 import type { StairNode } from '../schema/nodes/stair'
 import type { AnyNode } from '../schema/types'
+import { TUNING } from '../tuning'
 
 type Point = [number, number]
-const SNAP_DISTANCE = 0.75
 
 export type StairSurfaceSnap = {
   position: [number, number, number]
@@ -33,14 +34,14 @@ export function resolveStairSurfaceSnap(
     candidate[1] + Math.cos(rotation) * currentLength,
   ]
   let closest: { distance: number; snap: StairSurfaceSnap } | null = null
-  for (const raw of Object.values(nodes)) {
+  for (const raw of nodesOnLevel(nodes, parentFrame.levelId)) {
     if (
       surfaceFrame(raw.parentId, nodes).levelId !== parentFrame.levelId ||
       raw.visible === false ||
       !isNodeKindEnabled(raw.type, installedPlugins)
     )
       continue
-    const top = nodeRegistry.get(raw.type)?.capabilities?.surfaces?.top
+    const top = nodeRegistry.forNode(raw)?.capabilities?.surfaces?.top
     if (!top?.boundary) continue
     const surface = raw as AnyNode & { position?: [number, number, number] }
     const targetFrame = surfaceFrame(raw.parentId, nodes)
@@ -71,9 +72,10 @@ export function resolveStairSurfaceSnap(
       const nx = (-dz / size) * direction,
         nz = (dx / size) * direction
       const outside = -((candidate[0] - edge[0]) * nx + (candidate[1] - edge[1]) * nz)
-      if (outside < -SNAP_DISTANCE) continue
+      if (outside < -TUNING.host.stairTop) continue
       const distance = Math.min(lowDistance, highDistance)
-      const catchDistance = stair.destinationSurfaceId === surface.id ? 1.25 : SNAP_DISTANCE
+      const catchDistance =
+        stair.destinationSurfaceId === surface.id ? TUNING.host.stairTopHeld : TUNING.host.stairTop
       if (distance > catchDistance || (closest && distance >= closest.distance)) continue
       const height =
         typeof top.height === 'function'
@@ -108,13 +110,29 @@ export function getBoundarySurfaces(
   parentId: string | null | undefined,
   installedPlugins?: readonly string[],
 ): AnyNode[] {
-  return Object.values(nodes).filter(
+  if (!parentId) return []
+  return queryNodes(nodes, { parentId }).filter(
     (node) =>
-      node.parentId === parentId &&
       node.visible !== false &&
       isNodeKindEnabled(node.type, installedPlugins) &&
-      Boolean(nodeRegistry.get(node.type)?.capabilities?.surfaces?.top?.boundary),
+      Boolean(nodeRegistry.forNode(node)?.capabilities?.surfaces?.top?.boundary),
   )
+}
+
+/** What stands on a level, at any depth, read through the parent index: a drag asks on every move. */
+function nodesOnLevel(
+  nodes: Readonly<Record<string, AnyNode>>,
+  levelId: string | null | undefined,
+): AnyNode[] {
+  if (!levelId) return Object.values(nodes)
+  const found: AnyNode[] = []
+  const parents = [levelId]
+  for (const parentId of parents)
+    for (const node of queryNodes(nodes, { parentId })) {
+      found.push(node)
+      if ('children' in node && node.children.length) parents.push(node.id)
+    }
+  return found
 }
 
 type SurfaceFrame = {

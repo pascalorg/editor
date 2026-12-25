@@ -1,6 +1,7 @@
 import { area, intersection } from '../../lib/polygon-boolean'
 import { extractRooms, sampleWallPointsForRoomDetection } from '../../lib/room-graph'
 import { type AnyNodeId, SeparatorNode, type WallNode } from '../../schema'
+import { isNativeDoor, isNativeWall, isNativeWindow } from '../../schema/element-base-kinds'
 import { omitUndefined } from '../../utils/omit-undefined'
 import { planZoneRemoval } from './delete-zone'
 import {
@@ -41,9 +42,7 @@ export function planWallDeletion(
               }
         } else if (
           (node.parentId && deleted.has(node.parentId)) ||
-          ((node.type === 'door' || node.type === 'window') &&
-            node.wallId &&
-            deleted.has(node.wallId))
+          ((isNativeDoor(node) || isNativeWindow(node)) && node.wallId && deleted.has(node.wallId))
         ) {
           deleted.add(node.id)
           changed = true
@@ -53,7 +52,7 @@ export function planWallDeletion(
   }
   collect()
   const walls = Object.values(nodes).filter(
-    (n): n is WallNode => n.type === 'wall' && deleted.has(n.id),
+    (n): n is WallNode => isNativeWall(n) && deleted.has(n.id),
   )
   const changes: StructurePlan['changes'] = []
   for (const levelId of new Set(walls.map((wall) => wall.parentId))) {
@@ -77,10 +76,9 @@ export function planWallDeletion(
     const uncovered = (start: [number, number], end: [number, number]) => {
       let ranges: [number, number][] = [[0, 1]]
       for (const boundary of replacements) {
-        const points =
-          boundary.type === 'wall'
-            ? sampleWallPointsForRoomDetection(boundary).map((p): [number, number] => [p.x, p.y])
-            : [boundary.start, boundary.end]
+        const points = isNativeWall(boundary)
+          ? sampleWallPointsForRoomDetection(boundary).map((p): [number, number] => [p.x, p.y])
+          : [boundary.start, boundary.end]
         for (let i = 1; i < points.length; i++) {
           const a = project(points[i - 1]!, start, end),
             b = project(points[i]!, start, end)
@@ -114,7 +112,7 @@ export function planWallDeletion(
       if (
         wallSpans.some((span) => {
           const boundary = nodes[span.boundaryId]
-          if (boundary?.type !== 'wall' && boundary?.type !== 'separator') return false
+          if (!isNativeWall(boundary) && boundary?.type !== 'separator') return false
           return (
             uncovered(
               at(boundary.start, boundary.end, span.t0),
@@ -158,7 +156,10 @@ export function planWallDeletion(
           if (hi - lo < 1e-7) continue
           const start = at(a, b, (lo - from) / (to - from)),
             end = at(a, b, (hi - from) / (to - from))
-          for (const [u, v] of uncovered(start, end))
+          for (const [u, v] of uncovered(start, end)) {
+            // Rounding the replacement stations must not mint a zero-length
+            // room boundary between adjacent pieces of the same run.
+            if ((v - u) * Math.hypot(end[0] - start[0], end[1] - start[1]) <= 1e-7) continue
             changes.push({
               op: 'create',
               node: omitUndefined(
@@ -170,6 +171,7 @@ export function planWallDeletion(
                 }),
               ),
             })
+          }
         }
       }
     }

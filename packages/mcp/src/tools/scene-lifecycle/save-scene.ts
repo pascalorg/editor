@@ -6,7 +6,7 @@ import {
 } from '@pascal-app/core/agent-operations'
 import { isAgentRefusal } from '@pascal-app/core/agent-tools'
 import type { SceneGraph } from '@pascal-app/core/clone-scene-graph'
-import { normalizeIncomingNode, normalizeScene } from '@pascal-app/core/scene-migrations'
+import { normalizeScene, parseStoredNode } from '@pascal-app/core/scene-migrations'
 import type { AnyNode } from '@pascal-app/core/schema'
 import { z } from 'zod'
 import type { SceneOperations } from '../../operations'
@@ -212,12 +212,16 @@ export function registerSaveScene(server: McpServer, bridge: SceneOperations): v
         if (!rawNodes || typeof rawNodes !== 'object') {
           throwMcpError(ProtocolErrorCode.InvalidParams, 'graph.nodes must be an object')
         }
-        const migration = normalizeScene(graph as SceneGraph, { strict: true }).scene
+        const migration = normalizeScene(graph as SceneGraph, {
+          strict: true,
+          storedGraph: 'repair',
+        }).scene
         const errors: { nodeId: string; path: string; message: string }[] = []
         // Validate the node set that will be persisted after legacy renames and removals.
         for (const [nodeId, node] of Object.entries(migration.nodes)) {
           try {
-            normalizeIncomingNode(node)
+            if (!parseStoredNode(node as Record<string, unknown>, (id) => migration.nodes[id]))
+              errors.push({ nodeId, path: 'type', message: 'Unknown node kind' })
           } catch (error) {
             if (!(error instanceof z.ZodError)) throw error
             for (const issue of error.issues) {

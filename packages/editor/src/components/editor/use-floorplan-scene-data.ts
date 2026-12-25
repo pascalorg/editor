@@ -1,5 +1,4 @@
 'use client'
-
 import {
   type AnyNode,
   type BuildingNode,
@@ -7,6 +6,9 @@ import {
   type DoorNode,
   type FenceNode,
   type GuideNode,
+  isNativeRoof,
+  isNativeSlab,
+  isNativeWall,
   type LevelNode,
   type RoofNode,
   type SiteNode,
@@ -178,13 +180,13 @@ export function useFloorplanSceneData({
     shallow,
   )
 
-  const walls = useLevelChildren(levelId, (node): node is WallNode => node?.type === 'wall', shown)
+  const walls = useLevelChildren(levelId, (node): node is WallNode => isNativeWall(node), shown)
   const fences = useLevelChildren(
     levelId,
     (node): node is FenceNode => node?.type === 'fence',
     shown,
   )
-  const slabs = useLevelChildren(levelId, (node): node is SlabNode => node?.type === 'slab', shown)
+  const slabs = useLevelChildren(levelId, (node): node is SlabNode => isNativeSlab(node), shown)
   const ceilings = useLevelChildren(
     levelId,
     (node): node is CeilingNode => node?.type === 'ceiling',
@@ -219,7 +221,7 @@ export function useFloorplanSceneData({
 
       return nextLevelNode.children
         .map((childId) => state.nodes[childId])
-        .filter((node): node is RoofNode => node?.type === 'roof' && node.visible !== false)
+        .filter((node): node is RoofNode => isNativeRoof(node) && node.visible !== false)
     },
     shown,
     shallow,
@@ -238,7 +240,7 @@ export function useFloorplanSceneData({
 
       const nextWalls = nextLevelNode.children
         .map((childId) => state.nodes[childId])
-        .filter((node): node is WallNode => node?.type === 'wall')
+        .filter((node): node is WallNode => isNativeWall(node))
 
       return nextWalls.flatMap((wall) =>
         wall.children

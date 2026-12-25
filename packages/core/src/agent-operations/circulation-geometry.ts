@@ -1,5 +1,6 @@
 import { resolveLevelId } from '../lib/node-ancestry'
 import { area, containsPoint, intersection } from '../lib/polygon-boolean'
+import { isNativeSlab, isNativeStair } from '../schema/element-base-kinds'
 import { buildCirculationGraph, type CirculationGraph } from './circulation-graph'
 import { spaceRegion } from './circulation-spaces'
 import type { SceneNodes } from './types'
@@ -16,7 +17,7 @@ function floorReasons(scene: SceneNodes, graph: CirculationGraph, add: AddReason
   for (const floor of graph.floors) {
     for (const slab of floor.slabs) {
       const source = scene[slab.id]
-      if (source?.type !== 'slab') continue
+      if (!isNativeSlab(source)) continue
       // An open-supported floor outside the enclosed footprint on the ground is outdoor ground.
       if (source.support === 'open') {
         if (!slab.outdoor) add('open_supported_floors', slab.id)
@@ -68,14 +69,14 @@ function geometryGroups(scene: SceneNodes, graph: CirculationGraph) {
     if (inhabited.length) add('floor_missing', ...inhabited.map((floor) => floor.id))
   }
   for (const node of Object.values(scene)) {
-    if (node.type !== 'stair') continue
+    if (!isNativeStair(node)) continue
     const host = scene[node.supportSlabId ?? '']
     const floor = graph.floors.find(
       (candidate) => candidate.id === (node.fromLevelId ?? resolveLevelId(node, scene)),
     )
     const surface = floor?.slabs.find((slab) => slab.id === host?.id)
     const raisedHost =
-      host?.type === 'slab' &&
+      isNativeSlab(host) &&
       (host.support === 'open' ||
         (surface &&
           !surface.outdoor &&
@@ -91,7 +92,7 @@ function geometryGroups(scene: SceneNodes, graph: CirculationGraph) {
   for (const id of graph.unsupportedIds) {
     const node = scene[id]
     add(
-      node?.type === 'stair'
+      isNativeStair(node)
         ? 'incomplete_stairs'
         : node?.type === 'door'
           ? 'unhosted_doors'
@@ -161,7 +162,7 @@ export function measuredCirculationGraph(
   const unsupported = new Set(reasons.flatMap((reason) => reason.nodeIds))
   const surfaces = [...unsupported].flatMap((id) => {
     const node = scene[id]
-    return node?.type === 'slab' || node?.type === 'zone' ? [node] : []
+    return isNativeSlab(node) || node?.type === 'zone' ? [node] : []
   })
   const nodes = new Map(
     [...graph.nodes].filter(([, node]) => {

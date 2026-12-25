@@ -10,7 +10,7 @@ export function resolveTurbineVentMaterialRole(hitObjectName?: string): TurbineV
 }
 
 export const turbineVentPaint = createSlotPaintCapability({
-  materialTarget: 'turbine-vent',
+  materialTarget: 'roof-vent',
   resolveRole: ({ hitObjectName }) => resolveTurbineVentMaterialRole(hitObjectName),
   applyPreview: ({ role, material, materialPreset, root }) => {
     const preview = buildSlotPreviewMaterial(material, materialPreset)

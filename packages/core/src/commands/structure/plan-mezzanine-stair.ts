@@ -2,6 +2,7 @@ import { planFootprintCorners } from '../../lib/plan-footprint'
 import { area, difference, intersection, union } from '../../lib/polygon-boolean'
 import { roomFloorPlate } from '../../lib/room-floor-plate'
 import { getScaledDimensions, StairNode, StairSegmentNode } from '../../schema'
+import { isNativeSlab, isNativeStair } from '../../schema/element-base-kinds'
 import { stairFootprintAABB } from '../../systems/stair/stair-footprint'
 import {
   createSizedStairFlight,
@@ -32,7 +33,7 @@ export function planMezzanineStair(
       [zone.id],
       'No mezzanine edge has enough free host floor for a straight stair.',
     )
-  const slabs = Object.values(nodes).filter((node) => node.type === 'slab')
+  const slabs = Object.values(nodes).filter((node) => isNativeSlab(node))
   const deck = slabs.find((node) => node.zoneIds?.includes(zone.id))
   const floor = roomFloorPlate(slabs, host.id)
   if (!deck || !floor) return refuse()
@@ -51,7 +52,7 @@ export function planMezzanineStair(
       obstacles.push(
         planFootprintCorners(node.position, getScaledDimensions(node), node.rotation[1]),
       )
-    if (node.type === 'stair') {
+    if (isNativeStair(node)) {
       const box = stairFootprintAABB(node, nodes)
       if (box)
         obstacles.push([

@@ -47,10 +47,12 @@ import {
   snapshotRoomInputSteps,
 } from './build-input'
 import {
+  type DocumentFootprints,
   type DocumentRoomWall,
-  DocumentWallGrid,
   documentWallBlocks,
   documentWallFootprints,
+  documentWallWorldBox,
+  RoomBoundsGrid,
 } from './document-walls'
 import { CELL, type MapLevel, type MapWalls, RoomMap, TILE, type TileCells } from './room-map'
 import { bumpDaylightTextureRevision, lookupTexture } from './runtime'
@@ -296,24 +298,6 @@ function sameRefList<T>(a: readonly T[], b: readonly T[]): boolean {
   return true
 }
 
-function documentWallWorldBox(wall: DocumentRoomWall): Box3 {
-  let minX = Number.POSITIVE_INFINITY
-  let minZ = Number.POSITIVE_INFINITY
-  let maxX = Number.NEGATIVE_INFINITY
-  let maxZ = Number.NEGATIVE_INFINITY
-  for (const [x, z] of wall.footprint) {
-    if (x < minX) minX = x
-    if (x > maxX) maxX = x
-    if (z < minZ) minZ = z
-    if (z > maxZ) maxZ = z
-  }
-  let maxY = Number.NEGATIVE_INFINITY
-  for (let i = 0; i < wall.top.length; i++) {
-    if (wall.top[i]! > maxY) maxY = wall.top[i]!
-  }
-  return new Box3(new Vector3(minX, wall.bottom, minZ), new Vector3(maxX, maxY, maxZ))
-}
-
 export class RoomLighting {
   rooms: Room[] = []
   /** Lamps outside every room (lanterns, garden lights), lit analytically on outside surfaces. */
@@ -331,6 +315,7 @@ export class RoomLighting {
   private openingPairCache = new Map<string, CachedOpeningPair>()
   private coverGridBoxes = new Map<number, CachedMeshBox>()
   private wallGridBoxes = new Map<number, CachedMeshBox>()
+  private docFootprints: DocumentFootprints = new Map()
   private docWallBoxes = new Map<string, { revision: string; box: Box3 }>()
   private doorCache = new Map<string, CachedDoorEntry>()
   private doorOrder: string[] = []
@@ -441,6 +426,7 @@ export class RoomLighting {
     this.openingPairCache = next.openingPairCache
     this.coverGridBoxes = next.coverGridBoxes
     this.wallGridBoxes = next.wallGridBoxes
+    this.docFootprints = next.docFootprints
     this.docWallBoxes = next.docWallBoxes
     this.doorCache = next.doorCache
     this.doorOrder = next.doorOrder
@@ -479,6 +465,7 @@ export class RoomLighting {
     this.openingPairCache.clear()
     this.coverGridBoxes.clear()
     this.wallGridBoxes.clear()
+    this.docFootprints.clear()
     this.docWallBoxes.clear()
     this.doorCache.clear()
     this.doorOrder = []
@@ -507,6 +494,7 @@ export class RoomLighting {
     this.openingPairCache = new Map()
     this.coverGridBoxes = new Map()
     this.wallGridBoxes = new Map()
+    this.docFootprints = new Map()
     this.docWallBoxes = new Map()
     this.doorCache = new Map()
     this.doorOrder = []
@@ -666,7 +654,14 @@ export class RoomLighting {
         holes: room.zone.holes,
       })),
       openings.walk,
-      [...footprints, ...documentWallFootprints(input.documentWalls ?? [])],
+      [
+        ...footprints,
+        ...documentWallFootprints(
+          input.documentWalls ?? [],
+          this.docFootprints,
+          previous?.docFootprints,
+        ),
+      ],
       previous?.map,
     )
     this.openings = yield* openings.finish()
@@ -1302,8 +1297,7 @@ export class RoomLighting {
    * `walk` runs per level while its grid exists; `finish` clusters the samples into openings.
    */
   private *openingSearch(input: RoomSceneInput, ray: Raycaster, previous?: RoomLighting) {
-    const doors: { id: string; box: Box3 }[] = []
-    const doorHoles: Box3[] = []
+    const doors = new RoomBoundsGrid<CachedDoorEntry>()
     const changedDoorBoxes: Box3[] = []
     const changedDoorMatchBoxes: Box3[] = []
     const prevDoors = previous?.doorCache
@@ -1329,8 +1323,7 @@ export class RoomLighting {
         seenDoorIds.add(opening.id)
         this.doorOrder.push(opening.id)
         this.doorCache.set(opening.id, entry)
-        doors.push({ id: entry.id, box: entry.box })
-        doorHoles.push(entry.hole)
+        doors.add(entry, entry.box.clone().expandByScalar(0.25))
       }
       yield
     }
@@ -1345,7 +1338,7 @@ export class RoomLighting {
     const doorOrderChanged = !previous || !sameRefList(previous.doorOrder, this.doorOrder)
     ray.far = 0.9
     const inputDocWalls = input.documentWalls ?? []
-    const documentWallGrid = new DocumentWallGrid(inputDocWalls)
+    const documentWallGrid = new RoomBoundsGrid<DocumentRoomWall>()
     const wallGrid = new MeshGrid()
     const changedWallBoxes = yield* wallGrid.build(
       input.walls.map((wall) => wall.object),
@@ -1362,9 +1355,11 @@ export class RoomLighting {
       const prev = prevDocBoxes?.get(docKey)
       if (prev && prev.revision === rev) {
         this.docWallBoxes.set(docKey, prev)
+        documentWallGrid.add(wall, prev.box)
       } else {
         const box = documentWallWorldBox(wall)
         this.docWallBoxes.set(docKey, { revision: rev, box })
+        documentWallGrid.add(wall, box)
         changedWallBoxes.push(box)
         if (prev) changedWallBoxes.push(prev.box)
       }
@@ -1445,7 +1440,10 @@ export class RoomLighting {
       box.min.y = floorY + 0.35
       box.max.y = floorY + 1.6
       const documentWalls = documentWallGrid.near(box)
-      const localDoors = doorHoles.filter((hole) => hole.intersectsBox(box))
+      const localDoors = doors
+        .near(box)
+        .map((entry) => entry.hole)
+        .filter((hole) => hole.intersectsBox(box))
       const roomIdSet = new Set<number>()
       if (tile.uniform) {
         roomIdSet.add(cells[j0 * stride + i0]!)
@@ -1633,7 +1631,7 @@ export class RoomLighting {
   private openingFromRun(
     members: number[],
     s: OpeningSamples,
-    doors: { id: string; box: Box3 }[],
+    doors: RoomBoundsGrid<CachedDoorEntry>,
   ): Opening {
     const run = members.map((k) => s.pts[k]!)
     const c = run.reduce((acc, p) => acc.add(p), new Vector3()).multiplyScalar(1 / run.length)
@@ -1666,12 +1664,8 @@ export class RoomLighting {
     const roomB = s.b >= 0 ? this.rooms[s.b] : undefined
     const floorY = this.levels[s.level]?.y ?? 0
     // Door in this opening? → its height + state. Otherwise floor to the lower ceiling.
-    const door = doors.find((d) =>
-      d.box
-        .clone()
-        .expandByScalar(0.25)
-        .containsPoint(c.clone().setY(floorY + 1)),
-    )
+    const point = c.clone().setY(floorY + 1)
+    const door = doors.near(new Box3(point, point))[0]
     const ceil = Math.min(roomA.ceilingY, roomB?.ceilingY ?? roomA.ceilingY)
     const height = door
       ? Math.min(door.box.max.y - floorY, ceil - floorY)

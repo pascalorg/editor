@@ -1,10 +1,11 @@
 // @ts-expect-error — bun:test is provided by the Bun runtime; viewer does not
 // depend on @types/bun so the import type is unresolved at compile time.
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import type { AnyNodeId } from '@pascal-app/core'
 import { sceneRegistry } from '@pascal-app/core'
 import * as THREE from 'three'
 import { applyIsolation, clearIsolation, isIsolationActive, refreshIsolation } from './isolation'
+import { LayerPassIndex } from './layer-pass'
 import { SCENE_LAYER, SHADOW_ONLY_LAYER } from './layers'
 import { applyShadowOnly, clearShadowOnly } from './shadow-only'
 
@@ -231,6 +232,38 @@ describe('preset isolation includes presentation geometry', () => {
     batch.dispose()
   })
 })
+
+test.each([true, false])(
+  'isolation skips unchanged walks and notices a late nested mesh (layer index %s)',
+  (observed) => {
+    const scene = new THREE.Scene()
+    const index = observed ? new LayerPassIndex(scene, []) : null
+    const root = register('level_isolate')
+    const focus = register('item_focus')
+    scene.add(root, focus)
+    const walk = spyOn(scene, 'traverse')
+    const values = spyOn(sceneRegistry.nodes, 'values')
+    try {
+      isolate('item_focus')
+      refreshIsolation(scene)
+      walk.mockClear()
+      values.mockClear()
+      for (let i = 0; i < 5; i++) refreshIsolation(scene)
+      expect(walk).not.toHaveBeenCalled()
+      expect(values).not.toHaveBeenCalled()
+      const late = new THREE.Mesh()
+      root.add(late)
+      refreshIsolation(scene)
+      expect(late.layers.isEnabled(SCENE_LAYER)).toBe(false)
+    } finally {
+      walk.mockRestore()
+      values.mockRestore()
+      clearIsolation()
+      sceneRegistry.clear()
+      index?.dispose()
+    }
+  },
+)
 
 test('exact isolation excludes registered openings but preserves wall geometry and restores preset semantics', () => {
   const wall = register('wall_test')

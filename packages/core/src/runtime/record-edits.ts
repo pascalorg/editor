@@ -1,4 +1,5 @@
 import type { AnyNode } from '../schema/types'
+import { areSemanticValuesEqual } from '../utils/semantic-equal'
 import { matchesNodePredicate } from './dependencies'
 import {
   diffRegisteredNodeRecords,
@@ -145,4 +146,15 @@ export function recordEdits(
 /** The immediate source of a sparse overlay, for incremental derived indexes. */
 export function recordBase<T extends object>(record: T): T | undefined {
   return bases.get(record) as T | undefined
+}
+
+/** Only a node's child list changed: its children's own changes are what passes react to. */
+export function onlyChildListChanged(previous: AnyNode | undefined, next: AnyNode | undefined) {
+  if (!(previous && next)) return false
+  const a = previous as Record<string, unknown>
+  const b = next as Record<string, unknown>
+  for (const key in b)
+    if (key !== 'children' && !areSemanticValuesEqual(a[key], b[key])) return false
+  for (const key in a) if (key !== 'children' && !(key in b)) return false
+  return true
 }

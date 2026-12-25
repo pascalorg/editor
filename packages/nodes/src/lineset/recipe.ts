@@ -1,5 +1,4 @@
 import { CylinderGeometry, Group, SphereGeometry, Vector3 } from 'three'
-import { INCHES_TO_METERS } from '../duct-segment/profile'
 import {
   GeometryMesh as Mesh,
   type GeometryMaterial as MeshStandardMaterial,
@@ -65,7 +64,7 @@ export function buildLinesetGeometry(node: LinesetNode): Group {
   const group = new Group()
   if (node.path.length < 2) return group
 
-  const copperR = (node.suctionDiameter * INCHES_TO_METERS) / 2
+  const copperR = node.suctionDiameter / 2
   const jacketR = node.insulated ? copperR + INSULATION_THICKNESS_M : copperR
 
   const copperMat = standardMaterial({

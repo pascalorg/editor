@@ -1,4 +1,12 @@
-import { type DoorNode, getDoorOpeningSize, openingHostFacing } from '@pascal-app/core'
+import {
+  type DoorNode,
+  getDoorOpeningSize,
+  isNativeDoor,
+  isNativeWall,
+  isNativeWindow,
+  openingHostFacing,
+  TUNING,
+} from '@pascal-app/core'
 // Runtime glue between the pure `computeOpeningGuides` geometry (core) and the
 // editor's 3D guide store, used by the door/window move + placement tools. Lives
 // in `nodes` (not core) because it talks to the editor store; kept thin so each
@@ -21,8 +29,6 @@ import {
 import { wallOpeningCeilingOver } from '@pascal-app/core/building'
 import { type OpeningGuide3D, useOpeningGuides } from '@pascal-app/editor'
 
-// Parity with `snapLocalXToNeighbors`' along-wall threshold.
-const SILL_SNAP_THRESHOLD_M = 0.08
 // Hide a dimension that has collapsed to nothing (sill flush to the floor, or
 // head flush to the wall top) so it doesn't render a zero-length "0m" pill.
 const MIN_DIMENSION_M = 0.02
@@ -43,7 +49,7 @@ export function collectOpeningSiblings(
   for (const childId of childIds) {
     if (childId === movingId) continue
     const node = nodes[childId as AnyNodeId]
-    if (!node || (node.type !== 'door' && node.type !== 'window')) continue
+    if (!node || (!isNativeDoor(node) && !isNativeWindow(node))) continue
     const size = getDoorOpeningSize(node)
     out.push({
       id: node.id,
@@ -91,7 +97,7 @@ export function resolveSillSnap(args: {
       height: args.height,
     },
     siblings,
-    SILL_SNAP_THRESHOLD_M,
+    TUNING.line.align,
   )
   return match ? args.localY + match.snap : null
 }
@@ -268,7 +274,7 @@ export function publishOpeningResizeGuides(
 ): void {
   const nodes = useScene.getState().nodes
   const wall = node.parentId ? nodes[node.parentId as AnyNodeId] : undefined
-  if (wall?.type !== 'wall') return
+  if (!isNativeWall(wall)) return
   const size = getDoorOpeningSize(node)
   publishOpeningGuides3D({
     wall,

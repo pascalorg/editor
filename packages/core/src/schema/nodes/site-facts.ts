@@ -25,7 +25,7 @@ export const SiteParcel = z.object({
   source: z.string().optional(),
   county: z.string().optional(),
   state: z.string().optional(),
-  lotAreaSqFt: z.number().optional(),
+  lotArea: z.number().optional(),
   originLngLat: z.tuple([z.number(), z.number()]).optional(),
   resolvedAt: z.string().optional(),
   /** GIS layer / registry the polygon came from, e.g. `arcgis-fl`. */

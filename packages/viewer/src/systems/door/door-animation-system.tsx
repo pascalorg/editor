@@ -1,5 +1,15 @@
-import { type AnyNodeId, type DoorNode, emitter, useInteractive, useScene } from '@pascal-app/core'
+import {
+  type AnyNodeId,
+  type DoorNode,
+  emitter,
+  isNativeDoor,
+  sceneRegistry,
+  useInteractive,
+  useScene,
+} from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
+import { applySwingLeafPose, canPoseInPlace, poseDoorMovingParts } from './door-system'
+import { poseOpening } from './opening-motion'
 
 const easeDoorAnimation = (value: number) => value * value * (3 - 2 * value)
 
@@ -15,7 +25,7 @@ export const DoorAnimationSystem = () => {
       const typedDoorId = doorId as AnyNodeId
       const scene = useScene.getState()
       const node = scene.nodes[typedDoorId]
-      if (node?.type !== 'door') {
+      if (!isNativeDoor(node)) {
         interactive.cancelDoorAnimation(typedDoorId)
         interactive.removeDoorOpenState(typedDoorId)
         continue
@@ -28,10 +38,16 @@ export const DoorAnimationSystem = () => {
 
       const progress = Math.min(1, (now - startedAt) / animation.durationMs)
       const value = animation.from + (animation.to - animation.from) * easeDoorAnimation(progress)
-      // No dirty mark per tick: DoorSystem rebuilds any door with an entry in
-      // `doorAnimations`, and a dirty mark is a one-shot work item, not a
-      // needs-frame signal — per-tick marks kept the scene from ever settling.
       interactive.setDoorOpenState(typedDoorId, { [animation.field]: value })
+      if (
+        !canPoseInPlace(node) ||
+        !poseOpening(sceneRegistry.nodes.get(typedDoorId), (root) => {
+          if (animation.field !== 'swingAngle') return poseDoorMovingParts(node, root, value)
+          applySwingLeafPose(node, root, Math.max(0, Math.min(Math.PI / 2, value)))
+          return root.children.some((child) => child.userData.pascalSwingLeaf)
+        })
+      )
+        scene.markDirty(typedDoorId)
 
       if (progress < 1) continue
 

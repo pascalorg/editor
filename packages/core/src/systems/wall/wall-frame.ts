@@ -1,4 +1,5 @@
 import type { SceneNodes } from '../../lib/structure-kernel'
+import { isNativeWall } from '../../schema/element-base-kinds'
 import type { ItemNode } from '../../schema/nodes/item'
 import type { WallNode } from '../../schema/nodes/wall'
 import type { AnyNode } from '../../schema/types'
@@ -59,11 +60,11 @@ export function getWallMountedItemZ(
   host: AnyNode | null | undefined,
 ): number | null {
   if (item.asset.attachTo === 'wall') {
-    return host?.type === 'wall' ? item.position[2] + getWallBodyCenterOffset(host) : null
+    return isNativeWall(host) ? item.position[2] + getWallBodyCenterOffset(host) : null
   }
   if (item.asset.attachTo !== 'wall-side') return null
   const face = item.side === 'front' ? 'a' : 'b'
-  if (host?.type === 'wall') return getWallLocalFaceZ(host, face)
+  if (isNativeWall(host)) return getWallLocalFaceZ(host, face)
   if (host?.type === 'roof-segment') {
     return getWallLocalFaceZ({ thickness: host.wallThickness }, face)
   }
@@ -221,7 +222,7 @@ export function planWallJustification(
   justification: WallJustification | undefined,
 ): Array<{ id: WallNode['id']; data: Pick<WallNode, 'justification'> }> {
   const wall = nodes[wallId]
-  if (wall?.type !== 'wall') throw Error('Select a wall.')
+  if (!isNativeWall(wall)) throw Error('Select a wall.')
   if (wall.justification === justification) return []
   return [{ id: wall.id, data: buildWallJustificationPatch(justification) }]
 }

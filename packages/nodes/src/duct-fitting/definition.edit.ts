@@ -1,7 +1,9 @@
+import { keyLabel } from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
 import { ductBodyPaint } from '../shared/duct-body-paint'
 import { rotateFittingNode } from '../shared/fitting-rotation'
 import { ductFittingToolOptions } from '../shared/fitting-tool-options'
+import { isPortKind } from '../shared/linked-port'
 import { ductFittingParametrics } from './parametrics'
 import type { DuctFittingNode } from './schema'
 
@@ -17,11 +19,11 @@ export const ductFittingEditContribution: NodeEditContribution<typeof DuctFittin
   // badge live in `./selection.tsx`.
   keyboardActions: {
     r: {
-      appliesTo: (node) => node.type === 'duct-fitting',
+      appliesTo: (node) => isPortKind(node, 'duct-fitting'),
       run: (node) => rotateFittingNode(node, 1),
     },
     t: {
-      appliesTo: (node) => node.type === 'duct-fitting',
+      appliesTo: (node) => isPortKind(node, 'duct-fitting'),
       run: (node) => rotateFittingNode(node, -1),
     },
     axisCycling: true,
@@ -43,7 +45,7 @@ export const ductFittingEditContribution: NodeEditContribution<typeof DuctFittin
   toolHints: [
     { key: 'Click', label: 'Place fitting' },
     { key: 'Hover a duct end', label: 'Snap onto the run' },
-    { key: 'R / T', label: 'Rotate ±45°' },
+    { key: keyLabel('turn', 'turnBack'), label: 'Rotate ±45°' },
     { key: 'Alt', label: 'Switch rotation axis (Y → X → Z)' },
     { key: 'Esc', label: 'Exit' },
   ],

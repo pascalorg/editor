@@ -1,6 +1,9 @@
 import { canonicalOpeningRing } from '../lib/canonical-opening-ring'
+import { derivedSides, isDrawnOwnedOpening } from '../lib/floor-opening-intent'
 import { area, type Ring, union } from '../lib/polygon-boolean'
+import { polygonContainsPolygon } from '../lib/polygon-relations'
 import type { AnyNode, CeilingNode, SlabNode, StairNode, StairSegmentNode } from '../schema'
+import { isNativeSlab } from '../schema/element-base-kinds'
 import { FloorOpeningNode } from '../schema/nodes/floor-opening'
 import { syncAutoElevatorOpenings } from '../systems/elevator/elevator-opening-sync'
 import { ensureMissingSlabOpenings } from '../systems/slab/ensure-slab-openings'
@@ -8,6 +11,18 @@ import { computeSegmentTransforms, rotateXZ } from '../systems/stair/stair-footp
 import { syncAutoStairOpenings } from '../systems/stair/stair-opening-sync'
 import { resolveStairTotalRise, syncStairRises } from '../systems/stair/stair-rise-query'
 import { loadMapMigration, loadMigration } from './load-migration'
+
+/**
+ * Before lifts notched a surface's edge, a shaft cut only what held it whole; a surface with a
+ * doubled corner was taken to hold every shaft.
+ */
+const legacyShaftCuts = (surface: Ring, shaft: Ring) =>
+  surface.some(([x, z], i) => {
+    const next = surface[(i + 1) % surface.length]!
+    return Math.hypot(next[0] - x, next[1] - z) < 1e-9
+  }) || polygonContainsPolygon(surface, shaft)
+    ? [shaft]
+    : []
 
 // Saved implicit openings used this geometry. Materializing them must not redesign a floor on load.
 function legacyStairOpening(
@@ -129,7 +144,7 @@ function materializeLegacyAutoOpeningsOnView(
 ) {
   let nodes = sourceNodes as Record<string, AnyNode>
   for (const surface of Object.values(nodes)) {
-    if (surface.type !== 'slab' && surface.type !== 'ceiling') continue
+    if (!isNativeSlab(surface) && surface.type !== 'ceiling') continue
     const kept = (surface.holes ?? []).flatMap((hole, index) => {
       const metadata = surface.holeMetadata?.[index]
       if (metadata?.source !== 'stair' && metadata?.source !== 'elevator')
@@ -175,7 +190,9 @@ function materializeLegacyAutoOpeningsOnView(
     pending = false
     const legacyStairUpdates = (view: Record<string, AnyNode>) =>
       syncAutoStairOpenings(view, legacyStairOpening)
-    for (const derive of [syncAutoElevatorOpenings, syncStairRises, legacyStairUpdates]) {
+    const legacyElevatorUpdates = (view: Record<string, AnyNode>) =>
+      syncAutoElevatorOpenings(view, legacyShaftCuts)
+    for (const derive of [legacyElevatorUpdates, syncStairRises, legacyStairUpdates]) {
       const updates =
         derive === syncStairRises
           ? syncStairRises(nodes, (stair: StairNode) => stair.position[1], true)
@@ -185,7 +202,7 @@ function materializeLegacyAutoOpeningsOnView(
       if (refreshExisting && derive !== syncStairRises)
         for (const update of updates) {
           const current = nodes[update.id]
-          if (current?.type !== 'slab' && current?.type !== 'ceiling') continue
+          if (!isNativeSlab(current) && current?.type !== 'ceiling') continue
           const data = update.data as Partial<SlabNode | CeilingNode>
           if (!data.holes || !data.holeMetadata) continue
           const ownerKey = (entry: (typeof current.holeMetadata)[number]) =>
@@ -235,24 +252,41 @@ function openingId(surfaceId: string, ownerId: string | undefined, polygon: Ring
   return `floor-opening_${hash.toString(36).padStart(16, '0')}`
 }
 
-function collapseOwnedOpenings(sourceNodes: Record<string, unknown>) {
-  const groups = new Map<string, FloorOpeningNode[]>()
-  for (const value of Object.values(sourceNodes)) {
+/** An opening whose stair or lift is still in the scene. */
+const isOwnedOpening = (opening: FloorOpeningNode, nodes: Record<string, unknown>) =>
+  opening.type === 'floor-opening' &&
+  (opening.source === 'stair' || opening.source === 'elevator') &&
+  !!opening.ownerId &&
+  (nodes[opening.ownerId] as AnyNode | undefined)?.type === opening.source
+
+/**
+ * The openings that stand for one opening of an owner on a storey. What follows the owner is one,
+ * however many surfaces it was stored for. A shape a person drew is that side's own: it joins
+ * another one only when both are of the same side.
+ */
+function sameOwnedOpenings(nodes: Record<string, unknown>) {
+  const storeys = new Map<string, FloorOpeningNode[]>()
+  for (const value of Object.values(nodes)) {
     const opening = value as FloorOpeningNode
-    if (
-      opening.type !== 'floor-opening' ||
-      (opening.source !== 'stair' && opening.source !== 'elevator') ||
-      !opening.ownerId ||
-      !opening.parentId ||
-      (sourceNodes[opening.ownerId] as AnyNode | undefined)?.type !== opening.source
-    )
-      continue
+    if (!isOwnedOpening(opening, nodes) || !opening.parentId) continue
     const key = JSON.stringify([opening.source, opening.ownerId, opening.parentId])
-    groups.set(key, [...(groups.get(key) ?? []), opening])
+    storeys.set(key, [...(storeys.get(key) ?? []), opening])
   }
+  return [...storeys.values()].flatMap((openings) => {
+    const sides = new Set(openings.filter((o) => !isDrawnOwnedOpening(o)).flatMap(derivedSides))
+    const apart = (o: FloorOpeningNode) => isDrawnOwnedOpening(o) && !sides.has(o.drawnOn)
+    return [
+      openings.filter((o) => !apart(o)),
+      openings.filter((o) => apart(o) && o.drawnOn === 'floor'),
+      openings.filter((o) => apart(o) && o.drawnOn === 'ceiling'),
+    ]
+  })
+}
+
+function collapseOwnedOpenings(sourceNodes: Record<string, unknown>) {
   let nodes = sourceNodes
   const remap = new Map<string, string>()
-  for (const openings of groups.values()) {
+  for (const openings of sameOwnedOpenings(sourceNodes)) {
     if (openings.length < 2) continue
     openings.sort(
       (a, b) =>
@@ -315,7 +349,7 @@ function collapseOwnedOpenings(sourceNodes: Record<string, unknown>) {
       if (children.length !== node.children.length) nodes[node.id] = { ...node, children }
       continue
     }
-    if (node.type !== 'slab' && node.type !== 'ceiling') continue
+    if (!isNativeSlab(node) && node.type !== 'ceiling') continue
     const retained: Array<{ hole: Ring; metadata: (typeof node.holeMetadata)[number] }> = []
     const seen = new Set<string>()
     for (const [index, hole] of (node.holes ?? []).entries()) {
@@ -347,12 +381,62 @@ function collapseOwnedOpenings(sourceNodes: Record<string, unknown>) {
   return nodes
 }
 
+/**
+ * Gives a stair's or lift's cuts back to it on a surface that lost their marks: a plugin wrote every
+ * hole back as `manual`, and each later pass added the cut once more. It is certain only when the
+ * opening names cuts for the surface, no hole there is marked as its own, and a hole has the exact
+ * outline of a named cut. Every other hole stays as it is.
+ */
+function reclaimOwnedHoles(sourceNodes: Record<string, unknown>): {
+  nodes: Record<string, unknown>
+  changed: boolean
+} {
+  const owners = new Map<string, Map<string, string>>()
+  for (const value of Object.values(sourceNodes)) {
+    const opening = value as FloorOpeningNode
+    if (!isOwnedOpening(opening, sourceNodes)) continue
+    for (const cuts of [opening.legacyPlateCuts, opening.legacyCeilingCuts])
+      for (const [surfaceId, rings] of Object.entries(cuts ?? {})) {
+        const surface = sourceNodes[surfaceId] as SlabNode | CeilingNode | undefined
+        if (surface?.holeMetadata?.some((entry) => entry?.openingId === opening.id)) continue
+        const named = owners.get(surfaceId) ?? new Map<string, string>()
+        for (const ring of rings) named.set(ringSignature(ring)!, opening.id)
+        owners.set(surfaceId, named)
+      }
+  }
+  let nodes = sourceNodes
+  for (const [surfaceId, named] of owners) {
+    const surface = sourceNodes[surfaceId] as SlabNode | CeilingNode | undefined
+    if (!Array.isArray(surface?.holes)) continue
+    const seen = new Set<string>()
+    let reclaimed = false
+    const kept = surface.holes.flatMap((hole, index) => {
+      const metadata = surface.holeMetadata?.[index] ?? { source: 'manual' as const }
+      const key = ringSignature(hole)!
+      const openingId = metadata.source === 'manual' ? named.get(key) : undefined
+      if (!openingId) return [{ hole, metadata }]
+      reclaimed = true
+      if (seen.has(key)) return []
+      seen.add(key)
+      return [{ hole, metadata: { source: 'floor-opening' as const, openingId } }]
+    })
+    if (!reclaimed) continue
+    if (nodes === sourceNodes) nodes = { ...sourceNodes }
+    nodes[surfaceId] = {
+      ...surface,
+      holes: kept.map((entry) => entry.hole),
+      holeMetadata: kept.map((entry) => entry.metadata),
+    }
+  }
+  return { nodes, changed: nodes !== sourceNodes }
+}
+
 function migrateOwnedFloorOpeningsOnView(sourceNodes: Record<string, unknown>) {
   let nodes = sourceNodes
   for (const value of Object.values(sourceNodes)) {
     const surface = value as SlabNode | CeilingNode
     if (
-      (surface.type !== 'slab' && surface.type !== 'ceiling') ||
+      (!isNativeSlab(surface) && surface.type !== 'ceiling') ||
       !surface.parentId ||
       !Array.isArray(surface.holes)
     )
@@ -374,7 +458,7 @@ function migrateOwnedFloorOpeningsOnView(sourceNodes: Record<string, unknown>) {
       const ownerId = owner?.type === metadata.source ? candidateId : undefined
       const id = openingId(surface.id, ownerId, hole)
       const existing = nodes[id] as FloorOpeningNode | undefined
-      const field = surface.type === 'slab' ? 'legacyPlateCuts' : 'legacyCeilingCuts'
+      const field = isNativeSlab(surface) ? 'legacyPlateCuts' : 'legacyCeilingCuts'
       const cuts = { ...(existing?.[field] ?? {}), [surface.id]: [hole] }
       if (nodes === sourceNodes) nodes = { ...sourceNodes }
       nodes[id] =
@@ -390,7 +474,7 @@ function migrateOwnedFloorOpeningsOnView(sourceNodes: Record<string, unknown>) {
               source: ownerId ? metadata.source : 'manual',
               ...(ownerId ? { ownerId } : {}),
               surfaceId: surface.id,
-              drawnOn: surface.type === 'slab' ? 'floor' : 'ceiling',
+              drawnOn: isNativeSlab(surface) ? 'floor' : 'ceiling',
               cutsPrimary: true,
               cutsAdjacent: false,
               [field]: cuts,
@@ -439,5 +523,11 @@ export const materializeLegacyAutoOpenings = loadMapMigration(
 export const migrateOwnedFloorOpenings = loadMigration(
   'owned floor openings',
   migrateOwnedFloorOpeningsOnView,
+  (nodes) => ({ nodes, changed: false }),
+)
+
+export const reclaimOwnedFloorOpeningHoles = loadMigration(
+  'owned opening marks',
+  reclaimOwnedHoles,
   (nodes) => ({ nodes, changed: false }),
 )

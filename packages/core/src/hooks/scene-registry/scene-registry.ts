@@ -16,30 +16,52 @@ import type * as THREE from 'three'
 type ByTypeMap = { [kind: string]: Set<string> }
 const byTypeStore = new Map<string, Set<string>>()
 
-class RevisionedMap<K, V> extends Map<K, V> {
+// Compiler frames are addressable, but only mounted renderer objects participate in frame systems.
+const mounted = new Map<string, THREE.Object3D>()
+const mountedIds = new WeakMap<THREE.Object3D, string>()
+const mountListeners = new Set<(id: string, object?: THREE.Object3D) => void>()
+function mountChanged(id: string, object?: THREE.Object3D) {
+  const old = mounted.get(id)
+  if (old) mountedIds.delete(old)
+  if (object && !object.userData?.compilerStandIn) {
+    mounted.set(id, object)
+    mountedIds.set(object, id)
+  } else {
+    if (!mounted.delete(id)) return
+    object = undefined
+  }
+  for (const listener of mountListeners) listener(id, object)
+}
+
+class RevisionedMap extends Map<string, THREE.Object3D> {
   revision = 0
 
-  override set(key: K, value: V) {
+  override set(key: string, value: THREE.Object3D) {
     if (this.has(key) && this.get(key) === value) return this
     super.set(key, value)
+    mountChanged(key, value)
     this.revision += 1
     return this
   }
 
-  override delete(key: K) {
+  override delete(key: string) {
     const deleted = super.delete(key)
-    if (deleted) this.revision += 1
+    if (deleted) {
+      this.revision += 1
+      mountChanged(key)
+    }
     return deleted
   }
 
   override clear() {
     if (this.size === 0) return
     super.clear()
+    for (const id of mounted.keys()) mountChanged(id)
     this.revision += 1
   }
 }
 
-const registeredNodes = new RevisionedMap<string, THREE.Object3D>()
+const registeredNodes = new RevisionedMap()
 
 const byTypeProxy = new Proxy({} as ByTypeMap, {
   get(_target, key) {
@@ -68,6 +90,14 @@ const byTypeProxy = new Proxy({} as ByTypeMap, {
 export const sceneRegistry = {
   // Master lookup: ID -> Object3D
   nodes: registeredNodes,
+  mountedId: (object: THREE.Object3D) => mountedIds.get(object),
+  mounted: mounted as ReadonlyMap<string, THREE.Object3D>,
+  onMountChange(listener: (id: string, object?: THREE.Object3D) => void) {
+    mountListeners.add(listener)
+    return () => {
+      mountListeners.delete(listener)
+    }
+  },
 
   get revision() {
     return registeredNodes.revision

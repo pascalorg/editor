@@ -45,6 +45,9 @@ export function polygonInteriorPoint(
   const minY = Math.min(...ys)
   const maxX = Math.max(...xs)
   const maxY = Math.max(...ys)
+  // An inscribed circle must fit across the narrower side of the bounding box.
+  // Once that bound is attained, subdividing a long corridor only finds ties.
+  const radiusLimit = Math.min(maxX - minX, maxY - minY) / 2
   const cell = (x: number, y: number, half: number) => {
     const point: [number, number] = [x, y]
     const distance = distanceToBoundary(polygon, point) * (containsPoint(polygon, point) ? 1 : -1)
@@ -85,6 +88,7 @@ export function polygonInteriorPoint(
   while (queue.length) {
     const current = pop()
     if (current.distance > best.distance) best = current
+    if (best.distance >= radiusLimit) break
     if (current.max - best.distance <= 0.001) continue
     const half = current.half / 2
     for (const dx of [-half, half]) {

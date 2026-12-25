@@ -3,6 +3,7 @@ import type {
   RidgeVentNode as RidgeVentNodeType,
 } from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
+import { placeRoofVent } from '../roof-vent/placement'
 import { roofBindingFields } from '../shared/roof-binding-fields'
 import { surfacePaintCapability } from '../shared/surface-paint'
 import { ridgeVentParametrics } from './parametrics'
@@ -122,13 +123,14 @@ export const ridgeVentEditContribution: NodeEditContribution<typeof RidgeVentNod
   snapProfile: 'item',
   placement: {
     placedFields: roofBindingFields,
+    create: placeRoofVent,
     family: 'place-on-surface',
     options: { surfaces: ['roof'], pose: 'vertical', parent: 'host', snapTo: ['ridge'] },
   },
 
   capabilities: {
     // Single painted surface — registry-driven paint dispatch (see chimney).
-    paint: surfacePaintCapability,
+    paint: { ...surfacePaintCapability, materialTarget: 'roof-vent' },
   },
   parametrics: ridgeVentParametrics,
   handles: ridgeVentHandles,

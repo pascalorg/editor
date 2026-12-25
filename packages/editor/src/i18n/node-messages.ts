@@ -1,4 +1,4 @@
-import type { MessageDescriptor, PascalI18n } from '@pascal-app/core'
+import type { MessageDescriptor, ParamText, PascalI18n } from '@pascal-app/core'
 import { prettifyEnumValue, prettifyKey } from '../components/ui/panels/parametric-field-utils'
 
 /**
@@ -131,7 +131,10 @@ export function toolHintKeyDescriptor(key: string): MessageDescriptor | undefine
  * field names and enum options it prettifies from keys. Shared across kinds,
  * so "Dimensions" or "Height" is translated once.
  */
-function inspectorMessage(scope: 'action' | 'field' | 'group' | 'option', english: string) {
+function inspectorMessage(
+  scope: 'action' | 'field' | 'group' | 'option' | 'text',
+  english: string,
+) {
   const message = literal(english)
   return {
     id: `editor.inspector.${scope}.${messageSlug(english)}.${messageHash(message)}`,
@@ -144,28 +147,128 @@ const targetGroupMessages = new Map<string, MessageDescriptor>([
   ['Identity', /* i18n */ { id: 'editor.inspector.group.identity', message: 'Identity' }],
   ['Parameters', /* i18n */ { id: 'editor.inspector.group.parameters', message: 'Parameters' }],
   ['Repetition', /* i18n */ { id: 'editor.inspector.group.repetition', message: 'Repetition' }],
+  ['Elevation', /* i18n */ { id: 'node.slab.panel.elevation', message: 'Elevation' }],
+  ['Height', /* i18n */ { id: 'node.ceiling.panel.height', message: 'Height' }],
+  ['Holes', /* i18n */ { id: 'node.slab.panel.holes', message: 'Holes' }],
+  ['Info', /* i18n */ { id: 'node.slab.panel.info', message: 'Info' }],
+  ['Layers', /* i18n */ { id: 'node.ceiling.buildUpSection.layers', message: 'Layers' }],
+  ['Roof system', /* i18n */ { id: 'node.roof.glazingPanel.roofSystem', message: 'Roof system' }],
+  [
+    'Grid across the roof',
+    /* i18n */ { id: 'node.roof.glazingPanel.gridAcrossTheRoof', message: 'Grid across the roof' },
+  ],
+  [
+    'Grid along the length',
+    /* i18n */ {
+      id: 'node.roof.glazingPanel.gridAlongTheLength',
+      message: 'Grid along the length',
+    },
+  ],
+  [
+    'Grid along the slope',
+    /* i18n */ { id: 'node.roof.glazingPanel.gridAlongTheSlope', message: 'Grid along the slope' },
+  ],
+  [
+    'Grid within each arch bay',
+    /* i18n */ {
+      id: 'node.roof.glazingPanel.gridWithinEachArchBay',
+      message: 'Grid within each arch bay',
+    },
+  ],
+  ['Framing', /* i18n */ { id: 'node.roof.glazingPanel.framing', message: 'Framing' }],
+  ['Glass', /* i18n */ { id: 'node.roof.glazingPanel.glass', message: 'Glass' }],
+  ['Infill', /* i18n */ { id: 'node.roof.glazingPanel.infill', message: 'Infill' }],
+  [
+    'Individual panels',
+    /* i18n */ {
+      id: 'node.roof.glazingPanelEditor.individualPanels',
+      message: 'Individual panels',
+    },
+  ],
+  ['Roof Type', /* i18n */ { id: 'node.roofSegment.panel.roofType', message: 'Roof Type' }],
+  ['Trim', /* i18n */ { id: 'node.roofSegment.panel.trim', message: 'Trim' }],
+  ['Drainage', /* i18n */ { id: 'node.roofSegment.panel.drainage', message: 'Drainage' }],
+  [
+    'Conical Shape',
+    /* i18n */ { id: 'node.roofSegment.panel.conicalShape', message: 'Conical Shape' },
+  ],
+  ['Wall Height', /* i18n */ { id: 'node.roofSegment.panel.wallHeight', message: 'Wall Height' }],
+  ['Barrel arch', /* i18n */ { id: 'node.roof.barrelPanel.barrelArch', message: 'Barrel arch' }],
+  ['Pitch', /* i18n */ { id: 'node.roofSegment.panel.pitch', message: 'Pitch' }],
 ])
 
 export function inspectorGroupDescriptor(label: string): MessageDescriptor {
   return targetGroupMessages.get(label) ?? inspectorMessage('group', label)
 }
 
+// Actions a definition computes from the scene, in the inspector and the action menus.
+const targetActionMessages = new Map<string, MessageDescriptor>([
+  ['Detach part', /* i18n */ { id: 'editor.inspector.action.detachPart', message: 'Detach part' }],
+  ['Add hole', /* i18n */ { id: 'editor.inspector.action.addHole', message: 'Add hole' }],
+  [
+    'Cut opening: rectangle',
+    /* i18n */ {
+      id: 'editor.inspector.action.cutOpeningRectangle',
+      message: 'Cut opening: rectangle',
+    },
+  ],
+  [
+    'Cut opening: polygon',
+    /* i18n */ { id: 'editor.inspector.action.cutOpeningPolygon', message: 'Cut opening: polygon' },
+  ],
+  [
+    'Cut hatch: rectangle',
+    /* i18n */ { id: 'editor.inspector.action.cutHatchRectangle', message: 'Cut hatch: rectangle' },
+  ],
+  [
+    'Cut hatch: polygon',
+    /* i18n */ { id: 'editor.inspector.action.cutHatchPolygon', message: 'Cut hatch: polygon' },
+  ],
+])
+
 export function inspectorActionDescriptor(label: string): MessageDescriptor {
-  if (label === 'Detach part') {
-    return /* i18n */ { id: 'editor.inspector.action.detachPart', message: 'Detach part' }
-  }
-  return inspectorMessage('action', label)
+  return targetActionMessages.get(label) ?? inspectorMessage('action', label)
 }
 
-// Field names, by `kind.key`, whose display copy differs from the stored key; the key
-// stays for saved scenes.
-const fieldNames: Record<string, string> = {
-  'tree.density': 'Leaf density',
-  'tree.bark': 'Trunk',
+export function inspectorFieldDescriptor(key: string): MessageDescriptor {
+  return inspectorMessage('field', prettifyKey(key))
 }
 
-export function inspectorFieldDescriptor(key: string, kind?: string): MessageDescriptor {
-  return inspectorMessage('field', fieldNames[`${kind}.${key}`] ?? prettifyKey(key))
+/** A field's own name, where the definition gives one instead of its key. */
+export function inspectorLabelDescriptor(label: string): MessageDescriptor {
+  return inspectorMessage('field', label)
+}
+
+/** Prose a definition shows in the inspector (hints, list rows), as written. */
+export function inspectorTextDescriptor(text: string): MessageDescriptor {
+  return inspectorMessage('text', text)
+}
+
+/** Definition copy as shown: a message as it is, English through the id `describe` derives. */
+export function inspectorText(
+  text: ParamText,
+  i18n: PascalI18n,
+  describe: (english: string) => MessageDescriptor = inspectorTextDescriptor,
+): string {
+  if (typeof text === 'string') return i18n._(describe(text))
+  const values = Object.fromEntries(
+    Object.entries(text.values ?? {}).map(([name, value]) => [
+      name,
+      value && typeof value === 'object' && 'id' in value
+        ? inspectorText(value as MessageDescriptor, i18n)
+        : value,
+    ]),
+  )
+  return i18n._({ ...text, values })
+}
+
+export function inspectorFieldLabel(
+  field: { key: PropertyKey; label?: ParamText },
+  i18n: PascalI18n,
+): string {
+  return field.label === undefined
+    ? i18n._(inspectorFieldDescriptor(String(field.key)))
+    : inspectorText(field.label, i18n, inspectorLabelDescriptor)
 }
 
 export function inspectorOptionDescriptor(value: string): MessageDescriptor {

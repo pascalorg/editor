@@ -1,17 +1,6 @@
 import { expect, test } from 'bun:test'
-import {
-  buildWallFinishLayout,
-  calculateLevelMiters,
-  DoorNode,
-  getOpeningWallPlacement,
-  LevelNode,
-  sceneRegistry,
-  useScene,
-  WallNode,
-  WindowNode,
-} from '@pascal-app/core'
+import { DoorNode, sceneRegistry, useScene, WindowNode } from '@pascal-app/core'
 import { DocumentWorkerPool, SceneDocument } from '@pascal-app/core/document'
-import { geometryBufferHash } from '@pascal-app/core/geometry'
 import { familyVersionFields } from '@pascal-app/core/scene-migrations'
 import {
   type BatchedMesh,
@@ -24,22 +13,10 @@ import {
   Raycaster,
   Vector3,
 } from 'three'
-import { connectGeometryWorkers, workerBufferGeometry } from '../../lib/geometry-workers'
-import {
-  buildPlainDoorGeometry,
-  resolveDoorGeometryDependencies,
-} from '../../systems/door/door-recipe'
+import { connectGeometryWorkers } from '../../lib/geometry-workers'
 import { buildDoorPreviewMesh } from '../../systems/door/door-system'
-import type {
-  LegacyWorkerOutput,
-  LegacyWorkerRequest,
-} from '../../systems/geometry/legacy-worker-protocol'
-import { generateExtrudedWall } from '../../systems/wall/wall-geometry'
-import {
-  buildPlainWindowGeometry,
-  resolveWindowGeometryDependencies,
-} from '../../systems/window/window-recipe'
 import { buildWindowPreviewMesh } from '../../systems/window/window-system'
+import type { PageWorkerOutput, PageWorkerRequest } from './page-worker'
 import { COMPILER_CELL_SIZE, RenderCompiler } from './render-compiler'
 import { compiledSceneGeometry, trackCompiledGeometry } from './scene-geometry'
 import type { CompilerPrimitive } from './types'
@@ -66,7 +43,7 @@ function primitive(x: number, hash = 'box'): CompilerPrimitive {
   }
 }
 function pool(document: SceneDocument) {
-  return new DocumentWorkerPool<LegacyWorkerRequest, LegacyWorkerOutput>(
+  return new DocumentWorkerPool<PageWorkerRequest, PageWorkerOutput>(
     document,
     () => new Worker(new URL('../../systems/geometry/legacy.worker.ts', import.meta.url)),
     2,
@@ -142,118 +119,8 @@ test('worker merged pages and cached BVHs preserve long-building picking, previe
   }
 })
 
-test('legacy worker returns identical wall, opening, and collision buffers', async () => {
-  const level = LevelNode.parse({ id: 'level_worker', height: 3, children: ['wall_worker'] })
-  const wall = WallNode.parse({
-    id: 'wall_worker',
-    parentId: level.id,
-    start: [0, 0],
-    end: [5, 0],
-    children: ['door_worker', 'window_worker'],
-  })
-  const door = DoorNode.parse({ id: 'door_worker', parentId: wall.id, position: [1, 1, 0] })
-  const window = WindowNode.parse({ id: 'window_worker', parentId: wall.id, position: [3, 1.5, 0] })
-  const nodes = { [level.id]: level, [wall.id]: wall, [door.id]: door, [window.id]: window }
-  const document = new SceneDocument({
-    ...familyVersionFields(),
-    nodes,
-    rootNodeIds: [level.id],
-    collections: {},
-    materials: {},
-    installedPlugins: [],
-  })
-  const workers = pool(document)
-  try {
-    for (const [node, builder] of [
-      [door, buildPlainDoorGeometry],
-      [window, buildPlainWindowGeometry],
-    ] as const) {
-      const result = await workers.run({ kind: 'opening', nodeId: node.id, deps: {} })
-      const expected = builder({
-        node: node as never,
-        deps: {},
-        detail: 'high',
-        depsVersion: 'live',
-      })
-      expect(result.result?.geometryHash).toBe(expected.geometryHash)
-      expect(result.result?.parts.map(geometryBufferHash)).toEqual(
-        expected.parts.map(geometryBufferHash),
-      )
-      const prepared = await workers.run({ kind: 'prepare-opening', nodeId: node.id })
-      const deps =
-        node.type === 'door'
-          ? resolveDoorGeometryDependencies(node, document.view().nodes)
-          : resolveWindowGeometryDependencies(node, document.view().nodes)
-      expect(prepared.opening?.deps).toEqual(deps)
-      expect(prepared.opening?.placement).toEqual(
-        getOpeningWallPlacement(wall, node, document.view().nodes),
-      )
-      expect(prepared.result?.geometryHash).toBe(
-        builder({ node: node as never, deps, detail: 'high', depsVersion: 'live' }).geometryHash,
-      )
-    }
-    expect((await workers.run({ kind: 'miters', nodeId: level.id })).miters).toEqual(
-      calculateLevelMiters([wall]),
-    )
-    const support = {
-      elevation: 0,
-      baseElevation: 0,
-      baseSegments: [{ start: 0, end: 1, elevation: 0 }],
-    }
-    const result = await workers.run({
-      kind: 'wall',
-      nodeId: wall.id,
-      support,
-      planeTop: 3,
-      children: [door, window],
-      finish: buildWallFinishLayout(wall, []),
-    })
-    const geometry = workerBufferGeometry(result.wall!)
-    const expected = generateExtrudedWall(
-      wall,
-      [door, window],
-      calculateLevelMiters([wall]),
-      0,
-      0,
-      support.baseSegments,
-      3,
-      undefined,
-      undefined,
-      buildWallFinishLayout(wall, []),
-      nodes,
-      'deferred',
-    )
-    for (const [name, attribute] of Object.entries(expected.attributes))
-      expect(geometry.attributes[name]!.array).toEqual(attribute.array)
-    expect(geometry.index?.array).toEqual(expected.index?.array)
-    expect(geometry.groups).toEqual(expected.groups)
-    const collision = generateExtrudedWall(
-      wall,
-      [],
-      calculateLevelMiters([wall]),
-      0,
-      0,
-      support.baseSegments,
-      3,
-      undefined,
-      undefined,
-      undefined,
-      nodes,
-      'deferred',
-    )
-    for (const [name, attribute] of Object.entries(collision.attributes))
-      expect(result.collision!.attributes[name]!.array).toEqual(attribute.array)
-    expect(result.collision!.indices).toEqual(collision.index?.array)
-    collision.dispose()
-    geometry.dispose()
-    expected.dispose()
-  } finally {
-    workers.dispose()
-  }
-})
-
 test('door and window ghosts build synchronously with connected workers', () => {
-  const service = connectGeometryWorkers(useScene.document, () => {})
+  const service = connectGeometryWorkers(useScene.document)
   try {
     for (const mesh of [
       buildDoorPreviewMesh(DoorNode.parse({ id: 'door_ghost' })),
@@ -269,7 +136,7 @@ test('door and window ghosts build synchronously with connected workers', () => 
 
 test('compiler preserves picking when worker construction fails', async () => {
   const document = new SceneDocument()
-  const workers = new DocumentWorkerPool<LegacyWorkerRequest, LegacyWorkerOutput>(document, () => {
+  const workers = new DocumentWorkerPool<PageWorkerRequest, PageWorkerOutput>(document, () => {
     throw new Error('CSP')
   })
   const compiler = new RenderCompiler(new Group())

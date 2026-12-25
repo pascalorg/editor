@@ -32,7 +32,7 @@ import {
   useMovingNode,
   usePlacementPreview,
 } from '@pascal-app/editor'
-import { NodeRenderer, useViewer, WallSystem } from '@pascal-app/viewer'
+import { NodeChildren, useViewer } from '@pascal-app/viewer'
 import { extend, useFrame } from '@react-three/fiber'
 import { act, create } from '@react-three/test-renderer'
 import { useRef } from 'react'
@@ -43,6 +43,7 @@ import { sfxEmitter } from '../../../editor/src/lib/sfx-bus'
 import {
   CatalogMover,
   installMountedScene,
+  mountCompiled,
   placementNode,
   placementObject,
   SceneSystems,
@@ -146,7 +147,10 @@ beforeEach(() => {
       cancelAnimationFrame: () => {},
     }),
     PointerEvent: class extends Event {
-      constructor(type: string, { bubbles, ...props }: EventInit & object) {
+      constructor(
+        type: string,
+        { bubbles, isTrusted: _, ...props }: EventInit & { isTrusted?: boolean },
+      ) {
         super(type, { bubbles })
         Object.assign(this, props)
       }
@@ -341,13 +345,7 @@ async function pointer(type: string, p: readonly number[]) {
     )
   })
 }
-function RenderedScene({
-  levelId,
-  structural = false,
-}: {
-  levelId: AnyNodeId
-  structural?: boolean
-}) {
+function RenderedScene({ levelId }: { levelId: AnyNodeId }) {
   const active = useMovingNode()
   useKeyboard()
   const level = useScene((s) => s.nodes[levelId]) as LevelNode
@@ -357,14 +355,11 @@ function RenderedScene({
     <>
       <group position={[10, 2, -3]} rotation-y={0.4}>
         <group ref={ref}>
-          {level.children.map((id) => (
-            <NodeRenderer key={id} nodeId={id} />
-          ))}
+          <NodeChildren ids={level.children} />
         </group>
         {active && <PlacementFamilyTool />}
       </group>
       <SceneSystems />
-      {structural && <WallSystem />}
       <FloorplanRegistryLayer />
       <FloorplanPlacementPreviewLayer />
     </>
@@ -682,7 +677,15 @@ test('fresh procedural preset subtree remains on floor and commits remapped atta
   const { host, child, level, slab } = fixture('named', 'procedural-item', false)
   const nodes = useScene.getState().nodes
   const fresh = { ...nodes[host.id]!, metadata: { isNew: true } }
-  useScene.setState({ nodes: { ...nodes, [host.id]: fresh } })
+  // Only what comes into the scene with the mark is placed.
+  const { [host.id]: _host, [child.id]: _child, ...before } = nodes
+  useScene.setState({ nodes: before })
+  useScene.getState().applyNodeChanges({
+    create: [fresh, nodes[child.id]!].map((node) => ({
+      node: node as AnyNode,
+      parentId: node.parentId as AnyNodeId,
+    })),
+  })
   useScene.temporal.getState().clear()
   const renderer = await create(<RenderedScene levelId={level.id} />)
   try {
@@ -781,7 +784,7 @@ for (const mounting of ['wall', 'roof', 'ceiling'] as const)
         [level.id]: { ...level, children: [mounting === 'roof' ? roof.id : parent.id] },
       },
     })
-    const renderer = await create(<RenderedScene levelId={level.id} structural />)
+    const renderer = await mountCompiled(<RenderedScene levelId={level.id} />)
     try {
       await settle(renderer)
       const graph = useScene.getState().nodes

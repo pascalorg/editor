@@ -1,6 +1,13 @@
+import { finishSteps } from '../ingress/steps'
 import { matchesNodePredicate, type NodePredicate } from '../runtime/dependencies'
-import { registerNodeDiff, registerNodeQueries } from '../runtime/node-queries'
+import {
+  registerElementDependents,
+  registerNodeDiff,
+  registerNodeQueries,
+} from '../runtime/node-queries'
 import type { WallNode } from '../schema'
+import { isNativeWall } from '../schema/element-base-kinds'
+import { isElementNode } from '../schema/element-classes'
 import type { AnyNode } from '../schema/types'
 import type { SceneSnapshot } from '../store/history-control'
 import {
@@ -14,8 +21,7 @@ const historyRoots = new WeakMap<object, { root?: RecordTree; base?: HistoryBase
 type HistoryBase = {
   snapshot: SceneSnapshot
   entries: Map<string, RecordTree[]>
-  nodeOrder?: Map<string, number>
-  indexed?: boolean
+  nodeOrder: Map<string, number>
 }
 const NODES_PREFIX = 'nodes:'
 const NODES_LIMIT = 'nodes;'
@@ -131,6 +137,37 @@ function replaceValue(tree: RecordTree, key: string, value: unknown, order?: num
     ? { ...tree, left: replaceValue(tree.left!, key, value, order) }
     : { ...tree, right: replaceValue(tree.right!, key, value, order) }
 }
+function indexKey(id: string | null | undefined) {
+  return id == null ? '-' : `${id.length}#${id}`
+}
+const membership = new WeakMap<AnyNode, string[]>()
+function buckets(node: AnyNode) {
+  const cached = membership.get(node)
+  if (cached) return cached
+  const parent = indexKey(node.parentId ?? null)
+  const kind = indexKey(node.type)
+  const keys = [`parent:${parent}:`, `kind:${kind}:`, `kind-parent:${kind}:${parent}:`]
+  if (isNativeWall(node))
+    for (const cell of wallAdjacencyCells(node) ?? ['overflow'])
+      keys.push(`wallcell:${parent}:${cell}:`)
+  const refs =
+    node.type === 'element-type'
+      ? (node.parts ?? []).map((part) => part.typeId)
+      : isElementNode(node)
+        ? [
+            node.typeId,
+            node.hostedBy?.hostId,
+            node.partOf?.assemblyId,
+            node.supportedBy?.nodeId,
+            node.containedIn,
+          ]
+        : undefined
+  if (refs)
+    for (const ref of new Set(refs))
+      if (ref && ref !== 'ground') keys.push(`dependent:${indexKey(ref)}:`)
+  if (Object.isFrozen(node)) membership.set(node, keys)
+  return keys
+}
 let nextRecordOrder = 0
 export class HistoryView {
   constructor(
@@ -139,15 +176,33 @@ export class HistoryView {
     private readonly base?: HistoryBase,
   ) {}
   static fromSnapshot(snapshot: SceneSnapshot, onEnumerate?: () => void): HistoryView {
-    return new HistoryView(undefined, onEnumerate, { snapshot, entries: new Map() })
+    return finishSteps(HistoryView.loadSteps(snapshot, onEnumerate))
+  }
+  static *loadSteps(
+    snapshot: SceneSnapshot,
+    onEnumerate?: () => void,
+    rank?: Record<string, number>,
+  ): Generator<void, HistoryView> {
+    const base: HistoryBase = { snapshot, entries: new Map(), nodeOrder: new Map() }
+    const ids = Object.keys(snapshot.nodes)
+    for (const id of ids) {
+      yield
+      const node = snapshot.nodes[id as keyof typeof snapshot.nodes]!
+      const order = rank?.[id] ?? base.nodeOrder.size - ids.length
+      base.nodeOrder.set(id, order)
+      for (const key of buckets(node)) {
+        let list = base.entries.get(key)
+        if (!list) {
+          list = []
+          base.entries.set(key, list)
+        }
+        list.push({ key: key + id, value: node, priority: 0, order })
+      }
+    }
+    return new HistoryView(undefined, onEnumerate, base)
   }
   private baselineOrder(id: string): number | undefined {
-    if (!this.base) return undefined
-    if (!this.base.nodeOrder) {
-      const ids = Object.keys(this.base.snapshot.nodes)
-      this.base.nodeOrder = new Map(ids.map((id, index) => [id, index - ids.length]))
-    }
-    return this.base.nodeOrder.get(id)
+    return this.base?.nodeOrder.get(id)
   }
   private nodeOrder(id: string): number | undefined {
     const entry = this.entry(`nodes:${id}`)
@@ -192,33 +247,6 @@ export class HistoryView {
       const section = prefix === 'collections:' ? snapshot.collections : snapshot.materials
       for (const [id, value] of Object.entries(section)) push(`${prefix}${id}`, value)
     } else {
-      if (!this.base.indexed) {
-        for (const [id, node] of Object.entries(snapshot.nodes)) {
-          const parent = JSON.stringify(node.parentId ?? null)
-          const buckets = [
-            `parent:${parent}:`,
-            `kind:${JSON.stringify(node.type)}:`,
-            `kind-parent:${JSON.stringify(node.type)}:${parent}:`,
-          ]
-          if (node.type === 'wall')
-            for (const cell of wallAdjacencyCells(node) ?? ['overflow'])
-              buckets.push(`wallcell:${JSON.stringify(node.parentId)}:${cell}:`)
-          for (const bucket of buckets) {
-            let entries = this.base.entries.get(bucket)
-            if (!entries) {
-              entries = []
-              this.base.entries.set(bucket, entries)
-            }
-            entries.push({
-              key: `${bucket}${id}`,
-              value: node,
-              priority: 0,
-              order: this.baselineOrder(id)!,
-            })
-          }
-        }
-        this.base.indexed = true
-      }
       return this.base.entries.get(prefix) ?? []
     }
     this.base.entries.set(prefix, result)
@@ -258,25 +286,25 @@ export class HistoryView {
     const prefixes = type
       ? [...new Set(typeof type === 'string' ? [type] : type)].map((kind) =>
           parentId !== undefined
-            ? `kind-parent:${JSON.stringify(kind)}:${JSON.stringify(parentId)}:`
-            : `kind:${JSON.stringify(kind)}:`,
+            ? `kind-parent:${indexKey(kind)}:${indexKey(parentId)}:`
+            : `kind:${indexKey(kind)}:`,
         )
       : parentId !== undefined
-        ? [`parent:${JSON.stringify(parentId)}:`]
+        ? [`parent:${indexKey(parentId)}:`]
         : ['nodes:']
     if (!type && parentId === undefined) this.onEnumerate?.()
     return prefixes
       .flatMap((prefix) => this.entries(prefix))
       .sort((a, b) => a.order - b.order)
-      .map((entry) => entry.value as AnyNode)
+      .map((entry) => this.get(`nodes:${(entry.value as AnyNode).id}`) as AnyNode)
       .filter((node) => matchesNodePredicate(node, where, kinds))
   }
-  set(key: string, value: unknown): HistoryView {
+  set(key: string, value: unknown, loadOrder?: number): HistoryView {
     let current = this.root
     while (current && current.key !== key)
       current = key < current.key ? current.left : current.right
     current ??= this.baseEntry(key)
-    const order = current?.value === undefined ? nextRecordOrder++ : current.order
+    const order = loadOrder ?? (current?.value === undefined ? nextRecordOrder++ : current.order)
     let root = this.root
     const writes = new Map<string, unknown>()
     const put = (entryKey: string, entryValue: unknown) => {
@@ -285,29 +313,18 @@ export class HistoryView {
     if (key.startsWith('nodes:')) {
       const old = current?.value as AnyNode | undefined
       const next = value as AnyNode | undefined
-      const wallKeys = (node: AnyNode) =>
-        node.type === 'wall'
-          ? (wallAdjacencyCells(node) ?? ['overflow']).map(
-              (cell) => `wallcell:${JSON.stringify(node.parentId)}:${cell}:${node.id}`,
-            )
-          : []
-      if (old) {
-        for (const key of wallKeys(old)) put(key, undefined)
-        put(`kind:${JSON.stringify(old.type)}:${old.id}`, undefined)
-        put(
-          `kind-parent:${JSON.stringify(old.type)}:${JSON.stringify(old.parentId ?? null)}:${old.id}`,
-          undefined,
-        )
-        put(`parent:${JSON.stringify(old.parentId ?? null)}:${old.id}`, undefined)
-      }
-      if (next) {
-        for (const key of wallKeys(next)) put(key, next)
-        put(`kind:${JSON.stringify(next.type)}:${next.id}`, next)
-        put(
-          `kind-parent:${JSON.stringify(next.type)}:${JSON.stringify(next.parentId ?? null)}:${next.id}`,
-          next,
-        )
-        put(`parent:${JSON.stringify(next.parentId ?? null)}:${next.id}`, next)
+      // Secondary indexes store membership. A geometry edit within the
+      // same buckets only replaces the primary record. Resolve its value
+      // from this version on read, never from a different history boundary.
+      const before = old ? buckets(old) : []
+      const after = next ? buckets(next) : []
+      if (before.length !== after.length || before.some((prefix, i) => prefix !== after[i])) {
+        const removed = new Set(before)
+        if (next)
+          for (const prefix of after) {
+            if (!removed.delete(prefix)) put(prefix + next.id, { id: next.id })
+          }
+        if (old) for (const prefix of removed) put(prefix + old.id, undefined)
       }
     }
     put(key, value)
@@ -353,8 +370,16 @@ export class HistoryView {
       if (section === 'nodes') this.onEnumerate?.()
       return this.entries(prefix).map((tree) => tree.key.slice(prefix.length))
     }
+    const cache = new Map<string, T>()
     return new Proxy({} as Record<string, T>, {
-      get: (_, key) => (typeof key === 'string' ? this.get(prefix + key) : undefined),
+      get: (_, key) => {
+        if (typeof key !== 'string') return undefined
+        const cached = cache.get(key)
+        if (cached !== undefined) return cached
+        const value = this.get(prefix + key) as T | undefined
+        if (value !== undefined) cache.set(key, value)
+        return value
+      },
       has: (_, key) => typeof key === 'string' && this.get(prefix + key) !== undefined,
       ownKeys: keys,
       getOwnPropertyDescriptor: (_, key) =>
@@ -392,6 +417,9 @@ export class HistoryView {
       return changed
     }
     historyRoots.set(nodes, { root: this.root, base: this.base })
+    const dependents = (id: string) =>
+      this.entries(`dependent:${indexKey(id)}:`).map((entry) => (entry.value as AnyNode).id)
+    registerElementDependents(nodes, dependents)
     registerNodeDiff(nodes, diffAgainst)
     registerNodeQueries(
       nodes,
@@ -404,9 +432,9 @@ export class HistoryView {
       if (!cells) return this.query({ type: 'wall', parentId: wall.parentId }) as WallNode[]
       const found = new Map<string, WallNode>()
       for (const cell of [...cells, 'overflow'])
-        for (const entry of this.entries(`wallcell:${JSON.stringify(wall.parentId)}:${cell}:`)) {
-          const node = entry.value as WallNode
-          found.set(node.id, node)
+        for (const entry of this.entries(`wallcell:${indexKey(wall.parentId)}:${cell}:`)) {
+          const { id } = entry.value as WallNode
+          if (!found.has(id)) found.set(id, this.get(`nodes:${id}`) as WallNode)
         }
       return [...found.values()]
     })
@@ -420,6 +448,7 @@ export class HistoryView {
           ),
         )
         historyRoots.set(plain, { root: this.root, base: this.base })
+        registerElementDependents(plain, dependents)
         registerNodeDiff(plain, diffAgainst)
         registerNodeQueries(
           plain,

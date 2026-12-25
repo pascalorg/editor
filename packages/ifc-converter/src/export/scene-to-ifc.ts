@@ -3,21 +3,29 @@ import {
   type AnyNode,
   type AnyNodeId,
   axisDatum,
+  type BeamNode,
   type BuildingNode,
+  beamPlan,
+  beamSection,
+  beamTopElevation,
   bimClassOf,
   CEILING_DRAW_OFFSET,
   type CeilingNode,
   type Collection,
   type ColumnNode,
-  calculateLevelMiters,
+  calculateWallMiters,
   DEFAULT_LEVEL_HEIGHT,
   DEFAULT_WALL_THICKNESS,
   type DoorNode,
   difference,
   doorOperator,
+  downspoutMount,
+  ELEMENT_BASE_KINDS,
   ELEMENT_CLASSES,
   type ElementAddress,
+  type ElementBaseKinds,
   type ElementTypeNode,
+  type ElevatorNode,
   formatNamePattern,
   getBlockFaceFrame,
   getDoorOpeningSize,
@@ -39,18 +47,27 @@ import {
   type ImportedMeshNode,
   intersection,
   isCurvedWall,
-  isElementNode,
+  isDrain,
+  isElementIn,
+  isNativeConstruction,
+  isNativeDoor,
+  isNativeWall,
+  isNativeWindow,
   isOutboardSlidingStyle,
+  isPortNode,
   isScriptedNode,
   type LevelNode,
   liftedManualSlab,
   measureStair,
   openingHostFacing,
   prepareSlabPolygonContext,
+  readOnlyNodeRecord,
   resolveCeilingHeight,
+  resolveElevatorServiceLevelIds,
   resolveMaterial,
   resolveWallExteriorSide,
   resolveWallTop,
+  roofVentType,
   type SceneMaterial,
   type SlabNode,
   type StairNode,
@@ -70,7 +87,7 @@ import {
 } from '@pascal-app/core'
 import {
   createElementTransformResolver,
-  elementContracts,
+  resolveElementHost,
 } from '@pascal-app/core/element-transform'
 import {
   geometryBufferHash,
@@ -84,7 +101,12 @@ import {
   isProceduralItem,
   proceduralLocalPose,
 } from '@pascal-app/core/procedural-items'
+import { circulationProperties } from '../circulation-products'
+import { distributionProperties, writeDistributionPorts } from '../distribution'
 import { DOOR_PARKING_LENGTHS } from '../door-semantics'
+import { roofProperties } from '../roof-products'
+import { isStructuralKind, structureProperties } from '../structural-products'
+import { connection, wallProperties } from '../wall-products'
 import { doorGlazingFraction, doorOperationForIfc } from './door-operation'
 import {
   bool,
@@ -121,12 +143,16 @@ export interface IfcMeshPart {
 }
 
 export interface IfcExportInput {
+  elementBase?: ElementBaseKinds
   nodes: Record<string, AnyNode>
   collections?: Readonly<Record<string, Collection>>
   /** Optional world-space rendered geometry; takes precedence over the plain builder. */
   meshes?: ReadonlyMap<string, IfcMeshPart[]>
   /** Node-pack plain builders, for export without a mounted viewer. Results use node-local coordinates. */
-  buildGeometry?: (node: AnyNode) => PlainGeometryResult | undefined
+  buildGeometry?: (
+    node: AnyNode,
+    options?: { individualParts?: boolean },
+  ) => PlainGeometryResult | undefined
   materials?: Readonly<Record<string, SceneMaterial>>
   projectName?: string
   author?: string
@@ -207,7 +233,7 @@ const NON_PHYSICAL_TYPES = new Set([
   'element-type',
 ])
 
-const NATIVE_TYPES = new Set(['wall', 'slab', 'ceiling', 'column', 'door', 'window'])
+const NATIVE_TYPES = new Set(['wall', 'slab', 'ceiling', 'column', 'beam', 'door', 'window'])
 
 const FURNISHING_TYPES = new Set(['item', 'procedural-item', 'cabinet', 'cabinet-module', 'shelf'])
 
@@ -284,6 +310,13 @@ function meshClassFor(node: AnyNode): ElementClass {
   switch (node.type as string) {
     case 'beam':
       return { entity: 'IFCBEAM', tail: withPredefined('IFCBEAM', 'BEAM') }
+    case 'roof-vent':
+    case 'cupola':
+      return {
+        entity: node.type === 'roof-vent' ? 'IFCAIRTERMINAL' : 'IFCDISCRETEACCESSORY',
+        objectType: isNativeConstruction(node) ? node.shapeSource.recipeId : node.type,
+        tail: (tag) => [tag, enumValue('USERDEFINED')],
+      }
     case 'chimney':
       return { entity: 'IFCCHIMNEY', tail: withPredefined('IFCCHIMNEY') }
     case 'solar-panel':
@@ -496,6 +529,8 @@ function generalElementClass(
       switch (bimClass) {
         case 'assembly':
           return [tag, enumValue('NOTDEFINED'), predefined]
+        case 'stair-flight':
+          return [tag, null, null, null, null, predefined]
         case 'window':
         case 'door':
           return [
@@ -506,11 +541,18 @@ function generalElementClass(
             enumValue('NOTDEFINED'),
             null,
           ]
+        case 'chimney':
+        case 'air-terminal':
+        case 'solar-device':
+        case 'transport-element':
+        case 'stair':
         case 'communications-appliance':
         case 'electric-appliance':
         case 'cable-carrier-segment':
         case 'unitary-equipment':
+        case 'roof':
         case 'slab':
+        case 'beam':
         case 'plate':
         case 'member':
         case 'column':
@@ -647,7 +689,13 @@ function buildingWorldToLocal(transform: BuildingTransform, baseY: number): (p: 
 
 /** Serialize a Pascal scene graph as an IFC4 STEP file plus an export report. */
 export function buildIfcExport(input: IfcExportInput): IfcExportResult {
-  const nodes = input.nodes
+  const nodes = readOnlyNodeRecord(input.nodes)
+  const kinds = input.elementBase ?? ELEMENT_BASE_KINDS
+  const isElementNode = (node: AnyNode | undefined): node is ElementLike => isElementIn(node, kinds)
+  const general = (node: AnyNode | undefined): node is ElementLike =>
+    isElementNode(node) &&
+    !isNativeConstruction(node) &&
+    ('containedIn' in node || 'shapeSource' in node)
   const meshes = input.meshes ?? new Map<string, IfcMeshPart[]>()
   const model = new IfcModel()
   const step = model.step
@@ -712,7 +760,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
 
   const sortedNodes = Object.values(nodes).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   const nodesByType = new Map<string, AnyNode[]>()
-  for (const node of sortedNodes) pushTo(nodesByType, node.type, node)
+  for (const node of sortedNodes) if (!general(node)) pushTo(nodesByType, node.type, node)
   const ofType = <T extends AnyNode>(type: T['type']) => (nodesByType.get(type) ?? []) as T[]
 
   // ── Project, units, contexts ──────────────────────────────────────────
@@ -819,6 +867,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
   )
 
   const productsByNodeId = new Map<string, StepRef[]>()
+  const addressPlacements = new Map<string, StepRef>()
   /**
    * Re-emits what the importer parked in `metadata`: the source's property sets,
    * each value under its own IFC type, and element quantities (see
@@ -877,10 +926,18 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     const properties: [string, StepValue][] = [
       ['NodeId', identifier(node.id)],
       ['NodeType', label(node.type)],
+      ...distributionProperties(node),
+      ...wallProperties(node),
+      ...structureProperties(
+        node,
+        'typeId' in node && node.typeId ? nodes[node.typeId] : undefined,
+      ),
+      ...roofProperties(node),
+      ...circulationProperties(node),
     ]
     // IFC operation names describe the motion, but not where the leaves park.
     if (
-      node.type === 'door' &&
+      isNativeDoor(node) &&
       node.doorType === 'sliding' &&
       isOutboardSlidingStyle(node.slidingStyle)
     ) {
@@ -1159,10 +1216,19 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       cls.objectType ?? null,
       placement,
       representation,
-      ...cls.tail(node?.id ?? seed, node),
+      ...cls.tail(
+        node && isElementNode(node) && 'mark' in node && typeof node.mark === 'string'
+          ? node.mark
+          : (node?.id ?? seed),
+        node,
+      ),
     )
     countElement(cls.entity)
-    if (node) pascalIdentity(node, [ref])
+    if (node) {
+      pascalIdentity(node, [ref])
+      if (isNativeConstruction(node))
+        addressPlacements.set(elementSeed({ nodeId: node.id }), placement)
+    }
     return ref
   }
 
@@ -1279,7 +1345,8 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
 
   const plainCache = new Map<string, PlainGeometryResult | undefined>()
   const plainFor = (node: AnyNode) => {
-    if (!plainCache.has(node.id)) plainCache.set(node.id, input.buildGeometry?.(node))
+    if (!plainCache.has(node.id))
+      plainCache.set(node.id, input.buildGeometry?.(node, { individualParts: true }))
     return plainCache.get(node.id)
   }
 
@@ -1314,7 +1381,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
   /** Transform chain from `node`-local Pascal space into storey-local Pascal space, matching the viewer. */
   const transformsFor = (node: AnyNode): Array<(p: Vec3) => Vec3> => {
     const steps: Array<(p: Vec3) => Vec3> = []
-    if ((node.type === 'door' || node.type === 'window') && isScriptedNode(node)) {
+    if ((isNativeDoor(node) || isNativeWindow(node)) && isScriptedNode(node)) {
       const [, scriptedHeight] = scriptedSize(node.source.manifest)
       steps.push(affineStep([0, -scriptedHeight / 2, 0]))
     }
@@ -1325,16 +1392,17 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       guard++
     ) {
       let parent: AnyNode | undefined
-      if (current.type === 'window' && current.dormerId) {
+      if (isNativeWindow(current) && current.dormerId) {
         parent = nodes[current.dormerId] ?? parentOf(current)
-      } else if ((current.type === 'door' || current.type === 'window') && current.roofSegmentId) {
+      } else if ((isNativeDoor(current) || isNativeWindow(current)) && current.roofSegmentId) {
         parent = nodes[current.roofSegmentId]
-      } else if ((current.type === 'door' || current.type === 'window') && current.wallId) {
+      } else if ((isNativeDoor(current) || isNativeWindow(current)) && current.wallId) {
         parent = nodes[current.wallId] ?? parentOf(current)
       } else if (isProceduralItem(current) && current.wallId) {
         parent = nodes[current.wallId] ?? parentOf(current)
       } else if (current.type === 'downspout') {
-        const gutter: AnyNode | undefined = current.gutterId ? nodes[current.gutterId] : undefined
+        const { gutterId } = downspoutMount(current)
+        const gutter: AnyNode | undefined = gutterId ? nodes[gutterId] : undefined
         const segId: string | undefined =
           gutter && 'roofSegmentId' in gutter && typeof gutter.roofSegmentId === 'string'
             ? gutter.roofSegmentId
@@ -1350,7 +1418,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
         parent = parentOf(current)
       }
 
-      if (current.type === 'wall') {
+      if (isNativeWall(current)) {
         const wall = current as WallNode
         const support = wallSupportForNodes(wall, nodes)
         const angle = Math.atan2(wall.end[1] - wall.start[1], wall.end[0] - wall.start[0])
@@ -1370,10 +1438,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
           // Missing host or mounting reference falls back to stored pose.
         }
         steps.push(affineStep(pose.position, pose.rotation))
-      } else if (
-        (current.type === 'door' || current.type === 'window') &&
-        parent?.type === 'wall'
-      ) {
+      } else if ((isNativeDoor(current) || isNativeWindow(current)) && isNativeWall(parent)) {
         const placement = getOpeningWallPlacement(parent as WallNode, current, nodes)
         steps.push(affineStep(placement.position, placement.rotation))
       } else {
@@ -1396,7 +1461,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       } else if (parent?.type === 'roof-segment' && 'roofFace' in current && current.roofFace) {
         const face = getRoofWallFaceFrame(parent, current.roofFace)
         steps.push(affineStep(face.origin, [0, face.yaw, 0]))
-      } else if (parent?.type === 'dormer' && current.type === 'window') {
+      } else if (parent?.type === 'dormer' && isNativeWindow(current)) {
         const face = getDormerWallFaceFrame(parent, current.dormerFace ?? 'front')
         steps.push(affineStep(face.origin, [0, face.yaw, 0]))
       } else if (parent?.type === 'block' && current.type === 'item' && current.blockFaceId) {
@@ -1541,12 +1606,14 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     }
   }
 
-  const tessellatedShape = (sets: TriangleSet[]): StepRef | null => {
+  const tessellatedShape = (sets: TriangleSet[], axis?: StepRef): StepRef | null => {
     const items = sets.flatMap((set) => {
       const item = model.triangulatedFaceSet(set)
       return item ? [item] : []
     })
-    return items.length > 0 ? model.shape([model.bodyRepresentation('Tessellation', items)]) : null
+    return items.length > 0
+      ? model.shape([...(axis ? [axis] : []), model.bodyRepresentation('Tessellation', items)])
+      : null
   }
 
   /** Emit a tessellated element placed in `relativeTo`; returns null if it has no triangles. */
@@ -1623,7 +1690,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     if (opening.roofSegmentId) continue
     const hostId = opening.wallId ?? opening.parentId
     const host = hostId ? nodes[hostId] : undefined
-    if (host?.type !== 'wall' || isExcluded(host)) continue
+    if (!isNativeWall(host) || isExcluded(host)) continue
     pushTo(openingsByWall, host.id, opening)
   }
 
@@ -1683,7 +1750,12 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
   for (const [levelId, storey] of storeyContexts) {
     const levelWalls = wallsByLevel.get(levelId) ?? []
     if (levelWalls.length === 0) continue
-    const miters = calculateLevelMiters(levelWalls)
+    const parent = nodes[levelId]
+    const order = new Map<string, number>(
+      (parent?.type === 'level' ? parent.children : []).map((id, i) => [id, i]),
+    )
+    levelWalls.sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity))
+    const miters = calculateWallMiters(levelWalls)
     for (const wall of levelWalls) {
       if (isExcluded(wall)) continue
       handled.add(wall.id)
@@ -1789,7 +1861,10 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
           wall.wallType === 'curtain'
             ? { entity: 'IFCCURTAINWALL', tail: (tag: string) => [tag, enumValue('NOTDEFINED')] }
             : { entity: 'IFCRAILING', tail: (tag: string) => [tag, enumValue('GUARDRAIL')] }
-        const shape = tessellatedShape(meshWallSets)
+        const shape = tessellatedShape(
+          meshWallSets,
+          model.axisRepresentation(model.polyline2(axisPoints, false)),
+        )
         if (!shape) {
           skipped.push({ nodeId: wall.id, type: wall.type, reason: 'no-geometry' })
           continue
@@ -1947,7 +2022,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
             'IFCOPENINGELEMENT',
             model.guid(`${opening.id}:opening`),
             ownerHistory,
-            `${nodeName(opening, opening.type === 'door' ? 'Door' : 'Window')} opening`,
+            `${nodeName(opening, isNativeDoor(opening) ? 'Door' : 'Window')} opening`,
             null,
             null,
             openingPlacement,
@@ -1972,7 +2047,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
                 model.rectangleProfile(opening.width, panel),
                 0,
                 opening.height,
-                opening.type === 'window' ? { rgb: [0.62, 0.8, 0.9], opacity: 0.4 } : undefined,
+                isNativeWindow(opening) ? { rgb: [0.62, 0.8, 0.9], opacity: 0.4 } : undefined,
               ),
             ]),
           ])
@@ -1984,7 +2059,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
           meshClassFor(opening),
           opening.id,
           opening,
-          nodeName(opening, opening.type === 'door' ? 'Door' : 'Window'),
+          nodeName(opening, isNativeDoor(opening) ? 'Door' : 'Window'),
           elementPlacement,
           body,
         )
@@ -1993,7 +2068,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
           model.rel('IFCRELFILLSELEMENT', `${opening.id}:fills`, openingRef, fill)
         }
         const external = isExternal === undefined ? null : bool(isExternal)
-        if (opening.type === 'door') {
+        if (isNativeDoor(opening)) {
           const glazing = doorGlazingFraction(opening as DoorNode)
           model.propertySet(
             opening.id,
@@ -2011,6 +2086,28 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       }
     }
   }
+  for (const walls of wallsByLevel.values())
+    for (const wall of walls) {
+      const from = productsByNodeId.get(wall.id)?.[0]
+      if (!from) continue
+      for (const link of wall.links ?? []) {
+        if (wall.id > link.target || (wall.id === link.target && link.port >= link.targetPort))
+          continue
+        const to = productsByNodeId.get(link.target)?.[0]
+        if (!to) continue
+        model.rel(
+          'IFCRELCONNECTSPATHELEMENTS',
+          [wall.id, link.port, link.target, link.targetPort].join(':'),
+          null,
+          from,
+          to,
+          [],
+          [],
+          enumValue(connection[link.targetPort as keyof typeof connection]),
+          enumValue(connection[link.port as keyof typeof connection]),
+        )
+      }
+    }
   for (const [id, walls] of referencedWalls)
     model.rel(
       'IFCRELREFERENCEDINSPATIALSTRUCTURE',
@@ -2275,6 +2372,36 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     context.contained.push(ref)
   }
 
+  for (const beam of ofType<BeamNode>('beam')) {
+    if (isExcluded(beam)) continue
+    handled.add(beam.id)
+    const plan = beamPlan(beam)
+    if (plan.length < 1e-6) {
+      skipped.push({ nodeId: beam.id, type: beam.type, reason: 'degenerate' })
+      continue
+    }
+    const context = contextFor(beam)
+    const top = beamTopElevation(nodes, beam)
+    const [x, y] = planToIfc((beam.start[0] + beam.end[0]) / 2, (beam.start[1] + beam.end[1]) / 2)
+    const solids = beamSection(beam).map(({ height, across, y, z }) =>
+      model.extrusion(model.rectangleProfile(plan.length, across, [0, -z]), y - height / 2, height),
+    )
+    const placement = model.localPlacement(context.placement, {
+      origin: [x, y, top - beam.depth / 2],
+      angle: -Math.atan2(plan.direction[1], plan.direction[0]),
+    })
+    context.contained.push(
+      emitElement(
+        meshClassFor(beam),
+        beam.id,
+        beam,
+        nodeName(beam, 'Beam'),
+        placement,
+        model.shape([model.bodyRepresentation('SweptSolid', solids)]),
+      ),
+    )
+  }
+
   // ── Everything else: tessellated elements ────────────────────────────
   const hasOwnGeometry = (node: AnyNode) =>
     (meshes.get(node.id)?.length ?? 0) > 0 ||
@@ -2308,13 +2435,22 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       }
       partIndex.set(partType, partsByContainer)
     }
-    const members = [container, ...(partsByContainer.get(container.id) ?? [])]
+    const members = partsByContainer.get(container.id) ?? []
+    const order = new Map(
+      ('children' in container ? container.children : [])?.map((id, i) => [id, i]),
+    )
+    members.sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity))
     const parts: StepRef[] = []
     const placement = model.localPlacement(context.placement, IDENTITY_FRAME)
     for (const member of members) {
       if (member !== container) handled.add(member.id)
       const ref = emitMeshElement(partClass, member, partsFor(member, context), placement)
       if (ref) parts.push(ref)
+    }
+    if (!parts.length) {
+      // A rendered-only export may have a combined shell and no member meshes.
+      const shell = emitMeshElement(partClass, container, partsFor(container, context), placement)
+      if (shell) parts.push(shell)
     }
     if (parts.length === 0) {
       skipped.push({ nodeId: container.id, type: container.type, reason: 'no-geometry' })
@@ -2353,9 +2489,10 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     handled.add(stair.id)
     const context = contextFor(stair)
     const placement = model.localPlacement(context.placement, IDENTITY_FRAME)
-    const children = ofType('stair-segment').filter(
-      (child) => ancestorOfType(child, 'stair')?.id === stair.id,
-    )
+    const order = new Map<string, number>((stair.children ?? []).map((id, i) => [id, i]))
+    const children = ofType('stair-segment')
+      .filter((child) => ancestorOfType(child, 'stair')?.id === stair.id)
+      .sort((a, b) => (order.get(a.id) ?? order.size) - (order.get(b.id) ?? order.size))
     const measurement =
       Array.isArray(stair.position) && Array.isArray(stair.children)
         ? measureStair(stair, nodes)
@@ -2496,16 +2633,110 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     context.contained.push(ref)
   }
 
+  for (const lift of ofType<ElevatorNode>('elevator')) {
+    if (isExcluded(lift)) continue
+    handled.add(lift.id)
+    const context = contextFor(lift)
+    const ref = emitMeshElement(
+      { entity: 'IFCTRANSPORTELEMENT', tail: (tag) => [tag, enumValue('ELEVATOR')] },
+      lift,
+      partsFor(lift, context),
+      context.placement,
+    )
+    if (!ref) {
+      skipped.push({ nodeId: lift.id, type: lift.type, reason: 'no-geometry' })
+      continue
+    }
+    context.contained.push(ref)
+    for (const id of resolveElevatorServiceLevelIds(lift, nodes)) {
+      const storey = storeyContexts.get(id)
+      if (storey)
+        model.rel('IFCRELREFERENCEDINSPATIALSTRUCTURE', `${lift.id}:stop:${id}`, [ref], storey.ref)
+    }
+  }
+
+  // Native runs and fittings participate in the same occurrence/type dispatch
+  // as the other built-ins. General constructions continue below.
+  for (const node of sortedNodes) {
+    if (
+      (!isPortNode(node) && !isDrain(node) && node.type !== 'roof-segment') ||
+      isExcluded(node) ||
+      handled.has(node.id)
+    )
+      continue
+    const context = contextFor(node)
+    const ref = emitMeshElement(
+      node.type === 'roof-segment' ? ROOF_SLAB : meshClassFor(node),
+      node,
+      partsFor(node, context),
+      context.placement,
+    )
+    if (ref) context.contained.push(ref)
+    else skipped.push({ nodeId: node.id, type: node.type, reason: 'no-geometry' })
+    handled.add(node.id)
+  }
+  writeDistributionPorts(
+    model,
+    nodes,
+    productsByNodeId,
+    (node) => contextFor(node).placement,
+    (segment, point) => transformsFor(segment).reduce((p, transform) => transform(p), point),
+  )
+
+  for (const node of sortedNodes) {
+    if (handled.has(node.id) || isExcluded(node) || general(node)) continue
+    if (NON_PHYSICAL_TYPES.has(node.type)) continue
+    if (NATIVE_TYPES.has(node.type) && !isNativeDoor(node) && !isNativeWindow(node)) continue
+    const context = contextFor(node)
+    const ref = emitMeshElement(
+      meshClassFor(node),
+      node,
+      partsFor(node, context),
+      context.placement,
+    )
+    if (ref) {
+      context.contained.push(ref)
+      if (isNativeDoor(node) || isNativeWindow(node) || node.type === 'skylight') {
+        const hostId = node.roofSegmentId ?? node.parentId
+        const host =
+          hostId && nodes[hostId]?.type === 'roof-segment'
+            ? productsByNodeId.get(hostId)?.[0]
+            : undefined
+        if (host) {
+          // The member tessellation already contains the cut. Relate the fill to
+          // that void without asking consumers to subtract a second cutting solid.
+          const seed = `${node.id}:opening`
+          const opening = step.add(
+            'IFCOPENINGELEMENT',
+            model.guid(seed),
+            ownerHistory,
+            `${nodeName(node, node.type)} opening`,
+            null,
+            null,
+            context.placement,
+            null,
+            seed,
+            enumValue('OPENING'),
+          )
+          countElement('IFCOPENINGELEMENT')
+          model.rel('IFCRELVOIDSELEMENT', `${node.id}:voids`, host, opening)
+          model.rel('IFCRELFILLSELEMENT', `${node.id}:fills`, opening, ref)
+        }
+      }
+    } else if (!geometryInSubtree.has(node.id)) {
+      skipped.push({ nodeId: node.id, type: node.type, reason: 'no-geometry' })
+    }
+  }
+
   // General elements retain address identity even when the builder batches their geometry.
   const elementReader = {
     get: (id: AnyNodeId) => nodes[id],
     query: () => sortedNodes,
   }
-  const elementTransforms = createElementTransformResolver(elementReader)
+  const elementTransforms = createElementTransformResolver(elementReader, kinds)
   const elementTypes = new Map<string, StepRef>()
   const typedElements = new Map<string, StepRef[]>()
   const addressProducts = new Map<string, StepRef>()
-  const addressPlacements = new Map<string, StepRef>()
   const aggregates = new Map<string, StepRef[]>()
   const elementShapes = new Map<string, StepRef>()
   const elementRecords: Array<{
@@ -2530,12 +2761,33 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
         siteContexts.get(node.containedIn))) ||
     defaultSite
 
-  for (const type of ofType<ElementTypeNode>('element-type')) {
+  const definitions = new Map(ofType<ElementTypeNode>('element-type').map((t) => [t.id, t]))
+  // Fresh drafts can reach export before their shared variant type has been saved.
+  const ventTypes = new Map<string, string>()
+  for (const node of sortedNodes) {
+    if (node.type !== 'roof-vent' || node.typeId) continue
+    const recipe = node.shapeSource.recipeId
+    const type = roofVentType(
+      recipe,
+      (id) => nodes[id] ?? definitions.get(id as ElementTypeNode['id']),
+      definitions.values(),
+    )
+    definitions.set(type.id, type)
+    ventTypes.set(node.id, type.id)
+  }
+  for (const type of definitions.values()) {
+    // IFC4 has no IfcOpeningElementType. Keep generic type identity for voids.
+    const concrete =
+      (isNativeConstruction(type) || isStructuralKind(type.bimClass)) &&
+      type.bimClass !== 'opening-element'
+    const entity = concrete
+      ? `${ELEMENT_CLASSES[type.bimClass].ifcClass.toUpperCase()}TYPE`
+      : 'IFCTYPEPRODUCT'
     elementTypes.set(
       type.id,
       step.add(
-        'IFCTYPEPRODUCT',
-        model.guid(type.id),
+        entity,
+        model.guid(type.id, type.metadata?.globalId),
         ownerHistory,
         nodeName(type, ELEMENT_CLASSES[type.bimClass].label),
         null,
@@ -2543,11 +2795,29 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
         null,
         null,
         type.id,
+        ...(concrete
+          ? [
+              type.predefinedType === 'USERDEFINED' ? type.name : null,
+              enumValue(type.predefinedType ?? 'NOTDEFINED'),
+            ]
+          : []),
+        // Operation/partitioning, parameter precedence and the user-defined label.
+        ...(entity === 'IFCDOORTYPE' || entity === 'IFCWINDOWTYPE'
+          ? [enumValue('NOTDEFINED'), null, null]
+          : []),
       ),
     )
   }
-
-  const elements = sortedNodes.filter(isElementNode)
+  for (const node of sortedNodes)
+    if (isElementNode(node) && isNativeConstruction(node)) {
+      const products = productsByNodeId.get(node.id)
+      if (!products?.length) continue
+      addressProducts.set(elementSeed({ nodeId: node.id }), products[0]!)
+      const typeId = node.typeId ?? ventTypes.get(node.id)
+      if (typeId && elementTypes.has(typeId))
+        for (const product of products) pushTo(typedElements, typeId, product)
+    }
+  const elements = sortedNodes.filter(general)
   const containers = new Set(
     elements.flatMap((node) => (node.partOf ? [node.partOf.assemblyId] : [])),
   )
@@ -2558,7 +2828,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     if (ordered.has(node.id)) return
     ordered.add(node.id)
     const host = node.hostedBy && nodes[node.hostedBy.hostId]
-    if (isElementNode(host)) order(host)
+    if (general(host)) order(host)
     orderedElements.push(node)
   }
   for (const node of elements) order(node)
@@ -2571,7 +2841,8 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     if (excluded && !voidOnly) continue
     const type = typeFor(node.typeId)
     const context = elementContext(node)
-    const plain = voidOnly || bimClassOf(node) === 'opening-element' ? undefined : plainFor(node)
+    const plain =
+      voidOnly || bimClassOf(node, kinds) === 'opening-element' ? undefined : plainFor(node)
     const localNode: ElementLike = {
       ...node,
       parentId: null,
@@ -2579,10 +2850,13 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       position: [0, 0, 0],
       rotation: [0, 0, 0],
     }
-    const localTransforms = createElementTransformResolver({
-      get: (id: AnyNodeId) => (id === node.id ? localNode : nodes[id]),
-      query: () => [],
-    })
+    const localTransforms = createElementTransformResolver(
+      {
+        get: (id: AnyNodeId) => (id === node.id ? localNode : nodes[id]),
+        query: () => [],
+      },
+      kinds,
+    )
     // Index once: a large repeated set must not scan all instance keys for every product.
     const addressParts = new Map<string, Array<{ part: PlainMeshPart; instance: number }>>()
     for (const part of plain?.parts ?? []) {
@@ -2614,7 +2888,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
         if (partSpec && row?.detachedParts?.includes(partSpec.partId)) continue
         const address = { ...rowAddress, partId: partSpec?.partId }
         const seed =
-          voidOnly && bimClassOf(node) !== 'opening-element'
+          voidOnly && bimClassOf(node, kinds) !== 'opening-element'
             ? `${elementSeed(address)}:opening`
             : elementSeed(address)
         const partType = partSpec ? typeFor(partSpec.typeId) : type
@@ -2629,7 +2903,9 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
               ...row?.partOverrides?.[partSpec.partId]?.paramOverrides,
             }
           : baseParams
-        const bimClass = voidOnly ? 'opening-element' : (partSpec?.bimClass ?? bimClassOf(node))
+        const bimClass = voidOnly
+          ? 'opening-element'
+          : (partSpec?.bimClass ?? bimClassOf(node, kinds))
         if (
           bimClass === 'opening-element' &&
           (!node.hostedBy || node.hostedBy.cutMode === 'none')
@@ -2710,11 +2986,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
         let openingShape: StepRef | null = null
         const hostRef = !partSpec ? node.hostedBy : undefined
         if (hostRef && hostRef.cutMode !== 'none') {
-          const host = nodes[hostRef.hostId]
-          if (!isElementNode(host)) throw new Error(`Missing element host: ${hostRef.hostId}`)
-          const surface = elementContracts(elementReader, host)?.hostsOpening?.find(
-            (s) => s.surfaceId === hostRef.surfaceId,
-          )
+          const surface = resolveElementHost(elementReader.get, hostRef, kinds)
           if (
             surface?.cutMode !== 'analytic-2d' ||
             !positiveMeasure(surface.thickness) ||
@@ -2814,9 +3086,11 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
                   model.axis2Placement3D(IDENTITY_FRAME),
                 )
               : makePlacement(context.placement, context.worldToLocal)
+        // A directly imported occurrence, including a roof aggregate or its
+        // mesh parts, keeps its IFC identity. Generated rows need distinct ids.
         const ref = step.add(
           cls.entity,
-          model.guid(seed),
+          model.guid(seed, !row && !partSpec ? node.metadata?.globalId : undefined),
           ownerHistory,
           name,
           null,
@@ -2885,24 +3159,6 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       products,
       elementTypes.get(typeId)!,
     )
-
-  for (const node of sortedNodes) {
-    if (handled.has(node.id) || isExcluded(node) || isElementNode(node)) continue
-    if (NON_PHYSICAL_TYPES.has(node.type)) continue
-    if (NATIVE_TYPES.has(node.type) && node.type !== 'door' && node.type !== 'window') continue
-    const context = contextFor(node)
-    const ref = emitMeshElement(
-      meshClassFor(node),
-      node,
-      partsFor(node, context),
-      context.placement,
-    )
-    if (ref) {
-      context.contained.push(ref)
-    } else if (!geometryInSubtree.has(node.id)) {
-      skipped.push({ nodeId: node.id, type: node.type, reason: 'no-geometry' })
-    }
-  }
 
   // ── Units as IfcZone groups ──────────────────────────────────────────
   for (const unit of ofType<UnitNode>('unit')) {

@@ -280,8 +280,8 @@ export function SiteNodePanel() {
           <Row
             label={i18n._({ id: 'node.site.panel.lotArea', message: 'Lot area' })}
             value={
-              node.parcel.lotAreaSqFt
-                ? `${Math.round(node.parcel.lotAreaSqFt).toLocaleString()} sq ft`
+              node.parcel.lotArea
+                ? `${Math.round(node.parcel.lotArea / 0.09290304).toLocaleString()} sq ft`
                 : '—'
             }
           />
@@ -424,8 +424,8 @@ export function SiteNodePanel() {
           </span>
           <select
             className="w-full rounded-md border border-border/70 bg-background px-2 py-1.5 text-foreground"
-            onChange={(event) => update({ contourIntervalIn: Number(event.target.value) })}
-            value={String(node.contourIntervalIn ?? 12)}
+            onChange={(event) => update({ contourInterval: Number(event.target.value) * 0.0254 })}
+            value={String(Math.round((node.contourInterval ?? 0.3048) / 0.0254))}
           >
             <option value="0">{i18n._({ id: 'node.site.panel.none', message: 'none' })}</option>
             <option value="6">
@@ -461,7 +461,7 @@ export function SiteNodePanel() {
               values: {
                 count: node.terrainContours.lines.length,
                 lineCount: String(node.terrainContours.lines.length),
-                interval: node.terrainContours.intervalFt,
+                interval: node.terrainContours.interval / 0.3048,
                 datum: node.terrainContours.datum,
                 source:
                   node.terrainContours.source ??

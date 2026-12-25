@@ -13,7 +13,8 @@ import {
   recordBase,
   recordEdits,
 } from '../runtime/record-edits'
-import type { BuildingNode, LevelNode, SlabNode, WallNode } from '../schema'
+import type { BuildingNode, CeilingNode, LevelNode, SlabNode, WallNode } from '../schema'
+import { isNativeSlab } from '../schema/element-base-kinds'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import {
   pointInPolygon,
@@ -21,7 +22,7 @@ import {
   wallOverlapsSlabFootprint,
 } from '../systems/slab/slab-support'
 import { getWallChordFractionAt } from '../systems/wall/wall-curve'
-import { resolveWallTop } from '../systems/wall/wall-top'
+import { resolveWallTop, wallFollowsStorey } from '../systems/wall/wall-top'
 import { CoveringSlabIndex } from './covering-slab-index'
 import { DEFAULT_LEVEL_HEIGHT } from './level-height'
 
@@ -106,13 +107,16 @@ const STACK_KINDS = new Set<string>([
   'roof-segment',
 ])
 
+/** Whether a change to this node can move a storey's elevation. */
+export const isStackInput = (node: AnyNode | undefined): boolean =>
+  node !== undefined && STACK_KINDS.has(node.type)
+
 /** Stack kinds whose `children` the stack reads: a building's storeys, a roof's segments. */
 const STACK_CHILDREN_KINDS = new Set<string>(['building', 'roof'])
 
 /** Whether replacing `before` by `after` leaves every storey elevation as it was. */
 function stackNeutral(before: AnyNode | undefined, after: AnyNode | undefined): boolean {
-  if (!(before && STACK_KINDS.has(before.type)) && !(after && STACK_KINDS.has(after.type)))
-    return true
+  if (!isStackInput(before) && !isStackInput(after)) return true
   // Hosted children (a wall's openings and items, a ceiling's fixtures) never enter the stack:
   // a live opening preview rewrites only its host wall's `children`.
   if (!(before && after) || before.type !== after.type || STACK_CHILDREN_KINDS.has(before.type))
@@ -144,9 +148,9 @@ export function getLevelElevations(nodes: Record<AnyNodeId, AnyNode>): Map<strin
   }
   const elevations = new Map(getAuthoredLevelElevations(nodes))
   if (
-    queryNodes(nodes, { type: 'slab' }).some(
-      (node) => node.type === 'slab' && node.plateRole === 'base',
-    )
+    queryNodes(nodes, { type: 'slab' })
+      .filter(isNativeSlab)
+      .some((node) => node.plateRole === 'base')
   )
     for (const [id, lift] of levelConstructionDisplacements(nodes)) {
       const entry = elevations.get(id)!
@@ -211,7 +215,7 @@ export function levelPlaneWorldY(
 ): number | null {
   const elevation = getLevelElevations(nodes).get(levelId)
   const level = nodes[levelId as LevelNode['id']]
-  if (!elevation || level?.type !== 'level') return null
+  if (!elevation || !isLevelNode(level)) return null
   const building = elevation.buildingId ? nodes[elevation.buildingId as AnyNodeId] : undefined
   const siteY = building?.type === 'building' ? building.position[1] : 0
   return siteY + elevation.baseY
@@ -230,7 +234,7 @@ export function levelFloorWorldY(
 ): number | null {
   const plane = levelPlaneWorldY(nodes, levelId)
   const level = nodes[levelId as LevelNode['id']]
-  if (plane === null || level?.type !== 'level') return null
+  if (plane === null || !isLevelNode(level)) return null
   return plane + standingSlabTop(nodes, level)
 }
 
@@ -246,7 +250,7 @@ export function levelLowestFloorWorldY(
 ): number | null {
   const plane = levelPlaneWorldY(nodes, levelId)
   const level = nodes[levelId as LevelNode['id']]
-  if (plane === null || level?.type !== 'level') return null
+  if (plane === null || !isLevelNode(level)) return null
   let lowest: number | null = null
   for (const childId of level.children) {
     const child = nodes[childId as AnyNodeId]
@@ -267,7 +271,7 @@ export function levelPlateUndersideWorldY(
 ): number | null {
   const baseY = levelPlaneWorldY(nodes, levelId)
   const level = nodes[levelId as LevelNode['id']]
-  if (baseY === null || level?.type !== 'level') return null
+  if (baseY === null || !isLevelNode(level)) return null
   let underside = baseY
   for (const childId of level.children) {
     const child = nodes[childId as AnyNodeId]
@@ -296,7 +300,7 @@ export function isLevelBelowGrade(nodes: Record<AnyNodeId, AnyNode>, levelId: st
  * these alone.
  */
 function isFloorSlab(node: AnyNode | undefined): node is SlabNode {
-  return node?.type === 'slab' && node.recessed !== true && !isSiteFlatwork(node)
+  return isNativeSlab(node) && node.recessed !== true && !isSiteFlatwork(node)
 }
 
 /** The top of the highest floor slab a level stands on, in its own Y; 0 for a level with none. */
@@ -367,7 +371,7 @@ export function getLevelAbove(
   const aboveId = findLevelAboveId(levelId, getLevelElevations(nodes))
   if (!aboveId) return null
   const above = nodes[aboveId as LevelNode['id']]
-  return above?.type === 'level' ? (above as LevelNode) : null
+  return isLevelNode(above) ? above : null
 }
 
 /**
@@ -406,7 +410,7 @@ export function getLevelBelow(
   const belowId = findLevelBelowId(levelId, getLevelElevations(nodes))
   if (!belowId) return null
   const below = nodes[belowId as LevelNode['id']]
-  return below?.type === 'level' ? (below as LevelNode) : null
+  return isLevelNode(below) ? below : null
 }
 
 type CoveringSlabContext = {
@@ -418,6 +422,8 @@ type CoveringSlabContext = {
   slabBounds: Array<readonly [number, number, number, number]>
   planeHeight: number
   footprintPlanes: Array<{ slab: SlabNode; top: number }>
+  /** Whether a storey stands on this one. */
+  hasAbove: boolean
 }
 
 const coveringMemo = new WeakMap<
@@ -505,7 +511,7 @@ function resolveCoveringSlabContext(
       return cached.context
   }
   const level = nodes[levelId as LevelNode['id']]
-  if (level?.type !== 'level') return null
+  if (!isLevelNode(level)) return null
 
   const elevations = getLevelElevations(nodes)
   const aboveId = coveringLevelId ?? findLevelAboveId(levelId, elevations)
@@ -514,7 +520,7 @@ function resolveCoveringSlabContext(
   const slabs: SlabNode[] = []
   for (const childId of above?.children ?? []) {
     const child = nodes[childId as keyof typeof nodes]
-    if (child?.type !== 'slab') continue
+    if (!isNativeSlab(child)) continue
     const slab = child as SlabNode
     // Recessed slabs (pools) are open shells, not covering solids.
     if (slab.recessed === true) continue
@@ -524,11 +530,13 @@ function resolveCoveringSlabContext(
 
   const floorToFloorHeight =
     resolveLevelFloorToFloorHeight(levelId, elevations) ?? getStoredLevelHeight(level)
-  const footprints = queryNodes(nodes, { type: 'slab', parentId: levelId }).flatMap((slab) =>
-    slab.type === 'slab' && slab.parentId === levelId && slab.plateRole === 'base'
-      ? [{ slab, lift: footprintLift(nodes, slab) }]
-      : [],
-  )
+  const footprints = queryNodes(nodes, { type: 'slab', parentId: levelId })
+    .filter(isNativeSlab)
+    .flatMap((slab) =>
+      slab.parentId === levelId && slab.plateRole === 'base'
+        ? [{ slab, lift: footprintLift(nodes, slab) }]
+        : [],
+    )
   const authoredHeight =
     resolveLevelFloorToFloorHeight(levelId, getAuthoredLevelElevations(nodes)) ??
     getStoredLevelHeight(level)
@@ -555,7 +563,11 @@ function resolveCoveringSlabContext(
     footprintPlanes.every(({ slab }) => Object.isFrozen(slab))
   if (immutable) {
     const prev = prevCoveringByLevel.get(cacheKey)
-    if (prev && sameCoveringContext(prev, coveringHeight, authoredHeight, slabs, footprintPlanes)) {
+    if (
+      prev &&
+      prev.hasAbove === !!above &&
+      sameCoveringContext(prev, coveringHeight, authoredHeight, slabs, footprintPlanes)
+    ) {
       memo.set(cacheKey, { version, context: prev })
       return prev
     }
@@ -571,6 +583,7 @@ function resolveCoveringSlabContext(
     slabIndex: new CoveringSlabIndex(slabs),
     slabBounds,
     footprintPlanes,
+    hasAbove: !!above,
   }
 
   if (immutable) {
@@ -741,6 +754,25 @@ export function getWallPlaneTop(
   return wallPlaneTop(wall, resolveCoveringSlabContext(levelId, nodes))
 }
 
+/**
+ * Whether a wall is meant to rise to the storey plane of `levelId`, which it bounds from its own
+ * storey or from one below. A linked top decides by where it ends: its `height` is only resolved
+ * from the link, and says nothing.
+ */
+export function wallReachesStorey(
+  wall: Pick<WallNode, 'height' | 'top' | 'parentId'>,
+  levelId: string,
+  nodes: Record<AnyNodeId, AnyNode>,
+): boolean {
+  if (!wall.top) return wall.height == null
+  const level = nodes[levelId as LevelNode['id']]
+  const elevations = getLevelElevations(nodes)
+  const own = elevations.get(wall.parentId ?? '')
+  const bounded = elevations.get(levelId)
+  if (wall.top.value === undefined || level?.type !== 'level' || !own || !bounded) return false
+  return own.baseY + wall.top.value >= bounded.baseY + getStoredLevelHeight(level) - 1e-6
+}
+
 export function getWallTop(
   wall: WallNode,
   levelId: string,
@@ -750,7 +782,11 @@ export function getWallTop(
 ): number {
   const level = nodes[levelId as LevelNode['id']]
   const authoredStoreyHeight = level?.type === 'level' ? (level.height ?? null) : null
-  const plane = getWallPlaneTop(wall, levelId, nodes)
+  // A fixed body rises from its support. Only a bound top or a storey follower reads covers.
+  const plane =
+    wall.top || wallFollowsStorey(wall, authoredStoreyHeight)
+      ? getWallPlaneTop(wall, levelId, nodes)
+      : Number.POSITIVE_INFINITY
   return resolveWallTop(wall, plane, electedBase, authoredStoreyHeight, t, plane)
 }
 
@@ -869,6 +905,47 @@ export function ceilingClampBounds(
   return (polygon, wallTop) => clampBound(context, polygon, wallTop)
 }
 
+/**
+ * How high a ceiling with a height of its own is built: as high as it says, but never into a floor
+ * of any storey above that lies over any of it, nor out of a building's top storey. Under a storey with no floor over it
+ * a ceiling may stand above its own.
+ */
+export function builtCeilingHeight(
+  ceiling: Pick<CeilingNode, 'polygon'> &
+    Partial<Pick<CeilingNode, 'holes' | 'metadata'>> & { height: number; parentId: string },
+  nodes: Record<AnyNodeId, AnyNode>,
+): number {
+  const { height, polygon } = ceiling
+  const context = resolveCoveringSlabContext(ceiling.parentId, nodes)
+  if (!context || polygon.length < 3) return height
+  // One that ends right under the storey or the floor above stays there.
+  let bound = Number.POSITIVE_INFINITY
+  // A floor reassignment pins the height a ceiling has in the world.
+  if (!context.hasAbove && ceiling.metadata?.floorReassignmentHeight !== true) {
+    const planes = context.footprintPlanes.filter(
+      ({ slab }) => area(intersection(slab.polygon, polygon)) > 1e-6,
+    )
+    bound = planes.length ? Math.min(...planes.map(({ top }) => top)) : context.planeHeight
+  }
+  const own = { outer: polygon, holes: ceiling.holes ?? [] }
+  // Through a void it may pass the next storey, and come to a floor further up.
+  const elevations = getLevelElevations(nodes)
+  const storey = elevations.get(ceiling.parentId)
+  const further = [...elevations].flatMap(([id, one]) =>
+    storey && one.buildingId === storey.buildingId && one.ordinal > storey.ordinal
+      ? (resolveCoveringSlabContext(ceiling.parentId, nodes, id) ?? [])
+      : [],
+  )
+  for (const { slabs, floorToFloorHeight } of [context, ...further])
+    for (const slab of slabs) {
+      const underside = coveringUndersideY(floorToFloorHeight, slab)
+      if (underside >= bound || height <= underside) continue
+      if (area(intersection(own, { outer: slab.polygon, holes: slab.holes ?? [] })) > 1e-3)
+        bound = underside
+    }
+  return height > bound ? bound - CEILING_CLAMP_MARGIN : height
+}
+
 function isDeeplyFrozenRing(polygon: ReadonlyArray<[number, number]>): boolean {
   if (!Object.isFrozen(polygon)) return false
   for (let i = 0; i < polygon.length; i += 1) {
@@ -954,4 +1031,8 @@ export function getCeilingMinHeight(
 ): number {
   const baseY = getLevelElevations(nodes).get(levelId)?.baseY ?? 0
   return baseY > 0 ? Math.min(atGrade, -baseY + CEILING_DRAW_OFFSET) : atGrade
+}
+
+export function isLevelNode(node: { type?: unknown } | null | undefined): node is LevelNode {
+  return node?.type === 'level'
 }

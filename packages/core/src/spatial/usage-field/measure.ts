@@ -8,6 +8,7 @@ import { area, difference, union } from '../../lib/polygon-boolean'
 import { polygonInteriorPoint } from '../../lib/polygon-label'
 import { inOneGo, type Steps } from '../../lib/steps'
 import type { AnyNode, DoorNode, ItemNode, WallNode } from '../../schema'
+import { isNativeDoor, isNativeStair, isNativeWall } from '../../schema/element-base-kinds'
 import { resolveStairWalkingSurfaces } from '../../systems/stair/stair-clearance'
 import { cellX, cellZ, type Grid } from './field'
 import {
@@ -128,7 +129,7 @@ function chosenEntrance(nodes: Nodes, exterior: string[], given?: string): strin
   if (given) return given
   const street = exterior.find((id) => {
     const door = nodes[id]
-    return door?.type === 'door' && door.doorCategory !== 'garage'
+    return isNativeDoor(door) && door.doorCategory !== 'garage'
   })
   return street ?? exterior[0] ?? null
 }
@@ -139,9 +140,9 @@ function doorCells(
   doorId: string,
 ): number[] {
   const door = nodes[doorId]
-  if (door?.type !== 'door') return []
+  if (!isNativeDoor(door)) return []
   const wall = door.parentId ? nodes[door.parentId] : undefined
-  if (wall?.type !== 'wall') return []
+  if (!isNativeWall(wall)) return []
   const ring = doorwayRing(wall as WallNode, door as DoorNode)
   if (!ring) return []
   const mask = maskOf(field.grid, [{ outer: ring, holes: [] }])
@@ -158,7 +159,7 @@ function arrivals(nodes: Nodes, group: FloorGroup): { top: Ring[]; all: Ring[] }
   const top: Ring[] = []
   const all: Ring[] = []
   for (const node of Object.values(nodes) as AnyNode[]) {
-    if (node.type !== 'stair') continue
+    if (!isNativeStair(node)) continue
     try {
       const surfaces = resolveStairWalkingSurfaces(node, nodes)
       if (!surfaces.some((surface) => Math.abs(surface.top - group.y) < 0.06)) continue
@@ -282,7 +283,7 @@ function within(grid: Grid, rings: Ring[], margin: number): Uint8Array {
 function stairFeet(nodes: Nodes, group: FloorGroup): { id: string; name: string; ring: Ring }[] {
   const out: { id: string; name: string; ring: Ring }[] = []
   for (const node of Object.values(nodes) as AnyNode[]) {
-    if (node.type !== 'stair' || !node.toLevelId) continue
+    if (!isNativeStair(node) || !node.toLevelId) continue
     try {
       const first = resolveStairWalkingSurfaces(node, nodes)[0]
       if (!first || Math.abs(first.approach - group.y) > 0.06) continue
@@ -334,7 +335,7 @@ export function prepareGroup(
     arrival.all.map((ring) => ({ outer: ring, holes: [] })),
   )
   const doorsHere = (Object.values(nodes) as AnyNode[]).filter(
-    (n): n is DoorNode => n.type === 'door' && nodes[n.parentId ?? '']?.parentId === group.levelId,
+    (n): n is DoorNode => isNativeDoor(n) && nodes[n.parentId ?? '']?.parentId === group.levelId,
   )
   for (const door of doorsHere) for (const c of doorCells(nodes, body, door.id)) plate[c] = 1
   return { arrival, body, feet, grid, arrivalCells, plate, stairMask, doorsHere }

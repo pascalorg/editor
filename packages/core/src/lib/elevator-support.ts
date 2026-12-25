@@ -1,6 +1,8 @@
-import { spatialGridManager } from '../hooks/spatial-grid/spatial-grid-manager'
+import { queryNodes } from '../runtime/node-queries'
 import type { AnyNode, AnyNodeId, ElevatorNode, LevelNode } from '../schema'
+import { hasNativeTrait } from '../schema/element-base-kinds'
 import useScene from '../store/use-scene'
+import { pointInPolygon } from '../systems/slab/slab-support'
 
 function getBuildingLevels(
   buildingId: string | null | undefined,
@@ -53,7 +55,19 @@ export function resolveElevatorSupportY({
   const levelId = resolveElevatorSupportLevelId({ buildingId, preferredLevelId, nodes })
   if (!levelId) return 0
 
-  return Math.max(0, spatialGridManager.getSlabElevationAt(levelId, x, z))
+  let elevation = 0
+  for (const slab of queryNodes(nodes ?? useScene.getState().nodes, {
+    type: 'slab',
+    parentId: levelId,
+  })) {
+    if (
+      hasNativeTrait(slab, 'polygon') &&
+      pointInPolygon(x, z, slab.polygon) &&
+      !slab.holes?.some((hole) => pointInPolygon(x, z, hole))
+    )
+      elevation = Math.max(elevation, slab.elevation ?? 0.05)
+  }
+  return elevation
 }
 
 export function resolveElevatorNodeSupportY(

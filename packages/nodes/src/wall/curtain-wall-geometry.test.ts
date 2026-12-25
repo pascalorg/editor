@@ -3,7 +3,6 @@ import {
   CurtainWallConfig,
   calculateLevelMiters,
   DoorNode,
-  getEffectiveNode,
   getWallCurveLength,
   sceneRegistry,
   useLiveNodeOverrides,
@@ -13,7 +12,6 @@ import {
 import { generateExtrudedWall } from '@pascal-app/viewer'
 import { DoubleSide, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
 import { buildCurtainOpeningFrame } from './curtain-opening-frame'
-import { curtainWallGeometryAdapter } from './curtain-wall-adapter'
 import { buildCurtainWallGeometry } from './curtain-wall-geometry'
 import { getCurtainAwareWallMaterials } from './curtain-wall-materials'
 
@@ -126,14 +124,10 @@ describe('curtain wall geometry', () => {
       openingShape: 'arch',
       archHeight: 0.4,
     })
-    const prepared = curtainWallGeometryAdapter.prepareChildren!(wall, [window], {
-      isLive: () => false,
-    })
-    expect(prepared.envelopeChildren).toEqual([])
     const geometry = buildCurtainWallGeometry(
       wall,
-      generateExtrudedWall(wall, prepared.envelopeChildren, calculateLevelMiters([wall])),
-      prepared.renderChildren,
+      generateExtrudedWall(wall, [], calculateLevelMiters([wall])),
+      [window],
     )
     const mesh = new Mesh(geometry, [material, material, material])
     expect(hit(mesh, 2, 1.5)).toHaveLength(0)
@@ -154,7 +148,7 @@ describe('curtain wall geometry', () => {
     frame.dispose()
     cutter.dispose()
   })
-  test('live shape settings retain their shaped curtain opening preview', () => {
+  test('live shape settings retain their shaped curtain opening preview', async () => {
     const wall = WallNode.parse({ start: [0, 0], end: [4, 0], wallType: 'curtain' })
     const window = WindowNode.parse({
       openingShape: 'rounded',
@@ -162,24 +156,27 @@ describe('curtain wall geometry', () => {
       width: 1,
       height: 1,
     })
+    const previous = useScene.getState()
+    wall.children = [window.id]
+    window.parentId = wall.id
+    useScene.setState({ nodes: { [wall.id]: wall, [window.id]: window } })
+    const view = await mountWalls([wall.id])
+    const builder = spyOn(wallRenderDefinition.compiledGeometry, 'dependencies')
+    const packet = () => builder.mock.results.at(-1)!.value.workerInputs
     try {
+      await view.settle()
       useLiveNodeOverrides.getState().set(window.id, { cornerRadius: 0.3 })
-      const shaped = curtainWallGeometryAdapter.prepareChildren!(wall, [getEffectiveNode(window)], {
-        isLive: () => true,
-      })
-      expect(shaped.renderChildren[0]).toMatchObject({
-        openingShape: 'rounded',
-        cornerRadius: 0.3,
-      })
+      await view.settle()
+      expect(packet().children[0]).toMatchObject({ openingShape: 'rounded', cornerRadius: 0.3 })
       useLiveNodeOverrides.getState().set(window.id, { width: 1.5 })
-      const resized = curtainWallGeometryAdapter.prepareChildren!(
-        wall,
-        [getEffectiveNode(window)],
-        { isLive: () => true },
-      )
-      expect(resized.renderChildren[0]).toMatchObject({ openingShape: 'rectangle', width: 1.5 })
+      await view.settle()
+      expect(packet().children[0]).toMatchObject({ openingShape: 'rectangle', width: 1.5 })
+      expect(packet().live).toBe(true)
     } finally {
+      builder.mockRestore()
       useLiveNodeOverrides.getState().clear(window.id)
+      await view.dispose()
+      useScene.setState(previous, true)
     }
   })
   test('material cache changes with curtain settings and wall type', () => {
@@ -196,3 +193,8 @@ describe('curtain wall geometry', () => {
     expect(standard.visible[1]!.transparent).toBe(false)
   })
 })
+
+import { spyOn } from 'bun:test'
+import { useScene } from '@pascal-app/core'
+import { mountWalls } from '../__tests__/compiled-scene'
+import { wallRenderDefinition } from './definition.render'

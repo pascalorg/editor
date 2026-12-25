@@ -321,7 +321,7 @@ describe('dropInLot onto a site that already has a lot', () => {
     })
     expect(s.parcel?.apn).toBe('06075-030-062')
     expect(s.parcel?.county).toBe('Alachua')
-    expect(s.parcel?.lotAreaSqFt).toBe(10881)
+    expect(s.parcel?.lotArea).toBe(10881 * 0.09290304)
   })
 
   test('a second lot the dossier does not answer drops the first lot’s situs and dossier facts', async () => {

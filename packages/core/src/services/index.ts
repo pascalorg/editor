@@ -49,6 +49,7 @@ export {
   DEFAULT_LEVEL_HEIGHT,
   getCeilingAt,
   getCeilingHeightAt,
+  lowestCeiling,
   resolveCeilingHeight,
 } from './level-height'
 export {
@@ -81,6 +82,7 @@ export {
 } from './opening-guides'
 export {
   analyzePortConnectivity,
+  groupPortMoves,
   type PortConnection,
   type PortConnectivity,
   resolveConnectivityUpdates,
@@ -169,6 +171,7 @@ export {
   getWallTop,
   getWallTopOver,
   isLevelBelowGrade,
+  isStackInput,
   type LevelElevation,
   levelFloorWorldY,
   levelPlaneWorldY,

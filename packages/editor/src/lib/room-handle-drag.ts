@@ -1,8 +1,10 @@
 import {
   type AnyNode,
   type AnyNodeId,
-  createLevelStructurePreview,
+  applyToScratch,
+  createSceneApi,
   DEFAULT_LEVEL_HEIGHT,
+  diffStructure,
   floorPlateGestureMinimum,
   generateId,
   getStoredLevelHeight,
@@ -12,44 +14,49 @@ import {
   getWallEffectiveHeightForNodes,
   getWallFaceOffsets,
   groundFloorConstruction,
-  type NodeChange,
+  type HandleEditPlan,
+  isNativeWall,
+  noWallEdit,
   type Point,
   planWallDivision,
-  resolveMovedWallSupportSlabPatch,
+  planWallLines,
+  readWallLevel,
   roomFloorElevation,
   roomOwnPlate,
-  runAsSingleSceneHistoryStep,
   SEPARATOR_JOIN_REACH,
   type SeparatorNode,
   type SeparatorSpan,
   type StructureNodes,
-  type StructurePlan,
   separatorFloorElevation,
   setRoomFloorConstruction,
-  setWallGeometry,
   setZoneEdges,
   setZoneIntent,
+  structureChangeBatch,
   translateSeparators,
   upperFloorHeightControl,
   useLiveNodeOverrides,
   useScene,
+  type WallLevel,
   type WallNode,
   type WallPushArrowPayload,
+  wallEdit,
+  withPlannedIds,
 } from '@pascal-app/core'
-import { isTypingTarget, useViewer } from '@pascal-app/viewer'
 import type { Ray } from 'three'
 import { create } from 'zustand'
-import { ARROW_COLOR } from '../components/editor/handles/handle-arrow'
+import { type ShownPlan, shownAs } from '../components/editor/handles/descriptor-drag'
 import { resolveResizeSnapValue } from '../components/editor/handles/resize-snap'
-import { swallowNextClick } from '../components/editor/handles/use-handle-drag'
 import { getRoomSelectionIndex } from '../hooks/use-selected-room'
 import useEditor, { isGridSnapActive } from '../store/use-editor'
-import { useWallMoveGhosts } from '../store/use-wall-move-ghosts'
+import { clearHandleReadout, useHandleReadout } from '../store/use-handle-readout'
+import { VIEW_2D } from '../store/view-layout'
+import { commitOrSay } from './commit-or-say'
+import { acceptEdit, editWords } from './edit-consent'
 import { footprintHeightPatch, footprintHeightValue } from './floor-footprints'
 import { clientToPlan } from './floorplan/plan-coords'
-import { beginGesture } from './gesture-lifecycle'
-import { isHistoryShortcut } from './history'
+import { holdPress, isSceneTaken } from './held-press'
 import { MEZZANINE_FAILED_MESSAGE, mezzanineConflictMessage } from './mezzanine-messages'
+import type { PressEvent } from './press'
 import {
   mezzanineEdgeDimensions,
   type RoomDimension,
@@ -64,7 +71,9 @@ import {
 import { applyRoomPlan } from './room-structure-commands'
 import { levelSeparatorLines, separatorWallLine } from './separator-lines'
 import { sfxEmitter } from './sfx-bus'
-import { type SpatialPointerId, spatialPointerInput } from './spatial-pointer-input'
+import { drawnEdit } from './shown-edit'
+import type { SpatialPointerId } from './spatial-pointer-input'
+import { wordedWallEdit } from './wall-edit'
 import {
   nearestWallParallelTarget,
   publishWallParallelGuide,
@@ -78,11 +87,6 @@ export const ROOM_ELEVATION_DRAG_LABEL = 'room-elevation'
 export const WALL_PUSH_DRAG_LABEL = 'wall-push'
 /** Scope label of a mezzanine edge push (its plate grows or shrinks). */
 export const MEZZANINE_EDGE_DRAG_LABEL = 'mezzanine-edge'
-/** What a wall push the planner refuses reads. */
-export const PUSH_REFUSED_MESSAGE = "Can't move this wall there"
-
-/** A wall a push would create (a moved span piece, a bridge), drawn as a ghost. */
-export type RoomPushGhost = { start: Point; end: Point; thickness: number; height: number }
 
 /** The drag in flight, read by the preview overlays (handles hide while it runs). */
 export type RoomHandleDrag =
@@ -105,28 +109,19 @@ export type RoomHandleDrag =
       /** Arrow position and outward direction at rest, in level plan coordinates. */
       anchor: Point
       height: number
-      /** Base elevation of the pushed wall, where its ghost pieces stand. */
-      base: number
       outward: Point
       distance: number
-      ghosts: RoomPushGhost[]
       /** The pushed rooms' live widths, moving face to each facing parallel wall. */
       dimensions: RoomDimension[]
+      /** What a person is told of it, and whether that keeps it from being built. */
       message?: string
+      refused?: boolean
     }
   | {
-      /** Several selected walls moved together, each along its own normal. */
+      /** Several selected walls moved together: every one's live room widths. */
       kind: 'wall-group-push'
       levelId: string
-      /** Where a refusal reads: over the moved walls' middle, in level plan coordinates. */
-      anchor: Point
-      height: number
-      /** The lowest moved wall's base, where the ghost pieces stand. */
-      base: number
-      ghosts: RoomPushGhost[]
-      /** Every moved wall's live room widths, as its own push shows them. */
       dimensions: RoomDimension[]
-      message?: string
     }
   | {
       kind: 'mezzanine-edge'
@@ -242,7 +237,7 @@ export function roomPushHandles(
 ): WallPushHandle[] {
   const walls = spans.flatMap((span) => {
     const wall = nodes[span.boundaryId]
-    if (span.kind !== 'wall' || wall?.type !== 'wall') return []
+    if (span.kind !== 'wall' || !isNativeWall(wall)) return []
     const handle = wallPushHandle(
       nodes,
       wall,
@@ -421,129 +416,104 @@ export function planRoomElevation(nodes: StructureNodes, zoneId: string, elevati
   return setRoomFloorConstruction(nodes, { zoneId, slabId: own.id, patch })
 }
 
-type Scratch = Record<string, AnyNode>
+/** The stretch cut out of its wall, and the level read with it so: once for a drag. */
+type CutSpan = { nodes: Nodes; key: string; level: WallLevel; target: WallNode; scratch: Nodes }
+let cut: CutSpan | null = null
 
-function applyChanges(scratch: Scratch, changes: readonly NodeChange[]): Scratch {
-  const next = { ...scratch }
-  for (const change of changes) {
-    if (change.op === 'delete') delete next[change.id]
-    else if (change.op === 'create') next[change.node.id] = change.node
-    else if (next[change.id]) next[change.id] = { ...next[change.id], ...change.data } as AnyNode
+function cutSpan(nodes: Nodes, span: WallPushSpan, wall: WallNode): CutSpan {
+  const key = `${span.wallId}:${span.t0}:${span.t1}`
+  if (cut?.nodes === nodes && cut.key === key) return cut
+  let scratch: Nodes = nodes
+  let targetId: string = wall.id
+  const length = getWallCurveLength(wall)
+  // Far end first: the original id keeps the part before each cut, so the piece created by the
+  // second cut is exactly [t0, t1].
+  for (const t of [span.t1, span.t0]) {
+    if (t <= WHOLE || t >= 1 - WHOLE) continue
+    const divided = scratch
+    const { changes } = withPlannedIds(divided, () =>
+      planWallDivision(divided as Record<AnyNodeId, AnyNode>, wall.id, t * length, () =>
+        generateId('wall'),
+      ),
+    )
+    scratch = applyToScratch(scratch, changes)
+    if (t === span.t0) targetId = changes.create[0]!.node.id
   }
-  return next
+  cut = {
+    nodes,
+    key,
+    scratch,
+    target: scratch[targetId] as WallNode,
+    level: readWallLevel(scratch as Record<AnyNodeId, AnyNode>, wall.parentId),
+  }
+  return cut
 }
 
-function diffNodes(before: Scratch, after: Scratch): NodeChange[] {
-  const changes: NodeChange[] = []
-  for (const node of Object.values(after)) {
-    const previous = before[node.id]
-    if (!previous) changes.push({ op: 'create', node })
-    else if (previous !== node) {
-      const data: Record<string, unknown> = {}
-      for (const key of new Set([...Object.keys(previous), ...Object.keys(node)]))
-        if (
-          JSON.stringify(previous[key as keyof AnyNode]) !==
-          JSON.stringify(node[key as keyof AnyNode])
-        )
-          data[key] = node[key as keyof AnyNode]
-      if (Object.keys(data).length)
-        changes.push({ op: 'update', id: node.id as AnyNodeId, data: data as Partial<AnyNode> })
+let pushedLevel: { nodes: Nodes; level: WallLevel } | null = null
+const levelOf = (nodes: Nodes, levelId: string | null): WallLevel => {
+  if (pushedLevel?.nodes !== nodes || pushedLevel.level.levelId !== levelId)
+    pushedLevel = {
+      nodes,
+      level: readWallLevel(nodes as Record<AnyNodeId, AnyNode>, levelId),
     }
-  }
-  for (const id of Object.keys(before))
-    if (!after[id]) changes.push({ op: 'delete', id: id as AnyNodeId })
-  return changes
+  return pushedLevel.level
 }
+
+const refusedPush = (reason: string): HandleEditPlan => ({
+  changes: { create: [], update: [], delete: [] },
+  writes: [],
+  drafts: [],
+  reason,
+  refused: true,
+})
 
 /**
- * Pushes the room's stretch of a wall `distance` along `outward`. A span that
- * covers the whole wall moves the wall; a partial span is split off at its
- * ends first (hosted openings stay on their pieces) and only that piece moves,
- * bridged back to the rest by the junction planner. An edge of invisible walls
- * moves as one line (`translateSeparators`). One plan, one undo step.
+ * Pushes the room's stretch of a wall `distance` along `outward`: the edit of walls every mover
+ * makes (`planWallLines`), so what it meets, carries and is refused for is the same. A partial
+ * span is split off at its ends first (hosted openings stay on their pieces) and only that piece
+ * moves, bridged back to the rest. An edge of invisible walls moves as one line
+ * (`translateSeparators`).
  */
 export function planRoomPush(
-  nodes: StructureNodes,
+  nodes: Nodes,
   span: WallPushSpan,
   outward: Point,
   distance: number,
-  mintId: (kind: 'zone' | 'wall' | 'separator') => string = generateId,
-): StructurePlan {
-  if (span.separators?.length)
-    return translateSeparators(nodes, {
+): HandleEditPlan {
+  const wall = nodes[span.wallId]
+  if (Math.abs(distance) < 1e-6) return wordedWallEdit(noWallEdit(null))
+  const level = levelOf(nodes, wall?.parentId ?? null)
+  if (span.separators?.length) {
+    const { changes, conflicts } = translateSeparators(nodes, {
       spans: span.separators,
       offset: [outward[0] * distance, outward[1] * distance],
-      mintId,
+      mintId: generateId,
     })
-  const wall = nodes[span.wallId]
-  if (wall?.type !== 'wall') throw Error('Select a wall.')
-  const shift = ([x, z]: Point): Point => [x + outward[0] * distance, z + outward[1] * distance]
-  const whole = span.t0 <= WHOLE && span.t1 >= 1 - WHOLE
-  if (whole)
-    return setWallGeometry(nodes, {
-      wallId: wall.id,
-      start: shift(wall.start),
-      end: shift(wall.end),
-      mintId,
-    })
-  let scratch: Scratch = { ...nodes }
-  let targetId = wall.id as WallNode['id']
-  const length = getWallCurveLength(wall)
-  try {
-    // Far end first: the original id keeps the part before each cut, so the
-    // piece created by the second cut is exactly [t0, t1].
-    for (const t of [span.t1, span.t0]) {
-      if (t <= WHOLE || t >= 1 - WHOLE) continue
-      const division = planWallDivision(
-        scratch as Record<AnyNodeId, AnyNode>,
-        wall.id as WallNode['id'],
-        t * length,
-        () => mintId('wall'),
-      )
-      for (const { node, parentId } of division.changes.create)
-        scratch[node.id] = { ...node, parentId: parentId ?? node.parentId } as AnyNode
-      for (const id of division.changes.delete) delete scratch[id]
-      for (const { id, data } of division.changes.update)
-        if (scratch[id]) scratch[id] = { ...scratch[id], ...data } as AnyNode
-      if (t === span.t0) targetId = division.changes.create[0]!.node.id as WallNode['id']
-    }
-  } catch (error) {
-    return {
-      changes: [],
-      conflicts: [
-        {
-          code: 'occupied-split',
-          nodeIds: [wall.id],
-          message: error instanceof Error ? error.message : String(error),
-        },
-      ],
-    }
+    if (conflicts?.length) return refusedPush(conflicts[0]!.message)
+    return wordedWallEdit(wallEdit(level, structureChangeBatch(changes), {}))
   }
-  const piece = scratch[targetId] as WallNode
-  const moved = setWallGeometry(scratch, {
-    wallId: piece.id,
-    start: shift(piece.start),
-    end: shift(piece.end),
-    mintId,
-  })
-  if (moved.conflicts?.length) return moved
-  return { changes: diffNodes(nodes, applyChanges(scratch, moved.changes)) }
-}
-
-function previewMint() {
-  let n = 0
-  return (kind: 'zone' | 'wall' | 'separator') => `${kind}_pushpreview${n++}`
+  if (!isNativeWall(wall)) throw Error('Select a wall.')
+  const shift = ([x, z]: Point): Point => [x + outward[0] * distance, z + outward[1] * distance]
+  const moved = (target: WallNode) =>
+    new Map([[target.id as string, { start: shift(target.start), end: shift(target.end) }]])
+  if (span.t0 <= WHOLE && span.t1 >= 1 - WHOLE) {
+    const { changes, stuck } = planWallLines(level, moved(wall))
+    return wordedWallEdit(wallEdit(level, changes, { stuck }))
+  }
+  let piece: CutSpan
+  try {
+    piece = cutSpan(nodes, span, wall)
+  } catch (error) {
+    return refusedPush(error instanceof Error ? error.message : String(error))
+  }
+  const { changes, stuck } = planWallLines(piece.level, moved(piece.target))
+  const after = diffStructure(nodes, applyToScratch(piece.scratch, changes))
+  return wordedWallEdit(wallEdit(level, structureChangeBatch(after), { stuck }))
 }
 
 let previewIds: string[] = []
-let planGhosts = false
-// One structure previewer per drag: it keeps its own draft, and the scene is
-// untouched until the commit, so it is rebuilt only if the scene moves on.
-let surfacePreview: {
-  levelId: string
-  nodes: Nodes
-  run: ReturnType<typeof createLevelStructurePreview>
-} | null = null
+/** The push on screen: what a release writes, as long as the scene makes the same of it. */
+let pushShown: { nodes: Nodes; plan: ShownPlan } | null = null
 
 function clearPushPreview() {
   const overrides = useLiveNodeOverrides.getState()
@@ -552,134 +522,71 @@ function clearPushPreview() {
     useScene.getState().markDirty(id as AnyNodeId)
   }
   previewIds = []
-  if (planGhosts) useWallMoveGhosts.getState().clear()
-  planGhosts = false
+  if (pushShown) clearHandleReadout()
+  pushShown = null
 }
-
-/** Room floors, ceilings and plates reshaped around the pushed walls, as override patches. */
-function previewSurfaces(nodes: Nodes, levelId: string, after: Scratch) {
-  if (surfacePreview?.levelId !== levelId || surfacePreview.nodes !== nodes)
-    surfacePreview = { levelId, nodes, run: createLevelStructurePreview(levelId, nodes) }
-  const level = Object.values(after).filter((node) => node.parentId === levelId)
-  return surfacePreview
-    .run(
-      level.filter((node): node is WallNode => node.type === 'wall'),
-      level.filter((node): node is SeparatorNode => node.type === 'separator'),
-    )
-    .map((patch) => [patch.id as AnyNodeId, patch.data as Partial<AnyNode>] as const)
-}
-
-/** The ghost of an invisible wall a push would create (a jog): a thin strip on the floor. */
-const SEPARATOR_GHOST = { thickness: 0.03, height: 0.04 }
 
 /**
- * Shows the push live: the plan's updates to existing walls — and the room
- * surfaces reshaped around them — ride `useLiveNodeOverrides` (renderers merge
- * them), and the walls it would create come back as ghosts. Returns the
- * conflict code, if any.
+ * Shows the push live, as every other edit of walls is shown: what it makes of the nodes there,
+ * rooms on every storey included, rides `useLiveNodeOverrides` (renderers merge it), and what it
+ * would add is drafted beside them, with what a person is told of it.
  */
 export function previewRoomPush(
   span: WallPushSpan,
   outward: Point,
   distance: number,
-): { code?: string; ghosts: RoomPushGhost[] } {
+): { refused: boolean; asks: boolean; message?: string } {
   clearPushPreview()
-  if (Math.abs(distance) < 1e-6) return { ghosts: [] }
   const nodes = useScene.getState().nodes
-  return previewPushPlan(nodes, nodes[span.wallId as AnyNodeId]?.parentId, () =>
-    planRoomPush(nodes, span, outward, distance, previewMint()),
-  )
-}
-
-/** Shows a push plan live (`previewRoomPush`); the caller has cleared the last one. */
-function previewPushPlan(
-  nodes: Nodes,
-  levelId: string | null | undefined,
-  planPush: () => StructurePlan,
-): { code?: string; ghosts: RoomPushGhost[] } {
-  let plan: StructurePlan
-  try {
-    plan = planPush()
-  } catch {
-    return { code: 'invalid-geometry', ghosts: [] }
-  }
-  if (plan.conflicts?.length) return { code: plan.conflicts[0]!.code, ghosts: [] }
-  const updates: Array<readonly [AnyNodeId, Partial<AnyNode>]> = plan.changes.flatMap((change) =>
-    change.op === 'update' ? [[change.id as AnyNodeId, change.data] as const] : [],
-  )
-  if (levelId) updates.push(...previewSurfaces(nodes, levelId, applyChanges(nodes, plan.changes)))
+  const edit = planRoomPush(nodes, span, outward, distance)
+  pushShown = { nodes, plan: shownAs(edit, nodes) }
+  const refused = !!edit.refused
+  const message = [edit.reason, edit.notice].filter(Boolean).join('\n') || undefined
+  const { writes, drafts } = refused ? { writes: [], drafts: [] } : drawnEdit(edit, nodes)
+  useHandleReadout.setState({ nodeId: span.wallId as AnyNodeId, items: [], drafts, edit })
   useLiveNodeOverrides
     .getState()
-    .setMany(updates.map(([id, data]) => [id, data] as [AnyNodeId, Partial<AnyNode>]))
-  previewIds = updates.map(([id]) => id)
+    .setMany(writes.map(([id, data]) => [id, data] as [AnyNodeId, Partial<AnyNode>]))
+  previewIds = writes.map(([id]) => id)
   for (const id of previewIds) useScene.getState().markDirty(id as AnyNodeId)
-  const ghosts = plan.changes.flatMap((change): RoomPushGhost[] => {
-    if (change.op !== 'create') return []
-    if (change.node.type === 'separator')
-      return [{ start: change.node.start, end: change.node.end, ...SEPARATOR_GHOST }]
-    return change.node.type === 'wall'
-      ? [
-          {
-            start: change.node.start,
-            end: change.node.end,
-            thickness: change.node.thickness ?? 0.1,
-            height: getWallEffectiveHeightForNodes(change.node, nodes, 0),
-          },
-        ]
-      : []
-  })
-  // The floor plan draws the same pieces through its bridge-ghost layer.
-  if (ghosts.length) {
-    useWallMoveGhosts.getState().setBridges(
-      ghosts.map((ghost, index) => ({
-        id: `wall-push:${index}`,
-        start: ghost.start,
-        end: ghost.end,
-        thickness: ghost.thickness,
-        color: ARROW_COLOR,
-      })),
-    )
-    planGhosts = true
-  }
-  return { ghosts }
+  return { refused, asks: !!edit.notice, message }
+}
+
+/** Whether the push on screen is still what the scene makes of it. */
+function pushHolds(span: WallPushSpan, outward: Point, distance: number): boolean {
+  const nodes = useScene.getState().nodes
+  if (!pushShown || pushShown.nodes === nodes) return true
+  return shownAs(planRoomPush(nodes, span, outward, distance), nodes).key === pushShown.plan.key
 }
 
 export function endRoomPushPreview() {
   clearPushPreview()
-  surfacePreview = null
+  cut = null
+  pushedLevel = null
 }
 
 /**
- * Commits a push as one undo step; false when the planner refuses. The walls
- * it moved or created then re-elect the slab they stand on, as a wall move
- * always has, inside the same step.
+ * Commits a push as one undo step, or says why it is not written: it cannot be, or it takes a room
+ * away and nobody has seen that yet (`acceptEdit`, which calls `answered`).
  */
-export function commitRoomPush(span: WallPushSpan, outward: Point, distance: number) {
+export function commitRoomPush(
+  span: WallPushSpan,
+  outward: Point,
+  distance: number,
+  answered?: () => void,
+): { ok: true } | { ok: false; reason: string } {
+  const { nodes } = useScene.getState()
+  const edit = planRoomPush(nodes, span, outward, distance)
+  const shown = pushShown?.plan.key
   endRoomPushPreview()
-  if (Math.abs(distance) < 1e-6) return true
-  return commitPushPlan((nodes) => planRoomPush(nodes, span, outward, distance))
-}
-
-function commitPushPlan(planPush: (nodes: StructureNodes) => StructurePlan) {
-  try {
-    return runAsSingleSceneHistoryStep(useScene, () => {
-      const plan = planPush(useScene.getState().nodes)
-      if (!applyRoomPlan(plan)) return false
-      const nodes = useScene.getState().nodes
-      const patches = plan.changes.flatMap((change) => {
-        const wall = nodes[change.op === 'create' ? change.node.id : change.id]
-        if (change.op === 'delete' || wall?.type !== 'wall') return []
-        const patch = resolveMovedWallSupportSlabPatch(wall, nodes)
-        return patch.supportSlabId === wall.supportSlabId
-          ? []
-          : [{ id: wall.id as AnyNodeId, data: patch as Partial<AnyNode> }]
-      })
-      if (patches.length) useScene.getState().updateNodes(patches)
-      return true
-    })
-  } catch {
-    return false
+  const write = () => {
+    const { create, update, delete: gone } = edit.changes
+    if (create.length || update.length || gone.length)
+      createSceneApi(useScene).applyChanges!({ create, update, delete: gone })
   }
+  return acceptEdit(edit, nodes, write, { shown, answered })
+    ? { ok: true }
+    : { ok: false, reason: editWords(edit) ?? '' }
 }
 
 /** Commits a floor elevation as one undo step. */
@@ -790,12 +697,14 @@ export function planMezzanineEdge(
  * writes nothing. A valid release is one undo step.
  */
 export function runMezzanineEdgeDrag({
+  press,
+  view,
   handle,
   zoneId,
   levelId,
   from,
   along,
-}: {
+}: HandlePress & {
   handle: MezzanineEdgeHandle
   zoneId: string
   levelId: string
@@ -832,6 +741,8 @@ export function runMezzanineEdgeDrag({
     })
   publish()
   return runRoomHandleDrag({
+    press,
+    view,
     label: MEZZANINE_EDGE_DRAG_LABEL,
     nodeId: zoneId,
     zoneId,
@@ -906,16 +817,19 @@ export function cancelRoomHandleDrag() {
   active?.cancel()
 }
 
+/** Where a handle was pressed, and in which view. */
+export type HandlePress = { press: PressEvent; view: string }
+
 /**
- * Runs one handle drag on window listeners, independent of the handle's own
- * mount (handles hide while any scope is active). `sample` maps a pointer to
- * the drag's value (`spatial.sample` a controller ray, for a spatial pointer):
- * a distance or a height, or a plan point for an end dragged across the floor.
- * Release commits, Escape / ⌘Z / the gesture owner cancel. Cleanup runs
- * exactly once whatever happens, and releases only this drag's own scope;
- * nothing republishes a preview after it.
+ * Runs one handle drag as a held press, independent of the handle's own mount
+ * (handles hide while any scope is active). `sample` maps a pointer to the
+ * drag's value (`spatial.sample` a controller ray, for a spatial pointer): a
+ * distance or a height, or a plan point for an end dragged across the floor;
+ * `free` while Alt is down. The release commits what was last shown.
  */
 export function runRoomHandleDrag<T = number>({
+  press,
+  view,
   label,
   nodeId,
   zoneId,
@@ -924,81 +838,58 @@ export function runRoomHandleDrag<T = number>({
   sample,
   spatial,
   onValue,
+  holds,
   onCommit,
   onCancel,
-}: {
+}: HandlePress & {
   label: string
   nodeId: string
   zoneId?: string
   levelId: string
   requires: string[]
-  sample: (clientX: number, clientY: number) => T | null
-  spatial?: { pointerId: SpatialPointerId; sample: (ray: Ray) => T | null }
-  onValue: (value: T) => void
+  sample: (clientX: number, clientY: number, free: boolean) => T | null
+  spatial?: { pointerId: SpatialPointerId; sample: (ray: Ray, free: boolean) => T | null }
+  onValue: (value: T, free: boolean) => void
+  /** Whether a release may write what is on screen; shown anew otherwise, and kept in hand. */
+  holds?: () => boolean
   onCommit: () => void
   onCancel: () => void
 }) {
+  if (isSceneTaken(press)) return null
   active?.cancel()
   document.body.style.cursor = 'grabbing'
   sfxEmitter.emit('sfx:item-pick')
-  useViewer.getState().setInputDragging(true)
-  let done = false
-  let frame = 0
-  let pending: PointerEvent | null = null
-  let releaseSpatial: (() => void) | null = null
-  const flush = () => {
-    frame = 0
-    const event = pending
-    pending = null
-    if (done || !event) return
-    const value = sample(event.clientX, event.clientY)
-    if (value !== null) onValue(value)
+  const show = (value: T | null) => {
+    if (value !== null) onValue(value, held.alt)
   }
-  const onMove = (event: PointerEvent) => {
-    pending = event
-    if (!frame) frame = requestAnimationFrame(flush) || 0
-  }
-  let releasing = false
   const cleanup = () => {
-    if (done) return
-    done = true
-    if (frame) cancelAnimationFrame(frame)
-    frame = 0
-    pending = null
-    window.removeEventListener('pointermove', onMove)
-    window.removeEventListener('pointerup', onUp, true)
-    window.removeEventListener('pointercancel', onAbort)
-    window.removeEventListener('keydown', onKeyDown, true)
-    releaseSpatial?.()
-    releaseSpatial = null
     if (document.body.style.cursor === 'grabbing') document.body.style.cursor = ''
-    // The release is read in capture, before the scene's own pointerup (which
-    // selects what is under the pointer unless input is dragging): keep input
-    // dragging until that event is through — its bubbling back to the window,
-    // or the next task if something below stops it.
-    if (releasing) {
-      let released = false
-      const release = () => {
-        if (released) return
-        released = true
-        window.removeEventListener('pointerup', release)
-        useViewer.getState().setInputDragging(false)
-      }
-      window.addEventListener('pointerup', release)
-      setTimeout(release, 0)
-    } else useViewer.getState().setInputDragging(false)
     useRoomHandleDrag.setState({ drag: null })
     if (active === controller) active = null
   }
-  // The lifecycle owner claims and releases the scope, and cancels on a mode,
-  // level or selection change, a lost scope, a required node deleted or any
-  // history command.
-  const owner = beginGesture({
+  const held = holdPress({
     kind: 'room-handle-drag',
+    press,
+    view,
     scope: { kind: 'handle-drag', nodeId, handle: label },
     stale: () => {
       const nodes = useScene.getState().nodes
       return requires.some((id) => !nodes[id as AnyNodeId])
+    },
+    everyFrame: true,
+    spatial: spatial && {
+      pointerId: spatial.pointerId,
+      onMove: (ray) => show(spatial.sample(ray, held.alt)),
+    },
+    onMove: (event) => show(sample(event.clientX, event.clientY, held.alt)),
+    onRelease: () => {
+      if (holds && !holds()) return 'carry'
+      sfxEmitter.emit('sfx:item-place')
+      try {
+        onCommit()
+      } finally {
+        cleanup()
+      }
     },
     onCancel: () => {
       try {
@@ -1008,54 +899,15 @@ export function runRoomHandleDrag<T = number>({
       }
     },
   })
-  const onUp = (event?: PointerEvent) => {
-    if (done) return
-    // Only a release aimed at something below the window can reach the scene.
-    releasing = !!event && event.target !== window
-    if (event) {
-      pending = event
-      flush()
-    }
-    swallowNextClick()
-    sfxEmitter.emit('sfx:item-place')
-    owner.finish(() => {
-      try {
-        onCommit()
-      } finally {
-        cleanup()
-      }
-    })
+  const controller: ActiveDrag = {
+    label,
+    nodeId,
+    zoneId,
+    levelId,
+    requires,
+    cancel: () => held.cancel(),
   }
-  const onAbort = () => {
-    if (!done) owner.cancel()
-  }
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (event.defaultPrevented || isTypingTarget(event.target)) return
-    if (event.key !== 'Escape' && !isHistoryShortcut(event)) return
-    event.preventDefault()
-    event.stopPropagation()
-    swallowNextClick()
-    onAbort()
-  }
-  const controller: ActiveDrag = { label, nodeId, zoneId, levelId, requires, cancel: onAbort }
   active = controller
-  window.addEventListener('pointermove', onMove)
-  // Capture: the release belongs to this drag whatever is under the pointer.
-  // A scene control that stops the native pointerup (a slab hole's hit box,
-  // under an upper floor's height arrows) would otherwise swallow it, and the
-  // drag would stay live until the next click.
-  window.addEventListener('pointerup', onUp, true)
-  window.addEventListener('pointercancel', onAbort)
-  window.addEventListener('keydown', onKeyDown, true)
-  if (spatial)
-    releaseSpatial = spatialPointerInput.capture(spatial.pointerId, {
-      onMove: (ray) => {
-        const value = done ? null : spatial.sample(ray)
-        if (value !== null) onValue(value)
-      },
-      onRelease: () => onUp(),
-      onCancel: onAbort,
-    })
   return controller
 }
 
@@ -1063,19 +915,21 @@ export function runRoomHandleDrag<T = number>({
  * The one push/pull drag behind every wall arrow. `along` measures the pointer
  * along `handle.outward` (level plan metres) and `from` is where the press
  * landed on that axis. The push previews live — the wall, its neighbours and
- * the room surfaces through overrides, created pieces as ghosts — and release
- * commits it through `commitRoomPush` (core `setWallGeometry`) as one undo
+ * the room surfaces through overrides, created pieces as drafts — and release
+ * commits it through `commitRoomPush` (core `planWallLines`) as one undo
  * step: the whole wall with its neighbours for a `[0, 1]` span, else the span
  * split off and moved alone.
  */
 export function runWallPushDrag({
+  press,
+  view,
   handle,
   levelId,
   zoneId,
   from,
   along,
   spatial,
-}: {
+}: HandlePress & {
   handle: WallPushHandle
   levelId: string
   /** The room whose arrow this is: the drag cancels if the room goes. */
@@ -1088,21 +942,20 @@ export function runWallPushDrag({
   const boundary = nodes[handle.wallId as AnyNodeId]
   // An edge of invisible walls is measured, and lines up, as the one line it moves as.
   const edge = handle.separators?.length ? separatorEdgeLine(nodes, handle.separators) : null
-  const wall = edge ?? (boundary?.type === 'wall' ? boundary : null)
+  const wall = edge ?? (isNativeWall(boundary) ? boundary : null)
   if (!wall) return null
-  const base =
-    wall.type === 'wall'
-      ? getWallBaseElevationForNodes(wall, nodes)
-      : handle.height - SEPARATOR_ARROW_LIFT
+  const base = isNativeWall(wall)
+    ? getWallBaseElevationForNodes(wall, nodes)
+    : handle.height - SEPARATOR_ARROW_LIFT
   const rooms = pushDimensionRooms(nodes, levelId, handle, base)
   const levelWalls = Object.values(nodes).filter(
-    (node): node is WallNode => node.type === 'wall' && node.parentId === levelId,
+    (node): node is WallNode => isNativeWall(node) && node.parentId === levelId,
   )
   const moving = new Set([handle.wallId, ...(handle.separators ?? []).map((s) => s.separatorId)])
   let distance = 0
   let blocked = false
-  let ghosts: RoomPushGhost[] = []
-  const publish = (message?: string) =>
+  let message: string | undefined
+  const publish = () =>
     useRoomHandleDrag.setState({
       drag: {
         kind: 'push',
@@ -1111,10 +964,8 @@ export function runWallPushDrag({
         wallId: handle.wallId,
         anchor: handle.position,
         height: handle.height,
-        base,
         outward: handle.outward,
         distance,
-        ghosts,
         dimensions: wallPushDimensions({
           rooms,
           wall,
@@ -1123,69 +974,68 @@ export function runWallPushDrag({
           resolve: livePreviewNode,
         }),
         message,
+        refused: blocked,
       },
     })
   // The pushed wall lines up with the parallel walls on its level
   // (`wall-parallel-snap`) before the grid; Alt pushes it free. Invisible walls
   // line up with the walls and with the level's other invisible walls.
-  const lineUpTargets =
-    wall.type === 'wall'
-      ? wallParallelTargets(wall, handle.outward, levelWalls)
-      : wallParallelTargets(separatorWallLine(wall), handle.outward, [
-          ...levelWalls,
-          ...levelSeparatorLines(nodes, levelId, moving),
-        ])
+  const lineUpTargets = isNativeWall(wall)
+    ? wallParallelTargets(wall, handle.outward, levelWalls)
+    : wallParallelTargets(separatorWallLine(wall), handle.outward, [
+        ...levelWalls,
+        ...levelSeparatorLines(nodes, levelId, moving),
+      ])
   let lineUp: WallParallelTarget | null = null
-  let altHeld = false
-  const trackAlt = (event: KeyboardEvent | PointerEvent) => {
-    altHeld = event.altKey
-  }
-  window.addEventListener('pointermove', trackAlt, true)
-  window.addEventListener('keydown', trackAlt, true)
-  window.addEventListener('keyup', trackAlt, true)
   const stopLineUp = () => {
-    window.removeEventListener('pointermove', trackAlt, true)
-    window.removeEventListener('keydown', trackAlt, true)
-    window.removeEventListener('keyup', trackAlt, true)
     if (lineUp) publishWallParallelGuide(null)
     lineUp = null
   }
-  const toDistance = (at: number | null) => {
+  const toDistance = (at: number | null, altKey: boolean) => {
     if (at === null) return null
     const raw = at - from
-    const next = isWallRunFree({ altKey: altHeld })
+    const next = isWallRunFree({ altKey })
       ? null
       : nearestWallParallelTarget(lineUpTargets, handle.line + raw)
     if (next !== lineUp) publishWallParallelGuide(next)
     lineUp = next
     if (next) return next.position - handle.line
-    return isWallRunFree({ altKey: altHeld }) ? raw : snapPushDistance(handle.line, raw)
+    return isWallRunFree({ altKey }) ? raw : snapPushDistance(handle.line, raw)
+  }
+  const show = () => {
+    ;({ refused: blocked, message } = previewRoomPush(handle, handle.outward, distance))
+    publish()
   }
   publish()
   return runRoomHandleDrag({
+    press,
+    view,
     label: WALL_PUSH_DRAG_LABEL,
     nodeId: handle.wallId,
     zoneId,
     levelId,
     requires: zoneId ? [zoneId, ...moving] : [...moving],
-    sample: (x, y) => toDistance(along(x, y)),
+    sample: (x, y, free) => toDistance(along(x, y), free),
     spatial: spatial && {
       pointerId: spatial.pointerId,
-      sample: (ray) => toDistance(spatial.along(ray)),
+      sample: (ray, free) => toDistance(spatial.along(ray), free),
     },
     onValue: (next) => {
       if (Math.abs(next - distance) < 1e-6) return
       distance = next
       sfxEmitter.emit('sfx:grid-snap')
-      const preview = previewRoomPush(handle, handle.outward, distance)
-      ghosts = preview.ghosts
-      blocked = !!preview.code
-      publish(preview.code ? PUSH_REFUSED_MESSAGE : undefined)
+      show()
+    },
+    // Someone else's edit made it another push than the one on screen: that one is shown first.
+    holds: () => {
+      if (blocked || pushHolds(handle, handle.outward, distance)) return true
+      show()
+      return false
     },
     onCommit: () => {
       stopLineUp()
       if (blocked) endRoomPushPreview()
-      else commitRoomPush(handle, handle.outward, distance)
+      else commitOrSay(() => commitRoomPush(handle, handle.outward, distance))
     },
     onCancel: () => {
       stopLineUp()
@@ -1261,7 +1111,7 @@ export function selectedWallDimensions(
   if (!levelId) return []
   const base = getWallBaseElevationForNodes(wall, nodes)
   const walls = Object.values(nodes).filter(
-    (node): node is WallNode => node.type === 'wall' && node.parentId === levelId,
+    (node): node is WallNode => isNativeWall(node) && node.parentId === levelId,
   )
   return wallSelectionDimensions({
     rooms: pushDimensionRooms(nodes, levelId, { wallId: wall.id, t0: 0, t1: 1 }, base),
@@ -1273,187 +1123,58 @@ export function selectedWallDimensions(
   })
 }
 
-/** An end this close to another moved wall is joined to it. */
-const GROUP_JOIN_REACH = 1e-3
-/** Walls whose directions cross by less than this (sine) run in line, never meet at a corner. */
-const GROUP_PARALLEL_SIN = 1e-4
+type MeasuredGroup = { key: string; nodes: Nodes; measured: ReturnType<typeof measureWalls> }
+let measuredGroup: MeasuredGroup | null = null
 
-/** The way a wall's push arrows point: its `a`-side normal at its middle. */
-function wallPushNormal(wall: WallNode): Point {
-  const frame = getWallCurveFrameAt(wall, 0.5)
-  return [frame.normal.x, frame.normal.y]
-}
-
-function wallDirection(wall: WallNode): Point {
-  const dx = wall.end[0] - wall.start[0]
-  const dz = wall.end[1] - wall.start[1]
-  const length = Math.hypot(dx, dz) || 1
-  return [dx / length, dz / length]
-}
-
-/** Whether `point` is on `wall`: one of its ends, or along a straight one. */
-function wallHoldsPoint(wall: WallNode, [x, z]: Point): boolean {
-  const near = ([px, pz]: Point) => Math.hypot(px - x, pz - z) <= GROUP_JOIN_REACH
-  if (near(wall.start) || near(wall.end)) return true
-  if ((wall.curveOffset ?? 0) !== 0) return false
-  const [ux, uz] = wallDirection(wall)
-  const along = (x - wall.start[0]) * ux + (z - wall.start[1]) * uz
-  const length = Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1])
-  return (
-    along > 0 &&
-    along < length &&
-    Math.abs((z - wall.start[1]) * ux - (x - wall.start[0]) * uz) <= GROUP_JOIN_REACH
-  )
-}
-
-/**
- * Moves several walls at once, each as its own push arrow would: along its
- * normal by `drag` projected on it, so it stays parallel to where it was, the
- * walls joined to it following through the junction planner. An end on
- * another moved wall that is not in line with it (a corner or a T between
- * them) sits on both moved lines, which is where it lands moved by the whole
- * drag, so they stay joined. Each wall is planned in turn while the others
- * already stand at their targets, so no moved wall is pulled along as
- * another's neighbour. One plan, one undo step.
- */
-export function planWallGroupPush(
-  nodes: StructureNodes,
-  wallIds: readonly string[],
-  drag: Point,
-  mintId: (kind: 'zone' | 'wall' | 'separator') => string = generateId,
-): StructurePlan {
-  const walls = wallIds.flatMap((id) => {
-    const node = nodes[id]
-    return node?.type === 'wall' ? [node] : []
-  })
-  const crosses = (a: WallNode, b: WallNode) => {
-    const [ux, uz] = wallDirection(a)
-    const [vx, vz] = wallDirection(b)
-    return Math.abs(ux * vz - uz * vx) > GROUP_PARALLEL_SIN
-  }
-  let scratch: Scratch = { ...nodes }
-  for (const wall of walls) {
-    const [nx, nz] = wallPushNormal(wall)
-    const distance = drag[0] * nx + drag[1] * nz
-    const move = (point: Point): Point =>
-      walls.some((other) => other !== wall && crosses(wall, other) && wallHoldsPoint(other, point))
-        ? [point[0] + drag[0], point[1] + drag[1]]
-        : [point[0] + nx * distance, point[1] + nz * distance]
-    scratch[wall.id] = { ...wall, start: move(wall.start), end: move(wall.end) }
-  }
-  for (const wall of walls) {
-    const target = scratch[wall.id]
-    if (target?.type !== 'wall') continue
-    scratch[wall.id] = { ...target, start: wall.start, end: wall.end }
-    const moved = setWallGeometry(scratch, {
-      wallId: wall.id,
-      start: target.start,
-      end: target.end,
-      mintId,
-    })
-    if (moved.conflicts?.length) return moved
-    scratch = applyChanges(scratch, moved.changes)
-  }
-  return { changes: diffNodes(nodes, scratch) }
-}
-
-/** A multi-wall push in flight (`beginWallGroupPush`). */
-export type WallGroupPush = {
-  /** Previews the walls moved by the level-plan drag. */
-  preview: (drag: Point) => void
-  /** Writes the last preview as one undo step; false when nothing was written. */
-  commit: () => boolean
-  /** Drops the preview; the scene is untouched. */
-  cancel: () => void
-}
-
-/**
- * The live side of `planWallGroupPush`, for a group move whose selection is
- * walls only: the walls, their neighbours and the room surfaces preview
- * through overrides, created pieces as ghosts, and each wall's room widths
- * show as its own push shows them (`useRoomHandleDrag`, kind
- * `wall-group-push`). The caller owns the gesture: its pointer, keys and scope.
- */
-export function beginWallGroupPush(wallIds: readonly string[], levelId: string): WallGroupPush {
-  const nodes = useScene.getState().nodes
-  const measured = wallIds.flatMap((id) => {
-    const wall = nodes[id as AnyNodeId]
-    if (wall?.type !== 'wall') return []
+const measureWalls = (nodes: Nodes, wallIds: readonly string[], levelId: string) =>
+  wallIds.flatMap((id) => {
+    const wall = nodes[id]
+    if (!isNativeWall(wall)) return []
+    const { x, y } = getWallCurveFrameAt(wall, 0.5).normal
     const base = getWallBaseElevationForNodes(wall, nodes)
+    const span = { wallId: wall.id, t0: 0, t1: 1 }
     return [
       {
         wall,
-        base,
-        top: base + getWallEffectiveHeightForNodes(wall, nodes, 0),
-        normal: wallPushNormal(wall),
-        rooms: pushDimensionRooms(nodes, levelId, { wallId: wall.id, t0: 0, t1: 1 }, base),
+        normal: [x, y] as Point,
+        rooms: pushDimensionRooms(nodes, levelId, span, base),
       },
     ]
   })
-  const middle: Point = [0, 0]
-  for (const { wall } of measured) {
-    middle[0] += (wall.start[0] + wall.end[0]) / 2 / measured.length
-    middle[1] += (wall.start[1] + wall.end[1]) / 2 / measured.length
-  }
-  let drag: Point = [0, 0]
-  let blocked = false
-  let shown = false
-  const dimensions = () => {
-    const kept: RoomDimension[] = []
-    for (const { wall, normal, rooms } of measured) {
-      const distance = drag[0] * normal[0] + drag[1] * normal[1]
-      // Two moved walls across one room both measure it: the width shows once.
-      for (const dimension of wallPushDimensions({
-        rooms,
-        wall,
-        outward: normal,
-        distance,
-        resolve: livePreviewNode,
-      }))
-        if (!kept.some((other) => sameRoomDimension(other, dimension)))
-          kept.push({ ...dimension, key: `${wall.id}:${dimension.key}` })
-    }
-    return kept
-  }
-  const publish = (ghosts: RoomPushGhost[], message?: string) =>
-    useRoomHandleDrag.setState({
-      drag: {
-        kind: 'wall-group-push',
-        levelId,
-        anchor: [middle[0] + drag[0], middle[1] + drag[1]],
-        height: Math.max(...measured.map(({ top }) => top)),
-        base: Math.min(...measured.map(({ base }) => base)),
-        ghosts,
-        dimensions: dimensions(),
-        message,
-      },
-    })
-  const end = () => {
-    endRoomPushPreview()
+
+/**
+ * The room widths of walls carried together by `drag`, as each one's own push shows them. Read
+ * from the live preview, so shown after it.
+ */
+export function showWallGroupDimensions(
+  wallIds: readonly string[],
+  levelId: string,
+  drag: Point,
+): void {
+  const key = wallIds.join()
+  const { nodes } = useScene.getState()
+  if (measuredGroup?.key !== key || measuredGroup.nodes !== nodes)
+    measuredGroup = { key, nodes, measured: measureWalls(nodes, wallIds, levelId) }
+  const dimensions: RoomDimension[] = []
+  // Two moved walls across one room both measure it: the width shows once.
+  for (const { wall, normal, rooms } of measuredGroup.measured)
+    for (const dimension of wallPushDimensions({
+      rooms,
+      wall,
+      outward: normal,
+      distance: drag[0] * normal[0] + drag[1] * normal[1],
+      resolve: livePreviewNode,
+    }))
+      if (!dimensions.some((other) => sameRoomDimension(other, dimension)))
+        dimensions.push({ ...dimension, key: `${wall.id}:${dimension.key}` })
+  useRoomHandleDrag.setState({ drag: { kind: 'wall-group-push', levelId, dimensions } })
+}
+
+export function endWallGroupDimensions(): void {
+  if (!measuredGroup) return
+  measuredGroup = null
+  if (useRoomHandleDrag.getState().drag?.kind === 'wall-group-push')
     useRoomHandleDrag.setState({ drag: null })
-  }
-  return {
-    preview: (next) => {
-      if (shown && next[0] === drag[0] && next[1] === drag[1]) return
-      shown = true
-      drag = [next[0], next[1]]
-      clearPushPreview()
-      const preview =
-        Math.hypot(drag[0], drag[1]) < 1e-6
-          ? { ghosts: [] }
-          : previewPushPlan(useScene.getState().nodes, levelId, () =>
-              planWallGroupPush(useScene.getState().nodes, wallIds, drag, previewMint()),
-            )
-      blocked = !!preview.code
-      publish(preview.ghosts, preview.code ? PUSH_REFUSED_MESSAGE : undefined)
-    },
-    commit: () => {
-      end()
-      if (blocked || Math.hypot(drag[0], drag[1]) < 1e-6) return false
-      return commitPushPlan((current) => planWallGroupPush(current, wallIds, drag))
-    },
-    cancel: end,
-  }
 }
 
 /** A node as the push preview draws it: the scene's, with its live override merged. */
@@ -1468,6 +1189,8 @@ export function wallPointAt(wall: WallNode, t: number): Point {
   const frame = getWallCurveFrameAt(wall, t)
   return [frame.point.x, frame.point.y]
 }
+
+type PlanPress = PressEvent & { clientX: number; clientY: number }
 
 type PlanPointer = (clientX: number, clientY: number) => readonly [number, number] | null
 
@@ -1488,47 +1211,43 @@ function planAlong(position: Point, outward: Point, toPlan: PlanPointer) {
  */
 export function runFloorplanWallPush(
   payload: unknown,
-  clientX: number,
-  clientY: number,
+  press: PlanPress,
   toPlan: PlanPointer = clientToPlan,
 ) {
   const { wallId, side } = (payload ?? {}) as Partial<WallPushArrowPayload>
   const nodes = useScene.getState().nodes
   const wall = wallId ? nodes[wallId as AnyNodeId] : undefined
-  if ((wall?.type !== 'wall' && wall?.type !== 'separator') || !wall.parentId) return null
-  const handles =
-    wall.type === 'wall'
-      ? wallPushHandles(wall, nodes)
-      : separatorPushHandles(wall, separatorFloorElevation(nodes, wall.id))
+  if ((!isNativeWall(wall) && wall?.type !== 'separator') || !wall.parentId) return null
+  const handles = isNativeWall(wall)
+    ? wallPushHandles(wall, nodes)
+    : separatorPushHandles(wall, separatorFloorElevation(nodes, wall.id))
   const handle = handles.find((h) => h.key === `${wall.id}:${side}`)
   if (!handle) return null
-  return runFloorplanRoomPush({ handle, levelId: wall.parentId, clientX, clientY, toPlan })
+  return runFloorplanRoomPush({ handle, levelId: wall.parentId, press, toPlan })
 }
 
 /**
  * A floor-plan room arrow (one per boundary span, `roomPushHandles`): the 3D
  * room arrow's drag and commit — one undo step, the live preview through the
- * same overrides and ghosts — with the pointer read in plan coordinates.
+ * same overrides and drafts — with the pointer read in plan coordinates.
  */
 export function runFloorplanRoomPush({
   handle,
   levelId,
   zoneId,
-  clientX,
-  clientY,
+  press,
   toPlan = clientToPlan,
 }: {
   handle: WallPushHandle
   levelId: string
   zoneId?: string
-  clientX: number
-  clientY: number
+  press: PlanPress
   toPlan?: PlanPointer
 }) {
   const along = planAlong(handle.position, handle.outward, toPlan)
-  const from = along(clientX, clientY)
+  const from = along(press.clientX, press.clientY)
   if (from === null) return null
-  return runWallPushDrag({ handle, levelId, zoneId, from, along })
+  return runWallPushDrag({ press, view: VIEW_2D, handle, levelId, zoneId, from, along })
 }
 
 /** A floor-plan mezzanine edge arrow: the 3D edge drag with the pointer read in plan coordinates. */
@@ -1536,19 +1255,17 @@ export function runFloorplanMezzanineEdge({
   handle,
   levelId,
   zoneId,
-  clientX,
-  clientY,
+  press,
   toPlan = clientToPlan,
 }: {
   handle: MezzanineEdgeHandle
   levelId: string
   zoneId: string
-  clientX: number
-  clientY: number
+  press: PlanPress
   toPlan?: PlanPointer
 }) {
   const along = planAlong(handle.position, handle.outward, toPlan)
-  const from = along(clientX, clientY)
+  const from = along(press.clientX, press.clientY)
   if (from === null) return null
-  return runMezzanineEdgeDrag({ handle, zoneId, levelId, from, along })
+  return runMezzanineEdgeDrag({ press, view: VIEW_2D, handle, zoneId, levelId, from, along })
 }

@@ -1,5 +1,6 @@
 'use client'
 
+import { isNativeWall } from '@pascal-app/core'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -43,7 +44,7 @@ function wallFollowsLevelPatch(wall: WallNode, nodes: Record<string, AnyNode>): 
 }
 
 function effectiveHeight(node: AnyNode, nodes: Record<string, AnyNode>): number {
-  if (node.type === 'wall') return getWallEffectiveHeightForNodes(node, nodes, 0)
+  if (isNativeWall(node)) return getWallEffectiveHeightForNodes(node, nodes, 0)
   if (node.type === 'ceiling') return resolveCeilingHeight(node, nodes)
   const height = (node as { height?: number }).height
   return typeof height === 'number' ? height : 0
@@ -72,13 +73,13 @@ export function applyMultiHeightMode(
       if (next === 'custom') {
         if (isCustom) return {}
         if (node.type === 'ceiling') return { height: ceilingCustomHeight(node, nodes) }
-        if (node.type === 'wall') {
+        if (isNativeWall(node)) {
           return { height: Math.max(0.1, getWallEffectiveHeightForNodes(node, nodes, 0)) }
         }
         return {}
       }
       if (!isCustom) return {}
-      if (node.type === 'wall') return wallFollowsLevelPatch(node, nodes)
+      if (isNativeWall(node)) return wallFollowsLevelPatch(node, nodes)
       return { height: undefined }
     },
     parametrics,

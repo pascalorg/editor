@@ -1,26 +1,33 @@
+import { comparePlaces } from '../lib/level-footprints'
 import type { CeilingNode, LevelNode, SlabNode, WallNode } from '../schema'
+import { isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import { computeWallSlabSupport, pointInPolygon } from '../systems/slab/slab-support'
 import { DEFAULT_WALL_HEIGHT } from '../systems/wall/wall-footprint'
 // Cycle with ./storey (it imports DEFAULT_LEVEL_HEIGHT from here) is safe:
 // both sides only reference the other inside function bodies.
-import { CEILING_CLAMP_MARGIN, getCeilingClampBound } from './storey'
+import { builtCeilingHeight, CEILING_CLAMP_MARGIN, getCeilingClampBound } from './storey'
 
 export const DEFAULT_LEVEL_HEIGHT = 2.5
 
 /**
  * Effective ceiling height in level-local meters. An explicit stored
- * `height` wins; absent height means the ceiling follows the level top —
+ * `height` is the one a person gave and stays as given; what is built never
+ * goes into the floor above (see {@link builtCeilingHeight}). Absent height means the ceiling follows the level top —
  * the same bound its write-clamp uses: min(storey plane, lowest
  * covering-slab underside over its polygon) − CEILING_CLAMP_MARGIN (see
  * {@link getCeilingClampBound}). Falls back to the default plane minus
  * the same margin when the owning level is unresolvable.
  */
 export function resolveCeilingHeight(
-  ceiling: Pick<CeilingNode, 'height' | 'parentId' | 'polygon'>,
+  ceiling: Pick<CeilingNode, 'height' | 'parentId' | 'polygon'> &
+    Partial<Pick<CeilingNode, 'holes' | 'metadata'>>,
   nodes: Record<AnyNodeId, AnyNode>,
 ): number {
-  if (ceiling.height != null) return ceiling.height
+  if (ceiling.height != null)
+    return typeof ceiling.parentId === 'string'
+      ? builtCeilingHeight(ceiling as CeilingNode & { height: number; parentId: string }, nodes)
+      : ceiling.height
   const bound =
     typeof ceiling.parentId === 'string'
       ? getCeilingClampBound(ceiling.parentId, nodes, ceiling.polygon)
@@ -38,8 +45,8 @@ export function deriveLegacyLevelHeight(
   const levelChildren = (level.children ?? [])
     .map((childId) => nodes[childId as keyof typeof nodes])
     .filter((child): child is AnyNode => child !== undefined)
-  const slabs = levelChildren.filter((child): child is SlabNode => child.type === 'slab')
-  const walls = levelChildren.filter((child): child is WallNode => child.type === 'wall')
+  const slabs = levelChildren.filter((child): child is SlabNode => isNativeSlab(child))
+  const walls = levelChildren.filter((child): child is WallNode => isNativeWall(child))
 
   let maxTop = 0
 
@@ -50,7 +57,7 @@ export function deriveLegacyLevelHeight(
       // for a follows-mode bound to track.
       const height = (child as CeilingNode).height ?? DEFAULT_LEVEL_HEIGHT
       if (height > maxTop) maxTop = height
-    } else if (child.type === 'wall') {
+    } else if (isNativeWall(child)) {
       const wall = child as WallNode
       const electedElevation = computeWallSlabSupport(
         {
@@ -95,21 +102,38 @@ export function getCeilingAt(
   const level = nodes[levelId as LevelNode['id']] as LevelNode | undefined
   if (!level) return null
 
-  let best: CeilingNode | null = null
-  let bestHeight = Number.POSITIVE_INFINITY
-  for (const childId of level.children) {
-    const child = nodes[childId as keyof typeof nodes]
-    if (child?.type !== 'ceiling') continue
-    const ceiling = child as CeilingNode
-    if (ceiling.polygon.length < 3 || !pointInPolygon(x, z, ceiling.polygon)) continue
-    if (ceiling.holes.some((hole) => hole.length >= 3 && pointInPolygon(x, z, hole))) continue
-    const h = resolveCeilingHeight(ceiling, nodes)
-    if (best === null || h < bestHeight) {
-      best = ceiling
-      bestHeight = h
-    }
+  const ceilings = level.children.flatMap((id) => {
+    const child = nodes[id as keyof typeof nodes]
+    return child?.type === 'ceiling' ? [child as CeilingNode] : []
+  })
+  return lowestCeiling(ceilings, nodes, x, z)
+}
+
+/** Whether a ceiling is over a place: within its outline and in none of its holes. */
+export const ceilingReaches = ({ polygon, holes }: CeilingNode, x: number, z: number) =>
+  polygon.length >= 3 &&
+  pointInPolygon(x, z, polygon) &&
+  !holes.some((hole) => hole.length >= 3 && pointInPolygon(x, z, hole))
+
+/** Of these ceilings the lowest over a place; of two at one height, the first by where they lie. */
+export function lowestCeiling(
+  ceilings: readonly CeilingNode[],
+  nodes: Record<AnyNodeId, AnyNode>,
+  x: number,
+  z: number,
+): CeilingNode | null {
+  let best: { ceiling: CeilingNode; height: number } | null = null
+  for (const ceiling of ceilings) {
+    if (!ceilingReaches(ceiling, x, z)) continue
+    const height = resolveCeilingHeight(ceiling, nodes)
+    if (
+      !best ||
+      height < best.height ||
+      (height === best.height && comparePlaces(ceiling.polygon, best.ceiling.polygon) < 0)
+    )
+      best = { ceiling, height }
   }
-  return best
+  return best?.ceiling ?? null
 }
 
 /**

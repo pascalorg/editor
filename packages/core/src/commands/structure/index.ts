@@ -5,7 +5,6 @@ export {
   resolveZoneTransformHosts,
   type SupportHostAssignment,
 } from './apply-zone-transform'
-export { planAttachedWallChanges } from './attached-walls'
 export { type CreateMezzanineInput, createMezzanine } from './create-mezzanine'
 export {
   type CreateZoneInput,
@@ -40,6 +39,7 @@ export {
 } from './move-separators'
 export { type MezzanineStairPlan, planMezzanineStair } from './plan-mezzanine-stair'
 export { planWallDeletion } from './plan-wall-deletion'
+export { withPlannedIds } from './planned-ids'
 export { rebaseFloorReference } from './rebase-floor-reference'
 export type { MezzanineEdgeInput } from './resize-mezzanine'
 export { type RotateZoneInput, rotateZone } from './rotate-zone'
@@ -54,6 +54,8 @@ export { setWallGeometry } from './set-wall-geometry'
 export { setZoneEdges } from './set-zone-edges'
 export { setZoneIntent, ZoneIntentPatch } from './set-zone-intent'
 export {
+  applyToScratch,
+  diffStructure,
   type NodeChange,
   type Point,
   type SpanRef,
@@ -65,11 +67,33 @@ export {
 } from './shared'
 export { type TransformZoneInput, transformZone, type ZoneTransformPlan } from './transform-zone'
 export {
+  bridgeWalls,
+  carriedBy,
+  followJoins,
+  type LostRoom,
+  linkedWallsOf,
+  lostSettings,
+  needsRoom,
+  noWallEdit,
+  planWallLines,
+  pushedWallLines,
+  readWallLevel,
+  sameWallPoint,
+  seatedWall,
+  separatorsAlong,
+  type WallEdit,
+  type WallLevel,
+  type WallLine,
+  type WallReason,
+  wallDoubledBy,
+  wallEdit,
+  wallsStuck,
+} from './wall-edit'
+export {
   finishWallEdit,
   retypeOutlineBridges,
   sameWallConstruction,
-  trimWallOverlaps,
   WALL_CONSTRUCTION_FIELDS,
   wallConstructionPatch,
-  wallsRunAlong,
+  wallsDoubled,
 } from './wall-overlap'

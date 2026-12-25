@@ -9,8 +9,8 @@ import {
   type SceneApi,
   ShelfNode,
 } from '@pascal-app/core'
+import { createExtentDrag } from './descriptor-drag'
 import { alignExtent } from './extent-alignment'
-import { createLinearResizeDragBinding } from './linear-resize-drag'
 
 test('horizontal extents align to sibling endpoints and crossing axes across kinds', () => {
   const level = LevelNode.parse({})
@@ -71,14 +71,14 @@ test('anchored resizing updates surface coordinates instead of writing a resolve
     placement: { position: () => [0, 0, 0] },
   }
   const modifiers = { altKey: false, shiftKey: false, ctrlKey: false, metaKey: false }
-  const drag = createLinearResizeDragBinding({
+  const drag = createExtentDrag({
     descriptor,
     initialNode: gutter,
     nodeId: gutter.id,
     sceneApi: api,
-    initialModifiers: modifiers,
+    modifiers,
   })
-  const patch = drag.apply(3, modifiers) as Partial<typeof gutter>
+  const patch = drag.patch(3, modifiers) as Partial<typeof gutter>
   expect(patch.surfaceBinding?.u).toBeCloseTo(binding.u + 0.5)
   expect(patch.position?.[0]).toBeCloseTo(position[0] + 0.5)
   expect(nodes[gutter.id]).toEqual(gutter)

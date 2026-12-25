@@ -1,7 +1,8 @@
 import type { McpServer } from '@modelcontextprotocol/server'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
-import { newZone } from '@pascal-app/core'
+import { initializeWallLayout, newZone } from '@pascal-app/core'
 import type { SceneGraph } from '@pascal-app/core/clone-scene-graph'
+import { sparseFamilyVersions } from '@pascal-app/core/scene-migrations'
 import type { AnyNodeId, AnyNode as AnyNodeT } from '@pascal-app/core/schema'
 import { AnyNode, BuildingNode, LevelNode, SiteNode, WallNode } from '@pascal-app/core/schema'
 import { z } from 'zod'
@@ -277,16 +278,13 @@ function buildSceneGraphFromVision(
     const w = vision.walls[i]!
     try {
       const wall = WallNode.parse({
+        parentId: levelId,
         start: w.start,
         end: w.end,
         thickness: w.thickness ?? defaultWallThickness,
         ...(w.height !== undefined ? { height: w.height } : {}),
       })
-      const linkedWall: AnyNodeT = {
-        ...wall,
-        parentId: levelId,
-      }
-      const validated = AnyNode.safeParse(linkedWall)
+      const validated = AnyNode.safeParse(wall)
       if (!validated.success) {
         warnings.push(`wall[${i}] dropped: ${validated.error.message}`)
         continue
@@ -299,6 +297,8 @@ function buildSceneGraphFromVision(
       warnings.push(`wall[${i}] dropped: ${msg}`)
     }
   }
+
+  initializeWallLayout(Object.values(nodes))
 
   // Rooms → zones.
   let roomsAdded = 0
@@ -363,13 +363,14 @@ export function registerPhotoToScene(server: McpServer, bridge: SceneOperations)
       const built = buildSceneGraphFromVision(vision, defaultWallThickness, defaultWallHeight)
 
       const graph: SceneGraph = {
+        familyVersions: sparseFamilyVersions(),
         nodes: built.nodes as SceneGraph['nodes'],
         rootNodeIds: built.rootNodeIds as SceneGraph['rootNodeIds'],
         collections: {} as SceneGraph['collections'],
       }
 
       // 5. Swap the bridge to the new scene so follow-up MCP calls operate on it.
-      bridge.setScene(graph.nodes, graph.rootNodeIds)
+      bridge.loadJSON(graph)
 
       const notes = built.warnings.length > 0 ? built.warnings.join('; ') : undefined
 

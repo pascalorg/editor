@@ -25,6 +25,8 @@ import {
   getWallCurveLength,
   getWallThickness,
   isCurvedWall,
+  isNativeDoor,
+  isNativeWindow,
   isRailingWall,
   type RailingWallConfig,
   sampleWallCenterline,
@@ -114,7 +116,7 @@ export function railingWallGaps(
   const length = getWallCurveLength(wall)
   const spans = children
     .flatMap((child): Array<[number, number]> => {
-      if (child.type !== 'door' && child.type !== 'window') return []
+      if (!isNativeDoor(child) && !isNativeWindow(child)) return []
       const center = child.position?.[0]
       if (typeof center !== 'number' || !(child.width > 0)) return []
       const from = Math.max(0, center - child.width / 2)

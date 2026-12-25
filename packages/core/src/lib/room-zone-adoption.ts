@@ -1,3 +1,5 @@
+import { isNamedRoom } from './authored-surface'
+import { comparePlaces } from './level-footprints'
 import { area, containsPoint, intersection, type Polygon, type Ring } from './polygon-boolean'
 
 /**
@@ -17,17 +19,19 @@ export const ROOM_ADOPT_SHARE = 0.5
 
 /** `key` is the face's canonical id (its room id), so ties never depend on face order. */
 export type AdoptionFace = { key: string; polygon: Polygon; clear: Polygon }
-export type IdentityFace = AdoptionFace & {
+export type IdentityFace = Omit<AdoptionFace, 'clear'> & {
   boundaryWallIds: readonly string[]
   boundarySeparatorIds: readonly string[]
 }
 export type ExistingRoom = {
   id: string
+  name?: string
   polygon: Ring
   holes?: Ring[]
   seed?: [number, number]
   boundaryWallIds?: readonly string[]
   boundarySeparatorIds?: readonly string[]
+  enclosureStatus?: string
 }
 export type AdoptionZone = { id: string; polygon: Ring; holes?: Ring[] }
 export type ZoneFaceFit = {
@@ -394,7 +398,26 @@ export function existingRoomFace(
   return candidates[0]?.index
 }
 
-/** Among existing rooms keeping one face, the one covering most of it survives. */
+let yielding: ReadonlySet<string> = new Set()
+
+/**
+ * Runs an undo in which these rooms, which the undone edit made, give way to those it found. That
+ * a person named one since does not make it the room that was there.
+ */
+export function withYieldingRooms<T>(rooms: Iterable<string>, run: () => T): T {
+  const outer = yielding
+  yielding = new Set(rooms)
+  try {
+    return run()
+  } finally {
+    yielding = outer
+  }
+}
+
+/**
+ * Among existing rooms keeping one face, one that an undo gives back survives, then one that a
+ * person named, then a closed one, then the one covering most of it.
+ */
 export function compareExistingRooms(face: IdentityFace) {
   const covered = new Map<string, number>()
   const cover = (room: ExistingRoom) => {
@@ -406,5 +429,10 @@ export function compareExistingRooms(face: IdentityFace) {
     return value
   }
   return (a: ExistingRoom, b: ExistingRoom) =>
-    cover(b) - cover(a) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+    Number(yielding.has(a.id)) - Number(yielding.has(b.id)) ||
+    Number(isNamedRoom(b)) - Number(isNamedRoom(a)) ||
+    Number(a.enclosureStatus === 'open') - Number(b.enclosureStatus === 'open') ||
+    cover(b) - cover(a) ||
+    comparePlaces(a.polygon, b.polygon) ||
+    (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 }

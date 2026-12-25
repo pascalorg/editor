@@ -11,7 +11,7 @@ import {
   type DuctProfile,
   planElbowAtPort,
   planElbowRealign,
-  profileDiameterIn,
+  profileDiameterM,
 } from './auto-fitting'
 import { linkedScenePorts } from './linked-port'
 
@@ -78,7 +78,7 @@ function connectorRun(from: Point, to: Point, duct: DuctSegmentNode): DuctSegmen
 }
 
 function elbowProfilePatch(profile: DuctProfile): Partial<DuctFittingNode> {
-  const diameter = profileDiameterIn(profile)
+  const diameter = profileDiameterM(profile)
   return {
     shape: profile.shape,
     width: profile.width,
@@ -93,14 +93,13 @@ export function planRunTranslationOffsets(args: {
   translatedPath: Point[]
   profile: DuctProfile
   connections: PortConnection[]
-  scenePorts: ScenePort[]
   nodesById: Record<string, AnyNode>
 }): RunTranslationOffsetPlan | null {
-  const { duct, translatedPath, profile, connections, scenePorts, nodesById } = args
+  const { duct, translatedPath, profile, connections, nodesById } = args
   if (duct.path.length < 2 || translatedPath.length !== duct.path.length) return null
   if (connections.length === 0) return null
 
-  const leg = fittingLegLength(profileDiameterIn(profile))
+  const leg = fittingLegLength(profileDiameterM(profile))
   const minOffset = 2 * leg + MIN_CONNECTOR_M
   const ductPath = translatedPath.map((p) => [...p] as Point)
   const fittings: DuctFittingNode[] = []

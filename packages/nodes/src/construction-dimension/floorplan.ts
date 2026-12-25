@@ -15,6 +15,7 @@ import {
   getWallArcData,
   getWallCurveFrameAt,
   getWallLocalFaceZ,
+  isNativeWall,
   readFloorplanContext,
   readFloorplanMetricNotationOverride,
   withFloorplanGeometryMetadata,
@@ -132,7 +133,7 @@ function resolveDimensionAnchor(
   if (!supportsWallDatum(anchor.reference.featureId)) return resolved
 
   const referenced = ctx.resolve<WallNode>(anchor.reference.nodeId as AnyNodeId)
-  if (referenced?.type !== 'wall') return resolved
+  if (!isNativeWall(referenced)) return resolved
 
   const t = wallFeatureParameter(anchor.reference.featureId, anchor.reference.parameters?.t)
   const frame = getWallCurveFrameAt(referenced, t)
@@ -226,7 +227,7 @@ function wallEndpointDatumExtension(
   for (const childId of childIds) {
     const candidate = ctx.resolve<WallNode>(childId)
     if (
-      candidate?.type !== 'wall' ||
+      !isNativeWall(candidate) ||
       candidate.id === wall.id ||
       getWallArcData(candidate) ||
       !(pointsCoincide(endpoint, candidate.start) || pointsCoincide(endpoint, candidate.end))

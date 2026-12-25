@@ -63,6 +63,9 @@ describe('createFenceOnCurrentLevel', () => {
     const slab = {
       id: 'slab_low',
       type: 'slab',
+      shapeSource: { kind: 'native', recipeId: 'slab' },
+      containedIn: LEVEL_ID,
+      params: {},
       object: 'node',
       parentId: LEVEL_ID,
       visible: true,

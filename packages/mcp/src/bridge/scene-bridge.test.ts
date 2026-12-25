@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
-import { loadPlugin, nodeRegistry, registerNode } from '@pascal-app/core'
+import { initializeWallLayout, loadPlugin, nodeRegistry, registerNode } from '@pascal-app/core'
 import { AGENT_OPERATIONS } from '@pascal-app/core/agent-operations'
+import { liveSceneRuntime } from '@pascal-app/core/runtime'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import {
   BaseNode,
@@ -13,6 +14,8 @@ import {
   LevelNode,
   nodeType,
   objectId,
+  RoofNode,
+  RoofSegmentNode,
   SiteNode,
   WallNode,
   ZoneNode,
@@ -251,8 +254,9 @@ describe('SceneBridge', () => {
       try {
         registerNode({
           kind: 'wall',
-          schemaVersion: 1,
-          schema: WallNode.omit({ start: true }),
+          elementBase: true,
+          schemaVersion: FAMILY_VERSIONS.wall,
+          schema: z.object(WallNode.shape).omit({ start: true }),
           category: 'structure',
           defaults: () => ({}),
           capabilities: {},
@@ -613,7 +617,7 @@ describe('SceneBridge', () => {
       const level = bridge.findNodes({ type: 'level' })[0]!
       const wall = WallNode.parse({ start: [0, 0], end: [1, 0] })
       bridge.createNode(wall, level.id)
-      const door = DoorNode.parse({ wallId: wall.id })
+      const door = DoorNode.parse({ wallId: wall.id, position: [0.5, 1.05, 0] })
       bridge.createNode(door, wall.id)
       // Door lives under wall→level; findNodes with levelId should match.
       const filtered = bridge.findNodes({ type: 'door', levelId: level.id })
@@ -808,5 +812,70 @@ describe('SceneBridge', () => {
       expect(zones.map((n) => n.id)).toContain(zone.id)
       expect(items.map((n) => n.id)).toContain(item.id)
     })
+  })
+
+  test('a floor the bridge derives lifts the roof with the walls it lifts', () => {
+    const corners: [number, number][] = [
+      [0, 0],
+      [12, 0],
+      [12, 8],
+      [0, 8],
+    ]
+    const walls = corners.map((start, i) =>
+      WallNode.parse({
+        id: `wall_${i}`,
+        parentId: 'level_0',
+        start,
+        end: corners[(i + 1) % 4],
+        height: 2.6,
+        frontSide: 'exterior',
+        backSide: 'interior',
+      }),
+    )
+    const nodes = [
+      SiteNode.parse({ id: 'site_0', children: ['building_0'] }),
+      BuildingNode.parse({
+        id: 'building_0',
+        parentId: 'site_0',
+        children: ['level_0', 'level_1'],
+      }),
+      LevelNode.parse({
+        id: 'level_0',
+        parentId: 'building_0',
+        level: 0,
+        height: 2.7,
+        children: walls.map((w) => w.id),
+      }),
+      LevelNode.parse({
+        id: 'level_1',
+        parentId: 'building_0',
+        level: 1,
+        metadata: { role: 'roof' },
+        children: ['roof_1'],
+      }),
+      RoofNode.parse({
+        id: 'roof_1',
+        parentId: 'level_1',
+        position: [0, -0.1, 0],
+        support: { kind: 'walls' },
+        children: ['rseg_1'],
+      }),
+      RoofSegmentNode.parse({
+        id: 'rseg_1',
+        parentId: 'roof_1',
+        position: [6, 0, 4],
+        width: 12,
+        depth: 8,
+      }),
+      ...walls,
+    ]
+    initializeWallLayout(nodes)
+    liveSceneRuntime.store.setState({
+      nodes: Object.fromEntries(nodes.map((node) => [node.id, node])) as never,
+      rootNodeIds: ['site_0'] as never,
+    })
+    bridge.deriveStructure()
+    expect(bridge.findNodes({ type: 'slab' })).toHaveLength(1)
+    expect((bridge.getNode('roof_1' as never) as RoofNode).position[1]).toBeCloseTo(-0.05, 5)
   })
 })

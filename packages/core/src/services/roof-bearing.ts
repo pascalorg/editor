@@ -12,6 +12,7 @@ import {
   type WallNode,
   type ZoneNode,
 } from '../schema'
+import { isNativeRoof, isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
 import { resolveRoomRoofFootprintOnLevel } from '../systems/roof/roof-footprint'
 import { computeWallSlabSupport } from '../systems/slab/slab-support'
 import { sampleWallCenterline } from '../systems/wall/wall-curve'
@@ -40,8 +41,8 @@ export type WallSpan = { base: number; top: number }
 /** Where each wall of a level stands, in that level's metres: on the slab it is elected to, up to its own height or the storey's plane. */
 export function wallSpans(nodes: Nodes, levelId: string): Map<string, WallSpan> {
   const content = nodesOnLevel(nodes, levelId)
-  const slabs = content.filter((node): node is SlabNode => node.type === 'slab')
-  const walls = content.filter((node): node is WallNode => node.type === 'wall')
+  const slabs = content.filter((node): node is SlabNode => isNativeSlab(node))
+  const walls = content.filter((node): node is WallNode => isNativeWall(node))
   return new Map(
     walls.map((wall) => {
       const support = computeWallSlabSupport(
@@ -105,7 +106,7 @@ export function shapeOfRect(
 export function segmentShape(nodes: Nodes, segmentId: string): RoofShape | null {
   const segment = nodes[segmentId]
   const roof = segment?.type === 'roof-segment' ? nodes[segment.parentId ?? ''] : undefined
-  if (segment?.type !== 'roof-segment' || roof?.type !== 'roof') return null
+  if (segment?.type !== 'roof-segment' || !isNativeRoof(roof)) return null
   const [ox, oz] = rot(segment.position[0], segment.position[2], roof.rotation)
   const frame = getSegmentSlopeFrame(segment)
   const coverage = segment.roofType === 'conical' ? getConicalRoofCoverage(segment) : null
@@ -184,7 +185,7 @@ function planOf(nodes: Nodes, levelId: string): LevelPlan {
   const rooms: ZoneNode[] = []
   for (const node of Object.values(nodes)) {
     if (node.parentId !== levelId) continue
-    if (node.type === 'wall' && node.visible !== false && !isRailingWall(node)) walls.push(node)
+    if (isNativeWall(node) && node.visible !== false && !isRailingWall(node)) walls.push(node)
     else if (node.type === 'zone' && node.polygon.length >= 3) rooms.push(node)
   }
   const plan = { walls, rooms, spans: wallSpans(nodes, levelId) }

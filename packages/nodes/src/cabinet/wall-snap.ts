@@ -2,20 +2,22 @@ import {
   type AnyNode,
   type AnyNodeId,
   type CabinetModuleNode,
-  calculateLevelMiters,
+  type CabinetNode,
+  calculateWallMiters,
   getWallArcData,
   getWallCurveFrameAt,
   getWallLocalFaceZ,
   getWallPlanFootprint,
   isCurvedWall,
-  WALL_SNAP_DISTANCE_M,
+  queryNodes,
+  queryWalls,
+  TUNING,
   type WallNode,
 } from '@pascal-app/core'
 import type { WallHit } from '../shared/wall-attach-target'
 import { snapCabinetFootprintCenter } from './placement-snap'
 import { planToRunLocal, runLocalToPlan } from './run-layout'
 
-const EDGE_SNAP_THRESHOLD = 0.08
 const FACE_MATCH_THRESHOLD = 0.12
 const YAW_MATCH_THRESHOLD = 0.08
 const WALL_FACE_EPSILON = 1e-5
@@ -89,7 +91,7 @@ function snapLocalXToStops({
         continue
       }
       const distance = Math.abs(delta)
-      if (distance > EDGE_SNAP_THRESHOLD) continue
+      if (distance > TUNING.line.cabinetSide) continue
       if (!best || distance < best.distance) {
         best = { localX: candidateLocalX, distance, reason: stop.reason }
       }
@@ -171,7 +173,7 @@ function closestStraightWallPoint(
 export function findClosestCabinetWallInPlan({
   excludeIds,
   fallbackToAnyYaw = false,
-  maxDistance = WALL_SNAP_DISTANCE_M,
+  maxDistance = TUNING.wall.openingHost,
   nodes,
   parentLevelId,
   planPoint,
@@ -202,9 +204,7 @@ export function findClosestCabinetWallInPlan({
       }
     | undefined
 
-  for (const node of Object.values(nodes)) {
-    if (node?.type !== 'wall' || node.parentId !== parentLevelId) continue
-    const wall = node as WallNode
+  for (const wall of queryWalls(nodes, parentLevelId)) {
     if (excluded.has(wall.id as AnyNodeId)) continue
     const closest = isCurvedWall(wall)
       ? closestCurvedWallPoint(wall, planPoint)
@@ -307,10 +307,8 @@ function resolveCabinetWallUsableSpan({
 }): { end: number; start: number } {
   if (isCurvedWall(hit.wall)) return { start: 0, end: hit.wallLength }
 
-  const walls = Object.values(nodes).filter(
-    (node): node is WallNode => node?.type === 'wall' && node.parentId === parentLevelId,
-  )
-  const miterData = calculateLevelMiters(walls)
+  const walls = queryWalls(nodes, parentLevelId)
+  const miterData = calculateWallMiters(walls)
   const excluded = new Set(excludeIds)
   const frontNormal = [-hit.dirY, hit.dirX] as const
   const normalScale = hit.side === 'front' ? 1 : -1
@@ -387,14 +385,12 @@ export function resolveCabinetWallFaceOffset({
     return getWallLocalFaceZ(hit.wall, hit.side === 'front' ? 'a' : 'b')
   }
 
-  const walls = Object.values(nodes).filter(
-    (node): node is WallNode => node?.type === 'wall' && node.parentId === parentLevelId,
-  )
+  const walls = queryWalls(nodes, parentLevelId)
   if (walls.length === 0) {
     return getWallLocalFaceZ(hit.wall, hit.side === 'front' ? 'a' : 'b')
   }
 
-  const miterData = calculateLevelMiters(walls)
+  const miterData = calculateWallMiters(walls)
   const footprint = getWallPlanFootprint(hit.wall, miterData)
   if (footprint.length < 3) {
     return getWallLocalFaceZ(hit.wall, hit.side === 'front' ? 'a' : 'b')
@@ -459,10 +455,8 @@ export function collectCabinetWallSnapNeighbors({
   const neighbors: CabinetWallSnapNeighbor[] = []
   const excluded = new Set(excludeIds)
 
-  for (const node of Object.values(nodes)) {
-    if (node?.type !== 'cabinet') continue
+  for (const node of queryNodes<CabinetNode>(nodes, { type: 'cabinet', parentId: parentLevelId })) {
     if (excluded.has(node.id as AnyNodeId)) continue
-    if (node.parentId !== parentLevelId) continue
     if (Math.abs(angleDelta(node.rotation, yaw)) > YAW_MATCH_THRESHOLD) continue
 
     const run = cabinetRunWidthAndCenterOffset(node, nodes)
@@ -627,6 +621,11 @@ export function resolveCabinetModuleWallSnapLocal({
     yaw: worldYaw,
   })
   if (!hit) return null
+  // A module keeps its run's bearing, so its back meets the face it looks away from, also when the
+  // pointer is past the wall: on the wall itself, or on the floor seen through it.
+  const facesFront = Math.cos(worldYaw) * hit.dirX - Math.sin(worldYaw) * hit.dirY >= 0
+  hit.side = facesFront ? 'front' : 'back'
+  hit.itemRotation = facesFront ? 0 : Math.PI
 
   const placement = resolveCabinetWallSnapPlacementInScene({
     depth: module.depth,

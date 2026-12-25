@@ -8,6 +8,7 @@ import {
 } from '../lib/opening-floor-datum'
 import { roomFloorPlate } from '../lib/room-floor-plate'
 import type { AnyNode, DoorNode, SlabNode, WallNode, WindowNode } from '../schema'
+import { isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
 import { getWallCurveFrameAt, getWallCurveLength } from '../systems/wall/wall-curve'
 
 type Facing = { face: 'a' | 'b'; from: number; to: number; zoneId: string; raised: boolean }
@@ -23,9 +24,9 @@ function roomSpans(nodes: Readonly<Record<string, AnyNode>>, levelId: string) {
   if (cached) return cached
   const children = Object.values(nodes).filter((node) => node.parentId === levelId)
   const faces = floorRoomFaces(
-    children.filter((node) => node.type === 'wall' || node.type === 'separator'),
+    children.filter((node) => isNativeWall(node) || node.type === 'separator'),
   )
-  const slabs = children.filter((node): node is SlabNode => node.type === 'slab')
+  const slabs = children.filter((node): node is SlabNode => isNativeSlab(node))
   const result = new Map<string, Facing[]>()
   for (const zone of children) {
     if (

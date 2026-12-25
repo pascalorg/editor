@@ -214,7 +214,7 @@ describe('vocabulary', () => {
     expect(result.spellings.length).toBe(ratchet.referenceSpellings + 1)
     expect(result.unclassified).toContain(`site.${path}`)
     expect(() => checkRatchet('referenceSpellings', result.spellings.length)).toThrow(
-      'referenceSpellings rose from 53 to 54',
+      'referenceSpellings rose from 52 to 53',
     )
   })
 

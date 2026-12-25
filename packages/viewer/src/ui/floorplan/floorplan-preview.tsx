@@ -188,7 +188,7 @@ function buildFloorplanGeometries(
   const entryIds = new Set(entries.map((entry) => entry.node.id))
   if (building) {
     for (const candidate of Object.values(nodes)) {
-      const definition = nodeRegistry.get(candidate.type)
+      const definition = nodeRegistry.forNode(candidate)
       if (
         definition?.floorplanScope === 'building' &&
         candidate.parentId === building.id &&
@@ -203,7 +203,7 @@ function buildFloorplanGeometries(
     }
   }
   for (const candidate of Object.values(nodes)) {
-    const definition = nodeRegistry.get(candidate.type)
+    const definition = nodeRegistry.forNode(candidate)
     const linkedLevelIds = definition?.floorplanLinkedLevelIds
     if (
       definition?.floorplan &&
@@ -225,12 +225,12 @@ function buildFloorplanGeometries(
   const renderable = entries
     .filter((entry) => isVisibleInFloorplan(entry.node, nodes, level.id))
     .filter((entry) => isNodeKindEnabled(entry.node.type, installedPlugins))
-    .filter((entry) => nodeRegistry.get(entry.node.type)?.floorplan)
+    .filter((entry) => nodeRegistry.forNode(entry.node)?.floorplan)
     .sort((a, b) => floorplanLayerRank(a.node.type) - floorplanLayerRank(b.node.type))
   const byType = new Map<string, AnyNode[]>()
   for (const node of levelTree) {
     if (!isNodeKindEnabled(node.type, installedPlugins)) continue
-    if (!nodeRegistry.get(node.type)?.computeFloorplanLevelData) continue
+    if (!nodeRegistry.forNode(node)?.computeFloorplanLevelData) continue
     const siblings = byType.get(node.type) ?? []
     siblings.push(node)
     byType.set(node.type, siblings)
@@ -248,7 +248,7 @@ function buildFloorplanGeometries(
 
   const geometries: FloorplanRenderEntry[] = []
   for (const { node, contextOverrides } of renderable) {
-    const definition = nodeRegistry.get(node.type)
+    const definition = nodeRegistry.forNode(node)
     if (!definition?.floorplan) continue
     const baseContext = buildFloorplanContext(
       node,

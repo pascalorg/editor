@@ -1,6 +1,11 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import {
+  projectStructuralParent,
+  structuralConstruction,
+  structuralFields,
+} from '../element-construction'
 import { SurfaceBinding } from '../intent'
 import { MaterialSchema } from '../material'
 
@@ -12,7 +17,7 @@ export type ElevatorDoorPanelStyle = z.infer<typeof ElevatorDoorPanelStyle>
 export type ElevatorDoorStyle = z.infer<typeof ElevatorDoorStyle>
 export type ElevatorShaftStyle = z.infer<typeof ElevatorShaftStyle>
 
-export const ElevatorNode = BaseNode.extend({
+export const LegacyElevatorNode = BaseNode.extend({
   id: objectId('elevator'),
   surfaceBinding: SurfaceBinding.optional(),
   surfaceRotation: z.number().finite().optional(),
@@ -67,4 +72,15 @@ export const ElevatorNode = BaseNode.extend({
   `,
 )
 
+export const ElevatorNode = BaseNode.extend({
+  ...structuralFields('elevator'),
+  ...LegacyElevatorNode.shape,
+  // An unbound shaft keeps the building-local limits it had when its targets went away.
+  shaftBaseY: z.number().finite().optional(),
+  shaftTopY: z.number().finite().optional(),
+})
+  .overwrite(projectStructuralParent)
+  .describe(LegacyElevatorNode.description!)
+export const ElevatorNodeConstruction = structuralConstruction('elevator', ElevatorNode).branches
+  .native
 export type ElevatorNode = z.infer<typeof ElevatorNode>

@@ -11,39 +11,6 @@ import { lawnStrokeInProgress } from './stroke-rebuild'
 
 const ringPath = (ring: [number, number][]) => `M${ring.map(([x, z]) => `${x} ${z}`).join('L')}Z`
 
-function outlineHandles(node: LawnNode): FloorplanGeometry[] {
-  const edges: FloorplanGeometry[] = []
-  const midpoints: FloorplanGeometry[] = []
-  const corners: FloorplanGeometry[] = []
-  node.outline.forEach((point, index) => {
-    const next = node.outline[(index + 1) % node.outline.length]
-    if (!next) return
-    edges.push({
-      kind: 'edge-handle',
-      x1: point[0],
-      y1: point[1],
-      x2: next[0],
-      y2: next[1],
-      affordance: 'move-edge',
-      payload: { edgeIndex: index },
-    })
-    midpoints.push({
-      kind: 'midpoint-handle',
-      point: [(point[0] + next[0]) / 2, (point[1] + next[1]) / 2],
-      affordance: 'add-vertex',
-      payload: { edgeIndex: index },
-    })
-    corners.push({
-      kind: 'endpoint-handle',
-      point: [point[0], point[1]],
-      state: 'idle',
-      affordance: 'move-vertex',
-      payload: { vertexIndex: index },
-    })
-  })
-  return [...edges, ...midpoints, ...corners]
-}
-
 type Point = [number, number]
 type LawnPlanSource = { polygons: LawnBuild['polygons']; blades: Point[]; flowers: Point[] }
 /** While a stroke is painted the plan keeps the marks it had: one generator run a stroke, not a sample. */
@@ -124,6 +91,6 @@ export function buildLawnFloorplan(
     })
   return {
     kind: 'group',
-    children: [body, ...marks, ...(view?.selected ? outlineHandles(node) : [])],
+    children: [body, ...marks],
   }
 }

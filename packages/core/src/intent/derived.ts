@@ -1,12 +1,14 @@
-import { isElementNode } from '../schema/element-classes'
+import { isNativeWall } from '../schema/element-base-kinds'
+import { isGeneralElement } from '../schema/element-classes'
 import type { AnyNode } from '../schema/types'
-import { supportsIntent } from './bindings'
+import { ownsVerticalExtent } from '../systems/circulation'
+import { hasElementDatums, supportsIntent } from './bindings'
 import { elementParamSchema } from './parameters'
 
 export type IntentGet = (id: string) => AnyNode | undefined
 export type DerivedParts = Readonly<Record<string, readonly string[]>>
 export function heightParameter(node: AnyNode, get: IntentGet): string | undefined {
-  if (!isElementNode(node)) return undefined
+  if (!isGeneralElement(node)) return undefined
   const type = node.typeId ? get(node.typeId) : undefined
   const definition = type?.type === 'element-type' ? type : undefined
   return elementParamSchema(definition, node.shapeSource ?? definition?.shapeSource).find(
@@ -18,8 +20,8 @@ export function heightParameter(node: AnyNode, get: IntentGet): string | undefin
 export function derivedParts(node: unknown, get: IntentGet = () => undefined): DerivedParts {
   if (!supportsIntent(node)) return {}
   const planBinding = 'planBinding' in node ? node.planBinding : undefined
-  const base = isElementNode(node) ? node.base : undefined
-  const top = isElementNode(node) || node.type === 'wall' ? node.top : undefined
+  const base = hasElementDatums(node) ? node.base : undefined
+  const top = hasElementDatums(node) ? node.top : undefined
   const result: Record<string, string[]> = {}
   if (base) result.base = ['value']
   if (top) result.top = ['value']
@@ -27,8 +29,11 @@ export function derivedParts(node: unknown, get: IntentGet = () => undefined): D
     result.planBinding = planBinding.secondary
       ? ['primary.value', 'secondary.value']
       : ['primary.value']
-  const position = [...(planBinding ? ['x', 'z'] : []), ...(base ? ['y'] : [])].sort()
-  if (position.length) result.position = position
+  const position = [
+    ...(planBinding ? ['x', 'z'] : []),
+    ...(base && !ownsVerticalExtent(node) ? ['y'] : []),
+  ].sort()
+  if (position.length && 'position' in node) result.position = position
   if ('surfaceBinding' in node && node.surfaceBinding) {
     result.position = ['x', 'y', 'z']
     if ('rotation' in node && typeof node.rotation === 'number') {
@@ -39,7 +44,7 @@ export function derivedParts(node: unknown, get: IntentGet = () => undefined): D
         result.rotation = ['*']
     } else result.rotation = node.surfaceBinding.pose === 'vertical' ? ['x', 'z'] : ['x', 'y', 'z']
   }
-  if (top && node.type === 'wall') result.height = ['*']
+  if (top && isNativeWall(node)) result.height = ['*']
   if (top) {
     const key = heightParameter(node, get)
     if (key) result.params = [key]

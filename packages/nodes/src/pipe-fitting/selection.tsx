@@ -11,6 +11,7 @@ import {
   resolveConnectivityUpdates,
   resumeSceneHistory,
   sceneRegistry,
+  TUNING,
   useScene,
 } from '@pascal-app/core'
 import {
@@ -21,7 +22,9 @@ import {
   isGridSnapActive,
   isMagneticSnapActive,
   isTypingTarget,
+  jointsCannotFollow,
   ROTATE_HANDLE_DRAG_LABEL,
+  showRefusal,
   swallowNextClick,
   triggerSFX,
   useEditor,
@@ -45,14 +48,10 @@ import {
   Vector3,
 } from 'three'
 import { LineBasicNodeMaterial, MeshBasicNodeMaterial } from 'three/webgpu'
-import {
-  AXIS_VECTORS,
-  cycleRotationAxis,
-  ROTATE_STEP_RAD,
-  type RotationAxis,
-} from '../shared/fitting-rotation'
+import { AXIS_VECTORS, cycleRotationAxis, type RotationAxis } from '../shared/fitting-rotation'
 import { createFollowerFrames } from '../shared/follower-frames'
 import { useHandleDragScope } from '../shared/handle-drag-scope'
+import { isPortKind } from '../shared/linked-port'
 import { HandleCube, MoveChevron, RotateArc } from '../shared/selection-handles'
 import { pipeFittingLegLength } from './ports'
 
@@ -67,7 +66,6 @@ const RESIZE_GUIDE_DASH = 0.07
 const RESIZE_GUIDE_GAP = 0.045
 const RESIZE_SPHERE_RADIUS = 0.065
 const RESIZE_HIT_RADIUS = 0.13
-const INCHES_TO_METERS = 0.0254
 
 const UP = new Vector3(0, 1, 0)
 
@@ -227,7 +225,7 @@ function ResizeSphereHandle({
     event.stopPropagation()
     event.nativeEvent.stopPropagation()
     event.nativeEvent.stopImmediatePropagation()
-    swallowNextClick()
+    swallowNextClick(event)
     onPointerDown(event)
   }
 
@@ -258,7 +256,7 @@ const PipeFittingSelectionAffordance = () => {
   const fitting = useScene((s) => {
     if (selectedIds.length !== 1) return null
     const node = s.nodes[selectedIds[0] as AnyNodeId]
-    return node?.type === 'pipe-fitting' ? (node as PipeFittingNode) : null
+    return isPortKind(node, 'pipe-fitting') ? (node as PipeFittingNode) : null
   })
 
   const hasSelectedFitting = !!fitting
@@ -304,7 +302,7 @@ const FittingHandles = ({ fitting }: { fitting: PipeFittingNode }) => {
   const [open, setOpen] = useState(false)
   const [dragging, setDragging] = useState(false)
   const [sideSign, setSideSign] = useState(1)
-  const claimHandleDrag = useHandleDragScope()
+  const holdHandle = useHandleDragScope()
 
   const makeRay = (clientX: number, clientY: number) => {
     const rect = gl.domElement.getBoundingClientRect()
@@ -379,7 +377,7 @@ const FittingHandles = ({ fitting }: { fitting: PipeFittingNode }) => {
       .filter((u) => nodes[u.id])
       .map((u) => {
         const node = nodes[u.id]
-        if (node?.type !== 'pipe-fitting') return u
+        if (!isPortKind(node, 'pipe-fitting')) return u
         return {
           id: u.id,
           data: preserveFittingParameters(
@@ -407,52 +405,46 @@ const FittingHandles = ({ fitting }: { fitting: PipeFittingNode }) => {
       const followerFrame = createFollowerFrames(startNodes, fitting.id as AnyNodeId)
       const compute = makeCompute(e)
       pauseSceneHistory(useScene)
-      useViewer.getState().setInputDragging(true)
       setDragging(true)
       document.body.style.cursor = cursor
-      const releaseScope = claimHandleDrag(fitting.id, handle, () => {
-        swallowNextClick()
-        finish(false)
+      holdHandle(fitting.id, handle, e, {
+        onMove: (event) => onMove(event),
+        finish: (commit) => finish(commit),
       })
       let current: FittingTransform | null = null
 
+      const ownUpdate = (t: FittingTransform) => ({
+        id: fitting.id as AnyNodeId,
+        data: preserveFittingParameters(fitting, t as Partial<PipeFittingNode>),
+      })
       const buildBatch = (
         t: FittingTransform,
       ): { id: AnyNodeId; data: Partial<AnyNode> }[] | null => {
         const followers = connectivityUpdates(connectivity, t)
-        return (
-          followers && [
-            {
-              id: fitting.id as AnyNodeId,
-              data: preserveFittingParameters(fitting, t as Partial<PipeFittingNode>),
-            },
-            ...followers,
-          ]
-        )
+        return followers && [ownUpdate(t), ...followers]
       }
 
       const onMove = (event: PointerEvent) => {
         const next = compute(event)
         if (!next) return
-        // Joints that cannot follow hold the last frame, which release commits.
-        const batch = buildBatch(next)
-        if (!batch) return
+        // Where its joints cannot follow it is shown alone, and release writes nothing.
         current = next
-        useScene.getState().updateNodes(followerFrame(batch))
+        const batch = buildBatch(next)
+        showRefusal(
+          batch ? null : jointsCannotFollow(),
+          (next.position ?? fitting.position) as Point,
+        )
+        useScene.getState().updateNodes(followerFrame(batch ?? [ownUpdate(next)]))
       }
 
       const cleanup = () => {
-        window.removeEventListener('pointermove', onMove)
-        window.removeEventListener('pointerup', onUp)
-        window.removeEventListener('pointercancel', onCancel)
-        releaseScope()
-        useViewer.getState().setInputDragging(false)
         setDragging(false)
         if (document.body.style.cursor === cursor) document.body.style.cursor = ''
       }
 
       const finish = (commit: boolean) => {
         cleanup()
+        showRefusal(null)
         const reverts: { id: AnyNodeId; data: Partial<AnyNode> }[] = (
           connectivity?.connections ?? []
         ).map((conn) => {
@@ -462,12 +454,11 @@ const FittingHandles = ({ fitting }: { fitting: PipeFittingNode }) => {
           const node = useScene.getState().nodes[conn.nodeId]
           return {
             id: conn.nodeId,
-            data:
-              node?.type === 'pipe-fitting'
-                ? preserveFittingParameters(node as PipeFittingNode, {
-                    position: conn.startPosition as Point,
-                  })
-                : ({ position: conn.startPosition } as Partial<AnyNode>),
+            data: isPortKind(node, 'pipe-fitting')
+              ? preserveFittingParameters(node as PipeFittingNode, {
+                  position: conn.startPosition as Point,
+                })
+              : ({ position: conn.startPosition } as Partial<AnyNode>),
           }
         })
         useScene.getState().updateNodes([
@@ -485,16 +476,6 @@ const FittingHandles = ({ fitting }: { fitting: PipeFittingNode }) => {
         const batch = current && buildBatch(current)
         if (batch) useScene.getState().updateNodes(batch)
       }
-
-      const onUp = () => {
-        swallowNextClick()
-        finish(true)
-      }
-      const onCancel = () => finish(false)
-
-      window.addEventListener('pointermove', onMove)
-      window.addEventListener('pointerup', onUp)
-      window.addEventListener('pointercancel', onCancel)
     }
 
   const moveCompute =
@@ -549,9 +530,9 @@ const FittingHandles = ({ fitting }: { fitting: PipeFittingNode }) => {
         if (b === null) return null
         const raw = b - startBearing
         const snapped = !event.altKey && isAngleSnapActive()
-        const delta = snapped ? Math.round(raw / ROTATE_STEP_RAD) * ROTATE_STEP_RAD : raw
+        const delta = snapped ? Math.round(raw / TUNING.turn.key) * TUNING.turn.key : raw
         if (snapped) {
-          const step = Math.round(raw / ROTATE_STEP_RAD)
+          const step = Math.round(raw / TUNING.turn.key)
           if (step !== lastStep) {
             lastStep = step
             triggerSFX('sfx:item-rotate')
@@ -578,12 +559,11 @@ const FittingHandles = ({ fitting }: { fitting: PipeFittingNode }) => {
         axisWorld,
       )
       pauseSceneHistory(useScene)
-      useViewer.getState().setInputDragging(true)
       setDragging(true)
       document.body.style.cursor = cursor
-      const releaseScope = claimHandleDrag(fitting.id, `resize-${dimension}`, () => {
-        swallowNextClick()
-        finish(false)
+      holdHandle(fitting.id, `resize-${dimension}`, e, {
+        onMove: (event) => onMove(event),
+        finish: (commit) => finish(commit),
       })
       let current: Partial<PipeFittingNode> | null = null
       let lastValue = Number.NaN
@@ -600,12 +580,16 @@ const FittingHandles = ({ fitting }: { fitting: PipeFittingNode }) => {
       const onMove = (event: PointerEvent) => {
         const rawDeltaM =
           sampleAxisParameter(event.clientX, event.clientY, centerWorld, axisWorld) - start
-        const deltaIn = (rawDeltaM / INCHES_TO_METERS) * 2
-        const nextRaw = baseValue + deltaIn
+        const diameterChange = rawDeltaM * 2
+        const nextRaw = baseValue + diameterChange
         // A size has no alignment lines to pull to, so either snapping mode
         // steps it; held Alt sizes freely.
         const snapped = !event.altKey && (isGridSnapActive() || isMagneticSnapActive())
-        const nextValue = clamp(snapped ? snap(nextRaw, RESIZE_STEP_IN) : nextRaw, 1.25, 8)
+        const nextValue = clamp(
+          snapped ? snap(nextRaw, RESIZE_STEP_IN * 0.0254) : nextRaw,
+          1.25 * 0.0254,
+          8 * 0.0254,
+        )
         if (nextValue === lastValue) return
         lastValue = nextValue
         current = dimensionPatch(fitting, dimension, nextValue)
@@ -614,11 +598,6 @@ const FittingHandles = ({ fitting }: { fitting: PipeFittingNode }) => {
       }
 
       const cleanup = () => {
-        window.removeEventListener('pointermove', onMove)
-        window.removeEventListener('pointerup', onUp)
-        window.removeEventListener('pointercancel', onCancel)
-        releaseScope()
-        useViewer.getState().setInputDragging(false)
         setDragging(false)
         if (document.body.style.cursor === cursor) document.body.style.cursor = ''
       }
@@ -629,16 +608,6 @@ const FittingHandles = ({ fitting }: { fitting: PipeFittingNode }) => {
         resumeSceneHistory(useScene)
         if (commit && current) apply(current)
       }
-
-      const onUp = () => {
-        swallowNextClick()
-        finish(true)
-      }
-      const onCancel = () => finish(false)
-
-      window.addEventListener('pointermove', onMove)
-      window.addEventListener('pointerup', onUp)
-      window.addEventListener('pointercancel', onCancel)
     }
 
   const extent = useMemo(() => fittingExtentM(fitting), [fitting])

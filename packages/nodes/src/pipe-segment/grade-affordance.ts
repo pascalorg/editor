@@ -17,7 +17,7 @@ import { pipeGradesMatch, preservePipeGrades } from './slope'
 type Point = [number, number, number]
 type Update = { id: AnyNodeId; data: Partial<AnyNode> }
 
-/** Shown when an endpoint drag (2D or 3D) is held because it would regrade or turn a collar. */
+/** Shown where an endpoint drag (2D or 3D) may not go because it would regrade or turn a collar. */
 export const pipeGradeBlockedNotice = /* i18n */ {
   id: 'node.pipeSegment.gradeNotice.blocked',
   message:
@@ -116,18 +116,18 @@ export const pipeGradePointAffordance: FloorplanAffordance<PipeSegmentNode> = {
           fittingEndpoint && !modifiers.altKey
             ? reaimUpdates(dragged)
             : gradedUpdates(dragged, modifiers.altKey)
-        // A refused frame keeps the last valid preview, as the 3D handles do.
-        if (!next) {
-          showNotice()
-          return
-        }
-        dismissNotice()
+        if (next) dismissNotice()
+        else showNotice()
         clear()
-        updates = next
+        // Refused it is shown alone, and nothing is kept.
+        updates = next ?? []
+        const shown: Update[] = next ?? [
+          { id: node.id, data: { path: initialPath.map((p, i) => (i === index ? dragged : p)) } },
+        ]
         useLiveNodeOverrides
           .getState()
-          .setMany(updates.map((entry) => [entry.id, entry.data as Record<string, unknown>]))
-        for (const entry of updates) {
+          .setMany(shown.map((entry) => [entry.id, entry.data as Record<string, unknown>]))
+        for (const entry of shown) {
           previewIds.add(entry.id)
           useScene.getState().markDirty(entry.id)
         }
@@ -137,6 +137,10 @@ export const pipeGradePointAffordance: FloorplanAffordance<PipeSegmentNode> = {
         dismissNotice()
         clear()
         useScene.getState().updateNodes(updates)
+      },
+      cancel() {
+        dismissNotice()
+        clear()
       },
     }
   },

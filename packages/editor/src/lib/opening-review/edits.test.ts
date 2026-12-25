@@ -219,7 +219,12 @@ test('door height tracks its floor and handle above a raised slab', () => {
   nodes[door.id] = door
   nodes[slab.id] = slab
   nodes[level.id] = { ...level, children: [wall.id, slab.id] }
-  nodes[wall.id] = { ...wall, children: [door.id, ...windowIds.slice(1)], supportSlabId: slab.id }
+  nodes[wall.id] = {
+    ...wall,
+    children: [door.id, ...windowIds.slice(1)],
+    supportSlabId: slab.id,
+    supportedBy: { nodeId: slab.id },
+  }
   const original = load(nodes)
   for (const patch of [{ width: 0.4 }, { height: 0.8 }]) {
     expect(prepareOpeningEdits(original, [{ id: door.id, ...patch }]).rows[0]?.issue).toBe(

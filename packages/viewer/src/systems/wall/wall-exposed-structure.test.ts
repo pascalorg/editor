@@ -1,10 +1,13 @@
 import { describe, expect, test } from 'bun:test'
 import {
   type Assembly,
+  assemblyLayerSlotKey,
   FOUNDATION_CONSTRUCTIONS,
+  MaterialSchema,
   WallNode,
   wallAssemblyFromLegacy,
 } from '@pascal-app/core'
+import type { Color } from 'three'
 import { getMaterialsForWall, getWallMaterialHash } from './wall-materials'
 
 // A wall with no cladding over a bare masonry or concrete core shows that structure on its
@@ -96,6 +99,34 @@ describe('the exterior face of a wall with no cladding over a bare core', () => 
       'library:concrete-stucco',
     )
     expect(faceA(stucco)).not.toBe(faceA(cmu()))
+  })
+
+  test("a lining painted while drafting in one of the scene's own materials shows it, and follows its edits", () => {
+    const assembly = wallAssemblyFromLegacy({
+      framing: { kind: 'cmu', depth: 0.203 },
+      sheathing: { material: 'none', thickness: 0 },
+      exterior: { finish: 'stucco', thickness: 0.022 },
+      interior: { finish: 'drywall', thickness: 0.0127 },
+    })
+    const lining = assembly.layers.find((layer) => layer.role === 'lining')!
+    const lined = wall({
+      assembly,
+      slots: { [assemblyLayerSlotKey(lining)]: 'scene:mat_rust' },
+    })
+    const scene = (color: string) => ({
+      mat_rust: {
+        id: 'mat_rust',
+        name: 'Rust',
+        material: MaterialSchema.parse({ properties: { color } }),
+      },
+    })
+    const face = (color: string) =>
+      (
+        getMaterialsForWall(lined, 'rendered', true, 'clay', undefined, scene(color) as never)
+          .visible[2] as unknown as { color: Color }
+      ).color.getHexString()
+    expect(face('#aa3311')).toBe('aa3311')
+    expect(face('#112233')).toBe('112233')
   })
 
   test('a wall whose exterior side is not resolved, and a wall with no assembly, keep the default', () => {

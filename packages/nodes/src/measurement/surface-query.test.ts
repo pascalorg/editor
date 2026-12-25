@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { useScene } from '@pascal-app/core'
+import { SlabNode, useScene } from '@pascal-app/core'
 import {
   DoubleSide,
   Group,
@@ -34,7 +34,7 @@ describe('smart measurement surface priority', () => {
     root.updateMatrixWorld(true)
     useScene.setState({
       nodes: {
-        slab_1: { type: 'slab' },
+        slab_1: SlabNode.parse({ id: 'slab_1', polygon: [] }),
         zone_1: { type: 'zone' },
       },
     } as never)
@@ -66,7 +66,7 @@ describe('smart measurement surface priority', () => {
     root.updateMatrixWorld(true)
     useScene.setState({
       nodes: {
-        wall_1: { type: 'wall' },
+        wall_1: { id: 'wall_1', type: 'wall', containedIn: null },
         zone_1: { type: 'zone' },
       },
     } as never)
@@ -118,8 +118,8 @@ describe('polygon measurement surface intent', () => {
     level.updateMatrixWorld(true)
     useScene.setState({
       nodes: {
-        wall_1: { type: 'wall' },
-        slab_1: { type: 'slab' },
+        wall_1: { id: 'wall_1', type: 'wall', containedIn: null },
+        slab_1: SlabNode.parse({ id: 'slab_1', polygon: [] }),
       },
     } as never)
 

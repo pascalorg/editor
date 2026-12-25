@@ -1,3 +1,5 @@
+import { isNativeDoor, isNativeWall, isNativeWindow } from '../../schema/element-base-kinds'
+import { isNativeSlab } from '../../schema/element-base-kinds'
 import { getDoorOpeningSize } from '../../lib/door-opening'
 import { openingHostFacing } from '../../lib/opening-casing'
 import {
@@ -58,12 +60,14 @@ const CLEAR: Pt[] = [
 function roomsScene(): SceneGraph {
   const door = DoorNode.parse({
     id: 'door_g',
+    containedIn: 'level_g',
     parentId: 'wall_g',
     wallId: 'wall_g',
     position: [1, 1.05, 0],
   })
   const window = WindowNode.parse({
     id: 'window_g',
+    containedIn: 'level_g',
     parentId: 'wall_g',
     wallId: 'wall_g',
     width: 1,
@@ -156,13 +160,13 @@ const problems = (...entries: [boolean, string][]) =>
   entries.flatMap(([ok, problem]) => (ok ? [] : [problem]))
 
 const wallsOn = (nodes: Nodes, levelId: string) =>
-  Object.values(nodes).filter((node) => node.type === 'wall' && node.parentId === levelId)
+  Object.values(nodes).filter((node) => isNativeWall(node) && node.parentId === levelId)
 
 /** Where an opening stands on the plan: along its wall from the wall's start. */
 function openingPlanPoint(nodes: Nodes, id: string): Pt | null {
   const opening = nodes[id] as (AnyNode & { position?: number[] }) | undefined
   const wall = opening?.parentId ? nodes[opening.parentId] : undefined
-  if (!(opening?.position && wall?.type === 'wall')) return null
+  if (!(opening?.position && isNativeWall(wall))) return null
   const length = Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1])
   const t = opening.position[0]! / length
   return [
@@ -198,11 +202,11 @@ function roomBuilt(levelId: string, name: string, edges: number) {
         `wallIds ${JSON.stringify(wallIds)} is not one wall per edge`,
       ],
       [
-        wallIds.every((id) => id && nodes[id]?.type === 'wall' && nodes[id]?.parentId === levelId),
+        wallIds.every((id) => id && isNativeWall(nodes[id]) && nodes[id]?.parentId === levelId),
         `wallIds ${JSON.stringify(wallIds)} are not walls of ${levelId}`,
       ],
       [
-        slab?.type === 'slab' &&
+        isNativeSlab(slab) &&
           slab.boundary === 'auto' &&
           !!slab.zoneIds?.includes(result.zoneId as string),
         `slabId ${String(result.slabId)} is not the room's derived floor plate`,
@@ -254,7 +258,7 @@ export const CREATE_ROOM_CASES: AgentToolCase[] = [
       check: (result, nodes) => {
         const door = nodes[(result.doorIds as string[])[0]!]
         const wall = nodes[door?.parentId ?? '']
-        if (door?.type !== 'door' || wall?.type !== 'wall') return ['entry door or wall missing']
+        if (!isNativeDoor(door) || !isNativeWall(wall)) return ['entry door or wall missing']
         const centre = door.position[0] - getDoorOpeningSize(door).leafOffsetX * openingHostFacing(door)
         const length = Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1])
         return problems([Math.abs(centre - length * 0.35) < 1e-6, `cutout centre ${centre} moved from planned t`])
@@ -281,12 +285,12 @@ export const CREATE_ROOM_CASES: AgentToolCase[] = [
         const [doorId] = result.doorIds as string[]
         const door = nodes[doorId!]
         const wall = nodes[door?.parentId ?? '']
-        const facing = wall?.type === 'wall' ? doorFacing(wall) : undefined
+        const facing = isNativeWall(wall) ? doorFacing(wall) : undefined
         return problems(
           [facing?.side !== undefined, `the wall does not know its outside: ${JSON.stringify(wall)}`],
           [
-            door?.type === 'door' && door.side === facing?.side,
-            `the door faces ${door?.type === 'door' ? door.side : '?'}, its wall's outside is ${facing?.side}`,
+            isNativeDoor(door) && door.side === facing?.side,
+            `the door faces ${isNativeDoor(door) ? door.side : '?'}, its wall's outside is ${facing?.side}`,
           ],
         )
       },
@@ -355,7 +359,7 @@ export const CREATE_ROOM_CASES: AgentToolCase[] = [
         return problems(
           [nodes[doorId!]?.parentId === 'wall_u', `the door hangs off ${nodes[doorId!]?.parentId}`],
           [
-            windowWall?.type === 'wall' && windowWall.parentId === 'level_u',
+            isNativeWall(windowWall) && windowWall.parentId === 'level_u',
             `the window hangs off ${windowWall?.id} on ${windowWall?.parentId}`,
           ],
           [
@@ -388,7 +392,7 @@ export const CREATE_ROOM_CASES: AgentToolCase[] = [
           ...(['door_g', 'window_g'] as const).map((id): [boolean, string] => {
             const wall = nodes[nodes[id]?.parentId ?? '']
             return [
-              wall?.type === 'wall' && wall.parentId === 'level_g',
+              isNativeWall(wall) && wall.parentId === 'level_g',
               `${id} hangs off ${wall?.id}, not a wall of level_g`,
             ]
           }),
@@ -473,18 +477,18 @@ export const CREATE_ROOM_CASES: AgentToolCase[] = [
         const door = nodes[(result.doorIds as string[])[0]!]
         // Centred on the wall as it stands when the room is made, the storey's 2.8 m: the floor plate
         // is derived afterwards, and a later add_window sees the slab (a window 2.5 cm lower).
-        const wall = window?.type === 'window' && window.wallId ? nodes[window.wallId] : undefined
+        const wall = isNativeWindow(window) && window.wallId ? nodes[window.wallId] : undefined
         const level = wall?.parentId ? nodes[wall.parentId] : undefined
         const ceiling = level?.type === 'level' ? (level.height ?? Number.NaN) : Number.NaN
         return problems(
           [
-            window?.type === 'window' &&
+            isNativeWindow(window) &&
               near(window.position[1], ceiling / 2) &&
               window.width === 1.5,
             `window ${JSON.stringify(window)} is not 1.5 m wide and centred on its ${ceiling} m wall`,
           ],
           [
-            door?.type === 'door' &&
+            isNativeDoor(door) &&
               Math.abs(door.width - 0.9144) < 1e-4 &&
               door.hingesSide === 'right' &&
               door.swingDirection === 'outward',

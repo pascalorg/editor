@@ -1,6 +1,7 @@
 import {
   type AnyNodeId,
   emitter,
+  isNativeWindow,
   sceneRegistry,
   useInteractive,
   useScene,
@@ -8,8 +9,8 @@ import {
   type WindowNode,
 } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
+import { poseOpening } from '../door/opening-motion'
 import { poseWindowMovingParts, poseWindowShutters } from './window-pose'
-import { pendingWindowAnimationRebuilds } from './window-system'
 
 export { poseWindowMovingParts } from './window-pose'
 
@@ -22,10 +23,11 @@ function applyDirectWindowAnimation(
 ) {
   const mesh = sceneRegistry.nodes.get(node.id)
   if (field === 'rollerShutterOpen') return false
-  if (field === 'shutterOpen') return poseWindowShutters(node, mesh, value)
+  if (field === 'shutterOpen')
+    return poseOpening(mesh, (root) => poseWindowShutters(node, root, value))
   const shutterOpen =
     useInteractive.getState().windows[node.id]?.shutterOpen ?? node.shutterOpen ?? 1
-  return poseWindowMovingParts(node, mesh, value, shutterOpen)
+  return poseOpening(mesh, (root) => poseWindowMovingParts(node, root, value, shutterOpen))
 }
 
 /** Advance the same viewer frame loop with an explicit clock for deterministic hosts and tests. */
@@ -35,11 +37,10 @@ export function advanceWindowAnimations(now: number): void {
     const typedWindowId = windowId as AnyNodeId
     const scene = useScene.getState()
     const node = scene.nodes[typedWindowId]
-    if (node?.type !== 'window') {
+    if (!isNativeWindow(node)) {
       interactive.cancelWindowAnimation(typedWindowId)
       interactive.removeWindowOpenState(typedWindowId)
       interactive.removeMechanismParts(typedWindowId)
-      pendingWindowAnimationRebuilds.delete(typedWindowId)
       continue
     }
 
@@ -55,7 +56,7 @@ export function advanceWindowAnimations(now: number): void {
       const appliedDirectly = applyDirectWindowAnimation(node, animation.field, value)
       // A dirty mark is one-shot work, not a needs-frame signal. Variable
       // topology (including roller slats) requests a transient rebuild instead.
-      if (!appliedDirectly) pendingWindowAnimationRebuilds.add(typedWindowId)
+      if (!appliedDirectly) scene.markDirty(typedWindowId)
 
       if (progress < 1) continue
 

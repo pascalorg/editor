@@ -20,7 +20,7 @@ export type AxisLock = ReadonlyArray<'x' | 'y' | 'z'>
  * `movable` (i.e. the node is not movable).
  */
 export function resolveMovable(node: AnyNode): MovableConfig | null {
-  const def = nodeRegistry.get(node.type)
+  const def = nodeRegistry.forNode(node)
   const base = def?.capabilities.movable
   if (!base) return null
   if (base.override) {
@@ -105,7 +105,7 @@ export function isMovable(node: AnyNode): boolean {
  * which only know the kind, not the node.
  */
 export function isMoveLocked(node: AnyNode): boolean {
-  const base = nodeRegistry.get(node.type)?.capabilities.movable
+  const base = nodeRegistry.forNode(node)?.capabilities.movable
   if (!base?.override) return false
   const config = resolveMovable(node)
   return config !== base && config !== null && config.axes.length === 0

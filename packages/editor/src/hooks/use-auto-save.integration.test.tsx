@@ -1,4 +1,4 @@
-import { afterEach, expect, spyOn, test } from 'bun:test'
+import { afterEach, expect, jest, spyOn, test } from 'bun:test'
 import * as core from '@pascal-app/core'
 import {
   BuildingNode,
@@ -8,10 +8,11 @@ import {
   endScenePreview,
   isScenePreviewing,
   LevelNode,
+  runAsSceneCommitAuthor,
   SiteNode,
   useScene,
 } from '@pascal-app/core'
-import { SceneSerializer } from '@pascal-app/core/document'
+import { loadSceneProgressively, SceneSerializer } from '@pascal-app/core/document'
 import { create } from '@react-three/test-renderer'
 import { getSavedSceneDocument } from '../lib/scene'
 import { type SaveStatus, useAutoSave } from './use-auto-save'
@@ -22,6 +23,7 @@ const previousScene = useScene.getState()
 let renderer: Awaited<ReturnType<typeof create>> | undefined
 
 afterEach(async () => {
+  jest.useRealTimers()
   endScenePreview()
   await renderer?.unmount()
   renderer = undefined
@@ -49,6 +51,26 @@ function graph(count: number) {
   const site = SiteNode.parse({ id: 'site_autosave', children: [building.id] })
   const nodes = [site, building, level, ...columns]
   return { nodes: Object.fromEntries(nodes.map((node) => [node.id, node])), rootNodeIds: [site.id] }
+}
+
+/** The bare project that takes the place of one when it goes missing under the editor. */
+function bareProject() {
+  const site = SiteNode.parse({ id: 'site_bare', children: ['building_bare'] })
+  const building = BuildingNode.parse({
+    id: 'building_bare',
+    parentId: site.id,
+    children: ['level_bare'],
+  })
+  const level = LevelNode.parse({
+    id: 'level_bare',
+    parentId: building.id,
+    children: ['column_bare'],
+  })
+  const column = ColumnNode.parse({ id: 'column_bare', parentId: level.id })
+  return {
+    nodes: Object.fromEntries([site, building, level, column].map((node) => [node.id, node])),
+    rootNodeIds: [site.id],
+  } as ReturnType<typeof graph>
 }
 
 /** Mounts the hook in its initial state: a scene load not yet completed. */
@@ -258,9 +280,53 @@ test('autosave permits a single-node deletion on exit', async () => {
   expect(writes).toEqual([4])
 })
 
+const columns = () =>
+  Object.values(useScene.getState().nodes)
+    .filter(({ type }) => type === 'column')
+    .map(({ id }) => id)
+
+test.each(['saved', 'left'] as const)(
+  'a small project emptied by hand is %s, and so is what is drawn after it',
+  async (how) => {
+    const { writes, statuses } = await mount(13)
+    useScene.getState().deleteNodes(columns())
+    const emptied = useScene.document.nodeCount
+    expect(emptied).toBeLessThanOrEqual(4)
+    // An edit after it does not make the deletion any less one's own.
+    useScene.getState().updateNode('level_autosave' as never, { name: 'Ground' } as never)
+    if (how === 'left') window.dispatchEvent(new Event('pagehide'))
+    else await Bun.sleep(1100)
+    expect(writes).toEqual([emptied])
+    expect(statuses).not.toContain('error')
+    if (how === 'left') return
+    agentAddsColumn()
+    await Bun.sleep(1100)
+    expect(writes).toEqual([emptied, emptied + 1])
+  },
+)
+
+test('a project an agent empties is held until it is undone', async () => {
+  const { writes, statuses, controls } = await mount(13)
+  runAsSceneCommitAuthor('agent', () => useScene.getState().deleteNodes(columns()))
+  controls.saveNow()
+  await Bun.sleep(0)
+  expect(writes).toEqual([])
+  expect(statuses.at(-1)).toBe('error')
+  // One's own edit of what is left does not explain what went before it.
+  useScene.getState().updateNode('level_autosave' as never, { name: 'Ground' } as never)
+  controls.saveNow()
+  await Bun.sleep(0)
+  expect(writes).toEqual([])
+  useScene.temporal.getState().undo()
+  useScene.temporal.getState().undo()
+  controls.saveNow()
+  await Bun.sleep(0)
+  expect(writes).toEqual([13])
+})
+
 test('autosave blocks a full wipe and resumes after an allowed edit', async () => {
   const { writes, statuses, controls } = await mount(78)
-  useScene.setState(graph(4))
+  useScene.setState(bareProject())
   controls.saveNow()
   window.dispatchEvent(new Event('pagehide'))
   expect(statuses).toContain('error')
@@ -316,7 +382,7 @@ test('collaboration guard exemption preserves preview pause and resume', async (
 
 test('changing guard ownership recovers an error and keeps the new stored baseline', async () => {
   const { writes, statuses, controls, update } = await mount(78)
-  useScene.setState(graph(4))
+  useScene.setState(bareProject())
   controls.saveNow()
   expect(statuses.at(-1)).toBe('error')
   await update({ guardAgainstSceneWipe: false })
@@ -433,7 +499,7 @@ test('a failed save does not lower the stored baseline and permit a wipe on retr
   useScene.setState(graph(5))
   controls.saveNow()
   await Bun.sleep(0)
-  useScene.setState(graph(4))
+  useScene.setState(bareProject())
   controls.saveNow()
   expect(writes).toEqual([5])
   expect(statuses.at(-1)).toBe('error')
@@ -624,35 +690,191 @@ for (const serialized of [false, true]) {
     expect(writes[0]!.scene.quarantine).toEqual(quarantine)
     expect(writes[0]!.scene.familyVersions).toEqual({
       'procedural-item': 2,
-      'duct-fitting': 4,
-      'duct-segment': 3,
-      'duct-terminal': 3,
-      'hvac-equipment': 3,
-      lineset: 2,
-      'liquid-line': 2,
-      'pipe-fitting': 3,
-      'pipe-segment': 3,
-      'pipe-trap': 3,
-      element: 6,
+      'duct-fitting': 5,
+      'duct-segment': 4,
+      'duct-terminal': 4,
+      'hvac-equipment': 4,
+      lineset: 3,
+      'liquid-line': 3,
+      'pipe-fitting': 4,
+      'pipe-segment': 4,
+      'pipe-trap': 4,
+      site: 2,
+      element: 7,
       shelf: 3,
-      'box-vent': 4,
-      'eyebrow-vent': 4,
-      'turbine-vent': 4,
-      'ridge-vent': 2,
-      cupola: 5,
-      'solar-panel': 2,
-      chimney: 2,
-      gutter: 5,
-      skylight: 2,
-      'element-type': 3,
-      wall: 12,
-      column: 3,
+      'roof-vent': 1,
+      cupola: 6,
+      'solar-panel': 3,
+      chimney: 3,
+      roof: 5,
+      'roof-segment': 8,
+      gutter: 6,
+      downspout: 4,
+      skylight: 3,
+      'element-type': 4,
+      wall: 13,
+      door: 3,
+      dormer: 5,
+      window: 5,
+      beam: 2,
+      column: 4,
+      slab: 2,
       'structural-grid': 2,
       block: 6,
-      elevator: 2,
+      elevator: 3,
+      stair: 3,
+      'stair-segment': 3,
       item: 3,
       robot: 2,
       spawn: 2,
     })
   })
 }
+
+test('manual and exit autosave ignore a partial publication even with an older dirty edit', async () => {
+  const { controls, writes } = await mount(5)
+  agentAddsColumn()
+  const scene = graph(7)
+  const upper = LevelNode.parse({
+    id: 'level_upper',
+    parentId: 'building_autosave',
+    level: 1,
+    children: ['column_upper'],
+  })
+  scene.nodes[upper.id] = upper
+  scene.nodes.column_upper = ColumnNode.parse({ id: 'column_upper', parentId: upper.id })
+  ;(scene.nodes.building_autosave as BuildingNode).children.push(upper.id)
+  let partial = 0
+  await loadSceneProgressively(useScene.document, scene, {
+    createWorker: () => {
+      throw new Error('force fallback')
+    },
+    yieldTask: async () => {},
+    onStage: async (final) => {
+      if (final) return
+      partial++
+      const endPreview = spyOn(core, 'endScenePreview')
+      try {
+        controls.saveNow()
+        expect(endPreview).not.toHaveBeenCalled()
+      } finally {
+        endPreview.mockRestore()
+      }
+      window.dispatchEvent(new Event('pagehide'))
+      expect(writes).toEqual([])
+    },
+  })
+  expect(partial).toBe(1)
+})
+
+async function advanceSaveClock(ms: number) {
+  jest.advanceTimersByTime(ms)
+  await Promise.resolve()
+  await Promise.resolve()
+  await Promise.resolve()
+}
+
+test('a failed save retries the same dirty edit without input, including while hidden', async () => {
+  hideDocument()
+  let attempts = 0
+  const { writes, statuses } = await mount(8, true, async () => {
+    if (++attempts === 1) throw new Error('Offline')
+  })
+  jest.useFakeTimers()
+  agentAddsColumn()
+  await advanceSaveClock(1000)
+  expect(statuses.at(-1)).toBe('error')
+  await advanceSaveClock(2000)
+  expect(writes).toEqual([9, 9])
+  expect(statuses.at(-1)).toBe('saved')
+  await advanceSaveClock(60000)
+  expect(writes).toHaveLength(2)
+})
+
+test('an unfinished save from an earlier load cannot delay or acknowledge the next edit', async () => {
+  const slow = Promise.withResolvers<void>()
+  let calls = 0
+  const { controls, writes, statuses } = await mount(8, true, async () => {
+    if (++calls === 1) await slow.promise
+  })
+  jest.useFakeTimers()
+  agentAddsColumn()
+  controls.saveNow()
+  loadScene(controls, 12)
+  agentAddsColumn()
+  await advanceSaveClock(1000)
+  expect(writes).toEqual([9, 13])
+  expect(statuses.at(-1)).toBe('saved')
+  useScene.getState().updateNode('column_agent' as never, { name: 'Latest' })
+  slow.resolve()
+  await advanceSaveClock(0)
+  expect(statuses.at(-1)).toBe('pending')
+  await advanceSaveClock(1000)
+  expect(writes).toEqual([9, 13, 13])
+})
+
+test('a retry due during a history pause waits for the final commit', async () => {
+  let calls = 0
+  const { writes, statuses } = await mount(8, true, async () => {
+    if (++calls === 1) throw new Error('Offline')
+  })
+  jest.useFakeTimers()
+  agentAddsColumn()
+  await advanceSaveClock(1000)
+  useScene.temporal.getState().pause()
+  try {
+    useScene.getState().deleteNode('column_agent')
+    await advanceSaveClock(5000)
+    expect(writes).toEqual([9])
+    expect(statuses.at(-1)).toBe('paused')
+  } finally {
+    useScene.temporal.getState().resume()
+  }
+  await advanceSaveClock(1000)
+  expect(writes).toEqual([9, 8])
+  expect(statuses.at(-1)).toBe('saved')
+})
+
+test('a failed exit send stays pending on page restore and is retried once', async () => {
+  let attempts = 0
+  const { writes, statuses } = await mount(8, true, async () => {
+    if (++attempts <= 2) throw new Error('Network unavailable')
+  })
+  jest.useFakeTimers()
+  agentAddsColumn()
+  await advanceSaveClock(1000)
+  window.dispatchEvent(new Event('beforeunload'))
+  window.dispatchEvent(new Event('pagehide'))
+  await advanceSaveClock(0)
+  expect(writes).toEqual([9, 9])
+  expect(statuses.at(-1)).toBe('error')
+  window.dispatchEvent(new Event('pageshow'))
+  await advanceSaveClock(0)
+  expect(writes).toEqual([9, 9, 9])
+  expect(statuses.at(-1)).toBe('saved')
+  await advanceSaveClock(60000)
+  expect(writes).toHaveLength(3)
+})
+
+test('a retry due under a read-only lease resumes without a new edit', async () => {
+  let calls = 0
+  const { writes, statuses } = await mount(8, true, async () => {
+    if (++calls === 1) throw new Error('Offline')
+  })
+  jest.useFakeTimers()
+  agentAddsColumn()
+  await advanceSaveClock(1000)
+  const release = core.acquireSceneReadOnlyLease()
+  try {
+    await advanceSaveClock(30000)
+    window.dispatchEvent(new Event('online'))
+    window.dispatchEvent(new Event('pagehide'))
+    expect(writes).toEqual([9])
+    expect(statuses.at(-1)).toBe('paused')
+  } finally {
+    release()
+  }
+  await advanceSaveClock(1000)
+  expect(writes).toEqual([9, 9])
+  expect(statuses.at(-1)).toBe('saved')
+})

@@ -4,6 +4,7 @@ import {
   type FloorplanPoint,
   floorplanGeometryMetadata,
   type GeometryContext,
+  isNativeSlab,
   polygonInteriorPoint,
   readFloorplanContext,
   type SlabNode,
@@ -85,48 +86,6 @@ export function buildZoneFloorplan(node: ZoneNode, ctx: GeometryContext): Floorp
       vectorEffect: 'non-scaling-stroke',
     },
   ]
-
-  // Polygon editor — emitted only when the zone is the active
-  // selection. Same three handle types slabs / ceilings expose:
-  // edge-handle (drag whole edge), midpoint-handle (insert a vertex),
-  // endpoint-handle (drag an existing vertex). Order matters for
-  // hit-test layering: edges (large hit area) first, then midpoints,
-  // then vertices on top.
-  if (isSelected) {
-    for (let i = 0; i < ring.length; i++) {
-      const a = ring[i]!
-      const b = ring[(i + 1) % ring.length]!
-      children.push({
-        kind: 'edge-handle',
-        x1: a[0],
-        y1: a[1],
-        x2: b[0],
-        y2: b[1],
-        affordance: 'move-edge',
-        payload: { edgeIndex: i },
-      })
-    }
-    for (let i = 0; i < ring.length; i++) {
-      const a = ring[i]!
-      const b = ring[(i + 1) % ring.length]!
-      children.push({
-        kind: 'midpoint-handle',
-        point: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2],
-        affordance: 'add-vertex',
-        payload: { edgeIndex: i },
-      })
-    }
-    for (let i = 0; i < ring.length; i++) {
-      const [x, z] = ring[i]!
-      children.push({
-        kind: 'endpoint-handle',
-        point: [x, z],
-        state: 'idle',
-        affordance: 'move-vertex',
-        payload: { vertexIndex: i },
-      })
-    }
-  }
 
   // Name label — white fill inside a zone-colored stroke (`paintOrder:
   // 'stroke'` paints the stroke first so the fill reads cleanly through
@@ -291,7 +250,7 @@ function roomFloorLift(node: ZoneNode, ctx: GeometryContext): number {
     if (!level || !('children' in level)) return undefined
     for (const id of level.children as AnyNodeId[]) {
       const plate = ctx.resolve<SlabNode>(id)
-      if (plate?.type === 'slab' && plate.plateRole === 'base' && plate.zoneIds?.includes(zone.id))
+      if (isNativeSlab(plate) && plate.plateRole === 'base' && plate.zoneIds?.includes(zone.id))
         return plate.floorHeight ?? plate.elevation
     }
     return undefined

@@ -14,7 +14,7 @@ import {
   createZoneShape,
   createZoneWallGeometry,
   useNodeEvents,
-  useViewer,
+  useZoneOverlay,
   ZONE_LAYER,
 } from '@pascal-app/viewer'
 import { Html } from '@react-three/drei'
@@ -74,11 +74,11 @@ const createFloorMaterial = (zoneColor: string) => {
 export const ZoneRenderer = ({ node }: { node: ZoneNode }) => {
   const ref = useRef<Group>(null!)
   useRegistry(node.id, 'zone', ref)
-  const showZones = useViewer((state) => state.showZones)
+  const display = useZoneOverlay(node)
   const script = node.floor?.script
   return (
     <group ref={ref} visible={node.visible !== false}>
-      {showZones ? <ZoneVisuals node={node} /> : null}
+      {display !== 'hidden' ? <ZoneVisuals node={node} label={display === 'label'} /> : null}
       {script ? <FloorScriptModel node={node} script={script} /> : null}
     </group>
   )
@@ -98,7 +98,7 @@ function FloorScriptModel({ node, script }: { node: ZoneNode; script: ZoneFloorS
   )
 }
 
-function ZoneVisuals({ node }: { node: ZoneNode }) {
+function ZoneVisuals({ node, label }: { node: ZoneNode; label: boolean }) {
   // Group-transform drags publish a translated/rotated polygon to
   // `useLiveNodeOverrides`; merge it so the zone previews live instead of
   // snapping only on commit (slab/ceiling get this via their systems'
@@ -145,79 +145,81 @@ function ZoneVisuals({ node }: { node: ZoneNode }) {
 
   return (
     <group {...handlers} userData={{ labelPosition: [centroid[0], 1, centroid[1]] }}>
-      <Html
-        name="label"
-        position={[centroid[0], 1, centroid[1]]}
-        style={{ pointerEvents: 'none' }}
-        zIndexRange={[10, 0]}
-      >
-        <div
-          id={`${node.id}-label`}
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            transform: 'translate3d(-50%, -50%, 0)',
-            opacity: 0,
-            transition: 'opacity 0.3s ease-in-out',
-          }}
+      {label && (
+        <Html
+          name="label"
+          position={[centroid[0], 1, centroid[1]]}
+          style={{ pointerEvents: 'none' }}
+          zIndexRange={[10, 0]}
         >
           <div
-            style={{
-              width: 'max-content',
-              color: 'white',
-              textShadow: `-1px -1px 0 ${node.color}, 1px -1px 0 ${node.color}, -1px 1px 0 ${node.color}, 1px 1px 0 ${node.color}`,
-              textAlign: 'center',
-            }}
-          >
-            <span>{node.name}</span>
-          </div>
-          {unit && (
-            <div
-              style={{
-                marginTop: '2px',
-                padding: '1px 6px',
-                borderRadius: '999px',
-                backgroundColor: tintColor,
-                color: 'white',
-                fontSize: '10px',
-                lineHeight: '14px',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {unit.name}
-            </div>
-          )}
-          <div
-            className="label-pin"
+            id={`${node.id}-label`}
             style={{
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
-              marginTop: '2px',
+              transform: 'translate3d(-50%, -50%, 0)',
               opacity: 0,
-              transition: 'opacity 0.5s ease-in-out',
+              transition: 'opacity 0.3s ease-in-out',
             }}
           >
             <div
               style={{
-                width: '2px',
-                height: '40px',
-                backgroundColor: node.color,
+                width: 'max-content',
+                color: 'white',
+                textShadow: `-1px -1px 0 ${node.color}, 1px -1px 0 ${node.color}, -1px 1px 0 ${node.color}, 1px 1px 0 ${node.color}`,
+                textAlign: 'center',
               }}
-            />
+            >
+              <span>{node.name}</span>
+            </div>
+            {unit && (
+              <div
+                style={{
+                  marginTop: '2px',
+                  padding: '1px 6px',
+                  borderRadius: '999px',
+                  backgroundColor: tintColor,
+                  color: 'white',
+                  fontSize: '10px',
+                  lineHeight: '14px',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {unit.name}
+              </div>
+            )}
             <div
+              className="label-pin"
               style={{
-                width: '10px',
-                height: '10px',
-                borderRadius: '50%',
-                backgroundColor: node.color,
-                border: '1px solid white',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                marginTop: '2px',
+                opacity: 0,
+                transition: 'opacity 0.5s ease-in-out',
               }}
-            />
+            >
+              <div
+                style={{
+                  width: '2px',
+                  height: '40px',
+                  backgroundColor: node.color,
+                }}
+              />
+              <div
+                style={{
+                  width: '10px',
+                  height: '10px',
+                  borderRadius: '50%',
+                  backgroundColor: node.color,
+                  border: '1px solid white',
+                }}
+              />
+            </div>
           </div>
-        </div>
-      </Html>
+        </Html>
+      )}
 
       {/* Floor fill */}
       <mesh

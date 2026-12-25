@@ -18,6 +18,7 @@ import {
 } from '@pascal-app/editor'
 import type { NodeEditContribution } from '../definition-contributions'
 import { sameOutlineSurfaceCounterparts } from '../shared/surface-counterparts'
+import { surfaceHoleActions, surfaceHoleHandles } from '../shared/surface-holes'
 import { CEILING_HANDLE_MIN_HEIGHT, ceilingHeightRange } from './height-bounds'
 import { ceilingPaint } from './paint'
 import { ceilingPanelModel } from './panel-model'
@@ -97,14 +98,17 @@ function ceilingHeightHandle(): HandleDescriptor<CeilingNodeType> {
   }
 }
 
-function ceilingHandles(node: CeilingNodeType): HandleDescriptor<CeilingNodeType>[] {
-  const height = resolveCeilingHeight(node, useScene.getState().nodes)
+// Handles stand in the ceiling's own frame, which is parked at its height: its plane is local 0.
+const CEILING_PLANE = 0
+
+function ceilingHandles(
+  node: CeilingNodeType,
+  sceneApi?: SceneApi,
+): HandleDescriptor<CeilingNodeType>[] {
   return [
     ceilingHeightHandle(),
-    ...polygonPointHandles(node, 'polygon', node.polygon, height),
-    ...node.holes.flatMap((hole, index) =>
-      polygonPointHandles(node, `holes.${index}`, hole, height),
-    ),
+    ...polygonPointHandles(node, 'polygon', node.polygon, CEILING_PLANE),
+    ...surfaceHoleHandles(node, CEILING_PLANE, sceneApi),
   ]
 }
 
@@ -125,6 +129,8 @@ export const ceilingEditContribution: NodeEditContribution<typeof CeilingNode> =
   },
   parametrics: ceilingParametrics,
   handles: ceilingHandles,
+  quickActions: ({ node }) => surfaceHoleActions(node),
+  quickActionNodeScope: 'self',
   placement: {
     family: 'draw-area',
     options: { holes: true, elevation: 'ceiling' },

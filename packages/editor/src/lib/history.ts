@@ -3,6 +3,7 @@ import {
   type AnyNodeId,
   emitter,
   getHistoryDirtyNodeIds,
+  defaultI18n as i18n,
   useLiveNodeOverrides,
   useLiveTransforms,
   useScene,
@@ -14,8 +15,9 @@ import {
   notifyUserEditCommitted,
   timeSpan,
 } from '@pascal-app/viewer'
+import useFloorplanMode from '../store/use-floorplan-mode'
 import useInteractionScope from '../store/use-interaction-scope'
-import { cancelGestures } from './gesture-lifecycle'
+import { putAway } from './in-hand'
 import { beginInput } from './input-marks'
 import { registeredDraftingConfig } from './interaction/registered-drafting'
 
@@ -78,6 +80,18 @@ export function subscribeHistoryCommandState(listener: () => void): () => void {
 
 function notifyHistoryCommandListeners() {
   for (const listener of [...historyCommandListeners]) listener()
+}
+
+function replayStep(kind: 'undo' | 'redo') {
+  const applied = timeSpan('store-commit', () => useScene.temporal.getState().replayStep(kind))
+  if (!applied)
+    useFloorplanMode.getState().showNotice(
+      i18n._({
+        id: 'editor.history.skipped',
+        message: 'This history step could not be applied and was skipped. Your scene is unchanged.',
+      }),
+    )
+  return applied
 }
 
 function capturePreviewLayout() {
@@ -144,9 +158,12 @@ export function shouldCancelDraftOnHistoryJump(): boolean {
 export function runUndo(eventTimeStamp?: number): HistoryCommandResult {
   // Begun before any of the work, which is part of what the person waits for.
   const input = beginInput('undo', eventTimeStamp)
-  // A history jump under a live gesture would land on its paused baseline;
-  // every history command, not only the keyboard's, ends it first.
-  cancelGestures('history')
+  // With something in hand every history command, not only the keyboard's, puts away what is in
+  // hand and nothing more.
+  if (putAway('history')) {
+    discardViewportInput(input)
+    return { kind: 'empty' }
+  }
   if (shouldCancelDraftOnHistoryJump()) emitter.emit('tool:cancel')
   if (historyCommandDelegate) {
     const result = historyCommandDelegate.undo()
@@ -165,7 +182,10 @@ export function runUndo(eventTimeStamp?: number): HistoryCommandResult {
   }
   markPerfAction('undo')
   const previewLayout = capturePreviewLayout()
-  timeSpan('store-commit', () => useScene.temporal.getState().undo())
+  if (!replayStep('undo')) {
+    discardViewportInput(input)
+    return { kind: 'unavailable' }
+  }
   refreshSceneAfterHistoryJump(previewLayout)
   notifyUserEditCommitted()
   commitViewportInput(input)
@@ -174,9 +194,12 @@ export function runUndo(eventTimeStamp?: number): HistoryCommandResult {
 
 export function runRedo(eventTimeStamp?: number): HistoryCommandResult {
   const input = beginInput('redo', eventTimeStamp)
-  // A history jump under a live gesture would land on its paused baseline;
-  // every history command, not only the keyboard's, ends it first.
-  cancelGestures('history')
+  // With something in hand every history command, not only the keyboard's, puts away what is in
+  // hand and nothing more.
+  if (putAway('history')) {
+    discardViewportInput(input)
+    return { kind: 'empty' }
+  }
   if (shouldCancelDraftOnHistoryJump()) emitter.emit('tool:cancel')
   if (historyCommandDelegate) {
     const result = historyCommandDelegate.redo()
@@ -193,7 +216,10 @@ export function runRedo(eventTimeStamp?: number): HistoryCommandResult {
   }
   markPerfAction('redo')
   const previewLayout = capturePreviewLayout()
-  timeSpan('store-commit', () => useScene.temporal.getState().redo())
+  if (!replayStep('redo')) {
+    discardViewportInput(input)
+    return { kind: 'unavailable' }
+  }
   refreshSceneAfterHistoryJump(previewLayout)
   notifyUserEditCommitted()
   commitViewportInput(input)

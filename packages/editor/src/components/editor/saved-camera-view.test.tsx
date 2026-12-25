@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
   BuildingNode,
+  ColumnNode,
   emitter,
   LevelNode,
   SiteNode,
@@ -19,6 +20,8 @@ import { usePaintIsolation } from '../../lib/paint-isolation'
 import useEditor, { takePreviewCameraRestore } from '../../store/use-editor'
 import useInteractionScope from '../../store/use-interaction-scope'
 import useSessionGroups from '../../store/use-session-groups'
+import { sceneLayout } from '../../store/view-layout'
+import { compiledNode } from '../../test-utils/compiled-node'
 import { CustomCameraControls } from './custom-camera-controls'
 import {
   applySavedCameraView,
@@ -859,6 +862,82 @@ describe('CustomCameraControls level follow around saved views and poses', () =>
       )
       expectCloseTuple(getControls().getTarget(new THREE.Vector3(), false).toArray(), [3, 0, -2], 3)
     })
+  })
+})
+
+test('a camera sent somewhere while only the plan shows does not hold the plan tools', async () => {
+  await withCameraStage(async ({ render, getControls }) => {
+    const layouts = useEditor.getState().viewLayouts
+    const moveCamera = () =>
+      act(async () => void getControls().setLookAt(14, 7, 18, 2, 1.2, -3, true))
+    const stage = (
+      <>
+        <StageCamera />
+        <CustomCameraControls sceneReady={false} />
+      </>
+    )
+    try {
+      useScene.setState({ nodes: makeProjectNodes(), readOnly: false })
+      useEditor.setState({ viewLayouts: { ...layouts, edit: sceneLayout('2d') } })
+      await render(stage)
+      await moveCamera()
+      expect(useViewer.getState().cameraDragging).toBe(false)
+
+      // On screen it holds them until it rests.
+      await act(async () =>
+        useEditor.setState({ viewLayouts: { ...layouts, edit: sceneLayout('split') } }),
+      )
+      await act(async () => void getControls().setLookAt(30, 9, 4, 0, 0, 0, true))
+      expect(useViewer.getState().cameraDragging).toBe(true)
+      await act(async () =>
+        useEditor.setState({ viewLayouts: { ...layouts, edit: sceneLayout('2d') } }),
+      )
+      expect(useViewer.getState().cameraDragging).toBe(false)
+    } finally {
+      useEditor.setState({ viewLayouts: layouts })
+    }
+  })
+})
+
+test('the camera frames an object the compiler draws, for its preset picture and when it is focused', async () => {
+  await withCameraStage(async ({ render, getControls }) => {
+    const nodes = makeProjectNodes()
+    const level = Object.values(nodes).find((node) => node.type === 'level')!
+    const column = ColumnNode.parse({ parentId: level.id })
+    // 32 unit boxes in a row from the origin: the middle is 15.5 m along x.
+    const drawn = compiledNode(column.id, 'column', level.id)
+    const target = () => getControls().getTarget(new THREE.Vector3(), true).toArray()
+    try {
+      useScene.setState({ nodes: { ...nodes, [column.id]: column }, readOnly: false })
+      await render(
+        <>
+          <StageCamera />
+          <CustomCameraControls sceneReady={false} />
+        </>,
+      )
+      await act(async () =>
+        useEditor.getState().setCaptureMode({ mode: 'preset', isolated: [column.id] }),
+      )
+      expect(target()).toEqual([15.5, 0, 0])
+
+      await act(async () => useEditor.getState().setCaptureMode({ mode: 'idle' }))
+      await act(async () => void getControls().setLookAt(14, 7, 18, 2, 1.2, -3, false))
+      await act(async () => emitter.emit('camera-controls:focus', { nodeId: column.id }))
+      expect(target()).toEqual([15.5, 0, 0])
+      // The viewer frames it the same way.
+      const source = { nodes: useScene.getState().nodes, objectFor: () => drawn.object }
+      let framed: unknown
+      const heard = (event: { bounds?: unknown }) => {
+        framed = event.bounds
+      }
+      emitter.on('camera-controls:frame', heard)
+      frameViewerNode(column.id, source as never)
+      emitter.off('camera-controls:frame', heard)
+      expect(framed).toEqual({ min: [-0.5, -0.5, -0.5], max: [31.5, 0.5, 0.5] })
+      expect(drawn.materializations()).toBe(0)
+    } finally {
+      drawn.dispose()
+    }
   })
 })
 

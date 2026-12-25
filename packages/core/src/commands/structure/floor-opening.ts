@@ -1,6 +1,8 @@
 import { adjacentLevelId, floorOpeningTargets } from '../../lib/floor-opening-intent'
-import { area, intersection, type Ring, union } from '../../lib/polygon-boolean'
+import { openingOutlineProblem } from '../../lib/opening-outline'
+import { area, intersection, type Ring } from '../../lib/polygon-boolean'
 import { type AnyNode, type AnyNodeId, FloorOpeningNode } from '../../schema'
+import { isNativeSlab } from '../../schema/element-base-kinds'
 import type { StructureNodes, StructurePlan } from './shared'
 
 export type CutFloorOpeningInput = {
@@ -51,7 +53,7 @@ export function floorOpeningHints(
           code: 'manual-ceiling',
           openingId: opening.id,
           surfaceIds,
-          message: 'The adjacent ceiling is manual. Cut it in Edit ceiling.',
+          message: 'The adjacent ceiling is manual. Select it and add a hole to cut it too.',
         },
       ]
     : []
@@ -68,8 +70,8 @@ function adjacentSurfaceExists(
   return Object.values(nodes).some(
     (node) =>
       node.parentId === adjacent &&
-      (drawnOn === 'floor' ? node.type === 'ceiling' : node.type === 'slab') &&
-      (node.type === 'ceiling' || node.type === 'slab') &&
+      (drawnOn === 'floor' ? node.type === 'ceiling' : isNativeSlab(node)) &&
+      (node.type === 'ceiling' || isNativeSlab(node)) &&
       area(intersection(polygon, surfaceFootprint(node))) > 1e-6,
   )
 }
@@ -98,7 +100,13 @@ export function cutFloorOpening(
       : undefined)
   if (!polygon || polygon.length < 3 || !polygon.every((point) => point.every(Number.isFinite)))
     throw Error('Supply a finite polygon with at least three vertices, or a rect.')
-  if (area(union([polygon])) <= 1e-6) throw Error('The opening polygon has no area.')
+  const problem = openingOutlineProblem(polygon)
+  if (problem)
+    throw Error(
+      problem === 'crossing'
+        ? 'The opening polygon must not cross or touch itself.'
+        : 'The opening is too small to cut.',
+    )
   const drawnOn = input.drawnOn ?? 'floor'
   if (zone?.type === 'zone' && zone.floor?.support === 'open' && drawnOn !== 'floor')
     throw Error('A mezzanine hatch must be drawn on its floor.')

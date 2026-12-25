@@ -9,6 +9,7 @@ import type {
   SlabNode,
   ZoneNode,
 } from '../schema'
+import { isNativeDoor, isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
 import {
   BELOW_GRADE_TOLERANCE,
   getLevelElevations,
@@ -241,7 +242,7 @@ function floorSlabsOf(nodes: Record<AnyNodeId, AnyNode>, level: LevelNode): Slab
     const child = nodes[childId as AnyNodeId]
     if (child?.type === 'zone' && child.spaceRole === 'room' && child.polygon.length >= 3)
       rooms.push(child)
-    if (child?.type !== 'slab' || child.recessed === true || child.polygon.length < 3) continue
+    if (!isNativeSlab(child) || child.recessed === true || child.polygon.length < 3) continue
     if (isSiteFlatwork(child)) continue
     slabs.push(child)
   }
@@ -391,14 +392,14 @@ function sunkenFloorsOpeningOut(
   }
   for (const wallId of level.children) {
     const wall = nodes[wallId as AnyNodeId]
-    if (wall?.type !== 'wall') continue
+    if (!isNativeWall(wall)) continue
     const children = wall.children
     if (!children || children.length === 0) continue
     let length = -1
     let faces: ReturnType<typeof getWallFaceOffsets> | null = null
     for (const doorId of children) {
       const door = nodes[doorId as AnyNodeId]
-      if (door?.type !== 'door') continue
+      if (!isNativeDoor(door)) continue
       const { position, height } = door as DoorNode
       // A raw legacy door places itself by `offset` until it is loaded.
       if (!Array.isArray(position)) continue

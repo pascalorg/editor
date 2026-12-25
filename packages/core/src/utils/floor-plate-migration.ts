@@ -1,3 +1,4 @@
+import { copyRecord, finishSteps } from '../ingress/steps'
 import { isFloorAnchoredOpening } from '../lib/floor-opening-footprints'
 import { floorPlateId } from '../lib/floor-plate-id'
 import {
@@ -26,6 +27,12 @@ import {
 import { autoRoomVerticalPlacements } from '../lib/room-vertical-placement'
 import { getRenderableSlabPolygon, prepareSlabPolygonContext } from '../lib/slab-polygon'
 import type { AnyNode, SeparatorNode, WallNode, ZoneNode } from '../schema'
+import {
+  isNativeDoor,
+  isNativeSlab,
+  isNativeWall,
+  isNativeWindow,
+} from '../schema/element-base-kinds'
 import { DEFAULT_SLAB_ELEVATION, type SlabNode } from '../schema/nodes/slab'
 import { getStoredLevelHeight } from '../services/storey'
 import { wallOverlapsSlabFootprint } from '../systems/slab/slab-support'
@@ -37,10 +44,10 @@ import {
   PIECE_GAP_WIDTH,
   PIECE_TRIM_DEPTH,
   partWidth,
-  planFloorPieceAdoption,
+  planFloorPieceAdoptionSteps,
 } from './floor-piece-adoption'
 import { legacyWallElevations } from './legacy-wall-datums'
-import { loadMigration } from './load-migration'
+import { loadStepMigration } from './load-migration'
 import { omitUndefined } from './omit-undefined'
 
 export type FloorPlateMigrationReport = {
@@ -96,6 +103,32 @@ export function associateLegacyManualFloors(
   legacy: Readonly<Record<string, AnyNode>> = source,
   finalize = true,
 ) {
+  return finishSteps(associateFloorSteps(source, legacy, finalize))
+}
+
+function* byParent(nodes: Record<string, AnyNode>) {
+  const result = new Map<string, AnyNode[]>()
+  for (const id in nodes) {
+    yield
+    const node = nodes[id]!
+    if (!node.parentId) continue
+    let children = result.get(node.parentId)
+    if (!children) {
+      children = []
+      result.set(node.parentId, children)
+    }
+    children.push(node)
+  }
+  return result
+}
+
+function* associateFloorSteps(
+  source: Record<string, AnyNode>,
+  legacy: Readonly<Record<string, AnyNode>>,
+  finalize = true,
+) {
+  const grouped = yield* byParent(source)
+  const history = source === legacy ? grouped : yield* byParent(legacy)
   const bounds = (ring: Ring) => ({
     minX: Math.min(...ring.map(([x]) => x)),
     maxX: Math.max(...ring.map(([x]) => x)),
@@ -106,20 +139,21 @@ export function associateLegacyManualFloors(
     a.minX < b.maxX && b.minX < a.maxX && a.minZ < b.maxZ && b.minZ < a.maxZ
   let nodes = source
   for (const level of Object.values(source)) {
+    yield
     if (level.type !== 'level' || level.metadata?.floorOwnershipMigrated === true) continue
-    const children = Object.values(source).filter((node) => node.parentId === level.id)
+    const children = grouped.get(level.id) ?? []
     const authored = children.filter(
       (node): node is SlabNode =>
-        node.type === 'slab' &&
+        isNativeSlab(node) &&
         !node.autoFromWalls &&
         node.boundary !== 'auto' &&
         node.support !== 'open' &&
         !node.recessed,
     )
     const manual = union(authored.map(slabFootprint))
-    const original = Object.values(legacy).filter(
+    const original = (history.get(level.id) ?? []).filter(
       (node): node is SlabNode =>
-        node.type === 'slab' &&
+        isNativeSlab(node) &&
         node.parentId === level.id &&
         node.visible !== false &&
         node.support !== 'open' &&
@@ -144,20 +178,20 @@ export function associateLegacyManualFloors(
     const wallBand =
       Math.max(
         0,
-        ...children
-          .filter((node) => node.type === 'wall')
-          .map((wall) => (wall.thickness ?? 0.1) / 2),
+        ...children.filter((node) => isNativeWall(node)).map((wall) => (wall.thickness ?? 0.1) / 2),
       ) + 0.005
     for (const slab of authored) {
+      yield
       const associatedZoneIds = rooms
         .filter((room) => area(intersection(slabFootprint(room), slabFootprint(slab))) > 1e-4)
         .map((room) => room.id)
         .sort()
       if (JSON.stringify(slab.associatedZoneIds) === JSON.stringify(associatedZoneIds)) continue
-      if (nodes === source) nodes = { ...source }
+      if (nodes === source) nodes = yield* copyRecord(source)
       nodes[slab.id] = { ...slab, associatedZoneIds }
     }
     for (const zone of children) {
+      yield
       if (
         zone.type !== 'zone' ||
         zone.spaceRole !== 'room' ||
@@ -178,7 +212,7 @@ export function associateLegacyManualFloors(
         }))
       const supportArea = area(union(originalOverlaps.flatMap((entry) => entry.overlap)))
       if (supportArea <= 1e-4) {
-        if (nodes === source) nodes = { ...source }
+        if (nodes === source) nodes = yield* copyRecord(source)
         nodes[zone.id] = { ...zone, hasFloor: false }
         continue
       }
@@ -208,7 +242,7 @@ export function associateLegacyManualFloors(
           )[0]?.slab
         // A partial provider that became a generated plate supplies no authored floor.
         if (provider && !(nodes[provider.id] as SlabNode | undefined)?.plateRole) {
-          if (nodes === source) nodes = { ...source }
+          if (nodes === source) nodes = yield* copyRecord(source)
           nodes[zone.id] = { ...zone, floor: { ...zone.floor, sourceSlabId: provider.id } }
         }
         continue
@@ -240,9 +274,9 @@ export function associateLegacyManualFloors(
         (provider.metadata?.plateMigration as { demoted?: string } | undefined)?.demoted ===
           undefined &&
         providerCoverage >= faceArea * 0.95 &&
-        Object.values(legacy).some(
+        (history.get(level.id) ?? []).some(
           (node) =>
-            node.type === 'slab' &&
+            isNativeSlab(node) &&
             node.parentId === level.id &&
             node.autoFromWalls &&
             Math.abs(node.elevation - provider.elevation) <= 0.02 + 1e-9 &&
@@ -251,17 +285,14 @@ export function associateLegacyManualFloors(
               Math.max(1e-6, area([slabFootprint(provider)]) * 0.01),
         )
       if (finishOnly) continue
-      if (nodes === source) nodes = { ...source }
+      if (nodes === source) nodes = yield* copyRecord(source)
       nodes[zone.id] = { ...zone, floor: { ...zone.floor, sourceSlabId: provider.id } }
     }
     if (finalize) {
-      if (nodes === source) nodes = { ...source }
-      const hadLegacyAutoPlate = Object.values(legacy).some(
+      if (nodes === source) nodes = yield* copyRecord(source)
+      const hadLegacyAutoPlate = (history.get(level.id) ?? []).some(
         (node) =>
-          node.type === 'slab' &&
-          node.parentId === level.id &&
-          node.autoFromWalls &&
-          !node.plateRole,
+          isNativeSlab(node) && node.parentId === level.id && node.autoFromWalls && !node.plateRole,
       )
       nodes[level.id] = {
         ...level,
@@ -276,10 +307,11 @@ export function associateLegacyManualFloors(
   return nodes
 }
 
-function convertLegacyFinishSlabs(source: Record<string, AnyNode>) {
+function* convertLegacyFinishSlabs(source: Record<string, AnyNode>) {
   let nodes = source
-  const slabs = Object.values(source).filter((node): node is SlabNode => node.type === 'slab')
+  const slabs = Object.values(source).filter((node): node is SlabNode => isNativeSlab(node))
   for (const slab of slabs) {
+    yield
     if (
       slab.autoFromWalls ||
       slab.boundary === 'auto' ||
@@ -327,8 +359,9 @@ function convertLegacyFinishSlabs(source: Record<string, AnyNode>) {
       area(difference(footprint, union(pieces.map(({ part }) => part)))) > 1e-4
     )
       continue
-    if (nodes === source) nodes = { ...source }
+    if (nodes === source) nodes = yield* copyRecord(source)
     for (const room of rooms) {
+      yield
       const regions = pieces
         .filter((piece) => piece.room.id === room.id)
         .map(({ part }, index) => ({
@@ -355,10 +388,11 @@ function convertLegacyFinishSlabs(source: Record<string, AnyNode>) {
   return nodes
 }
 
-function absorbCompleteManualFloors(source: Record<string, AnyNode>) {
+function* absorbCompleteManualFloors(source: Record<string, AnyNode>) {
   let nodes = source
-  const slabs = Object.values(source).filter((node): node is SlabNode => node.type === 'slab')
+  const slabs = Object.values(source).filter((node): node is SlabNode => isNativeSlab(node))
   for (const slab of slabs) {
+    yield
     if (
       slab.autoFromWalls ||
       slab.boundary === 'auto' ||
@@ -423,7 +457,7 @@ function absorbCompleteManualFloors(source: Record<string, AnyNode>) {
     } catch {
       continue
     }
-    if (nodes === source) nodes = { ...source }
+    if (nodes === source) nodes = yield* copyRecord(source)
     nodes[slab.id] = {
       ...parseSlabConstruction(slab),
       boundary: 'auto',
@@ -436,6 +470,7 @@ function absorbCompleteManualFloors(source: Record<string, AnyNode>) {
       fillToTerrain: undefined,
     }
     for (const room of rooms) {
+      yield
       const { sourceSlabId: _sourceSlabId, ...floor } = room.floor ?? {}
       nodes[room.id] = {
         ...room,
@@ -450,11 +485,12 @@ function absorbCompleteManualFloors(source: Record<string, AnyNode>) {
   return nodes
 }
 
-function clearDanglingFloorSources(nodes: Record<string, AnyNode>) {
+function* clearDanglingFloorSources(nodes: Record<string, AnyNode>) {
   let changed = false
   for (const zone of Object.values(nodes)) {
+    yield
     if (zone.type !== 'zone' || !zone.floor?.sourceSlabId) continue
-    if (nodes[zone.floor.sourceSlabId]?.type === 'slab') continue
+    if (isNativeSlab(nodes[zone.floor.sourceSlabId])) continue
     const { sourceSlabId: _missing, ...floor } = zone.floor
     nodes[zone.id] = { ...zone, floor }
     changed = true
@@ -465,13 +501,16 @@ function clearDanglingFloorSources(nodes: Record<string, AnyNode>) {
 /** A level whose hand-drawn floor pieces cannot be adopted exactly: migrate it without them. */
 class AdoptionRejected extends Error {}
 
-function migrateFloorPlatesOnView(sourceNodes: Record<string, unknown>) {
+function* migrateFloorPlatesOnView(sourceNodes: Record<string, unknown>) {
   // Adoption is all-or-nothing per level: a level whose pieces are not all
   // consumed migrates exactly as it would without adoption.
   const skip = new Set<string>()
   for (;;) {
-    const adoption = planFloorPieceAdoption(sourceNodes as Record<string, AnyNode>, skip)
-    const result = runFloorPlateMigration(sourceNodes, adoption)
+    const adoption = yield* planFloorPieceAdoptionSteps(
+      sourceNodes as Record<string, AnyNode>,
+      skip,
+    )
+    const result = yield* runFloorPlateMigration(sourceNodes, adoption)
     const failed = [...adoption.levels.keys()].filter((levelId) =>
       [...adoption.pieces].some(
         ([id, level]) =>
@@ -485,24 +524,26 @@ function migrateFloorPlatesOnView(sourceNodes: Record<string, unknown>) {
   }
 }
 
-function runFloorPlateMigration(
+function* runFloorPlateMigration(
   sourceNodes: Record<string, unknown>,
   adoption: FloorPieceAdoption,
 ) {
-  const slotMigration = migrateSlabSlots(sourceNodes)
-  const nodes = { ...slotMigration.nodes } as Record<string, AnyNode>
+  const slotMigration = yield* migrateSlabSlots.steps(sourceNodes)
+  const nodes = (yield* copyRecord(slotMigration.nodes)) as Record<string, AnyNode>
   for (const id of adoption.pieces.keys())
     nodes[id] = { ...(nodes[id] as SlabNode), autoFromWalls: true }
   const plateIds: string[] = []
   const reports: FloorPlateMigrationReport[] = []
   const remap = new Map<string, string | undefined>()
   let changed = slotMigration.changed
-  if (clearDanglingFloorSources(nodes)) changed = true
+  if (yield* clearDanglingFloorSources(nodes)) changed = true
   for (const level of Object.values(nodes)) {
+    yield
     if (level.type !== 'level' || !level.metadata?.legacyRoomMigrationPending) continue
-    if (Object.values(nodes).some((node) => node.type === 'slab' && node.parentId === level.id))
+    if (Object.values(nodes).some((node) => isNativeSlab(node) && node.parentId === level.id))
       continue
     for (const zone of Object.values(nodes)) {
+      yield
       if (zone.type !== 'zone' || zone.parentId !== level.id || zone.hasFloor !== undefined)
         continue
       nodes[zone.id] = { ...zone, hasFloor: false }
@@ -510,7 +551,8 @@ function runFloorPlateMigration(
     }
   }
   for (const source of Object.values(nodes)) {
-    if (source.type !== 'slab' || !Object.hasOwn(source, 'legacyFloor')) continue
+    yield
+    if (!isNativeSlab(source) || !Object.hasOwn(source, 'legacyFloor')) continue
     const { legacyFloor, ...plate } = source as typeof source & { legacyFloor?: number }
     nodes[source.id] = {
       ...plate,
@@ -519,10 +561,10 @@ function runFloorPlateMigration(
     changed = true
   }
   if (
-    Object.values(nodes).some((node) => node.type === 'slab' && !node.plateRole) &&
-    !Object.values(nodes).some((node) => node.type === 'slab' && node.plateRole)
+    Object.values(nodes).some((node) => isNativeSlab(node) && !node.plateRole) &&
+    !Object.values(nodes).some((node) => isNativeSlab(node) && node.plateRole)
   ) {
-    const converted = convertLegacyFinishSlabs(nodes)
+    const converted = yield* convertLegacyFinishSlabs(nodes)
     if (converted !== nodes) {
       Object.assign(nodes, converted)
       for (const id of Object.keys(nodes)) if (!(id in converted)) delete nodes[id]
@@ -538,12 +580,12 @@ function runFloorPlateMigration(
           ]),
         )
       : nodes
-    const associated = associateLegacyManualFloors(
+    const associated = yield* associateFloorSteps(
       nodes,
       history,
       !Object.values(nodes).some(
         (node) =>
-          node.type === 'slab' &&
+          isNativeSlab(node) &&
           node.autoFromWalls &&
           !node.plateRole &&
           !adoption.pieces.has(node.id),
@@ -553,19 +595,20 @@ function runFloorPlateMigration(
       Object.assign(nodes, associated)
       changed = true
     }
-    const absorbed = absorbCompleteManualFloors(nodes)
+    const absorbed = yield* absorbCompleteManualFloors(nodes)
     if (absorbed !== nodes) {
       Object.assign(nodes, absorbed)
       changed = true
     }
   }
   for (const level of Object.values(nodes)) {
+    yield
     if (level.type !== 'level' || !Object.hasOwn(level, 'floorElevation')) continue
     const { floorElevation, ...clean } = level as typeof level & { floorElevation?: number }
     nodes[level.id] = clean
     for (const plate of Object.values(nodes))
       if (
-        plate.type === 'slab' &&
+        isNativeSlab(plate) &&
         plate.parentId === level.id &&
         (plate.plateRole === 'base' ||
           (!plate.plateRole &&
@@ -576,7 +619,8 @@ function runFloorPlateMigration(
     changed = true
   }
   for (const plate of Object.values(nodes)) {
-    if (plate.type !== 'slab' || plate.plateRole !== 'base') continue
+    yield
+    if (!isNativeSlab(plate) || plate.plateRole !== 'base') continue
     if (!plate.foundation || Object.hasOwn(plate, 'fillToTerrain')) {
       const { fillToTerrain, ...clean } = plate
       nodes[plate.id] = {
@@ -592,7 +636,8 @@ function runFloorPlateMigration(
     }
   }
   for (const plate of Object.values(nodes)) {
-    if (plate.type !== 'slab' || plate.support !== 'open' || plate.boundary !== 'auto') continue
+    yield
+    if (!isNativeSlab(plate) || plate.support !== 'open' || plate.boundary !== 'auto') continue
     for (const id of plate.zoneIds ?? []) {
       const zone = nodes[id]
       if (zone?.type !== 'zone') continue
@@ -608,16 +653,17 @@ function runFloorPlateMigration(
       changed = true
     }
   }
+  const grouped = yield* byParent(nodes)
   for (const level of Object.values(nodes)
     .filter((node) => node.type === 'level')
     .sort((a, b) => a.level - b.level || a.id.localeCompare(b.id))) {
-    const children = Object.values(nodes)
-      .filter((node) => node.parentId === level.id)
-      .sort((a, b) => a.id.localeCompare(b.id))
+    yield
+    const children = grouped.get(level.id) ?? []
+    children.sort((a, b) => a.id.localeCompare(b.id))
     if (
       !children.some(
         (node) =>
-          node.type === 'slab' &&
+          isNativeSlab(node) &&
           (node.autoFromWalls || node.boundary === 'auto') &&
           !node.plateRole &&
           node.support !== 'open',
@@ -630,7 +676,7 @@ function runFloorPlateMigration(
     const beforeChanged: boolean = changed
     try {
       const recessed = children.filter(
-        (node) => node.type === 'slab' && node.autoFromWalls && !node.boundary && node.recessed,
+        (node) => isNativeSlab(node) && node.autoFromWalls && !node.boundary && node.recessed,
       )
       if (recessed.length)
         warnPlateFailure(
@@ -642,7 +688,7 @@ function runFloorPlateMigration(
       const demoteUnmatched = (reason?: string) => {
         for (const node of children) {
           if (
-            node.type !== 'slab' ||
+            !isNativeSlab(node) ||
             (!node.autoFromWalls && node.boundary !== 'auto') ||
             node.recessed ||
             !nodes[node.id] ||
@@ -674,7 +720,7 @@ function runFloorPlateMigration(
       const legacy = children
         .filter(
           (node): node is SlabNode =>
-            node.type === 'slab' &&
+            isNativeSlab(node) &&
             (node.autoFromWalls || node.boundary === 'auto') &&
             !node.plateRole &&
             node.support !== 'open' &&
@@ -682,7 +728,7 @@ function runFloorPlateMigration(
         )
         .map((node) => parseSlabConstruction(node))
       if (!legacy.length) continue
-      const walls = children.filter((node): node is WallNode => node.type === 'wall')
+      const walls = children.filter((node): node is WallNode => isNativeWall(node))
       const separators = children.filter((node): node is SeparatorNode => node.type === 'separator')
       const zones = children.filter(
         (node): node is ZoneNode =>
@@ -716,13 +762,14 @@ function runFloorPlateMigration(
           ]),
         ),
       }
-      const allSlabs = children.filter((node): node is SlabNode => node.type === 'slab')
+      const allSlabs = children.filter((node): node is SlabNode => isNativeSlab(node))
       const manualCoverage = union(
         allSlabs
           .filter((slab) => !slab.autoFromWalls && slab.boundary !== 'auto')
           .map(slabFootprint),
       )
       for (const slab of legacy) {
+        yield
         const surface = union([slabFootprint(slab)])
         const disabled = zones.some(
           (zone) =>
@@ -765,6 +812,7 @@ function runFloorPlateMigration(
       const sources = new Map<string, SlabNode>()
       const rooms: PlateRoom[] = []
       for (const zone of zones) {
+        yield
         if (linked.has(zone.id)) continue
         const zoneFootprint = slabFootprint(zone)
         const zoneBounds = boundsOf(zone.polygon)
@@ -858,6 +906,7 @@ function runFloorPlateMigration(
       const componentFloors = new Map<string, number>()
       const referenceFloors = new Map<string, number>()
       for (const component of plateFootprint(rooms)) {
+        yield
         const members = rooms.filter(
           (room) => area(intersection(slabFootprint(room), component)) > 0,
         )
@@ -877,6 +926,7 @@ function runFloorPlateMigration(
           : undefined
         const candidates = new Map<number, { area: number; thickness: number }>()
         for (const room of grounded) {
+          yield
           const source = sources.get(room.id)
           if (!source) continue
           const floor = Math.round(source.elevation * 1e6) / 1e6
@@ -905,6 +955,7 @@ function runFloorPlateMigration(
           }
         const weights = new Map<number, number>()
         for (const wall of walls) {
+          yield
           if (!boundaryIds.has(wall.id)) continue
           const support = oldSupports.get(wall.id)!
           const elevation = Math.round((support.elevation - (wall.supportOffset ?? 0)) * 1e6) / 1e6
@@ -917,6 +968,7 @@ function runFloorPlateMigration(
         for (const room of members) componentFloors.set(room.id, height)
       }
       for (const room of rooms) {
+        yield
         const levelFloor = componentFloors.get(room.id) ?? defaultFloor
         if (Math.abs((sources.get(room.id)?.elevation ?? levelFloor) - levelFloor) > 0.005)
           reports.push({ code: 'floor-moved', nodeId: room.id })
@@ -969,7 +1021,8 @@ function runFloorPlateMigration(
       const regions = new Set<string>()
       const sourceCoverage = union(converted.map(slabFootprint))
       for (const node of children) {
-        if (node.type !== 'slab' || node.autoFromWalls || node.boundary === 'auto' || node.recessed)
+        yield
+        if (!isNativeSlab(node) || node.autoFromWalls || node.boundary === 'auto' || node.recessed)
           continue
         const slab = parseSlabConstruction(node)
         const surface = union([slabFootprint(slab)])
@@ -1032,7 +1085,7 @@ function runFloorPlateMigration(
           ...children
             .filter(
               (node): node is SlabNode =>
-                node.type === 'slab' &&
+                isNativeSlab(node) &&
                 !node.autoFromWalls &&
                 node.boundary !== 'auto' &&
                 !regions.has(node.id),
@@ -1043,7 +1096,9 @@ function runFloorPlateMigration(
         renderedManualCuts: false,
       })
       for (const source of converted) {
+        yield
         for (const [index, hole] of (source.holes ?? []).entries()) {
+          yield
           const holeArea = area([{ outer: hole, holes: [] }])
           if (holeArea < 1e-4) continue
           const plateIndex = plan.plates.findIndex(
@@ -1161,6 +1216,7 @@ function runFloorPlateMigration(
         visibleFloorTopChange(allSlabs, nextSlabs, [...context.wallFootprints.values()]) > 0.05
       ) {
         for (const room of rooms) {
+          yield
           const source = sources.get(room.id)
           if (!source) continue
           const zone = nodes[room.id] as ZoneNode
@@ -1203,6 +1259,7 @@ function runFloorPlateMigration(
       if (adopted && !oldFloor.length) reject()
       if (adopted) {
         for (const part of difference(visibleAfter, visibleBefore)) {
+          yield
           if (area([part]) <= 1e-4 || partWidth(part) <= PIECE_GAP_WIDTH + 1e-9) continue
           const plate = plan.plates.find(
             (candidate) =>
@@ -1250,6 +1307,7 @@ function runFloorPlateMigration(
         continue
       }
       for (const [component, plate] of plan.plates.entries()) {
+        yield
         const source = converted.find((source) => source.id === plate.id)
         if (!source) continue
         let preservesSource = false
@@ -1282,6 +1340,7 @@ function runFloorPlateMigration(
       }
       const generated = new Map<string, string>()
       for (const plate of plan.plates) {
+        yield
         const id = plate.id
         const majority = converted
           .map((source) => ({
@@ -1326,7 +1385,7 @@ function runFloorPlateMigration(
         slabs: plan.plates,
         openings: Object.values(nodes).filter(
           (node): node is import('../schema').DoorNode | import('../schema').WindowNode =>
-            node.type === 'door' || node.type === 'window',
+            isNativeDoor(node) || isNativeWindow(node),
         ),
       }
       const needsSidePaint = [...sources.values()].some(
@@ -1338,6 +1397,7 @@ function runFloorPlateMigration(
           )
         : []
       for (const room of rooms) {
+        yield
         const source = sources.get(room.id)
         if (!source) continue
         const sides = migratedSides.filter((side) => side.zoneId === room.id)
@@ -1357,6 +1417,7 @@ function runFloorPlateMigration(
         }
       }
       for (const source of converted) {
+        yield
         if (plan.plates.some((plate) => plate.id === source.id)) continue
         const replacements = adopted
           ? plan.plates
@@ -1396,6 +1457,7 @@ function runFloorPlateMigration(
       if (adopted) {
         const cover = union(plan.plates.map(slabFootprint))
         for (const [id, levelId] of adoption.pieces) {
+          yield
           if (levelId !== level.id || !nodes[id] || generated.has(id)) continue
           // A piece no room took as its source (a finish laid on another piece).
           const surface = difference(
@@ -1412,6 +1474,7 @@ function runFloorPlateMigration(
         }
         const finishOf = (slab: SlabNode) => JSON.stringify(floorPieceFinish(slab) ?? null)
         for (const room of rooms) {
+          yield
           const zone = nodes[room.id] as ZoneNode
           const own = JSON.stringify(zone.floor?.finish ?? null)
           const same = union(
@@ -1456,6 +1519,7 @@ function runFloorPlateMigration(
       for (const id of regions) delete nodes[id]
       const newSupportNodes = { ...nodes }
       for (const wall of walls) {
+        yield
         const old = oldSupports.get(wall.id)!
         const next = wallSupportForNodes(wall, newSupportNodes)
         const oldTop =
@@ -1469,9 +1533,10 @@ function runFloorPlateMigration(
         if (wall.height !== undefined && Math.abs(oldTop - newTop) > 0.001)
           nodes[wall.id] = { ...wall, height: oldTop - next.elevation }
         for (const id of wall.children ?? []) {
+          yield
           const opening = nodes[id]
           if (
-            (opening?.type !== 'door' && opening?.type !== 'window') ||
+            (!isNativeDoor(opening) && !isNativeWindow(opening)) ||
             isFloorAnchoredOpening(opening)
           )
             continue
@@ -1531,6 +1596,7 @@ function runFloorPlateMigration(
     }
   }
   for (const node of Object.values(nodes)) {
+    yield
     const data = { ...node } as AnyNode & { supportSlabId?: string; deckSlabId?: string }
     let changed = false
     for (const field of ['supportSlabId', 'deckSlabId'] as const) {
@@ -1544,7 +1610,7 @@ function runFloorPlateMigration(
         data[field] = replacementPlateFor(
           node,
           field,
-          Object.values(nodes).filter((n): n is SlabNode => n.type === 'slab'),
+          Object.values(nodes).filter((n): n is SlabNode => isNativeSlab(n)),
           { ...sourceNodes, ...nodes } as Record<string, AnyNode>,
         )
         changed = true
@@ -1560,20 +1626,20 @@ function runFloorPlateMigration(
         !(node as SlabNode).plateRole,
     )
   ) {
-    const associated = associateLegacyManualFloors(nodes, sourceNodes as Record<string, AnyNode>)
+    const associated = yield* associateFloorSteps(nodes, sourceNodes as Record<string, AnyNode>)
     if (associated !== nodes) {
       Object.assign(nodes, associated)
       changed = true
     }
   }
   if (!Object.values(sourceNodes).some((node) => (node as SlabNode).plateRole)) {
-    const absorbed = absorbCompleteManualFloors(nodes)
+    const absorbed = yield* absorbCompleteManualFloors(nodes)
     if (absorbed !== nodes) {
       Object.assign(nodes, absorbed)
       changed = true
     }
   }
-  if (clearDanglingFloorSources(nodes)) changed = true
+  if (yield* clearDanglingFloorSources(nodes)) changed = true
   if (changed)
     for (const [id, node] of Object.entries(nodes))
       if (node !== sourceNodes[id]) nodes[id] = omitUndefined(node)
@@ -1587,7 +1653,7 @@ function runFloorPlateMigration(
             node.floorEdgeFinish,
             ...(node.floor?.regions ?? []).map((region) => region.finish),
           ]
-        if (node.type === 'slab')
+        if (isNativeSlab(node))
           return [node.material, node.materialPreset, ...Object.values(node.slots ?? {})]
         return []
       })
@@ -1596,7 +1662,7 @@ function runFloorPlateMigration(
   )
   for (const source of Object.values(sourceNodes) as AnyNode[])
     if (
-      source.type === 'slab' &&
+      isNativeSlab(source) &&
       (source.autoFromWalls || source.boundary === 'auto') &&
       !source.plateRole
     ) {
@@ -1611,11 +1677,12 @@ function runFloorPlateMigration(
   return { nodes: changed ? nodes : sourceNodes, plateIds, reports }
 }
 
-function migrateSlabSlotsOnView(sourceNodes: Record<string, unknown>) {
+function* migrateSlabSlotsOnView(sourceNodes: Record<string, unknown>) {
   const nodes = { ...sourceNodes } as Record<string, AnyNode>
   let changed = false
   for (const node of Object.values(nodes)) {
-    if (node.type !== 'slab' || !node.slots?.side) continue
+    yield
+    if (!isNativeSlab(node) || !node.slots?.side) continue
     if (['edge', 'riser', 'underside'].every((key) => node.slots![key] !== undefined)) continue
     const slots = { ...node.slots }
     for (const key of ['edge', 'riser', 'underside'])
@@ -1626,13 +1693,17 @@ function migrateSlabSlotsOnView(sourceNodes: Record<string, unknown>) {
   return { nodes: changed ? nodes : sourceNodes, changed }
 }
 
-export const migrateFloorPlates = loadMigration(
+export const migrateFloorPlates = loadStepMigration(
   'floor plates',
   migrateFloorPlatesOnView,
   (nodes) => ({ nodes, plateIds: [], reports: [] }),
 )
 
-export const migrateSlabSlots = loadMigration('slab slots', migrateSlabSlotsOnView, (nodes) => ({
-  nodes,
-  changed: false,
-}))
+export const migrateSlabSlots = loadStepMigration(
+  'slab slots',
+  migrateSlabSlotsOnView,
+  (nodes) => ({
+    nodes,
+    changed: false,
+  }),
+)

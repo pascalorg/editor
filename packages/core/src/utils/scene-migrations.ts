@@ -1,9 +1,12 @@
 export * from '../ingress/normalize-scene'
+export { upgradeSiteUnits } from '../ingress/service-units'
+
 // Server-safe scene migrations shared by the client loader and the hosted
 // scene authority. Everything exported here must stay pure data logic with no
 // store, React, or Three.js imports so it can run in Server Components and
 // API routes.
 
+export { retiredVent } from '../ingress/family-versions'
 export type { NodePatch, SceneNodes, StructureEvent } from '../lib/structure-kernel'
 export {
   reconcileSceneStructure,
@@ -47,7 +50,7 @@ export {
   migrateRoomZones,
   type RoomZoneMigration,
 } from './room-zone-migration'
-export { SCENE_REFERENCE_FIELDS } from './scene-reference-fields'
+export * from './scene-reference-fields'
 export { createStructureIdFactory, reconcileStructureWithStableIds } from './structure-id'
 export {
   migrateVerticalSceneNodes,

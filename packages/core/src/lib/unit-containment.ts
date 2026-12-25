@@ -7,6 +7,7 @@ import type {
   WallNode,
   ZoneNode,
 } from '../schema'
+import { isNativeSlab, isNativeWall } from '../schema/element-base-kinds'
 import { pointOnPolygonBoundary, wallOverlapsSlabFootprint } from '../systems/slab/slab-support'
 import { measurementCentroid } from './measurement-geometry'
 import { type Point2D, pointInPolygon } from './polygon-relations'
@@ -95,7 +96,7 @@ export function deriveUnit(unit: UnitNode, nodes: Nodes): UnitDerivation {
       ? polygonsByLevel.get(node.parentId as LevelNode['id'])
       : undefined
     if (!polygons) continue
-    if (node.type === 'wall') {
+    if (isNativeWall(node)) {
       const levelId = node.parentId as LevelNode['id']
       wallsByLevel.set(levelId, [...(wallsByLevel.get(levelId) ?? []), node])
       if (
@@ -103,7 +104,7 @@ export function deriveUnit(unit: UnitNode, nodes: Nodes): UnitDerivation {
       ) {
         boundaryWalls.add(node.id)
       }
-    } else if (node.type === 'slab' || node.type === 'ceiling') {
+    } else if (isNativeSlab(node) || node.type === 'ceiling') {
       if (polygons.some((polygon) => overlapsSupport(polygon, node))) supportIds.push(node.id)
     } else if (
       node.type !== 'zone' &&
