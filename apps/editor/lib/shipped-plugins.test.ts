@@ -109,6 +109,7 @@ test('each shipped plugin loads and registers its kinds', async () => {
       'pascal:environment',
       'pascal:landscape',
       'pascal:pool',
+      'pascal:streetscape',
       'webxr:core',
     ]),
   )
@@ -266,6 +267,35 @@ test('bones: frames the walls and floors that have a shape', async () => {
   const xray = FramingNode.parse({ parentId: level })
   const members = unmoved((nodes) => computeLevel(nodes, { ...xray }).members, [xray])
   expect(members.length).toBeGreaterThan(10)
+})
+
+test('streetscape: a lamp finds a wall to hang on, and one on a wall without a line is drawn', async () => {
+  const { resolveWallArmPlanAttachment } = await source(
+    '@pascal-app/plugin-streetscape',
+    'wall-arm-light-placement.ts',
+  )
+  const { buildCatalogLampFloorplan } = await source(
+    '@pascal-app/plugin-streetscape',
+    'catalog-lamp-floorplan.ts',
+  )
+  const mount = unmoved((nodes) => resolveWallArmPlanAttachment(nodes, level, [3, 0.1], 2.2))
+  expect(mount.wallId).toBe(wall.id)
+  const lamp = (parent: AnyNode) =>
+    buildCatalogLampFloorplan(
+      {
+        id: 'lamp',
+        type: 'streetscape:wall-arm-light',
+        parentId: parent.id,
+        wallId: parent.id,
+        side: 'front',
+        position: [1, 0, 0],
+        rotation: [0, 0, 0],
+      },
+      { parent },
+    )
+  const nodes = open()
+  expect(lamp(nodes[wall.id]!)).toBeTruthy()
+  expect(lamp(made(nodes, 'wall'))).toBeTruthy()
 })
 
 test('webxr: the wand hangs a downspout on a gutter and takes it off again', async () => {

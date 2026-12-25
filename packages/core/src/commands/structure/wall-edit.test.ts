@@ -102,7 +102,7 @@ test('a door that already ran past the end comes back onto a wall whose length c
   const nodes = scene([wall('a', [0, 0], [4, 0], { children: [door.id] })], [door])
   const turned: [At, At] = [
     [0.1, 0.2],
-    [0.1 + 4 * Math.cos(1.3), 0.2 + 4 * Math.sin(1.3)],
+    [1.1699953144983495, 4.054232741668772],
   ]
   expect(Math.hypot(turned[1][0] - 0.1, turned[1][1] - 0.2)).not.toBe(4)
   const { changes, stuck } = moved(nodes, { a: turned })

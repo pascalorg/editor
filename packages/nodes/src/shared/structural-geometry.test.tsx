@@ -124,7 +124,8 @@ test('slab, underside and column frames publish with scalar yaw and one lift, sw
     await settle(() =>
       useLiveTransforms.getState().set(column.id, { position: [12, 1, 0], rotation: 1.1 }),
     )
-    expect(frame(column.id).position.toArray()).toEqual([12, 1, 0])
+    for (const [axis, at] of [12, 1, 0].entries())
+      expect(frame(column.id).position.getComponent(axis)).toBeCloseTo(at, 9)
     expect(frame(column.id).rotation.y).toBeCloseTo(1.1)
     await settle(() => useLiveTransforms.getState().clear(column.id))
     expect(frame(column.id).position.y).toBeCloseTo(0.6)

@@ -406,8 +406,12 @@ export function getWallCurveStationAtPoint(
         chord.length,
     )
   }
-  let angle = Math.atan2(point[1] - arc.center.y, point[0] - arc.center.x) - arc.startAngle
-  if (arc.delta > 0 && angle < 0) angle += Math.PI * 2
-  if (arc.delta < 0 && angle > 0) angle -= Math.PI * 2
-  return clamp01(angle / arc.delta)
+  const turn = Math.PI * 2
+  const length = Math.abs(arc.delta)
+  let angle =
+    (Math.atan2(point[1] - arc.center.y, point[0] - arc.center.x) - arc.startAngle) * arc.direction
+  angle = ((angle % turn) + turn) % turn
+  // Off the wall the nearer end counts: rounding can put the start itself just before the start.
+  if (angle > (length + turn) / 2) angle -= turn
+  return clamp01(angle / length)
 }

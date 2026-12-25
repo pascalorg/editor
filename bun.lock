@@ -411,6 +411,7 @@
     "@webxr/plugin@github:sudhir9297/webxr-pascal-plugin#9cd9045": "patches/plugin-webxr@9cd9045.patch",
     "three@0.187.0": "patches/three@0.187.0.patch",
     "@pascal-app/plugin-pool@github:sudhir9297/pool-pascal-plugin#1da7fb0": "patches/plugin-pool@1da7fb0.patch",
+    "@pascal-app/plugin-streetscape@github:pascalorg/plugin-streetscape#bb563f3": "patches/plugin-streetscape@bb563f3.patch",
     "@pascal-app/plugin-bath-space@github:sudhir9297/pascal-cluster#357338d": "patches/plugin-bath-space@357338d.patch",
     "iwer@2.3.0": "patches/iwer@2.3.0.patch",
     "@pascal-app/plugin-environment@github:AxiomeCG/environment#1aa0bc3": "patches/plugin-environment@1aa0bc3.patch",

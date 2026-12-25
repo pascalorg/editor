@@ -36,6 +36,24 @@ globalThis.requestAnimationFrame ??= (callback) => {
 }
 globalThis.cancelAnimationFrame ??= () => {}
 
+/**
+ * Runs frames until what is on screen is up to date. A drag leaves a slow computer time between two
+ * rebuilds, so how many frames that takes is not the same everywhere.
+ */
+async function settle(renderer: Awaited<ReturnType<typeof create>>, least = 4) {
+  const waits = () => {
+    const { dirtyNodes, nodes } = useScene.getState()
+    return getPendingRoofMergeCount() > 0 || [...dirtyNodes].some((id) => id in nodes)
+  }
+  for (let i = 0; i < least || waits(); i++) {
+    if (i > 2000) throw new Error('The last change is never drawn')
+    await act(async () => {
+      await renderer.advanceFrames(1, 1 / 60)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    })
+  }
+}
+
 const level = LevelNode.parse({ id: 'level_live', level: 0 })
 let restore = () => {}
 beforeEach(() => {
@@ -90,14 +108,7 @@ for (const { name, parent, part, from, shown } of cases)
         <StairEditSystem />
       </>,
     )
-    const frames = async () => {
-      for (let i = 0; i < 6; i++)
-        await act(async () => {
-          await renderer.advanceFrames(1, 1 / 60)
-          // Rebuilds under a drag are paced by the clock.
-          await new Promise((resolve) => setTimeout(resolve, 30))
-        })
-    }
+    const frames = () => settle(renderer, 6)
     const width = () => {
       const mesh = shown(
         sceneRegistry.nodes.get(parent.id)!,
@@ -169,13 +180,7 @@ for (const definition of CUTS_ROOF)
           <RoofSystem />
         </>,
       )
-      const frames = async (count = 4) => {
-        for (let i = 0; i < count; i++)
-          await act(async () => {
-            await renderer.advanceFrames(1, 1 / 60)
-            await new Promise((resolve) => setTimeout(resolve, 5))
-          })
-      }
+      const frames = (least?: number) => settle(renderer, least)
       const shell = () =>
         (painted
           ? sceneRegistry.nodes.get(segment.id)!
@@ -231,6 +236,70 @@ for (const definition of CUTS_ROOF)
       }
     })
 
+test('on a slow computer a hole still follows its drag, and the rebuilds leave it time to move', async () => {
+  const definition = CUTS_ROOF[0]!
+  const segment = RoofSegmentNode.parse({ parentId: 'roof_slow', width: 10, depth: 6, pitch: 30 })
+  const opening = (definition.schema as { parse(value: unknown): AnyNode }).parse({
+    ...definition.defaults?.(),
+    type: definition.kind,
+    parentId: segment.id,
+    position: [-3, 1.4, 1.4],
+  })
+  useScene.getState().setScene(
+    {
+      [level.id]: { ...level, children: ['roof_slow'] },
+      roof_slow: {
+        ...RoofNode.parse({ id: 'roof_slow', parentId: level.id }),
+        children: [segment.id],
+      },
+      [segment.id]: { ...segment, children: [opening.id] },
+      [opening.id]: opening,
+    } as unknown as Record<AnyNodeId, AnyNode>,
+    [level.id],
+  )
+  const renderer = await create(
+    <>
+      <NodeRenderer nodeId={'roof_slow' as AnyNodeId} />
+      <RoofSystem />
+    </>,
+  )
+  await settle(renderer)
+  // Every cut takes 25 ms here, and nothing else takes any time.
+  let now = 0
+  let cutting = 0
+  const evaluate = Evaluator.prototype.evaluate
+  const cut = spyOn(Evaluator.prototype, 'evaluate').mockImplementation(function (
+    this: Evaluator,
+    ...args: never
+  ) {
+    now += 25
+    cutting += 25
+    return (evaluate as (...args: never) => never).apply(this, args)
+  } as never)
+  const clock = spyOn(performance, 'now').mockImplementation(() => now)
+  const shell = () =>
+    (sceneRegistry.nodes.get('roof_slow')!.getObjectByName('merged-roof') as Mesh).geometry
+  try {
+    const shown = new Set([shell()])
+    // The pointer moves for four seconds, a little on every frame.
+    while (now < 4000) {
+      now += 16
+      const position = [-3 + now / 1000, 1.4, 1.4]
+      await act(async () => {
+        useLiveNodeOverrides.getState().set(opening.id, { position } as never)
+        await renderer.advanceFrames(1, 1 / 60)
+      })
+      shown.add(shell())
+    }
+    expect(shown.size).toBeGreaterThan(3)
+    expect(cutting / now).toBeLessThan(0.5)
+  } finally {
+    clock.mockRestore()
+    cut.mockRestore()
+    await renderer.unmount()
+  }
+})
+
 for (const gone of ['deleted', 'taken off the screen'] as const)
   test(`a roof ${gone} in the middle of a drag leaves nothing it built behind`, async () => {
     const segment = RoofSegmentNode.parse({ parentId: 'roof_gone', width: 10, depth: 6, pitch: 30 })
@@ -274,13 +343,7 @@ for (const gone of ['deleted', 'taken off the screen'] as const)
         <RoofSystem />
       </>,
     )
-    const frames = async () => {
-      for (let i = 0; i < 6; i++)
-        await act(async () => {
-          await renderer.advanceFrames(1, 1 / 60)
-          await new Promise((resolve) => setTimeout(resolve, 5))
-        })
-    }
+    const frames = () => settle(renderer, 6)
     try {
       await frames()
       await act(async () => useLiveNodeOverrides.getState().set(opening.id, { width: 2 } as never))
@@ -341,13 +404,7 @@ test('an opening carried to the next segment leaves the ones standing still as t
       <RoofSystem />
     </>,
   )
-  const frames = async () => {
-    for (let i = 0; i < 20; i++)
-      await act(async () => {
-        await renderer.advanceFrames(1, 1 / 60)
-        await new Promise((resolve) => setTimeout(resolve, 10))
-      })
-  }
+  const frames = () => settle(renderer)
   const faces = () =>
     (
       sceneRegistry.nodes.get('roof_carry')!.getObjectByName('merged-roof') as Mesh
@@ -486,33 +543,26 @@ for (const [name, { parts, openings, moved }] of roofs)
           <RoofSystem />
         </>,
       )
-      const settle = async () => {
-        for (let i = 0; i < 4 || getPendingRoofMergeCount() > 0; i++)
-          await act(async () => {
-            await renderer.advanceFrames(1, 1 / 60)
-            await new Promise((resolve) => setTimeout(resolve, 5))
-          })
-      }
-      await settle()
-      return { renderer, settle }
+      await settle(renderer)
+      return renderer
     }
     const { id, position } = accessories[moved] as AnyNode & { position: number[] }
     const change = { position: [position[0]! + 1, position[1], position[2]] } as never
     const dragged = await mount()
     const before = mergedFaces('roof_any')
     await act(async () => useLiveNodeOverrides.getState().set(id, change))
-    await dragged.settle()
+    await settle(dragged)
     const shown = mergedFaces('roof_any')
     await act(async () => {
       useScene.getState().updateNode(id, change)
       useLiveNodeOverrides.getState().clear(id)
     })
-    await dragged.renderer.unmount()
+    await dragged.unmount()
     const released = await mount()
     try {
       expect(shown).toEqual(mergedFaces('roof_any'))
       if (name.startsWith('the first')) expect(shown).not.toEqual(before)
     } finally {
-      await released.renderer.unmount()
+      await released.unmount()
     }
   })

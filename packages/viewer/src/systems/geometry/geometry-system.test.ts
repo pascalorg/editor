@@ -1,6 +1,6 @@
 // @ts-expect-error — bun:test is provided by the Bun runtime; viewer does not
 // depend on @types/bun so the import type is unresolved at compile time.
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import { nodeRegistry, sceneRegistry, useScene, WallNode } from '@pascal-app/core'
 import { create } from '@react-three/test-renderer'
 import { createElement } from 'react'
@@ -89,6 +89,8 @@ test('geometry level work starts on mount and leaves compiler backlog dirty', as
   })
   const cancel = globalThis.cancelAnimationFrame
   globalThis.cancelAnimationFrame ??= () => {}
+  // A frame builds for a few milliseconds and leaves the rest to the next: here none pass.
+  const clock = spyOn(performance, 'now').mockReturnValue(0)
   const view = await create(createElement(GeometrySystem))
   try {
     await view.advanceFrames(5, 0.016)
@@ -100,6 +102,7 @@ test('geometry level work starts on mount and leaves compiler backlog dirty', as
     expect(useScene.getState().dirtyNodes.has(first)).toBe(false)
     expect(useScene.getState().dirtyNodes.has(walls[1]!.id)).toBe(true)
   } finally {
+    clock.mockRestore()
     await view.unmount()
     if (!cancel) Reflect.deleteProperty(globalThis, 'cancelAnimationFrame')
     sceneRegistry.nodes.delete(first)

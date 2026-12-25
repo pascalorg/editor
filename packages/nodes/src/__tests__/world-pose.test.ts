@@ -581,20 +581,27 @@ test('an element pose composes its host placement and surface chart, and a type 
   }
 })
 
+// The last bit of the trigonometry behind these differs between platforms: compare to the nanometre,
+// and leave out the hashes the geometry holds of its own unrounded numbers.
+const rounded = (key: string, value: unknown) => {
+  if (key === 'bufferHash' || key === 'geometryHash') return undefined
+  return typeof value === 'number' ? Math.round(value * 1e9) / 1e9 : value
+}
+
 test('vent geometry matches the four pre-activation meshes, materials and transforms', async () => {
   const { createBuiltinGeometryBuilder } = await import('../geometry')
   const geometry = createBuiltinGeometryBuilder(corpus.nodes)
   for (const [id, expected] of Object.entries({
-    bvent_wp: '1050330010534241450',
-    'eyebrow-vent_wp': '3917759675055389243',
-    rvent_wp: '190666224221611105',
-    tvent_wp: '18374463533017541547',
+    bvent_wp: '4620171538253118457',
+    'eyebrow-vent_wp': '16363025596379554048',
+    rvent_wp: '13993669336754744786',
+    tvent_wp: '3542690680094792577',
   })) {
     const node = corpus.nodes[id]!
     expect(node).toMatchObject({
       type: 'roof-vent',
       shapeSource: { kind: 'native', recipeId: saved.nodes[id]!.type },
     })
-    expect(Bun.hash(JSON.stringify(geometry(node))).toString(), id).toBe(expected)
+    expect(Bun.hash(JSON.stringify(geometry(node), rounded)).toString(), id).toBe(expected)
   }
 })
