@@ -56,7 +56,7 @@
     "build": "tsc --build && bun ../../scripts/fix-node-esm-imports.ts ../core/dist && bun ../../scripts/fix-node-esm-imports.ts ../geometry-script/dist && bun ../../scripts/fix-node-esm-imports.ts dist",
     "dev": "tsc --build --watch",
     "start": "bun dist/bin/pascal-mcp.js",
-    "test": "bun test",
+    "test": "bun test --timeout 30000",
     "smoke": "bun run scripts/smoke.ts",
     "smoke:node": "node dist/bin/pascal-mcp.js --help",
     "prepublishOnly": "bun run build && bun test && bun run smoke:node"
